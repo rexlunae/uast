@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use uast_core::PickleNode;
+use uast_core::{AttributeValue, PickleNode};
 use uast_eval::{Arguments, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
@@ -190,6 +190,10 @@ impl PickleLowering {
             self.objects.insert(identity, v);
             return Ok(v);
         }
+        if let Some(reduce) = self.registered(i, value)? {
+            let reduced = i.call(&reduce, Arguments::new(vec![value.clone()]))?;
+            return self.apply(i, identity, value, &reduced);
+        }
         if self.protocol >= 2
             && let Some(class) = plain_object(value)
         {
@@ -201,6 +205,49 @@ impl PickleLowering {
             Arguments::new(vec![value.clone(), Value::Int(i128::from(self.protocol))]),
         )?;
         self.apply(i, identity, value, &reduced)
+    }
+
+    /// The reduction function registered for exactly the class of the
+    /// object `value`, in the pickler's `dispatch_table` or copyreg's.
+    fn registered(
+        &mut self,
+        i: &mut Interpreter,
+        value: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        let (Some(table), Value::Object(object)) = (&self.hooks.dispatch_table, value) else {
+            return Ok(None);
+        };
+        let class = Value::Class(object.class.clone());
+        let found = match table {
+            Value::Map(entries) => entries.borrow().get(&class).ok().flatten(),
+            // Some other mapping the pickler was given.
+            table => {
+                let get = i.member(table, "get")?;
+                Some(i.call(&get, Arguments::new(vec![class]))?)
+            }
+        };
+        Ok(found.filter(|reduce| !matches!(reduce, Value::None)))
+    }
+
+    /// The extension code registered for the global `name` of `module`,
+    /// which protocol 2 on writes in place of the two names.
+    fn extension_code(
+        &mut self,
+        i: &mut Interpreter,
+        module: &str,
+        name: &str,
+    ) -> Result<Option<i64>, Exception> {
+        if self.protocol < 2 {
+            return Ok(None);
+        }
+        let Some(code_of) = self.hooks.extension_code.clone() else {
+            return Ok(None);
+        };
+        let names = vec![Value::str(module), Value::str(name)];
+        match i.call(&code_of, Arguments::new(names))? {
+            Value::Int(code) => Ok(i64::try_from(code).ok()),
+            _ => Ok(None),
+        }
     }
 
     /// An iterator over `items`, a reduction's items or pairs.
@@ -265,6 +312,15 @@ impl PickleLowering {
                 let Value::Str(module) = module else {
                     return Err(pickling_error(i, "a global's module is not a string"));
                 };
+                // An extension code is written each time: it is not
+                // memoized, as a global's names are.
+                if let Some(code) = self.extension_code(i, &module, name)? {
+                    return Ok(self.graph.add(
+                        PickleNode::Extension,
+                        vec![("code".into(), AttributeValue::Integer(code))],
+                        Vec::new(),
+                    ));
+                }
                 let v = self.graph.global(&module, name);
                 self.objects.insert(identity, v);
                 return Ok(v);

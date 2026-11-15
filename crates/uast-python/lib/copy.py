@@ -1,5 +1,7 @@
 """Shallow and deep copies, after Python's copy."""
 
+import copyreg
+
 
 class Error(Exception):
     pass
@@ -12,6 +14,18 @@ _atomic = (type(None), bool, int, float, str, bytes, type, frozenset, range)
 
 def _is_atomic(x):
     return isinstance(x, _atomic) or callable(x) and not hasattr(x, "__dict__")
+
+
+def _registered(x, cls):
+    """What the function registered with copyreg for exactly x's class
+    gives for x, None when there is none. A builtin type itself is copied
+    as that type is, whatever is registered for it."""
+    if cls in _atomic or cls in (list, tuple, dict, set, bytearray):
+        return None
+    reductor = copyreg.dispatch_table.get(cls)
+    if reductor is None:
+        return None
+    return reductor(x)
 
 
 def _new_like(x):
@@ -36,6 +50,9 @@ def copy(x):
     cls = type(x)
     if hasattr(cls, "__copy__"):
         return x.__copy__()
+    rv = _registered(x, cls)
+    if rv is not None:
+        return x if isinstance(rv, str) else _reconstruct(x, None, *rv)
     if isinstance(x, list):
         return cls(x) if cls is not list else list(x)
     if isinstance(x, dict):
@@ -75,6 +92,10 @@ def deepcopy(x, memo=None, _nil=[]):
             y[deepcopy(key, memo)] = deepcopy(value, memo)
     elif cls is set:
         y = set(deepcopy(a, memo) for a in x)
+    elif (rv := _registered(x, cls)) is not None:
+        if isinstance(rv, str):
+            return x
+        y = _reconstruct(x, memo, *rv)
     elif hasattr(cls, "__reduce_ex__"):
         rv = x.__reduce_ex__(4)
         if isinstance(rv, str):

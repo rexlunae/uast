@@ -12,6 +12,8 @@ buffers.
 import sys
 
 import _pickle
+import copyreg
+from copyreg import __newobj__, __newobj_ex__, _reconstructor
 
 HIGHEST_PROTOCOL = 5
 DEFAULT_PROTOCOL = 4
@@ -38,9 +40,15 @@ def _class_path(obj):
 
 
 def _module_of(obj):
-    if getattr(obj, '__module__', None) is None and _is_builtin(obj):
-        return 'builtins'
-    return _class_path(obj)[0]
+    """The module the global `obj` is written as is found in. `obj` need
+    not have a name of its own: an object whose reduction is a global's
+    name is found in its class's module."""
+    module = getattr(obj, '__module__', None)
+    if module is None:
+        if _is_builtin(obj):
+            return 'builtins'
+        raise PicklingError("can't pickle %r: its module is not known" % (obj,))
+    return module
 
 
 def _is_builtin(obj):
@@ -87,14 +95,6 @@ def _find(module, name):
 # The builtin types a value of exactly that type is written as itself; an
 # object of a class extending one is written as its class and that value.
 _PLAIN_TYPES = (str, bytes, int, float, tuple, list, dict, set, frozenset)
-
-
-def __newobj__(cls, *args):
-    return cls.__new__(cls, *args)
-
-
-def __newobj_ex__(cls, args, kwargs):
-    return cls.__new__(cls, *args, **kwargs)
 
 
 def _state(obj, extending=False):
@@ -213,11 +213,18 @@ class Pickler:
         return NotImplemented
 
     def dump(self, obj):
+        # The pickler's own table of reduction functions, when it has
+        # one, and otherwise copyreg's.
+        table = getattr(self, 'dispatch_table', None)
+        if table is None:
+            table = copyreg.dispatch_table
         data = _pickle.dumps(
             obj,
             self.proto,
             _own(self, 'persistent_id', Pickler),
             _own(self, 'reducer_override', Pickler),
+            table,
+            _extension_code if copyreg._extension_registry else None,
         )
         self._file.write(data)
 
@@ -239,8 +246,6 @@ class Unpickler:
         # fix_imports); a later protocol's names are Python 3's already.
         if self.proto < 3:
             module, name = _pickle.python3_global(module, name)
-        if module == 'copyreg' and name == '_reconstructor':
-            return _reconstructor
         if module == '_codecs' and name == 'encode':
             return _codecs_encode
         if module == 'builtins':
@@ -305,21 +310,25 @@ def _instantiate(cls, args):
     return cls.__new__(cls)
 
 
-def _extension(code):
-    raise ValueError('unregistered extension code %d' % code)
+def _extension_code(module, name):
+    """The extension code registered for a global, None when it has none."""
+    return copyreg._extension_registry.get((module, name))
 
 
-def _reconstructor(cls, base, state):
-    if base is object:
-        return object.__new__(cls)
-    obj = base.__new__(cls, state)
-    if base in (list, dict, set):
-        base.__init__(obj, state)
+def _extension(code, find_class):
+    """The global an extension code stands for, found by the unpickler's
+    `find_class` the first time and kept by copyreg after."""
+    obj = copyreg._extension_cache.get(code)
+    if obj is not None:
+        return obj
+    key = copyreg._inverted_registry.get(code)
+    if not key:
+        if code <= 0:
+            raise UnpicklingError('EXT specifies code <= 0')
+        raise ValueError('unregistered extension code %d' % code)
+    obj = find_class(*key)
+    copyreg._extension_cache[code] = obj
     return obj
-
-
-# Written as CPython names it, so that CPython reads it.
-_reconstructor.__module__ = 'copyreg'
 
 
 def _codecs_encode(text, encoding):

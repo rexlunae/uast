@@ -35,6 +35,8 @@ pub(crate) fn module() -> Map {
                         protocol,
                         opt(&a, 2, "persistent_id"),
                         opt(&a, 3, "reducer_override"),
+                        opt(&a, 4, "dispatch_table"),
+                        opt(&a, 5, "extension_code"),
                     )
                 }),
             ),
@@ -100,6 +102,8 @@ fn dumps(
     protocol: i128,
     persistent_id: Option<Value>,
     reducer_override: Option<Value>,
+    dispatch_table: Option<Value>,
+    extension_code: Option<Value>,
 ) -> Outcome {
     let protocol = i64::try_from(protocol)
         .ok()
@@ -108,6 +112,8 @@ fn dumps(
     let hooks = DumpHooks {
         persistent_id,
         reducer_override,
+        dispatch_table,
+        extension_code,
         reduction: pickle_member(i, "_reduction")?,
         module_of: pickle_member(i, "_module_of")?,
         bytearray: builtin(i, "bytearray")?,
