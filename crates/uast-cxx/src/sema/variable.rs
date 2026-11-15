@@ -12,6 +12,8 @@ pub struct Variable {
     pub is_static: bool,
     /// Declared `extern`, or in a one-declaration `extern "C"`.
     pub is_extern: bool,
+    /// Declared `inline`.
+    pub is_inline: bool,
     /// Defined by a declaration outside its class or namespace
     /// (`int A::n = 1;`), which gave it its initializer, if any: the token
     /// that declaration's name is at, where its initializer runs in order.

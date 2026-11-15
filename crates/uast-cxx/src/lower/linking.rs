@@ -140,8 +140,8 @@ impl ProgramLowering<'_> {
         let external = match self.sema.entity(parent).kind {
             EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => {
                 // The first declaration gives the linkage, which the later
-                // ones keep: `static`, or `const` and not `extern`, is the
-                // unit's own.
+                // ones keep: `static`, or `const` (not `volatile`) and
+                // neither `extern` nor `inline`, is the unit's own.
                 let first = self
                     .variable_redeclarations(e)
                     .into_iter()
@@ -151,7 +151,7 @@ impl ProgramLowering<'_> {
                 let EntityKind::Variable(w) = self.sema.entity(first).kind.clone() else {
                     return None;
                 };
-                !w.is_static && (w.is_extern || !self.is_const_object(first))
+                !w.is_static && (w.is_extern || w.is_inline || !self.is_const_object(first))
             }
             EntityKind::Record(_) => v.is_static,
             _ => false,
@@ -204,13 +204,16 @@ impl ProgramLowering<'_> {
         out
     }
 
-    /// Whether variable `e`'s type is `const`, or an array of `const`.
+    /// Whether variable `e`'s type is `const` and not `volatile`, or an
+    /// array of such.
     fn is_const_object(&mut self, e: EntityId) -> bool {
         let t = self.sema.declared_type(e);
         let mut t = self.sema.canonical(t);
         loop {
             match self.sema.ty(t).clone() {
-                Type::Qualified { constant, .. } => return constant,
+                Type::Qualified {
+                    constant, volatile, ..
+                } => return constant && !volatile,
                 Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
                     t = element;
                 }

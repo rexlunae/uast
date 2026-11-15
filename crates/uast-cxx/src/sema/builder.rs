@@ -469,6 +469,7 @@ impl Builder {
                             constexpr: specifiers.constexpr,
                             is_static: specifiers.static_,
                             is_extern: specifiers.extern_,
+                            is_inline: specifiers.inline,
                             defined_outside: None,
                             parameters: parameters.clone(),
                             written_arguments: name.last().arguments.clone().map(Rc::from),
@@ -961,10 +962,6 @@ fn out_of_class_variable(
     written_in: EntityId,
     extern_: bool,
 ) {
-    // `extern int N::n;` redeclares it; it defines nothing.
-    if extern_ && d.initializer.is_none() {
-        return;
-    }
     let prefix = Name {
         global: name.global,
         parts: name.parts[..name.parts.len() - 1].to_vec(),
@@ -985,7 +982,11 @@ fn out_of_class_variable(
         return;
     };
     if let EntityKind::Variable(v) = &mut sema.entity_mut(decl).kind {
-        v.defined_outside = Some(name.last().at);
+        // `extern int N::n;` redeclares it, maybe with its bound; it
+        // defines nothing.
+        if !extern_ || d.initializer.is_some() {
+            v.defined_outside = Some(name.last().at);
+        }
         if d.initializer.is_some() {
             v.initializer = d.initializer.clone();
         }

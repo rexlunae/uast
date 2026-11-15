@@ -223,12 +223,16 @@ extern int order;
 extern "C" { struct xs { int a; }; }
 extern int xs;
 int other_kk();
+extern const volatile int cv;
+extern const int ik;
+namespace N { extern int arr[]; }
 "#;
 
 const MAIN2: &str = r#"
 #include "shared2.h"
 const int kk = 1;
 extern const int kk;
+extern int N::arr[3];
 namespace {
 struct Local { virtual int g() { return 3; } virtual ~Local() {} };
 }
@@ -237,7 +241,8 @@ int main() {
     Local l;
     Local* p = &l;
     return (A::n + B::n * 10 + k * 100 + from_c_block() * 1000 + sum3(a) * 7
-            + p->g() * 11 + order * 13 + kk * 17 + other_kk() * 19 + xs * 23) % 251;
+            + p->g() * 11 + order * 13 + kk * 17 + other_kk() * 19 + xs * 23 + cv * 29 + ik * 31
+            + (int)(sizeof(N::arr) / sizeof(int)) * 37 + N::arr[1] * 41) % 251;
 }
 "#;
 
@@ -257,6 +262,11 @@ const int kk = 2;
 extern const int kk;
 int other_kk() { return kk; }
 int xs = 3;
+const volatile int cv = 2;
+extern const volatile int cv;
+inline const int ik = 4;
+extern const int ik;
+namespace N { int arr[3] = {5, 6, 7}; }
 struct Registered { static int r; };
 int g2 = step(2);
 int Registered::r = step(3);
