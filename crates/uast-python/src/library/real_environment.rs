@@ -277,7 +277,24 @@ impl Environment for RealEnvironment {
                 "no program to run",
             ));
         };
-        let mut command = Command::new(program);
+        // A program named without a directory is found here, on the PATH
+        // it is given. Rust's standard library runs a program looked up on
+        // a PATH it was handed by fork() rather than posix_spawn(), and
+        // forking a large process that runs many threads stops them all
+        // (glibc holds every malloc arena across fork; the page tables are
+        // copied and every page made copy-on-write): with sixteen platforms'
+        // builds evaluating at once, each pkg-config call held them all.
+        let found = find_program(
+            program,
+            request.variables.as_deref(),
+            request.cwd.as_deref(),
+        )?;
+        let mut command = Command::new(&found);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.arg0(program);
+        }
         command
             .args(arguments)
             .stdin(Stdio::piped())
@@ -427,4 +444,87 @@ fn may_access(path: &str, mode: u32, follow: bool, effective: bool) -> bool {
 fn may_access(path: &str, mode: u32, _follow: bool, _effective: bool) -> bool {
     let p = std::path::Path::new(path);
     p.exists() && (mode & 2 == 0 || std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly()))
+}
+
+/// Where `program` is: itself when it names a directory (`./x`, `/bin/sh`),
+/// otherwise the first executable file of that name on the `PATH` among
+/// `variables` (the process's own when there are none), an empty entry
+/// naming `cwd`. Not found is an error, as running it would be.
+fn find_program(
+    program: &str,
+    variables: Option<&[(String, String)]>,
+    cwd: Option<&str>,
+) -> io::Result<std::path::PathBuf> {
+    if program.contains('/') || cfg!(not(unix)) {
+        return Ok(program.into());
+    }
+    let path = match variables {
+        Some(variables) => variables
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.clone()),
+        None => std::env::var("PATH").ok(),
+    }
+    .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_string());
+    for dir in path.split(':') {
+        let dir = if dir.is_empty() {
+            cwd.unwrap_or(".")
+        } else {
+            dir
+        };
+        let candidate = std::path::Path::new(dir).join(program);
+        if is_executable(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{program}: not found on PATH"),
+    ))
+}
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::find_program;
+
+    #[test]
+    fn programs_are_found_on_the_path_they_are_given() {
+        let dir = std::env::temp_dir().join(format!("find-program-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("tool");
+        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+        let plain = dir.join("plain");
+        std::fs::write(&plain, "").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("/nonexistent:{}", dir.display());
+        let variables = vec![("PATH".to_string(), path)];
+        assert_eq!(find_program("tool", Some(&variables), None).unwrap(), tool);
+        // Not executable, so not run.
+        let missing = find_program("plain", Some(&variables), None).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+        // An empty entry is the working directory.
+        let here = vec![("PATH".to_string(), ":/nonexistent".to_string())];
+        let cwd = dir.to_string_lossy();
+        assert_eq!(find_program("tool", Some(&here), Some(&cwd)).unwrap(), tool);
+        // A program with a directory is run as named.
+        assert_eq!(
+            find_program("./tool", Some(&variables), None).unwrap(),
+            std::path::PathBuf::from("./tool")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
