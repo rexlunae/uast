@@ -591,18 +591,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "hash",
         native("hash", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            if let Value::Object(o) = &v
-                && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
-            {
-                return i.call(&f, Arguments::new(vec![v.clone()]));
-            }
-            let v = i.host().unwrap(&v).unwrap_or(v);
-            i.prepare_key(&v)?;
-            let Some(key) = v.key() else {
-                return Err(i.fault(Fault::NoKey { key: v }));
-            };
-            // The same hash a key by value is found under in a map.
-            Ok(Value::Int(key.digest()))
+            python_hash(i, &v)
         }),
     );
     m.insert_str(
@@ -2640,4 +2629,64 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
         .collect::<Result<_, _>>()?;
     i.store_slice(list, &bounds[0], &bounds[1], &bounds[2], values)?;
     Ok(Value::None)
+}
+
+/// `hash(v)`: what its class's `__hash__` gives for an object of a
+/// program class; for a tuple or frozen set holding such objects, a hash
+/// made from its elements' hashes, so that equal containers of equal
+/// objects hash alike (Blink's web_idl hashes `(self.__class__,
+/// self.element_type)`), the tuple's in order and the set's in none; and
+/// otherwise the hash a key by value is found under in a map.
+fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
+    if let Value::Object(o) = v
+        && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
+    {
+        return i.call(&f, Arguments::new(vec![v.clone()]));
+    }
+    let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
+    i.prepare_key(&v)?;
+    let Some(key) = v.key() else {
+        return Err(i.fault(Fault::NoKey { key: v }));
+    };
+    if key.is_plain() {
+        // The same hash a key by value is found under in a map.
+        return Ok(Value::Int(key.digest()));
+    }
+    let element_hash = |i: &mut Interpreter, e: &Value| -> Result<i64, uast_eval::Exception> {
+        match python_hash(i, e)? {
+            Value::Int(h) => Ok(h as i64),
+            Value::Bool(b) => Ok(i64::from(b)),
+            other => {
+                let name = crate::library::sys_module::class_name(i, &other);
+                Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("__hash__ method should return an integer, not {name}"),
+                ))
+            }
+        }
+    };
+    match &v {
+        Value::Tuple(elements) => {
+            let mut acc: i64 = 0x345678;
+            for e in elements.iter() {
+                let h = element_hash(i, e)?;
+                acc = (acc ^ h).wrapping_mul(1_000_003);
+            }
+            Ok(Value::Int(i128::from(acc ^ elements.len() as i64)))
+        }
+        Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen && !s.view) => {
+            let elements = crate::library::set_order::ordered(v.opaque::<PySet>().expect("a set"));
+            let mut acc: i64 = 0;
+            for e in &elements {
+                let h = element_hash(i, e)?;
+                // Mixed, then summed: the order elements are kept in
+                // does not change it.
+                acc = acc.wrapping_add((h ^ (h << 16) ^ 89_869_747).wrapping_mul(3_644_798_167));
+            }
+            Ok(Value::Int(i128::from(acc ^ elements.len() as i64)))
+        }
+        // An object without a hash of its own, by identity.
+        _ => Ok(Value::Int(key.digest())),
+    }
 }
