@@ -1,7 +1,7 @@
 //! Running Python source a program builds while it runs: `compile`,
 //! `exec`, `eval`, and `ast.literal_eval`.
 
-use crate::library::helpers::{Outcome, arg, fail, native, text};
+use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
 use crate::library::python_host::compile_in_place;
 use crate::source_tree::SourceTree;
 use std::rc::Rc;
@@ -98,8 +98,25 @@ fn parse_tree(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     Ok(node(&t, tree.root(), &place))
 }
 
+/// compile()'s flag asking for the syntax tree rather than code.
+const ONLY_AST: i128 = 0x400;
+
 fn compile(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     let source = arg(i, &a, 0, "source")?;
+    // compile(source, filename, mode, PyCF_ONLY_AST): the tree, as
+    // ast.parse gives it.
+    if let Some(Value::Int(flags)) = opt(&a, 3, "flags")
+        && flags & ONLY_AST != 0
+    {
+        let ast = i.import("ast")?;
+        let parse = i.member(&ast, "parse")?;
+        let filename = opt(&a, 1, "filename").unwrap_or_else(|| Value::str("<unknown>"));
+        let mode = opt(&a, 2, "mode").unwrap_or_else(|| Value::str("exec"));
+        return i.call(
+            &parse,
+            uast_eval::Arguments::new(vec![source, filename, mode]),
+        );
+    }
     // A tree `ast.parse` made is compiled from the source it was read from.
     let source = match &source {
         Value::Object(_) => i.member(&source, "_source")?,

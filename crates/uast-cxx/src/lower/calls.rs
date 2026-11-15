@@ -61,7 +61,7 @@ impl Body<'_, '_> {
         if candidates.is_empty()
             && object.is_none()
             && let Some(n) = &unqualified
-            && (n.starts_with("__builtin_") || n.starts_with("__c11_atomic_"))
+            && n.starts_with("__builtin_")
             && let Some(op) = self.builtin_call(n, args.clone(), at, out)?
         {
             return Ok(op);

@@ -408,9 +408,6 @@ impl<'s> ProgramLowering<'s> {
                 let under = self.sema.enum_underlying(e);
                 self.scalar(under)
             }
-            // An atomic scalar is held as the scalar: the program runs on
-            // one thread, so its operations are the plain ones.
-            Type::Atomic(inner) => self.scalar(inner),
             _ => None,
         }
     }

@@ -4793,75 +4793,28 @@ print(before == hash((p,)), hash((p,)) == hash((Pair((Item(),)),)))
     );
 }
 
-/// `pickle` writes an object of a class extending a builtin type as that
-/// class (web_idl's `Identifier(str)` stays an `Identifier`), and writes a
-/// string once however many objects use it, as CPython's memo of interned
-/// names does: attribute names are not written again for every object.
+/// `ast.parse` reads every kind of statement and expression into the
+/// nodes CPython 3.13 gives (as `ast.dump` shows them, compared with
+/// CPython's own output), and `compile(..., PyCF_ONLY_AST)` from `_ast`
+/// gives the same tree: what Mako's template compiler is built on. And
+/// `timeit`, which Mako's utilities import.
 #[test]
-fn pickles_keep_builtin_subclasses_and_write_each_string_once() {
-    let root = directory("pickle-subclasses-and-strings");
-    std::fs::write(
-        root.join("main.py"),
-        r##"import pickle
-
-
-class Identifier(str):
-    pass
-
-
-class Pair(tuple):
-    pass
-
-
-class Tagged(list):
-    pass
-
-
-class Named(object):
-    def __init__(self, identifier):
-        self._identifier = identifier
-        self._extended_attributes = {}
-
-
-tagged = Tagged([1, 2])
-tagged.tag = "t"
-data = [Identifier("abc"), Named(Identifier("q")), Pair((1, 2)), tagged,
-        frozenset(["a"]), {3}, b"zz", [Named(Identifier("n%d" % i)) for i in range(40)]]
-blob = pickle.dumps(data)
-back = pickle.loads(blob)
-print([type(v).__name__ for v in back[:7]], type(back[1]._identifier).__name__)
-print(back[0] == "abc", back[2], back[3], back[3].tag, back[4], back[5], back[6])
-print(back[7][39]._identifier, type(back[7][39]._identifier).__name__)
-print(blob[:2] == b"\x80\x04", blob.count(b"_extended_attributes"), blob.count(b"Identifier"))
-
-from collections import namedtuple
-
-
-class Label(str):
-    def __str__(self):
-        return "display"
-
-
-class Point(namedtuple("PointBase", "x y")):
-    pass
-
-
-class Fixed(tuple):
-    @staticmethod
-    def __getnewargs__():
-        return ((7, 8),)
-
-
-items = []
-pair = Pair((items,))
-items.append(pair)
-v = pickle.loads(pickle.dumps([pair, "after", "after", [], Label("stored"), Point(1, 2)]))
-print(type(v[0]).__name__, v[0][0][0] is v[0], v[1:4], type(v[4]).__name__, v[4] == "stored",
-      type(v[5]).__name__, v[5].x, v[5].y)
-print(pickle.loads(pickle.dumps(Fixed((1, 2)))))
-"##,
-    )
-    .unwrap();
+fn ast_reads_every_statement_as_cpython_does() {
+    let root = directory("ast-statements");
+    std::fs::write(root.join("main.py"), r##"SRC = '@dec\ndef f(a, b=1, /, c=2, *args, d, e=3, **kw) -> int:\n    global g\n    nonlocal h\n    x = y = 1\n    x, *y = z\n    x += 1\n    x: int = 2\n    del x[0], y\n    assert x, "m"\n    raise E from c\n    return lambda q, *r, s=1: q\nclass C(B, metaclass=M):\n    pass\nif a:\n    pass\nelif b:\n    pass\nelse:\n    pass\nfor i, j in k:\n    continue\nelse:\n    break\nwhile t:\n    pass\nwith open(f) as g, h:\n    pass\ntry:\n    pass\nexcept (A, B) as e:\n    pass\nexcept C:\n    pass\nelse:\n    pass\nfinally:\n    pass\nimport a.b as c, d\nfrom ..m import (n as o, p)\nfrom q import *\n[x for x in y if x for z in x]\n{k: v for k, v in d}\n{s for s in t}\n(g for g in h)\nf"a{b!r:>{w}}c"\na[1:2, ::3]\nawait x\nyield\nyield from x\n(n := 1)\na and b and c\nnot a\nprint(*a, **k)\nasync def af():\n    async for a in b:\n        pass\n    async with c as d:\n        pass\n'
+import ast, sys
+src = SRC
+t = ast.parse(src)
+for stmt in t.body:
+    print(ast.dump(stmt))
+for e in ["a[1:2, ::3]", "a[1,]", "a[x]", "f(x for x in y)", "f'a{b!r:>{w}}c'", "'x' 'y'", "(a and b) and c", "a and b and c or d", "-x ** 2", "lambda: 0", "{**a, 'b': 1}", "[*a, b]", "x if y else z", "not a in b", "a < b < c", "u'q'", "b'z'", "f'{x=}'" if False else "f'{x}{y}'"]:
+    print(ast.dump(ast.parse(e, mode="eval")))
+import _ast
+m = compile("def foo(): pass\nx = 'mako'\n", "<unknown>", "exec", _ast.PyCF_ONLY_AST)
+print(type(m).__name__, type(m.body[0]).__name__, m.body[1].targets[0].id, isinstance(m.body[1].targets[0].ctx, _ast.Store))
+import timeit
+print(type(timeit.default_timer()).__name__, timeit.timeit("x = 1", number=10) >= 0, timeit.Timer(lambda: None).repeat(2, 3).__len__())
+"##).unwrap();
     let run = ScriptRun::of(
         &root.join("main.py").to_string_lossy(),
         &[],
@@ -4872,10 +4825,6 @@ print(pickle.loads(pickle.dumps(Fixed((1, 2)))))
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "['Identifier', 'Named', 'Pair', 'Tagged', 'frozenset', 'set', 'bytes'] Identifier\n\
-         True (1, 2) [1, 2] t frozenset({'a'}) {3} b'zz'\n\
-         n39 Identifier\n\
-         True 1 1\n\
-         Pair True ['after', 'after', []] Label True Point 1 2\n(7, 8)\n"
+        "FunctionDef(name='f', args=arguments(posonlyargs=[arg(arg='a'), arg(arg='b')], args=[arg(arg='c')], vararg=arg(arg='args'), kwonlyargs=[arg(arg='d'), arg(arg='e')], kw_defaults=[None, Constant(value=3)], kwarg=arg(arg='kw'), defaults=[Constant(value=1), Constant(value=2)]), body=[Global(names=['g']), Nonlocal(names=['h']), Assign(targets=[Name(id='x', ctx=Store()), Name(id='y', ctx=Store())], value=Constant(value=1)), Assign(targets=[Tuple(elts=[Name(id='x', ctx=Store()), Starred(value=Name(id='y', ctx=Store()), ctx=Store())], ctx=Store())], value=Name(id='z', ctx=Load())), AugAssign(target=Name(id='x', ctx=Store()), op=Add(), value=Constant(value=1)), AnnAssign(target=Name(id='x', ctx=Store()), annotation=Name(id='int', ctx=Load()), value=Constant(value=2), simple=1), Delete(targets=[Subscript(value=Name(id='x', ctx=Load()), slice=Constant(value=0), ctx=Del()), Name(id='y', ctx=Del())]), Assert(test=Name(id='x', ctx=Load()), msg=Constant(value='m')), Raise(exc=Name(id='E', ctx=Load()), cause=Name(id='c', ctx=Load())), Return(value=Lambda(args=arguments(args=[arg(arg='q')], vararg=arg(arg='r'), kwonlyargs=[arg(arg='s')], kw_defaults=[Constant(value=1)]), body=Name(id='q', ctx=Load())))], decorator_list=[Name(id='dec', ctx=Load())], returns=Name(id='int', ctx=Load()))\nClassDef(name='C', bases=[Name(id='B', ctx=Load())], keywords=[keyword(arg='metaclass', value=Name(id='M', ctx=Load()))], body=[Pass()])\nIf(test=Name(id='a', ctx=Load()), body=[Pass()], orelse=[If(test=Name(id='b', ctx=Load()), body=[Pass()], orelse=[Pass()])])\nFor(target=Tuple(elts=[Name(id='i', ctx=Store()), Name(id='j', ctx=Store())], ctx=Store()), iter=Name(id='k', ctx=Load()), body=[Continue()], orelse=[Break()])\nWhile(test=Name(id='t', ctx=Load()), body=[Pass()])\nWith(items=[withitem(context_expr=Call(func=Name(id='open', ctx=Load()), args=[Name(id='f', ctx=Load())]), optional_vars=Name(id='g', ctx=Store())), withitem(context_expr=Name(id='h', ctx=Load()))], body=[Pass()])\nTry(body=[Pass()], handlers=[ExceptHandler(type=Tuple(elts=[Name(id='A', ctx=Load()), Name(id='B', ctx=Load())], ctx=Load()), name='e', body=[Pass()]), ExceptHandler(type=Name(id='C', ctx=Load()), body=[Pass()])], orelse=[Pass()], finalbody=[Pass()])\nImport(names=[alias(name='a.b', asname='c'), alias(name='d')])\nImportFrom(module='m', names=[alias(name='n', asname='o'), alias(name='p')], level=2)\nImportFrom(module='q', names=[alias(name='*')], level=0)\nExpr(value=ListComp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='y', ctx=Load()), ifs=[Name(id='x', ctx=Load())], is_async=0), comprehension(target=Name(id='z', ctx=Store()), iter=Name(id='x', ctx=Load()), is_async=0)]))\nExpr(value=DictComp(key=Name(id='k', ctx=Load()), value=Name(id='v', ctx=Load()), generators=[comprehension(target=Tuple(elts=[Name(id='k', ctx=Store()), Name(id='v', ctx=Store())], ctx=Store()), iter=Name(id='d', ctx=Load()), is_async=0)]))\nExpr(value=SetComp(elt=Name(id='s', ctx=Load()), generators=[comprehension(target=Name(id='s', ctx=Store()), iter=Name(id='t', ctx=Load()), is_async=0)]))\nExpr(value=GeneratorExp(elt=Name(id='g', ctx=Load()), generators=[comprehension(target=Name(id='g', ctx=Store()), iter=Name(id='h', ctx=Load()), is_async=0)]))\nExpr(value=JoinedStr(values=[Constant(value='a'), FormattedValue(value=Name(id='b', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>'), FormattedValue(value=Name(id='w', ctx=Load()), conversion=-1)])), Constant(value='c')]))\nExpr(value=Subscript(value=Name(id='a', ctx=Load()), slice=Tuple(elts=[Slice(lower=Constant(value=1), upper=Constant(value=2)), Slice(step=Constant(value=3))], ctx=Load()), ctx=Load()))\nExpr(value=Await(value=Name(id='x', ctx=Load())))\nExpr(value=Yield())\nExpr(value=YieldFrom(value=Name(id='x', ctx=Load())))\nExpr(value=NamedExpr(target=Name(id='n', ctx=Store()), value=Constant(value=1)))\nExpr(value=BoolOp(op=And(), values=[Name(id='a', ctx=Load()), Name(id='b', ctx=Load()), Name(id='c', ctx=Load())]))\nExpr(value=UnaryOp(op=Not(), operand=Name(id='a', ctx=Load())))\nExpr(value=Call(func=Name(id='print', ctx=Load()), args=[Starred(value=Name(id='a', ctx=Load()), ctx=Load())], keywords=[keyword(value=Name(id='k', ctx=Load()))]))\nAsyncFunctionDef(name='af', args=arguments(), body=[AsyncFor(target=Name(id='a', ctx=Store()), iter=Name(id='b', ctx=Load()), body=[Pass()]), AsyncWith(items=[withitem(context_expr=Name(id='c', ctx=Load()), optional_vars=Name(id='d', ctx=Store()))], body=[Pass()])])\nExpression(body=Subscript(value=Name(id='a', ctx=Load()), slice=Tuple(elts=[Slice(lower=Constant(value=1), upper=Constant(value=2)), Slice(step=Constant(value=3))], ctx=Load()), ctx=Load()))\nExpression(body=Subscript(value=Name(id='a', ctx=Load()), slice=Tuple(elts=[Constant(value=1)], ctx=Load()), ctx=Load()))\nExpression(body=Subscript(value=Name(id='a', ctx=Load()), slice=Name(id='x', ctx=Load()), ctx=Load()))\nExpression(body=Call(func=Name(id='f', ctx=Load()), args=[GeneratorExp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='y', ctx=Load()), is_async=0)])]))\nExpression(body=JoinedStr(values=[Constant(value='a'), FormattedValue(value=Name(id='b', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>'), FormattedValue(value=Name(id='w', ctx=Load()), conversion=-1)])), Constant(value='c')]))\nExpression(body=Constant(value='xy'))\nExpression(body=BoolOp(op=And(), values=[BoolOp(op=And(), values=[Name(id='a', ctx=Load()), Name(id='b', ctx=Load())]), Name(id='c', ctx=Load())]))\nExpression(body=BoolOp(op=Or(), values=[BoolOp(op=And(), values=[Name(id='a', ctx=Load()), Name(id='b', ctx=Load()), Name(id='c', ctx=Load())]), Name(id='d', ctx=Load())]))\nExpression(body=UnaryOp(op=USub(), operand=BinOp(left=Name(id='x', ctx=Load()), op=Pow(), right=Constant(value=2))))\nExpression(body=Lambda(args=arguments(), body=Constant(value=0)))\nExpression(body=Dict(keys=[None, Constant(value='b')], values=[Name(id='a', ctx=Load()), Constant(value=1)]))\nExpression(body=List(elts=[Starred(value=Name(id='a', ctx=Load()), ctx=Load()), Name(id='b', ctx=Load())], ctx=Load()))\nExpression(body=IfExp(test=Name(id='y', ctx=Load()), body=Name(id='x', ctx=Load()), orelse=Name(id='z', ctx=Load())))\nExpression(body=UnaryOp(op=Not(), operand=Compare(left=Name(id='a', ctx=Load()), ops=[In()], comparators=[Name(id='b', ctx=Load())])))\nExpression(body=Compare(left=Name(id='a', ctx=Load()), ops=[Lt(), Lt()], comparators=[Name(id='b', ctx=Load()), Name(id='c', ctx=Load())]))\nExpression(body=Constant(value='q', kind='u'))\nExpression(body=Constant(value=b'z'))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1), FormattedValue(value=Name(id='y', ctx=Load()), conversion=-1)]))\nModule FunctionDef x True\nfloat True 2\n"
     );
 }

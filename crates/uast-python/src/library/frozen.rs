@@ -77,6 +77,8 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "_thread" => include_str!("../../lib/thread.py"),
         "gc" => include_str!("../../lib/gc.py"),
         "ast" => include_str!("../../lib/ast.py"),
+        "_ast" => include_str!("../../lib/ast_names.py"),
+        "timeit" => include_str!("../../lib/timeit.py"),
         "_os_scandir" => include_str!("../../lib/os_scandir.py"),
         "uuid" => include_str!("../../lib/uuid.py"),
         "string" => include_str!("../../lib/string.py"),
