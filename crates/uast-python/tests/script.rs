@@ -4502,3 +4502,77 @@ False 1
 "##
     );
 }
+
+/// A subclass's own `__init__` calls its builtin base's (`str.__init__(self)`
+/// in Blink's web_idl exposure.py): an immutable base's does nothing, a
+/// list or set is filled again, a dict updated.
+#[test]
+fn builtin_bases_have_an_init_for_subclasses_to_call() {
+    let root = directory("builtin-init");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Features:
+    ctx = {"A"}
+
+    @classmethod
+    def is_context_dependent(cls, name):
+        return name in cls.ctx
+
+
+class Feature(str):
+    def __new__(cls, value):
+        return str.__new__(cls, value)
+
+    def __init__(self, value):
+        str.__init__(self)
+        self._ctx = Features.is_context_dependent(self)
+
+    @property
+    def ctx(self):
+        return self._ctx
+
+
+fs = [Feature(n) for n in ("B", "A")]
+print([(f, f.ctx) for f in sorted(fs)], {fs[1]: 1}["A"], "A" in set(fs))
+
+
+class L(list):
+    def __init__(self, v):
+        list.__init__(self, v)
+        list.__init__(self, [9])
+
+
+class S(set):
+    def __init__(self, v):
+        set.__init__(self, v)
+
+
+class I(int):
+    def __init__(self, v):
+        int.__init__(self)
+        super().__init__()
+
+
+class D(dict):
+    def __init__(self, *a, **k):
+        dict.__init__(self, *a, **k)
+        dict.__init__(self, b=2)
+
+
+print(L([1, 2]), sorted(S([3, 1])), I(4) + 1, D(a=1), hasattr(str, "__init__"))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[('A', True), ('B', False)] 1 True\n[9] [1, 3] 5 {'a': 1, 'b': 2} True\n"
+    );
+}

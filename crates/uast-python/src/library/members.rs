@@ -637,12 +637,43 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
         }
         let receiver = a.positional.remove(0);
         let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
+        if name == "__init__" {
+            return init_builtin(i, &kind, &inner, a);
+        }
         let function = match value_dunder(&inner, &name) {
             Some(function) => function,
             None => i.member(&inner, &name)?,
         };
         i.call(&function, a)
     })
+}
+
+/// `list.__init__(self, ...)` and the like, called by a subclass's own
+/// `__init__`: a mutable value is filled again as its constructor would
+/// fill it (a list or set emptied first, a dict updated), while an
+/// immutable one (str, int, tuple...) was made whole by `__new__`, so its
+/// `__init__` is `object.__init__`, which does nothing.
+fn init_builtin(
+    i: &mut uast_eval::Interpreter,
+    kind: &uast_eval::Native,
+    inner: &Value,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let (clear, fill) = match (&*kind.name, inner) {
+        ("list", Value::List(_)) => (true, "extend"),
+        ("dict", Value::Map(_)) => (false, "update"),
+        ("set", _) if inner.opaque::<PySet>().is_some() => (true, "update"),
+        _ => return Ok(Value::None),
+    };
+    if clear {
+        let clear = i.member(inner, "clear")?;
+        i.call(&clear, uast_eval::Arguments::new(vec![]))?;
+    }
+    if !a.positional.is_empty() || !a.keywords.is_empty() {
+        let fill = i.member(inner, fill)?;
+        i.call(&fill, a)?;
+    }
+    Ok(Value::None)
 }
 
 /// The operator member `name` of a value of one of Python's own types,
