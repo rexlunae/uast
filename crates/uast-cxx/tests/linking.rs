@@ -1,0 +1,211 @@
+//! Several translation units lowered together run as the C++ compiler's
+//! build of the same files linked together runs: each program's `main`
+//! gives the same value under both.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, process::Command};
+
+use uast_core::Span;
+use uast_preprocessor::{Config, Files, preprocess};
+use uast_semantic::{Expression, ExpressionKind, Statement};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+/// What `main` returns when the evaluator runs the `.cc` files of `files`
+/// linked in their order, or why they could not be lowered or run.
+fn evaluated(files: &[(&str, &str)]) -> Result<i128, String> {
+    let mut memory = Memory(
+        files
+            .iter()
+            .map(|(n, s)| (PathBuf::from(n), s.to_string()))
+            .collect(),
+    );
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let mut units = vec![];
+    for (name, _) in files.iter().filter(|(n, _)| n.ends_with(".cc")) {
+        let unit = uast_cxx::parse(&preprocess(Path::new(name), &config, &mut memory).unwrap());
+        assert!(unit.errors.is_empty(), "{name}: {:?}", unit.errors);
+        units.push(uast_cxx::sema::Sema::new(unit));
+    }
+    let lowered = uast_cxx::lower::lower_units(&mut units, "main").map_err(|e| {
+        let sema = &units[e.unit];
+        let at =
+            e.at.map(|i| sema.token_text(i..(i + 8).min(sema.tokens.len())))
+                .unwrap_or_default();
+        format!("unit {}: {e} (at `{at}`)", e.unit)
+    })?;
+    let mut program = lowered.program;
+    if let Err(errors) = program.check() {
+        let messages: Vec<String> = errors.iter().map(|d| d.message.clone()).collect();
+        return Err(format!("does not check: {}", messages.join("; ")));
+    }
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry,
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .map_err(|e| format!("runs: {:?}", e.value))?;
+    let uast_eval::Value::Map(map) = module else {
+        return Err("not a module".into());
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Ok(n),
+        other => Err(format!("main gave {other:?}")),
+    }
+}
+
+/// The exit status of `files` built and linked by the C++ compiler.
+fn compiled(name: &str, files: &[(&str, &str)]) -> i32 {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-linking")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut args = vec!["-std=c++20".to_string()];
+    for (n, s) in files {
+        fs::write(dir.join(n), s).unwrap();
+        if n.ends_with(".cc") {
+            args.push(n.to_string());
+        }
+    }
+    args.extend(["-o".to_string(), "main".to_string()]);
+    let built = Command::new("c++")
+        .args(&args)
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main")).output().unwrap();
+    ran.status.code().expect("an exit status")
+}
+
+/// Runs `files` both ways and compares the exit status, which is the low
+/// byte of what `main` returns.
+fn same(name: &str, files: &[(&str, &str)]) {
+    let expected = compiled(name, files);
+    let got = evaluated(files).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!((got & 0xff) as i32, expected, "{name}: main gave {got}");
+}
+
+const SHARED: &str = r#"
+#pragma once
+int twice(int x);
+extern int total;
+extern "C" int c_square(int x);
+struct Counter {
+    static int count;
+    static int hits;
+    int id;
+    Counter(int id);
+    ~Counter();
+    int bump(int by);
+    int value() const { return id * 10 + count; }
+};
+inline int shared_inline() { return 3; }
+struct Shape {
+    virtual ~Shape() {}
+    virtual int area() const = 0;
+    virtual int sides() const { return 0; }
+};
+Shape* make_square(int side);
+"#;
+
+const MAIN: &str = r#"
+#include "shared.h"
+static int helper() { return 1; }
+namespace { int hidden() { return 2; } }
+int main() {
+    int r = twice(5) + helper() * 100 + hidden() * 1000;
+    total += 4;
+    r += total;
+    {
+        Counter c(7);
+        r += c.bump(2) + c.value();
+    }
+    r += Counter::hits * 3 + shared_inline() + c_square(3);
+    Shape* s = make_square(4);
+    r += s->area() * 5 + s->sides();
+    delete s;
+    r += Counter::hits * 7;
+    return r % 251;
+}
+"#;
+
+const OTHER: &str = r#"
+#include "shared.h"
+static int helper() { return 40; }
+namespace { int hidden() { return 50; } }
+int start() { return helper() + hidden() + shared_inline(); }
+int total = start();
+int Counter::count = 5;
+int Counter::hits;
+int twice(int x) { return 2 * x + helper(); }
+Counter::Counter(int id) : id(id) { ++hits; }
+Counter::~Counter() { hits += 10; }
+int Counter::bump(int by) { count += by; return count; }
+namespace {
+struct Square : Shape {
+    int side;
+    explicit Square(int s) : side(s) {}
+    ~Square() override { Counter::hits += 100; }
+    int area() const override;
+    int sides() const override { return 4; }
+};
+int Square::area() const { return side * side; }
+}
+Shape* make_square(int side) { return new Square(side); }
+"#;
+
+const C_PART: &str = r#"
+extern "C" int c_square(int x) { return x * x; }
+"#;
+
+#[test]
+fn units_link_functions_globals_members_and_virtuals() {
+    same(
+        "link",
+        &[
+            ("shared.h", SHARED),
+            ("main.cc", MAIN),
+            ("other.cc", OTHER),
+            ("c_part.cc", C_PART),
+        ],
+    );
+}
+
+#[test]
+fn the_entry_may_be_in_any_unit() {
+    same(
+        "entry_last",
+        &[
+            ("shared.h", SHARED),
+            ("other.cc", OTHER),
+            ("c_part.cc", C_PART),
+            ("main.cc", MAIN),
+        ],
+    );
+}

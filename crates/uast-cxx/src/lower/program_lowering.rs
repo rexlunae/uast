@@ -11,8 +11,24 @@ type Result<T> = std::result::Result<T, LowerError>;
 
 /// The program being lowered: the functions lowered so far, those called
 /// and still to lower, and the types and globals they use.
+///
+/// A program may be several translation units linked together. One unit
+/// is lowered at a time, its [`Sema`] in `sema`; the others wait in
+/// `parked`. A function or variable with external linkage that one unit
+/// declares and another defines is the other's, under one name.
 pub(crate) struct ProgramLowering<'s> {
+    /// The unit being lowered.
     pub(crate) sema: &'s mut Sema,
+    /// Its place among the units.
+    pub(crate) unit: usize,
+    /// The other units, each at its place.
+    pub(crate) parked: Vec<Option<&'s mut Sema>>,
+    /// Each unit's functions and variables with external linkage, by
+    /// their linkage spelling: made the first time another unit looks.
+    pub(crate) linkage: Vec<Option<HashMap<String, Vec<EntityId>>>>,
+    /// The global holding each variable with external linkage, by its
+    /// linkage spelling.
+    linked_globals: HashMap<String, String>,
     pub(crate) program: Program,
     /// Each function's name, by what it is lowered from.
     functions: HashMap<FunctionKey, String>,
@@ -20,23 +36,23 @@ pub(crate) struct ProgramLowering<'s> {
     queue: Vec<Pending>,
     /// The array of bytes a class object or array of each size is held in.
     bytes: HashMap<u64, uast_semantic::TypeId>,
-    /// Each variable at namespace scope or static member, by the global
-    /// holding it.
-    globals: HashMap<EntityId, String>,
+    /// The global holding each variable at namespace scope or static
+    /// member, by its unit and declaration.
+    globals: HashMap<(usize, EntityId), String>,
     /// The functions running globals' initializers, each with where its
     /// variable is declared: run before the entry function, in that
-    /// order, as one translation unit runs them.
-    /// Constant addresses first (`false`), as C++ initializes them
-    /// statically; then the rest.
-    initializers: Vec<(bool, usize, String)>,
+    /// order, as one translation unit runs them, the units in the order
+    /// they are linked. Constant addresses first (`false`), as C++
+    /// initializes them statically; then the rest.
+    initializers: Vec<(bool, usize, usize, String)>,
     /// Every name given to a function or global.
     names: HashSet<String>,
     /// The parts of complete objects that hold a tag, by tag less one:
-    /// the complete object's class and the part's offset.
-    pub(crate) tags: Vec<(EntityId, u64)>,
-    /// The virtual functions called, whether the call deletes, and the
-    /// name of each one's dispatcher.
-    pub(crate) dispatchers: Vec<(EntityId, bool, String)>,
+    /// the unit and the complete object's class, and the part's offset.
+    pub(crate) tags: Vec<(usize, EntityId, u64)>,
+    /// The virtual functions called, by unit, whether the call deletes,
+    /// and the name of each one's dispatcher.
+    pub(crate) dispatchers: Vec<(usize, EntityId, bool, String)>,
     /// The definitions, with their template arguments spelled, whose
     /// `auto` results are being deduced.
     pub(crate) deducing: Vec<(EntityId, String)>,
@@ -44,15 +60,23 @@ pub(crate) struct ProgramLowering<'s> {
     /// within for `return;`.
     pub(crate) deduced: Option<Option<(crate::sema::TypeId, crate::sema::Category)>>,
     /// The enclosing locals a lambda's body names only in unevaluated
-    /// operands (`sizeof(x)`), which it does not capture: by its closure
-    /// class, each with no value its body may read.
-    pub(crate) unevaluated: HashMap<EntityId, Vec<super::Local>>,
+    /// operands (`sizeof(x)`), which it does not capture: by its unit and
+    /// closure class, each with no value its body may read.
+    pub(crate) unevaluated: HashMap<(usize, EntityId), Vec<super::Local>>,
 }
 
 impl<'s> ProgramLowering<'s> {
-    pub(crate) fn new(sema: &'s mut Sema) -> Self {
+    /// The lowering of the translation units `units`, linked in order.
+    pub(crate) fn new(units: Vec<&'s mut Sema>) -> Self {
+        let mut parked: Vec<Option<&'s mut Sema>> = units.into_iter().map(Some).collect();
+        let sema = parked[0].take().expect("one unit at least");
+        let linkage = parked.iter().map(|_| None).collect();
         Self {
             sema,
+            unit: 0,
+            parked,
+            linkage,
+            linked_globals: HashMap::new(),
             program: Program::default(),
             functions: HashMap::new(),
             queue: vec![],
@@ -69,29 +93,44 @@ impl<'s> ProgramLowering<'s> {
     }
 
     /// Lowers the entry function and every function it may call.
-    pub(crate) fn run(mut self, entry: &str) -> Result<Lowered> {
-        let candidates = self.sema.lookup(entry, EntityId::UNIT);
+    pub(crate) fn run(self, entry: &str) -> Result<Lowered> {
+        let unit = self.unit;
+        self.lower_all(entry).map_err(|e| e.in_unit(unit))
+    }
+
+    fn lower_all(mut self, entry: &str) -> Result<Lowered> {
         let mut found = None;
-        for f in candidates {
-            for f in self.sema.follow(f) {
-                if matches!(self.sema.entity(f).kind, EntityKind::Function(_))
-                    && let Some(def) = self.sema.with_body(f)
-                {
-                    found = Some(def);
-                }
+        for unit in 0..self.parked.len() {
+            if found.is_some() {
+                break;
             }
+            found = self.in_unit(unit, |p| {
+                let mut found = None;
+                for f in p.sema.lookup(entry, EntityId::UNIT) {
+                    for f in p.sema.follow(f) {
+                        if matches!(p.sema.entity(f).kind, EntityKind::Function(_))
+                            && let Some(def) = p.sema.with_body(f)
+                        {
+                            found = Some((unit, def));
+                        }
+                    }
+                }
+                Ok(found)
+            })?;
         }
-        let def =
+        let (unit, def) =
             found.ok_or_else(|| LowerError::new(format!("no function `{entry}` is defined")))?;
-        let name = self.function(def, None)?;
+        let name = self.in_unit(unit, |p| p.function(def, None))?;
         // Every global with an initializer runs it, used or not: it may
         // have effects.
-        self.initialize_all_globals()?;
+        for unit in 0..self.parked.len() {
+            self.in_unit(unit, Self::initialize_all_globals)?;
+        }
         // The dispatchers are made once nothing is left to lower, and made
         // again when making them reached more functions or classes.
         loop {
             while let Some(pending) = self.queue.pop() {
-                let function = Body::function(&mut self, &pending)?;
+                let function = self.in_unit(pending.unit, |p| Body::function(p, &pending))?;
                 self.program.functions.push(function);
             }
             let known = (self.tags.len(), self.dispatchers.len());
@@ -172,7 +211,7 @@ impl<'s> ProgramLowering<'s> {
         };
         let mut body: Vec<uast_semantic::Statement> = initializers
             .into_iter()
-            .map(|(_, _, function)| uast_semantic::Statement::Evaluate {
+            .map(|(_, _, _, function)| uast_semantic::Statement::Evaluate {
                 value: call(function, vec![]),
             })
             .collect();
@@ -214,10 +253,12 @@ impl<'s> ProgramLowering<'s> {
     fn initialize_at_start(&mut self, def: EntityId, spelling: &str, dynamic: bool) {
         let name = self.fresh(&format!("{spelling}::initializer"));
         let at = self.sema.entity(def).at.unwrap_or(0);
-        self.initializers.push((dynamic, at, name.clone()));
+        self.initializers
+            .push((dynamic, self.unit, at, name.clone()));
         let env = self.sema.env_of(def);
         self.queue.push(Pending {
             name,
+            unit: self.unit,
             definition: def,
             kind: PendingKind::GlobalInitializer,
             env,
@@ -228,6 +269,7 @@ impl<'s> ProgramLowering<'s> {
     /// `env` uses; the first call queues its body to be lowered.
     pub(crate) fn function(&mut self, def: EntityId, env: Option<Rc<Env>>) -> Result<String> {
         let key = FunctionKey {
+            unit: self.unit,
             definition: def,
             arguments: self.arguments_spelling(env.as_deref()),
         };
@@ -244,6 +286,7 @@ impl<'s> ProgramLowering<'s> {
         self.functions.insert(key, name.clone());
         self.queue.push(Pending {
             name: name.clone(),
+            unit: self.unit,
             definition: def,
             kind: PendingKind::Function,
             env,
@@ -261,6 +304,7 @@ impl<'s> ProgramLowering<'s> {
             _ => "default_constructor",
         };
         let key = FunctionKey {
+            unit: self.unit,
             definition: def,
             arguments: format!("({what})"),
         };
@@ -273,6 +317,7 @@ impl<'s> ProgramLowering<'s> {
         let env = self.sema.env_of(def);
         self.queue.push(Pending {
             name: name.clone(),
+            unit: self.unit,
             definition: def,
             kind,
             env,
@@ -405,12 +450,32 @@ impl<'s> ProgramLowering<'s> {
     /// The global holding a variable at namespace scope or a static data
     /// member, made with its constant initial value the first time.
     pub(crate) fn global(&mut self, e: EntityId, at: usize) -> Result<String> {
-        if let Some(name) = self.globals.get(&e) {
+        if let Some(name) = self.globals.get(&(self.unit, e)) {
             return Ok(name.clone());
         }
         let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
             return Err(LowerError::at(at, "not a variable"));
         };
+        // One with external linkage is one global in every unit, made in
+        // the unit that defines it.
+        let linkage = self.variable_linkage(e);
+        if let Some(spelling) = &linkage {
+            if let Some(name) = self.linked_globals.get(spelling).cloned() {
+                self.globals.insert((self.unit, e), name.clone());
+                return Ok(name);
+            }
+            if !self.defines_here(e)
+                && let Some((unit, def)) = self.defined_elsewhere(spelling, false)?
+            {
+                let def_at = self.parked[unit]
+                    .as_ref()
+                    .and_then(|s| s.entity(def).at)
+                    .unwrap_or(0);
+                let name = self.in_unit(unit, |p| p.global(def, def_at))?;
+                self.globals.insert((self.unit, e), name.clone());
+                return Ok(name);
+            }
+        }
         // The declaration that defines it, with its initializer.
         let mut def = e;
         if v.initializer.is_none() {
@@ -511,8 +576,11 @@ impl<'s> ProgramLowering<'s> {
             span: Span::EMPTY,
             constant: false,
         });
-        self.globals.insert(e, name.clone());
-        self.globals.insert(def, name.clone());
+        self.globals.insert((self.unit, e), name.clone());
+        self.globals.insert((self.unit, def), name.clone());
+        if let Some(spelling) = linkage {
+            self.linked_globals.insert(spelling, name.clone());
+        }
         if dynamic || constant_address {
             self.initialize_at_start(def, &spelling, dynamic);
         }

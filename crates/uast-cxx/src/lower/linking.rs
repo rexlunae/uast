@@ -1,0 +1,255 @@
+//! Translation units lowered together, as a linker joins them: a function
+//! or variable with external linkage that one unit declares and another
+//! defines is the defining unit's, under one name in the program.
+//!
+//! Each unit keeps its own [`Sema`](crate::sema::Sema), and one is lowered
+//! at a time: [`ProgramLowering::in_unit`] makes another unit the current
+//! one for a while. Declarations are matched across units by their linkage
+//! spelling: qualified name and parameter types, or the bare name of one
+//! with C linkage.
+
+use std::collections::HashMap;
+
+use super::{LowerError, ProgramLowering};
+use crate::sema::{EntityId, EntityKind, Type};
+use crate::syntax::Definition;
+
+type Result<T> = std::result::Result<T, LowerError>;
+
+impl ProgramLowering<'_> {
+    /// Runs `f` with unit `unit` current, then makes the unit current
+    /// before current again. An error from within is placed in `unit`.
+    pub(crate) fn in_unit<T>(
+        &mut self,
+        unit: usize,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if unit == self.unit {
+            return f(self);
+        }
+        let was = self.unit;
+        self.switch_to(unit);
+        let r = f(self);
+        self.switch_to(was);
+        r.map_err(|e| e.in_unit(unit))
+    }
+
+    fn switch_to(&mut self, unit: usize) {
+        let incoming = self.parked[unit].take().expect("a unit parked");
+        let outgoing = std::mem::replace(&mut self.sema, incoming);
+        self.parked[self.unit] = Some(outgoing);
+        self.unit = unit;
+    }
+
+    /// Whether more than one unit is lowered.
+    fn linked(&self) -> bool {
+        self.parked.len() > 1
+    }
+
+    /// Whether declaration `e` is reached from the unit only through an
+    /// anonymous namespace or a function's body: it has no linkage.
+    fn unit_local(&mut self, e: EntityId) -> bool {
+        let mut current = self.sema.entity(e).parent;
+        while let Some(c) = current {
+            match &self.sema.entity(c).kind {
+                EntityKind::Namespace { .. } if self.sema.entity(c).name.is_empty() => {
+                    return true;
+                }
+                EntityKind::Function(_) => return true,
+                _ => {}
+            }
+            current = self.sema.entity(c).parent;
+        }
+        false
+    }
+
+    /// Whether `e` is in an `extern "C"` block.
+    fn has_c_linkage(&self, e: EntityId) -> bool {
+        let mut current = self.sema.entity(e).parent;
+        while let Some(p) = current {
+            if matches!(self.sema.entity(p).kind, EntityKind::Linkage) {
+                return true;
+            }
+            current = self.sema.entity(p).parent;
+        }
+        false
+    }
+
+    /// Whether `e`'s parent is a namespace, the unit, or a linkage block.
+    fn at_namespace_scope(&self, e: EntityId) -> bool {
+        self.sema.entity(e).parent.is_some_and(|p| {
+            matches!(
+                self.sema.entity(p).kind,
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage
+            )
+        })
+    }
+
+    /// The spelling another unit's declaration of function `f` matches by,
+    /// when `f` has external linkage and is not a template's.
+    pub(crate) fn function_linkage(&mut self, f: EntityId) -> Option<String> {
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        if func.parameters.is_some() || self.sema.in_template_pattern(f) || self.unit_local(f) {
+            return None;
+        }
+        let namespace_scope = self.at_namespace_scope(f);
+        if func.is_static && namespace_scope {
+            return None;
+        }
+        if namespace_scope && self.has_c_linkage(f) {
+            return Some(format!("c {}", self.sema.entity(f).name));
+        }
+        let spelling = self.sema.qualified_spelling(f);
+        let signature = self.sema.signature(f)?;
+        Some(format!("fn {spelling} {signature:?}"))
+    }
+
+    /// The spelling another unit's declaration of variable `e` matches by,
+    /// when `e` has external linkage and more than one unit is lowered.
+    pub(crate) fn variable_linkage(&mut self, e: EntityId) -> Option<String> {
+        if !self.linked() {
+            return None;
+        }
+        let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+            return None;
+        };
+        if v.parameters.is_some()
+            || v.constexpr
+            || self.sema.in_template_pattern(e)
+            || self.unit_local(e)
+        {
+            return None;
+        }
+        let parent = self.sema.entity(e).parent?;
+        let external = match self.sema.entity(parent).kind {
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => {
+                // A `const` one is the unit's own unless declared `extern`.
+                !v.is_static && (v.is_extern || !self.is_const_object(e))
+            }
+            EntityKind::Record(_) => v.is_static,
+            _ => false,
+        };
+        if !external {
+            return None;
+        }
+        if self.has_c_linkage(e) {
+            return Some(format!("c {}", self.sema.entity(e).name));
+        }
+        Some(format!("var {}", self.sema.qualified_spelling(e)))
+    }
+
+    /// Whether variable `e`'s type is `const`, or an array of `const`.
+    fn is_const_object(&mut self, e: EntityId) -> bool {
+        let t = self.sema.declared_type(e);
+        let mut t = self.sema.canonical(t);
+        loop {
+            match self.sema.ty(t).clone() {
+                Type::Qualified { constant, .. } => return constant,
+                Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                    t = element;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether this unit defines variable `e`: it has an initializer or a
+    /// definition outside its class or namespace, or, at namespace scope,
+    /// it is not declared `extern`.
+    pub(crate) fn defines_here(&mut self, e: EntityId) -> bool {
+        let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+            return false;
+        };
+        v.initializer.is_some() || v.defined_outside || self.at_namespace_scope(e) && !v.is_extern
+    }
+
+    /// The declarations in the current unit with external linkage, by
+    /// their linkage spelling.
+    fn linkage_index(&mut self) -> &HashMap<String, Vec<EntityId>> {
+        if self.linkage[self.unit].is_none() {
+            let mut index: HashMap<String, Vec<EntityId>> = HashMap::new();
+            for i in 0..self.sema.entities.len() {
+                let e = EntityId(i as u32);
+                let spelling = match &self.sema.entity(e).kind {
+                    EntityKind::Function(_) => self.function_linkage(e),
+                    EntityKind::Variable(_) => self.variable_linkage(e),
+                    _ => None,
+                };
+                if let Some(s) = spelling {
+                    index.entry(s).or_default().push(e);
+                }
+            }
+            self.linkage[self.unit] = Some(index);
+        }
+        self.linkage[self.unit].as_ref().expect("made above")
+    }
+
+    /// The declarations matching `spelling` in unit `unit`.
+    pub(crate) fn declared_in(&mut self, unit: usize, spelling: &str) -> Result<Vec<EntityId>> {
+        self.in_unit(unit, |p| {
+            Ok(p.linkage_index().get(spelling).cloned().unwrap_or_default())
+        })
+    }
+
+    /// The unit other than the current one that defines what `spelling`
+    /// names, a function when `function`, and its defining declaration.
+    pub(crate) fn defined_elsewhere(
+        &mut self,
+        spelling: &str,
+        function: bool,
+    ) -> Result<Option<(usize, EntityId)>> {
+        for unit in 0..self.parked.len() {
+            if unit == self.unit {
+                continue;
+            }
+            for d in self.declared_in(unit, spelling)? {
+                let defines = self.in_unit(unit, |p| {
+                    Ok(if function {
+                        matches!(
+                            &p.sema.entity(d).kind,
+                            EntityKind::Function(f) if matches!(f.definition, Definition::Body(_))
+                        )
+                    } else {
+                        p.defines_here(d)
+                    })
+                })?;
+                if defines {
+                    return Ok(Some((unit, d)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether another unit defines function `f`, declared here.
+    pub(crate) fn defined_in_another_unit(&mut self, f: EntityId) -> bool {
+        if !self.linked() {
+            return false;
+        }
+        let Some(spelling) = self.function_linkage(f) else {
+            return false;
+        };
+        matches!(self.defined_elsewhere(&spelling, true), Ok(Some(_)))
+    }
+
+    /// The name a call of function `f`, declared here and not defined,
+    /// uses when another unit defines it.
+    pub(crate) fn linked_function(&mut self, f: EntityId) -> Result<Option<String>> {
+        if !self.linked() {
+            return Ok(None);
+        }
+        let Some(spelling) = self.function_linkage(f) else {
+            return Ok(None);
+        };
+        let Some((unit, def)) = self.defined_elsewhere(&spelling, true)? else {
+            return Ok(None);
+        };
+        self.in_unit(unit, |p| {
+            let env = p.sema.env_of(def);
+            p.function(def, env)
+        })
+        .map(Some)
+    }
+}

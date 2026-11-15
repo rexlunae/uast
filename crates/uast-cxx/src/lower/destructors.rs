@@ -39,6 +39,13 @@ impl Body<'_, '_> {
                 let env = self.p.sema.env_of(body);
                 return self.p.function(body, env);
             }
+            // Declared here, defined in another unit.
+            if f.kind == FunctionKind::Destructor
+                && f.definition == crate::syntax::Definition::None
+                && let Some(name) = self.p.linked_function(c)?
+            {
+                return Ok(name);
+            }
         }
         Ok(self.p.implicit(def, PendingKind::DefaultDestructor))
     }

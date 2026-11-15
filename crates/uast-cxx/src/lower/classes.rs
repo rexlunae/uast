@@ -44,10 +44,11 @@ impl Body<'_, '_> {
     pub(crate) fn needs_destruction(&mut self, def: EntityId) -> bool {
         let children = self.p.sema.entity(def).children.clone();
         for c in &children {
-            match &self.p.sema.entity(*c).kind {
+            match self.p.sema.entity(*c).kind.clone() {
                 EntityKind::Function(f) if f.kind == FunctionKind::Destructor => {
                     if matches!(f.definition, Definition::Body(_))
                         || self.p.sema.with_body(*c).is_some()
+                        || f.definition == Definition::None && self.p.defined_in_another_unit(*c)
                     {
                         return true;
                     }

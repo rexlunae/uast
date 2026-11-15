@@ -8,6 +8,8 @@ use crate::sema::{EntityId, Env};
 pub(crate) struct Pending {
     /// The name the call uses.
     pub(crate) name: String,
+    /// The translation unit whose declarations it is lowered from.
+    pub(crate) unit: usize,
     /// The declaration with its body; for a default constructor made for
     /// a class, the class's definition.
     pub(crate) definition: EntityId,

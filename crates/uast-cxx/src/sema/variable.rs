@@ -12,6 +12,9 @@ pub struct Variable {
     pub is_static: bool,
     /// Declared `extern`, or in a one-declaration `extern "C"`.
     pub is_extern: bool,
+    /// Defined by a declaration outside its class or namespace
+    /// (`int A::n = 1;`), which gave it its initializer, if any.
+    pub defined_outside: bool,
     /// A variable template's parameters.
     pub parameters: Option<Vec<EntityId>>,
     /// A variable template specialization's arguments, as written.

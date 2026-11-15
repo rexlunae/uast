@@ -6,22 +6,42 @@ use std::fmt;
 pub struct LowerError {
     /// The index of the unit's token the construct starts at.
     pub at: Option<usize>,
+    /// Which of the translation units lowered together `at` is in.
+    pub unit: usize,
     pub message: String,
+    /// Whether `unit` is set: by the innermost unit the error left.
+    pub(crate) placed: bool,
 }
 
 impl LowerError {
     pub(crate) fn at(at: usize, message: impl Into<String>) -> Self {
         Self {
             at: Some(at),
+            unit: 0,
             message: message.into(),
+            placed: false,
         }
     }
 
     pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
             at: None,
+            unit: 0,
             message: message.into(),
+            placed: false,
         }
+    }
+}
+
+impl LowerError {
+    /// The error, its token in translation unit `unit` unless an inner
+    /// unit's already.
+    pub(crate) fn in_unit(mut self, unit: usize) -> Self {
+        if !self.placed {
+            self.unit = unit;
+            self.placed = true;
+        }
+        self
     }
 }
 

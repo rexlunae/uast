@@ -383,6 +383,12 @@ impl Builder {
                             && let Definition::Body(_) = d.definition
                         {
                             self.out_of_class(sema, name, &d, parent, parameters.clone());
+                        } else if !matches!(d.ty, TypeName::Function(_))
+                            && !specifiers.typedef
+                            && parameters.is_none()
+                            && self.outer_headers.is_empty()
+                        {
+                            out_of_class_variable(sema, name, &d, parent);
                         }
                         continue;
                     }
@@ -463,6 +469,7 @@ impl Builder {
                             constexpr: specifiers.constexpr,
                             is_static: specifiers.static_,
                             is_extern: specifiers.extern_,
+                            defined_outside: false,
                             parameters: parameters.clone(),
                             written_arguments: name.last().arguments.clone().map(Rc::from),
                         }))
@@ -940,6 +947,47 @@ impl Builder {
             sema.specialized_members.push((id, prefix, written_in));
         } else {
             sema.out_of_class.push(id);
+        }
+    }
+}
+
+/// A variable defined outside the class or namespace that declares it
+/// (`int A::n = 1;`): the declaration gets its initializer, and an array
+/// declared without a bound its bound.
+fn out_of_class_variable(
+    sema: &mut Sema,
+    name: &Name,
+    d: &crate::syntax::Declarator,
+    written_in: EntityId,
+) {
+    let prefix = Name {
+        global: name.global,
+        parts: name.parts[..name.parts.len() - 1].to_vec(),
+    };
+    if prefix.parts.iter().any(|p| p.arguments.is_some()) {
+        return;
+    }
+    let Some(p) = sema.find_scope_entity(&prefix, written_in) else {
+        return;
+    };
+    let owner = sema.definition(p).unwrap_or(p);
+    let member = spelling(name);
+    let declared = sema
+        .lookup_in(owner, &member)
+        .into_iter()
+        .find(|e| matches!(sema.entity(*e).kind, EntityKind::Variable(_)));
+    let Some(decl) = declared else {
+        return;
+    };
+    if let EntityKind::Variable(v) = &mut sema.entity_mut(decl).kind {
+        v.defined_outside = true;
+        if d.initializer.is_some() {
+            v.initializer = d.initializer.clone();
+        }
+        if matches!(&*v.ty, TypeName::Array(_, None))
+            && matches!(&d.ty, TypeName::Array(_, Some(_)))
+        {
+            v.ty = Rc::new(d.ty.clone());
         }
     }
 }

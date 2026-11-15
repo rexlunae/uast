@@ -37,6 +37,7 @@ impl ProgramLowering<'_> {
         self.deducing.push(key);
         let pending = Pending {
             name: String::new(),
+            unit: self.unit,
             definition: def,
             kind: PendingKind::Function,
             env: env.clone(),

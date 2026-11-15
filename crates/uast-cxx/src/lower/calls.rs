@@ -166,11 +166,20 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        // A function declared here and defined in another unit linked
+        // with this one is that unit's.
+        let defined_here = dynamic || self.p.sema.with_body(f).is_some();
+        let linked = if defined_here {
+            None
+        } else {
+            self.p.linked_function(f)?
+        };
         // A C function declared and not defined is the host's: the C
         // library, which the evaluator's hooks run.
         let (def, external) = match self.p.sema.with_body(f) {
             _ if dynamic => (f, false),
             Some(def) => (def, false),
+            None if linked.is_some() => (f, false),
             None if self.is_allocation_function(f) => {
                 let new = self.p.sema.entity(f).name.starts_with("operatornew");
                 return self.allocation_call(new, args, at, out);
@@ -229,6 +238,8 @@ impl Body<'_, '_> {
         }
         let function = if dynamic {
             self.p.dispatcher(f, false)
+        } else if let Some(name) = linked.clone() {
+            name
         } else if external {
             self.external(def, &ft, &callee, at)?
         } else {
@@ -242,7 +253,7 @@ impl Body<'_, '_> {
             FunctionKind::Constructor | FunctionKind::Destructor => None,
             _ => {
                 let t = self.p.sema.result_type(def, &ft.result, &callee);
-                if t == self.p.sema.pending_result() && !dynamic && !external {
+                if t == self.p.sema.pending_result() && !dynamic && !external && linked.is_none() {
                     Some(self.p.deduce_result(def, env.clone(), at)?)
                 } else {
                     Some(t)
