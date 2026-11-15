@@ -613,7 +613,22 @@ impl Sema {
     /// Whether a function can be called with arguments: how well each
     /// argument converts (0 exact, 1 promotion, 2 conversion, 3
     /// user-defined, 4 ellipsis), and its result type.
-    fn viable(
+    pub(crate) fn viable(
+        &mut self,
+        f: EntityId,
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+    ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
+        // The candidate's types are read where it is declared: the
+        // caller's requires-expression parameters and locals are not
+        // in scope there, and its own parameters may share their names.
+        let outer = std::mem::take(&mut self.named_types);
+        let r = self.viable_inner(f, explicit, args);
+        self.named_types = outer;
+        r
+    }
+
+    fn viable_inner(
         &mut self,
         f: EntityId,
         explicit: Option<&[Arg]>,
@@ -807,6 +822,11 @@ impl Sema {
         let (at, category) = a;
         if let Type::InitList(items) = self.ty(at).clone() {
             return self.deduce_list(p, &items, params, b);
+        }
+        // A function's name deduces nothing: its parameter is deduced from
+        // the other arguments, and then chooses the function.
+        if let Type::Overloaded(_) = self.ty(at) {
+            return true;
         }
         let pc = match *self.ty(p) {
             Type::Elaborated { named, .. } => named,
@@ -1039,6 +1059,11 @@ impl Sema {
     /// how a reference binding or pointer conversion qualifies: see
     /// [`qualification`](Self::qualification).
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
+        // A function's name, for a pointer or reference to a function of
+        // its type: an exact match.
+        if let Type::Overloaded(candidates) = self.ty(a.0).clone() {
+            return self.resolve_overloaded(&candidates, p).map(|_| 0);
+        }
         if let Type::InitList(items) = self.ty(a.0).clone() {
             let r = self.list_rank(p, &items)?;
             let target = self.list_target(p);
@@ -1285,6 +1310,32 @@ impl Sema {
         let pu = self.unqualified(referee);
         let ac = self.canonical(at);
         let au = self.unqualified(ac);
+        // A reference binds directly to an object of its type, or of a
+        // class derived from it, only as qualified as it is or more:
+        // `M&` not to a `const M`. A scalar prvalue has no qualifiers to
+        // keep; another type may still convert, by a conversion function
+        // whose result is then what binds.
+        let direct = pu == au
+            || match (self.record_of(pu), self.record_of(au)) {
+                (Some(base), Some(derived)) => self.derives_from(derived, base),
+                _ => false,
+            };
+        // Nor does a non-const lvalue reference bind to the temporary a
+        // built-in conversion makes: only a class's conversion function
+        // can give it an lvalue of another type.
+        if reference == Some(true) && !referee_const && !direct && self.record_of(au).is_none() {
+            return None;
+        }
+        if reference.is_some()
+            && direct
+            && (category != Category::PRValue || self.record_of(au).is_some())
+        {
+            let (a_const, a_volatile) = self.object_qualifiers(ac);
+            let (r_const, r_volatile) = self.object_qualifiers(referee);
+            if a_const && !r_const || a_volatile && !r_volatile {
+                return None;
+            }
+        }
         if pu == au {
             return Some(0);
         }
@@ -1379,6 +1430,19 @@ impl Sema {
 impl Sema {
     /// The `const` and `volatile` on a canonical type, and the type
     /// without them.
+    /// Whether an object of type `t` is `const` and `volatile`: an
+    /// array is as its elements are.
+    fn object_qualifiers(&mut self, t: TypeId) -> (bool, bool) {
+        let (c, v, inner) = self.qualifiers(t);
+        match *self.ty(inner) {
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                let (ec, ev) = self.object_qualifiers(element);
+                (c || ec, v || ev)
+            }
+            _ => (c, v),
+        }
+    }
+
     fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
         let c = self.canonical(t);
         match *self.ty(c) {

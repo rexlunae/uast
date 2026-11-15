@@ -376,3 +376,65 @@ int main() {
         &[("streams.h", header), ("made.cc", made), ("main.cc", used)],
     );
 }
+
+#[test]
+fn special_members_defaulted_outside_their_class_in_another_unit() {
+    // Chromium's `FilePath`: its copy and move constructors and
+    // assignments and its destructor declared in the class and defined
+    // `= default` in its own file.
+    let header = r#"
+#pragma once
+int note(int k);
+struct Text {
+    int n;
+    Text(int k) : n(k) {}
+    Text(const Text& o) : n(o.n + 1) { note(1); }
+    Text& operator=(const Text& o) { n = o.n + 10; note(2); return *this; }
+    ~Text() { note(3); }
+};
+struct Path {
+    Text text;
+    int extra;
+    explicit Path(int k);
+    Path(const Path& that);
+    Path(Path&& that) noexcept;
+    ~Path();
+    Path& operator=(const Path& that);
+    Path& operator=(Path&& that) noexcept;
+};
+Path make(int k);
+"#;
+    let made = r#"
+#include "path.h"
+int trace = 0;
+int note(int k) { trace = (trace * 7 + k) % 100003; return trace; }
+Path::Path(int k) : text(k), extra(k * 2) {}
+Path::Path(const Path& that) = default;
+Path::Path(Path&& that) noexcept = default;
+Path::~Path() = default;
+Path& Path::operator=(const Path& that) = default;
+Path& Path::operator=(Path&& that) noexcept = default;
+Path make(int k) { return Path(k + 1); }
+"#;
+    let used = r#"
+#include "path.h"
+extern int trace;
+int main() {
+    int r = 0;
+    {
+        Path p(4);
+        Path q = p;
+        r += q.text.n + q.extra;
+        p = make(7);
+        r += p.text.n * 3 + p.extra;
+        q = p;
+        r += q.text.n;
+    }
+    return (r + trace) % 251;
+}
+"#;
+    same(
+        "defaulted_outside",
+        &[("path.h", header), ("made.cc", made), ("used.cc", used)],
+    );
+}

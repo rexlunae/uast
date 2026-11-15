@@ -187,6 +187,8 @@ impl<'a> Simplifier<'a> {
                 UnaryOp::Negate | UnaryOp::BitNot => self.type_of(operand),
             },
             ExpressionKind::Call { function, .. } => self.returns.get(function).copied(),
+            ExpressionKind::FunctionAddress { .. } => Some(ValueType::Pointer),
+            ExpressionKind::CallAddress { return_type, .. } => Some(*return_type),
             ExpressionKind::Convert { to, .. } => Some(*to),
             ExpressionKind::Load { value_type, .. } => Some(*value_type),
             ExpressionKind::Record { value_type, .. }
@@ -316,6 +318,14 @@ impl<'a> Simplifier<'a> {
                     self.expression(argument) | changed
                 })
             }
+            ExpressionKind::FunctionAddress { .. } => false,
+            ExpressionKind::CallAddress {
+                address, arguments, ..
+            } => arguments
+                .iter_mut()
+                .fold(self.expression(address), |changed, argument| {
+                    self.expression(argument) | changed
+                }),
             ExpressionKind::Convert { value, .. } => self.expression(value),
             ExpressionKind::Load { address, .. } => self.expression(address),
             // Bodies with these are not simplified.

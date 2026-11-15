@@ -2460,6 +2460,143 @@ int main() {
 }
 
 #[test]
+fn copies_and_moves_member_by_member() {
+    // The copy and move constructors and assignments a class has without
+    // one written, or written `= default` in it or outside it: its bases
+    // and members copied or moved one by one, by their own; a class
+    // declaring a destructor is copied where it would be moved.
+    same(
+        "member_copies",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 19 + k) % 100003; }
+struct Str {
+    int n;
+    Str(int k) : n(k) {}
+    Str(const Str& o) : n(o.n) { note(1); }
+    Str(Str&& o) : n(o.n) { o.n = 0; note(2); }
+    Str& operator=(const Str& o) { n = o.n; note(3); return *this; }
+    Str& operator=(Str&& o) { n = o.n; o.n = -1; note(4); return *this; }
+    ~Str() { note(5); }
+};
+struct Base { Str s; int b = 7; Base(int k) : s(k) {} };
+struct Plain : Base {
+    Str t;
+    int arr[3] = {1, 2, 3};
+    int& ref;
+    Plain(int k, int& r) : Base(k), t(k + 1), ref(r) {}
+};
+struct Holder {
+    Str s;
+    int x;
+    Holder(int k) : s(k), x(k * 2) {}
+    ~Holder() { note(6); }
+};
+struct Defaulted {
+    Str s;
+    Defaulted(int k) : s(k) {}
+    Defaulted(const Defaulted&) = default;
+    Defaulted(Defaulted&&) = default;
+    Defaulted& operator=(const Defaulted&) = default;
+    Defaulted& operator=(Defaulted&&);
+};
+Defaulted& Defaulted::operator=(Defaulted&&) = default;
+struct Assigned { Str s; int v; Assigned(int k) : s(k), v(k) {} };
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+int main() {
+    int r = 0;
+    int target = 40;
+    {
+        Plain p(3, target);
+        Plain q = p;
+        r += q.s.n + q.t.n + q.b + q.arr[2] + q.ref;
+        Plain m = move(p);
+        r += m.s.n * 2 + p.s.n + m.t.n;
+        q.ref = 41;
+        r += target;
+    }
+    {
+        Holder h(5);
+        Holder i = move(h);
+        r += i.s.n + h.s.n + i.x;
+    }
+    {
+        Defaulted d(8);
+        Defaulted e = d;
+        Defaulted f = move(d);
+        r += e.s.n + f.s.n + d.s.n;
+        e = f;
+        f = move(e);
+        r += e.s.n * 3 + f.s.n;
+    }
+    {
+        Assigned a(2), b(9);
+        a = b;
+        r += a.s.n + a.v;
+        a = move(b);
+        r += b.s.n + a.v;
+        Assigned c(1);
+        (c = a).v += 100;
+        r += c.v;
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn functions_as_values_and_calls_through_pointers() {
+    // A function's name where a pointer or reference to a function is
+    // initialized; a template deduced from the pointer's type, as
+    // `stream << std::endl` deduces `endl`; calls through pointers kept
+    // in variables, members and arrays; results of class type.
+    same(
+        "function_pointers",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 23 + k) % 100003; }
+template <class C> struct Stream {
+    int written = 0;
+    Stream& operator<<(int v) { written = written * 10 + v; return *this; }
+    Stream& operator<<(Stream& (*manipulator)(Stream&)) { return manipulator(*this); }
+};
+template <class C> Stream<C>& endl(Stream<C>& s) { s.written = s.written * 10 + 9; note(1); return s; }
+int twice(int x) { return x * 2; }
+int square(int x) { return x * x; }
+int apply(int (*f)(int), int v) { return f(v) + 1; }
+int apply_ref(int (&f)(int), int v) { return f(v) + 2; }
+struct Pair { int a, b; };
+Pair make(int x) { Pair p{x, x + 1}; return p; }
+struct Table { int (*op)(int); int bias; };
+void hello() { note(7); }
+int main() {
+    int r = 0;
+    Stream<char> s;
+    s << 3 << endl << 4;
+    r += s.written;
+    r += apply(twice, 5) + apply(&square, 4) + apply_ref(square, 3);
+    int (*f)(int) = twice;
+    r += f(10) + (*f)(1);
+    f = &square;
+    r += f(6);
+    Table t[2] = {{twice, 1}, {square, 2}};
+    for (int i = 0; i < 2; i++) r += t[i].op(i + 3) + t[i].bias;
+    Pair (*m)(int) = make;
+    Pair p = m(8);
+    r += p.a + p.b;
+    void (*h)() = hello;
+    if (h != nullptr) h();
+    int (*none)(int) = nullptr;
+    if (!none) r += 1;
+    r += (f == &square) + (f != twice) * 2;
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn streams_shaped_as_libcxx_lays_them_out_run() {
     // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
     // stream deriving from it with a buffer member, `iostream` joining
@@ -2627,5 +2764,158 @@ int main() {
     assert_eq!(
         evaluated(source),
         Ok(10 + 3 + 500 + 1000 + 90000 + 27 + 12 + 2 + 11_000_000 + 600_000_000)
+    );
+}
+
+#[test]
+fn copies_read_const_moves_move_arrays_and_calls_read_their_callee_first() {
+    // A defaulted or implicit copy reads the other object's members as
+    // `const`, so `M(const M&)` is chosen over `M(M&)`; a move moves an
+    // array member's elements; a call through a pointer reads the
+    // pointer before its arguments change it; `&f` of an overloaded `f`
+    // is chosen by the pointer it initializes.
+    same(
+        "const_copies_and_callees",
+        r#"
+struct M {
+    int k;
+    M(int v) : k(v) {}
+    M(M&) : k(1) {}
+    M(const M&) : k(2) {}
+    M& operator=(M&) { k = 10; return *this; }
+    M& operator=(const M&) { k = 20; return *this; }
+};
+struct H {
+    M m;
+    H(int v) : m(v) {}
+    H(const H&) = default;
+    H& operator=(const H&) = default;
+};
+struct I { M m; };
+// A copy declared from a non-const reference, an implicit one that a
+// member makes non-const, and a `mutable` member read as it is.
+struct HN { M m; HN(int v) : m(v) {} HN(HN&) = default; };
+struct N { int k; N(int v) : k(v) {} N(N&) : k(9) {} };
+struct J { N n; };
+struct Q { mutable M m; Q(int v) : m(v) {} Q(const Q&) = default; };
+int stored = 6;
+struct Box { operator int&() const { return stored; } };
+int read(int& x) { return x; }
+struct T {
+    int n;
+    T(int v) : n(v) {}
+    T(const T& o) : n(o.n + 100) {}
+    T(T&& o) : n(o.n + 1) {}
+};
+struct A { T ts[2] = {T(1), T(2)}; };
+template <class X> X&& move(X& x) { return static_cast<X&&>(x); }
+int twice(int x) { return x * 2; }
+int square(int x) { return x * x; }
+template <class X> struct Bare { using type = X; };
+template <class X> struct Bare<X&> { using type = X; };
+template <class X> X&& fwd(typename Bare<X>::type& x) { return static_cast<X&&>(x); }
+template <class X> X&& declared();
+struct G { int v; int get() { return v; } };
+// `const J&` with `J` a reference is `J`: no `const` reaches `G`.
+template <class J> int through(const J& j) { return fwd<J>(j).get(); }
+template <class J> auto typed() -> decltype(fwd<J>(declared<const J&>()).get()) { return 4; }
+int (*fp)(int) = twice;
+int change() { fp = square; return 3; }
+int over(int x) { return x + 1; }
+int over(double x) { return 7; }
+int main() {
+    int r = 0;
+    H h(5);
+    H g = h;
+    r += g.m.k;
+    g = h;
+    r += g.m.k;
+    I a{M(3)};
+    I b = a;
+    r += b.m.k * 3;
+    b = a;
+    r += b.m.k;
+    A x;
+    A y = move(x);
+    r += y.ts[0].n + y.ts[1].n * 2;
+    A z = y;
+    r += z.ts[0].n;
+    r += fp(change());
+    r += fp(2);
+    int (*p)(int) = &over;
+    int (*q)(double) = &over;
+    r += p(4) + q(1.0);
+    G gv{2};
+    const M cm(3);
+    M dm = cm;
+    r += through<G&>(gv) * 5 + typed<G&>() + dm.k * 7;
+    HN hn(4);
+    HN hn2 = hn;
+    J ja{N(1)};
+    J jb = ja;
+    Q qa(2);
+    Q qb = qa;
+    const Box cb{};
+    r += hn2.m.k * 11 + jb.n.k * 13 + qb.m.k * 17 + read(cb) * 19;
+    return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn copies_follow_their_parameters_and_references_bind_only_lvalues() {
+    // A non-const lvalue reference takes no temporary a built-in
+    // conversion makes; a copy does not look through reference members,
+    // which may refer back to the class; a copy assignment taking its
+    // class by value takes a `const` source.
+    same(
+        "copy_parameters_and_bindings",
+        r#"
+int pick(int&) { return 1; }
+int pick(const long&) { return 2; }
+struct M {
+    int k;
+    M(int v) : k(v) {}
+    M(M&) : k(1) {}
+    M(const M&) : k(2) {}
+};
+struct N { int k; N(int v) : k(v) {} N(N&) : k(9) {} };
+struct B;
+struct A { B& b; M m; A(B& x, int v) : b(x), m(v) {} };
+struct B { A& a; int k; B(A& x) : a(x), k(0) {} };
+struct R { N& n; M m; R(N& x, int v) : n(x), m(v) {} };
+struct X {
+    int k;
+    X(int v) : k(v) {}
+    X& operator=(X&) { k = 10; return *this; }
+    X& operator=(const X&) { k = 20; return *this; }
+};
+struct V { int v; V(int a) : v(a) {} V& operator=(V o) { v = o.v + 5; return *this; } };
+struct NA { int k; NA(int v) : k(v) {} NA& operator=(NA&) { k = 30; return *this; } };
+struct U { V v; X x; };
+struct W { V v; NA na; X x; };
+int main() {
+    int r = 0;
+    const short s = 1;
+    r += pick(s);
+    // `A` and `B` refer to each other; `c0.b` is bound to storage only.
+    alignas(B) char storage[sizeof(B)];
+    A c0(*reinterpret_cast<B*>(storage), 3);
+    A c = c0;
+    r += c.m.k * 3 + (&c.b == &c0.b);
+    N n(5);
+    R ra(n, 6);
+    R rb = ra;
+    r += rb.m.k * 5 + rb.n.k;
+    U u1{V(1), X(2)}, u2{V(3), X(4)};
+    u1 = u2;
+    r += u1.v.v + u1.x.k;
+    W w1{V(1), NA(2), X(3)}, w2{V(4), NA(5), X(6)};
+    w1 = w2;
+    r += w1.v.v + w1.na.k + w1.x.k;
+    return r % 251;
+}
+"#,
     );
 }

@@ -614,6 +614,24 @@ impl<'a> Checker<'a> {
                 }
                 Some(return_type)
             }
+            ExpressionKind::FunctionAddress { name } => {
+                if !self.functions.contains_key(name.as_str()) {
+                    self.error(expression.span, &format!("unknown function {name:?}"));
+                }
+                Some(T::Pointer)
+            }
+            ExpressionKind::CallAddress {
+                address,
+                arguments,
+                return_type,
+            } => {
+                self.expect(address, T::Pointer);
+                for argument in arguments {
+                    self.expression(argument);
+                }
+                self.check_type(*return_type, expression.span);
+                Some(*return_type)
+            }
             ExpressionKind::Convert { to, value } => {
                 self.check_type(*to, expression.span);
                 let from = self.expression(value)?;
@@ -965,7 +983,9 @@ impl Checker<'_> {
 /// name is one when it is in `named`, the program's named constants.
 fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
     match &e.kind {
-        ExpressionKind::Literal(_) | ExpressionKind::Zero(_) => true,
+        ExpressionKind::Literal(_)
+        | ExpressionKind::Zero(_)
+        | ExpressionKind::FunctionAddress { .. } => true,
         ExpressionKind::Record { fields, .. } => {
             fields.iter().all(|(_, f)| constant(f, true, named))
         }
@@ -1000,6 +1020,7 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
                 && constant(else_value, pointer, named)
         }
         ExpressionKind::Call { .. }
+        | ExpressionKind::CallAddress { .. }
         | ExpressionKind::Load { .. }
         | ExpressionKind::Field { .. }
         | ExpressionKind::Index { .. }

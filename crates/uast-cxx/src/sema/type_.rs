@@ -78,6 +78,10 @@ pub enum Type {
     /// parameter it initializes is chosen: its items' types and value
     /// categories. No object has this type.
     InitList(Rc<[(TypeId, super::Category)]>),
+    /// What naming a function, or functions overloaded, gives as an
+    /// argument, before the parameter it initializes chooses one of them:
+    /// the candidates. No object has this type.
+    Overloaded(Rc<[EntityId]>),
     Vector {
         element: TypeId,
         bytes: u64,

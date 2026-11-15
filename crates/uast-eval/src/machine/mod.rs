@@ -69,6 +69,8 @@ fn needs(program: &Program) -> bool {
                 &e.kind,
                 K::Load { .. }
                     | K::Address(_)
+                    | K::FunctionAddress { .. }
+                    | K::CallAddress { .. }
                     | K::Literal(uast_semantic::Literal::Fixed { .. })
                     | K::Convert {
                         to: ValueType::Fixed { .. } | ValueType::Pointer,

@@ -333,3 +333,40 @@ fn a_long_chain_of_callers_narrows_throughout() {
         text(&program, "f")
     );
 }
+
+#[test]
+fn a_function_whose_address_is_taken_keeps_its_parameters_types() {
+    // `h` reads its parameters only as low bits, which would narrow them,
+    // but `f` calls it through its address as taking what it declares.
+    let byte = fixed(8, Signedness::Unsigned);
+    let low = |n: &str| convert(WORD, convert(byte, name(n)));
+    let before = Program {
+        functions: vec![
+            function(
+                "h",
+                &["x", "y"],
+                vec![give(binary(BinaryOp::Add, low("x"), low("y")))],
+            ),
+            function(
+                "f",
+                &["x", "y"],
+                vec![give(e(ExpressionKind::CallAddress {
+                    address: Box::new(e(ExpressionKind::FunctionAddress { name: "h".into() })),
+                    arguments: vec![name("x"), name("y")],
+                    return_type: WORD,
+                }))],
+            ),
+        ],
+        ..Default::default()
+    };
+    before.check().unwrap();
+    let mut after = before.clone();
+    after.simplify();
+    after.infer_types();
+    after.check().unwrap();
+    assert!(
+        text(&after, "h").starts_with("fn h(x: u64, y: u64) -> u32"),
+        "{}",
+        text(&after, "h")
+    );
+}
