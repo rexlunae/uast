@@ -1623,6 +1623,7 @@ int copies = 0;
 struct C { C() {} C(const C&) { ++copies; } int v = 4; };
 int counter() { static int s = 3; auto g = [=] { return ++s; }; g(); return s; }
 struct W { operator int() const { return 3; } };
+template <int N> struct Box { int n = N; };
 int n0 = 1;
 int bounded[] = {n0 < 2, 3 > 2};
 namespace q { template <class A, class B> int f2() { return 1; } }
@@ -1647,6 +1648,7 @@ int main() {
     int p = 6, q = 7;
     r += [=] { return p * q; }() + [=] { { int x = 1; (void)x; } return x; }();
     r += [=](long x) { return (int)sizeof(x) + (int)x; }(2) * 11;
+    r += [=] { alignas(8) C c; Box<2> x; return c.v + x.n; }() * 13 + copies * 17;
     return (r + x) % 251;
 }
 "#,

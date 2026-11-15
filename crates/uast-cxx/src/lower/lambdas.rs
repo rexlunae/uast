@@ -234,14 +234,38 @@ impl Body<'_, '_> {
         {
             return false;
         }
-        (first..at).all(|i| {
+        // Inside template arguments, attributes and `alignas(...)` or
+        // `decltype(...)`, anything; outside them, only a type's tokens.
+        let mut nested = 0i32;
+        let mut angles = 0i32;
+        for i in first..at {
             let t = &self.p.sema.tokens[i];
-            t.kind == TokenKind::Identifier
-                || matches!(
-                    &*t.text,
-                    "::" | "<" | ">" | ">>" | "," | "*" | "&" | "&&" | "..."
-                )
-        })
+            match &*t.text {
+                "(" | "[" => {
+                    let opener = if i > first { self.text(i - 1) } else { "" };
+                    if nested == 0
+                        && t.is("(")
+                        && !matches!(
+                            opener,
+                            "alignas" | "_Alignas" | "decltype" | "__attribute__"
+                        )
+                    {
+                        return false;
+                    }
+                    nested += 1;
+                }
+                ")" | "]" => nested -= 1,
+                _ if nested > 0 => {}
+                "<" => angles += 1,
+                ">" => angles -= 1,
+                ">>" => angles -= 2,
+                _ if angles > 0 => {}
+                _ if t.kind == TokenKind::Identifier => {}
+                "::" | "," | "*" | "&" | "&&" | "..." => {}
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,
