@@ -212,10 +212,14 @@ impl Sema {
             if !out.is_empty() {
                 out.push(' ');
             }
-            if text.contains(' ') {
-                out.push('(');
+            // An expression with an operator binding more loosely than
+            // where it goes is parenthesized, as written it would be; a
+            // type (`$0 *`) is not, so that `T*` with `T` standing for
+            // `$0 *` spells as `$0 * *` does.
+            if needs_parentheses(text) {
+                out.push_str("( ");
                 out.push_str(text);
-                out.push(')');
+                out.push_str(" )");
             } else {
                 out.push_str(text);
             }
@@ -224,25 +228,80 @@ impl Sema {
     }
 }
 
+/// Whether a mapping's spelling, its tokens separated by spaces, has an
+/// operator outside brackets that binds more loosely than `*`: an
+/// expression to parenthesize where it is substituted.
+fn needs_parentheses(spelled: &str) -> bool {
+    let tokens: Vec<&str> = spelled.split(' ').collect();
+    let mut depth = 0i32;
+    for (i, t) in tokens.iter().enumerate() {
+        match *t {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            "+" | "-" | "/" | "%" | "==" | "!=" | "<=" | ">=" | "||" | "|" | "^" | "?" | "="
+            | "," | "<=>"
+                if depth == 0 && i > 0 =>
+            {
+                return true;
+            }
+            // `T&&` is a type; `a && b` an expression.
+            "&&" if depth == 0 && i > 0 && i + 1 < tokens.len() => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether the conjunction of `left` implies the disjunction of `right`:
 /// the sequent `left ⊢ right`, decomposed until only atoms are left on
 /// both sides, which holds where an atom is on both.
-fn entails(mut left: Vec<&Normal>, mut right: Vec<&Normal>) -> bool {
+fn entails(left: Vec<&Normal>, right: Vec<&Normal>) -> bool {
+    let mut l = vec![];
+    for n in left {
+        add(&mut l, n);
+    }
+    let mut r = vec![];
+    for n in right {
+        add(&mut r, n);
+    }
+    sequent(l, r)
+}
+
+/// Adds `n` to one side of a sequent, once.
+fn add<'n>(side: &mut Vec<&'n Normal>, n: &'n Normal) {
+    if !side.contains(&n) {
+        side.push(n);
+    }
+}
+
+/// [`entails`] over sides without repeats. An atom on both sides proves
+/// it before any branching; each branch adds one formula to a side.
+fn sequent(mut left: Vec<&Normal>, mut right: Vec<&Normal>) -> bool {
+    if left
+        .iter()
+        .any(|l| matches!(l, Normal::Atom(_)) && right.contains(l))
+    {
+        return true;
+    }
     // A conjunction on the left and a disjunction on the right give their
     // parts to the same sequent.
     if let Some(i) = left.iter().position(|n| matches!(n, Normal::And(_))) {
         let Normal::And(parts) = left.swap_remove(i) else {
             unreachable!()
         };
-        left.extend(parts.iter());
-        return entails(left, right);
+        for p in parts {
+            add(&mut left, p);
+        }
+        return sequent(left, right);
     }
     if let Some(i) = right.iter().position(|n| matches!(n, Normal::Or(_))) {
         let Normal::Or(parts) = right.swap_remove(i) else {
             unreachable!()
         };
-        right.extend(parts.iter());
-        return entails(left, right);
+        for p in parts {
+            add(&mut right, p);
+        }
+        return sequent(left, right);
     }
     // A disjunction on the left and a conjunction on the right: each part
     // its own sequent, all of which must hold.
@@ -252,8 +311,8 @@ fn entails(mut left: Vec<&Normal>, mut right: Vec<&Normal>) -> bool {
         };
         return parts.iter().all(|p| {
             let mut l = left.clone();
-            l.push(p);
-            entails(l, right.clone())
+            add(&mut l, p);
+            sequent(l, right.clone())
         });
     }
     if let Some(i) = right.iter().position(|n| matches!(n, Normal::And(_))) {
@@ -262,9 +321,9 @@ fn entails(mut left: Vec<&Normal>, mut right: Vec<&Normal>) -> bool {
         };
         return parts.iter().all(|p| {
             let mut r = right.clone();
-            r.push(p);
-            entails(left.clone(), r)
+            add(&mut r, p);
+            sequent(left.clone(), r)
         });
     }
-    left.iter().any(|l| right.contains(l))
+    false
 }

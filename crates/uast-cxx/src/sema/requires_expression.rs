@@ -259,7 +259,26 @@ impl Sema {
         if ev.pos != tokens.end {
             return Met::No;
         }
-        let written = name.parts.last_mut().and_then(|p| p.arguments.take());
+        let mut written = name.parts.last_mut().and_then(|p| p.arguments.take());
+        // Its arguments are read where the template's parameters are seen
+        // (`C<U*>`, `U` an earlier parameter), as types or expressions.
+        if written.is_some() && ctx.scope != outer.scope {
+            let mut inner = Evaluator {
+                sema: self,
+                pos: tokens.start,
+                end: tokens.end,
+                ctx: ctx.clone(),
+                locals: Rc::default(),
+                dry: false,
+                this: None,
+            };
+            if let Ok(mut n) = inner.read_name()
+                && inner.pos == tokens.end
+                && let Some(w) = n.parts.last_mut().and_then(|p| p.arguments.take())
+            {
+                written = Some(w);
+            }
+        }
         let Some((Found::Entity(concept), _)) = self.resolve_name(&name, outer) else {
             return Met::No;
         };

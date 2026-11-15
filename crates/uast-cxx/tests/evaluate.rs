@@ -2992,3 +2992,70 @@ int main() { return f(1) + g(1) + h(1) + k<unsigned>() + m(1); }
 "#,
     );
 }
+
+#[test]
+fn equal_mappings_match_however_reached_and_repeats_are_checked_once() {
+    // A mapping reached through another concept spells as one written
+    // directly; a defaulted argument given explicitly is the default; a
+    // specialization declared from outside its namespace reads its
+    // arguments where it is written; thirty repeats of a disjunction are
+    // checked once.
+    same(
+        "constraint_mappings_reached",
+        r#"
+template <class T, class U = int> concept A = sizeof(T) > 0;
+template <class T> requires A<T> int f(T) { return 1; }
+template <class T> requires(A<T, int> && sizeof(T) > 1) int f(T) { return 2; }
+template <class T> concept P = sizeof(T) > 0;
+template <class T> concept Q = P<T*>;
+template <class T> requires P<T**> int g(T) { return 1; }
+template <class T> requires(Q<T*> && sizeof(T) > 1) int g(T) { return 4; }
+template <int N> concept Even = N % 2 == 0;
+template <int N> concept Next = Even<(N + 1) * 2>;
+template <int N> requires Even<(N + 1) * 2> int e() { return 1; }
+template <int N> requires(Next<N> && N > 0) int e() { return 8; }
+struct X {};
+namespace n { struct X {}; template <class T> inline constexpr int v = 0; }
+template <> inline constexpr int n::v<X> = 16;
+template <class T> concept L = sizeof(T) > 1;
+template <class T> concept R = sizeof(T) > 2;
+template <class T> concept LR = L<T> || R<T>;
+template <class T> requires(LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T>
+  && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T>
+  && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T>
+  && sizeof(T) > 3) int h(T) { return 32; }
+template <class T> requires LR<T> int h(T) { return 64; }
+int main() { return f(1) + g(1) + e<3>() + n::v<n::X> + n::v<X> + h(1); }
+"#,
+    );
+}
+
+#[test]
+fn type_constraint_arguments_see_earlier_parameters() {
+    // `C<U*> T`: the concept's arguments are read in the template, where
+    // `U` is seen, as pointers, references and qualified types.
+    same(
+        "type_constraint_arguments",
+        r#"
+template <class T, class V> concept Z = sizeof(V) == 0;
+template <class V> struct is_ptr { static constexpr bool v = false; };
+template <class V> struct is_ptr<V*> { static constexpr bool v = true; };
+template <class V> struct is_ref { static constexpr bool v = false; };
+template <class V> struct is_ref<V&> { static constexpr bool v = true; };
+template <class V> struct is_cst { static constexpr bool v = false; };
+template <class V> struct is_cst<const V> { static constexpr bool v = true; };
+template <class T, class V> concept Ptr = is_ptr<V>::v;
+template <class T, class V> concept Ref = is_ref<V>::v;
+template <class T, class V> concept Cst = is_cst<V>::v;
+template <class U, class T> int f(T) { return 2; }
+template <class U, Z<U*> T> int f(T) { return 1; }
+template <class U, class T> int p(T) { return 0; }
+template <class U, Ptr<U*> T> int p(T) { return 4; }
+template <class U, class T> int r(T) { return 0; }
+template <class U, Ref<U&> T> int r(T) { return 8; }
+template <class U, class T> int c(T) { return 0; }
+template <class U, Cst<const U> T> int c(T) { return 16; }
+int main() { return f<int>(0) + p<int>(0) + r<int>(0) + c<int>(0); }
+"#,
+    );
+}
