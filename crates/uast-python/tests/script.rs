@@ -4846,3 +4846,67 @@ except importlib_metadata.PackageNotFoundError as e:
          PackageNotFoundError No package metadata was found for not-installed True\n"
     );
 }
+
+/// `importlib.metadata` reads RECORD as CSV into `PackagePath`s with their
+/// hashes and sizes (leaving out files that are gone), finds an
+/// `*.egg-info` file and distributions inside a zip archive on the path,
+/// gives requires.txt sections as markers, falls back to SOURCES.txt,
+/// keeps repeatable headers as lists in `json`, and infers top-level
+/// packages from the files, all as CPython 3.13 does.
+#[test]
+fn importlib_metadata_reads_records_eggs_and_archives() {
+    let root = directory("importlib-metadata-records");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, zipfile
+root = os.path.dirname(os.path.abspath(__file__))
+site = os.path.join(root, "site")
+info = os.path.join(site, "Demo_Pkg-1.2.dist-info")
+os.makedirs(info)
+open(os.path.join(info, "METADATA"), "w").write("Metadata-Version: 2.1\nName: Demo-Pkg\nVersion: 1.2\nRequires-Dist: six\nKeywords: a b\n\nLong text.\n")
+open(os.path.join(info, "RECORD"), "w").write('demo/__init__.py,sha256=abc,12\n"demo/a,b.txt",,\nDemo_Pkg-1.2.dist-info/RECORD,,\n')
+os.makedirs(os.path.join(site, "demo"))
+open(os.path.join(site, "demo", "__init__.py"), "w").write("x = 1\n")
+open(os.path.join(site, "demo", "a,b.txt"), "w").write("ab")
+os.makedirs(os.path.join(site, "old_egg"))
+open(os.path.join(site, "old_egg", "__init__.py"), "w").write("")
+egg = os.path.join(site, "Old_Egg-0.1.egg-info")
+os.makedirs(egg)
+open(os.path.join(egg, "PKG-INFO"), "w").write("Metadata-Version: 1.1\nName: Old-Egg\nVersion: 0.1\n")
+open(os.path.join(egg, "requires.txt"), "w").write("six\n\n[fast]\ncython\n\n[web:python_version < \"3\"]\nold\n\n[:sys_platform == \"win32\"]\npywin32\n")
+open(os.path.join(egg, "SOURCES.txt"), "w").write("setup.py\nold_egg/__init__.py\n")
+open(os.path.join(site, "Flat-3.0.egg-info"), "w").write("Metadata-Version: 1.0\nName: Flat\nVersion: 3.0\n")
+z = zipfile.ZipFile(os.path.join(root, "zipped.zip"), "w")
+z.writestr("Zipped-2.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: Zipped\nVersion: 2.0\n")
+z.writestr("Zipped-2.0.dist-info/entry_points.txt", "[mako.cache]\nz = os:getcwd\n")
+z.close()
+here = root
+sys.path.insert(0, os.path.join(here, "site"))
+sys.path.insert(1, os.path.join(here, "zipped.zip"))
+from importlib import metadata as md
+files = md.files("demo-pkg")
+print([str(f) for f in files], files[0].hash.mode, files[0].hash.value, files[0].size, files[1].hash, files[1].size)
+print(files[0].read_text(), os.path.isfile(files[0].locate()))
+print(md.version("zipped"), [e.name for e in md.entry_points(group="mako.cache")])
+print(md.version("flat"), md.metadata("Flat")["Name"])
+print(md.requires("old-egg"))
+print([str(f) for f in md.files("old-egg")])
+j = md.metadata("demo-pkg").json
+print(j["requires_dist"], j["keywords"], j["name"])
+print(sorted((k, v) for k, v in md.packages_distributions().items() if k in ("demo", "old_egg")))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "['demo/__init__.py', 'demo/a,b.txt', 'Demo_Pkg-1.2.dist-info/RECORD'] sha256 abc 12 None None\nx = 1\n True\n2.0 ['z']\n3.0 Flat\n['six', 'cython; extra == \"fast\"', 'old; (python_version < \"3\") and extra == \"web\"', 'pywin32; sys_platform == \"win32\"']\n['old_egg/__init__.py']\n['six'] ['a', 'b'] Demo-Pkg\n[('demo', ['Demo-Pkg']), ('old_egg', ['Old-Egg'])]\n"
+    );
+}

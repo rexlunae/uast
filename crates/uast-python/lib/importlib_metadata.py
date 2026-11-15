@@ -17,6 +17,8 @@ __all__ = [
     "EntryPoints",
     "PackageMetadata",
     "PackageNotFoundError",
+    "PackagePath",
+    "FileHash",
     "distribution",
     "distributions",
     "entry_points",
@@ -206,12 +208,29 @@ class PackageMetadata:
     def keys(self):
         return list(self)
 
+    # The headers a distribution may give more than once, which `json`
+    # always gives as a list.
+    multiple_use_keys = {
+        "classifier", "obsoletes-dist", "platform", "project-url",
+        "provides-dist", "provides-extra", "requires-dist",
+        "requires-external", "supported-platform", "dynamic",
+    }
+
     @property
     def json(self):
         out = {}
-        for key, value in self._headers:
-            out.setdefault(key.lower().replace("-", "_"), []).append(value)
-        return {k: v if len(v) > 1 else v[0] for k, v in out.items()}
+        for key, _ in self._headers:
+            name = key.lower().replace("-", "_")
+            if name in out:
+                continue
+            if key.lower() in self.multiple_use_keys:
+                value = self.get_all(key)
+            else:
+                value = self.get(key)
+            if key.lower() == "keywords":
+                value = re.split(r"\s+", value)
+            out[name] = value
+        return out
 
 
 def _entry_points_of(text, dist):
@@ -232,12 +251,79 @@ def _entry_points_of(text, dist):
     return points
 
 
-class Distribution:
-    """An installed distribution, by its `*.dist-info` or `*.egg-info`
-    directory."""
+class FileHash:
+    """A file's hash in RECORD: `mode=value`."""
 
-    def __init__(self, path):
+    def __init__(self, spec):
+        self.mode, _, self.value = spec.partition("=")
+
+    def __repr__(self):
+        return "<FileHash mode: %s value: %s>" % (self.mode, self.value)
+
+
+class PackagePath(str):
+    """A file a distribution installed, relative to where it is installed,
+    with its RECORD hash and size when RECORD gives them."""
+
+    hash = None
+    size = None
+    dist = None
+
+    def locate(self):
+        return self.dist.locate_file(str(self))
+
+    def read_text(self, encoding="utf-8"):
+        with open(self.locate(), encoding=encoding) as f:
+            return f.read()
+
+    def read_binary(self):
+        with open(self.locate(), "rb") as f:
+            return f.read()
+
+    @property
+    def name(self):
+        return str(self).rsplit("/", 1)[-1]
+
+    @property
+    def parts(self):
+        return tuple(part for part in str(self).split("/") if part)
+
+
+def _requires_of_egg(text):
+    # requires.txt: plain requirements, then `[extra]`, `[extra:marker]`
+    # or `[:marker]` sections, given back as Requires-Dist markers.
+    found = []
+    section = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        extra, _, markers = section.partition(":")
+        conditions = []
+        if markers:
+            conditions.append("(" + markers + ")" if extra else markers)
+        if extra:
+            conditions.append('extra == "%s"' % extra)
+        if conditions:
+            found.append(line + "; " + " and ".join(conditions))
+        else:
+            found.append(line)
+    return found
+
+
+class Distribution:
+    """An installed distribution: a `*.dist-info` or `*.egg-info`
+    directory, an `*.egg-info` file, or such a directory inside a zip
+    archive on the path."""
+
+    def __init__(self, path, archive=None, member=None):
         self._path = path
+        # A zip archive and the directory in it, for one found there.
+        self._archive = archive
+        self._member = member
 
     @classmethod
     def from_name(cls, name):
@@ -258,8 +344,24 @@ class Distribution:
         return Distribution(os.fspath(path))
 
     def read_text(self, filename):
+        if self._archive is not None:
+            try:
+                data = self._archive.read(self._member + filename)
+            except KeyError:
+                return None
+            try:
+                return data.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+        # An *.egg-info file is the metadata itself, and holds nothing else.
+        if os.path.isfile(self._path):
+            if filename != "":
+                return None
+            target = self._path
+        else:
+            target = os.path.join(self._path, filename)
         try:
-            with open(os.path.join(self._path, filename), encoding="utf-8") as f:
+            with open(target, encoding="utf-8") as f:
                 return f.read()
         except (OSError, UnicodeDecodeError):
             return None
@@ -269,10 +371,11 @@ class Distribution:
 
     @property
     def metadata(self):
-        text = self.read_text("METADATA")
-        if text is None:
-            text = self.read_text("PKG-INFO")
-        return PackageMetadata(text or "")
+        for name in ("METADATA", "PKG-INFO", ""):
+            text = self.read_text(name)
+            if text is not None:
+                return PackageMetadata(text)
+        return PackageMetadata("")
 
     @property
     def name(self):
@@ -286,15 +389,44 @@ class Distribution:
     def entry_points(self):
         return EntryPoints(_entry_points_of(self.read_text("entry_points.txt") or "", self))
 
+    def _path_of(self, name, hash_spec=None, size=None):
+        path = PackagePath(name)
+        path.hash = FileHash(hash_spec) if hash_spec else None
+        path.size = int(size) if size else None
+        path.dist = self
+        return path
+
+    def _exists(self, path):
+        if self._archive is not None:
+            return path in self._archive.namelist()
+        return os.path.exists(self.locate_file(path))
+
     @property
     def files(self):
+        # Those that are there, as CPython gives them: a file a record
+        # names but which is gone is left out.
+        found = self._recorded()
+        if found is None:
+            return None
+        return [path for path in found if self._exists(str(path))]
+
+    def _recorded(self):
         record = self.read_text("RECORD")
-        if record is None:
-            record = self.read_text("installed-files.txt")
-            if record is None:
-                return None
-            return [line for line in record.splitlines() if line.strip()]
-        return [line.split(",")[0] for line in record.splitlines() if line.strip()]
+        if record is not None:
+            import csv
+            rows = csv.reader(record.splitlines())
+            return [self._path_of(*row[:3]) for row in rows if row]
+        installed = self.read_text("installed-files.txt")
+        if installed is not None:
+            # Relative to the egg-info directory; given relative to where
+            # the distribution is installed.
+            base = os.path.basename(self._path.rstrip("/"))
+            return [self._path_of(os.path.normpath(os.path.join(base, line)).replace(os.sep, "/"))
+                    for line in installed.splitlines() if line.strip()]
+        sources = self.read_text("SOURCES.txt")
+        if sources is not None:
+            return [self._path_of(line) for line in sources.splitlines() if line.strip()]
+        return None
 
     @property
     def requires(self):
@@ -304,43 +436,62 @@ class Distribution:
         text = self.read_text("requires.txt")
         if text is None:
             return None
-        return [line.strip() for line in text.splitlines()
-                if line.strip() and not line.startswith("[")]
+        return _requires_of_egg(text)
 
     def __repr__(self):
         return "<Distribution %r>" % (self._path,)
 
 
+def _is_metadata(entry):
+    return entry.endswith(".dist-info") or entry.endswith(".egg-info")
+
+
+def _found_in(directory):
+    """The distributions a directory on the path holds, or a zip archive
+    on it."""
+    if os.path.isfile(directory):
+        try:
+            import zipfile
+            archive = zipfile.ZipFile(directory)
+        except Exception:
+            return []
+        members = set()
+        for name in archive.namelist():
+            top = name.split("/", 1)[0]
+            if _is_metadata(top) and "/" in name:
+                members.add(top)
+        return [Distribution(os.path.join(directory, top), archive, top + "/")
+                for top in sorted(members)]
+    try:
+        entries = sorted(os.listdir(directory))
+    except (OSError, TypeError):
+        return []
+    found = []
+    for entry in entries:
+        if not _is_metadata(entry):
+            continue
+        full = os.path.join(directory, entry)
+        # A *.dist-info is a directory; an *.egg-info a directory or a file.
+        if os.path.isdir(full) or (entry.endswith(".egg-info") and os.path.isfile(full)):
+            found.append(Distribution(full))
+    return found
+
+
 def distributions(**kwargs):
-    """Each distribution found in the directories on `path` (sys.path when
-    none is given), whose name is `name` when one is given."""
+    """Each distribution found in the directories (or zip archives) on
+    `path` (sys.path when none is given), whose name is `name` when one is
+    given."""
     path = kwargs.get("path", sys.path)
     name = kwargs.get("name")
     wanted = _normalized(name) if name else None
-    seen = set()
     for directory in path:
-        directory = directory or "."
-        try:
-            entries = sorted(os.listdir(directory))
-        except (OSError, TypeError):
-            continue
-        for entry in entries:
-            if not (entry.endswith(".dist-info") or entry.endswith(".egg-info")):
-                continue
-            full = os.path.join(directory, entry)
-            if not os.path.isdir(full):
-                continue
-            dist = Distribution(full)
+        for dist in _found_in(directory or "."):
             dist_name = dist.name
             if dist_name is None:
                 continue
             key = _normalized(dist_name)
             if wanted is not None and key != wanted:
                 continue
-            # The first on the path is the one installed, as for imports.
-            if key in seen:
-                continue
-            seen.add(key)
             yield dist
 
 
@@ -366,16 +517,43 @@ def requires(distribution_name):
 
 def entry_points(**params):
     points = []
+    seen = set()
     for dist in distributions():
+        # Of a distribution installed twice, the first on the path, as
+        # imports find it.
+        key = _normalized(dist.name)
+        if key in seen:
+            continue
+        seen.add(key)
         points.extend(dist.entry_points)
     return EntryPoints(points).select(**params)
 
 
+def _top_level_inferred(dist):
+    # Without top_level.txt, from the files it installed: the directory
+    # each is in at the top, or a module's own name, if importable.
+    names = set()
+    for path in dist.files or ():
+        parts = path.parts
+        if len(parts) > 1:
+            names.add(parts[0])
+            continue
+        name = str(path)
+        for suffix in (".py", ".pyc", ".pyd", ".so"):
+            if name.endswith(suffix):
+                name = name[:-len(suffix)].split(".")[0]
+                break
+        names.add(name)
+    return sorted(name for name in names if "." not in name)
+
+
 def packages_distributions():
+    """Each top-level package the installed distributions give, by the
+    distributions that give it."""
     found = {}
     for dist in distributions():
         top = dist.read_text("top_level.txt")
         names = top.split() if top else []
-        for name in names:
+        for name in names or _top_level_inferred(dist):
             found.setdefault(name, []).append(dist.metadata["Name"])
     return found
