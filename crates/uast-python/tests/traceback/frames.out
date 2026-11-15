@@ -1,0 +1,39 @@
+['Traceback (most recent call last):', 'File line 11', 'File line 7', 'File line 4', "KeyError: 'missing'"]
+[11, 7, 4] 3
+[11, 7] [4]
+True [11, 7, 4]
+['Traceback (most recent call last):', 'File line 11', 'File line 7', 'File line 4', "KeyError: 'missing'"]
+["KeyError: 'missing'"]
+['File line 11', 'File line 7', 'File line 4']
+['Traceback (most recent call last):', 'File line 37', 'File line 7', 'File line 4', "KeyError: 'again'"]
+['Traceback (most recent call last):', 'File line 37', 'File line 7', 'File line 4', "KeyError: 'again'"]
+['Traceback (most recent call last):', 'File line 37', 'File line 7', 'File line 4', "KeyError: 'again'"]
+['Traceback (most recent call last):', 'File line 37', 'File line 7', 'File line 4', "KeyError: 'again'"]
+NoneType: None
+
+mine Traceback (most recent call last): Mine: ('a', 2) 2
+  ["Mine: ('a', 2)\n"] ["Mine: ('a', 2)\n"]
+  1 ["Mine: ('a', 2)\n"]
+quiet Traceback (most recent call last): Quiet 2
+  ['Quiet\n'] ['Quiet\n']
+  1 ['Quiet\n']
+suppressed Traceback (most recent call last): ValueError: alone 2
+  ['ValueError: alone\n'] ['ValueError: alone\n']
+  1 ['ValueError: alone\n']
+os Traceback (most recent call last): FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/file' 2
+  ["FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/file'\n"] ["FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/file'\n"]
+  1 ["FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/file'\n"]
+'NoneType: None\n' ["KeyError: 'never raised'\n"]
+[] [] []
+None [91, 7, 4] 3 3
+0 [] 0 0
+1 [91] 1 1
+5 [91, 7, 4] 3 3
+-1 [4] 1 1
+-3 [91, 7, 4] 3 3
+-4 [91, 7, 4] 3 3
+-9 [91, 7, 4] 3 3
+True True True True False False
+True False
+True (True, True, 'ValueError: from it') (True, True, 'ValueError: from it') (True, True, 'ValueError: from it') (True, True, 'ValueError: from it')
+False (False, False, 'ValueError: from it') (False, False, 'ValueError: from it') (False, False, 'ValueError: from it') (False, False, 'ValueError: from it')
