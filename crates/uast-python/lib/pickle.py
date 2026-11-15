@@ -107,6 +107,19 @@ def _state(obj, extending=False):
     return state
 
 
+def _batch(it):
+    """The next items of the iterator `it`, at most a batch of them (1000),
+    taken as CPython's pickler takes them: each batch is saved before the
+    next is taken."""
+    items = []
+    while len(items) < 1000:
+        try:
+            items.append(next(it))
+        except StopIteration:
+            break
+    return items
+
+
 def _reduction(obj, proto):
     """How `obj`, a value no opcode holds, is made again, in the form
     `__reduce_ex__` gives: a global's name, or `(callable, args, state,
@@ -216,10 +229,8 @@ class Unpickler:
         self._file = file
 
     def find_class(self, module, name):
-        if module == 'copy_reg':
-            module = 'copyreg'
-        if module == '__builtin__':
-            module = 'builtins'
+        # A Python 2 name, as a pickle of protocol 0 to 2 has it.
+        module, name = _pickle.python3_global(module, name)
         if module == 'copyreg' and name == '_reconstructor':
             return _reconstructor
         if module == '_codecs' and name == 'encode':
@@ -232,7 +243,11 @@ class Unpickler:
         data = self._file.read()
         if not isinstance(data, bytes):
             data = bytes(data)
-        value, end = _pickle.loads(data, self.find_class, getattr(self, 'persistent_load', None))
+        # An unpickler with its own find_class sees each global as written,
+        # even one that only spells a set or bytes for an older protocol.
+        own_find_class = type(self).find_class is not Unpickler.find_class
+        value, end = _pickle.loads(data, self.find_class,
+                                   getattr(self, 'persistent_load', None), own_find_class)
         self._give_back(len(data) - end)
         return value
 

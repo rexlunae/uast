@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use uast_core::{AttributeValue, NodeId};
 
 use serde::{Deserialize, Serialize};
 use uast_core::{PickleNode, Tree};
@@ -40,6 +42,8 @@ impl PickleWriter {
             out: Framer::new(),
             memo: HashMap::new(),
             texts: HashMap::new(),
+            globals: HashMap::new(),
+            referenced: referenced(tree),
             next: 0,
             active: HashMap::new(),
         };
@@ -49,4 +53,15 @@ impl PickleWriter {
         writer.out.commit();
         Ok(writer.out.out)
     }
+}
+
+/// The nodes a `Ref` of `tree` names.
+fn referenced(tree: &Tree) -> HashSet<NodeId> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter_map(|id| match tree.node(id).attribute("target") {
+            Some(AttributeValue::NodeRef(target)) => Some(*target),
+            _ => None,
+        })
+        .collect()
 }

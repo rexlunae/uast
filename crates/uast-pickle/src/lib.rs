@@ -26,6 +26,7 @@ pub use opcode::Opcode;
 pub use parsed_pickle::ParsedPickle;
 pub use pickle_error::PickleError;
 pub use pickle_graph::PickleGraph;
+pub use pickle_machine::python3_global;
 pub use pickle_parser::PickleParser;
 pub use pickle_writer::PickleWriter;
 pub use protocol::Protocol;

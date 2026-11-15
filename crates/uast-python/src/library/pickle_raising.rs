@@ -153,9 +153,11 @@ impl<'t> PickleRaising<'t> {
                 self.keep(id, value)
             }
             P::List => {
+                // Made empty, then given its items once they are all made
+                // (and built), as `APPENDS` gives them.
                 let list = self.keep(id, Value::list(Vec::new()));
-                for &child in &node.children {
-                    let item = self.value(i, child)?;
+                let items = self.values(i, &node.children)?;
+                for item in items {
                     i.push(&list, item)?;
                 }
                 list

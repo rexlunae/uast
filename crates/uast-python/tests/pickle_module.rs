@@ -366,3 +366,18 @@ fn dumps_writes_what_cpython_writes() {
     }
     assert_eq!(out.lines().count(), expected.lines().count());
 }
+
+/// What review of the native pickle found: state setters a memo shares,
+/// a list given its items after they are built, nested classes before
+/// protocol 4, a reducer's items taken a batch at a time, an unpickler
+/// that restricts its globals, and protocol 0's backslashes. The expected
+/// output is what CPython 3.13 prints for the same program.
+#[test]
+fn pickle_behaves_as_cpython_where_review_looked() {
+    let out = run(include_str!("pickle/review_cases.py"));
+    let expected = include_str!("pickle/review_cases.out");
+    for (line, (ours, cpython)) in out.lines().zip(expected.lines()).enumerate() {
+        assert_eq!(ours, cpython, "line {}", line + 1);
+    }
+    assert_eq!(out.lines().count(), expected.lines().count());
+}

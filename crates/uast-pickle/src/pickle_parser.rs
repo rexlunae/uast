@@ -17,7 +17,24 @@ pub struct PickleParser;
 impl PickleParser {
     /// Reads the pickle at the start of `data`, which may go on past it.
     pub fn read(data: &[u8]) -> Result<ParsedPickle, PickleError> {
+        Self::read_with(data, false)
+    }
+
+    /// Reads the pickle at the start of `data` as [`read`](Self::read)
+    /// does, but keeps its globals and calls as they are written: a Python
+    /// 2 name is not mapped to Python 3's (see [`python3_global`]), and a
+    /// call that spells a plain value (`set([...])` before protocol 4,
+    /// `_codecs.encode(text, 'latin1')` before 3, `bytearray(...)` before 5,
+    /// `getattr(parent, name)` for a nested global before 4) stays that
+    /// call. An unpickler that restricts the globals it finds sees each
+    /// global the pickle names, as CPython's does.
+    pub fn read_as_written(data: &[u8]) -> Result<ParsedPickle, PickleError> {
+        Self::read_with(data, true)
+    }
+
+    fn read_with(data: &[u8], as_written: bool) -> Result<ParsedPickle, PickleError> {
         let mut machine = PickleMachine::new(data);
+        machine.as_written = as_written;
         let root = machine.run()?;
         let named = machine.protocol.unwrap_or(u8::from(machine.binary));
         let protocol = Protocol::new(i64::from(named))?;

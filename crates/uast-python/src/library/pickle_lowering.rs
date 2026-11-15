@@ -8,7 +8,7 @@ use uast_eval::{Arguments, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
 use crate::library::builtins::WRAPPED;
-use crate::library::bytes_methods::is_bytearray;
+use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::not_implemented::NotImplemented;
@@ -180,6 +180,17 @@ impl PickleLowering {
                 return self.apply(i, identity, value, &reduced);
             }
         }
+        // A bytearray itself, not of a class deriving from it: a value the
+        // writer spells as each protocol has it (`bytearray(...)` before 5).
+        if let Value::Object(object) = value
+            && is_bytearray(value)
+            && &*object.class.name == "bytearray"
+            && let Some(bytes) = buffer_bytes(i, value)?
+        {
+            let v = self.graph.byte_array(&bytes);
+            self.objects.insert(identity, v);
+            return Ok(v);
+        }
         if self.protocol >= 2
             && let Some(class) = plain_object(value)
         {
@@ -191,6 +202,19 @@ impl PickleLowering {
             Arguments::new(vec![value.clone(), Value::Int(i128::from(self.protocol))]),
         )?;
         self.apply(i, identity, value, &reduced)
+    }
+
+    /// An iterator over `items`, a reduction's items or pairs.
+    fn iterator(&mut self, i: &mut Interpreter, items: &Value) -> Result<Value, Exception> {
+        let iter = self.hooks.iter.clone();
+        i.call(&iter, Arguments::new(vec![items.clone()]))
+    }
+
+    /// The next batch `iterator` gives, empty when it is exhausted.
+    fn batch(&mut self, i: &mut Interpreter, iterator: &Value) -> Result<Vec<Value>, Exception> {
+        let batch = self.hooks.batch.clone();
+        let items = i.call(&batch, Arguments::new(vec![iterator.clone()]))?;
+        i.elements(&items)
     }
 
     /// An object of a class of the program that says nothing of how it is
@@ -297,28 +321,45 @@ impl PickleLowering {
                 v
             }
         };
+        // The iterators are taken a batch at a time, each batch saved
+        // before the next is taken, as CPython's pickler takes them: what
+        // making the next items changes shows in what is saved after.
         if let Some(items) = part(3) {
-            let mut lowered = Vec::new();
-            for item in i.elements(&items)? {
-                lowered.push(self.lower(i, &item)?);
+            let iterator = self.iterator(i, &items)?;
+            loop {
+                let batch = self.batch(i, &iterator)?;
+                if batch.is_empty() {
+                    break;
+                }
+                let mut lowered = Vec::with_capacity(batch.len());
+                for item in &batch {
+                    lowered.push(self.lower(i, item)?);
+                }
+                self.graph.fill(v, PickleNode::Extend, lowered);
             }
-            self.graph.fill(v, PickleNode::Extend, lowered);
         }
         if let Some(pairs) = part(4) {
-            let mut entries = Vec::new();
-            for pair in i.elements(&pairs)? {
-                let pair = i.elements(&pair)?;
-                let [key, item] = pair.as_slice() else {
-                    return Err(pickling_error(
-                        i,
-                        "dict items iterator must return 2-tuples",
-                    ));
-                };
-                let key = self.lower(i, key)?;
-                let item = self.lower(i, item)?;
-                entries.push(self.graph.holding(PickleNode::Entry, vec![key, item]));
+            let iterator = self.iterator(i, &pairs)?;
+            loop {
+                let batch = self.batch(i, &iterator)?;
+                if batch.is_empty() {
+                    break;
+                }
+                let mut entries = Vec::with_capacity(batch.len());
+                for pair in &batch {
+                    let pair = i.elements(pair)?;
+                    let [key, item] = pair.as_slice() else {
+                        return Err(pickling_error(
+                            i,
+                            "dict items iterator must return 2-tuples",
+                        ));
+                    };
+                    let key = self.lower(i, key)?;
+                    let item = self.lower(i, item)?;
+                    entries.push(self.graph.holding(PickleNode::Entry, vec![key, item]));
+                }
+                self.graph.fill(v, PickleNode::Update, entries);
             }
-            self.graph.fill(v, PickleNode::Update, entries);
         }
         if let Some(state) = part(2) {
             match part(5) {

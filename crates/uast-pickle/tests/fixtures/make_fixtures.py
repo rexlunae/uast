@@ -45,6 +45,12 @@ def _set_state(obj, state):
     obj.__dict__.update(state)
 
 
+class Outer:
+    class Inner:
+        class Deep:
+            pass
+
+
 def recursive_tuple():
     inner = []
     outer = (inner,)
@@ -100,6 +106,13 @@ CASES = {
     'setter': WithSetter(),
     'big': ['z' * 70000, b'w' * 70000, list(range(30000))],
     'bytearray': bytearray(b'abc'),
+    # Nested names, which protocols 0 to 3 spell as getattr(parent, name).
+    'nested': [Outer.Inner.Deep, Outer.Inner, Outer.Inner.Deep, Outer],
+    # Two objects with one state setter, and a setter named before its
+    # object: the second setter comes from the memo.
+    'shared_setter': [WithSetter(), WithSetter()],
+    'setter_first': [_set_state, WithSetter()],
+    'backslashes': ['\\u0041', '\\\\u0041', 'a\\', '\\U0001f600'],
     # Many small objects over several frames: CPython closes a frame as
     # the value after it starts, which is not always where one ends.
     'frames': frames(),

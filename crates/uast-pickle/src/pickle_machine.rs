@@ -15,6 +15,10 @@ pub(crate) struct PickleMachine<'a> {
     /// Whether an opcode protocol 1 added was read: a pickle naming no
     /// protocol was then written in protocol 1.
     pub(crate) binary: bool,
+    /// Whether globals and calls are kept as written: a Python 2 name not
+    /// mapped to Python 3's, a call that spells a plain value (`set([...])`
+    /// before protocol 4 and the like) not read as that value.
+    pub(crate) as_written: bool,
     stack: Vec<VertexId>,
     /// Where each open mark stands in `stack`.
     marks: Vec<usize>,
@@ -34,6 +38,7 @@ impl<'a> PickleMachine<'a> {
             graph: PickleGraph::new(),
             protocol: None,
             binary: false,
+            as_written: false,
             stack: Vec::new(),
             marks: Vec::new(),
             memo: HashMap::new(),
@@ -331,7 +336,12 @@ impl<'a> PickleMachine<'a> {
             O::Reduce => {
                 let args = self.pop()?;
                 let callable = self.pop()?;
-                let v = match self.reduced_value(callable, args) {
+                let reduced = if self.as_written {
+                    None
+                } else {
+                    self.reduced_value(callable, args)
+                };
+                let v = match reduced {
                     Some(v) => v,
                     None => self.graph.holding(PickleNode::Call, vec![callable, args]),
                 };
@@ -615,7 +625,7 @@ impl<'a> PickleMachine<'a> {
     /// A global, under the name Python 3 has for a Python 2 one when the
     /// pickle is of a protocol Python 2 wrote (CPython's `fix_imports`).
     fn global(&mut self, module: &str, name: &str) -> VertexId {
-        let (module, name) = if self.protocol.unwrap_or(0) < 3 {
+        let (module, name) = if self.protocol.unwrap_or(0) < 3 && !self.as_written {
             python3_global(module, name)
         } else {
             (module, name)
@@ -626,7 +636,8 @@ impl<'a> PickleMachine<'a> {
     /// The value a call makes, when it is how a protocol without an opcode
     /// for that value spells it: `set([...])` and `frozenset([...])` before
     /// protocol 4, `bytes()` and `_codecs.encode(text, 'latin1')` before 3,
-    /// `bytearray(...)` before 5. The tree holds the value, and the writer
+    /// `bytearray(...)` before 5, and `getattr(parent, name)` for a nested
+    /// global before 4. The tree holds the value, and the writer
     /// spells it again as the protocol it writes must.
     fn reduced_value(&mut self, callable: VertexId, args: VertexId) -> Option<VertexId> {
         let global = self.graph.vertex(callable);
@@ -656,6 +667,20 @@ impl<'a> PickleMachine<'a> {
                 Some(self.graph.holding(kind, elements))
             }
             ("builtins", "bytes", []) => Some(self.graph.bytes(&[])),
+            // A nested global before protocol 4: `getattr(parent, name)`.
+            ("builtins", "getattr", [parent, _])
+                if self.graph.vertex(*parent).kind == PickleNode::Global =>
+            {
+                let last = texts[1].as_ref()?;
+                let parent = self.graph.vertex(*parent);
+                let module = parent
+                    .attribute("module")
+                    .and_then(AttributeValue::as_text)?
+                    .to_string();
+                let name = parent.attribute("name").and_then(AttributeValue::as_text)?;
+                let name = format!("{name}.{last}");
+                Some(self.graph.global(&module, &name))
+            }
             ("_codecs", "encode", [_, _]) => {
                 let (Some(text), Some(codec)) = (&texts[0], &texts[1]) else {
                     return None;
@@ -772,7 +797,10 @@ impl<'a> PickleMachine<'a> {
         let Some(&object) = arguments.children.first() else {
             return;
         };
-        if arguments.kind == PickleNode::Tuple && object < callable && self.is_object(object) {
+        // The object was made before the call that sets it: the call is
+        // the newer vertex. (The callable may be older still, when the memo
+        // gives back one an earlier object's setter used.)
+        if arguments.kind == PickleNode::Tuple && object < v && self.is_object(object) {
             self.graph
                 .fill(object, PickleNode::Effect, vec![callable, args]);
         }
@@ -843,16 +871,25 @@ fn raw_unicode_escape(line: &[u8]) -> Option<String> {
     let mut i = 0;
     while i < line.len() {
         let b = line[i];
-        let width = match (b, line.get(i + 1)) {
-            (b'\\', Some(b'u')) => 4,
-            (b'\\', Some(b'U')) => 8,
+        if b != b'\\' {
+            out.push(char::from(b));
+            i += 1;
+            continue;
+        }
+        // A run of backslashes stays as it is, except that the last of an
+        // odd run, before `u` or `U`, starts an escape.
+        let run = line[i..].iter().take_while(|&&c| c == b'\\').count();
+        let width = match line.get(i + run) {
+            Some(b'u') if !run.is_multiple_of(2) => 4,
+            Some(b'U') if !run.is_multiple_of(2) => 8,
             _ => {
-                out.push(char::from(b));
-                i += 1;
+                out.extend(std::iter::repeat_n('\\', run));
+                i += run;
                 continue;
             }
         };
-        // An odd run of backslashes escapes; this one is the last of it.
+        out.extend(std::iter::repeat_n('\\', run - 1));
+        i += run - 1;
         let hex = line.get(i + 2..i + 2 + width)?;
         let code = u32::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
         out.push(char::from_u32(code)?);
@@ -863,7 +900,7 @@ fn raw_unicode_escape(line: &[u8]) -> Option<String> {
 
 /// The module and name Python 3 has for a global of Python 2, the inverse
 /// of the writer's mapping.
-fn python3_global<'a>(module: &'a str, name: &'a str) -> (&'a str, &'a str) {
+pub fn python3_global<'a>(module: &'a str, name: &'a str) -> (&'a str, &'a str) {
     match (module, name) {
         ("__builtin__", "unicode" | "basestring") => ("builtins", "str"),
         ("__builtin__", "long") => ("builtins", "int"),
@@ -887,5 +924,20 @@ fn python3_module(module: &str) -> &str {
         "repr" => "reprlib",
         "cPickle" => "_pickle",
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raw_unicode_escape;
+
+    #[test]
+    fn only_an_odd_run_of_backslashes_escapes() {
+        assert_eq!(raw_unicode_escape(br"A").as_deref(), Some("A"));
+        assert_eq!(raw_unicode_escape(br"\\u0041").as_deref(), Some(r"\\u0041"));
+        assert_eq!(raw_unicode_escape(br"\\A").as_deref(), Some(r"\\A"));
+        assert_eq!(raw_unicode_escape(br"\\u00").as_deref(), Some(r"\\u00"));
+        assert_eq!(raw_unicode_escape(br"a\\").as_deref(), Some(r"a\\"));
+        assert_eq!(raw_unicode_escape(br"\u00"), None);
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use uast_core::{AttributeValue, Node, NodeId, PickleNode, Tree};
 
@@ -22,6 +22,13 @@ pub(crate) struct Writer<'t> {
     /// and name: CPython writes them through its memo, and as they are
     /// interned, a name written once is fetched after that.
     pub(crate) texts: HashMap<String, u32>,
+    /// The memo index of each global the writer makes itself (a
+    /// constructor a protocol spells a value with), by module and name.
+    pub(crate) globals: HashMap<(String, String), u32>,
+    /// The nodes some `Ref` names. A buffer or persistent object, which
+    /// CPython does not memoize, is memoized when one is, so that it is
+    /// read back as one object.
+    pub(crate) referenced: HashSet<NodeId>,
     pub(crate) next: u32,
     /// How many times each node is being written now: a reference to a
     /// node still being written writes it again inside itself, as CPython
@@ -383,6 +390,9 @@ impl Writer<'_> {
                     let pid = text(pid_node, "value")?;
                     self.out.write(format!("P{pid}\n").as_bytes());
                 }
+                if self.referenced.contains(&id) {
+                    self.memoize(id);
+                }
             }
             P::Extension => {
                 self.needs(2, "an extension code")?;
@@ -404,6 +414,9 @@ impl Writer<'_> {
                 self.out.op(Opcode::NextBuffer);
                 if flag(node, "readonly") {
                     self.out.op(Opcode::ReadOnlyBuffer);
+                }
+                if self.referenced.contains(&id) {
+                    self.memoize(id);
                 }
             }
             P::Pickle
@@ -654,15 +667,15 @@ impl Writer<'_> {
 
     fn global_named(&mut self, module: &str, name: &str) -> Result<(), PickleError> {
         // A global made by the writer, not one in the tree: it is in the
-        // memo as CPython's would be, under its own text.
-        let key = format!("\0global {module} {name}");
-        if let Some(&index) = self.texts.get(&key) {
+        // memo as CPython's would be.
+        let key = (module.to_string(), name.to_string());
+        if let Some(&index) = self.globals.get(&key) {
             self.get(index);
             return Ok(());
         }
         self.global(module, name)?;
         let index = self.put();
-        self.texts.insert(key, index);
+        self.globals.insert(key, index);
         Ok(())
     }
 
@@ -671,6 +684,32 @@ impl Writer<'_> {
             self.text(module);
             self.text(name);
             self.out.op(Opcode::StackGlobal);
+            return Ok(());
+        }
+        // A nested name, which `GLOBAL` cannot find before protocol 4:
+        // `getattr(parent, last)`, as CPython writes it.
+        if let Some((parent, last)) = name.rsplit_once('.') {
+            self.global_named("builtins", "getattr")?;
+            if self.proto < 2 {
+                self.out.op(Opcode::Mark);
+            }
+            self.global(module, parent)?;
+            // CPython's memo holds the name by identity: one split off
+            // is a new string each time, but for a one-character name,
+            // which is a shared singleton.
+            let mut chars = last.chars();
+            if matches!((chars.next(), chars.next()), (Some(c), None) if u32::from(c) < 256) {
+                self.text(last);
+            } else {
+                self.str(last);
+                self.put();
+            }
+            if self.proto >= 2 {
+                self.out.op(Opcode::Tuple2);
+            } else {
+                self.out.op(Opcode::Tuple);
+            }
+            self.out.op(Opcode::Reduce);
             return Ok(());
         }
         let (module, name) = if self.proto < 3 {

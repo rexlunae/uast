@@ -1,0 +1,70 @@
+setters 0 1 2 True 5
+setters 1 1 2 True 5
+setters 2 1 2 True 5
+setters 3 1 2 True 5
+setters 4 1 2 True 5
+setters 5 1 2 True 5
+owner has 0 items while built
+owner back 1 True
+nested back 0 True True True True
+nested back 1 True True True True
+nested back 2 True True True True
+nested back 3 True True True True
+nested back 4 True True True True
+nested back 5 True True True True
+lazy 2 2787 8002635f5f6275696c74696e5f5f0a6c6973740a710029527101285d71024b00614b004b014b024b 4dde034ddf034de0034de1034de2034de3034de4034de5034de603655803000000656e647103612e
+lazy back 2 [0] end 1001
+lazy 4 2790 800495db0a0000000000008c086275696c74696e73948c046c697374949394295294285d944b0061 034ddd034dde034ddf034de0034de1034de2034de3034de4034de5034de603658c03656e6494612e
+lazy back 4 [0] end 1001
+find_class __builtin__ set
+restricted 0 refused: forbidden: __builtin__.set
+find_class __builtin__ set
+restricted 2 refused: forbidden: __builtin__.set
+find_class builtins set
+restricted 3 refused: forbidden: builtins.set
+restricted 4 set loaded
+restricted 5 set loaded
+find_class __builtin__ frozenset
+restricted 0 refused: forbidden: __builtin__.frozenset
+find_class __builtin__ frozenset
+restricted 2 refused: forbidden: __builtin__.frozenset
+find_class builtins frozenset
+restricted 3 refused: forbidden: builtins.frozenset
+restricted 4 frozenset loaded
+restricted 5 frozenset loaded
+find_class _codecs encode
+restricted 0 refused: forbidden: _codecs.encode
+find_class _codecs encode
+restricted 2 refused: forbidden: _codecs.encode
+restricted 3 bytes loaded
+restricted 4 bytes loaded
+restricted 5 bytes loaded
+find_class __builtin__ bytearray
+restricted 0 refused: forbidden: __builtin__.bytearray
+find_class __builtin__ bytearray
+restricted 2 refused: forbidden: __builtin__.bytearray
+find_class builtins bytearray
+restricted 3 refused: forbidden: builtins.bytearray
+find_class builtins bytearray
+restricted 4 refused: forbidden: builtins.bytearray
+restricted 5 bytearray loaded
+find_class __builtin__ getattr
+restricted 0 refused: forbidden: __builtin__.getattr
+find_class __builtin__ getattr
+restricted 2 refused: forbidden: __builtin__.getattr
+find_class builtins getattr
+restricted 3 refused: forbidden: builtins.getattr
+find_class __main__ Outer.Inner
+restricted 4 type loaded
+find_class __main__ Outer.Inner
+restricted 5 type loaded
+escapes '\\\\u0041'
+escapes '\\\\A'
+escapes '\\\\u00'
+escapes 'a\\\\'
+bytearray 0 635f5f6275696c74696e5f5f0a6279746561727261790a70300a28635f636f646563730a656e636f64650a70310a28566162630a70320a566c6174696e310a70330a7470340a5270350a7470360a5270370a2e
+bytearray 1 635f5f6275696c74696e5f5f0a6279746561727261790a710028635f636f646563730a656e636f64650a7101285803000000616263710258060000006c6174696e3171037471045271057471065271072e
+bytearray 2 8002635f5f6275696c74696e5f5f0a6279746561727261790a7100635f636f646563730a656e636f64650a71015803000000616263710258060000006c6174696e3171038671045271058571065271072e
+bytearray 3 8003636275696c74696e730a6279746561727261790a7100430361626371018571025271032e
+bytearray 4 80049524000000000000008c086275696c74696e73948c09627974656172726179949394430361626394859452942e
+bytearray 5 8005950e00000000000000960300000000000000616263942e

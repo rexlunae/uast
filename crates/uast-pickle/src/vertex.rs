@@ -4,7 +4,7 @@ use crate::VertexId;
 
 /// One object of a [`PickleGraph`](crate::PickleGraph), or one part of how
 /// an object is made (an `Entry`, a fill, `Keywords`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vertex {
     pub kind: PickleNode,
     pub attributes: Vec<(String, AttributeValue)>,

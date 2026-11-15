@@ -39,11 +39,30 @@ pub(crate) fn module() -> Map {
                 }),
             ),
             (
+                "python3_global",
+                native("python3_global", |i, a| {
+                    let module = arg(i, &a, 0, "module")?;
+                    let name = arg(i, &a, 1, "name")?;
+                    let (Value::Str(module), Value::Str(name)) = (&module, &name) else {
+                        return Err(unpickling(i, "a global's module and name are str"));
+                    };
+                    let (module, name) = uast_pickle::python3_global(module, name);
+                    Ok(Value::tuple(vec![Value::str(module), Value::str(name)]))
+                }),
+            ),
+            (
                 "loads",
                 native("loads", |i, a| {
                     let data = arg(i, &a, 0, "data")?;
                     let find_class = arg(i, &a, 1, "find_class")?;
-                    loads(i, &data, find_class, opt(&a, 2, "persistent_load"))
+                    let as_written = opt(&a, 3, "as_written").is_some_and(|v| v.truthy());
+                    loads(
+                        i,
+                        &data,
+                        find_class,
+                        opt(&a, 2, "persistent_load"),
+                        as_written,
+                    )
                 }),
             ),
         ],
@@ -91,6 +110,8 @@ fn dumps(
         reducer_override,
         reduction: pickle_member(i, "_reduction")?,
         module_of: pickle_member(i, "_module_of")?,
+        iter: builtin(i, "iter")?,
+        batch: pickle_member(i, "_batch")?,
     };
     let mut lowering = PickleLowering::new(hooks, i64::from(protocol.number()));
     let root = lowering.lower(i, obj)?;
@@ -108,11 +129,19 @@ fn loads(
     data: &Value,
     find_class: Value,
     persistent_load: Option<Value>,
+    as_written: bool,
 ) -> Outcome {
     let Value::Bytes(bytes) = data else {
         return Err(unpickling(i, "a pickle is read from bytes"));
     };
-    let parsed = match PickleParser::read(bytes) {
+    // An unpickler with its own `find_class` sees every global the pickle
+    // names, including those of a call that spells a plain value.
+    let read = if as_written {
+        PickleParser::read_as_written(bytes)
+    } else {
+        PickleParser::read(bytes)
+    };
+    let parsed = match read {
         Ok(parsed) => parsed,
         Err(PickleError::Truncated { .. }) if bytes.is_empty() => {
             return Err(raise(i, "EOFError", vec![Value::str("Ran out of input")]));
