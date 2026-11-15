@@ -80,31 +80,29 @@ fn make(i: &mut Interpreter, name: &str, a: &Arguments, at: usize) -> Option<Out
     Some(Ok(object(name, block, state)))
 }
 
-/// Adds `data`, which must be bytes, to the digest.
+/// Adds `data`, which must be bytes-like, to the digest.
 fn feed(
     i: &mut Interpreter,
     state: &Rc<RefCell<Box<dyn DynDigest>>>,
     data: &Value,
 ) -> Result<(), uast_eval::Exception> {
-    match data {
-        Value::Bytes(b) => {
-            state.borrow_mut().update(b);
-            Ok(())
-        }
-        Value::Str(_) => Err(fail(
+    if crate::library::helpers::text(i, data).is_ok() {
+        return Err(fail(
             i,
             ErrorKind::Type,
             "Strings must be encoded before hashing",
-        )),
-        other => Err(fail(
+        ));
+    }
+    // Bytes, or what a bytearray, a memoryview or an array holds now.
+    let Some(bytes) = crate::library::bytes_methods::bytes_like(i, data)? else {
+        return Err(fail(
             i,
             ErrorKind::Type,
-            format!(
-                "object supporting the buffer API required, not {}",
-                other.kind_name()
-            ),
-        )),
-    }
+            "object supporting the buffer API required",
+        ));
+    };
+    state.borrow_mut().update(&bytes);
+    Ok(())
 }
 
 /// The digest so far, leaving the state as it is.

@@ -1,7 +1,7 @@
 //! The methods of `str`.
 
 use crate::library::format::str_format;
-use crate::library::helpers::{Outcome, arg, clamp, fail, integer, method, opt, text};
+use crate::library::helpers::{Outcome, arg, clamp, fail, integer, method, opt, slice_bound, text};
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 
@@ -169,17 +169,15 @@ fn join(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
         }
         match item {
             Value::Str(part) => out.push_str(part),
-            Value::Object(_) if i.host().unwrap(item).is_some() => {
+            Value::Object(_) if matches!(i.host().unwrap(item), Some(Value::Str(_))) => {
                 out.push_str(&crate::library::helpers::text(i, item)?);
             }
             other => {
+                let class = crate::library::sys_module::class_name(i, other);
                 return Err(fail(
                     i,
                     ErrorKind::Type,
-                    format!(
-                        "sequence item {n}: expected str instance, {} found",
-                        other.kind_name()
-                    ),
+                    format!("sequence item {n}: expected str instance, {class} found"),
                 ));
             }
         }
@@ -302,19 +300,93 @@ fn strip(i: &mut Interpreter, s: &str, a: Arguments, left: bool, right: bool) ->
 }
 
 fn affix(i: &mut Interpreter, s: &str, a: Arguments, prefix: bool) -> Outcome {
-    let wanted = arg(i, &a, 0, if prefix { "prefix" } else { "suffix" })?;
-    let s = window(i, s, &a, 1)?;
+    let name = if prefix { "startswith" } else { "endswith" };
+    let (wanted, bounds) = affix_arguments(i, "str", name, &a)?;
+    // The text looked in. With no bounds it is all of it, and its
+    // characters need no counting.
+    let within = match bounds {
+        [None, None] => Some(s),
+        bounds => affix_places(bounds, s.chars().count()).map(|places| {
+            let byte = |n: usize| s.char_indices().nth(n).map_or(s.len(), |(b, _)| b);
+            &s[byte(places.start)..byte(places.end)]
+        }),
+    };
     let candidates = match &wanted {
         Value::Tuple(t) => t.to_vec(),
         other => vec![other.clone()],
     };
+    // Each is tried as it is reached: what comes after one that matches
+    // is not looked at, so it is not refused.
     for c in candidates {
-        let c = text(i, &c)?;
-        if (prefix && s.starts_with(&*c)) || (!prefix && s.ends_with(&*c)) {
+        let Ok(c) = text(i, &c) else {
+            let class = crate::library::sys_module::class_name(i, &c);
+            let message = match &wanted {
+                Value::Tuple(_) => format!("tuple for {name} must only contain str, not {class}"),
+                _ => format!("{name} first arg must be str or a tuple of str, not {class}"),
+            };
+            return Err(fail(i, ErrorKind::Type, message));
+        };
+        if within.is_some_and(|within| {
+            if prefix {
+                within.starts_with(&*c)
+            } else {
+                within.ends_with(&*c)
+            }
+        }) {
             return Ok(Value::Bool(true));
         }
     }
     Ok(Value::Bool(false))
+}
+
+/// What `startswith` or `endswith` (`name`) of `class` is given, as
+/// CPython takes it: by position only, what to look for and then where
+/// to look from and to, each `None` or a whole number. Where to look is
+/// read before anything is looked for, so it is refused even when
+/// nothing is.
+pub(crate) fn affix_arguments(
+    i: &mut Interpreter,
+    class: &str,
+    name: &str,
+    a: &Arguments,
+) -> Result<(Value, [Option<i128>; 2]), Exception> {
+    if !a.keywords.is_empty() {
+        let message = format!("{class}.{name}() takes no keyword arguments");
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let (wanted, bounds) = match a.positional.as_slice() {
+        [] => {
+            let message = format!("{name} expected at least 1 argument, got 0");
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+        [wanted, bounds @ ..] if bounds.len() <= 2 => (wanted, bounds),
+        given => {
+            let message = format!("{name} expected at most 3 arguments, got {}", given.len());
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+    };
+    let mut read = [None; 2];
+    for (at, given) in bounds.iter().enumerate() {
+        read[at] = slice_bound(i, given)?;
+    }
+    Ok((wanted.clone(), read))
+}
+
+/// The places of something `length` long that `startswith` and
+/// `endswith` look in, given from where and to where: none when it is
+/// from after where it is to, where not even nothing is found.
+pub(crate) fn affix_places(
+    [start, end]: [Option<i128>; 2],
+    length: usize,
+) -> Option<std::ops::Range<usize>> {
+    let length = length as i128;
+    // A place counted from the end, and never before the start. Only
+    // the end is brought within the length: a start past it finds
+    // nothing.
+    let placed = |n: i128| if n < 0 { (n + length).max(0) } else { n };
+    let start = start.map_or(0, placed);
+    let end = end.map_or(length, |n| placed(n).min(length));
+    (start <= end).then_some(start as usize..end as usize)
 }
 
 /// `s[start:end]`, from the arguments at `at` and `at + 1`.

@@ -1,0 +1,120 @@
+int   b'5' 5
+float b'5' 5.0
+int   b' 12\n' 12
+float b' 12\n' 12.0
+int   b'-3' -3
+float b'-3' -3.0
+int   b'+4' 4
+float b'+4' 4.0
+int   b'1_000' 1000
+float b'1_000' 1000.0
+int   b'0x1f' ValueError invalid literal for int() with base 10: b'0x1f'
+float b'0x1f' ValueError could not convert string to float: b'0x1f'
+int   b'' ValueError invalid literal for int() with base 10: b''
+float b'' ValueError could not convert string to float: b''
+int   b'x' ValueError invalid literal for int() with base 10: b'x'
+float b'x' ValueError could not convert string to float: b'x'
+int   b'1.5' ValueError invalid literal for int() with base 10: b'1.5'
+float b'1.5' 1.5
+int   b'1e3' ValueError invalid literal for int() with base 10: b'1e3'
+float b'1e3' 1000.0
+int   b' inf ' ValueError invalid literal for int() with base 10: b' inf '
+float b' inf ' inf
+int   b'nan' ValueError invalid literal for int() with base 10: b'nan'
+float b'nan' nan
+int   b'\xb2' ValueError invalid literal for int() with base 10: b'\xb2'
+float b'\xb2' ValueError could not convert string to float: b'\xb2'
+int   bytearray(b'42') 42
+float bytearray(b'42') 42.0
+int   bytearray(b'4.5') ValueError invalid literal for int() with base 10: b'4.5'
+float bytearray(b'4.5') 4.5
+int   memoryview 7
+float memoryview 7.0
+int   memoryview ValueError invalid literal for int() with base 10: b'7.5'
+float memoryview 7.5
+int   F TypeError int() argument must be a string, a bytes-like object or a real number, not 'F'
+float F 2.5
+int   I 7
+float I 7.0
+int   S 8
+float S 8.0
+int   S ValueError invalid literal for int() with base 10: '8.5'
+float S 8.5
+int   B 9
+float B 9.0
+int   B ValueError invalid literal for int() with base 10: b'9.5'
+float B 9.5
+int   N 3
+float N 3.7
+int   None TypeError int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+float None TypeError float() argument must be a string or a real number, not 'NoneType'
+int   [1] TypeError int() argument must be a string, a bytes-like object or a real number, not 'list'
+float [1] TypeError float() argument must be a string or a real number, not 'list'
+int   '' ValueError invalid literal for int() with base 10: ''
+float '' ValueError could not convert string to float: ''
+int   ' ' ValueError invalid literal for int() with base 10: ' '
+float ' ' ValueError could not convert string to float: ' '
+int   '1 2' ValueError invalid literal for int() with base 10: '1 2'
+float '1 2' ValueError could not convert string to float: '1 2'
+int   'Infinity' ValueError invalid literal for int() with base 10: 'Infinity'
+float 'Infinity' inf
+int   '-INF' ValueError invalid literal for int() with base 10: '-INF'
+float '-INF' -inf
+int   '1_0.5' ValueError invalid literal for int() with base 10: '1_0.5'
+float '1_0.5' 10.5
+int   '٣' 3
+float '٣' 3.0
+int   '१२' 12
+float '१२' 12.0
+int   '1e' ValueError invalid literal for int() with base 10: '1e'
+float '1e' ValueError could not convert string to float: '1e'
+int   '.5' ValueError invalid literal for int() with base 10: '.5'
+float '.5' 0.5
+int   '5.' ValueError invalid literal for int() with base 10: '5.'
+float '5.' 5.0
+int   '0x10' ValueError invalid literal for int() with base 10: '0x10'
+float '0x10' ValueError could not convert string to float: '0x10'
+int   True 1
+float True 1.0
+int   1000000000000000000000000000000 1000000000000000000000000000000
+float 1000000000000000000000000000000 1e+30
+int   inf OverflowError cannot convert float infinity to integer
+float inf inf
+int   'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' ValueError invalid literal for int() with base 10: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+float 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' ValueError could not convert string to float: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+int b'ff' base 16 255
+int bytearray(b'ff') base 16 255
+int b'0b11' base 0 3
+int b'11' base 2 3
+int b'z' base 36 35
+int S base 16 255
+int B base 16 255
+int b'8' base 8 ValueError invalid literal for int() with base 8: b'8'
+int b'' base 16 ValueError invalid literal for int() with base 16: b''
+int b' 1f ' base 16 31
+int b'1F' base 16 31
+int b'0x' base 16 ValueError invalid literal for int() with base 16: b'0x'
+int 5 base 10 TypeError int() can't convert non-string with explicit base
+int 2.5 base 10 TypeError int() can't convert non-string with explicit base
+int None base 10 TypeError int() can't convert non-string with explicit base
+int b'1' base 1 ValueError int() base must be >= 2 and <= 36, or 0
+int b'1' base 37 ValueError int() base must be >= 2 and <= 36, or 0
+int '1' base 1 ValueError int() base must be >= 2 and <= 36, or 0
+int b'12' base 10.0 TypeError 'float' object cannot be interpreted as an integer
+int b'12' base '10' TypeError 'str' object cannot be interpreted as an integer
+int b'12' base True ValueError int() base must be >= 2 and <= 36, or 0
+view base TypeError int() can't convert non-string with explicit base
+int kw 7
+int kw x TypeError int() got an unexpected keyword argument 'x'
+float many TypeError float expected at most 1 argument, got 2
+int many TypeError int expected at most 2 arguments, got 3
+float kw TypeError float() takes no keyword arguments
+loud (12.0, 1.25, 2.5, 12, 7, 8, 255, 255)
+float loud bytes RuntimeError repr
+float loud bytearray RuntimeError repr
+float loud text RuntimeError repr
+int loud bytes ValueError invalid literal for int() with base 10: b'x'
+int loud bytearray ValueError invalid literal for int() with base 10: b'x'
+int loud text RuntimeError repr
+int loud bytes base ValueError invalid literal for int() with base 16: b'x'
+int loud text base RuntimeError repr

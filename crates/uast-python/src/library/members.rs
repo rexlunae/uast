@@ -207,6 +207,9 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         },
         Value::Class(c) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*c.name)),
+            // A class that names no module it was defined in is one of
+            // Python's own, such as an exception.
+            "__module__" => Some(Value::str("builtins")),
             // Every class derives from `object`, whose `__new__` it has
             // unless it defines its own.
             "__new__" => Some(crate::library::helpers::native("__new__", |i, a| {
@@ -1065,15 +1068,29 @@ fn int_from_bytes(
     i: &mut uast_eval::Interpreter,
     a: uast_eval::Arguments,
 ) -> crate::library::helpers::Outcome {
+    // The bytes `bytes()` makes of what is given: bytes, a buffer of
+    // them, what an object says it is, or an iterable of their values.
+    // Text and a number are neither.
     let data = crate::library::helpers::arg(i, &a, 0, "bytes")?;
-    let mut data = match &data {
-        Value::Bytes(b) => b.to_vec(),
-        other => i
-            .elements(other)?
-            .iter()
-            .map(|v| crate::library::helpers::integer(i, v).map(|n| n as u8))
-            .collect::<Result<Vec<u8>, _>>()?,
+    let neither = crate::library::helpers::text(i, &data).is_ok()
+        || crate::library::helpers::int_value(i, &data).is_some()
+        || matches!(data, Value::None | Value::Float(_));
+    let made = match neither {
+        true => None,
+        false => Some(crate::library::bytes_methods::construct(
+            i,
+            uast_eval::Arguments::new(vec![data.clone()]),
+        )?),
     };
+    let Some(Value::Bytes(made)) = made else {
+        let class = crate::library::sys_module::class_name(i, &data);
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Type,
+            format!("cannot convert '{class}' object to bytes"),
+        ));
+    };
+    let mut data = made.to_vec();
     if !little_endian(i, &a, 1)? {
         data.reverse();
     }
@@ -1197,38 +1214,19 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
             let Some(bounds) = r.opaque::<uast_eval::SliceValue>() else {
                 unreachable!()
             };
-            let length = match a.positional.first() {
-                Some(Value::Int(n)) if *n >= 0 => *n,
-                _ => {
-                    return Err(crate::library::helpers::fail(
-                        i,
-                        ErrorKind::Type,
-                        "indices() takes a length that is not negative",
-                    ));
-                }
-            };
-            // Only `None` is a bound left out; anything else must be an
-            // integer.
-            let mut bounds_given = [None; 3];
-            for (at, v) in [&bounds.start, &bounds.stop, &bounds.step]
-                .into_iter()
-                .enumerate()
-            {
-                bounds_given[at] = match v {
-                    Value::None => None,
-                    Value::Int(n) => Some(*n),
-                    Value::Bool(b) => Some(i128::from(*b)),
-                    _ => {
-                        return Err(crate::library::helpers::fail(
-                            i,
-                            ErrorKind::Type,
-                            "slice indices must be integers or None or have an __index__ method",
-                        ));
-                    }
-                };
+            let length = crate::library::helpers::only(i, &a, "slice.indices")?;
+            let length = crate::library::sys_module::index(i, &length)?;
+            if length < 0 {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    ErrorKind::Value,
+                    "length should not be negative",
+                ));
             }
-            let [start_given, stop_given, step_given] = bounds_given;
-            let step = step_given.unwrap_or(1);
+            // Only `None` is a bound left out; anything else must be a
+            // whole number, as an index is one. The step is read first
+            // and refused if it is zero, then the start, then the stop.
+            let step = crate::library::helpers::slice_bound(i, &bounds.step)?.unwrap_or(1);
             if step == 0 {
                 return Err(crate::library::helpers::fail(
                     i,
@@ -1236,6 +1234,8 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
                     "slice step cannot be zero",
                 ));
             }
+            let start_given = crate::library::helpers::slice_bound(i, &bounds.start)?;
+            let stop_given = crate::library::helpers::slice_bound(i, &bounds.stop)?;
             let (low, high) = if step < 0 {
                 (-1, length - 1)
             } else {

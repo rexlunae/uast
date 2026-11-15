@@ -158,6 +158,19 @@ class bytearray:
     def maketrans(frm, to):
         return bytes.maketrans(frm, to)
 
+    def startswith(self, *given, **named):
+        return self._affixed('startswith', given, named)
+
+    def endswith(self, *given, **named):
+        return self._affixed('endswith', given, named)
+
+    def _affixed(self, name, given, named):
+        # Asked of the bytes it holds now, which take what to look for
+        # and where by position only.
+        if named:
+            raise TypeError('bytearray.%s() takes no keyword arguments' % name)
+        return getattr(bytes(self._b), name)(*given)
+
     def __getattr__(self, name):
         # The methods of bytes, run on the bytes this holds now, giving a
         # bytearray where they give bytes.

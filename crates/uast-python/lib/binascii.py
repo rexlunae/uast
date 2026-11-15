@@ -1,6 +1,7 @@
 """binascii: base64, hex and quoted-printable-free conversions, and CRC-32."""
 
 import zlib as _zlib
+from _zlib import held as _held
 
 
 class Error(ValueError):
@@ -15,17 +16,26 @@ _B64 = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 _B64_INDEX = {c: i for i, c in enumerate(_B64)}
 
 
-def _bytes(data):
+_UNSET = object()
+
+
+def _ascii(data):
+    # What is turned back into bytes may be given as bytes, as an object
+    # that holds bytes, or as text that is ASCII.
     if isinstance(data, str):
         try:
             return data.encode('ascii')
         except UnicodeEncodeError:
             raise ValueError('string argument should contain only ASCII characters')
-    return bytes(data)
+    try:
+        return _held(data)
+    except TypeError:
+        raise TypeError("argument should be bytes, buffer or ASCII string, not '%s'"
+                        % type(data).__name__) from None
 
 
 def b2a_base64(data, *, newline=True):
-    data = _bytes(data)
+    data = _held(data)
     out = []
     for at in range(0, len(data) - len(data) % 3, 3):
         n = (data[at] << 16) | (data[at + 1] << 8) | data[at + 2]
@@ -46,7 +56,7 @@ def b2a_base64(data, *, newline=True):
 
 
 def a2b_base64(data, *, strict_mode=False):
-    data = _bytes(data)
+    data = _ascii(data)
     values = []
     pad = 0
     for c in data:
@@ -79,30 +89,26 @@ def a2b_base64(data, *, strict_mode=False):
     return bytes(out)
 
 
-def b2a_hex(data, sep=None, bytes_per_sep=1):
-    text = _bytes(data).hex()
-    if sep is None:
-        return text.encode('ascii')
-    if isinstance(sep, bytes):
-        sep = sep.decode('ascii')
-    pairs = [text[i:i + 2] for i in range(0, len(text), 2)]
-    step = abs(bytes_per_sep)
-    if bytes_per_sep > 0:
-        groups = []
-        first = len(pairs) % step or step
-        groups.append(''.join(pairs[:first]))
-        for i in range(first, len(pairs), step):
-            groups.append(''.join(pairs[i:i + step]))
-    else:
-        groups = [''.join(pairs[i:i + step]) for i in range(0, len(pairs), step)]
-    return sep.join(groups).encode('ascii')
+def b2a_hex(data, sep=_UNSET, bytes_per_sep=1):
+    data = _held(data)
+    if sep is _UNSET:
+        return data.hex().encode('ascii')
+    # Between bytes, a separator may be any one byte, where text takes
+    # only ASCII: it is put in after the grouping is done.
+    high = None
+    if isinstance(sep, (str, bytes)) and len(sep) == 1:
+        byte = ord(sep) if isinstance(sep, str) else sep[0]
+        if 127 < byte < 256:
+            high, sep = bytes([byte]), ':'
+    grouped = data.hex(sep, bytes_per_sep).encode('ascii')
+    return grouped if high is None else grouped.replace(b':', high)
 
 
 hexlify = b2a_hex
 
 
 def a2b_hex(data):
-    data = _bytes(data)
+    data = _ascii(data)
     if len(data) % 2:
         raise Error('Odd-length string')
     try:
@@ -115,11 +121,11 @@ unhexlify = a2b_hex
 
 
 def crc32(data, value=0):
-    return _zlib.crc32(_bytes(data), value)
+    return _zlib.crc32(_held(data), value)
 
 
 def crc_hqx(data, value):
-    for b in _bytes(data):
+    for b in _held(data):
         value ^= b << 8
         for _ in range(8):
             if value & 0x8000:

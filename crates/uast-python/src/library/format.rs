@@ -338,13 +338,13 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
             _ if crate::library::bytes_methods::is_bytearray(value) => {
                 crate::library::bytes_methods::buffer_bytes(i, value)?
             }
+            Value::Object(_) => match i.host().unwrap(value) {
+                Some(Value::Bytes(b)) => Some(b),
+                _ => None,
+            },
             _ => None,
         };
-        let number = if one.is_none()
-            && (crate::library::helpers::int_value(i, value).is_some()
-                || (matches!(value, Value::Object(_))
-                    && i.special_member(value, "__index__")?.is_some()))
-        {
+        let number = if one.is_none() && crate::library::helpers::indexes(i, value) {
             Some(crate::library::sys_module::index(i, value)?)
         } else {
             None
@@ -360,9 +360,10 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
             )),
         };
     }
-    // A buffer (bytearray, array) is read, whatever a class deriving
-    // from it says its `__bytes__` are; anything else is asked.
-    if let Some(bytes) = crate::library::bytes_methods::buffer_bytes(i, value)? {
+    // A buffer (bytearray, memoryview, array) is read, whatever a class
+    // deriving from it says its `__bytes__` are, and however its bytes
+    // lie; anything else is asked.
+    if let Some(bytes) = crate::library::bytes_methods::buffer_gathered(i, value)? {
         return Ok(latin(&bytes));
     }
     match value {
@@ -371,14 +372,20 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
             let bytes = crate::library::bytes_methods::bytes_of(i, value)?;
             Ok(latin(&bytes))
         }
-        other => Err(fail(
-            i,
-            ErrorKind::Type,
-            format!(
-                "%b requires a bytes-like object, or an object that implements __bytes__, not '{}'",
-                other.kind_name()
-            ),
-        )),
+        other => match crate::library::bytes_methods::bytes_like(i, other)? {
+            Some(bytes) => Ok(latin(&bytes)),
+            None => {
+                let class = crate::library::sys_module::class_name(i, other);
+                Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!(
+                        "%b requires a bytes-like object, or an object that implements \
+                         __bytes__, not '{class}'"
+                    ),
+                ))
+            }
+        },
     }
 }
 

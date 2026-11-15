@@ -76,6 +76,7 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "copyreg" => include_str!("../../lib/copyreg.py"),
         "stat" => include_str!("../../lib/cpython/stat.py"),
         "_bytearray" => include_str!("../../lib/bytearray.py"),
+        "_memoryview" => include_str!("../../lib/memoryview.py"),
         "_thread" => include_str!("../../lib/thread.py"),
         "gc" => include_str!("../../lib/gc.py"),
         "struct" => include_str!("../../lib/struct.py"),
@@ -150,6 +151,7 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
 pub(crate) fn defines(name: &str) -> Option<&'static str> {
     Some(match name {
         "bytearray" => "_bytearray",
+        "memoryview" => "_memoryview",
         _ => return None,
     })
 }

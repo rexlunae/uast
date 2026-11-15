@@ -3,31 +3,18 @@
 //! `zlib`. Its errors are raised as `ValueError`; `zlib.py` makes them
 //! `zlib.error`.
 
+use crate::library::bytes_methods::bytes_required;
 use crate::library::helpers::{Outcome, arg, fail, integer, native, opt};
 use crate::library::modules::module_of;
+use std::rc::Rc;
 use stdpython::PyException;
 use stdpython::stdlib::zlib;
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
 
-/// The bytes a bytes-like argument holds.
-fn data(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<Vec<u8>, uast_eval::Exception> {
+/// The bytes the bytes-like argument at `at` holds.
+fn data(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<Rc<[u8]>, uast_eval::Exception> {
     let value = arg(i, a, at, "data")?;
-    let value = i.host().unwrap(&value).unwrap_or(value);
-    match value {
-        Value::Bytes(b) => Ok(b.to_vec()),
-        Value::List(_) => {
-            let mut out = vec![];
-            for v in i.elements(&value)? {
-                out.push(integer(i, &v)? as u8);
-            }
-            Ok(out)
-        }
-        other => Err(fail(
-            i,
-            ErrorKind::Type,
-            format!("a bytes-like object is required, not {}", other.kind_name()),
-        )),
-    }
+    bytes_required(i, &value)
 }
 
 /// An integer option as zlib's C `int` takes it. One that does not fit is
@@ -92,6 +79,12 @@ pub(crate) fn module() -> Map {
     module_of(
         "_zlib",
         vec![
+            // The bytes a bytes-like object holds, for the modules
+            // written in Python that take one.
+            (
+                "held",
+                native("held", |i, a| Ok(Value::Bytes(data(i, &a, 0)?))),
+            ),
             ("compress", native("compress", compress)),
             ("decompress", native("decompress", decompress)),
             (

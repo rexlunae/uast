@@ -1,7 +1,7 @@
 """zlib's compression, after Python's zlib, on the native _zlib."""
 
 import _zlib
-from _zlib import adler32, crc32
+from _zlib import adler32, crc32, held as _held
 
 MAX_WBITS = 15
 DEFLATED = 8
@@ -47,7 +47,7 @@ class _Compress:
         self._pending = []
 
     def compress(self, data):
-        self._pending.append(bytes(data))
+        self._pending.append(_held(data))
         return b""
 
     def flush(self, mode=Z_FINISH):
@@ -72,10 +72,11 @@ class _Decompress:
         self.eof = False
 
     def decompress(self, data, max_length=0):
+        data = _held(data)
         if self.eof:
-            self.unused_data += bytes(data)
+            self.unused_data += data
             return b""
-        self._pending += bytes(data)
+        self._pending += data
         try:
             out, used = _zlib.decompress_stream(self._pending, self._wbits)
         except ValueError as e:
