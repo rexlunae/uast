@@ -465,16 +465,18 @@ fn find_program(
         Some(cwd) => std::path::absolute(cwd)?,
         None => std::env::current_dir()?,
     };
-    let path = match variables {
+    // As the bytes the system holds, which need not be UTF-8 (Codex on
+    // #268).
+    let path: std::ffi::OsString = match variables {
         Some(variables) => variables
             .iter()
             .find(|(name, _)| name == "PATH")
-            .map(|(_, value)| value.clone()),
-        None => std::env::var("PATH").ok(),
+            .map(|(_, value)| value.into()),
+        None => std::env::var_os("PATH"),
     }
-    .unwrap_or_else(|| "/bin:/usr/bin".to_string());
+    .unwrap_or_else(|| "/bin:/usr/bin".into());
     let mut denied = false;
-    for dir in path.split(':') {
+    for dir in std::env::split_paths(&path) {
         let candidate = base.join(dir).join(program);
         if !candidate.is_file() {
             continue;
