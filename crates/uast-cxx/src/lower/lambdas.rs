@@ -239,8 +239,8 @@ impl Body<'_, '_> {
         let ty = if by_reference {
             self.p.sema.intern(Type::LValueReference(*t))
         } else {
-            let c = self.p.sema.canonical(*t);
-            self.p.sema.unqualified(c)
+            // The member's type, `const` kept, as a copy of it is declared.
+            self.p.sema.canonical(*t)
         };
         Ok(Some(Capture {
             name: n.clone(),
