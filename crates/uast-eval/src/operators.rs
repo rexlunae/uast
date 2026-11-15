@@ -285,10 +285,18 @@ impl Interpreter {
             let Some(name) = self.host().operator_method(B::In, false) else {
                 return Ok(None);
             };
-            let Some(found) = self.operate(right, name, left)? else {
-                return Ok(None);
+            let found = match self.operate(right, name, left)? {
+                Some(found) => self.truth(&found)?,
+                // Without a membership member of its own, an object that
+                // iterates (or is indexed from 0) is searched element by
+                // element, stopping at the first equal one, as Python's
+                // `in` does (Blink's web_idl OverloadGroup).
+                None => match self.search_elements(right, left)? {
+                    Some(found) => found,
+                    None => return Ok(None),
+                },
             };
-            return Ok(Some(Value::Bool(self.truth(&found)? == (op == B::In))));
+            return Ok(Some(Value::Bool(found == (op == B::In))));
         }
         if let Some(name) = self.host().operator_method(op, false)
             && let Some(result) = self.operate(left, name, right)?
@@ -307,6 +315,33 @@ impl Interpreter {
             return Ok(Some(Value::Bool(!self.truth(&equal)?)));
         }
         Ok(None)
+    }
+
+    /// Whether `container`, an object whose class iterates it or indexes
+    /// it, has an element that is or equals `element`, looked for in turn;
+    /// `None` when its class does neither.
+    fn search_elements(
+        &mut self,
+        container: &Value,
+        element: &Value,
+    ) -> Result<Option<bool>, Exception> {
+        let Value::Object(object) = container else {
+            return Ok(None);
+        };
+        let iterates = self
+            .host()
+            .protocol_method(crate::Protocol::Iterate)
+            .is_some_and(|name| object.class.member(name).is_some());
+        if !iterates && self.sequence_steps(container).is_none() {
+            return Ok(None);
+        }
+        let mut steps = self.steps(container)?;
+        while let Some(candidate) = self.step(&mut steps)? {
+            if self.element_equal(&candidate, element)? {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
     }
 
     /// What the class of `left` makes of `left op= right`: what the member
