@@ -22,6 +22,11 @@ pub(crate) struct PyFile {
     /// still the file at its path, never through a link or another file
     /// put there since.
     pub made: Option<(u64, u64)>,
+    /// How a text file's lines end (`open(newline=)`, and
+    /// `reconfigure(newline=)` after it). Its text is held as the file has
+    /// it, and is given these endings as it is read and written. A binary
+    /// file's lines end at `\n` and nothing in them is changed.
+    pub endings: Cell<crate::library::line_endings::LineEndings>,
     /// The error handling a text stream was given (`reconfigure(errors=)`),
     /// over the one it starts with.
     pub errors: RefCell<Option<Rc<str>>>,
@@ -69,6 +74,10 @@ pub(crate) struct PyFile {
     /// bytes from its start: text that did not decode exactly, or that
     /// was read again in another encoding.
     pub end: Cell<Option<u64>>,
+    /// How many bytes a handle open only to write has written: where it
+    /// has got (`tell`) in a file it emptied or made when it opened it.
+    /// (One opened to append is at its file's end, wherever that is.)
+    pub written: Cell<u64>,
     /// Where the file is: the path it is read and written by, and what it
     /// is known by for telling when the program writes it some other way
     /// than through this handle. None for a stream or a pipe, which is no

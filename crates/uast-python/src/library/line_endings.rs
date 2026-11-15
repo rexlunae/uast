@@ -1,0 +1,208 @@
+//! How a text file's lines end.
+
+/// How a text file's lines end, as `open(newline=...)` says: which
+/// endings end a line that is read, whether they are read as `\n`, and
+/// what a `\n` that is written becomes.
+///
+/// A file holds its text as it is in the file, endings and all, so that a
+/// place in the text is a place in the file; the endings are made `\n`
+/// as the text is taken to be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LineEndings {
+    /// `newline=None`: `\n`, `\r` and `\r\n` each end a line and are read
+    /// as `\n`; a `\n` written is the system's line ending.
+    Universal,
+    /// `newline=''`: `\n`, `\r` and `\r\n` each end a line and are read as
+    /// they are; what is written is written as it is.
+    Kept,
+    /// `newline='\n'`, and a binary file: only `\n` ends a line, and
+    /// nothing is changed.
+    Feed,
+    /// `newline='\r'`: only `\r` ends a line; a `\n` written is `\r`.
+    Return,
+    /// `newline='\r\n'`: only `\r\n` ends a line; a `\n` written is
+    /// `\r\n`.
+    ReturnFeed,
+}
+
+impl LineEndings {
+    /// What `newline` asks for, `None` being Python's `None`; nothing
+    /// for a value that is not one of the five.
+    pub(crate) fn named(newline: Option<&str>) -> Option<Self> {
+        Some(match newline {
+            None => Self::Universal,
+            Some("") => Self::Kept,
+            Some("\n") => Self::Feed,
+            Some("\r") => Self::Return,
+            Some("\r\n") => Self::ReturnFeed,
+            Some(_) => return None,
+        })
+    }
+
+    /// How the standard streams' lines end, which is as the system has
+    /// them: as any text file's where a line ends `\r\n`, and unchanged
+    /// elsewhere.
+    pub(crate) fn standard() -> Self {
+        if cfg!(windows) {
+            Self::Universal
+        } else {
+            Self::Feed
+        }
+    }
+
+    /// How many bytes the first line of `text` takes, its ending
+    /// included: all of `text` when no line ends in it.
+    pub(crate) fn line(self, text: &str) -> usize {
+        match self {
+            Self::Feed => text.find('\n').map_or(text.len(), |at| at + 1),
+            Self::Return => text.find('\r').map_or(text.len(), |at| at + 1),
+            Self::ReturnFeed => text.find("\r\n").map_or(text.len(), |at| at + 2),
+            Self::Universal | Self::Kept => match text.find(['\r', '\n']) {
+                Some(at) if text[at..].starts_with("\r\n") => at + 2,
+                Some(at) => at + 1,
+                None => text.len(),
+            },
+        }
+    }
+
+    /// How many bytes of `text` the first `count` characters read from it
+    /// take: a `\r\n` that is read as `\n` is one character.
+    pub(crate) fn characters(self, text: &str, count: usize) -> usize {
+        if self != Self::Universal {
+            return text
+                .char_indices()
+                .nth(count)
+                .map_or(text.len(), |(at, _)| at);
+        }
+        let mut left = count;
+        let mut characters = text.char_indices().peekable();
+        while let Some((at, c)) = characters.next() {
+            if left == 0 {
+                return at;
+            }
+            left -= 1;
+            if c == '\r' && characters.peek().is_some_and(|(_, next)| *next == '\n') {
+                characters.next();
+            }
+        }
+        text.len()
+    }
+
+    /// `taken` from the file, as it is read: with its endings made `\n`
+    /// where they are read so.
+    pub(crate) fn read(self, taken: String) -> String {
+        if self == Self::Universal && taken.contains('\r') {
+            taken.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            taken
+        }
+    }
+
+    /// What a `\n` that is written becomes, where that is not `\n`.
+    fn feed_written(self) -> Option<&'static str> {
+        match self {
+            Self::Universal if cfg!(windows) => Some("\r\n"),
+            Self::Return => Some("\r"),
+            Self::ReturnFeed => Some("\r\n"),
+            Self::Universal | Self::Kept | Self::Feed => None,
+        }
+    }
+
+    /// Whether `text` is written as something other than itself.
+    pub(crate) fn changes(self, text: &str) -> bool {
+        self.feed_written().is_some() && text.contains('\n')
+    }
+
+    /// `text` as it is written, where that is not `text` itself: with
+    /// each `\n` made the ending the file writes.
+    pub(crate) fn written(self, text: &str) -> Option<String> {
+        let ending = self.feed_written()?;
+        text.contains('\n').then(|| text.replace('\n', ending))
+    }
+
+    /// Whether the endings met in the text read are kept count of
+    /// (`newlines`): where any of the three ends a line.
+    pub(crate) fn counted(self) -> bool {
+        matches!(self, Self::Universal | Self::Kept)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LineEndings;
+
+    #[test]
+    fn a_line_ends_where_its_file_says() {
+        let text = "one\r\ntwo\rthree\nlast";
+        let lines = |endings: LineEndings| {
+            let mut rest = text;
+            let mut lines = vec![];
+            while !rest.is_empty() {
+                let (line, after) = rest.split_at(endings.line(rest));
+                lines.push(line);
+                rest = after;
+            }
+            lines
+        };
+        let any = vec!["one\r\n", "two\r", "three\n", "last"];
+        assert_eq!(lines(LineEndings::Universal), any);
+        assert_eq!(lines(LineEndings::Kept), any);
+        assert_eq!(
+            lines(LineEndings::Feed),
+            ["one\r\n", "two\rthree\n", "last"]
+        );
+        assert_eq!(
+            lines(LineEndings::Return),
+            ["one\r", "\ntwo\r", "three\nlast"]
+        );
+        assert_eq!(
+            lines(LineEndings::ReturnFeed),
+            ["one\r\n", "two\rthree\nlast"]
+        );
+    }
+
+    #[test]
+    fn an_ending_read_as_one_character_counts_as_one() {
+        let text = "a\r\nb\rc";
+        assert_eq!(LineEndings::Universal.characters(text, 2), 3);
+        assert_eq!(LineEndings::Universal.characters(text, 4), 5);
+        assert_eq!(LineEndings::Universal.characters(text, 9), 6);
+        assert_eq!(LineEndings::Kept.characters(text, 2), 2);
+        assert_eq!(LineEndings::Universal.read(text.to_string()), "a\nb\nc");
+        assert_eq!(LineEndings::Kept.read(text.to_string()), text);
+    }
+
+    #[test]
+    fn a_feed_is_written_as_the_file_ends_its_lines() {
+        assert_eq!(
+            LineEndings::Return.written("a\nb\r\n"),
+            Some("a\rb\r\r".to_string())
+        );
+        assert_eq!(
+            LineEndings::ReturnFeed.written("a\nb"),
+            Some("a\r\nb".to_string())
+        );
+        assert_eq!(LineEndings::ReturnFeed.written("ab"), None);
+        assert!(LineEndings::Return.changes("a\n") && !LineEndings::Return.changes("a\r"));
+        assert!(!LineEndings::Feed.changes("a\n") && !LineEndings::Kept.changes("a\n"));
+        assert_eq!(LineEndings::Kept.written("a\n"), None);
+        assert_eq!(LineEndings::Feed.written("a\n"), None);
+        assert_eq!(
+            LineEndings::named(Some("\r\n")),
+            Some(LineEndings::ReturnFeed)
+        );
+        assert_eq!(LineEndings::named(None), Some(LineEndings::Universal));
+        assert_eq!(LineEndings::named(Some("x")), None);
+    }
+
+    #[test]
+    fn only_a_file_read_any_way_keeps_count_of_its_endings() {
+        let counted: Vec<bool> = [None, Some(""), Some("\n"), Some("\r"), Some("\r\n")]
+            .into_iter()
+            .map(|newline| LineEndings::named(newline).is_some_and(LineEndings::counted))
+            .collect();
+        assert_eq!(counted, [true, true, false, false, false]);
+        // The standard streams are as the system has them.
+        assert_eq!(LineEndings::standard().counted(), cfg!(windows));
+    }
+}

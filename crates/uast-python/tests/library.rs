@@ -1253,6 +1253,40 @@ print("back")
 }
 
 #[test]
+fn the_standard_streams_end_their_lines_as_they_are_reconfigured_to() {
+    // The expected output is CPython 3.13's with the same input piped in:
+    // standard input is read as it comes, and what is printed and written
+    // has each `\n` made the ending asked for.
+    let source = r#"import sys
+print(repr(sys.stdin.readline()), repr(sys.stdin.read()), sys.stdin.newlines)
+sys.stdout.reconfigure(newline='\r\n')
+print('one')
+print(sys.stdout.write('two\nthree\r\n'))
+print('four', end='')
+sys.stdout.reconfigure(newline='\r')
+print()
+sys.stdout.reconfigure(newline=None)
+print('five')
+sys.stdout.reconfigure(newline='')
+print('six')
+sys.stderr.reconfigure(newline='\r\n')
+print('err', file=sys.stderr)
+sys.stderr.write('more\n')
+"#;
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"in\r\nput\rs\n");
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.raw.borrow().as_slice(),
+        b"'in\\r\\n' 'put\\rs\\n' None\none\r\ntwo\r\nthree\r\r\n11\r\nfour\rfive\nsix\n"
+    );
+    assert_eq!(memory.errors.borrow().as_str(), "err\r\nmore\r\n");
+}
+
+#[test]
 fn os_access_says_whether_a_path_is_there_and_usable() {
     let out = run_with(
         r#"

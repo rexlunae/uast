@@ -8,6 +8,7 @@ use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::input_refusal::InputRefusal;
+use crate::library::line_endings::LineEndings;
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::python_host::PythonHost;
@@ -42,6 +43,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         ),
         buffer: RefCell::default(),
         closed: RefCell::new(false),
+        endings: std::cell::Cell::new(LineEndings::standard()),
         stream: Some(number),
         made: None,
         errors: RefCell::new(None),
@@ -58,6 +60,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
         place: None,
+        written: std::cell::Cell::new(0),
         seen: std::cell::Cell::new(0),
     }))
 }
@@ -89,7 +92,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             }));
         }
         "line_buffering" if !file.mode.binary() => return Some(Value::Bool(false)),
-        "newlines" if !file.mode.binary() => return Some(Value::None),
+        "newlines" if !file.mode.binary() => return Some(file.endings_met()),
         "mode" => return Some(Value::str(file.mode.reported())),
         // The bytes under a standard stream.
         "buffer" if !file.mode.binary() => return file.stream.map(|n| file.under_stream(n)),
@@ -99,30 +102,32 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "read" => |i, _, f, a| {
             open(i, f)?;
             readable(i, f)?;
-            let size = match opt(&a, 0, "size") {
-                Some(v) => usize::try_from(integer(i, &v)?).ok(),
-                None => None,
-            };
+            let size = count_asked(i, opt(&a, 0, "size"))?;
             fill(i, f, size.map_or(InputWanted::All, InputWanted::Bytes))?;
             let mut buffer = f.buffer.borrow_mut();
             let taken = match size {
                 Some(n) => {
-                    let end = buffer
-                        .as_str()
-                        .char_indices()
-                        .nth(n)
-                        .map_or(buffer.len(), |(b, _)| b);
+                    let end = f.endings.get().characters(buffer.as_str(), n);
                     buffer.take(end)
                 }
                 None => buffer.take_all(),
             };
             Ok(f.read_value(taken))
         },
-        "readline" => |i, _, f, _| {
+        "readline" => |i, _, f, a| {
             open(i, f)?;
             readable(i, f)?;
+            // A text file's line is asked for by a number only.
+            if !f.mode.binary() && matches!(a.get(0, "size"), Some(Value::None)) {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "'NoneType' object cannot be interpreted as an integer",
+                ));
+            }
+            let size = count_asked(i, opt(&a, 0, "size"))?;
             fill(i, f, InputWanted::Line)?;
-            Ok(f.read_value(f.next_line().unwrap_or_default()))
+            Ok(f.read_value(f.next_line_within(size).unwrap_or_default()))
         },
         // A file is its own iterator: each step is its next line, until
         // there is none.
@@ -139,27 +144,51 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                 None => Err(raise(i, "StopIteration", vec![])),
             }
         },
-        "readlines" => |i, _, f, _| {
+        "readlines" => |i, _, f, a| {
             open(i, f)?;
             readable(i, f)?;
+            // No more lines are read once those read hold more than
+            // `hint` characters; none, or nothing above zero, reads them
+            // all.
+            let hint = count_asked(i, opt(&a, 0, "hint"))?.filter(|hint| *hint > 0);
             fill(i, f, InputWanted::All)?;
             let mut out = vec![];
+            let mut held = 0;
             while let Some(line) = f.next_line() {
-                out.push(f.read_value(line));
+                let line = f.read_value(line);
+                held += match &line {
+                    Value::Str(line) => line.chars().count(),
+                    Value::Bytes(line) => line.len(),
+                    _ => 0,
+                };
+                out.push(line);
+                if hint.is_some_and(|hint| held > hint) {
+                    break;
+                }
             }
             Ok(Value::list(out))
         },
         "write" => |i, _, f, a| {
             open(i, f)?;
-            let v = arg(i, &a, 0, "s")?;
+            let given = arg(i, &a, 0, "s")?;
+            let v = as_written(f, given.clone());
             let (bytes, count) = payload(i, f, &v)?;
             put(i, f, &v, &bytes)?;
+            // The count is of what the program wrote, before its line
+            // endings were made the file's.
+            let count = match (&given, &v) {
+                (Value::Str(given), Value::Str(written)) if !Rc::ptr_eq(given, written) => {
+                    given.chars().count()
+                }
+                _ => count,
+            };
             Ok(Value::Int(count as i128))
         },
         "writelines" => |i, _, f, a| {
             open(i, f)?;
             let v = arg(i, &a, 0, "lines")?;
             for line in i.elements(&v)? {
+                let line = as_written(f, line);
                 let (bytes, _) = payload(i, f, &line)?;
                 put(i, f, &line, &bytes)?;
             }
@@ -191,6 +220,9 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "tell" => |i, _, f, _| {
             open(i, f)?;
+            if f.place.is_some() && f.mode.writing() && !f.mode.update {
+                return Ok(Value::Int(i128::from(write_place(i, f)?)));
+            }
             let (whole, used) = place(i, f)?;
             let here = here(i, f, &whole, used)? as i128;
             Ok(Value::Int(
@@ -223,8 +255,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                 _ => Err(fail(i, ErrorKind::Unsupported, "detach")),
             }
         },
-        // A text stream's encoding and error handling: text is UTF-8 here
-        // whatever is asked, so there is nothing to change.
+        // A text stream's encoding, error handling and line endings.
         "reconfigure" => |i, _, f, a| {
             // Text written from here on may be in another encoding than
             // the text the handle holds was written in.
@@ -266,6 +297,11 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             {
                 let errors = text(i, errors)?;
                 f.errors.replace(Some(errors));
+            }
+            // The text the handle holds is as the file has it, so its
+            // lines end the new way from here on.
+            if let Some(newline) = a.keyword("newline") {
+                f.endings.set(endings_asked(i, newline, "reconfigure")?);
             }
             // A file nothing has been read from is read its new way.
             decode_contents(i, f);
@@ -461,7 +497,58 @@ impl PyFile {
         if self.mode.binary() {
             Value::bytes(taken.chars().map(|c| c as u32 as u8).collect::<Vec<u8>>())
         } else {
-            Value::str(taken)
+            Value::str(self.endings.get().read(taken))
+        }
+    }
+
+    /// The line endings met in the text read so far (`newlines`): none,
+    /// one, or those met in the order `\r`, `\n`, `\r\n`, as CPython
+    /// gives them. CPython decodes a file a piece at a time and counts
+    /// the endings of each piece it has decoded, so those of the pieces
+    /// that reading has reached are counted here, and none before a read
+    /// or after a seek to the start. A `\r` that ends what is decoded is
+    /// not yet an ending, a `\n` being able to follow it: it is counted
+    /// once it has been read, which takes decoding what follows it.
+    /// (After a seek elsewhere CPython counts from there; here they are
+    /// counted from the start of the file.)
+    fn endings_met(&self) -> Value {
+        /// How much of a file CPython decodes at a time.
+        const PIECE: usize = 8192;
+        let whole = self.whole.borrow();
+        let Some(whole) = whole.as_ref().filter(|_| self.endings.get().counted()) else {
+            return Value::None;
+        };
+        let read = whole.len() - self.buffer.borrow().len();
+        let mut decoded = (read.div_ceil(PIECE) * PIECE).min(whole.len());
+        if decoded == read && whole[..read].ends_with('\r') {
+            decoded = (decoded + PIECE).min(whole.len());
+        }
+        while !whole.is_char_boundary(decoded) {
+            decoded += 1;
+        }
+        if decoded > read && whole[..decoded].ends_with('\r') {
+            decoded -= 1;
+        }
+        let mut rest = &whole[..decoded];
+        let (mut returns, mut feeds, mut both) = (false, false, false);
+        while let Some(at) = rest.find(['\r', '\n']) {
+            let ending = LineEndings::Kept.line(&rest[at..]);
+            match &rest[at..at + ending] {
+                "\r" => returns = true,
+                "\n" => feeds = true,
+                _ => both = true,
+            }
+            rest = &rest[at + ending..];
+        }
+        let mut met: Vec<Value> = [(returns, "\r"), (feeds, "\n"), (both, "\r\n")]
+            .into_iter()
+            .filter(|(met, _)| *met)
+            .map(|(_, ending)| Value::str(ending))
+            .collect();
+        match met.len() {
+            0 => Value::None,
+            1 => met.remove(0),
+            _ => Value::tuple(met),
         }
     }
 
@@ -543,11 +630,22 @@ impl PyFile {
 
     /// Takes the next line, with its ending, from what is left to read.
     pub(crate) fn next_line(&self) -> Option<String> {
+        self.next_line_within(None)
+    }
+
+    /// Takes the next line from what is left to read, or as much of it
+    /// as `size` characters read from it are (`readline(size)`).
+    fn next_line_within(&self, size: Option<usize>) -> Option<String> {
         let mut buffer = self.buffer.borrow_mut();
         if buffer.is_empty() || !self.mode.readable() {
             return None;
         }
-        let end = buffer.as_str().find('\n').map_or(buffer.len(), |n| n + 1);
+        let endings = self.endings.get();
+        let line = endings.line(buffer.as_str());
+        let end = match size {
+            Some(size) => endings.characters(&buffer.as_str()[..line], size),
+            None => line,
+        };
         Some(buffer.take(end))
     }
 }
@@ -768,7 +866,7 @@ fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<String>, usize), Excepti
         return Err(fail(
             i,
             ErrorKind::Unsupported,
-            "seek and tell on a file open for writing",
+            "seek on a file open only to write, and seek and tell on a stream",
         ));
     }
     if !f.exact.get() {
@@ -959,6 +1057,78 @@ fn wrote(i: &mut Interpreter, f: &PyFile) {
     if let (Some(place), Some(host)) = (&f.place, i.host_as::<PythonHost>()) {
         host.changes.wrote(place.known());
         f.seen.set(host.changes.of(place.known()));
+    }
+}
+
+/// How many characters a read is asked for (`read`, `readline`,
+/// `readlines`): none for no count or one below zero, which ask for all
+/// there is.
+fn count_asked(i: &mut Interpreter, asked: Option<Value>) -> Result<Option<usize>, Exception> {
+    match asked {
+        None => Ok(None),
+        Some(count) => Ok(usize::try_from(integer(i, &count)?).ok()),
+    }
+}
+
+/// The line endings `newline` asks `function` for (`open`,
+/// `reconfigure`): refused when it is not None or one of the four strings
+/// that name them.
+pub(crate) fn endings_asked(
+    i: &mut Interpreter,
+    newline: &Value,
+    function: &str,
+) -> Result<LineEndings, Exception> {
+    let asked = match newline {
+        Value::None => None,
+        Value::Str(newline) => Some(&**newline),
+        other => {
+            let kind = other.kind_name();
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("{function}() argument 'newline' must be str or None, not {kind}"),
+            ));
+        }
+    };
+    match LineEndings::named(asked) {
+        Some(endings) => Ok(endings),
+        None => Err(fail(
+            i,
+            ErrorKind::Value,
+            format!("illegal newline value: {}", asked.unwrap_or_default()),
+        )),
+    }
+}
+
+/// Where a file open only to write has got (`tell`): past what it has
+/// written, or, opened to append, at the end of its file, where each
+/// write puts it.
+fn write_place(i: &mut Interpreter, f: &PyFile) -> Result<u64, Exception> {
+    if f.mode.opening != FileOpening::Append {
+        return Ok(f.written.get());
+    }
+    let status = match i.host_as::<PythonHost>() {
+        Some(host) => host.environment.status(f.reach()),
+        None => return Err(fail(i, ErrorKind::Os, "no file system")),
+    };
+    match status {
+        Ok(status) => Ok(status.size),
+        Err(e) => Err(os_error(i, &e, &f.path)),
+    }
+}
+
+/// `value` as the text file `f` writes it: text with each `\n` made the
+/// ending the file writes, where that differs; anything else as it is.
+fn as_written(f: &PyFile, value: Value) -> Value {
+    if f.mode.binary() {
+        return value;
+    }
+    match &value {
+        Value::Str(text) => match f.endings.get().written(text) {
+            Some(written) => Value::str(written),
+            None => value,
+        },
+        _ => value,
     }
 }
 
@@ -1255,6 +1425,21 @@ fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
     Ok(Value::Int(size as i128))
 }
 
+/// Writes `bytes` to `f` as a program that was given the file writes
+/// them: under the handle, which neither encodes them nor changes their
+/// line endings.
+pub(crate) fn write_under(i: &mut Interpreter, f: &PyFile, bytes: &[u8]) -> Result<(), Exception> {
+    open(i, f)?;
+    // A text file open to update holds its text, which these bytes are
+    // read into as the file's own are.
+    let value = if f.mode.binary() {
+        Value::bytes(bytes)
+    } else {
+        Value::str(String::from_utf8_lossy(bytes))
+    };
+    put(i, f, &value, bytes)
+}
+
 /// A write of `value`, whose bytes are `bytes`: over the file in place
 /// for `r+` and `w+`, at its end otherwise (`a+` going there first).
 fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(), Exception> {
@@ -1300,10 +1485,10 @@ fn added_at_end(
         && f.beyond.get() == 0
         && f.buffer.borrow().is_empty();
     // The bytes read back as the text: a binary file's always do, and a
-    // UTF-8 file's when they are the text's own and no line ending in
-    // them is read as another.
-    let plain = f.mode.binary()
-        || (f.encoding.get() == Encoding::Utf8 && bytes == text.as_bytes() && !text.contains('\r'));
+    // UTF-8 file's when they are the text's own. (The text is as it is
+    // written, with the file's line endings, which is how the handle
+    // holds it.)
+    let plain = f.mode.binary() || (f.encoding.get() == Encoding::Utf8 && bytes == text.as_bytes());
     let (Some(at), true, true) = (f.end.get(), at_end, plain) else {
         return Ok(false);
     };
@@ -1358,6 +1543,7 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };
             written.map_err(|e| os_error(i, &e, &f.path))?;
+            f.written.set(f.written.get() + s.len() as u64);
             wrote(i, f);
         }
     }

@@ -47,6 +47,7 @@ mod input_refusal;
 mod input_wanted;
 mod json_encode;
 mod json_module;
+mod line_endings;
 mod load_hooks;
 mod mapped_environment;
 mod match_builtins;

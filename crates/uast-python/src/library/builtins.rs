@@ -6,6 +6,7 @@ use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
 use crate::library::format::{format_value, interpolate, is_exception, py_ascii, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
+use crate::library::line_endings::LineEndings;
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::py_iter::PyIter;
@@ -2286,10 +2287,11 @@ fn callable(v: &Value) -> bool {
 }
 
 /// Writes `text` to `sys.stdout`, or `sys.stderr` when `error`: straight
-/// out when it is the stream it starts as (UTF-8 text), through its
-/// `write` otherwise (an encoding reconfigure gave it, or a stream was put
-/// in its place, as `contextlib.redirect_stderr` puts one), and nowhere
-/// when it is None, as CPython's `print` does.
+/// out when it is the stream it starts as (UTF-8 text, written with the
+/// line endings it has), through its `write` otherwise (an encoding or
+/// line ending reconfigure gave it, or a stream was put in its place, as
+/// `contextlib.redirect_stderr` puts one), and nowhere when it is None,
+/// as CPython's `print` does.
 pub(crate) fn write_standard(
     i: &mut Interpreter,
     error: bool,
@@ -2308,6 +2310,7 @@ pub(crate) fn write_standard(
             f.stream == Some(number)
                 && !f.mode.binary()
                 && f.encoding.get() == crate::library::encoding::Encoding::Utf8
+                && !f.endings.get().changes(text)
         })
     });
     match stream {
@@ -2559,6 +2562,20 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         Some(name) => Some(text(i, &name)?),
     };
+    // How a text file's lines end.
+    let endings = match opt(&a, 5, "newline") {
+        None => LineEndings::Universal,
+        Some(Value::Str(_)) if binary => {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "binary mode doesn't take a newline argument",
+            ));
+        }
+        Some(newline) => crate::library::file_methods::endings_asked(i, &newline, "open")?,
+    };
+    // A binary file's lines end at `\n`, and nothing in them is changed.
+    let endings = if binary { LineEndings::Feed } else { endings };
     // No file has an empty name. The system says it is not there; taken
     // from the directory the program is in, it would be that directory.
     if path.is_empty() {
@@ -2617,6 +2634,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         path,
         buffer: RefCell::new(crate::library::unread::Unread::new(buffer)),
         closed: RefCell::new(false),
+        endings: std::cell::Cell::new(endings),
         stream: None,
         made,
         errors: RefCell::new(errors),
@@ -2630,6 +2648,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         marked: std::cell::Cell::new(false),
         past_mark: std::cell::Cell::new(false),
         end: std::cell::Cell::new(end),
+        written: std::cell::Cell::new(0),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
         place: Some(place),
