@@ -4689,6 +4689,110 @@ print(1 in N(0), 0 in N(0))
     );
 }
 
+/// `hash()` of a tuple or a frozen set holding objects hashed by their class
+/// comes from those objects' own hashes, so that equal objects whose class
+/// hashes them by such a tuple (web_idl's `hash((self.__class__, ...))`)
+/// hash alike and sets of them compare equal.
+#[test]
+fn tuples_of_class_hashed_objects_hash_by_their_elements() {
+    let root = directory("tuple-hash-of-objects");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Simple(object):
+    def __init__(self, name):
+        self.name = name
+
+    def __eq__(self, other):
+        return isinstance(other, Simple) and self.name == other.name
+
+    def __hash__(self):
+        return hash(self.name)
+
+
+class Sequence(object):
+    def __init__(self, element_type):
+        self.element_type = element_type
+
+    def __eq__(self, other):
+        return (self.__class__ == other.__class__
+                and self.element_type == other.element_type)
+
+    def __hash__(self):
+        return hash((self.__class__, self.element_type))
+
+
+a, b = Simple("double"), Simple("double")
+print(hash((a,)) == hash((b,)), hash((Simple, a, "x")) == hash((Simple, b, "x")))
+print(hash(((a, 2), "z")) == hash(((b, 2), "z")))
+print(hash(frozenset([a])) == hash(frozenset([b])))
+print(hash(Sequence(a)) == hash(Sequence(b)))
+left = {Sequence(Simple("double")), Simple("long")}
+right = {Simple("long"), Sequence(Simple("double"))}
+print(left == right, Sequence(b) in left)
+print({(a, 1): "found"}[(b, 1)], (b, 1) in {(a, 1)})
+
+
+class Counted(object):
+    calls = 0
+
+    def __eq__(self, other):
+        return isinstance(other, Counted)
+
+    def __hash__(self):
+        Counted.calls += 1
+        return 7
+
+
+nested = Counted()
+for _ in range(20):
+    nested = Sequence(nested)
+hash(nested)
+hash((nested, frozenset([Sequence(Counted())])))
+print(Counted.calls)
+
+
+class Frozen(frozenset):
+    pass
+
+
+class Pair(tuple):
+    pass
+
+
+print(hash((Frozen([1]),)) == hash((Frozen([1]),)),
+      hash((Pair((a, 1)),)) == hash((Pair((b, 1)),)),
+      hash(Frozen([a])) == hash(Frozen([b])))
+
+
+class Item(object):
+    def __eq__(self, other):
+        return isinstance(other, Item)
+
+    def __hash__(self):
+        return 7
+
+
+p = Pair((Item(),))
+before = hash((p,))
+hash(p)
+print(before == hash((p,)), hash((p,)) == hash((Pair((Item(),)),)))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\nTrue True True\nTrue True\n"
+    );
+}
+
 /// `pickle` writes an object of a class extending a builtin type as that
 /// class (web_idl's `Identifier(str)` stays an `Identifier`), and writes a
 /// string once however many objects use it, as CPython's memo of interned
