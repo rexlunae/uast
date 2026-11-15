@@ -530,7 +530,7 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
             f.marked.set(starts_marked(f, &bytes));
             let exact = whole_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
             f.exact.set(exact);
-            f.whole.replace(Some(Rc::from(text.as_str())));
+            f.whole.replace(Some(Rc::new(text.clone())));
             f.buffer.replace(text);
             f.undecodable.replace(None);
         }
@@ -614,7 +614,7 @@ fn decode_from(i: &mut Interpreter, f: &PyFile, here: i128) {
         let exact = again.is_ok_and(|again| *again == bytes[start..]);
         f.exact.set(exact);
         f.origin.set(start as u64);
-        f.whole.replace(Some(Rc::from(text.as_str())));
+        f.whole.replace(Some(Rc::new(text.clone())));
     }
     f.undecodable.replace(None);
     f.buffer.replace(text);
@@ -642,7 +642,7 @@ fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exce
 /// A file's whole contents and how far into them (in bytes of that text)
 /// reading has got, for `seek` and `tell`; refused for a file that cannot
 /// be gone back over.
-fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception> {
+fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<String>, usize), Exception> {
     if f.mode.writing() && !updating(f) {
         return Err(fail(
             i,
@@ -897,7 +897,7 @@ fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
     let bytes = read.map_err(|e| os_error(i, &e, &f.path))?;
     if f.mode.binary() {
         let text: String = bytes.iter().map(|&b| char::from(b)).collect();
-        f.whole.replace(Some(Rc::from(text.as_str())));
+        f.whole.replace(Some(Rc::new(text.clone())));
         f.exact.set(true);
         f.origin.set(0);
     } else {
@@ -909,7 +909,7 @@ fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 
 /// The text of a file open to update and where reading has reached in it, for a
 /// write or truncate there.
-fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception> {
+fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<String>, usize), Exception> {
     decode_contents(i, f);
     if let Some(e) = f.undecodable.borrow().clone() {
         return Err(e);
@@ -1007,7 +1007,7 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
     f.contents.replace(None);
     f.exact.set(exact);
     f.buffer.replace(text[cut..].to_string());
-    f.whole.replace(Some(text.into()));
+    f.whole.replace(Some(Rc::new(text)));
     Ok(())
 }
 
@@ -1098,7 +1098,56 @@ fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(
     } else {
         text(i, value)?.to_string()
     };
+    if added_at_end(i, f, &text, bytes)? {
+        return Ok(());
+    }
     write_over(i, f, &text)
+}
+
+/// A write of `text`, whose bytes are `bytes`, at the end of a file open
+/// to update: the bytes are added to the file and the text to what the
+/// handle holds of it, where each is, so that writing a file out piece
+/// by piece takes time by what is written and not by what the file
+/// already holds. Whether it was such a write; any other (one in the
+/// middle, one whose bytes would not read back as its text) is left to
+/// [`write_over`].
+fn added_at_end(
+    i: &mut Interpreter,
+    f: &PyFile,
+    text: &str,
+    bytes: &[u8],
+) -> Result<bool, Exception> {
+    use crate::library::encoding::Encoding;
+    // The handle holds the file's text as it is, and has read all of it.
+    let at_end = f.contents.borrow().is_none()
+        && f.undecodable.borrow().is_none()
+        && f.exact.get()
+        && f.origin.get() == 0
+        && f.beyond.get() == 0
+        && f.buffer.borrow().is_empty();
+    // The bytes read back as the text: a binary file's always do, and a
+    // UTF-8 file's when they are the text's own and no line ending in
+    // them is read as another.
+    let plain = f.mode.binary()
+        || (f.encoding.get() == Encoding::Utf8 && bytes == text.as_bytes() && !text.contains('\r'));
+    if !at_end || !plain {
+        return Ok(false);
+    }
+    let mut whole = f.whole.borrow_mut();
+    let Some(held) = whole.as_mut().and_then(Rc::get_mut) else {
+        return Ok(false);
+    };
+    let written = match i.host_as::<PythonHost>() {
+        Some(host) if f.mode.opening == FileOpening::Create => {
+            host.environment.write_own(&f.path, bytes, true, f.made)
+        }
+        Some(host) => host.environment.write(&f.path, bytes, true),
+        None => return Err(fail(i, ErrorKind::Os, "no file system")),
+    };
+    written.map_err(|e| os_error(i, &e, &f.path))?;
+    held.push_str(text);
+    f.past_mark.set(true);
+    Ok(true)
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {

@@ -2567,7 +2567,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         match host.environment.read(&path) {
             Ok(bytes) if binary => {
                 buffer = bytes.iter().map(|&b| char::from(b)).collect();
-                whole = Some(Rc::from(buffer.as_str()));
+                whole = Some(Rc::new(buffer.clone()));
             }
             Ok(bytes) => contents = Some(Rc::<[u8]>::from(bytes)),
             Err(e) => return Err(os_error(i, &e, &path)),

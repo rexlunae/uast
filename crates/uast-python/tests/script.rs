@@ -5330,3 +5330,59 @@ except TypeError:
         "[('a', 1), ('b', 2)] SetLikeDict [('a', 1), ('b', 2), ('c', 3)]\n[('x', 'xx'), ('y', 'yy')]\n[('p', 'from-getitem')]\n[('a', 1)]\n[('m', 1)]\nTypeError int\nTypeError key\nTypeError duplicate\n[('a', 1), ('b', 2)]\n[('k', 'ks')]\n[('n', 'ns')]\n[('p', 'pv')]\n[('i', 'iv')]\n[('b', 'bv')]\nTypeError object\n"
     );
 }
+
+#[test]
+fn a_file_open_to_update_is_written_piece_by_piece_at_its_end() {
+    let root = directory("update-append");
+    std::fs::write(root.join("had.txt"), "one\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+with open("out.txt", "w+", encoding="utf-8") as f:
+    for n in range(2000):
+        f.write("0x{:02x},".format(n % 256))
+        if n % 16 == 15:
+            f.write("\n")
+    print(f.tell())
+    f.write("é\n")
+    print(f.tell(), repr(f.read()))
+    f.seek(0)
+    print(repr(f.read(10)))
+    f.seek(0, 2)
+    f.write("end\r\n")
+    f.write("last")
+text = open("out.txt", encoding="utf-8", newline="").read()
+print(len(text), repr(text[:12]), repr(text[-14:]))
+
+with open("had.txt", "r+") as f:
+    print(repr(f.read()))
+    f.write("two\n")
+    f.write("three\n")
+    f.seek(0)
+    print(repr(f.read()))
+print(repr(open("had.txt").read()))
+
+with open("bin.dat", "w+b") as f:
+    for n in range(300):
+        f.write(bytes([n % 256]))
+    print(f.tell())
+    f.seek(250)
+    print(f.read())
+    f.write(b"\xff\x00")
+print(len(open("bin.dat", "rb").read()), open("bin.dat", "rb").read()[-3:])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "10125\n10128 ''\n'0x00,0x01,'\n10136 '0x00,0x01,0x' 'f,\\né\\nend\\r\\nlast'\n'one\\n'\n'one\\ntwo\\nthree\\n'\n'one\\ntwo\\nthree\\n'\n300\nb'\\xfa\\xfb\\xfc\\xfd\\xfe\\xff\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&\\'()*+'\n302 b'+\\xff\\x00'\n"
+    );
+}
