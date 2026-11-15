@@ -57,8 +57,8 @@ fn share(value: S) -> S {
 /// Whether evaluating `e` calls a function, which might borrow any object.
 fn calls(e: &Expression) -> bool {
     match &e.kind {
-        K::Call { .. } => true,
-        K::Literal(_) | K::Name(_) | K::Zero(_) => false,
+        K::Call { .. } | K::CallAddress { .. } => true,
+        K::Literal(_) | K::Name(_) | K::Zero(_) | K::FunctionAddress { .. } => false,
         K::Binary { left, right, .. } => calls(left) || calls(right),
         K::Unary { operand, .. } => calls(operand),
         K::Convert { value, .. } | K::Field { value, .. } | K::Length { value, .. } => calls(value),

@@ -25,6 +25,13 @@ pub(crate) enum PendingKind {
     /// definition, through `using Base::Base;` in `class`: its base `via`
     /// made by that constructor with the arguments it takes, the rest of
     /// the object as its default constructor makes it.
+    /// The copy constructor a class has without one written, or the
+    /// move constructor when `moving`: its bases and members made from
+    /// the other object's. The pending definition is the class.
+    CopyConstructor { moving: bool },
+    /// The copy assignment a class has without one written, or the move
+    /// assignment when `moving`. The pending definition is the class.
+    Assignment { moving: bool },
     InheritingConstructor {
         class: crate::sema::EntityId,
         via: crate::sema::EntityId,

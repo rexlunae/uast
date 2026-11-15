@@ -140,6 +140,21 @@ impl Body<'_, '_> {
             return Ok(true);
         }
         let after = self.pos_after_name(start);
+        // `T (*f)(A)`, `T (&f)(A)`: a pointer or reference to a function
+        // declared, where `T(...)` would be a cast.
+        if self.text(after) == "("
+            && matches!(self.text(after + 1), "*" | "&")
+            && self
+                .p
+                .sema
+                .tokens
+                .get(after + 2)
+                .is_some_and(|t| t.is_identifier() && !crate::is_keyword(&t.text))
+            && self.text(after + 3) == ")"
+            && self.text(after + 4) == "("
+        {
+            return Ok(true);
+        }
         Ok(self
             .p
             .sema
@@ -156,6 +171,52 @@ impl Body<'_, '_> {
         let after = self.pos;
         self.pos = save;
         after
+    }
+
+    /// A parenthesized declarator from its `(`, after the type written in
+    /// `written`: its name's token, and the type it declares with the
+    /// token after it.
+    fn parenthesized_declarator(
+        &mut self,
+        written: std::ops::Range<usize>,
+    ) -> Result<(usize, (TypeId, usize))> {
+        let open = self.pos;
+        let close = self.matching(open)?;
+        let name_at = close - 1;
+        let around_name = (open + 1..name_at)
+            .all(|i| matches!(self.text(i), "*" | "&" | "&&" | "const" | "volatile"));
+        let name = &self.p.sema.tokens[name_at];
+        if name_at <= open || !name.is_identifier() || crate::is_keyword(&name.text) || !around_name
+        {
+            return Err(self.unsupported(open, "this parenthesized declarator"));
+        }
+        // What follows: a function's parameters and qualifiers.
+        if self.text(close + 1) != "(" {
+            return Err(self.unsupported(open, "a parenthesized declarator not of a function"));
+        }
+        let mut after = self.matching(close + 1)? + 1;
+        while matches!(self.text(after), "const" | "noexcept" | "volatile") {
+            after += 1;
+        }
+        // The type it names, read from its tokens without the name.
+        let tokens = &self.p.sema.tokens;
+        let mut type_tokens: Vec<crate::Token> = tokens[written].to_vec();
+        type_tokens.extend_from_slice(&tokens[open..name_at]);
+        type_tokens.extend_from_slice(&tokens[close..after]);
+        if type_tokens.iter().any(|t| {
+            matches!(
+                &*t.text,
+                "[" | "decltype" | "sizeof" | "alignof" | "noexcept("
+            )
+        }) {
+            return Err(self.unsupported(open, "this parenthesized declarator"));
+        }
+        let n = type_tokens.len();
+        let written = crate::Parser::type_in(&type_tokens, 0..n)
+            .ok_or_else(|| LowerError::at(open, "a declarator's type that cannot be read"))?;
+        let ctx = self.ctx.clone();
+        let t = self.p.sema.resolve_type(&written, &ctx);
+        Ok((name_at, (t, after)))
     }
 
     /// Lowers the declaration being read, through its `;`.
@@ -239,7 +300,7 @@ impl Body<'_, '_> {
         };
         let constant_auto = auto && (type_start..type_end).any(|i| self.text(i) == "const");
         loop {
-            self.declarator(base, constant_auto, is_static, out)?;
+            self.declarator(base, type_start..type_end, constant_auto, is_static, out)?;
             if self.eat(",") {
                 continue;
             }
@@ -255,6 +316,7 @@ impl Body<'_, '_> {
     fn declarator(
         &mut self,
         base: Option<TypeId>,
+        written: std::ops::Range<usize>,
         constant_auto: bool,
         is_static: bool,
         out: &mut Vec<Statement>,
@@ -276,7 +338,14 @@ impl Body<'_, '_> {
             }
             self.pos += 1;
         }
-        if self.at("(") {
+        // `T (*f)(A)`, `T (&f)(A)`: the type the declarator around the
+        // name makes of the base, read as the type `T (*)(A)` is.
+        let mut parenthesized = None;
+        if self.at("(") && base.is_some() && ops.is_empty() && reference.is_none() {
+            let (name_at, t) = self.parenthesized_declarator(written.clone())?;
+            parenthesized = Some(t);
+            self.pos = name_at;
+        } else if self.at("(") {
             return Err(self.unsupported(self.pos, "a parenthesized declarator"));
         }
         let name_at = self.pos;
@@ -291,6 +360,13 @@ impl Body<'_, '_> {
         }
         let declared: Rc<str> = self.p.sema.tokens[name_at].text.clone();
         self.pos += 1;
+        let base = match parenthesized {
+            Some((t, after)) => {
+                self.pos = after;
+                Some(t)
+            }
+            None => base,
+        };
         let mut dims: Vec<Option<u64>> = vec![];
         while self.at("[") {
             let close = self.matching(self.pos)?;
@@ -1039,7 +1115,7 @@ impl Body<'_, '_> {
             }
             // A copy of an array of the same type (a lambda's capture):
             // element by element, each as its type copies.
-            Init::Operand(Operand::Object(place, from, _), op_at)
+            Init::Operand(Operand::Object(place, from, category), op_at)
                 if {
                     let f = self.p.sema.canonical(from);
                     let f = self.p.sema.unqualified(f);
@@ -1058,6 +1134,20 @@ impl Body<'_, '_> {
                 if self.element_class(element).is_none() {
                     return self.copy_bytes(base, source, element_size * size, at, out);
                 }
+                // Each element is read as the array is: `const` from a
+                // `const` array, and moved from one that is moved.
+                let f = self.p.sema.canonical(from);
+                let read_only = matches!(self.p.sema.ty(f), Type::Qualified { constant: true, .. });
+                let item_type = match self.p.sema.ty(self.p.sema.unqualified(f)).clone() {
+                    Type::ConstantArray { element: e, .. } => e,
+                    _ => element,
+                };
+                let item_type = self.p.sema.qualify(item_type, read_only, false);
+                let item_category = if category == Category::LValue {
+                    Category::LValue
+                } else {
+                    Category::XValue
+                };
                 for i in 0..size {
                     let offset = constant(
                         (i * element_size) as i128,
@@ -1069,7 +1159,7 @@ impl Body<'_, '_> {
                         source.clone(),
                         offset,
                     ));
-                    let item = Operand::Object(from_element, element, Category::LValue);
+                    let item = Operand::Object(from_element, item_type, item_category);
                     let target = element_at(i)?;
                     self.initialize(&target, element, Init::Operand(item, op_at), at, out)?;
                 }

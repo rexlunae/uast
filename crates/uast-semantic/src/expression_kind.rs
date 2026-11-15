@@ -158,4 +158,21 @@ pub enum ExpressionKind {
         name: String,
         value: Box<Expression>,
     },
+    /// The address of the function `name` (one of
+    /// [`Program::functions`](crate::Program::functions) or
+    /// [`Program::declarations`](crate::Program::declarations)): a
+    /// [`Pointer`](ValueType::Pointer) that [`CallAddress`](Self::CallAddress)
+    /// calls. Two are equal when they are of the same function.
+    FunctionAddress {
+        name: String,
+    },
+    /// Calls the function whose [`FunctionAddress`](Self::FunctionAddress)
+    /// `address` is with `arguments`, which it takes as its parameters'
+    /// value types; it gives a `return_type`. A function of other
+    /// parameters or result is not called so.
+    CallAddress {
+        address: Box<Expression>,
+        arguments: Vec<Expression>,
+        return_type: ValueType,
+    },
 }

@@ -43,7 +43,7 @@ mod enclosing;
 mod renderer;
 #[cfg(test)]
 mod tests;
-mod weight;
+pub(crate) mod weight;
 
 use renderer::Renderer;
 
