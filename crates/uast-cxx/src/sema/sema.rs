@@ -50,6 +50,9 @@ pub struct Sema {
     /// the names in them, so that `using Error = Error;` in a class names
     /// the `Error` outside it.
     pub(crate) declaring_aliases: Vec<EntityId>,
+    /// The class template specializations whose partial specialization
+    /// is being chosen, one inside another.
+    pub(crate) specializing: Vec<(EntityId, Rc<[super::Arg]>)>,
     /// Constant function calls being run, one inside another.
     pub(crate) calls: usize,
     /// Converting constructors being tried for a user-defined
@@ -145,6 +148,7 @@ impl Sema {
             calls: 0,
             nonconstant_calls: 0,
             declaring_aliases: vec![],
+            specializing: vec![],
             converting: 0,
             out_of_class: vec![],
             local_aliases: HashMap::new(),

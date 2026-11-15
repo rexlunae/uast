@@ -143,7 +143,20 @@ impl Sema {
         {
             return *s;
         }
+        // Named again while its partial specialization is being chosen
+        // (a trait whose `decltype` reaches itself): incomplete there, so
+        // what needs it fails to substitute, as it does in clang and GCC.
+        // Not kept, so that the one being made is the specialization.
+        if self
+            .specializing
+            .iter()
+            .any(|(t, a)| *t == template && *a == args)
+        {
+            return self.incomplete_specialization(template, args);
+        }
+        self.specializing.push((template, args.clone()));
         let chosen = self.choose_partial(template, &args);
+        self.specializing.pop();
         let outer = self.env_of(template);
         let (pattern, mut env) = match chosen {
             Some((p, env)) => (p, env),
@@ -198,6 +211,41 @@ impl Sema {
             .or_default()
             .by_arguments
             .insert(args, id);
+        id
+    }
+
+    /// A specialization of class template `template` for `args` that is
+    /// declared and never defined.
+    fn incomplete_specialization(&mut self, template: EntityId, args: Rc<[Arg]>) -> EntityId {
+        let pattern = self.definition(template).unwrap_or(template);
+        let Some(pr) = self.record(pattern).cloned() else {
+            return template;
+        };
+        let id = EntityId(self.entities.len() as u32);
+        let at = self.entity(pattern).at;
+        self.push(Entity {
+            kind: EntityKind::Record(Box::new(Record {
+                kind: pr.kind,
+                bases: Rc::from(vec![]),
+                defined: false,
+                pack: pr.pack,
+                parameters: None,
+                written_arguments: None,
+                template: Some(template),
+                arguments: Some(args),
+                instance_of: None,
+                env: None,
+                instantiated: true,
+                first: id,
+                final_: pr.final_,
+            })),
+            name: self.entity(template).name.clone(),
+            parent: self.entity(template).parent,
+            at,
+            attributes: Rc::from(vec![]),
+            children: vec![],
+            pattern: None,
+        });
         id
     }
 

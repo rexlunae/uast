@@ -1938,6 +1938,28 @@ int main() {
 }
 
 #[test]
+fn a_trait_that_reaches_itself_fails_to_substitute() {
+    // The trait's `decltype` asks for the operator whose constraint asks
+    // for the trait: incomplete there, so that candidate drops out.
+    same(
+        "trait_reaching_itself",
+        r#"
+template <class T> T&& declval();
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+struct Stream { int n = 0; };
+Stream& operator<<(Stream& s, int v) { s.n += v; return s; }
+template <class T, class = void> struct Shifts { static constexpr bool value = false; };
+template <class T> struct Shifts<T, decltype(void(declval<Stream&>() << declval<const T&>()))> { static constexpr bool value = true; };
+struct Point { int x; };
+template <class T, class = typename enable_if<!Shifts<T>::value>::type>
+Stream& operator<<(Stream& s, const T& t) { s.n += 100; return s; }
+int main() { Stream s; s << 3; s << Point{1}; return s.n; }
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.
