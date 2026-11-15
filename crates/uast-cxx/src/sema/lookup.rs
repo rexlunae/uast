@@ -11,7 +11,8 @@ impl Sema {
     pub fn lookup(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
         let mut current = Some(from);
         while let Some(e) = current {
-            let found = self.lookup_at(name, e);
+            let mut found = self.lookup_at(name, e);
+            found.retain(|f| !self.declaring_aliases.contains(f));
             if !found.is_empty() {
                 return found;
             }
@@ -25,7 +26,8 @@ impl Sema {
     pub(crate) fn lookup_prefix(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
         let mut current = Some(from);
         while let Some(e) = current {
-            let found = self.lookup_at(name, e);
+            let mut found = self.lookup_at(name, e);
+            found.retain(|f| !self.declaring_aliases.contains(f));
             let mut kept = vec![];
             for f in found {
                 let names_scope = self.follow(f).iter().any(|g| {

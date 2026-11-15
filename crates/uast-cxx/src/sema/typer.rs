@@ -2057,6 +2057,11 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
+            // `typename T::U(x)`: the name that follows is a type's.
+            "typename" => {
+                self.ev.pos += 1;
+                self.named()
+            }
             _ if token.kind == TokenKind::Identifier || token.is("::") => self.named(),
             _ => Err(EvalError::Unknown),
         }

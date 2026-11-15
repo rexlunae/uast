@@ -316,6 +316,25 @@ impl Body<'_, '_> {
                 {
                     return self.copy_object(address, place, from, t, at, out);
                 }
+                // The same from an object of another class, converted by
+                // its conversion function: the object the conversion
+                // gives, then copied or moved.
+                if !provided
+                    && self.copies_or_moves(f, def)
+                    && let [Operand::Object(place, from, category)] = args.as_slice()
+                {
+                    let from_bare = self.bare(*from);
+                    let to = self.bare(t);
+                    let to = self.p.sema.canonical(to);
+                    if let Some((g, genv)) = self.p.sema.conversion_function(*from, *category, to) {
+                        let object = self.address(place);
+                        let this = self.adjusted_this(object, from_bare, g, at)?;
+                        let dynamic = self.is_virtual(g);
+                        let converted =
+                            self.invoke(g, genv, Some(this), vec![], dynamic, at, out)?;
+                        return self.construct(target, t, Init::Operand(converted, at), at, out);
+                    }
+                }
                 self.invoke(f, env, Some(address), args, false, at, out)?;
                 Ok(())
             }

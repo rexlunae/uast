@@ -43,10 +43,14 @@ pub struct Sema {
     /// (`template <class T> struct A<T>::B { ... };`): the parameters its
     /// template header gives, which stand for the enclosing template's.
     pub(crate) outer_parameters: HashMap<EntityId, Vec<EntityId>>,
-    /// Constant function calls being run, one inside another.
     /// Calls of functions not `constexpr` the evaluator has run: a value
     /// worked out with one is not a constant expression.
     pub(crate) nonconstant_calls: usize,
+    /// The aliases whose types are being resolved: not yet declared to
+    /// the names in them, so that `using Error = Error;` in a class names
+    /// the `Error` outside it.
+    pub(crate) declaring_aliases: Vec<EntityId>,
+    /// Constant function calls being run, one inside another.
     pub(crate) calls: usize,
     /// Converting constructors being tried for a user-defined
     /// conversion: inside one, only standard conversions rank.
@@ -140,6 +144,7 @@ impl Sema {
             outer_parameters: HashMap::new(),
             calls: 0,
             nonconstant_calls: 0,
+            declaring_aliases: vec![],
             converting: 0,
             out_of_class: vec![],
             local_aliases: HashMap::new(),

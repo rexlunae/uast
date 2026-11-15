@@ -1764,6 +1764,49 @@ int main() {
 }
 
 #[test]
+fn conversion_functions_feed_defaulted_copy_constructors() {
+    same(
+        "conversion_to_defaulted_copy",
+        r#"
+template <class C> struct View {
+    struct assume_valid {};
+    const C* data;
+    int size;
+    View(const View&) = default;
+    View(typename View::assume_valid, const C* d, int n) : data(d), size(n) {}
+};
+struct Str {
+    const char* p;
+    int n;
+    using view = View<char>;
+    operator view() const { return view(typename view::assume_valid(), p, n); }
+};
+int measure(View<char> v) { return v.size * 10 + v.data[1]; }
+int main() {
+    Str s{"abc", 3};
+    return measure(s) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn an_alias_names_what_its_own_name_meant_before_it() {
+    // Clang takes this; GCC calls it a change of meaning, so the result
+    // is worked out by hand.
+    let source = r#"
+struct Error { int c; };
+struct Reader {
+    using Error = Error;
+    Error e;
+    int get() const { return e.c; }
+};
+int main() { Reader r; r.e.c = 7; return r.get(); }
+"#;
+    assert_eq!(evaluated(source), Ok(7));
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

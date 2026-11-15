@@ -1682,6 +1682,14 @@ impl Body<'_, '_> {
                 Ok(op)
             }
             "[" => self.lambda(out),
+            // A functional cast to a dependent name's type:
+            // `typename T::U(x)`.
+            "typename" => {
+                self.pos = at + 1;
+                self.read_name()?;
+                let t = self.type_in(at..self.pos)?;
+                Ok(Operand::Type(t))
+            }
             t if super::declarations::is_builtin(t) => {
                 // A functional cast to a fundamental type: `int(x)`.
                 let mut end = at;

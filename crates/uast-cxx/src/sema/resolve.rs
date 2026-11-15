@@ -397,7 +397,9 @@ impl Sema {
         };
         let ty = a.ty.clone();
         let ctx = self.context_of(alias);
+        self.declaring_aliases.push(alias);
         let resolved = self.resolve_type(&ty, &ctx);
+        self.declaring_aliases.pop();
         Some(self.vector_of(alias, resolved, &ctx))
     }
 
