@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
 use uast_eval::{Interpreter, Value};
-use uast_python::{Environment, InputWanted, PythonHost, RunRequest, RunResult};
+use uast_python::{Environment, InputWanted, PythonHost, RunInput, RunRequest, RunResult};
 
 /// Files and output held in memory.
 #[derive(Default, Clone)]
@@ -113,10 +113,25 @@ impl Environment for Memory {
     fn cpu_count(&mut self) -> usize {
         8
     }
-    /// Echoes its arguments, as `echo` would, and gives a variable it was
-    /// given, as `printenv` would; anything else is not found.
+    /// Echoes its arguments, as `echo` would, gives a variable it was
+    /// given, as `printenv` would, the name it was given (`name`) and its
+    /// input, as `cat` would; anything else is not found.
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
-        match request.argv.first().map(String::as_str) {
+        match request.file() {
+            Some("name") => Ok(RunResult {
+                status: 0,
+                stdout: format!("{}\n", request.argv[0]).into_bytes(),
+                stderr: vec![],
+            }),
+            Some("cat") => Ok(RunResult {
+                status: 0,
+                stdout: match &request.input {
+                    RunInput::Nothing => vec![],
+                    RunInput::Given(input) => input.clone(),
+                    RunInput::Inherited => self.input(InputWanted::All),
+                },
+                stderr: vec![],
+            }),
             Some("echo") => Ok(RunResult {
                 status: 0,
                 stdout: format!("{}\n", request.argv[1..].join(" ")).into_bytes(),

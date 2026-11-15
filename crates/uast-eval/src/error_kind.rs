@@ -37,6 +37,11 @@ pub enum ErrorKind {
     /// The program asked to end, as C's `exit` does: the exception's
     /// value is the status it ends with.
     Exit,
+    /// The program has ended where it is, as when another program takes
+    /// its place (`exec`) or it leaves without cleaning up (`_exit`): the
+    /// exception's value is the status it ends with. No handler takes it
+    /// and nothing the program left to run on its way out runs.
+    Ended,
     /// Anything else.
     Runtime,
 }
@@ -60,6 +65,7 @@ impl ErrorKind {
             ErrorKind::Unsupported => "unsupported",
             ErrorKind::Runtime => "runtime error",
             ErrorKind::Exit => "exit",
+            ErrorKind::Ended => "ended",
             ErrorKind::Unbound => "unbound variable",
         }
     }

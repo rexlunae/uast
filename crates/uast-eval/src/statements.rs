@@ -198,7 +198,8 @@ impl Interpreter {
             |this, code, scope| this.nested(code, else_body, scope),
             |this, code, scope, exception| this.handle(code, exception, handlers, scope),
         );
-        if finally_body.is_empty() {
+        // A program that has ended runs nothing more of its own.
+        if finally_body.is_empty() || outcome.as_ref().is_err_and(Exception::ends) {
             return outcome;
         }
         match self.nested(code, finally_body, scope)? {
@@ -224,6 +225,8 @@ impl Interpreter {
         match crate::stack::guarded(|| body(self, code, scope)) {
             Ok(Flow::Normal) => crate::stack::guarded(|| otherwise(self, code, scope)),
             Ok(flow) => Ok(flow),
+            // The program ending is nothing to handle.
+            Err(exception) if exception.ends() => Err(exception),
             Err(exception) => crate::stack::guarded(|| handle(self, code, scope, exception)),
         }
     }

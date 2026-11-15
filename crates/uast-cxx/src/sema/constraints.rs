@@ -17,26 +17,50 @@ impl Sema {
     /// Whether the constraint the template `e` was declared with holds
     /// for the arguments in `env`; one without a constraint does.
     pub(crate) fn constraint_satisfied(&mut self, e: EntityId, env: &Env) -> bool {
-        let Some(tokens) = self.constraint_of(e) else {
+        let typed = self.typed_parameters(e);
+        let clause = self.constraint_of(e);
+        if typed.is_empty() && clause.is_none() {
             return true;
-        };
-        let ctx = Context::new(e, Some(Rc::new(env.clone())));
+        }
+        // A specialization declared from outside its template's scope
+        // has its header read where it is written.
+        let header = self.header_scope(e);
+        let ctx = Context::new(header, Some(Rc::new(env.clone())));
         // The names of a requires-expression or body being typed are not
         // in scope in another declaration's constraint.
         let outer = std::mem::take(&mut self.named_types);
-        let holds = self.holds(tokens, &ctx);
+        // Its parameters' type-constraints first, each for its argument
+        // or each of a pack's; then its `requires` clause.
+        // A type-constraint's concept is named outside the template,
+        // where the parameter's own name does not hide it.
+        let around = Context::new(self.entity(header).parent.unwrap_or(EntityId::UNIT), None);
+        let holds = typed
+            .into_iter()
+            .all(|(p, tokens)| match env.get(p).cloned() {
+                Some(Arg::Pack(items)) => items
+                    .iter()
+                    .all(|a| self.type_constraint_holds(tokens.clone(), a.clone(), &ctx, &around)),
+                Some(a) => self.type_constraint_holds(tokens, a, &ctx, &around),
+                None => true,
+            })
+            && clause.is_none_or(|tokens| self.holds(tokens, &ctx));
         self.named_types = outer;
         holds
     }
 
-    /// Whether the template `e` was declared with a constraint.
-    pub(crate) fn is_constrained(&self, e: EntityId) -> bool {
-        self.constraint_of(e).is_some()
+    /// The parameters of the template `e` declared with a
+    /// type-constraint (`template <C T>`), each with it.
+    fn typed_parameters(&self, e: EntityId) -> Vec<(EntityId, Tokens)> {
+        self.parameters_of(e)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| Some((*p, self.type_constraints.get(p)?.clone())))
+            .collect()
     }
 
     /// The constraint `e` was declared with, or the member of a template
     /// it was made from was.
-    fn constraint_of(&self, e: EntityId) -> Option<Tokens> {
+    pub(super) fn constraint_of(&self, e: EntityId) -> Option<Tokens> {
         let mut current = Some(e);
         while let Some(c) = current {
             if let Some(tokens) = self.constraints.get(&c) {
@@ -235,7 +259,7 @@ impl Sema {
     }
 
     /// The bracket closing the one at `open`, before `end`.
-    fn closing(&self, open: usize, end: usize) -> Option<usize> {
+    pub(super) fn closing(&self, open: usize, end: usize) -> Option<usize> {
         let mut depth = 0i32;
         for i in open..end {
             match &*self.tokens[i].text {

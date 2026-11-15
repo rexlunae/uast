@@ -127,13 +127,19 @@ impl ScriptRun {
         // interpreter, whose collector then frees what the program made:
         // held, it would keep everything it reaches (every module the
         // program imported) alive past the run.
-        let mut status = match interpreter.run_code(code) {
+        let outcome = interpreter.run_code(code);
+        // A program that ended where it was (another took its place, or it
+        // left by `os._exit`) runs none of what it kept for its end.
+        let ended = outcome.as_ref().is_err_and(Exception::ends);
+        let mut status = match outcome {
             Ok(_) => 0,
             Err(e) => exit_status(&mut interpreter, &e),
         };
-        run_exit_functions(&mut interpreter);
-        if let Err(e) = crate::library::ffi_module::finalize(&mut interpreter, true) {
-            status = exit_status(&mut interpreter, &e);
+        if !ended {
+            run_exit_functions(&mut interpreter);
+            if let Err(e) = crate::library::ffi_module::finalize(&mut interpreter, true) {
+                status = exit_status(&mut interpreter, &e);
+            }
         }
         let evaluated = interpreter
             .host_as::<PythonHost>()
@@ -174,6 +180,13 @@ fn run_exit_functions(i: &mut Interpreter) {
 /// The status an uncaught exception exits with, after writing what Python
 /// would to standard error.
 fn exit_status(i: &mut Interpreter, e: &Exception) -> i32 {
+    if e.ends() {
+        // The system keeps only the low eight bits of a process's status.
+        return match &e.value {
+            Value::Int(n) => n.rem_euclid(256) as i32,
+            _ => 1,
+        };
+    }
     let (class, args) = match &e.value {
         Value::Object(o) => (o.class.name.to_string(), o.fields.borrow().get_str("args")),
         _ => (String::new(), None),

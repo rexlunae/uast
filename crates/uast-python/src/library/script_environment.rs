@@ -1,5 +1,7 @@
 use crate::library::path_module::{join, normpath};
-use crate::library::{Captured, Environment, Programs, RealEnvironment, RunRequest, RunResult};
+use crate::library::{
+    Captured, Environment, InputWanted, Programs, RealEnvironment, RunInput, RunRequest, RunResult,
+};
 use std::cell::RefCell;
 use std::io;
 use std::path::Path;
@@ -216,12 +218,17 @@ impl Environment for ScriptEnvironment {
         let cwd = self.at(request.cwd.as_deref().unwrap_or("."));
         // A program named by a relative path is found from the directory
         // the program runs in, as the system would find it.
-        if let Some(program) = request.argv.first_mut()
+        if let Some(program) = request.file_mut()
             && program.contains('/')
         {
             *program = absolute(&cwd, program);
         }
         request.cwd = Some(cwd);
+        // The script's input is what this says it is, not the process's:
+        // a program that reads on from it reads what is left of that.
+        if request.input == RunInput::Inherited {
+            request.input = RunInput::Given(self.input(InputWanted::All));
+        }
         // A program the script runs without naming an environment inherits
         // the script's, which need not be the process's.
         if request.variables.is_none() {
