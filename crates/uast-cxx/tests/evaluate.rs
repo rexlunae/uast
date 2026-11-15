@@ -1723,3 +1723,55 @@ int main() {
 "##,
     );
 }
+
+#[test]
+fn pointers_to_derived_classes_deduce_their_bases_arguments() {
+    same(
+        "pointer_to_derived_deduction",
+        r#"
+template <class T> struct Base { T value; };
+template <class T, class B = Base<T>> struct Impl : B {};
+template <class T> T get(Base<T> volatile* b) { return b->value * 2; }
+template <class T> T get(Base<T>* b) { return b->value; }
+int main() {
+    Impl<int> i;
+    i.value = 21;
+    volatile Impl<int>* v = &i;
+    return get(&i) + get(v) * 10;
+}
+"#,
+    );
+}
+
+#[test]
+fn c11_atomics_run_as_plain_reads_and_writes() {
+    // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
+    // compiler here has neither, so the result is worked out by hand.
+    let source = r#"
+struct Holder { _Atomic(int) a; _Atomic(bool) flag; };
+Holder h;
+int main() {
+    __c11_atomic_init(&h.a, 3);
+    __c11_atomic_store(&h.flag, true, 0);
+    int r = __c11_atomic_load(&h.flag, 5) ? 10 : 0;
+    r += __c11_atomic_fetch_add(&h.a, 2, 5);
+    r += __c11_atomic_load(&h.a, 5) * 100;
+    int expected = 5;
+    if (__c11_atomic_compare_exchange_strong(&h.a, &expected, 9, 5, 5)) r += 1000;
+    expected = 1;
+    if (!__c11_atomic_compare_exchange_weak(&h.a, &expected, 4, 5, 5)) r += expected * 10000;
+    r += __c11_atomic_exchange(&h.a, 7, 5) * 3;
+    __c11_atomic_fetch_max(&h.a, 12, 5);
+    __c11_atomic_fetch_min(&h.a, 20, 5);
+    r += __c11_atomic_fetch_sub(&h.a, 1, 5);
+    __c11_atomic_thread_fence(5);
+    __builtin_clear_padding(&expected);
+    return r + __c11_atomic_load(&h.a, 5) * 1000000;
+}
+"#;
+    // 10 + 3 + 500 + 1000 + 90000 + 27 + 12, then 11 left in `a`.
+    assert_eq!(
+        evaluated(source),
+        Ok(10 + 3 + 500 + 1000 + 90000 + 27 + 12 + 11_000_000)
+    );
+}

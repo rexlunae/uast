@@ -770,7 +770,7 @@ impl Sema {
                     }
                     ranks.push(self.rank(*t, *a)?);
                 }
-                None => ranks.push(4),
+                None => ranks.push(8),
             }
         }
         // A constructor's or destructor's call gives no value.
@@ -876,6 +876,39 @@ impl Sema {
                 }
             }
         }
+        // A pointer to a class derived from the specialization a pointer
+        // parameter points at.
+        let gc = self.canonical(given);
+        if let Type::Pointer(_) = *self.ty(pattern)
+            && let Type::Pointer(gp) = *self.ty(gc)
+        {
+            let gp = self.canonical(gp);
+            let (bare, constant, volatile) = match *self.ty(gp) {
+                Type::Qualified {
+                    inner,
+                    constant,
+                    volatile,
+                } => (inner, constant, volatile),
+                _ => (gp, false, false),
+            };
+            if let Some(r) = self.record_of(bare) {
+                let bases = self.bases(self.definition(r).unwrap_or(r));
+                for base in bases.iter() {
+                    let q = self.qualify(*base, constant, volatile);
+                    let pointer = self.intern(Type::Pointer(q));
+                    let mut trial = b.clone();
+                    if self.deduce_argument(
+                        pattern,
+                        (pointer, Category::PRValue),
+                        params,
+                        &mut trial,
+                    ) {
+                        *b = trial;
+                        return true;
+                    }
+                }
+            }
+        }
         false
     }
 
@@ -913,11 +946,32 @@ impl Sema {
         Some((p2, g2))
     }
 
-    /// How an argument converts to a parameter's type; none when it
-    /// cannot.
+    /// How an argument converts to a parameter's type, lower better (by
+    /// twos: exact, promotion, conversion, user-defined, ellipsis; one
+    /// more where the conversion adds `const` or `volatile` to what a
+    /// pointer points at or a reference binds); none when it cannot.
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
         let user = self.converting == 0;
-        self.rank_with(p, a, user)
+        let r = self.rank_with(p, a, user)?;
+        Some(r * 2 + u8::from(self.adds_qualifiers(p, a.0)))
+    }
+
+    /// Whether binding a reference of type `p` to, or converting to the
+    /// pointer type `p` from, an argument of type `a` adds `const` or
+    /// `volatile` to what is referred to or pointed at.
+    fn adds_qualifiers(&mut self, p: TypeId, a: TypeId) -> bool {
+        let pc = self.canonical(p);
+        let ac = self.canonical(a);
+        let (target, given) = match (self.ty(pc).clone(), self.ty(ac).clone()) {
+            (Type::LValueReference(r) | Type::RValueReference(r), _) => (r, ac),
+            (Type::Pointer(x), Type::Pointer(y)) => (x, y),
+            _ => return false,
+        };
+        let t = self.canonical(target);
+        let g = self.canonical(given);
+        let (tc, tv, _) = self.qualifiers(t);
+        let (gc, gv, _) = self.qualifiers(g);
+        (tc && !gc) || (tv && !gv)
     }
 
     /// [`rank`](Self::rank), with a user-defined conversion allowed or
@@ -986,6 +1040,12 @@ impl Sema {
                 // `char **` to `const char *const *`.
                 if self.qualifies(*x, *y, true) {
                     return Some(0);
+                }
+                // A base keeps the qualifiers what it is part of has.
+                let (xc_const, xc_volatile, _) = self.qualifiers(xc);
+                let (yc_const, yc_volatile, _) = self.qualifiers(yc);
+                if yc_const && !xc_const || yc_volatile && !xc_volatile {
+                    return None;
                 }
                 match (self.record_of(xu), self.record_of(yu)) {
                     (Some(base), Some(derived)) if self.derives_from(derived, base) => Some(2),
@@ -1908,6 +1968,42 @@ impl Typer<'_> {
                     first.0
                 };
                 Ok(Operand::Value(t, Category::PRValue))
+            }
+            "__builtin_clear_padding" => {
+                self.skip_call();
+                let void = self.sema().builtin(Builtin::Void);
+                Ok(Operand::Value(void, Category::PRValue))
+            }
+            t if t.starts_with("__c11_atomic_") => {
+                let op = t["__c11_atomic_".len()..].to_string();
+                self.ev.pos += 1;
+                let args = self.arguments()?;
+                let result = match op.as_str() {
+                    "init" | "store" | "thread_fence" | "signal_fence" => {
+                        self.sema().builtin(Builtin::Void)
+                    }
+                    "is_lock_free" | "compare_exchange_strong" | "compare_exchange_weak" => {
+                        self.sema().builtin(Builtin::Bool)
+                    }
+                    // The value the atomic object holds.
+                    _ => {
+                        let first = args.first().ok_or(EvalError::Unknown)?.0;
+                        let c = self.sema().canonical(first);
+                        let Type::Pointer(pointee) = self.sema().ty(c).clone() else {
+                            return Err(EvalError::Unknown);
+                        };
+                        let pointee = self.sema().canonical(pointee);
+                        let pointee = self.sema().unqualified(pointee);
+                        match self.sema().ty(pointee).clone() {
+                            Type::Atomic(inner) => {
+                                let inner = self.sema().canonical(inner);
+                                self.sema().unqualified(inner)
+                            }
+                            _ => pointee,
+                        }
+                    }
+                };
+                Ok(Operand::Value(result, Category::PRValue))
             }
             "__builtin_bit_cast" => {
                 self.ev.pos += 1;
