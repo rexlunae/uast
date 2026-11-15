@@ -2,7 +2,10 @@
 
 /// When the cycle collector runs while the program goes, in three
 /// generations as Python's own collector does: the values watched since
-/// the last collection are looked at once there are `threshold` of them;
+/// the last collection are looked at once there are `threshold` of them
+/// and a quarter as many as the last full collection kept (what a
+/// program with a lot to keep builds and lets go of has then mostly been
+/// let go of, and is freed there instead of being looked at again);
 /// those watched since the last full collection once the young
 /// collections kept a quarter of what that full one kept; and every
 /// watched value once a quarter as many again outlived that, or once the
@@ -59,11 +62,14 @@ impl Default for Schedule {
 }
 
 impl Schedule {
-    /// Whether a young collection is due.
+    /// Whether a young collection is due: enough values were watched
+    /// since the last collection, for the threshold and for how much the
+    /// program keeps.
     pub fn young_due(&self) -> bool {
         self.enabled
             && self.threshold != 0
             && i64::try_from(self.allocated).unwrap_or(i64::MAX) >= i64::from(self.threshold)
+            && (self.threshold < 0 || self.allocated >= self.long_lived / 4)
     }
 
     /// Whether the collection due should look at every value watched
