@@ -3284,3 +3284,24 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn injected_class_names_are_not_hidden_by_enclosing_functions() {
+    // Inside `A`, `A` is its injected class name, so `A{3}` and `A(3)`
+    // construct; outside, the function `A` declared beside it hides it.
+    same(
+        "injected_class_names",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+struct A {
+    int x;
+    constexpr A(int v) : x(v) {}
+    static constexpr int braced() { return A{3}.x; }
+    static constexpr int parens() { return A(4).x; }
+    struct B { static constexpr int get() { return A{5}.x; } };
+};
+constexpr int A(int x) { return x * 10; }
+int main() { return Value<A::braced()>::v + Value<A::parens()>::v * 2 + Value<A::B::get()>::v * 3 + Value<A(6)>::v; }
+"#,
+    );
+}

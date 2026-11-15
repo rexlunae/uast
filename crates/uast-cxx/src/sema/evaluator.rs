@@ -1000,17 +1000,27 @@ impl Evaluator<'_> {
         let ctx = self.ctx.clone();
         let mut found = self.sema.resolve_name(&name, &ctx);
         // An enumeration or class named by its declaration is a type:
-        // `E(1)` is a functional cast. A function its scope declares by
-        // the same name hides it, so the name calls that function.
+        // `E(1)` is a functional cast. A function declared by the same
+        // name in the scope where the name is found hides it, so the name
+        // calls that function; inside the class, its injected name is
+        // found first and stays the class.
         if let Some((Found::Entity(e), q)) = found.clone()
             && matches!(
                 self.sema.entity(e).kind,
                 EntityKind::Enumeration(_) | EntityKind::Record(_)
             )
         {
-            let function = self
-                .sema
-                .overloads(e)
+            let candidates = match name.identifier() {
+                Some(id) if !name.is_qualified() => {
+                    let mut out = vec![];
+                    for c in self.sema.lookup(id, ctx.scope) {
+                        out.extend(self.sema.follow(c));
+                    }
+                    out
+                }
+                _ => self.sema.overloads(e),
+            };
+            let function = candidates
                 .into_iter()
                 .find(|&g| matches!(self.sema.entity(g).kind, EntityKind::Function(_)));
             found = match function {
