@@ -7,6 +7,7 @@
 //! that holds objects (an interpreter pickling its values) adds them as
 //! vertices, shared ones once, and the graph gives the tree.
 
+mod batch;
 mod big_int;
 mod framer;
 mod opcode;
@@ -22,6 +23,7 @@ mod protocol;
 mod vertex;
 mod vertex_id;
 
+pub use batch::Batch;
 pub use opcode::Opcode;
 pub use parsed_pickle::ParsedPickle;
 pub use pickle_error::PickleError;

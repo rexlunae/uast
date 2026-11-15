@@ -373,8 +373,10 @@ in the order the pickle applies them: `Extend` (items appended), `Update` (entri
 `Build` (the state) and `Effect` (a call for its effect that takes the object, as a
 reduce's state setter is). A `List`, `Dict`, `Extend` or `Update` whose items were added otherwise than CPython
 adds them (one at a time in protocol 0, a thousand at a time from 1 on) carries
-`batches`, how many each opcode added, in order, since what a later item's hooks see of
-the container depends on it. The second use of a shared or recursive object is a `Ref`
+`batches`: the opcodes that added them, in order and separated by spaces — `1` for
+`APPEND` or `SETITEM`, `[n]` for `APPENDS` or `SETITEMS` of n, `(n)` first for a `LIST`
+or `DICT` made with n — since what a later item's hooks see of the container depends on
+them, and the writer spells them again. The second use of a shared or recursive object is a `Ref`
 whose `target` is the node that defines it; a definition comes before its references in
 pre-order, except that a reference may name an ancestor still being made (a tuple that
 holds a list that holds the tuple). The memo, the marks and the framing are how the

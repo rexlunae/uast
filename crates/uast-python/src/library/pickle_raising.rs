@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use uast_core::{AttributeValue, Node, NodeId, PickleNode, Tree};
 use uast_eval::{Arguments, Exception, Interpreter, Value};
+use uast_pickle::Batch;
 
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::load_hooks::LoadHooks;
@@ -340,14 +341,16 @@ impl<'t> PickleRaising<'t> {
         let Some(sizes) = node.attribute("batches") else {
             return Ok(node.children.chunks(self.batch).collect());
         };
+        let sizes = sizes
+            .as_text()
+            .and_then(Batch::parse_all)
+            .ok_or_else(|| unpickling(i, "batches that do not count the items"))?;
         let mut rest = node.children.as_slice();
         let mut batches = Vec::new();
-        for size in sizes.as_text().unwrap_or_default().split_whitespace() {
-            let size = size
-                .parse::<usize>()
-                .ok()
-                .filter(|&n| n <= rest.len())
-                .ok_or_else(|| unpickling(i, "batches that do not count the items"))?;
+        for size in sizes.iter().map(|b| b.len()).filter(|&n| n > 0) {
+            if size > rest.len() {
+                return Err(unpickling(i, "batches that do not count the items"));
+            }
             let (batch, after) = rest.split_at(size);
             batches.push(batch);
             rest = after;

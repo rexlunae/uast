@@ -3,11 +3,7 @@ use std::collections::{HashMap, HashSet};
 use uast_core::{AttributeValue, PickleNode};
 
 use crate::big_int::{decimal_of_le, i64_of_le};
-use crate::{Opcode, PickleError, PickleGraph, Protocol, VertexId, latin1_text};
-
-/// How many items CPython's pickler appends or sets with one opcode from
-/// protocol 1 on, its `_BATCHSIZE`.
-const BATCH: usize = 1000;
+use crate::{Batch, Opcode, PickleError, PickleGraph, Protocol, VertexId, latin1_text};
 
 /// The pickle machine, run over the opcodes without making any object: what
 /// it pushes are vertices of the graph the opcodes describe.
@@ -32,11 +28,10 @@ pub(crate) struct PickleMachine<'a> {
     buffers: i64,
     /// Where the opcode being run starts, for errors.
     start: usize,
-    /// How many items each `APPEND`, `APPENDS`, `SETITEM` or `SETITEMS`
-    /// added to a list, a dict or an object's `Extend` or `Update`, in
-    /// order: what a later item's hooks see of the container depends on
-    /// where one mutation ends and the next begins.
-    batches: HashMap<VertexId, Vec<usize>>,
+    /// The opcodes that added items to each list, dict and object's
+    /// `Extend` or `Update`, in order: what a later item's hooks see of the
+    /// container depends on where one mutation ends and the next begins.
+    batches: HashMap<VertexId, Vec<Batch>>,
 }
 
 impl<'a> PickleMachine<'a> {
@@ -284,16 +279,16 @@ impl<'a> PickleMachine<'a> {
                 let items = self.marked()?;
                 let n = items.len();
                 let v = self.graph.holding(PickleNode::List, items);
-                self.batched(v, n);
+                self.batched(v, Batch::Made(n));
                 self.stack.push(v);
             }
             O::Append => {
                 let item = self.pop()?;
-                self.extend(vec![item])?;
+                self.extend(vec![item], false)?;
             }
             O::Appends => {
                 let items = self.marked()?;
-                self.extend(items)?;
+                self.extend(items, true)?;
             }
             O::EmptyDict => self.push(PickleNode::Dict),
             O::Dict => {
@@ -301,17 +296,17 @@ impl<'a> PickleMachine<'a> {
                 let entries = self.entries(items)?;
                 let n = entries.len();
                 let v = self.graph.holding(PickleNode::Dict, entries);
-                self.batched(v, n);
+                self.batched(v, Batch::Made(n));
                 self.stack.push(v);
             }
             O::SetItem => {
                 let value = self.pop()?;
                 let key = self.pop()?;
-                self.update(vec![key, value])?;
+                self.update(vec![key, value], false)?;
             }
             O::SetItems => {
                 let items = self.marked()?;
-                self.update(items)?;
+                self.update(items, true)?;
             }
             O::EmptySet => self.push(PickleNode::Set),
             O::AddItems => {
@@ -754,7 +749,8 @@ impl<'a> PickleMachine<'a> {
     }
 
     /// `APPEND` and `APPENDS`: items of a list, or appended to an object.
-    fn extend(&mut self, items: Vec<VertexId>) -> Result<(), PickleError> {
+    /// `marked` for `APPENDS`.
+    fn extend(&mut self, items: Vec<VertexId>, marked: bool) -> Result<(), PickleError> {
         let target = self.top()?;
         let n = items.len();
         let added = match self.graph.vertex(target).kind {
@@ -767,12 +763,13 @@ impl<'a> PickleMachine<'a> {
             _ if self.is_object(target) => self.graph.fill(target, PickleNode::Extend, items),
             _ => return Err(self.unsupported("APPENDS onto a value that is not a list")),
         };
-        self.batched(added, n);
+        self.batched(added, if marked { Batch::Marked(n) } else { Batch::One });
         Ok(())
     }
 
     /// `SETITEM` and `SETITEMS`: entries of a dict, or set on an object.
-    fn update(&mut self, items: Vec<VertexId>) -> Result<(), PickleError> {
+    /// `marked` for `SETITEMS`.
+    fn update(&mut self, items: Vec<VertexId>, marked: bool) -> Result<(), PickleError> {
         let entries = self.entries(items)?;
         let target = self.top()?;
         let n = entries.len();
@@ -786,32 +783,32 @@ impl<'a> PickleMachine<'a> {
             _ if self.is_object(target) => self.graph.fill(target, PickleNode::Update, entries),
             _ => return Err(self.unsupported("SETITEMS onto a value that is not a dict")),
         };
-        self.batched(added, n);
+        self.batched(added, if marked { Batch::Marked(n) } else { Batch::One });
         Ok(())
     }
 
-    /// Notes that one opcode added `n` items to `v`.
-    fn batched(&mut self, v: VertexId, n: usize) {
-        if n > 0 {
-            self.batches.entry(v).or_default().push(n);
-        }
+    /// Notes the opcode that added items to `v`.
+    fn batched(&mut self, v: VertexId, batch: Batch) {
+        self.batches.entry(v).or_default().push(batch);
     }
 
     /// Marks each list, dict, `Extend` and `Update` whose items were added
-    /// otherwise than CPython adds them in `protocol` (one at a time in
-    /// protocol 0, batches of a thousand from 1 on) with its `batches`:
-    /// how many items each opcode added, in order, so that a reader makes
-    /// and adds them as the unpickler would.
+    /// otherwise than CPython adds them in `protocol` with its `batches`:
+    /// the opcodes that added them, in order, so that a reader makes and
+    /// adds them as the unpickler would and a writer spells them again.
     pub(crate) fn mark_batches(&mut self, protocol: Protocol) {
-        for (&v, sizes) in &self.batches {
-            let total: usize = sizes.iter().sum();
-            let batch = if protocol.number() == 0 { 1 } else { BATCH };
-            let usual = sizes.len() == total.div_ceil(batch)
-                && sizes.iter().rev().skip(1).all(|&n| n == batch);
-            if !usual {
-                let spelled: Vec<String> = sizes.iter().map(usize::to_string).collect();
-                self.graph
-                    .set_attribute(v, "batches", AttributeValue::Text(spelled.join(" ")));
+        for (&v, batches) in &self.batches {
+            let exact = matches!(
+                self.graph.vertex(v).kind,
+                PickleNode::List | PickleNode::Dict
+            );
+            let total = batches.iter().map(|b| b.len()).sum();
+            if *batches != Batch::usual(total, protocol.number(), exact) {
+                self.graph.set_attribute(
+                    v,
+                    "batches",
+                    AttributeValue::Text(Batch::spell_all(batches)),
+                );
             }
         }
     }

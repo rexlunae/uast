@@ -2,13 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use uast_core::{AttributeValue, Node, NodeId, PickleNode, Tree};
 
+use crate::batch::BATCH;
 use crate::big_int::{le_of_decimal, le_of_i64};
 use crate::framer::Framer;
-use crate::{Opcode, PickleError, latin1_bytes};
-
-/// How many items one `APPENDS`, `SETITEMS` or `ADDITEMS` takes: CPython's
-/// `_BATCHSIZE`.
-const BATCH: usize = 1000;
+use crate::{Batch, Opcode, PickleError, latin1_bytes};
 
 /// The state of one write: the output, the memo, and what is being
 /// written now.
@@ -236,24 +233,7 @@ impl Writer<'_> {
             P::Bytes => self.bytes(id, node)?,
             P::ByteArray => self.byte_array(id, node)?,
             P::Tuple => self.tuple(id, &node.children)?,
-            P::List => {
-                if self.proto >= 1 {
-                    self.out.op(Opcode::EmptyList);
-                } else {
-                    self.out.write(&[Opcode::Mark.byte(), Opcode::List.byte()]);
-                }
-                self.memoize(id);
-                self.exact_appends(&node.children)?;
-            }
-            P::Dict => {
-                if self.proto >= 1 {
-                    self.out.op(Opcode::EmptyDict);
-                } else {
-                    self.out.write(&[Opcode::Mark.byte(), Opcode::Dict.byte()]);
-                }
-                self.memoize(id);
-                self.exact_setitems(&node.children)?;
-            }
+            P::List | P::Dict => self.container(id, node, kind == P::List)?,
             P::Set => {
                 if self.proto < 4 {
                     // set([items]), as CPython reduces a set it has no
@@ -451,8 +431,14 @@ impl Writer<'_> {
         for &fill in fills {
             let node = self.tree.node(fill);
             match kind_of(node)? {
-                PickleNode::Extend => self.iterated_appends(&node.children)?,
-                PickleNode::Update => self.iterated_setitems(&node.children)?,
+                PickleNode::Extend => {
+                    let batches = self.batches(node, false);
+                    self.added(&node.children, &batches, true)?;
+                }
+                PickleNode::Update => {
+                    let batches = self.batches(node, false);
+                    self.added(&node.children, &batches, false)?;
+                }
                 PickleNode::Build => {
                     let state = *node
                         .children
@@ -573,27 +559,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Items appended to an object, as CPython writes an iterator of them:
-    /// batches of `APPENDS`, and a batch of one by `APPEND`.
-    fn iterated_appends(&mut self, items: &[NodeId]) -> Result<(), PickleError> {
-        if self.proto == 0 {
-            return self.exact_appends(items);
-        }
-        for batch in items.chunks(BATCH) {
-            if let [item] = batch {
-                self.save(*item)?;
-                self.out.op(Opcode::Append);
-                continue;
-            }
-            self.out.op(Opcode::Mark);
-            for &item in batch {
-                self.save(item)?;
-            }
-            self.out.op(Opcode::Appends);
-        }
-        Ok(())
-    }
-
     fn entry(&mut self, entry: NodeId) -> Result<(), PickleError> {
         let node = self.tree.node(entry);
         match (kind_of(node)?, node.children.as_slice()) {
@@ -605,41 +570,90 @@ impl Writer<'_> {
         }
     }
 
-    fn exact_setitems(&mut self, entries: &[NodeId]) -> Result<(), PickleError> {
-        if self.proto == 0 || entries.len() == 1 {
-            for &entry in entries {
-                self.entry(entry)?;
-                self.out.op(Opcode::SetItem);
-            }
-            return Ok(());
-        }
-        for batch in entries.chunks(BATCH) {
+    /// A list or a dict, `list` telling which, and its items, spelled as
+    /// its `batches` say or else as CPython spells them.
+    fn container(&mut self, id: NodeId, node: &Node, list: bool) -> Result<(), PickleError> {
+        let batches = self.batches(node, true);
+        let (mut items, mut rest) = (node.children.as_slice(), batches.as_slice());
+        let made = if list { Opcode::List } else { Opcode::Dict };
+        if let Some((Batch::Made(n), after)) = rest.split_first() {
+            let (held, others) = items.split_at(*n);
             self.out.op(Opcode::Mark);
-            for &entry in batch {
-                self.entry(entry)?;
+            for &item in held {
+                self.item(item, list)?;
             }
-            self.out.op(Opcode::SetItems);
+            self.out.op(made);
+            (items, rest) = (others, after);
+        } else if self.proto >= 1 {
+            self.out.op(if list {
+                Opcode::EmptyList
+            } else {
+                Opcode::EmptyDict
+            });
+        } else {
+            self.out.write(&[Opcode::Mark.byte(), made.byte()]);
+        }
+        self.memoize(id);
+        self.added(items, rest, list)
+    }
+
+    /// The batches the children of `node` are added in: those its
+    /// `batches` attribute names when they count its children and this
+    /// protocol has their opcodes, else those CPython writes, of a plain
+    /// list or dict when `exact`.
+    fn batches(&self, node: &Node, exact: bool) -> Vec<Batch> {
+        let total = node.children.len();
+        node.attribute("batches")
+            .and_then(AttributeValue::as_text)
+            .and_then(Batch::parse_all)
+            .filter(|batches| {
+                batches.iter().map(|b| b.len()).sum::<usize>() == total
+                    && batches.iter().all(|b| b.in_protocol(self.proto))
+                    && batches.iter().skip(1).all(|b| !matches!(b, Batch::Made(_)))
+                    && (exact || !matches!(batches.first(), Some(Batch::Made(_))))
+            })
+            .unwrap_or_else(|| Batch::usual(total, self.proto, exact))
+    }
+
+    /// `items` appended (`list`) or set, a batch at a time. A `Made` batch
+    /// is the container's own, and was written with it.
+    fn added(
+        &mut self,
+        items: &[NodeId],
+        batches: &[Batch],
+        list: bool,
+    ) -> Result<(), PickleError> {
+        let (one, marked) = if list {
+            (Opcode::Append, Opcode::Appends)
+        } else {
+            (Opcode::SetItem, Opcode::SetItems)
+        };
+        let mut items = items;
+        for &batch in batches {
+            let (these, rest) = items.split_at(batch.len());
+            items = rest;
+            if !matches!(batch, Batch::One) {
+                self.out.op(Opcode::Mark);
+            }
+            for &item in these {
+                self.item(item, list)?;
+            }
+            self.out.op(match batch {
+                Batch::One => one,
+                Batch::Marked(_) => marked,
+                Batch::Made(_) => return Err(shape("a Made batch after the first")),
+            });
         }
         Ok(())
     }
 
-    fn iterated_setitems(&mut self, entries: &[NodeId]) -> Result<(), PickleError> {
-        if self.proto == 0 {
-            return self.exact_setitems(entries);
+    /// One item of a list (`list`), or one `Entry` of a dict.
+    fn item(&mut self, item: NodeId, list: bool) -> Result<(), PickleError> {
+        if list {
+            self.save(item)
+        } else {
+            self.entry(item)
         }
-        for batch in entries.chunks(BATCH) {
-            if let [entry] = batch {
-                self.entry(*entry)?;
-                self.out.op(Opcode::SetItem);
-                continue;
-            }
-            self.out.op(Opcode::Mark);
-            for &entry in batch {
-                self.entry(entry)?;
-            }
-            self.out.op(Opcode::SetItems);
-        }
-        Ok(())
     }
 
     /// A list made only to be an argument (of `set` before protocol 4):

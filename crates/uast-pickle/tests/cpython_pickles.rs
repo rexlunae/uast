@@ -270,7 +270,7 @@ fn items_added_otherwise_than_cpython_adds_them_keep_their_batches() {
     .concat();
     assert_eq!(
         batches(&tree(&dict)),
-        [(PickleNode::Dict, "1 1 2".to_string())]
+        [(PickleNode::Dict, "1 1 [2]".to_string())]
     );
     // Protocol 2, an APPEND each onto a list and onto an object.
     let list = b"\x80\x02]K\x01aK\x02a.";
@@ -283,6 +283,39 @@ fn items_added_otherwise_than_cpython_adds_them_keep_their_batches() {
         batches(&tree(object)),
         [(PickleNode::Extend, "1 1".to_string())]
     );
+    // A list made with its items, then a marked batch of one.
+    let made = b"\x80\x02(K\x01K\x02l(K\x03e.";
+    assert_eq!(
+        batches(&tree(made)),
+        [(PickleNode::List, "(2) [1]".to_string())]
+    );
     // Protocol 0 sets one at a time, as CPython writes it.
     assert_eq!(batches(&tree(b"(dVa\nI1\nsVb\nI2\ns.")), []);
+}
+
+/// Pickles that add items otherwise than CPython does, as CPython would
+/// write them otherwise: the writer spells their batches again.
+#[test]
+fn batches_are_written_back_byte_for_byte() {
+    let streams: [&[u8]; 7] = [
+        // SETITEM each, then SETITEMS, onto a dict.
+        b"\x80\x02}q\x00(X\x01\x00\x00\x00aq\x01K\x01uX\x01\x00\x00\x00bq\x02K\x02s.",
+        // APPEND each, then APPENDS of one, onto a list.
+        b"\x80\x02]q\x00K\x01aK\x02a(K\x03e.",
+        // A list and a dict made with their items.
+        b"\x80\x02(K\x01K\x02lq\x00K\x03a.",
+        b"\x80\x02(X\x01\x00\x00\x00aq\x00K\x01dq\x01.",
+        // Protocol 0: a dict made with an entry, then one set.
+        b"(Va\np0\nI1\ndp1\nVb\np2\nI2\ns.",
+        // APPEND each, then SETITEM each, onto an object.
+        b"\x80\x02c__main__\nC\nq\x00)\x81q\x01K\x01aK\x02a.",
+        b"\x80\x02c__main__\nC\nq\x00)\x81q\x01X\x01\x00\x00\x00aq\x02K\x01sX\x01\x00\x00\x00bq\x03K\x02s.",
+    ];
+    for data in streams {
+        let tree = tree(data);
+        tree.check().expect("a well-formed tree");
+        assert_ne!(batches(&tree), [], "{data:?} keeps its batches");
+        let written = PickleWriter::write(&tree, None).expect("the tree writes");
+        assert_eq!(written, data, "{data:?}");
+    }
 }
