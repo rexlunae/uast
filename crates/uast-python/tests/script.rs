@@ -5003,6 +5003,59 @@ print([str(f) for f in zf], repr(zf[0].read_text()), zf[0].read_binary(), repr(z
 }
 
 #[test]
+fn string_formatter_subclasses_choose_each_fields_value() {
+    // As Blink's bind_gen does: a Formatter whose get_value leaves unknown
+    // names as `{name}`. Also parse(), fields with attributes and keys,
+    // nested specs, numbering, and CPython's errors.
+    let root = directory("string-formatter");
+    std::fs::write(root.join("main.py"), r##"import string
+F = string.Formatter()
+for s in ["a{{b}}c", "x{0}y{1!r:>{2}}z", "{}", "{a[0].b}", "{a[:]!s}", "plain", "{:{}}", "{0[x]}", "{ab:}", "${class_name}<{}>", "a}}", "{!r}", "{x!r:}", "{0:{1}{2}}"]:
+    print(repr(s), list(F.parse(s)))
+for bad in ["a}", "{", "{x", "{0!}", "{0!rr}", "a{0!r", "{[}", "{0:{1:{2:{3}}}}", "{a{b}", "{0:>10", "{0:{1}", "{a[{]}", "{0!r:", "{a}b{", "{:}}}"]:
+    try:
+        print(repr(bad), list(F.parse(bad)))
+    except ValueError as e:
+        print(repr(bad), "ValueError", e)
+
+class T(string.Formatter):
+    def get_value(self, key, args, kwargs):
+        if isinstance(key, int):
+            return args[key]
+        v = kwargs.get(key)
+        return "{" + key + "}" if v is None else v
+t = T()
+print(t.format("bindings::V8InterfaceBridge<${class_name}, {}>", "V8Foo"))
+print(t.format("{a}{0}{b:>{w}}", 1, a="A", w=4))
+class O:
+    b = [10, 20]
+print(F.format("{0.b[1]}|{x[k]}|{0.b[0]:04d}|{!r:>6}", O(), "s", x={'k': 'v'}) if False else F.format("{0.b[1]}|{x[k]}|{0.b[0]:04d}|{1!r:>6}", O(), "s", x={'k': 'v'}))
+for bad in [("{}{0}", (1,)), ("{0}{}", (1,)), ("{0:{1:{2:{3}}}}", (1, 2, 3, 4)), ("{0!x}", (1,)), ("{a.}", ()), ("{0[}", (1,))]:
+    try:
+        print(F.format(bad[0], *bad[1], a=1))
+    except (ValueError, KeyError, IndexError, AttributeError) as e:
+        print(type(e).__name__, e)
+class U(string.Formatter):
+    def check_unused_args(self, used, args, kwargs):
+        print("used", sorted(map(str, used)))
+U().format("{0}{x}{y.real}", 1, 2, x=3, y=4)
+print(string.Formatter().vformat("{0}-{k}", (5,), {"k": 6}))
+"##).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "'a{{b}}c' [('a{', None, None, None), ('b}', None, None, None), ('c', None, None, None)]\n'x{0}y{1!r:>{2}}z' [('x', '0', '', None), ('y', '1', '>{2}', 'r'), ('z', None, None, None)]\n'{}' [('', '', '', None)]\n'{a[0].b}' [('', 'a[0].b', '', None)]\n'{a[:]!s}' [('', 'a[:]', '', 's')]\n'plain' [('plain', None, None, None)]\n'{:{}}' [('', '', '{}', None)]\n'{0[x]}' [('', '0[x]', '', None)]\n'{ab:}' [('', 'ab', '', None)]\n'${class_name}<{}>' [('$', 'class_name', '', None), ('<', '', '', None), ('>', None, None, None)]\n'a}}' [('a}', None, None, None)]\n'{!r}' [('', '', '', 'r')]\n'{x!r:}' [('', 'x', '', 'r')]\n'{0:{1}{2}}' [('', '0', '{1}{2}', None)]\n'a}' ValueError Single '}' encountered in format string\n'{' ValueError Single '{' encountered in format string\n'{x' ValueError expected '}' before end of string\n'{0!}' ValueError unmatched '{' in format spec\n'{0!rr}' ValueError expected ':' after conversion specifier\n'a{0!r' ValueError unmatched '{' in format spec\n'{[}' ValueError expected '}' before end of string\n'{0:{1:{2:{3}}}}' [('', '0', '{1:{2:{3}}}', None)]\n'{a{b}' ValueError unexpected '{' in field name\n'{0:>10' ValueError unmatched '{' in format spec\n'{0:{1}' ValueError unmatched '{' in format spec\n'{a[{]}' [('', 'a[{]', '', None)]\n'{0!r:' ValueError unmatched '{' in format spec\n'{a}b{' ValueError Single '{' encountered in format string\n'{:}}}' [('', '', '', None), ('}', None, None, None)]\nbindings::V8InterfaceBridge<${class_name}, V8Foo>\nA1 {b}\n20|v|0010|   's'\nValueError cannot switch from manual field specification to automatic field numbering\nValueError cannot switch from manual field specification to automatic field numbering\nValueError Max string recursion exceeded\nValueError Unknown conversion specifier x\nValueError Empty attribute in format string\nValueError expected '}' before end of string\nused ['0', 'x', 'y']\n5-6\n"
+    );
+}
+
+#[test]
 fn keyword_arguments_spread_from_any_mapping() {
     // As mako's SetLikeDict(**parent.topleveldefs) does: ** takes a dict
     // subclass's entries, or a mapping's keys() and indexing, as CPython
