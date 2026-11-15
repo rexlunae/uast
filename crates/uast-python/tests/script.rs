@@ -4749,6 +4749,19 @@ for _ in range(20):
 hash(nested)
 hash((nested, frozenset([Sequence(Counted())])))
 print(Counted.calls)
+
+
+class Frozen(frozenset):
+    pass
+
+
+class Pair(tuple):
+    pass
+
+
+print(hash((Frozen([1]),)) == hash((Frozen([1]),)),
+      hash((Pair((a, 1)),)) == hash((Pair((b, 1)),)),
+      hash(Frozen([a])) == hash(Frozen([b])))
 "##,
     )
     .unwrap();
@@ -4762,6 +4775,6 @@ print(Counted.calls)
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\n"
+        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\nTrue True True\n"
     );
 }

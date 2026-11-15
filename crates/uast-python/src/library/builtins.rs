@@ -2652,18 +2652,24 @@ fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Excep
     if v.key().is_none() {
         return Err(i.fault(Fault::NoKey { key: v }));
     }
-    Ok(Value::Int(i128::from(prepared_hash(&v))))
+    Ok(Value::Int(i128::from(prepared_hash(i, &v))))
 }
 
 /// The hash of a value readied as a key, from the hashes its objects were
 /// given when readied: a key by value by its digest, an object hashed by
-/// its class by that hash, and a tuple or frozen set holding such objects
-/// from its elements' hashes.
-fn prepared_hash(v: &Value) -> i64 {
-    if let Value::Object(o) = v
-        && let Some((hash, _)) = o.hash.get()
-    {
-        return hash as i64;
+/// its class by that hash, an object extending a host value as that value,
+/// and a tuple or frozen set holding such objects from its elements'
+/// hashes.
+fn prepared_hash(i: &mut Interpreter, v: &Value) -> i64 {
+    if let Value::Object(o) = v {
+        if let Some((hash, _)) = o.hash.get() {
+            return hash as i64;
+        }
+        // An object of a class extending a host value (a `frozenset` or
+        // `tuple` subclass) that does not hash itself hashes as that value.
+        if let Some(inner) = i.host().unwrap(v) {
+            return prepared_hash(i, &inner);
+        }
     }
     let Some(key) = v.key() else {
         return 0;
@@ -2676,7 +2682,7 @@ fn prepared_hash(v: &Value) -> i64 {
         Value::Tuple(elements) => {
             let mut acc: i64 = 0x345678;
             for e in elements.iter() {
-                acc = (acc ^ prepared_hash(e)).wrapping_mul(1_000_003);
+                acc = (acc ^ prepared_hash(i, e)).wrapping_mul(1_000_003);
             }
             acc ^ elements.len() as i64
         }
@@ -2684,7 +2690,7 @@ fn prepared_hash(v: &Value) -> i64 {
             let elements = crate::library::set_order::ordered(v.opaque::<PySet>().expect("a set"));
             let mut acc: i64 = 0;
             for e in &elements {
-                let h = prepared_hash(e);
+                let h = prepared_hash(i, e);
                 // Mixed, then summed: the order elements are kept in
                 // does not change it.
                 acc = acc.wrapping_add((h ^ (h << 16) ^ 89_869_747).wrapping_mul(3_644_798_167));
