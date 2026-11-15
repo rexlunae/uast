@@ -145,6 +145,8 @@ def _formatter_parser(format_string):
                 bracketed = True
             elif c == ']':
                 bracketed = False
+            elif not bracketed and c == '{':
+                raise ValueError("unexpected '{' in field name")
             elif not bracketed and c in '}:!':
                 break
             i += 1
@@ -173,7 +175,7 @@ def _formatter_parser(format_string):
                         break
                 i += 1
             if i >= n:
-                raise ValueError("expected '}' before end of string")
+                raise ValueError("unmatched '{' in format spec")
             format_spec = s[start:i]
         i += 1
         yield literal, field_name, format_spec, conversion
