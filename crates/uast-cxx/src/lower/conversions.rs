@@ -256,9 +256,44 @@ impl Body<'_, '_> {
     }
 
     /// An operand's value converted to the scalar type `to`.
-    pub(crate) fn value_as(&mut self, op: Operand, to: TypeId, at: usize) -> Result<Expression> {
+    pub(crate) fn value_as(
+        &mut self,
+        op: Operand,
+        to: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        let op = self.converted_object(op, to, at, out)?;
         let (e, from) = self.value(op, at)?;
         self.convert(e, from, to, at)
+    }
+
+    /// A class object converted to the type `to` that is not a class, by
+    /// its class's conversion function: the function's result. Another
+    /// operand as it is.
+    pub(crate) fn converted_object(
+        &mut self,
+        op: Operand,
+        to: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let Operand::Object(place, t, category) = &op else {
+            return Ok(op);
+        };
+        let from = self.bare(*t);
+        let to_bare = self.bare(to);
+        if from == to_bare || !self.p.is_class(from) || self.p.is_class(to_bare) {
+            return Ok(op);
+        }
+        let Some((f, env)) = self.p.sema.conversion_function(*t, *category, to_bare) else {
+            return Ok(op);
+        };
+        let address = self.address(place);
+        let this = self.adjusted_this(address, from, f, at)?;
+        // A virtual one runs the object's final overrider.
+        let dynamic = self.is_virtual(f);
+        self.invoke(f, env, Some(this), vec![], dynamic, at, out)
     }
 
     /// A scalar of type `from` converted to type `to`, as an implicit
@@ -353,9 +388,14 @@ impl Body<'_, '_> {
     }
 
     /// A scalar operand as a condition.
-    pub(crate) fn truth(&mut self, op: Operand, at: usize) -> Result<Expression> {
+    pub(crate) fn truth(
+        &mut self,
+        op: Operand,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
         let bool_ = self.builtin(Builtin::Bool);
-        self.value_as(op, bool_, at)
+        self.value_as(op, bool_, at, out)
     }
 
     /// The offset of class `base` in class `derived`, when `base` is a

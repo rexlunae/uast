@@ -152,7 +152,7 @@ impl Sema {
             }
             _ => (false, false),
         };
-        if auto && let Some(init) = init {
+        if auto && let Some(init) = init.clone() {
             let constexpr = matches!(&self.entity(e).kind,
                 EntityKind::Variable(v) if v.constexpr);
             let init = self.unbraced(init);
@@ -161,7 +161,94 @@ impl Sema {
                 return self.qualify(t, constant || constexpr, false);
             }
         }
-        self.resolve_type(&ty, &ctx)
+        let mut t = self.resolve_type(&ty, &ctx);
+        // `T x[] = {...}`: the bound is the initializer's count.
+        if let Some(init) = init
+            && let Some(bounded) = self.bounded_by_initializer(t, init)
+        {
+            t = bounded;
+        }
+        // `constexpr` makes an object `const`; a reference stays as it is.
+        let constexpr = matches!(&self.entity(e).kind, EntityKind::Variable(v) if v.constexpr);
+        if constexpr {
+            let c = self.canonical(t);
+            if !matches!(
+                self.ty(c),
+                Type::LValueReference(_) | Type::RValueReference(_)
+            ) {
+                return self.qualify(t, true, false);
+            }
+        }
+        t
+    }
+
+    /// An array of unknown bound given its bound by an initializer: the
+    /// count of a braced list's items, or a string's characters and its
+    /// terminator.
+    fn bounded_by_initializer(&mut self, t: TypeId, init: Tokens) -> Option<TypeId> {
+        let c = self.canonical(t);
+        let (u, constant, volatile) = match *self.ty(c) {
+            Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => (inner, constant, volatile),
+            _ => (c, false, false),
+        };
+        let Type::IncompleteArray(element) = *self.ty(u) else {
+            return None;
+        };
+        let before = init
+            .start
+            .checked_sub(1)
+            .map(|i| self.tokens[i].text.clone());
+        let inner = if before.as_deref() == Some("{") {
+            Some(init.clone())
+        } else if init.len() >= 2
+            && self.tokens[init.start].is("{")
+            && self.tokens[init.end - 1].is("}")
+        {
+            Some(init.start + 1..init.end - 1)
+        } else {
+            None
+        };
+        let size = match inner {
+            Some(r) => {
+                let mut count = 0u64;
+                let mut depth = 0i32;
+                let mut item = false;
+                for i in r {
+                    match &*self.tokens[i].text {
+                        "(" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => depth -= 1,
+                        "," if depth == 0 => {
+                            count += item as u64;
+                            item = false;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    item = true;
+                }
+                count + item as u64
+            }
+            None if init
+                .clone()
+                .all(|i| self.tokens[i].kind == TokenKind::String) =>
+            {
+                init.clone()
+                    .map(|i| string_length(&self.tokens[i].text))
+                    .sum::<u64>()
+                    + 1
+            }
+            None => return None,
+        };
+        let array = self.intern(Type::ConstantArray { element, size });
+        Some(if constant || volatile {
+            self.qualify(array, constant, volatile)
+        } else {
+            array
+        })
     }
 
     /// A type as a value of it is passed by value: arrays and functions as
@@ -458,8 +545,11 @@ impl Sema {
             (false, true) => true,
             (true, false) => false,
             (true, true) => {
-                self.function_more_specialized(a.0, b.0)
-                    && !self.function_more_specialized(b.0, a.0)
+                let ab = self.function_more_specialized(a.0, b.0);
+                let ba = self.function_more_specialized(b.0, a.0);
+                // Of two that are alike, a constrained one is more
+                // specialized than one without a constraint.
+                ab && !ba || ab && ba && self.is_constrained(a.0) && !self.is_constrained(b.0)
             }
             _ => false,
         }
@@ -614,6 +704,12 @@ impl Sema {
             if failed {
                 return None;
             }
+        }
+        // Its `requires` clause must hold for the arguments deduced.
+        if let Some(env) = ctx.env.clone()
+            && !self.constraint_satisfied(f, &env)
+        {
+            return None;
         }
         // The parameters' types, a pack's for each of its elements.
         let mut types: Vec<(TypeId, bool)> = vec![];
@@ -989,7 +1085,7 @@ impl Sema {
                 }
             }
         }
-        self.record_of(au).is_some() && self.converts_by_function(au, to)
+        self.record_of(au).is_some() && self.converts_by_function(ac, a.1, to)
     }
 }
 
@@ -1114,6 +1210,15 @@ impl Typer<'_> {
             let name = format!("operator{op}");
             if let Ok(v) = self.overloaded(&name, &[a, b]) {
                 return Ok(v);
+            }
+            // No operator a class gives, and nothing it converts to that
+            // a built-in one takes. (Comparisons may be rewritten from
+            // `==` and `<=>`, and stay as they were.)
+            let s = self.sema();
+            if !matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>")
+                && (s.converts_to_nothing(au) || s.converts_to_nothing(bu))
+            {
+                return Err(EvalError::Unknown);
             }
         }
         let s = self.sema();
@@ -1669,6 +1774,21 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
+            // A requires-expression is a `bool` prvalue.
+            "requires" => {
+                self.ev.pos += 1;
+                if self.ev.at("(") {
+                    self.ev.pos = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)? + 1;
+                }
+                if !self.ev.at("{") {
+                    return Err(EvalError::Unknown);
+                }
+                self.ev.pos = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)? + 1;
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Bool),
+                    Category::PRValue,
+                ))
+            }
             "nullptr" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
@@ -1804,6 +1924,16 @@ impl Typer<'_> {
         let name = self.ev.read_name()?;
         let ctx = self.ev.ctx.clone();
         let s = self.sema();
+        // A requires-expression's parameter, or a local of the body being
+        // lowered.
+        if !name.global
+            && name.parts.len() == 1
+            && name.last().arguments.is_none()
+            && let Some(i) = name.identifier()
+            && let Some(&(_, t)) = s.named_types.iter().rev().find(|(n, _)| &**n == i)
+        {
+            return Ok(Operand::Value(t, Category::LValue));
+        }
         // A parameter of the function the expression is in: in a trailing
         // return type, or a return statement read for an `auto` result.
         if !name.global
@@ -1851,6 +1981,11 @@ impl Typer<'_> {
                     })
                 };
                 Ok(Operand::Type(t))
+            }
+            // A concept-id: a `bool` prvalue.
+            EntityKind::Concept if name.last().arguments.is_some() => {
+                let t = s.intern(Type::Builtin(Builtin::Bool));
+                Ok(Operand::Value(t, Category::PRValue))
             }
             EntityKind::Variable(v) => {
                 if let Some(args) = &name.last().arguments

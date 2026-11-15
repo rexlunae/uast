@@ -646,6 +646,15 @@ impl Preprocessor<'_, '_> {
                 let path = self.read[t.origin.file as usize].0.display().to_string();
                 (Kind::Str, quote(&path))
             }
+            // Clang's: the file's name without its directories.
+            "__FILE_NAME__" => {
+                let path = &self.read[t.origin.file as usize].0;
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                (Kind::Str, quote(&name))
+            }
             "__COUNTER__" => {
                 self.counter += 1;
                 (Kind::Number, (self.counter - 1).to_string())
@@ -874,6 +883,7 @@ impl Preprocessor<'_, '_> {
                 name,
                 "__LINE__"
                     | "__FILE__"
+                    | "__FILE_NAME__"
                     | "__DATE__"
                     | "__TIME__"
                     | "__TIMESTAMP__"

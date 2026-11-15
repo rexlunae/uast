@@ -89,7 +89,7 @@ fn compiled(name: &str, source: &str) -> i32 {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("main.cc"), source).unwrap();
     let built = Command::new("c++")
-        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .args(["-std=c++20", "main.cc", "-o", "main"])
         .current_dir(&dir)
         .output()
         .expect("c++ runs");
@@ -1021,6 +1021,226 @@ int main() {
 }
 
 #[test]
+fn constraints_choose_partial_specializations() {
+    same(
+        "constraints",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T> constexpr bool is_int = same<T, int>::value || same<T, const int>::value;
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class T> concept Constant = is_int<decltype(T::value)>;
+template <class T> concept Small = sizeof(T) < 4;
+template <class T> concept Either = Small<T> || (Constant<T> && !Small<T>);
+template <class T> constexpr int M = 7;
+template <class T> requires Constant<T> constexpr int M<T> = T::value;
+template <class T> struct Kind { static constexpr int value = 1; };
+template <class T> requires(Small<T>) struct Kind<T> { static constexpr int value = 2; };
+int main() {
+    using C = constant<int, 3>;
+    return M<long> + M<C> * 10 + Kind<char>::value * 100 + Kind<long>::value
+        + (int)Constant<C> + (int)Either<long> * 2 + (int)Either<C> * 4 + (int)Either<char> * 8;
+}
+"#,
+    );
+}
+
+#[test]
+fn constraints_choose_function_overloads() {
+    same(
+        "constrained_overloads",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T> T&& declval() noexcept;
+template <class T> concept pointer = requires(T t) { *t; } && sizeof(T) == 8;
+template <class A, class B> concept convertible = same<A, B>::value || same<A&&, const B&>::value;
+struct fn {
+    template <class T> requires(!pointer<T>) int operator()(T v) const { return 1; }
+    template <class T> requires pointer<T> && (!same<T, void*>::value) int operator()(T v) const { return 10 + (int)sizeof(*v); }
+};
+inline constexpr fn pick{};
+int main() {
+    int x = 0;
+    char c = 0;
+    return pick(3) + pick(&x) + pick(&c) * 2
+        + (int)same<decltype(declval<int (&)()>()()), int>::value * 7 + (int)convertible<int&&, int&&> * 3;
+}
+"#,
+    );
+}
+
+#[test]
+fn constraints_with_defaults_packs_and_logical_arguments() {
+    same(
+        "constraint_details",
+        r#"
+template <bool B> concept Truth = B;
+template <class T, bool B = false> concept Defaulted = B;
+template <class... Ts> concept None = sizeof...(Ts) == 0;
+template <class T> constexpr int P = 1;
+template <class T> requires Truth<true && true> constexpr int P<T*> = 2;
+template <class T> requires(Truth<false || false>) constexpr int P<T&> = 3;
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+int main() {
+    int r = P<int*> + P<int&> * 10 + (int)Defaulted<int> * 100 + (int)Defaulted<int, true> * 2
+        + (int)None<> * 4 + (int)None<int, char> * 8;
+    r += (int)same<decltype(Truth<true>), bool>::value * 11;
+    return r;
+}
+"#,
+    );
+}
+
+#[test]
+fn class_objects_converted_by_conversion_functions() {
+    same(
+        "conversion_functions",
+        r#"
+template <typename T> class Strict {
+  public:
+    template <typename Src> constexpr Strict(Src v) : value_(static_cast<T>(v)) {}
+    template <typename Dst> constexpr operator Dst() const { return static_cast<Dst>(value_ + 1); }
+  private:
+    T value_;
+};
+struct Flag {
+    int on;
+    explicit operator bool() const { return on != 0; }
+    operator long() const { return on * 100; }
+};
+struct Holder {
+    unsigned long n;
+    Holder(Strict<unsigned long> count) : n(count) {}
+};
+int main() {
+    Holder h(41);
+    Strict<int> s = 6;
+    int i = s;
+    char c = s;
+    Flag f{1};
+    Flag z{0};
+    long l = z;
+    int r = (int)h.n + i + c + (int)l;
+    if (f) r += 3;
+    if (z) r += 50;
+    return r;
+}
+"#,
+    );
+}
+
+#[test]
+fn if_with_an_init_statement() {
+    same(
+        "if_init",
+        r#"
+struct Counter {
+    int* hits;
+    Counter(int* h) : hits(h) {}
+    ~Counter() { *hits += 100; }
+    int value() const { return *hits + 1; }
+};
+int main() {
+    int hits = 0;
+    int r = 0;
+    if (int n = 3; n > 2) r += n;
+    if (Counter c(&hits); c.value() > 5) r += 1000; else r += c.value();
+    if (int k = r * 2; k == 0) r = 0; else if (k > 100) r -= 1; else r += k;
+    return r + hits;
+}
+"#,
+    );
+}
+
+#[test]
+fn conversion_functions_chosen_and_run_where_cpp_runs_them() {
+    same(
+        "conversion_choice",
+        r#"
+struct Both1 {
+    operator int() const { return 1; }
+    operator int() { return 2; }
+};
+struct Both2 {
+    operator int() { return 3; }
+    operator int() const { return 4; }
+};
+struct Qualified {
+    operator int() & { return 5; }
+    operator int() && { return 6; }
+};
+struct Base {
+    virtual operator int() const { return 7; }
+};
+struct Derived : Base {
+    operator int() const override { return 8; }
+};
+struct Ref {
+    int x;
+    operator int&() { return x; }
+};
+struct Countdown {
+    int* n;
+    operator bool() const { return --*n > 0; }
+};
+int main() {
+    Both1 a;
+    const Both1 ca{};
+    Both2 b;
+    const Both2 cb{};
+    Qualified q;
+    Derived d;
+    const Base& base = d;
+    Ref r{1};
+    int& alias = r;
+    alias = 4;
+    int calls = 3;
+    Countdown down{&calls};
+    int loops = 0;
+    for (; down;) loops += 1;
+    int skipped = 5;
+    Countdown never{&skipped};
+    bool f = false && never;
+    bool t = true || never;
+    int x = a, y = ca, z = b, w = cb, u = q, v = Qualified{}, k = base;
+    return x + y * 2 + z * 3 + w * 4 + u + v + k + r.x * 10 + loops * 20 + skipped * 30 + f + t;
+}
+"#,
+    );
+}
+
+#[test]
+fn delegating_constructors() {
+    same(
+        "delegating",
+        r#"
+struct Base {
+    virtual int kind() const { return 1; }
+};
+struct Span : Base {
+    int* d;
+    unsigned long n;
+    int calls = 0;
+    Span(int* d, unsigned long n) : d(d), n(n) { calls += 1; }
+    template <unsigned long N> Span(int (&a)[N]) : Span(a, N) { calls += 10; }
+    Span() : Span(nullptr, 0) {}
+    int kind() const override { return 2; }
+};
+int main() {
+    [[maybe_unused]] int a[4] = {1, 2, 3, 4};
+    [[maybe_unused, gnu::unused]] unsigned long unused = sizeof(a);
+    Span s(a);
+    Span e;
+    const Base& b = s;
+    return (int)s.n + s.d[2] + s.calls + (int)e.n + e.calls + b.kind();
+}
+"#,
+    );
+}
+
+#[test]
 fn auto_results_deduced_from_locals_and_branches_kept() {
     same(
         "auto_results_lowered",
@@ -1121,6 +1341,109 @@ int main() {
     int& same = forward_it(x);
     same += 10;
     return *to_address(q) + twice(5) + b.ref() + (int)sizeof(twice('a'));
+}
+"#,
+    );
+}
+
+#[test]
+fn requires_expressions_check_their_requirements() {
+    same(
+        "requires_expressions",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T, class U> concept same_as = same<T, U>::value;
+struct Small { int allocate(int n) { return n; } };
+struct Big {
+    int allocate(int n) { return n; }
+    long allocate_at_least(int n) { return n * 2; }
+    using size_type = unsigned;
+};
+template <class A> long get(A& a, int n) {
+    if constexpr (requires { a.allocate_at_least(n); }) {
+        return a.allocate_at_least(n);
+    } else {
+        return a.allocate(n);
+    }
+}
+template <class T> concept Sized = requires { typename T::size_type; };
+template <class T> concept Adds = requires (T a, const T& b) { a + b; { a + b } -> same_as<T>; };
+template <class T> concept Nested = requires { requires sizeof(T) > 2; };
+template <class T> int pick(T) { return 1; }
+template <class T> requires requires (T t) { t.allocate_at_least(1); } int pick(T) { return 2; }
+int main() {
+    Small s;
+    Big b;
+    long r = get(s, 3) + get(b, 5) * 10;
+    r += (int)Sized<Big> * 100 + (int)Sized<Small> * 200;
+    r += (int)Adds<int> * 1000 + (int)Adds<Small> * 2000;
+    r += (int)Nested<int> * 4000 + (int)Nested<char> * 8000;
+    r += pick(s) * 10000 + pick(b) * 30000;
+    return (int)(r % 251);
+}
+"#,
+    );
+}
+
+#[test]
+fn rvalue_conversions_and_less_than_in_constraints() {
+    same(
+        "review_cases",
+        r#"
+struct Defaults { int a = 7; int b; int c = a * 2; };
+struct Moving { operator int() && { return 20; } };
+struct Reading { operator int() const & { return 300; } };
+template <class T> int take(T, int n) { return n; }
+template <class T> concept Negative = T::value < 0 || true;
+struct Pos { static constexpr int value = 1; };
+template <class T> int neg() { return 1; }
+template <class T> requires Negative<T> int neg() { return 4000; }
+int main() {
+    Defaults d{};
+    Defaults e{1, 2};
+    int r = d.a + d.b + d.c + e.c * 3 + e.b;
+    r += take(0, Moving{});
+    r += take(0, Reading{});
+    r += neg<Pos>();
+    return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn globals_initialized_when_the_program_starts() {
+    same(
+        "global_initializers",
+        r#"
+typedef unsigned int SkColor;
+constexpr SkColor SkColorSetRGB(unsigned r, unsigned g, unsigned b) { return (0xFFu << 24) | (r << 16) | (g << 8) | b; }
+struct ColorInfo {
+    constexpr ColorInfo(int id, SkColor color, int label_id) : id(id), color(color), label_id(label_id) {}
+    int id;
+    SkColor color;
+    int label_id;
+};
+inline constexpr ColorInfo kSelectedColorsInfo[] = {
+    ColorInfo(1, SkColorSetRGB(239, 235, 233), 100),
+    ColorInfo(2, SkColorSetRGB(120, 127, 145), 101),
+    ColorInfo(3, SkColorSetRGB(55, 71, 79), 102),
+};
+struct Defaults { int a = 7; int b; };
+Defaults d{};
+int counter = 0;
+int next() { return ++counter * 10; }
+int first = next();
+int second = next();
+const char* name = "colors";
+struct Built { int v; Built(int x) : v(x + first) {} };
+Built built(5);
+int main() {
+    int r = 0;
+    for (ColorInfo c : kSelectedColorsInfo) r += c.id * (int)(c.color & 0xFF) + c.label_id;
+    r += d.a + first + second * 2 + name[1] + built.v;
+    return r % 251;
 }
 "#,
     );

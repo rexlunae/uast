@@ -72,6 +72,11 @@ impl Body<'_, '_> {
 
     /// Lowers the statement being read.
     pub(crate) fn statement(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        // Attributes (`[[maybe_unused]] int n = 0;`, `[[likely]]`) change
+        // nothing lowered; a lambda never begins with `[[`.
+        while self.peek() == "[" && self.text(self.pos + 1) == "[" {
+            self.pos = self.matching(self.pos)? + 1;
+        }
         let at = self.pos;
         match self.peek() {
             "{" => {
@@ -163,6 +168,18 @@ impl Body<'_, '_> {
         if self.find_from(";", open + 1, close).is_ok() {
             return Err(self.unsupported(open, "a statement before a condition"));
         }
+        self.condition_between(open, close, out)
+    }
+
+    /// The condition after `start` (a `(` or an init-statement's `;`) up
+    /// to the `)` at `close`, its effects to `out`.
+    fn condition_between(
+        &mut self,
+        start: usize,
+        close: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        let open = start;
         let end = self.end;
         self.pos = open + 1;
         self.end = close;
@@ -174,7 +191,7 @@ impl Body<'_, '_> {
         if self.pos != close {
             return Err(self.error("expected `)`"));
         }
-        let c = self.truth(c, open)?;
+        let c = self.truth(c, open, out)?;
         let c = self.full_condition(c, mark, out)?;
         self.end = end;
         self.pos = close + 1;
@@ -215,7 +232,28 @@ impl Body<'_, '_> {
         if !self.at("(") {
             return Err(self.unsupported(at, "`if consteval`"));
         }
+        // `if (init; condition)`: the init-statement's names last through
+        // both branches.
+        let open = self.pos;
+        let close = self.matching(open)?;
+        if let Ok(semi) = self.find_from(";", open + 1, close) {
+            self.open_scope();
+            let end = self.end;
+            self.pos = open + 1;
+            self.end = semi + 1;
+            let init = self.statement(out);
+            self.end = end;
+            init?;
+            let condition = self.condition_between(semi, close, out)?;
+            self.if_branches(condition, out)?;
+            return self.close_scope(out);
+        }
         let condition = self.parenthesized_condition(self.pos, out)?;
+        self.if_branches(condition, out)
+    }
+
+    /// The branches of an `if` whose condition is lowered.
+    fn if_branches(&mut self, condition: Expression, out: &mut Vec<Statement>) -> Result<()> {
         let mut then_body = vec![];
         self.scoped(&mut then_body)?;
         let mut else_body = vec![];
@@ -236,11 +274,18 @@ impl Body<'_, '_> {
         let open = self.pos;
         let close = self.matching(open)?;
         let ctx = self.ctx.clone();
-        let value = self
-            .p
-            .sema
-            .evaluate(open + 1..close, &ctx)
-            .map_err(|e| LowerError::at(at, format!("an `if constexpr` condition: {e:?}")))?;
+        // A requires-expression in the condition can use the body's locals.
+        let locals: Vec<_> = self
+            .scopes
+            .iter()
+            .flat_map(|s| s.locals.iter().map(|l| (l.name.clone(), l.ty)))
+            .collect();
+        let depth = self.p.sema.named_types.len();
+        self.p.sema.named_types.extend(locals);
+        let value = self.p.sema.evaluate(open + 1..close, &ctx);
+        self.p.sema.named_types.truncate(depth);
+        let value =
+            value.map_err(|e| LowerError::at(at, format!("an `if constexpr` condition: {e:?}")))?;
         let truth = value.integer().ok_or_else(|| {
             LowerError::at(at, "an `if constexpr` condition that is not a number")
         })? != 0;
@@ -351,7 +396,7 @@ impl Body<'_, '_> {
             if self.pos != second {
                 return Err(self.error("expected `;`"));
             }
-            let c = self.truth(c, first + 1)?;
+            let c = self.truth(c, first + 1, &mut body)?;
             let c = self.full_condition(c, mark, &mut body)?;
             body.push(Statement::If {
                 condition: not(c),
@@ -590,7 +635,7 @@ impl Body<'_, '_> {
                     self.braced_scalar(t, out)?
                 } else {
                     let op = self.expression(out)?;
-                    self.value_as(op, t, at)?
+                    self.value_as(op, t, at, out)?
                 }
             }
             Returns::Reference(t) => {
@@ -668,7 +713,7 @@ impl Body<'_, '_> {
             self.end = close;
             let r = self
                 .assignment(out)
-                .and_then(|op| self.value_as(op, t, open));
+                .and_then(|op| self.value_as(op, t, open, out));
             self.end = end;
             let e = r?;
             if self.pos != close {

@@ -1,0 +1,207 @@
+//! Constraints: a template's `requires` clause and a concept's
+//! definition, checked where a partial specialization is chosen and where
+//! a concept-id is evaluated.
+//!
+//! A constraint is a disjunction of conjunctions of atoms. An atom whose
+//! substitution fails (an expression not worked out with the arguments
+//! given) is not satisfied, as C++ has it. A requires-expression
+//! (`requires (T t) { t + t; }`) holds when each of its requirements is
+//! well formed.
+
+use std::rc::Rc;
+
+use super::{Arg, Context, EntityId, Env, EvalError, Sema, Type, Value};
+use crate::syntax::Tokens;
+
+impl Sema {
+    /// Whether the constraint the template `e` was declared with holds
+    /// for the arguments in `env`; one without a constraint does.
+    pub(crate) fn constraint_satisfied(&mut self, e: EntityId, env: &Env) -> bool {
+        let Some(tokens) = self.constraint_of(e) else {
+            return true;
+        };
+        let ctx = Context::new(e, Some(Rc::new(env.clone())));
+        self.holds(tokens, &ctx)
+    }
+
+    /// Whether the template `e` was declared with a constraint.
+    pub(crate) fn is_constrained(&self, e: EntityId) -> bool {
+        self.constraint_of(e).is_some()
+    }
+
+    /// The constraint `e` was declared with, or the member of a template
+    /// it was made from was.
+    fn constraint_of(&self, e: EntityId) -> Option<Tokens> {
+        let mut current = Some(e);
+        while let Some(c) = current {
+            if let Some(tokens) = self.constraints.get(&c) {
+                return Some(tokens.clone());
+            }
+            current = self.entity(c).pattern;
+        }
+        None
+    }
+
+    /// The value of the concept-id `concept<args>`: whether its
+    /// definition holds for them.
+    pub(crate) fn concept_value(
+        &mut self,
+        concept: EntityId,
+        args: &[Arg],
+    ) -> Result<Value, EvalError> {
+        if args.iter().any(|a| self.arg_is_dependent(a)) {
+            return Err(EvalError::Dependent);
+        }
+        let (parameters, tokens) = self
+            .concepts
+            .get(&concept)
+            .cloned()
+            .ok_or(EvalError::Unknown)?;
+        // Its arguments with the defaults of those not given, and a pack
+        // parameter's gathered.
+        let ctx = self.context_of(concept);
+        let args = self
+            .complete_arguments(concept, args, &ctx)
+            .ok_or(EvalError::Unknown)?;
+        if args.len() != parameters.len() {
+            return Err(EvalError::Unknown);
+        }
+        let mut env = Env::default();
+        for (p, a) in parameters.iter().zip(args.iter()) {
+            env.bindings.insert(*p, a.clone());
+        }
+        let ctx = Context::new(concept, Some(Rc::new(env)));
+        let holds = self.holds(tokens, &ctx);
+        let t = self.intern(Type::Builtin(super::Builtin::Bool));
+        Ok(Value::Integer(holds as i128, t))
+    }
+
+    /// Whether a constraint's tokens hold in `ctx`.
+    /// Whether a constraint holds, as [`Sema::holds`]; for a nested
+    /// requirement.
+    pub(crate) fn holds_constraint(&mut self, tokens: Tokens, ctx: &Context) -> bool {
+        self.holds(tokens, ctx)
+    }
+
+    fn holds(&mut self, tokens: Tokens, ctx: &Context) -> bool {
+        let disjuncts = self.split_top(tokens.clone(), "||");
+        if disjuncts.len() > 1 {
+            return disjuncts.into_iter().any(|d| self.holds(d, ctx));
+        }
+        let conjuncts = self.split_top(tokens.clone(), "&&");
+        if conjuncts.len() > 1 {
+            return conjuncts.into_iter().all(|c| self.holds(c, ctx));
+        }
+        self.atom_holds(tokens, ctx)
+    }
+
+    fn atom_holds(&mut self, tokens: Tokens, ctx: &Context) -> bool {
+        if tokens.is_empty() {
+            return true;
+        }
+        let first = &*self.tokens[tokens.start].text;
+        // `(constraint)`, as a whole.
+        if first == "(" && self.closing(tokens.start, tokens.end) == Some(tokens.end - 1) {
+            return self.holds(tokens.start + 1..tokens.end - 1, ctx);
+        }
+        match self.evaluate(tokens, ctx) {
+            Ok(v) => v.integer().is_some_and(|i| i != 0),
+            // Arguments not known here: nothing tells it apart.
+            Err(EvalError::Dependent) => true,
+            // Substitution failed.
+            Err(EvalError::Unknown) => false,
+        }
+    }
+
+    /// Whether the `<` at `open` has a `>` closing it before `end`, as a
+    /// template argument list's has; `T::value < 0 || true` has none.
+    fn closes_angle(&self, open: usize, end: usize) -> bool {
+        let mut depth = 0i32;
+        let mut angle = 0i32;
+        for i in open..end {
+            match &*self.tokens[i].text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                "<" if depth == 0 => angle += 1,
+                ">" if depth == 0 => {
+                    angle -= 1;
+                    if angle == 0 {
+                        return true;
+                    }
+                }
+                ">>" if depth == 0 => {
+                    angle -= 2;
+                    if angle <= 0 {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The parts of `tokens` between the `op`s outside brackets and
+    /// template argument lists.
+    fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
+        let mut out = vec![];
+        let mut depth = 0i32;
+        // Template argument lists: a `<` after a name opens one.
+        let mut angle = 0i32;
+        let mut start = tokens.start;
+        for i in tokens.clone() {
+            match &*self.tokens[i].text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                "<" if depth == 0
+                    && i > tokens.start
+                    && self.tokens[i - 1].kind == crate::TokenKind::Identifier
+                    && self.closes_angle(i, tokens.end) =>
+                {
+                    angle += 1
+                }
+                ">" if depth == 0 && angle > 0 => angle -= 1,
+                ">>" if depth == 0 && angle > 0 => angle = (angle - 2).max(0),
+                // `!(a && b)` and `C<A && B>` keep theirs within brackets.
+                _ if angle > 0 => {}
+                // `T&&` before `,` or `>` is a type, not an operator.
+                t if t == op
+                    && depth == 0
+                    && !matches!(
+                        self.tokens.get(i + 1).map(|t| &*t.text),
+                        Some("," | ">" | ">>" | ")" | "...")
+                    ) =>
+                {
+                    out.push(start..i);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        out.push(start..tokens.end);
+        out
+    }
+
+    /// The bracket closing the one at `open`, before `end`.
+    fn closing(&self, open: usize, end: usize) -> Option<usize> {
+        let mut depth = 0i32;
+        for i in open..end {
+            match &*self.tokens[i].text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}

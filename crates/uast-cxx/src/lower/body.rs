@@ -82,6 +82,8 @@ impl<'p, 's> Body<'p, 's> {
         match pending.kind {
             PendingKind::DefaultConstructor => return Self::default_constructor(p, pending),
             PendingKind::DefaultDestructor => return Self::default_destructor(p, pending),
+            PendingKind::MemberInitializer => return Self::member_initializer(p, pending),
+            PendingKind::GlobalInitializer => return Self::global_initializer(p, pending),
             PendingKind::Function => {}
         }
         let def = pending.definition;
@@ -268,6 +270,83 @@ impl<'p, 's> Body<'p, 's> {
         );
         let mut statements = vec![];
         body.member_initializations(def, &std::collections::HashMap::new(), &mut statements)?;
+        statements.push(Statement::Return {
+            value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+        });
+        Ok(Function {
+            name: pending.name.clone(),
+            parameters: vec![Parameter::new(THIS, ValueType::Pointer, Span::EMPTY)],
+            return_type: ValueType::Unit,
+            body: statements,
+            span: Span::EMPTY,
+        })
+    }
+
+    /// Lowers a global variable's initializer, run before the entry
+    /// function on its zeroed storage.
+    fn global_initializer(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
+        let def = pending.definition;
+        let at = p.sema.entity(def).at.unwrap_or(0);
+        let EntityKind::Variable(v) = p.sema.entity(def).kind.clone() else {
+            return Err(LowerError::at(at, "a global that is not a variable"));
+        };
+        let tokens = v
+            .initializer
+            .ok_or_else(|| LowerError::at(at, "a global with no initializer"))?;
+        let ty = p.sema.declared_type(def);
+        let global = p.global(def, at)?;
+        let ctx = p.sema.context_of(def);
+        let ctx = Context::new(ctx.scope, pending.env.clone().or(ctx.env));
+        let mut body = Body::new(p, ctx, None, Returns::Nothing);
+        // `x{...}` and `x(...)` hold what is inside their brackets; `= e`
+        // holds `e`, which may be a braced list.
+        let before = if tokens.start > 0 {
+            body.text(tokens.start - 1).to_string()
+        } else {
+            String::new()
+        };
+        let init = if before == "{" {
+            super::Init::Braced(body.items(tokens.start, tokens.end))
+        } else if before == "(" {
+            super::Init::Parenthesized(body.items(tokens.start, tokens.end))
+        } else if body.text(tokens.start) == "{" && body.matching(tokens.start)? + 1 == tokens.end {
+            super::Init::Braced(body.items(tokens.start + 1, tokens.end - 1))
+        } else {
+            super::Init::Expression(tokens)
+        };
+        let mut statements = vec![];
+        let place = super::Lvalue::Memory(super::conversions::address_of_binding(&global));
+        body.initialize(&place, ty, init, at, &mut statements)?;
+        statements.push(Statement::Return {
+            value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+        });
+        Ok(Function {
+            name: pending.name.clone(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body: statements,
+            span: Span::EMPTY,
+        })
+    }
+
+    /// Lowers a field's default member initializer, run on `this`.
+    fn member_initializer(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
+        let field = pending.definition;
+        let at = p.sema.entity(field).at.unwrap_or(0);
+        let def = p
+            .sema
+            .entity(field)
+            .parent
+            .ok_or_else(|| LowerError::at(at, "a field of no class"))?;
+        let class = p.sema.type_of_entity(def);
+        let mut body = Body::new(
+            p,
+            Context::new(def, pending.env.clone()),
+            Some(class),
+            Returns::Nothing,
+        );
+        let mut statements = vec![];
+        body.initialize_member(def, field, None, at, &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
         });

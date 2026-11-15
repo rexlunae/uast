@@ -24,6 +24,14 @@ impl Body<'_, '_> {
         let size_t = self.builtin(Builtin::UnsignedLong);
         let int = self.builtin(Builtin::Int);
         let unit = || Expression::new(K::Literal(Literal::Unit), Span::EMPTY);
+        // `__builtin_operator_new(size, ...)`, `__builtin_operator_delete(
+        // pointer, ...)`: the global allocation functions.
+        if matches!(name, "__builtin_operator_new" | "__builtin_operator_delete")
+            && !args.is_empty()
+        {
+            let new = name == "__builtin_operator_new";
+            return self.allocation_call(new, args, at, out).map(Some);
+        }
         let op = match (name, args.len()) {
             // What runs is not a constant evaluation.
             ("__builtin_is_constant_evaluated", 0) => {
@@ -53,7 +61,7 @@ impl Body<'_, '_> {
             // The pointer, which the alignment is only a promise about.
             ("__builtin_assume_aligned", 2 | 3) => {
                 let mut a = args.into_iter();
-                let p = self.value_as(a.next().expect("a pointer"), void_pointer, at)?;
+                let p = self.value_as(a.next().expect("a pointer"), void_pointer, at, out)?;
                 let p = self.kept(p, ValueType::Pointer, out);
                 for rest in a {
                     self.value(rest, at)?;
@@ -75,9 +83,9 @@ impl Body<'_, '_> {
             }
             ("__builtin_memcpy" | "__builtin_memmove", 3) => {
                 let mut a = args.into_iter();
-                let dst = self.value_as(a.next().expect("three"), void_pointer, at)?;
-                let src = self.value_as(a.next().expect("three"), void_pointer, at)?;
-                let n = self.value_as(a.next().expect("three"), size_t, at)?;
+                let dst = self.value_as(a.next().expect("three"), void_pointer, at, out)?;
+                let src = self.value_as(a.next().expect("three"), void_pointer, at, out)?;
+                let n = self.value_as(a.next().expect("three"), size_t, at, out)?;
                 let function = name.trim_start_matches("__builtin_");
                 let call = self.c_library(
                     function,
@@ -90,9 +98,9 @@ impl Body<'_, '_> {
             }
             ("__builtin_memset", 3) => {
                 let mut a = args.into_iter();
-                let dst = self.value_as(a.next().expect("three"), void_pointer, at)?;
-                let c = self.value_as(a.next().expect("three"), int, at)?;
-                let n = self.value_as(a.next().expect("three"), size_t, at)?;
+                let dst = self.value_as(a.next().expect("three"), void_pointer, at, out)?;
+                let c = self.value_as(a.next().expect("three"), int, at, out)?;
+                let n = self.value_as(a.next().expect("three"), size_t, at, out)?;
                 let int_vt = self.scalar_of(int, at)?;
                 let call = self.c_library(
                     "memset",
@@ -105,9 +113,9 @@ impl Body<'_, '_> {
             }
             ("__builtin_memcmp", 3) => {
                 let mut a = args.into_iter();
-                let x = self.value_as(a.next().expect("three"), void_pointer, at)?;
-                let y = self.value_as(a.next().expect("three"), void_pointer, at)?;
-                let n = self.value_as(a.next().expect("three"), size_t, at)?;
+                let x = self.value_as(a.next().expect("three"), void_pointer, at, out)?;
+                let y = self.value_as(a.next().expect("three"), void_pointer, at, out)?;
+                let n = self.value_as(a.next().expect("three"), size_t, at, out)?;
                 let int_vt = self.scalar_of(int, at)?;
                 let call = self.c_library(
                     "memcmp",
@@ -122,7 +130,7 @@ impl Body<'_, '_> {
                 let char_t = self.builtin(Builtin::Char);
                 let const_char = self.p.sema.qualify(char_t, true, false);
                 let pointer = self.p.sema.intern(Type::Pointer(const_char));
-                let s = self.value_as(args.into_iter().next().expect("one"), pointer, at)?;
+                let s = self.value_as(args.into_iter().next().expect("one"), pointer, at, out)?;
                 let call = self.c_library(
                     "strlen",
                     &[ValueType::Pointer],

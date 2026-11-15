@@ -2,8 +2,11 @@
 //! other built-ins the standard library's traits are made of answer.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use super::{Builtin, Category, EntityId, EntityKind, EvalError, FunctionKind, Sema, Type, TypeId};
+use super::{
+    Arg, Builtin, Category, EntityId, EntityKind, Env, EvalError, FunctionKind, Sema, Type, TypeId,
+};
 use crate::syntax::{Access, Definition, RecordKind, TypeName};
 
 /// A class's special member functions, as it declares them.
@@ -855,7 +858,7 @@ impl Sema {
         }
     }
 
-    fn trivially_constructible(&mut self, t: TypeId, args: &[TypeId]) -> bool {
+    pub(crate) fn trivially_constructible(&mut self, t: TypeId, args: &[TypeId]) -> bool {
         let c = self.canonical(t);
         let u = self.unqualified(c);
         match self.ty(u).clone() {
@@ -872,6 +875,14 @@ impl Sema {
                         if self.provided(s.default)
                             || (s.default.is_none() && !s.constructors.is_empty())
                         {
+                            return false;
+                        }
+                        // A default member initializer makes the default
+                        // constructor do something.
+                        let initialized = self.entity(def).children.iter().any(|&m| {
+                            matches!(&self.entity(m).kind, EntityKind::Field(f) if f.default.is_some())
+                        });
+                        if initialized {
                             return false;
                         }
                         let subs = self.subobject_types(def);
@@ -958,10 +969,10 @@ impl Sema {
                     return !self.deleted(f);
                 }
             }
-            return self.converts_by_function(au, target_u);
+            return self.converts_by_function(ac, arg.1, target_u);
         }
         if self.record_of(au).is_some() && au != target_u && !self.related(target_u, au) {
-            return self.converts_by_function(au, target_u);
+            return self.converts_by_function(ac, arg.1, target_u);
         }
         let to_value = self.remove_reference(to);
         if matches!(
@@ -978,14 +989,61 @@ impl Sema {
     }
 
     /// Whether a class has a conversion function to a type.
-    pub(crate) fn converts_by_function(&mut self, class: TypeId, to: TypeId) -> bool {
+    /// Whether an object of class type `class` (its `const` kept) of
+    /// category `category` converts to a type by a conversion function.
+    pub(crate) fn converts_by_function(
+        &mut self,
+        class: TypeId,
+        category: Category,
+        to: TypeId,
+    ) -> bool {
+        self.conversion_function(class, category, to).is_some()
+    }
+
+    /// The conversion function an object of class type `object` (its
+    /// `const` kept) of category `category` converts to the unqualified
+    /// type `to` by, with the template arguments it is made for. One that
+    /// cannot run on the object (non-`const` on a `const` one, `&` on an
+    /// rvalue, `&&` on an lvalue) is not a candidate; of the rest, one to
+    /// `to` itself is better than a template whose result is its own
+    /// parameter, and then one whose `const` matches the object's.
+    /// Whether `class` is a class with no conversion function and no
+    /// bases that could give one: no built-in operator takes it.
+    pub(crate) fn converts_to_nothing(&mut self, class: TypeId) -> bool {
         let Some(r) = self.record_of(class) else {
             return false;
         };
         let Some(def) = self.definition(r) else {
             return false;
         };
+        if let EntityKind::Record(rec) = &self.entity(def).kind
+            && !rec.bases.is_empty()
+        {
+            return false;
+        }
         self.instantiate_members(def);
+        !self.entity(def).children.clone().into_iter().any(|m| {
+            matches!(&self.entity(m).kind, EntityKind::Function(f) if f.kind == FunctionKind::Conversion)
+        })
+    }
+
+    pub(crate) fn conversion_function(
+        &mut self,
+        object: TypeId,
+        category: Category,
+        to: TypeId,
+    ) -> Option<(EntityId, Option<Rc<Env>>)> {
+        let oc = self.canonical(object);
+        let oc = self.remove_reference(oc);
+        let oc = self.canonical(oc);
+        let constant = matches!(*self.ty(oc), Type::Qualified { constant: true, .. });
+        let class = self.unqualified(oc);
+        let r = self.record_of(class)?;
+        let def = self.definition(r)?;
+        self.instantiate_members(def);
+        // The best so far: whether it is a template, whether its `const`
+        // differs from the object's, the function and its arguments.
+        let mut best: Option<(bool, bool, EntityId, Option<Rc<Env>>)> = None;
         for m in self.entity(def).children.clone() {
             let EntityKind::Function(f) = self.entity(m).kind.clone() else {
                 continue;
@@ -996,16 +1054,49 @@ impl Sema {
             let TypeName::Function(ft) = &*f.ty else {
                 continue;
             };
+            let own_const = ft.qualifiers.constant;
+            if constant && !own_const {
+                continue;
+            }
+            match ft.reference.as_deref() {
+                // A `const &` one binds an rvalue too, unless volatile.
+                Some("&")
+                    if category != Category::LValue && (!own_const || ft.qualifiers.volatile) =>
+                {
+                    continue;
+                }
+                Some("&&") if category == Category::LValue => continue,
+                _ => {}
+            }
             let ctx = self.context_of(m);
             let result = self.resolve_type(&ft.result, &ctx);
             let rc = self.canonical(result);
             let rc = self.remove_reference(rc);
             let ru = self.unqualified(rc);
-            if ru == to {
-                return true;
+            let found = if ru == to {
+                Some((false, ctx.env.clone()))
+            } else if let Type::Parameter(p) = *self.ty(ru)
+                && f.parameters.as_ref().is_some_and(|ps| ps.contains(&p))
+            {
+                let mut env = ctx.env.as_deref().cloned().unwrap_or_default();
+                env.bindings.insert(p, Arg::Type(to));
+                Some((true, Some(Rc::new(env))))
+            } else {
+                None
+            };
+            let Some((template, env)) = found else {
+                continue;
+            };
+            let mismatch = own_const != constant;
+            let better = match &best {
+                None => true,
+                Some((t, m, ..)) => (template, mismatch) < (*t, *m),
+            };
+            if better {
+                best = Some((template, mismatch, m, env));
             }
         }
-        false
+        best.map(|(_, _, m, env)| (m, env))
     }
 
     pub(crate) fn is_explicit(&self, f: EntityId) -> bool {

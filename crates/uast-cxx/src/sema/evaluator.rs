@@ -522,6 +522,10 @@ impl Evaluator<'_> {
             }
             TypeName::Builtin(_) => true,
             TypeName::Elaborated(..) | TypeName::Transform(..) | TypeName::Decltype(_) => true,
+            // `int (&)()`, `char[4]`: a declarator of a type.
+            TypeName::Function(f) => self.names_a_type(&f.result),
+            TypeName::Array(e, _) => self.names_a_type(e),
+            TypeName::MemberPointer(..) => true,
             _ => false,
         }
     }
@@ -607,6 +611,7 @@ impl Evaluator<'_> {
             }
             // A lambda called where it is written: `[]() { ... }()`.
             "[" => self.lambda_call(),
+            "requires" => self.requires_expression(),
             "__builtin_offsetof" => self.offsetof(),
             // A functional cast to a built-in type: `bool(x)`, `int{}`.
             "bool" | "char" | "char8_t" | "char16_t" | "char32_t" | "wchar_t" | "short" | "int"
@@ -932,6 +937,12 @@ impl Evaluator<'_> {
                 {
                     let args = self.sema.resolve_arguments(args, &ctx);
                     return self.sema.variable_template_value(e, &args, &ctx);
+                }
+                if let Some(args) = &name.last().arguments
+                    && matches!(self.sema.entity(e).kind, EntityKind::Concept)
+                {
+                    let args = self.sema.resolve_arguments(args, &ctx);
+                    return self.sema.concept_value(e, &args);
                 }
                 if self.at("(") {
                     return self.call(&name, e);
