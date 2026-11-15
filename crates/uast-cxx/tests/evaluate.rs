@@ -1665,6 +1665,8 @@ int main() {
         return c + x + y + z + w + grid[0][1].v + [](int c) { return c; }(1);
     }() * 3;
     r += (copies - before) * 19;
+    int xs = 3;
+    r += [=] { { using T = int; (void)sizeof(T); } int T = 2; T * xs; return [=](int C) { C * xs; return C + xs; }(T) + xs; }();
     return (r + x) % 251;
 }
 "#,

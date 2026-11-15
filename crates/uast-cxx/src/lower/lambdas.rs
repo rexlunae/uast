@@ -124,7 +124,7 @@ impl Body<'_, '_> {
                 .collect();
             // Names the body declares itself are its own after their
             // declarations.
-            let declared = self.body_declarations(lambda.body.clone())?;
+            let declared = self.body_declarations(lambda.body.clone(), &parameters)?;
             let unevaluated = self.unevaluated_in(lambda.body.clone())?;
             for i in lambda.body.clone() {
                 // A name only in an unevaluated operand (`sizeof(x)`) is
@@ -164,6 +164,8 @@ impl Body<'_, '_> {
                 if self.local(&n).is_some() {
                     let c = self.captured_local(&n, by_reference, i)?;
                     captures.push(c);
+                } else if let Some(c) = self.captured_capture(&n, by_reference, i, out)? {
+                    captures.push(c);
                 }
             }
         }
@@ -202,6 +204,50 @@ impl Body<'_, '_> {
             }
         }
         Ok(out)
+    }
+
+    /// In a lambda's body, what the enclosing lambda captured, captured
+    /// again by a nested one: the enclosing closure's member stands for
+    /// the variable. None when `n` is no such member.
+    fn captured_capture(
+        &mut self,
+        n: &Rc<str>,
+        by_reference: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Option<Capture>> {
+        let Some(class) = self.this else {
+            return Ok(None);
+        };
+        let Some(def) = self.class_definition(class) else {
+            return Ok(None);
+        };
+        if !self.p.sema.closures.values().any(|c| *c == def)
+            || !self
+                .p
+                .sema
+                .lookup_member(def, n)
+                .iter()
+                .any(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
+        {
+            return Ok(None);
+        }
+        let op = self.operand_in(at..at + 1, out)?;
+        let Operand::Object(_, t, _) = &op else {
+            return Ok(None);
+        };
+        let ty = if by_reference {
+            self.p.sema.intern(Type::LValueReference(*t))
+        } else {
+            let c = self.p.sema.canonical(*t);
+            self.p.sema.unqualified(c)
+        };
+        Ok(Some(Capture {
+            name: n.clone(),
+            ty,
+            init: Init::Operand(op, at),
+            at,
+        }))
     }
 
     /// A local captured by its name: by reference, or by copy.

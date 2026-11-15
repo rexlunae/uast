@@ -15,14 +15,26 @@ use crate::syntax::Tokens;
 type Declared = (Vec<(Rc<str>, Tokens)>, Vec<Rc<str>>);
 
 impl Body<'_, '_> {
-    /// The names a lambda's body (`body`, braces included) declares, its
-    /// nested lambdas' included, each with where it is in scope: from its
-    /// declarator to the end of its block, or of the statement whose
+    /// The names a lambda's `parameters` and body (`body`, braces
+    /// included) declare, its nested lambdas' included, each with where
+    /// it is in scope: from its declarator to the end of its block, or of
+    /// the statement whose
     /// condition declares it. A declaration is a statement whose first
     /// name is a type here, as the lowering reads statements.
-    pub(crate) fn body_declarations(&mut self, body: Tokens) -> Result<Vec<(Rc<str>, Tokens)>> {
+    pub(crate) fn body_declarations(
+        &mut self,
+        body: Tokens,
+        parameters: &[Rc<str>],
+    ) -> Result<Vec<(Rc<str>, Tokens)>> {
         let (pos, end) = (self.pos, self.end);
-        let mut out: Declared = (vec![], vec![]);
+        // The lambda's parameters are variables throughout its body.
+        let mut out: Declared = (
+            parameters
+                .iter()
+                .map(|p| (p.clone(), body.clone()))
+                .collect(),
+            vec![],
+        );
         let r = self.lambda_body_declarations(body, &mut out);
         (self.pos, self.end) = (pos, end);
         r?;
@@ -54,10 +66,13 @@ impl Body<'_, '_> {
     /// The declarations in the block opening at `open`.
     fn block_declarations(&mut self, open: usize, out: &mut Declared) -> Result<()> {
         let close = self.matching(open)?;
+        // The aliases a block declares end with it.
+        let aliases = out.1.len();
         let mut i = open + 1;
         while i < close {
             i = self.statement_declarations(i, close, close, out)?;
         }
+        out.1.truncate(aliases);
         Ok(())
     }
 
@@ -211,9 +226,19 @@ impl Body<'_, '_> {
             }
             return Ok(());
         }
+        // A statement led by a variable the body declares (a nested
+        // lambda's parameter among them) is an expression.
+        let head = self.text(r.start).to_string();
+        if out
+            .0
+            .iter()
+            .any(|(n, scope)| **n == *head && scope.contains(&r.start))
+        {
+            return Ok(());
+        }
         self.pos = r.start;
         self.end = r.end;
-        let aliased = out.1.iter().any(|a| **a == *self.text(r.start));
+        let aliased = out.1.iter().any(|a| **a == *head);
         if !aliased && !self.is_declaration()? {
             return Ok(());
         }
