@@ -251,6 +251,35 @@ impl<'t> Parser<'t> {
         Ok(())
     }
 
+    /// The names the declarators at `range` declare, after a
+    /// declaration's specifiers and up to its `;`: each with the token
+    /// naming it. None when they do not read as declarators.
+    pub fn declarator_names_in(
+        tokens: &'t [Token],
+        range: Tokens,
+    ) -> Option<Vec<(Rc<str>, usize)>> {
+        let mut p = Parser::new(&tokens[..range.end]);
+        p.pos = range.start;
+        p.alone = true;
+        let mut out = vec![];
+        loop {
+            let (name, _) = p.declarator(TypeName::Auto, false).ok()?;
+            if let Some(n) = name {
+                let at = n.parts.last()?.at;
+                out.push((Rc::from(n.identifier()?), at));
+            }
+            if p.eat("=") {
+                p.skip_expression(&[",", ";"]).ok()?;
+            } else if p.at("{") || p.at("(") {
+                p.balanced().ok()?;
+            }
+            if !p.eat(",") {
+                break;
+            }
+        }
+        (p.at(";") || p.pos == range.end).then_some(out)
+    }
+
     // ---- tokens ----
 
     fn text(&self, n: usize) -> &str {

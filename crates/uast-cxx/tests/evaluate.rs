@@ -1649,6 +1649,8 @@ int main() {
     r += [=] { return p * q; }() + [=] { { int x = 1; (void)x; } return x; }();
     r += [=](long x) { return (int)sizeof(x) + (int)x; }(2) * 11;
     r += [=] { alignas(8) C c; Box<2> x; return c.v + x.n; }() * 13 + copies * 17;
+    int arr[2] = {3, 4};
+    r += [=] { int s = 0; arr[0] * p; n < 2 * q; for (int k : arr) s += k; if (int t = s; t > 0) s += t; return s + p; }();
     return (r + x) % 251;
 }
 "#,

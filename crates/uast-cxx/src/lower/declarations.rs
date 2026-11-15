@@ -14,7 +14,7 @@ use crate::sema::{Category, Evaluator, Found, Type, TypeId};
 use crate::syntax::{Name, Tokens};
 
 /// The keywords that start a declaration.
-const DECLARATION_KEYWORDS: &[&str] = &[
+pub(crate) const DECLARATION_KEYWORDS: &[&str] = &[
     "const",
     "volatile",
     "static",
@@ -1037,6 +1037,42 @@ impl Body<'_, '_> {
                     let place = element_at(i as u64)?;
                     let v = constant(i128::from(*b), vt, at)?;
                     self.store(&place, element, v, at, out)?;
+                }
+                Ok(())
+            }
+            // A copy of an array of the same type (a lambda's capture):
+            // element by element, each as its type copies.
+            Init::Operand(Operand::Object(place, from, _), op_at)
+                if {
+                    let f = self.p.sema.canonical(from);
+                    let f = self.p.sema.unqualified(f);
+                    match self.p.sema.ty(f).clone() {
+                        Type::ConstantArray {
+                            element: e,
+                            size: n,
+                        } => n == size && self.bare(e) == self.bare(element),
+                        _ => false,
+                    }
+                } =>
+            {
+                let source = self.address(&place);
+                if !self.p.is_class(element) {
+                    return self.copy_bytes(base, source, element_size * size, at, out);
+                }
+                for i in 0..size {
+                    let offset = constant(
+                        (i * element_size) as i128,
+                        super::conversions::offset_integer(),
+                        at,
+                    )?;
+                    let from_element = Lvalue::Memory(super::conversions::binary(
+                        uast_semantic::BinaryOp::Add,
+                        source.clone(),
+                        offset,
+                    ));
+                    let item = Operand::Object(from_element, element, Category::LValue);
+                    let target = element_at(i)?;
+                    self.initialize(&target, element, Init::Operand(item, op_at), at, out)?;
                 }
                 Ok(())
             }

@@ -174,98 +174,190 @@ impl Body<'_, '_> {
 
     /// The names a lambda's body (`body`, braces included) declares, each
     /// with where it is in scope: from its declarator to the end of its
-    /// block.
-    fn body_declarations(&self, body: Tokens) -> Result<Vec<(Rc<str>, Tokens)>> {
+    /// block, or of the statement whose condition declares it. Statements
+    /// are read as the lowering reads them: a declaration is one whose
+    /// first name is a type here.
+    fn body_declarations(&mut self, body: Tokens) -> Result<Vec<(Rc<str>, Tokens)>> {
+        let (pos, end) = (self.pos, self.end);
         let mut out = vec![];
-        for (name, at) in self.p.sema.declarations_in(body.clone()) {
-            if !self.declares(body.start, at) {
-                continue;
-            }
-            // The innermost block open at the declarator.
-            let mut depth = 0i32;
-            let mut open = body.start;
-            for i in (body.start..at).rev() {
-                match self.text(i) {
-                    "}" => depth += 1,
-                    "{" if depth == 0 => {
-                        open = i;
-                        break;
-                    }
-                    "{" => depth -= 1,
-                    _ => {}
-                }
-            }
-            let close = self.matching(open)?;
-            out.push((name, at..close));
-        }
+        let r = self.block_declarations(body.start, &mut out);
+        (self.pos, self.end) = (pos, end);
+        r?;
         Ok(out)
     }
 
-    /// Whether the name at `at` is a declarator: what comes before it in
-    /// its statement is a type (names, `::`, template arguments, `*`, `&`,
-    /// cv-qualifiers), not an expression such as `return a * b`.
-    fn declares(&self, start: usize, at: usize) -> bool {
-        let mut first = at;
-        let mut depth = 0i32;
-        while first > start + 1 {
-            match self.text(first - 1) {
-                "{" | ";" | "}" if depth == 0 => break,
-                // A `for`'s or `if`'s own declaration, or a nested
-                // lambda's parameter; inside any other parentheses, an
-                // expression.
-                "(" if depth == 0 => {
-                    let before = if first >= 2 { self.text(first - 2) } else { "" };
-                    if matches!(before, "for" | "if" | "while" | "switch" | "]") {
-                        break;
-                    }
-                    return false;
-                }
-                ")" | "]" => depth += 1,
-                "(" | "[" => depth -= 1,
-                _ => {}
+    /// The declarations in the block opening at `open`.
+    fn block_declarations(&mut self, open: usize, out: &mut Vec<(Rc<str>, Tokens)>) -> Result<()> {
+        let close = self.matching(open)?;
+        let mut i = open + 1;
+        while i < close {
+            i = self.statement_declarations(i, close, close, out)?;
+        }
+        Ok(())
+    }
+
+    /// The declarations of the statement at `i`, within a block ending at
+    /// `close`, whose names are in scope until `scope_end`: where the
+    /// statement after it starts.
+    fn statement_declarations(
+        &mut self,
+        i: usize,
+        close: usize,
+        scope_end: usize,
+        out: &mut Vec<(Rc<str>, Tokens)>,
+    ) -> Result<usize> {
+        match self.text(i) {
+            "{" => {
+                self.block_declarations(i, out)?;
+                Ok(self.matching(i)? + 1)
             }
-            first -= 1;
-        }
-        let head = self.text(first);
-        if matches!(
-            head,
-            "return" | "co_return" | "co_yield" | "throw" | "case" | "else" | "delete" | "new"
-        ) || self.local(head).is_some()
-        {
-            return false;
-        }
-        // Inside template arguments, attributes and `alignas(...)` or
-        // `decltype(...)`, anything; outside them, only a type's tokens.
-        let mut nested = 0i32;
-        let mut angles = 0i32;
-        for i in first..at {
-            let t = &self.p.sema.tokens[i];
-            match &*t.text {
-                "(" | "[" => {
-                    let opener = if i > first { self.text(i - 1) } else { "" };
-                    if nested == 0
-                        && t.is("(")
-                        && !matches!(
-                            opener,
-                            "alignas" | "_Alignas" | "decltype" | "__attribute__"
-                        )
-                    {
-                        return false;
-                    }
-                    nested += 1;
+            ";" => Ok(i + 1),
+            "if" | "while" | "switch" | "for" => {
+                let mut open = i + 1;
+                if self.text(open) == "constexpr" {
+                    open += 1;
                 }
-                ")" | "]" => nested -= 1,
-                _ if nested > 0 => {}
-                "<" => angles += 1,
-                ">" => angles -= 1,
-                ">>" => angles -= 2,
-                _ if angles > 0 => {}
-                _ if t.kind == TokenKind::Identifier => {}
-                "::" | "," | "*" | "&" | "&&" | "..." => {}
-                _ => return false,
+                let paren_close = self.matching(open)?;
+                let body = self.statement_end(paren_close + 1, close)?;
+                let mut end = body;
+                if self.text(i) == "if" && self.text(end) == "else" {
+                    end = self.statement_end(end + 1, close)?;
+                }
+                // What the parentheses declare is the statement's.
+                let head = self.first_part(open + 1, paren_close);
+                self.declared(head, end, out)?;
+                self.statement_declarations(paren_close + 1, close, body, out)?;
+                if end != body {
+                    self.statement_declarations(body + 1, close, end, out)?;
+                }
+                Ok(end)
+            }
+            "do" => {
+                let body = self.statement_declarations(i + 1, close, close, out)?;
+                self.statement_end(body, close)
+            }
+            "case" | "default" => {
+                let mut j = i;
+                while j < close && self.text(j) != ":" {
+                    j += 1;
+                }
+                Ok(j + 1)
+            }
+            _ => {
+                let end = self.statement_end(i, close)?;
+                self.declared(i..end, scope_end, out)?;
+                Ok(end)
             }
         }
-        true
+    }
+
+    /// Where the statement at `i` ends: after its `;` or block.
+    fn statement_end(&mut self, i: usize, close: usize) -> Result<usize> {
+        match self.text(i) {
+            "{" => Ok(self.matching(i)? + 1),
+            "if" | "while" | "switch" | "for" => {
+                let mut open = i + 1;
+                if self.text(open) == "constexpr" {
+                    open += 1;
+                }
+                let paren_close = self.matching(open)?;
+                let mut end = self.statement_end(paren_close + 1, close)?;
+                if self.text(i) == "if" && self.text(end) == "else" {
+                    end = self.statement_end(end + 1, close)?;
+                }
+                Ok(end)
+            }
+            "do" => {
+                let body = self.statement_end(i + 1, close)?;
+                self.statement_end(body, close)
+            }
+            _ => {
+                let mut j = i;
+                while j < close && self.text(j) != ";" {
+                    if matches!(self.text(j), "(" | "[" | "{") {
+                        j = self.matching(j)?;
+                    }
+                    j += 1;
+                }
+                Ok((j + 1).min(close))
+            }
+        }
+    }
+
+    /// A `for`'s, `if`'s or `switch`'s first part: up to its first `;`, or
+    /// a range-based `for`'s `:`.
+    fn first_part(&mut self, start: usize, end: usize) -> Tokens {
+        let mut j = start;
+        while j < end && !matches!(self.text(j), ";" | ":") {
+            if matches!(self.text(j), "(" | "[" | "{")
+                && let Ok(c) = self.matching(j)
+            {
+                j = c;
+            }
+            j += 1;
+        }
+        // An init-statement keeps its `;`.
+        if j < end && self.text(j) == ";" {
+            j += 1;
+        }
+        start..j
+    }
+
+    /// The names the statement `r` declares, if it is a declaration, in
+    /// scope until `scope_end`.
+    fn declared(
+        &mut self,
+        r: Tokens,
+        scope_end: usize,
+        out: &mut Vec<(Rc<str>, Tokens)>,
+    ) -> Result<()> {
+        if r.is_empty() {
+            return Ok(());
+        }
+        self.pos = r.start;
+        self.end = r.end;
+        if !self.is_declaration()? {
+            return Ok(());
+        }
+        // Past the specifiers: keywords, `alignas(...)`, and the type's
+        // name as the lowering reads it.
+        let mut j = r.start;
+        let mut named = false;
+        while j < r.end {
+            let t = self.text(j);
+            if t == "alignas" || t == "decltype" {
+                j = self.matching(j + 1)? + 1;
+            } else if super::declarations::DECLARATION_KEYWORDS.contains(&t) || t == "typename" {
+                j += 1;
+            } else if !named && (t == "::" || self.p.sema.tokens[j].kind == TokenKind::Identifier) {
+                self.pos = j;
+                if self.read_name().is_err() {
+                    return Ok(());
+                }
+                j = self.pos;
+                named = true;
+            } else {
+                break;
+            }
+        }
+        // A structured binding: `auto [a, b] = ...`.
+        if self.text(j) == "[" || self.text(j) == "&" && self.text(j + 1) == "[" {
+            let open = if self.text(j) == "[" { j } else { j + 1 };
+            let close = self.matching(open)?;
+            for k in open + 1..close {
+                if self.p.sema.tokens[k].kind == TokenKind::Identifier {
+                    let n = self.p.sema.tokens[k].text.clone();
+                    out.push((n, k..scope_end));
+                }
+            }
+            return Ok(());
+        }
+        let names = Parser::declarator_names_in(&self.p.sema.tokens, j..r.end)
+            .ok_or_else(|| self.unsupported(r.start, "this declaration in a lambda"))?;
+        for (n, at) in names {
+            out.push((n, at..scope_end));
+        }
+        Ok(())
     }
 
     /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,
