@@ -74,6 +74,43 @@ pub trait Environment {
         }
         self.write(path, contents, append)
     }
+    /// Writes `contents` over what the file at `path` holds from byte `at`
+    /// on, as a handle writes at the place it has reached: what comes
+    /// before stays, and so does what the file holds past the end of
+    /// `contents`. A file shorter than `at` is filled with zero bytes up to
+    /// it, and one that is missing is made.
+    fn write_at(&mut self, path: &str, at: u64, contents: &[u8]) -> io::Result<()> {
+        let mut whole = match self.read(path) {
+            Ok(whole) => whole,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
+            Err(e) => return Err(e),
+        };
+        let at = usize::try_from(at).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let end = at
+            .checked_add(contents.len())
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        if whole.len() < end {
+            whole.resize(end, 0);
+        }
+        whole[at..end].copy_from_slice(contents);
+        self.write(path, &whole, false)
+    }
+    /// Like [`write_at`](Self::write_at), for a file the program made
+    /// itself (`made`, as [`create_new`](Self::create_new) gave it): refused
+    /// as [`write_own`](Self::write_own) refuses.
+    fn write_own_at(
+        &mut self,
+        path: &str,
+        at: u64,
+        contents: &[u8],
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        let _ = made;
+        if self.is_link(path) {
+            return Err(io::Error::other(format!("{path} has become a link")));
+        }
+        self.write_at(path, at, contents)
+    }
     fn is_dir(&mut self, path: &str) -> bool;
     /// Whether `path` is a file that can be run. Where the environment
     /// knows no permissions, every file can.

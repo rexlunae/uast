@@ -2560,14 +2560,17 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let mut buffer = String::new();
     let mut contents = None;
     let mut whole = None;
+    // How many bytes a binary file held when it was opened.
+    let mut end = None;
     if mode.readable() {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         match host.environment.read(&path) {
             Ok(bytes) if binary => {
+                end = Some(bytes.len() as u64);
                 buffer = bytes.iter().map(|&b| char::from(b)).collect();
-                whole = Some(Rc::from(buffer.as_str()));
+                whole = Some(Rc::new(buffer.clone()));
             }
             Ok(bytes) => contents = Some(Rc::<[u8]>::from(bytes)),
             Err(e) => return Err(os_error(i, &e, &path)),
@@ -2590,6 +2593,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         beyond: std::cell::Cell::new(0),
         marked: std::cell::Cell::new(false),
         past_mark: std::cell::Cell::new(false),
+        end: std::cell::Cell::new(end),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
     }));

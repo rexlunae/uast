@@ -38,8 +38,9 @@ pub(crate) struct PyFile {
     pub contents: RefCell<Option<Rc<[u8]>>>,
     /// Everything a file opened to read holds, as `buffer` held it before
     /// any read, so that `seek` can go back to any place in it; none for a
-    /// stream or pipe, which cannot be gone back over.
-    pub whole: RefCell<Option<Rc<str>>>,
+    /// stream or pipe, which cannot be gone back over. A write at the end
+    /// of a file open to update adds to it where it is.
+    pub whole: RefCell<Option<Rc<String>>>,
     /// How far past the end of `whole` a seek put the place reached, in
     /// bytes: reads there give nothing, and `tell` counts them.
     pub beyond: Cell<u64>,
@@ -59,4 +60,11 @@ pub(crate) struct PyFile {
     /// mark since it was opened or sought to its start: its place is then
     /// after the mark, even with no text before it.
     pub past_mark: Cell<bool>,
+    /// How many bytes the file held as this handle last knew all of it:
+    /// when it was opened and read, or when the handle last wrote all of
+    /// it, with what it has added at its end since. It is where a write
+    /// at the end goes. None when the handle's text is not the file's
+    /// bytes from its start: text that did not decode exactly, or that
+    /// was read again in another encoding.
+    pub end: Cell<Option<u64>>,
 }

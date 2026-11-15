@@ -29,32 +29,37 @@ impl Environment for RealEnvironment {
         append: bool,
         made: Option<(u64, u64)>,
     ) -> io::Result<()> {
-        // Opened without emptying it, then checked to be the file at the
-        // path itself (not one a link there leads to) and the file the
-        // program made (not one put in its place), before anything is
-        // changed.
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .append(append)
             .open(path)?;
-        let named = std::fs::symlink_metadata(path)?;
-        if named.file_type().is_symlink() {
-            return Err(io::Error::other(format!("{path} has become a link")));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let opened = file.metadata()?;
-            let identity = (opened.dev(), opened.ino());
-            if identity != (named.dev(), named.ino()) || made.is_some_and(|made| made != identity) {
-                return Err(io::Error::other(format!("{path} was replaced")));
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = made;
+        own(path, &file, made)?;
         if !append {
             file.set_len(0)?;
         }
+        file.write_all(contents)
+    }
+    fn write_at(&mut self, path: &str, at: u64, contents: &[u8]) -> io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        file.seek(SeekFrom::Start(at))?;
+        file.write_all(contents)
+    }
+    fn write_own_at(
+        &mut self,
+        path: &str,
+        at: u64,
+        contents: &[u8],
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+        own(path, &file, made)?;
+        file.seek(SeekFrom::Start(at))?;
         file.write_all(contents)
     }
     fn create_new(&mut self, path: &str) -> io::Result<Option<(u64, u64)>> {
@@ -587,4 +592,26 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Checks that `file`, opened at `path` without emptying it, is the file
+/// at the path itself (not one a link there leads to) and the file the
+/// program made (not one put in its place), before anything is changed.
+fn own(path: &str, file: &std::fs::File, made: Option<(u64, u64)>) -> io::Result<()> {
+    let named = std::fs::symlink_metadata(path)?;
+    if named.file_type().is_symlink() {
+        return Err(io::Error::other(format!("{path} has become a link")));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = file.metadata()?;
+        let identity = (opened.dev(), opened.ino());
+        if identity != (named.dev(), named.ino()) || made.is_some_and(|made| made != identity) {
+            return Err(io::Error::other(format!("{path} was replaced")));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (file, made);
+    Ok(())
 }

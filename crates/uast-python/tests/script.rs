@@ -5406,3 +5406,145 @@ print(next(iter(held)) is kept, sorted(n.n for n in items) == list(range(20)))
         "False True\n-1\n0\nOverflowError signed integer is greater than maximum\nOverflowError signed integer is less than minimum\nOverflowError Python int too large to convert to C long\nOverflowError Python int too large to convert to C long\nTrue 50\nTrue\n[19, 18, 17] 1 True\nTrue True\n"
     );
 }
+
+#[test]
+fn a_file_open_to_update_is_written_piece_by_piece_at_its_end() {
+    let root = directory("update-append");
+    std::fs::write(root.join("had.txt"), "one\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+with open("out.txt", "w+", encoding="utf-8") as f:
+    for n in range(2000):
+        f.write("0x{:02x},".format(n % 256))
+        if n % 16 == 15:
+            f.write("\n")
+    print(f.tell())
+    f.write("é\n")
+    print(f.tell(), repr(f.read()))
+    f.seek(0)
+    print(repr(f.read(10)))
+    f.seek(0, 2)
+    f.write("end\r\n")
+    f.write("last")
+text = open("out.txt", encoding="utf-8", newline="").read()
+print(len(text), repr(text[:12]), repr(text[-14:]))
+
+with open("had.txt", "r+") as f:
+    print(repr(f.read()))
+    f.write("two\n")
+    f.write("three\n")
+    f.seek(0)
+    print(repr(f.read()))
+print(repr(open("had.txt").read()))
+
+with open("bin.dat", "w+b") as f:
+    for n in range(300):
+        f.write(bytes([n % 256]))
+    print(f.tell())
+    f.seek(250)
+    print(f.read())
+    f.write(b"\xff\x00")
+print(len(open("bin.dat", "rb").read()), open("bin.dat", "rb").read()[-3:])
+
+# Another handle adds to the file between this one's writes: each write
+# still goes where this handle's last one ended.
+with open("two.dat", "w+b") as f:
+    f.write(b"abc")
+    f.flush()
+    with open("two.dat", "ab") as g:
+        g.write(b"d")
+    f.write(b"X")
+    f.flush()
+    print(open("two.dat", "rb").read())
+    f.write(b"YZ")
+    f.seek(0)
+    print(f.read())
+print(open("two.dat", "rb").read())
+
+with open("two.txt", "w+", encoding="utf-8") as f:
+    f.write("A")
+    f.flush()
+    with open("two.txt", "a") as g:
+        g.write("B")
+    f.write("C")
+    f.flush()
+    print(repr(open("two.txt").read()), f.tell())
+
+with open("made.txt", "x+") as f:
+    f.write("one\n")
+    f.write("two\n")
+    print(f.tell())
+    f.seek(0)
+    print(repr(f.read()))
+    f.write("three\n")
+print(repr(open("made.txt").read()))
+
+# After a change of encoding the place told is still the file's size.
+with open("enc.txt", "w+", encoding="latin-1") as f:
+    f.write("\u00e9")
+    f.reconfigure(encoding="utf-8")
+    f.write("x")
+    f.flush()
+    print(f.tell() == len(open("enc.txt", "rb").read()))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "10125\n10128 ''\n'0x00,0x01,'\n10136 '0x00,0x01,0x' 'f,\\né\\nend\\r\\nlast'\n'one\\n'\n'one\\ntwo\\nthree\\n'\n'one\\ntwo\\nthree\\n'\n300\nb'\\xfa\\xfb\\xfc\\xfd\\xfe\\xff\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&\\'()*+'\n302 b'+\\xff\\x00'\nb'abcX'\nb'abcXYZ'\nb'abcXYZ'\n'AC' 2\n8\n'one\\ntwo\\n'\n'one\\ntwo\\nthree\\n'\nTrue\n"
+    );
+}
+
+#[test]
+fn a_first_write_at_the_end_keeps_what_another_handle_added() {
+    let root = directory("update-first-write");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+with open("data.bin", "wb") as f:
+    f.write(b"abc")
+f = open("data.bin", "r+b")
+f.seek(0, 2)
+with open("data.bin", "ab") as g:
+    g.write(b"def")
+f.write(b"")
+f.flush()
+print(open("data.bin", "rb").read())
+f.write(b"X")
+f.close()
+print(open("data.bin", "rb").read())
+
+with open("data.txt", "w") as f:
+    f.write("abc")
+f = open("data.txt", "r+")
+f.seek(0, 2)
+with open("data.txt", "a") as g:
+    g.write("def")
+f.write("")
+f.flush()
+print(repr(open("data.txt").read()))
+f.write("X")
+f.close()
+print(repr(open("data.txt").read()))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "b'abcdef'\nb'abcXef'\n'abcdef'\n'abcXef'\n");
+}
