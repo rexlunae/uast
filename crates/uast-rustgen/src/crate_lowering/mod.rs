@@ -16,6 +16,7 @@ use uast_semantic::{
     Signedness, Statement, UnaryOp, ValueType,
 };
 
+mod addressed;
 mod aggregates;
 mod lowerer;
 mod references;
@@ -245,7 +246,9 @@ pub(crate) fn label(name: &str) -> S {
 fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> bool {
     fn expression(e: &Expression, u: &HashSet<String>) -> bool {
         match &e.kind {
-            K::Load { .. } => true,
+            // A call through an address may reach any function.
+            K::Load { .. } | K::CallAddress { .. } => true,
+            K::FunctionAddress { .. } => false,
             K::Call {
                 function,
                 arguments,
@@ -439,6 +442,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         simd: shape.simd,
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
+        addressed: addressed::addressed(program),
     };
     let binary = shape.entry.is_some();
     let mut items = vec![allow_attribute()];

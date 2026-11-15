@@ -695,7 +695,32 @@ impl Body<'_, '_> {
                         let p = self.p.sema.intern(Type::Pointer(t));
                         Ok(Operand::Value(self.address(&place), p))
                     }
-                    Operand::Overload { .. } => Err(self.unsupported(at, "a function's address")),
+                    // `&f` of one function is its address; of several, or
+                    // of a template, the set stays to be chosen from by
+                    // the pointer or reference it initializes, as `f` is.
+                    Operand::Overload {
+                        ref candidates,
+                        object: None,
+                        ..
+                    } => match candidates.as_slice() {
+                        [f] if !self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty()) => {
+                            let (address, pointer) = self.sole_function(candidates, at)?;
+                            Ok(Operand::Value(address, pointer))
+                        }
+                        _ => Ok(operand),
+                    },
+                    Operand::Object(place, t, _)
+                        if {
+                            let c = self.p.sema.canonical(t);
+                            matches!(self.p.sema.ty(c), Type::Function { .. })
+                        } =>
+                    {
+                        let p = self.p.sema.intern(Type::Pointer(t));
+                        Ok(Operand::Value(self.address(&place), p))
+                    }
+                    Operand::Overload { .. } => {
+                        Err(self.unsupported(at, "a member function's address"))
+                    }
                     _ => Err(LowerError::at(
                         at,
                         "taking the address of a value that is not an lvalue",
@@ -791,8 +816,9 @@ impl Body<'_, '_> {
         match self.p.sema.ty(b).clone() {
             Type::Pointer(target) => {
                 let tc = self.p.sema.canonical(target);
+                // A function: its address is where it is.
                 if matches!(self.p.sema.ty(tc), Type::Function { .. }) {
-                    return Err(self.unsupported(at, "a call through a function pointer"));
+                    return Ok(Operand::Object(Lvalue::Memory(e), tc, Category::LValue));
                 }
                 Ok(Operand::Object(Lvalue::Memory(e), target, Category::LValue))
             }
@@ -1315,7 +1341,18 @@ impl Body<'_, '_> {
                             args.extend(self.arguments(&items, out)?);
                             self.overloaded("operator()", args, at, out)?
                         }
-                        _ => return Err(self.unsupported(at, "a call of a value")),
+                        // A pointer to a function, or the function it
+                        // points to.
+                        other => match self.called_address(other, at)? {
+                            Some((address, function)) => {
+                                // The callee is read before the arguments
+                                // are evaluated, which may change it.
+                                let address = self.kept(address, ValueType::Pointer, out);
+                                let args = self.arguments(&items, out)?;
+                                self.call_address(address, function, args, at, out)?
+                            }
+                            None => return Err(self.unsupported(at, "a call of a value")),
+                        },
                     };
                 }
                 "{" if matches!(operand, Operand::Type(_)) => {

@@ -18,7 +18,8 @@ impl Sema {
             | Type::Parameter(_)
             | Type::Unknown(_)
             | Type::Decltype(_)
-            | Type::InitList(_) => t,
+            | Type::InitList(_)
+            | Type::Overloaded(_) => t,
             Type::Qualified {
                 inner,
                 constant,

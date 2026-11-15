@@ -1008,6 +1008,26 @@ impl<'p> Renderer<'p> {
     }
 
     fn expression_on_stack(&mut self, e: &Expression, near: Option<u64>) -> Result<S> {
+        // Values here are dynamic, so a function's address is the function
+        // itself and a call through one is a call of it.
+        let kind = match &e.kind {
+            K::FunctionAddress { name } => Some(K::Function { name: name.clone() }),
+            K::CallAddress {
+                address, arguments, ..
+            } => Some(K::Invoke {
+                callee: address.clone(),
+                arguments: arguments
+                    .iter()
+                    .cloned()
+                    .map(Argument::Positional)
+                    .collect(),
+            }),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            let e = Expression { kind, ..e.clone() };
+            return self.expression_on_stack(&e, near);
+        }
         let at = if e.span.end > 0 {
             Some(e.span.start)
         } else {
@@ -1182,6 +1202,9 @@ impl<'p> Renderer<'p> {
                 made("map", id("map"))
             }
             K::Function { name } => fallible(i("closure", vec![code(), string(name), scope()]), at),
+            K::FunctionAddress { .. } | K::CallAddress { .. } => {
+                unreachable!("rewritten above as a function and an invocation")
+            }
             K::Invoke { callee, arguments } => {
                 steps.push(let_("callee", self.expression(callee, at)?));
                 steps.push(let_mut(

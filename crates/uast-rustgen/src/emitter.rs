@@ -391,7 +391,9 @@ impl Emitter {
             ExpressionKind::Map { .. }
             | ExpressionKind::Tuple { .. }
             | ExpressionKind::Function { .. }
+            | ExpressionKind::FunctionAddress { .. }
             | ExpressionKind::Invoke { .. }
+            | ExpressionKind::CallAddress { .. }
             | ExpressionKind::Conditional { .. }
             | ExpressionKind::Slice { .. }
             | ExpressionKind::Import { .. }

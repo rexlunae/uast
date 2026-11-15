@@ -28,6 +28,7 @@ impl TranslationUnit {
             Type::Vector { .. } => TypeKind::Vector,
             Type::Specialization { .. }
             | Type::InitList(_)
+            | Type::Overloaded(_)
             | Type::Parameter(_)
             | Type::Substituted { .. }
             | Type::DependentName { .. }

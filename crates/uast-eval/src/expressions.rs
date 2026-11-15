@@ -144,7 +144,22 @@ impl Interpreter {
                 }
                 Value::map(map)
             }
-            K::Function { name } => self.closure(code, name, scope)?,
+            K::Function { name } | K::FunctionAddress { name } => {
+                self.closure(code, name, scope)?
+            }
+            // Outside memory, a function's address is the function.
+            K::CallAddress {
+                address, arguments, ..
+            } => {
+                let callee = self.expression(code, address, scope)?;
+                let arguments: Vec<uast_semantic::Argument> = arguments
+                    .iter()
+                    .cloned()
+                    .map(uast_semantic::Argument::Positional)
+                    .collect();
+                let arguments = self.arguments(code, None, &arguments, scope)?;
+                self.call(&callee, arguments)?
+            }
             // A member called where it is read: a method is called with
             // its object, without the two being bound into a value first.
             K::Invoke { callee, arguments } => match &callee.kind {

@@ -17,6 +17,11 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the function being lowered operates on vectors through a library
     /// that needs the SIMD level passed in (`fearless_simd`).
     pub(crate) needs_simd_level: std::cell::Cell<bool>,
+    /// The functions whose address the program takes: each is `extern
+    /// "C"`, as those the system defines are, so that a call through an
+    /// address calls either alike and an address passed to or from the
+    /// system is the function's own.
+    pub(crate) addressed: HashSet<String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -158,6 +163,84 @@ impl<'a> Lowerer<'a> {
             .any(|d| !d.kind.is_function())
     }
 
+    /// The path that names `function`: its own item when this program
+    /// defines it, else the system's.
+    fn callee(&self, function: &str) -> Result<S> {
+        Ok(if self.signatures.contains_key(function) {
+            ident(function)?
+        } else {
+            scoped(&["sys", &identifier(function)?])
+        })
+    }
+
+    /// The path to `function`, whose address is taken: its own item, or
+    /// the system's. Calls through addresses go through `extern "C"`,
+    /// which a variadic function cannot be called as.
+    fn addressed(&self, function: &str) -> Result<S> {
+        if self.signatures.contains_key(function) {
+            return ident(function);
+        }
+        let Some(declaration) = self.declared.get(function) else {
+            bail!("the address of `{function}`, which is not defined");
+        };
+        if declaration.kind == uast_semantic::DeclarationKind::VariadicFunction {
+            bail!(
+                "the address of `{function}`, a variadic function defined elsewhere, which no Rust function type calls"
+            );
+        }
+        self.callee(function)
+    }
+
+    /// `unsafe { transmute::<*mut u8, unsafe extern "C" fn(A, ..) -> R>(address)(args) }`:
+    /// a call through a function's address, typed by the arguments and
+    /// `return_type`, as the semantic layer types it.
+    fn call_address(
+        &self,
+        address: &Expression,
+        args: &[Expression],
+        return_type: ValueType,
+    ) -> Result<S> {
+        let mut parameters = vec![tok("(")];
+        let mut values = vec![];
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                parameters.push(tok(","));
+            }
+            parameters.push(self.ty(self.type_of(a)?)?);
+            values.push(self.expression(a)?);
+        }
+        parameters.push(tok(")"));
+        let mut function_type = vec![
+            S::node("function_modifiers", vec![tok("unsafe"), extern_c()]),
+            tok("fn"),
+            S::node("parameters", parameters).at("parameters"),
+        ];
+        if return_type != ValueType::Unit {
+            function_type.push(tok("->"));
+            function_type.push(self.ty(return_type)?.at("return_type"));
+        }
+        let transmute = S::node(
+            "generic_function",
+            vec![
+                scoped(&["std", "mem", "transmute"]).at("function"),
+                tok("::"),
+                S::node(
+                    "type_arguments",
+                    vec![
+                        tok("<"),
+                        rust_type(ValueType::Pointer)?,
+                        tok(","),
+                        S::node("function_type", function_type),
+                        tok(">"),
+                    ],
+                )
+                .at("type_arguments"),
+            ],
+        );
+        let function = call(transmute, vec![self.expression(address)?]);
+        Ok(unsafe_block(call(function, values)))
+    }
+
     pub(crate) fn type_of(&self, e: &Expression) -> Result<ValueType> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
@@ -201,7 +284,8 @@ impl<'a> Lowerer<'a> {
             | K::New { value_type, .. }
             | K::Sequence { value_type, .. }
             | K::Length { value_type, .. } => *value_type,
-            K::Address(_) => ValueType::Pointer,
+            K::Address(_) | K::FunctionAddress { .. } => ValueType::Pointer,
+            K::CallAddress { return_type, .. } => *return_type,
             K::Call { function, .. } => match self.signatures.get(function.as_str()) {
                 Some(f) => f.return_type,
                 None => {
@@ -283,8 +367,15 @@ impl<'a> Lowerer<'a> {
         if public {
             children.push(S::node("visibility_modifier", vec![tok("pub")]));
         }
+        let mut modifiers = vec![];
         if self.unsafe_functions.contains(&f.name) {
-            children.push(S::node("function_modifiers", vec![tok("unsafe")]));
+            modifiers.push(tok("unsafe"));
+        }
+        if self.addressed.contains(&f.name) {
+            modifiers.push(extern_c());
+        }
+        if !modifiers.is_empty() {
+            children.push(S::node("function_modifiers", modifiers));
         }
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
@@ -620,6 +711,14 @@ impl<'a> Lowerer<'a> {
             | K::Assign { .. } => {
                 bail!("a dynamic expression has no Rust form in this lowering")
             }
+            K::FunctionAddress { name } => {
+                cast(self.addressed(name)?, rust_type(ValueType::Pointer)?)
+            }
+            K::CallAddress {
+                address,
+                arguments: args,
+                return_type,
+            } => self.call_address(address, args, *return_type)?,
             K::Call {
                 function,
                 arguments: args,
@@ -628,12 +727,7 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|a| self.expression(a))
                     .collect::<Result<_>>()?;
-                let callee = if self.signatures.contains_key(function.as_str()) {
-                    ident(function)?
-                } else {
-                    scoped(&["sys", &identifier(function)?])
-                };
-                let c = call(callee, args);
+                let c = call(self.callee(function)?, args);
                 if self.unsafe_functions.contains(function) {
                     unsafe_block(c)
                 } else {
@@ -847,4 +941,18 @@ impl<'a> Lowerer<'a> {
             }
         })
     }
+}
+
+/// `extern "C"`.
+pub(crate) fn extern_c() -> S {
+    S::node(
+        "extern_modifier",
+        vec![
+            tok("extern"),
+            S::node(
+                "string_literal",
+                vec![tok("\""), S::leaf("string_content", "C"), tok("\"")],
+            ),
+        ],
+    )
 }

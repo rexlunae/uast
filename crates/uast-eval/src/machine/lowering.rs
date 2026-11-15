@@ -39,7 +39,21 @@ pub(crate) struct Lowering {
     guarded: Option<String>,
     /// How many bindings the lowering has made up, for their names.
     made: usize,
+    /// The functions the program defines, by name, with each one's place
+    /// in the table a function's address indexes.
+    addresses: HashMap<String, u64>,
+    /// Whether the program takes a function's address, so that the table
+    /// is made.
+    addressed: bool,
 }
+
+/// Where the addresses of the program's functions start: far above any
+/// block of memory, so that none is ever one.
+pub(crate) const FUNCTIONS: u64 = 1 << 62;
+
+/// What the table of the program's functions, in their order, is bound
+/// to: a call through a function's address calls the one at its place.
+const TABLE: &str = "$functions";
 
 /// What a global's storage is bound to when the program runs, apart from
 /// any variable the top level declares.
@@ -73,6 +87,13 @@ impl Lowering {
             frame: None,
             guarded: None,
             made: 0,
+            addresses: program
+                .functions
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (f.name.clone(), i as u64))
+                .collect(),
+            addressed: false,
         }
     }
 
@@ -115,6 +136,31 @@ impl Lowering {
             .into_iter()
             .map(|f| self.function(f))
             .collect();
+        // The table a function's address indexes, made before anything
+        // runs.
+        if self.addressed {
+            let elements = program
+                .functions
+                .iter()
+                .map(|f| {
+                    Expression::new(
+                        K::Function {
+                            name: f.name.clone(),
+                        },
+                        Span::EMPTY,
+                    )
+                })
+                .collect();
+            program.body.insert(
+                0,
+                Statement::Let {
+                    name: TABLE.to_string(),
+                    value_type: None,
+                    value: Expression::new(K::Tuple { elements }, Span::EMPTY),
+                    span: Span::EMPTY,
+                },
+            );
+        }
         program
     }
 
@@ -987,6 +1033,58 @@ impl Lowering {
                 None,
                 false,
             ),
+            // A function's address: its place in the table, past where
+            // the functions start.
+            K::FunctionAddress { name: f } => match self.addresses.get(f) {
+                Some(place) => {
+                    self.addressed = true;
+                    (int(FUNCTIONS + place), Some(ValueType::Pointer), false)
+                }
+                None => (
+                    unsupported(
+                        "the address of a function the program does not define",
+                        span,
+                    ),
+                    Some(ValueType::Pointer),
+                    false,
+                ),
+            },
+            // A call through one: the function at its place in the table.
+            K::CallAddress {
+                address,
+                arguments,
+                return_type,
+            } => {
+                self.addressed = true;
+                let address = self.expression(address).0;
+                let place = Expression::new(
+                    K::Binary {
+                        op: BinaryOp::Subtract,
+                        left: Box::new(address),
+                        right: Box::new(int(FUNCTIONS)),
+                    },
+                    span,
+                );
+                let callee = Expression::new(
+                    K::Index {
+                        value: Box::new(name(TABLE, span)),
+                        index: Box::new(place),
+                    },
+                    span,
+                );
+                let arguments = arguments
+                    .iter()
+                    .map(|a| Argument::Positional(self.expression(a).0))
+                    .collect();
+                (
+                    rebuilt(K::Invoke {
+                        callee: Box::new(callee),
+                        arguments,
+                    }),
+                    Some(*return_type),
+                    true,
+                )
+            }
             K::Function { .. } | K::Import { .. } | K::Bound { .. } => (e.clone(), None, false),
         }
     }
@@ -1238,6 +1336,12 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
                 }
             }
         }
+        K::CallAddress {
+            address, arguments, ..
+        } => {
+            each(address);
+            arguments.iter().for_each(each);
+        }
         K::Slice {
             value,
             start,
@@ -1259,6 +1363,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Name(_)
         | K::Zero(_)
         | K::Function { .. }
+        | K::FunctionAddress { .. }
         | K::Import { .. }
         | K::Bound { .. } => {}
     }

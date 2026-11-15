@@ -634,6 +634,10 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Binary { left, right, .. } => mentions(left, name) || mentions(right, name),
         K::Unary { operand, .. } => mentions(operand, name),
         K::Call { arguments, .. } => arguments.iter().any(|a| mentions(a, name)),
+        K::FunctionAddress { .. } => false,
+        K::CallAddress {
+            address, arguments, ..
+        } => mentions(address, name) || arguments.iter().any(|a| mentions(a, name)),
         K::Convert { value, .. } | K::Field { value, .. } | K::Length { value, .. } => {
             mentions(value, name)
         }

@@ -293,6 +293,37 @@ impl ProgramLowering<'_> {
         Ok(None)
     }
 
+    /// Whether another unit defines function `f`, declared here, as
+    /// `= default`.
+    pub(crate) fn defaulted_elsewhere(&mut self, f: EntityId) -> bool {
+        if !self.linked() {
+            return false;
+        }
+        let Some(spelling) = self.function_linkage(f) else {
+            return false;
+        };
+        for unit in 0..self.parked.len() {
+            if unit == self.unit {
+                continue;
+            }
+            let Ok(declared) = self.declared_in(unit, &spelling) else {
+                continue;
+            };
+            for d in declared {
+                let defaulted = self.in_unit(unit, |p| {
+                    Ok(matches!(
+                        &p.sema.entity(d).kind,
+                        EntityKind::Function(f) if f.definition == Definition::Default
+                    ))
+                });
+                if matches!(defaulted, Ok(true)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Whether another unit defines function `f`, declared here.
     pub(crate) fn defined_in_another_unit(&mut self, f: EntityId) -> bool {
         if !self.linked() {

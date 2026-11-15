@@ -85,7 +85,7 @@ impl Body<'_, '_> {
     /// bytes (its tags set again after): no copy or move constructor or
     /// assignment written, no virtual bases, and its bases and members
     /// copied so too.
-    fn trivially_copyable(&mut self, def: EntityId) -> bool {
+    pub(crate) fn trivially_copyable(&mut self, def: EntityId) -> bool {
         if self
             .p
             .sema
@@ -319,9 +319,13 @@ impl Body<'_, '_> {
         }
         // A copy from an object of the class, when no constructor written
         // takes it.
+        // A move, from an rvalue, where the class has the implicit move
+        // constructor: it declares no copy or move or destructor.
         let copy_from = match args.as_slice() {
-            [Operand::Object(place, from, _)] if self.base_path(*from, t).is_some() => {
-                Some((place.clone(), *from))
+            [Operand::Object(place, from, category)] if self.base_path(*from, t).is_some() => {
+                let moving = !matches!(category, crate::sema::Category::LValue)
+                    && !self.declares_copy_or_destructor(def);
+                Some((place.clone(), *from, moving))
             }
             _ => None,
         };
@@ -344,8 +348,8 @@ impl Body<'_, '_> {
                 }
                 return Ok(());
             }
-            if let Some((place, from)) = copy_from {
-                return self.copy_object(address, place, from, t, at, out);
+            if let Some((place, from, moving)) = copy_from {
+                return self.copy_object(address, place, from, t, moving, at, out);
             }
             if inherited.is_empty() {
                 let spelled = self.p.sema.spelling(t);
@@ -357,10 +361,10 @@ impl Body<'_, '_> {
         }
         // The implicit copy constructor, an exact match, when none is
         // written.
-        if let Some((place, from)) = copy_from.clone()
+        if let Some((place, from, moving)) = copy_from.clone()
             && !ctors.iter().any(|c| self.copies_or_moves(*c, def))
         {
-            return self.copy_object(address, place, from, t, at, out);
+            return self.copy_object(address, place, from, t, moving, at, out);
         }
         let mut typed = vec![];
         for a in &args {
@@ -410,9 +414,10 @@ impl Body<'_, '_> {
                 // class would have without one written.
                 if !provided
                     && self.copies_or_moves(f, def)
-                    && let Some((place, from)) = copy_from
+                    && let Some((place, from, _)) = copy_from
                 {
-                    return self.copy_object(address, place, from, t, at, out);
+                    let moving = self.special_parameter(f, def) == Some(true);
+                    return self.copy_object(address, place, from, t, moving, at, out);
                 }
                 // The same from an object of another class, converted by
                 // its conversion function: the object the conversion
@@ -437,14 +442,23 @@ impl Body<'_, '_> {
                 Ok(())
             }
             Err(_) => match copy_from {
-                Some((place, from)) if !ctors.iter().any(|c| self.copies_or_moves(*c, def)) => {
-                    self.copy_object(address, place, from, t, at, out)
+                Some((place, from, moving))
+                    if !ctors.iter().any(|c| self.copies_or_moves(*c, def)) =>
+                {
+                    self.copy_object(address, place, from, t, moving, at, out)
                 }
                 _ => {
                     let spelled = self.p.sema.spelling(t);
+                    let given: Vec<String> = typed
+                        .iter()
+                        .map(|(t, c)| format!("{} {c:?}", self.p.sema.spelling(*t)))
+                        .collect();
                     Err(LowerError::at(
                         at,
-                        format!("no constructor of `{spelled}` takes these arguments"),
+                        format!(
+                            "no constructor of `{spelled}` takes these arguments ({})",
+                            given.join(", ")
+                        ),
                     ))
                 }
             },
@@ -514,12 +528,14 @@ impl Body<'_, '_> {
     /// Copies the object of type `from` at `place` (`t` or a class derived
     /// from it) to `address`, as the copy constructor a class without one
     /// written copies it.
+    #[allow(clippy::too_many_arguments)]
     fn copy_object(
         &mut self,
         address: Expression,
         place: Lvalue,
         from: TypeId,
         t: TypeId,
+        moving: bool,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
@@ -528,7 +544,7 @@ impl Body<'_, '_> {
             Some(path) => self.base_address(source, path, at)?,
             None => source,
         };
-        self.copy_trivially(address, source, t, false, at, out)
+        self.copy_construct(address, source, t, moving, at, out)
     }
 
     /// Copies the bytes of an object of class type `t` from `source` to
@@ -1000,8 +1016,11 @@ impl Body<'_, '_> {
             None => match &f.default {
                 Some(d) => {
                     let braced = d.start > 0 && self.text(d.start - 1) == "{";
+                    // `= {a, b}`: list-initialization too.
                     let init = if braced {
                         Init::Braced(self.items(d.start, d.end))
+                    } else if self.text(d.start) == "{" && self.matching(d.start)? + 1 == d.end {
+                        Init::Braced(self.items(d.start + 1, d.end - 1))
                     } else {
                         Init::Expression(d.clone())
                     };
