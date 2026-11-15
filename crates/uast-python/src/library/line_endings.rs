@@ -65,6 +65,25 @@ impl LineEndings {
         }
     }
 
+    /// How many bytes the first line of `text` takes, or as much of it
+    /// as `size` characters read from it are (`readline(size)`).
+    ///
+    /// Only what `size` characters can reach is looked through, so that
+    /// a long line read a little at a time is looked through once in
+    /// all, and not once for each read.
+    pub(crate) fn line_within(self, text: &str, size: Option<usize>) -> usize {
+        let Some(size) = size else {
+            return self.line(text);
+        };
+        // A character is four bytes at the most.
+        let mut near = text.len().min(size.saturating_mul(4));
+        while !text.is_char_boundary(near) {
+            near -= 1;
+        }
+        let line = self.line(&text[..near]);
+        self.characters(&text[..line], size)
+    }
+
     /// Whether `text` holds a whole line whatever comes after it: an
     /// ending that more text could not make part of another. Where
     /// `\r\n` ends a line as `\r` does, a `\r` that ends `text` is not
@@ -182,6 +201,50 @@ mod tests {
         assert_eq!(
             lines(LineEndings::ReturnFeed),
             ["one\r\n", "two\rthree\nlast"]
+        );
+    }
+
+    #[test]
+    fn a_line_asked_for_by_size_is_as_much_of_it_as_that_reads() {
+        let text = "ab\r\ncd\re\nf";
+        let all = [
+            LineEndings::Universal,
+            LineEndings::Kept,
+            LineEndings::Feed,
+            LineEndings::Return,
+            LineEndings::ReturnFeed,
+        ];
+        for endings in all {
+            // Looked for near the start, it is what it is looked for in
+            // the whole line and then cut.
+            for from in 0..text.len() {
+                let rest = &text[from..];
+                for size in 0..12 {
+                    let whole = endings.characters(&rest[..endings.line(rest)], size);
+                    assert_eq!(
+                        endings.line_within(rest, Some(size)),
+                        whole,
+                        "{endings:?} {rest:?} {size}"
+                    );
+                }
+                assert_eq!(endings.line_within(rest, None), endings.line(rest));
+            }
+        }
+        // A `\r\n` read as `\n` is one character, and is not cut in two.
+        assert_eq!(LineEndings::Universal.line_within(text, Some(2)), 2);
+        assert_eq!(LineEndings::Universal.line_within(text, Some(3)), 4);
+        assert_eq!(LineEndings::Kept.line_within(text, Some(3)), 3);
+        assert_eq!(LineEndings::ReturnFeed.line_within(text, Some(3)), 3);
+        // Characters of more than one byte.
+        let wide = "\u{e9}\u{20ac}\u{1f600}\r\nx";
+        assert_eq!(LineEndings::Universal.line_within(wide, Some(1)), 2);
+        assert_eq!(LineEndings::Universal.line_within(wide, Some(2)), 5);
+        assert_eq!(LineEndings::Universal.line_within(wide, Some(3)), 9);
+        assert_eq!(LineEndings::Universal.line_within(wide, Some(4)), 11);
+        assert_eq!(LineEndings::Kept.line_within(wide, Some(4)), 10);
+        assert_eq!(
+            LineEndings::Universal.line_within(wide, Some(usize::MAX)),
+            11
         );
     }
 

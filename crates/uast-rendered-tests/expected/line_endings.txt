@@ -142,6 +142,44 @@ b'a\nb\r\nc\nd\r'
 ValueError illegal newline value: x
 TypeError reconfigure() argument 'newline' must be str or None, not int
 TypeError reconfigure() argument 'newline' must be str or None, not bytes
+{} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'encoding': None} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'errors': None} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'encoding': None, 'errors': None} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'line_buffering': True} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'write_through': True} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'newline': None} ('\n', '\r\n') None '\nb\nc' ('\n', '\r\n')
+{'newline': '\n'} ('\n', '\r\n') None '\nb\r\nc' None
+{'encoding': 'utf-8'} ('\n', '\r\n') None '\nb\nc' ('\n', '\r\n')
+{'errors': 'strict'} ('\n', '\r\n') None '\nb\nc' ('\n', '\r\n')
+('\n', '\r\n')
+None
+0 None
+None 1 ['a', 'b', '\n', 'c', 'd', '\n', 'e', '\n', 'f']
+None 2 ['ab', '\n', 'cd', '\n', 'e\n', 'f']
+None 3 ['ab\n', 'cd\n', 'e\n', 'f']
+None 4 ['ab\n', 'cd\n', 'e\n', 'f']
+'' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'' 2 ['ab', '\r\n', 'cd', '\r', 'e\n', 'f']
+'' 3 ['ab\r', '\n', 'cd\r', 'e\n', 'f']
+'' 4 ['ab\r\n', 'cd\r', 'e\n', 'f']
+'\n' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'\n' 2 ['ab', '\r\n', 'cd', '\re', '\n', 'f']
+'\n' 3 ['ab\r', '\n', 'cd\r', 'e\n', 'f']
+'\n' 4 ['ab\r\n', 'cd\re', '\n', 'f']
+'\r' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'\r' 2 ['ab', '\r', '\nc', 'd\r', 'e\n', 'f']
+'\r' 3 ['ab\r', '\ncd', '\r', 'e\nf']
+'\r' 4 ['ab\r', '\ncd\r', 'e\nf']
+'\r\n' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'\r\n' 2 ['ab', '\r\n', 'cd', '\re', '\nf']
+'\r\n' 3 ['ab\r', '\ncd', '\re\n', 'f']
+'\r\n' 4 ['ab\r\n', 'cd\re', '\nf']
+1 29005 1 True
+7 4145 3 True
+4096 9 3 True
+30000 3 3 True
+[5000, 5000, 5000, 5000, 2, 5000, 5000, 5000, 5000, 5000, 2001, 3]
 'one\ntwo\nt'
 'i\r\no\r\n'
 'i\n' 'o\n'

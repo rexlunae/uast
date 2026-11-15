@@ -362,6 +362,69 @@ with open(p) as f:
         except (ValueError, TypeError) as e:
             print(type(e).__name__, e)
 
+# A reconfigure that asks for nothing else keeps the endings met; one that
+# names an encoding, error handling or line endings begins again.
+for asked in ({}, {'encoding': None}, {'errors': None}, {'encoding': None, 'errors': None},
+              {'line_buffering': True}, {'write_through': True}, {'newline': None},
+              {'newline': '\n'}, {'encoding': 'utf-8'}, {'errors': 'strict'}):
+    with open(p, 'wb') as f:
+        f.write(b'a\nb\r\nc')
+    with open(p, 'r+') as f:
+        f.read(1)
+        f.seek(1)
+        before = f.newlines
+        f.reconfigure(**asked)
+        after = f.newlines
+        print(asked, before, after, repr(f.read()), f.newlines)
+
+# Writing no lines is no write, and the endings met stay met; a line of no
+# text is a write.
+with open(p, 'r+') as f:
+    f.read(1)
+    f.writelines([])
+    f.writelines(iter(()))
+    print(f.newlines)
+    f.writelines([''])
+    print(f.newlines)
+with open(p, 'r+') as f:
+    f.read(1)
+    f.seek(1)
+    print(f.write(''), f.newlines)
+
+# A line asked for a piece at a time.
+with open(p, 'wb') as f:
+    f.write(b'ab\r\ncd\re\nf')
+for newline in (None, '', '\n', '\r', '\r\n'):
+    for size in (1, 2, 3, 4):
+        with open(p, newline=newline) as f:
+            pieces = []
+            while True:
+                piece = f.readline(size)
+                if not piece:
+                    break
+                pieces.append(piece)
+            print(repr(newline), size, pieces)
+long = 'x' * 20000 + '\r\n' + '\u20ac' * 9000 + '\n' + 'end'
+with open(p, 'w', newline='', encoding='utf-8') as f:
+    f.write(long)
+for size in (1, 7, 4096, 30000):
+    with open(p, encoding='utf-8') as f:
+        pieces = []
+        while True:
+            piece = f.readline(size)
+            if not piece:
+                break
+            pieces.append(piece)
+        print(size, len(pieces), len(pieces[-1]), ''.join(pieces) == long.replace('\r\n', '\n'))
+with open(p, 'rb') as f:
+    pieces = []
+    while True:
+        piece = f.readline(5000)
+        if not piece:
+            break
+        pieces.append(len(piece))
+    print(pieces)
+
 # Other ways to a text file.
 with open(p, 'wb') as f:
     f.write(b'one\r\ntwo\rthree\n')

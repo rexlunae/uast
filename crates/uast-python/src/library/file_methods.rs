@@ -195,12 +195,13 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "writelines" => |i, _, f, a| {
             open(i, f)?;
             let v = arg(i, &a, 0, "lines")?;
+            // Each line is a write of its own, so no lines are no write.
             for line in i.elements(&v)? {
                 let line = as_written(i, f, &line).unwrap_or(line);
                 let (bytes, _) = payload(i, f, &line)?;
                 put(i, f, &line, &bytes)?;
+                f.count_again();
             }
-            f.count_again();
             Ok(Value::None)
         },
         "truncate" => |i, _, f, a| {
@@ -319,11 +320,11 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             if here != 0 {
                 decode_from(i, f, here);
             }
-            // Read another way, the file has met no line endings yet.
-            if ["encoding", "errors", "newline"]
-                .iter()
-                .any(|name| a.keyword(name).is_some())
-            {
+            // Read another way, the file has met no line endings yet. An
+            // encoding or error handling of None asks for no other; line
+            // endings of None are the endings any of the three is.
+            let given = |name| a.keyword(name).is_some_and(|v| !matches!(v, Value::None));
+            if given("encoding") || given("errors") || a.keyword("newline").is_some() {
                 f.count_again();
             }
             Ok(Value::None)
@@ -656,12 +657,7 @@ impl PyFile {
         if buffer.is_empty() || !self.mode.readable() {
             return None;
         }
-        let endings = self.endings.get();
-        let line = endings.line(buffer.as_str());
-        let end = match size {
-            Some(size) => endings.characters(&buffer.as_str()[..line], size),
-            None => line,
-        };
+        let end = self.endings.get().line_within(buffer.as_str(), size);
         Some(buffer.take(end))
     }
 }
