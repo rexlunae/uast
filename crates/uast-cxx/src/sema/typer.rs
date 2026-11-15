@@ -549,11 +549,10 @@ impl Sema {
     fn better(&mut self, a: &(EntityId, Vec<u8>, TypeId), b: &(EntityId, Vec<u8>, TypeId)) -> bool {
         let mut some_better = false;
         for (x, y) in a.1.iter().zip(b.1.iter()) {
-            if x > y {
-                return false;
-            }
-            if x < y {
-                some_better = true;
+            match Self::compare_ranks(*x, *y) {
+                std::cmp::Ordering::Greater => return false,
+                std::cmp::Ordering::Less => some_better = true,
+                std::cmp::Ordering::Equal => {}
             }
         }
         if some_better {
@@ -770,7 +769,7 @@ impl Sema {
                     }
                     ranks.push(self.rank(*t, *a)?);
                 }
-                None => ranks.push(8),
+                None => ranks.push(Self::ELLIPSIS),
             }
         }
         // A constructor's or destructor's call gives no value.
@@ -946,32 +945,49 @@ impl Sema {
         Some((p2, g2))
     }
 
-    /// How an argument converts to a parameter's type, lower better (by
-    /// twos: exact, promotion, conversion, user-defined, ellipsis; one
-    /// more where the conversion adds `const` or `volatile` to what a
-    /// pointer points at or a reference binds); none when it cannot.
+    /// How an argument converts to a parameter's type, lower better; none
+    /// when it cannot. The category is the rank over four (exact,
+    /// promotion, conversion, user-defined, ellipsis) and the rest says
+    /// how a reference binding or pointer conversion qualifies: see
+    /// [`qualification`](Self::qualification).
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
         let user = self.converting == 0;
         let r = self.rank_with(p, a, user)?;
-        Some(r * 2 + u8::from(self.adds_qualifiers(p, a.0)))
+        Some(r * 4 + self.qualification(p, a.0))
     }
 
-    /// Whether binding a reference of type `p` to, or converting to the
-    /// pointer type `p` from, an argument of type `a` adds `const` or
-    /// `volatile` to what is referred to or pointed at.
-    fn adds_qualifiers(&mut self, p: TypeId, a: TypeId) -> bool {
+    /// The rank of an argument passed to an ellipsis.
+    pub(crate) const ELLIPSIS: u8 = 16;
+
+    /// Whether argument rank `x` is better (less) or worse than `y`. Two
+    /// of a category are told apart by qualification only where both
+    /// bind a reference or convert a pointer: of those, the one adding
+    /// no `const` or `volatile` is better.
+    pub(crate) fn compare_ranks(x: u8, y: u8) -> std::cmp::Ordering {
+        let by_category = (x / 4).cmp(&(y / 4));
+        if by_category.is_ne() || x.is_multiple_of(4) || y.is_multiple_of(4) {
+            return by_category;
+        }
+        (x % 4).cmp(&(y % 4))
+    }
+
+    /// 0 when parameter `p` neither is a reference nor converts a pointer
+    /// argument of type `a`; otherwise 1, or 2 when the binding or
+    /// conversion adds `const` or `volatile` to what is referred to or
+    /// pointed at.
+    fn qualification(&mut self, p: TypeId, a: TypeId) -> u8 {
         let pc = self.canonical(p);
         let ac = self.canonical(a);
         let (target, given) = match (self.ty(pc).clone(), self.ty(ac).clone()) {
             (Type::LValueReference(r) | Type::RValueReference(r), _) => (r, ac),
             (Type::Pointer(x), Type::Pointer(y)) => (x, y),
-            _ => return false,
+            _ => return 0,
         };
         let t = self.canonical(target);
         let g = self.canonical(given);
         let (tc, tv, _) = self.qualifiers(t);
         let (gc, gv, _) = self.qualifiers(g);
-        (tc && !gc) || (tv && !gv)
+        if (tc && !gc) || (tv && !gv) { 2 } else { 1 }
     }
 
     /// [`rank`](Self::rank), with a user-defined conversion allowed or

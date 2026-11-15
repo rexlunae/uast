@@ -1,7 +1,7 @@
 //! The compiler's built-in functions a library calls, `__builtin_...`,
 //! each lowered as the compiler's build runs it.
 
-use uast_core::Span;
+use uast_core::{ByteOrder, Span};
 use uast_semantic::{
     BinaryOp, Expression, ExpressionKind as K, Literal, Signedness, Statement, ValueType,
 };
@@ -255,6 +255,23 @@ impl Body<'_, '_> {
         Ok(Some(op))
     }
 
+    /// Evaluates `operands` in order for their side effects only, such
+    /// as an atomic operation's memory orders.
+    fn for_effects(
+        &mut self,
+        operands: impl IntoIterator<Item = Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        for o in operands {
+            let (value, _) = self.value(o, at)?;
+            if !matches!(value.kind, K::Literal(_) | K::Zero(_) | K::Name(_)) {
+                out.push(Statement::Evaluate { value });
+            }
+        }
+        Ok(())
+    }
+
     /// A C11 atomic operation, `__c11_atomic_<op>`, as libc++ runs
     /// `std::atomic` on. The program runs on one thread, so each is its
     /// plain reads and writes, and the memory orders change nothing.
@@ -272,15 +289,11 @@ impl Body<'_, '_> {
         match op {
             // Fences order nothing on one thread; the order is evaluated.
             "thread_fence" | "signal_fence" => {
-                for rest in a {
-                    self.value(rest, at)?;
-                }
+                self.for_effects(a, at, out)?;
                 return Ok(Some(Operand::Value(unit(), void)));
             }
             "is_lock_free" => {
-                for rest in a {
-                    self.value(rest, at)?;
-                }
+                self.for_effects(a, at, out)?;
                 return Ok(Some(Operand::Value(
                     Expression::new(K::Literal(Literal::Boolean(true)), Span::EMPTY),
                     bool_t,
@@ -305,7 +318,7 @@ impl Body<'_, '_> {
             _ => pointee,
         };
         let vt = self.scalar_of(t, at)?;
-        let place = super::Lvalue::Memory(pointer);
+        let place = super::Lvalue::Memory(pointer.clone());
         let rest: Vec<Operand> = a.collect();
         let arg = |this: &mut Self, i: usize, to, out: &mut Vec<Statement>| -> Result<Expression> {
             let Some(o) = rest.get(i).cloned() else {
@@ -319,23 +332,20 @@ impl Body<'_, '_> {
         let result = match op {
             "init" | "store" => {
                 let v = arg(self, 0, t, out)?;
-                for ignored in rest.iter().skip(1) {
-                    self.value(ignored.clone(), at)?;
-                }
                 let v = self.kept(v, vt, out);
+                self.for_effects(rest.iter().skip(1).cloned(), at, out)?;
                 self.store(&place, t, v, at, out)?;
                 Operand::Value(unit(), void)
             }
             "load" => {
-                for o in rest.clone() {
-                    self.value(o, at)?;
-                }
+                self.for_effects(rest.iter().cloned(), at, out)?;
                 let v = self.load(&place, t, at)?;
                 Operand::Value(self.kept(v, vt, out), t)
             }
             "exchange" => {
                 let v = arg(self, 0, t, out)?;
                 let v = self.kept(v, vt, out);
+                self.for_effects(rest.iter().skip(1).cloned(), at, out)?;
                 let old = self.load(&place, t, at)?;
                 let old = self.kept(old, vt, out);
                 self.store(&place, t, v, at, out)?;
@@ -347,15 +357,38 @@ impl Body<'_, '_> {
                 let expected = self.kept(expected, ValueType::Pointer, out);
                 let desired = arg(self, 1, t, out)?;
                 let desired = self.kept(desired, vt, out);
-                let expected_place = super::Lvalue::Memory(expected);
+                self.for_effects(rest.iter().skip(2).cloned(), at, out)?;
+                let expected_place = super::Lvalue::Memory(expected.clone());
                 let current = self.load(&place, t, at)?;
                 let current = self.kept(current, vt, out);
-                let wanted = self.load(&expected_place, t, at)?;
-                let equal = self.kept(
-                    binary(BinaryOp::Equal, current.clone(), wanted),
-                    ValueType::Boolean,
-                    out,
-                );
+                // The object's bytes are compared, as the hardware does:
+                // a floating `-0.0` is not `0.0`, and a NaN may equal
+                // itself.
+                let same = if vt == ValueType::Float {
+                    let bits = ValueType::Fixed {
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    };
+                    let read = |address: Expression| {
+                        Expression::new(
+                            K::Load {
+                                value_type: bits,
+                                address: Box::new(address),
+                                order: Some(ByteOrder::Little),
+                            },
+                            Span::EMPTY,
+                        )
+                    };
+                    binary(
+                        BinaryOp::Equal,
+                        read(pointer.clone()),
+                        read(expected.clone()),
+                    )
+                } else {
+                    let wanted = self.load(&expected_place, t, at)?;
+                    binary(BinaryOp::Equal, current.clone(), wanted)
+                };
+                let equal = self.kept(same, ValueType::Boolean, out);
                 let mut then_body = vec![];
                 self.store(&place, t, desired, at, &mut then_body)?;
                 let mut else_body = vec![];
@@ -376,6 +409,7 @@ impl Body<'_, '_> {
                 }
                 let v = arg(self, 0, t, out)?;
                 let v = self.kept(v, vt, out);
+                self.for_effects(rest.iter().skip(1).cloned(), at, out)?;
                 let old = self.load(&place, t, at)?;
                 let old = self.kept(old, vt, out);
                 let new = match op {
