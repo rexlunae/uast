@@ -308,6 +308,13 @@ f.close()
 print(open(p).read())
 shutil.rmtree(d)
 
+# No file has an empty name, whatever it is opened to do.
+for mode in ('r', 'rb', 'w', 'a', 'x', 'r+'):
+    try:
+        open('', mode)
+    except FileNotFoundError as e:
+        print(mode, e, repr(e.filename), e.errno)
+
 
 class Wrapped:
     def __init__(self, file):

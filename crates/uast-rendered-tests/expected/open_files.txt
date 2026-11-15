@@ -109,6 +109,12 @@ aXcdef
 aX
 aXdef
 aXYef
+r [Errno 2] No such file or directory: '' '' 2
+rb [Errno 2] No such file or directory: '' '' 2
+w [Errno 2] No such file or directory: '' '' 2
+a [Errno 2] No such file or directory: '' '' 2
+x [Errno 2] No such file or directory: '' '' 2
+r+ [Errno 2] No such file or directory: '' '' 2
 first 'one\n'
 left 'two\nthree\nfour\n'
 True 'one\n'

@@ -2559,6 +2559,12 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         Some(name) => Some(text(i, &name)?),
     };
+    // No file has an empty name. The system says it is not there; taken
+    // from the directory the program is in, it would be that directory.
+    if path.is_empty() {
+        let none = std::io::Error::from(std::io::ErrorKind::NotFound);
+        return Err(os_error(i, &none, &path));
+    }
     // Where the file is, for the handle to go on reaching it wherever the
     // program goes, and for the handles on it to tell when it is written.
     let directory = crate::library::modules::with_environment(i, |e| e.current_dir())?;
