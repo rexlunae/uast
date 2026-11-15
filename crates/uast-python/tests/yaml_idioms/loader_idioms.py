@@ -98,6 +98,31 @@ t('encode', lambda: (codecs.utf_8_encode('caf\xe9'), codecs.utf_16_le_encode('ab
                      codecs.ascii_encode('abc'), codecs.latin_1_encode('caf\xe9'), codecs.utf_32_le_encode('a')))
 t('bytearray', lambda: codecs.utf_8_decode(bytearray(b'abc')))
 
+
+# An array holds bytes, and so does an object of a class deriving from
+# one, from bytes or from bytearray.
+import array
+
+
+class SampleArray(array.array):
+    pass
+
+
+class SampleBytes(bytes):
+    pass
+
+
+class SampleBytearray(bytearray):
+    pass
+
+
+t('array', lambda: codecs.utf_8_decode(array.array('B', [97, 98, 99])))
+t('array subclass', lambda: codecs.utf_8_decode(SampleArray('B', [97, 98, 99])))
+t('array of shorts', lambda: codecs.utf_16_le_decode(array.array('H', [97, 98])))
+t('array subclass, latin-1', lambda: codecs.latin_1_decode(SampleArray('B', [99, 233])))
+t('bytes subclass', lambda: codecs.utf_8_decode(SampleBytes(b'abc')))
+t('bytearray subclass', lambda: codecs.ascii_decode(SampleBytearray(b'abc')))
+
 # Only an object that holds bytes is decoded.
 for value in (3, [97, 98], 'abc', None, (97,)):
     t('not bytes %s' % type(value).__name__, lambda: codecs.utf_8_decode(value))

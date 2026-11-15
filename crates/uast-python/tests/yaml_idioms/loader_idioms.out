@@ -13,6 +13,12 @@ utf32 (('a', 4), ('a', 4))
 ascii (('abc', 3), ('café', 4))
 encode ((b'caf\xc3\xa9', 4), (b'a\x00b\x00', 2), (b'\x00a\x00b', 2), (b'abc', 3), (b'caf\xe9', 4), (b'a\x00\x00\x00', 1))
 bytearray ('abc', 3)
+array ('abc', 3)
+array subclass ('abc', 3)
+array of shorts ('ab', 4)
+array subclass, latin-1 ('cé', 2)
+bytes subclass ('abc', 3)
+bytearray subclass ('abc', 3)
 not bytes int RAISED TypeError a bytes-like object is required, not 'int'
 not bytes list RAISED TypeError a bytes-like object is required, not 'list'
 not bytes str RAISED TypeError a bytes-like object is required, not 'str'

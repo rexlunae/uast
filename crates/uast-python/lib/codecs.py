@@ -191,7 +191,14 @@ def _buffer(data):
     refused as CPython's decode functions refuse it."""
     if isinstance(data, bytes):
         return data
-    if isinstance(data, bytearray) or type(data).__name__ in ('memoryview', 'array'):
+    if isinstance(data, bytearray):
+        return bytes(data)
+    # A memoryview cannot be subclassed; an array can.
+    view = getattr(_builtins, 'memoryview', None)
+    if view is not None and isinstance(data, view):
+        return bytes(data)
+    from array import array
+    if isinstance(data, array):
         return bytes(data)
     raise TypeError("a bytes-like object is required, not '%s'" % type(data).__name__)
 
