@@ -273,10 +273,12 @@ class PackagePath(str):
         return self.dist.locate_file(str(self))
 
     def read_text(self, encoding="utf-8"):
-        with open(self.locate(), encoding=encoding) as f:
-            return f.read()
+        return self.read_binary().decode(encoding)
 
     def read_binary(self):
+        # A file of a distribution in a zip archive is read from it.
+        if self.dist._archive is not None:
+            return self.dist._archive.read(str(self))
         with open(self.locate(), "rb") as f:
             return f.read()
 
