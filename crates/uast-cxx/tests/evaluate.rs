@@ -2965,3 +2965,30 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn concepts_with_defaults_packs_and_forwarded_arguments_are_compared_whole() {
+    // A concept's defaulted or pack parameter, an argument passed on from
+    // one concept to another, an unnamed parameter whose type-constraint
+    // ends in `>>`, and a parameter named as its own concept.
+    same(
+        "constraint_mappings",
+        r#"
+template <class T, class U = T&> concept C = sizeof(T) > 0;
+template <C T> int f(T) { return 1; }
+template <class T> requires(C<T> && sizeof(T) > 0) int f(T) { return 2; }
+template <class T, class... U> concept P = sizeof(T) > 0;
+template <P T> int g(T) { return 1; }
+template <class T> requires(P<T> && sizeof(T) > 0) int g(T) { return 4; }
+template <class T> concept Base = sizeof(T) > 0;
+template <class T> concept Weak = Base<const T&>;
+template <class T> concept Wrap = Base<T>;
+template <Weak T> int h(T) { return 1; }
+template <class T> requires(Wrap<const T&> && sizeof(T) > 0) int h(T) { return 8; }
+template <class T, class U> concept SameSize = sizeof(T) == sizeof(U);
+template <SameSize<int>> int k() { return 16; }
+template <Base Base> int m(Base) { return 32; }
+int main() { return f(1) + g(1) + h(1) + k<unsigned>() + m(1); }
+"#,
+    );
+}

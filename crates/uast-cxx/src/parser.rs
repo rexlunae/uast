@@ -875,7 +875,10 @@ impl<'t> Parser<'t> {
             let constraint = if constrained {
                 let start = self.pos;
                 self.name()?;
-                Some(start..self.pos)
+                // `template <C<int>>`: the `>>` whose first half closes the
+                // constraint's arguments is part of it.
+                let end = if self.half { self.pos + 1 } else { self.pos };
+                Some(start..end)
             } else {
                 self.bump();
                 None

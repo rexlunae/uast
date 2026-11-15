@@ -28,13 +28,16 @@ impl Sema {
         let outer = std::mem::take(&mut self.named_types);
         // Its parameters' type-constraints first, each for its argument
         // or each of a pack's; then its `requires` clause.
+        // A type-constraint's concept is named outside the template,
+        // where the parameter's own name does not hide it.
+        let around = Context::new(self.entity(e).parent.unwrap_or(EntityId::UNIT), None);
         let holds = typed
             .into_iter()
             .all(|(p, tokens)| match env.get(p).cloned() {
                 Some(Arg::Pack(items)) => items
                     .iter()
-                    .all(|a| self.type_constraint_holds(tokens.clone(), a.clone(), &ctx)),
-                Some(a) => self.type_constraint_holds(tokens, a, &ctx),
+                    .all(|a| self.type_constraint_holds(tokens.clone(), a.clone(), &ctx, &around)),
+                Some(a) => self.type_constraint_holds(tokens, a, &ctx, &around),
                 None => true,
             })
             && clause.is_none_or(|tokens| self.holds(tokens, &ctx));

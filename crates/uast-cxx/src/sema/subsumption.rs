@@ -53,10 +53,13 @@ impl Sema {
             let pack = matches!(&self.entity(*p).kind, EntityKind::TemplateParameter(t) if t.pack);
             let first: Rc<str> = format!("${index}").into();
             // A pack's constraint is a fold over its elements: one atom.
+            // Its concept is named outside the template, where the
+            // parameter's own name does not hide it (`template <C C>`).
+            let around = self.entity(e).parent.unwrap_or(EntityId::UNIT);
             let expanded = if pack {
                 None
             } else {
-                self.expand_concept_id(tokens.clone(), Some(first.clone()), &mapping, e)
+                self.expand_concept_id(tokens.clone(), Some(first.clone()), &mapping, around)
             };
             parts.push(expanded.unwrap_or_else(|| {
                 let spelled = self.spell(tokens.clone(), &mapping);
@@ -153,23 +156,51 @@ impl Sema {
         for p in pieces.into_iter().filter(|p| !p.is_empty()) {
             args.push(self.spell(p, mapping).into());
         }
-        let packs = parameters
-            .iter()
-            .any(|p| matches!(&self.entity(*p).kind, EntityKind::TemplateParameter(t) if t.pack));
-        if args.len() != parameters.len() || packs {
+        // The concept's parameters mapped to the arguments: a pack to the
+        // rest of them, and one not given to its default, spelled by the
+        // parameter and what it is worked out from, the arguments before
+        // it.
+        let mut inner = Mapping::new();
+        let mut given = args.into_iter();
+        let mut before: Vec<Rc<str>> = vec![];
+        for p in parameters.iter() {
+            let EntityKind::TemplateParameter(tp) = &self.entity(*p).kind else {
+                return None;
+            };
+            let value: Rc<str> = if tp.pack {
+                let rest: Vec<Rc<str>> = given.by_ref().collect();
+                format!("[{}]", rest.join(" , ")).into()
+            } else if let Some(a) = given.next() {
+                a
+            } else if tp.default_type.is_some() || tp.default_value.is_some() {
+                format!("default {p:?} of [{}]", before.join(" , ")).into()
+            } else {
+                return None;
+            };
+            before.push(value.clone());
+            let name = self.entity(*p).name.clone();
+            if !name.is_empty() {
+                inner.insert(name, value);
+            }
+        }
+        if given.next().is_some() {
             return None;
         }
-        let inner: Mapping = parameters
-            .iter()
-            .map(|p| self.entity(*p).name.clone())
-            .zip(args)
-            .collect();
         Some(self.normalize(definition, &inner, concept))
     }
 
     /// `tokens` spelled with the parameters in `mapping` replaced by what
     /// they stand for.
     fn spell(&self, tokens: Tokens, mapping: &Mapping) -> String {
+        // A parameter alone is what it stands for, as it is: passed on to
+        // another concept it spells the same as where it was given.
+        if tokens.len() == 1
+            && let t = &self.tokens[tokens.start]
+            && t.kind == TokenKind::Identifier
+            && let Some(m) = mapping.get(&t.text)
+        {
+            return m.to_string();
+        }
         let mut out = String::new();
         for i in tokens.clone() {
             let t = &self.tokens[i];

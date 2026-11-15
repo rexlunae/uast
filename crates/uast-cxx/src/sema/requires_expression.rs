@@ -216,17 +216,39 @@ impl Sema {
     /// Whether the type-constraint `C<A...>` a template parameter was
     /// declared with holds for its argument `t`: whether `C<t, A...>` is
     /// satisfied, or `t` is not known yet.
-    pub(crate) fn type_constraint_holds(&mut self, tokens: Tokens, t: Arg, ctx: &Context) -> bool {
-        !matches!(self.type_constraint(tokens, t, ctx), Met::No)
+    ///
+    /// The concept is named where the template is declared, `outer`, as
+    /// the parameter's own name is in scope in the template (`template
+    /// <C C>`); its arguments are read in the template, `ctx`.
+    pub(crate) fn type_constraint_holds(
+        &mut self,
+        tokens: Tokens,
+        t: Arg,
+        ctx: &Context,
+        outer: &Context,
+    ) -> bool {
+        !matches!(self.type_constraint_in(tokens, t, ctx, outer), Met::No)
     }
 
     /// `C<A...>` after `->`: whether `C<t, A...>` is satisfied.
     fn type_constraint(&mut self, tokens: Tokens, t: Arg, ctx: &Context) -> Met {
+        self.type_constraint_in(tokens, t, ctx, ctx)
+    }
+
+    /// [`type_constraint`](Self::type_constraint), with the concept named
+    /// in `outer` and its arguments read in `ctx`.
+    fn type_constraint_in(
+        &mut self,
+        tokens: Tokens,
+        t: Arg,
+        ctx: &Context,
+        outer: &Context,
+    ) -> Met {
         let mut ev = Evaluator {
             sema: self,
             pos: tokens.start,
             end: tokens.end,
-            ctx: ctx.clone(),
+            ctx: outer.clone(),
             locals: Rc::default(),
             dry: false,
             this: None,
@@ -238,7 +260,7 @@ impl Sema {
             return Met::No;
         }
         let written = name.parts.last_mut().and_then(|p| p.arguments.take());
-        let Some((Found::Entity(concept), _)) = self.resolve_name(&name, ctx) else {
+        let Some((Found::Entity(concept), _)) = self.resolve_name(&name, outer) else {
             return Met::No;
         };
         if !matches!(self.entity(concept).kind, EntityKind::Concept) {
