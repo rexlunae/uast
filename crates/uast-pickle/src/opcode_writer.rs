@@ -582,6 +582,22 @@ impl Writer<'_> {
             for &item in held {
                 self.item(item, list)?;
             }
+            if let Some(&index) = self.memo.get(&id) {
+                // The container was made while its items were written
+                // (they lead back to it), with the rest of its items:
+                // what was pushed goes, and the memo's stands.
+                if self.proto >= 1 {
+                    self.out.op(Opcode::PopMark);
+                } else {
+                    // A key and a value for each entry, then the mark.
+                    let pushed = if list { *n } else { 2 * *n };
+                    for _ in 0..=pushed {
+                        self.out.op(Opcode::Pop);
+                    }
+                }
+                self.get(index);
+                return Ok(());
+            }
             self.out.op(made);
             (items, rest) = (others, after);
         } else if self.proto >= 1 {
@@ -598,7 +614,8 @@ impl Writer<'_> {
     }
 
     /// The batches the children of `node` are added in: those its
-    /// `batches` attribute names when they count its children and this
+    /// `batches` attribute names when they count its children (a count
+    /// past `usize` counts nothing) and this
     /// protocol has their opcodes, else those CPython writes, of a plain
     /// list or dict when `exact`.
     fn batches(&self, node: &Node, exact: bool) -> Vec<Batch> {
@@ -607,7 +624,10 @@ impl Writer<'_> {
             .and_then(AttributeValue::as_text)
             .and_then(Batch::parse_all)
             .filter(|batches| {
-                batches.iter().map(|b| b.len()).sum::<usize>() == total
+                batches
+                    .iter()
+                    .try_fold(0usize, |sum, b| sum.checked_add(b.len()))
+                    == Some(total)
                     && batches.iter().all(|b| b.in_protocol(self.proto))
                     && batches.iter().skip(1).all(|b| !matches!(b, Batch::Made(_)))
                     && (exact || !matches!(batches.first(), Some(Batch::Made(_))))

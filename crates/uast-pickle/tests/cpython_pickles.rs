@@ -319,3 +319,51 @@ fn batches_are_written_back_byte_for_byte() {
         assert_eq!(written, data, "{data:?}");
     }
 }
+
+/// A list or dict made with items that lead back to it is made inside
+/// them, so the writer drops what it pushed and takes it from the memo, as
+/// it does a tuple. Each written pickle loads in CPython 3.13 as one whose
+/// `root[k][k] is root`, as the pickle read does.
+#[test]
+fn a_container_made_with_items_that_lead_back_to_it_is_written_once() {
+    let cases: [(&[u8], &[u8]); 4] = [
+        (
+            b"\x80\x02]q\x000(h\x00lq\x01h\x00h\x01a0.",
+            b"\x80\x02(]q\x00(h\x00lq\x01a1h\x01.",
+        ),
+        (
+            b"\x80\x02}q\x000(X\x01\x00\x00\x00kq\x01h\x00dq\x02h\x00h\x01h\x02s0.",
+            b"\x80\x02(X\x01\x00\x00\x00kq\x00}q\x01h\x00(h\x00h\x01dq\x02s1h\x02.",
+        ),
+        (
+            b"(lp0\n0(g0\nlp1\ng0\ng1\na0.",
+            b"((lp0\n(g0\nlp1\na00g1\n.",
+        ),
+        (
+            b"(dp0\n0(Vk\np1\ng0\ndp2\ng0\ng1\ng2\ns0.",
+            b"(Vk\np0\n(dp1\ng0\n(g0\ng1\ndp2\ns000g2\n.",
+        ),
+    ];
+    for (read, expected) in cases {
+        let written = PickleWriter::write(&tree(read), None).expect("the tree writes");
+        assert_eq!(written, expected, "{read:?}");
+        // What it writes reads as the same graph, and writes the same.
+        let again = PickleWriter::write(&tree(&written), None).expect("the tree writes");
+        assert_eq!(again, written, "{read:?}");
+    }
+}
+
+/// Batch counts past `usize` count nothing: the writer adds the items as
+/// CPython would.
+#[test]
+fn batches_whose_counts_overflow_are_written_as_cpython_writes() {
+    let mut graph = uast_pickle::PickleGraph::new();
+    let items = vec![graph.int(1), graph.int(2), graph.int(3)];
+    let list = graph.holding(PickleNode::List, items);
+    let huge = format!("[{}] [4] 1", usize::MAX);
+    graph.set_attribute(list, "batches", uast_core::AttributeValue::Text(huge));
+    let protocol = uast_pickle::Protocol::new(2).unwrap();
+    let tree = graph.into_tree(list, protocol).expect("a tree");
+    let written = PickleWriter::write(&tree, None).expect("the tree writes");
+    assert_eq!(written, b"\x80\x02]q\x00(K\x01K\x02K\x03e.");
+}
