@@ -16,12 +16,19 @@ def _is_atomic(x):
     return isinstance(x, _atomic) or callable(x) and not hasattr(x, "__dict__")
 
 
+_functions = (type(len), type(_is_atomic))
+
+# The types whose values copy() and deepcopy() give back as they are, the
+# value being of exactly that type: CPython's own lists of them. Nothing
+# is asked of such a value, not copyreg either. deepcopy() looks into a
+# tuple and a frozenset, and into a slice.
+_deep_atomic = frozenset((type(None), bool, int, float, str, bytes, type, range) + _functions)
+_immutable = _deep_atomic | frozenset((tuple, frozenset, slice))
+
+
 def _registered(x, cls):
     """What the function registered with copyreg for exactly x's class
-    gives for x, None when there is none. A builtin type itself is copied
-    as that type is, whatever is registered for it."""
-    if cls in _atomic or cls in (list, tuple, dict, set, bytearray):
-        return None
+    gives for x, None when none is."""
     reductor = copyreg.dispatch_table.get(cls)
     if reductor is None:
         return None
@@ -48,34 +55,41 @@ def _new_like(x):
 
 def copy(x):
     cls = type(x)
+    # A class is itself, whatever its metaclass.
+    if cls in _immutable or isinstance(x, type):
+        return x
+    if cls is list:
+        return list(x)
+    if cls is dict:
+        return dict(x)
+    if cls is set:
+        return set(x)
+    if cls is bytearray:
+        return bytearray(x)
     if hasattr(cls, "__copy__"):
         return x.__copy__()
     rv = _registered(x, cls)
     if rv is not None:
         return x if isinstance(rv, str) else _reconstruct(x, None, *rv)
-    if isinstance(x, list):
-        return cls(x) if cls is not list else list(x)
-    if isinstance(x, dict):
-        return cls(x) if cls is not dict else dict(x)
+    if isinstance(x, (list, dict)):
+        return cls(x)
     if isinstance(x, set):
         return set(x)
-    if isinstance(x, tuple) and cls is tuple:
-        return x
     if _is_atomic(x):
         return x
     return _new_like(x)
 
 
 def deepcopy(x, memo=None, _nil=[]):
+    cls = type(x)
+    if cls in _deep_atomic or isinstance(x, type):
+        return x
     if memo is None:
         memo = {}
     d = id(x)
     y = memo.get(d, _nil)
     if y is not _nil:
         return y
-    cls = type(x)
-    if _is_atomic(x):
-        return x
     if hasattr(cls, "__deepcopy__"):
         y = x.__deepcopy__(memo)
     elif cls is list:
@@ -90,12 +104,23 @@ def deepcopy(x, memo=None, _nil=[]):
         memo[d] = y
         for key, value in x.items():
             y[deepcopy(key, memo)] = deepcopy(value, memo)
-    elif cls is set:
-        y = set(deepcopy(a, memo) for a in x)
     elif (rv := _registered(x, cls)) is not None:
         if isinstance(rv, str):
             return x
         y = _reconstruct(x, memo, *rv)
+    elif cls is set:
+        y = set(deepcopy(a, memo) for a in x)
+    elif cls is frozenset:
+        y = frozenset(deepcopy(a, memo) for a in x)
+    elif cls is bytearray:
+        y = bytearray(x)
+    elif cls is slice:
+        y = slice(deepcopy(x.start, memo), deepcopy(x.stop, memo), deepcopy(x.step, memo))
+    elif _is_atomic(x):
+        # An object of a class deriving from an immutable builtin type,
+        # with nothing registered and no __deepcopy__ of its own, and a
+        # frozenset.
+        return x
     elif hasattr(cls, "__reduce_ex__"):
         rv = x.__reduce_ex__(4)
         if isinstance(rv, str):

@@ -7,11 +7,12 @@ use uast_core::{AttributeValue, PickleNode};
 use uast_eval::{Arguments, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
-use crate::library::builtins::WRAPPED;
+use crate::library::builtins::{WRAPPED, type_of};
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::pickle_module::pickle_member;
 use crate::library::py_set::PySet;
 
 /// Python values lowered into the graph a pickle tree is made from: each
@@ -207,23 +208,35 @@ impl PickleLowering {
         self.apply(i, identity, value, &reduced)
     }
 
-    /// The reduction function registered for exactly the class of the
-    /// object `value`, in the pickler's `dispatch_table` or copyreg's.
+    /// The reduction function registered for exactly the type of `value`,
+    /// in the pickler's `dispatch_table` or copyreg's. A function, and a
+    /// class whose type is `type` itself, are written as globals whatever
+    /// is registered for their types, as CPython's pickler writes them.
     fn registered(
         &mut self,
         i: &mut Interpreter,
         value: &Value,
     ) -> Result<Option<Value>, Exception> {
-        let (Some(table), Value::Object(object)) = (&self.hooks.dispatch_table, value) else {
+        let Some(table) = self.hooks.dispatch_table.clone() else {
             return Ok(None);
         };
-        let class = Value::Class(object.class.clone());
-        let found = match table {
-            Value::Map(entries) => entries.borrow().get(&class).ok().flatten(),
-            // Some other mapping the pickler was given.
-            table => {
-                let get = i.member(table, "get")?;
-                Some(i.call(&get, Arguments::new(vec![class]))?)
+        let kind = match value {
+            Value::Object(object) => Value::Class(object.class.clone()),
+            Value::Function(_) => return Ok(None),
+            // A class's type is its metaclass, a builtin function's the
+            // type of builtin functions.
+            other => type_of(i, other),
+        };
+        if kind.same(&self.hooks.kind) {
+            return Ok(None);
+        }
+        let found = match &table {
+            Value::Map(entries) => entries.borrow().get(&kind).ok().flatten(),
+            // Some other mapping the pickler was given: it is indexed,
+            // and a KeyError says nothing is registered.
+            _ => {
+                let lookup = pickle_member(i, "_registered")?;
+                Some(i.call(&lookup, Arguments::new(vec![table, kind]))?)
             }
         };
         Ok(found.filter(|reduce| !matches!(reduce, Value::None)))

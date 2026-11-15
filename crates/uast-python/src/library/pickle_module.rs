@@ -35,7 +35,8 @@ pub(crate) fn module() -> Map {
                         protocol,
                         opt(&a, 2, "persistent_id"),
                         opt(&a, 3, "reducer_override"),
-                        opt(&a, 4, "dispatch_table"),
+                        // None is a table too, one that cannot be indexed.
+                        a.get(4, "dispatch_table").cloned(),
                         opt(&a, 5, "extension_code"),
                     )
                 }),
@@ -71,7 +72,8 @@ pub(crate) fn module() -> Map {
     )
 }
 
-fn pickle_member(i: &mut Interpreter, name: &str) -> Outcome {
+/// `pickle.<name>`, of lib/pickle.py.
+pub(crate) fn pickle_member(i: &mut Interpreter, name: &str) -> Outcome {
     let pickle = i.import("pickle")?;
     i.member(&pickle, name)
 }
@@ -116,6 +118,7 @@ fn dumps(
         extension_code,
         reduction: pickle_member(i, "_reduction")?,
         module_of: pickle_member(i, "_module_of")?,
+        kind: builtin(i, "type")?,
         bytearray: builtin(i, "bytearray")?,
         iter: builtin(i, "iter")?,
         batch: pickle_member(i, "_batch")?,

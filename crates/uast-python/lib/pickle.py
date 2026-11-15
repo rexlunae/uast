@@ -215,9 +215,7 @@ class Pickler:
     def dump(self, obj):
         # The pickler's own table of reduction functions, when it has
         # one, and otherwise copyreg's.
-        table = getattr(self, 'dispatch_table', None)
-        if table is None:
-            table = copyreg.dispatch_table
+        table = getattr(self, 'dispatch_table', copyreg.dispatch_table)
         data = _pickle.dumps(
             obj,
             self.proto,
@@ -308,6 +306,16 @@ def _instantiate(cls, args):
     if args or not isinstance(cls, type) or hasattr(cls, '__getinitargs__'):
         return cls(*args)
     return cls.__new__(cls)
+
+
+def _registered(table, kind):
+    """What a pickler's own `dispatch_table`, any mapping, holds for the
+    type `kind`: it is indexed, as CPython's pickler does, and a KeyError
+    says nothing is registered."""
+    try:
+        return table[kind]
+    except KeyError:
+        return None
 
 
 def _extension_code(module, name):

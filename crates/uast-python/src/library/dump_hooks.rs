@@ -17,6 +17,8 @@ pub(crate) struct DumpHooks {
     pub(crate) reduction: Value,
     /// `pickle._module_of(obj)`: the module a global is found in.
     pub(crate) module_of: Value,
+    /// The built-in `type`, the type of a class without a metaclass.
+    pub(crate) kind: Value,
     /// The built-in `bytearray`.
     pub(crate) bytearray: Value,
     /// The built-in `iter`.

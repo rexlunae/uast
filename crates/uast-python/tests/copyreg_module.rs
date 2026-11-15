@@ -17,6 +17,22 @@ fn copyreg_registers_as_cpython_does() {
     assert_eq!(out.lines().count(), expected.lines().count());
 }
 
+/// The type asked about is the value's real type (a class's metaclass, the
+/// type of builtin functions), the builtin types pickle, copy and deepcopy
+/// handle themselves are each CPython's own, classes deriving from builtin
+/// types are asked about after their own `__deepcopy__`, and a pickler's
+/// own table is indexed, a KeyError saying nothing is registered. The
+/// expected output is what CPython 3.13 prints for the same program.
+#[test]
+fn copyreg_is_asked_about_the_types_cpython_asks_about() {
+    let out = run(include_str!("copyreg/other_types.py"));
+    let expected = include_str!("copyreg/other_types.out");
+    for (line, (ours, cpython)) in out.lines().zip(expected.lines()).enumerate() {
+        assert_eq!(ours, cpython, "line {}", line + 1);
+    }
+    assert_eq!(out.lines().count(), expected.lines().count());
+}
+
 /// How a YAML library's representer uses the module when it is imported
 /// and when it meets an object: Chromium's policy templates step failed on
 /// the import alone.

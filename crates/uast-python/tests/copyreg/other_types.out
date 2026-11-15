@@ -1,0 +1,40 @@
+class WithMeta class Derived True True
+class WithMeta True class WithMeta
+['builtin len', 'builtin abs'] True
+True True
+True True
+int (3, 3, 3)
+float (1.5, 1.5, 1.5)
+bool (True, True, True)
+str ('s', 's', 's')
+bytes (b'b', b'b', b'b')
+NoneType (None, None, None)
+tuple ((1, [2]), (1, [2]), (1, [2]))
+list ([1, [2]], [1, [2]], [1, [2]])
+dict ({1: [2]}, {1: [2]}, {1: [2]})
+set ({1, 2}, {1, 2}, 'registered set')
+frozenset (frozenset({1, 2}), frozenset({1, 2}), 'registered frozenset')
+bytearray (bytearray(b'ba'), bytearray(b'ba'), 'registered bytearray')
+slice ('registered slice', slice(1, 2, None), 'registered slice')
+('a Number', 'a Number', 'a Number') ('a Text', 'a Text', 'own deepcopy') ('an Items', 'an Items', 'an Items')
+['a Number', 'a Number'] {'k': 'an Items'}
+(3, 3, 3) ([1], [1], [1]) Number
+asked for Thing
+asked for Plain
+asked for Thing
+['from the table', 'from the table']
+asked for Thing
+1
+from a UserDict 1
+broken ValueError a broken table
+no table TypeError 'NoneType' object is not subscriptable
+from copyreg
+builtin_function_or_method True True True True
+function True True True True
+type True True True True
+Meta True True True True
+slice True False True True
+bytearray False False True True
+frozenset True False True True
+tuple True False True True
+[2] bytearray
