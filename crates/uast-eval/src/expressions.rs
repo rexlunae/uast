@@ -326,6 +326,7 @@ impl Interpreter {
             bases,
             members: RefCell::new(members),
             constructor: Rc::from(constructor),
+            resolution: Default::default(),
         };
         if class.linearize().is_none() {
             let bases: Vec<&str> = class.bases.iter().map(|b| &*b.name).collect();

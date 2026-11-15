@@ -33,6 +33,10 @@ pub struct Map {
     /// Whether its keys are data only: reading a member of it reads one
     /// of a map's own members, never one of its keys.
     data: bool,
+    /// Whether it holds the members of a class that keeps where its
+    /// members are found (see [`Resolution`](crate::Resolution)), which a
+    /// key added or removed here changes.
+    names_watched: std::cell::Cell<bool>,
 }
 
 /// A copy is a plain map, linked to no scope and standing for no
@@ -49,6 +53,7 @@ impl Clone for Map {
             namespace: false,
             scope: None,
             data: self.data,
+            names_watched: Default::default(),
         }
     }
 }
@@ -115,6 +120,19 @@ impl Map {
         self.scope = Some(Rc::downgrade(scope));
     }
 
+    /// Has this map, a class's members, say from here on when a key is
+    /// added to it or removed from it.
+    pub(crate) fn watch_names(&self) {
+        self.names_watched.set(true);
+    }
+
+    /// A key has been added or removed.
+    fn names_changed(&self) {
+        if self.names_watched.get() {
+            crate::resolution::names_changed();
+        }
+    }
+
     /// Sets (or, given no value, removes) the string key `name` without
     /// binding or unbinding it in the scope this map is linked to: for the
     /// scope keeping its namespace in step with itself.
@@ -135,6 +153,7 @@ impl Map {
             return;
         }
         if let Some(at) = self.positions.find(&self.entries, old.view()) {
+            self.names_changed();
             self.positions.removed(at, old);
             if let Some(entry) = &mut self.entries[at] {
                 entry.0 = new.clone();
@@ -247,6 +266,7 @@ impl Map {
                 }
             }
             None => {
+                self.names_changed();
                 let at = self.entries.len();
                 let mut hashes = vec![];
                 hashes_of(&k, &mut hashes);
@@ -297,6 +317,7 @@ impl Map {
     /// borrowed, giving its value.
     pub fn remove_keyed(&mut self, k: &Key) -> Option<Value> {
         let at = self.positions.find(&self.entries, k.view())?;
+        self.names_changed();
         self.positions.removed(at, k);
         self.live -= 1;
         self.plain -= usize::from(k.is_plain());
@@ -359,6 +380,7 @@ impl Map {
                 }
             }
         }
+        self.names_changed();
         self.entries.clear();
         self.positions.clear();
         self.live = 0;

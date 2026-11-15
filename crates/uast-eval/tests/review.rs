@@ -225,6 +225,7 @@ fn native_methods_bind_and_plain_natives_do_not() {
         bases: vec![],
         members: RefCell::new(members),
         constructor: "__init__".into(),
+        resolution: Default::default(),
     });
     let object = Value::Object(Rc::new(Object {
         class,
@@ -401,6 +402,7 @@ fn an_object_holding_its_own_bound_method_is_freed() {
             bases: vec![],
             members: RefCell::new(members),
             constructor: "__init__".into(),
+            resolution: Default::default(),
         }),
         fields: Rc::new(RefCell::new(Map::new())),
         hash: Default::default(),
@@ -467,6 +469,7 @@ fn reading_a_member_again_does_not_watch_it_again() {
             bases: vec![],
             members: RefCell::new(Map::new()),
             constructor: "__init__".into(),
+            resolution: Default::default(),
         }),
         fields: Rc::new(RefCell::new(fields)),
         hash: Default::default(),

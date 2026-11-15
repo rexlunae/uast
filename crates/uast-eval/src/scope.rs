@@ -39,6 +39,34 @@ impl Scope {
         })
     }
 
+    /// A scope nested in `parent` for one turn of a loop, holding the
+    /// loop's variable `name` when it has one: the scope `last` that a turn
+    /// before left [`spent`](Self::spent), or a new one.
+    pub(crate) fn turn(
+        parent: &Rc<Scope>,
+        last: Option<Rc<Scope>>,
+        variable: Option<(&str, Value)>,
+    ) -> Rc<Scope> {
+        let scope = last.unwrap_or_else(|| Scope::child(parent));
+        match variable {
+            Some((name, value)) => scope.vars.borrow_mut().only(name, value),
+            None => scope.vars.borrow_mut().only_nothing(),
+        }
+        scope
+    }
+
+    /// The scope of a loop's turn that is over, for the next turn to use,
+    /// when nothing else holds it (no closure made in the turn, no map
+    /// standing for its variables): what it held is dropped here, as it
+    /// would be with the scope.
+    pub(crate) fn spent(mut scope: Rc<Scope>) -> Option<Rc<Scope>> {
+        let own = Rc::get_mut(&mut scope)?;
+        own.vars.get_mut().spend();
+        own.unbound.get_mut().clear();
+        own.namespace.get_mut().take();
+        Some(scope)
+    }
+
     /// The scope of a call of a function that closed over `parent`.
     pub(crate) fn call(parent: &Rc<Scope>) -> Rc<Scope> {
         Rc::new(Scope {
@@ -136,13 +164,17 @@ impl Scope {
     /// Binds `name` in this scope.
     pub fn define(&self, name: &str, value: Value) {
         self.rebound(name);
+        // Only a scope a map stands for needs the value twice.
+        let mirrored = self.namespace.borrow().is_some().then(|| value.clone());
         let mut vars = self.vars.borrow_mut();
         match vars.get_mut(name) {
-            Some(slot) => *slot = value.clone(),
-            None => vars.add(interned(name), value.clone()),
+            Some(slot) => *slot = value,
+            None => vars.add(interned(name), value),
         }
         drop(vars);
-        self.mirror(name, Some(value));
+        if mirrored.is_some() {
+            self.mirror(name, mirrored);
+        }
     }
 
     /// `name` has a value here again. Few scopes ever hold a variable
@@ -201,31 +233,38 @@ impl Scope {
     /// Sets `name` where it is bound, or binds it in this scope when it is
     /// bound nowhere.
     pub fn bind(&self, name: &str, value: Value) {
-        if !self.assign(name, value.clone()) {
+        if let Some(value) = self.put(name, value) {
             self.define(name, value);
         }
     }
 
     /// Sets `name` where it is bound; false when it is bound nowhere.
     pub fn assign(&self, name: &str, value: Value) -> bool {
-        self.set(name, value, false)
+        self.put(name, value).is_none()
     }
 
-    fn set(&self, name: &str, value: Value, mut in_function: bool) -> bool {
+    /// Sets `name` where it is bound, giving `value` back when it is bound
+    /// nowhere.
+    fn put(&self, name: &str, value: Value) -> Option<Value> {
+        let mut in_function = false;
         let mut scope = self;
         loop {
             if !(scope.members && in_function)
                 && let Some(slot) = scope.vars.borrow_mut().get_mut(name)
             {
-                *slot = value.clone();
+                // Only a scope a map stands for needs the value twice.
+                let mirrored = scope.namespace.borrow().is_some().then(|| value.clone());
+                *slot = value;
                 scope.rebound(name);
-                scope.mirror(name, Some(value));
-                return true;
+                if mirrored.is_some() {
+                    scope.mirror(name, mirrored);
+                }
+                return None;
             }
             in_function = in_function || scope.call;
             match scope.parent.as_deref() {
                 Some(parent) => scope = parent,
-                None => return false,
+                None => return Some(value),
             }
         }
     }

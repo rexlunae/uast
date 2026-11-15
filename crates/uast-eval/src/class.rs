@@ -1,6 +1,6 @@
-use crate::{Map, Value};
+use crate::{Map, Resolution, Value};
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// A class: its members, and the classes searched after it.
 pub struct Class {
@@ -9,6 +9,9 @@ pub struct Class {
     pub members: RefCell<Map>,
     /// The member a call of the class runs on the new object.
     pub constructor: Rc<str>,
+    /// What it has worked out about where its members are found: nothing,
+    /// for a class just made.
+    pub resolution: Resolution,
 }
 
 impl Class {
@@ -16,18 +19,33 @@ impl Class {
     /// method resolution order (see [`ancestors`](Self::ancestors)) that
     /// has it.
     pub fn member(&self, name: &str) -> Option<Value> {
+        if self.bases.is_empty() {
+            return self.members.borrow().get_str(name);
+        }
+        let Some(after) = self.resolution.after(self) else {
+            return self.searched(name);
+        };
+        let of = |place: usize| match place {
+            0 => self.members.borrow().get_str(name),
+            n => after[n - 1].upgrade()?.members.borrow().get_str(name),
+        };
+        if let Some(place) = self.resolution.found(name) {
+            return place.and_then(of);
+        }
+        let found = (0..=after.len()).find_map(|place| Some((place, of(place)?)));
+        self.resolution
+            .keep(name, found.as_ref().map(|(place, _)| *place));
+        found.map(|(_, value)| value)
+    }
+
+    /// The member `name`, searched for with nothing kept of the search.
+    fn searched(&self, name: &str) -> Option<Value> {
         if let Some(v) = self.members.borrow().get_str(name) {
             return Some(v);
         }
-        match self.bases.as_slice() {
-            [] => None,
-            // One base: its own order follows this class.
-            [base] => base.member(name),
-            _ => self
-                .ancestors()
-                .iter()
-                .find_map(|c| c.members.borrow().get_str(name)),
-        }
+        self.search_order()
+            .iter()
+            .find_map(|c| c.members.borrow().get_str(name))
     }
 
     /// The classes searched for a member after this one, in Python's
@@ -38,6 +56,14 @@ impl Class {
     /// is made) the classes come depth first, left to right, each kept
     /// where it is last reached.
     pub fn ancestors(&self) -> Vec<Rc<Class>> {
+        match self.resolution.after(self) {
+            Some(after) => after.iter().filter_map(Weak::upgrade).collect(),
+            None => self.search_order(),
+        }
+    }
+
+    /// [`ancestors`](Self::ancestors), worked out.
+    pub(crate) fn search_order(&self) -> Vec<Rc<Class>> {
         self.linearize().unwrap_or_else(|| {
             fn walk(c: &Rc<Class>, out: &mut Vec<Rc<Class>>) {
                 out.push(c.clone());
@@ -94,6 +120,15 @@ impl Class {
 
     /// Whether this class is `other` or derives from it.
     pub fn derives(&self, other: &Class) -> bool {
-        std::ptr::eq(self, other) || self.bases.iter().any(|b| b.derives(other))
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        if self.bases.is_empty() {
+            return false;
+        }
+        match self.resolution.after(self) {
+            Some(after) => after.iter().any(|c| std::ptr::eq(c.as_ptr(), other)),
+            None => self.bases.iter().any(|b| b.derives(other)),
+        }
     }
 }

@@ -74,6 +74,38 @@ impl Vars {
         }
     }
 
+    /// Leaves `name`, with `value`, as the only variable.
+    pub fn only(&mut self, name: &str, value: Value) {
+        self.places = None;
+        match self.entries.first_mut() {
+            Some((first, held)) if &**first == name => {
+                *held = value;
+                self.entries.truncate(1);
+            }
+            _ => {
+                self.entries.clear();
+                self.entries.push((crate::interned::interned(name), value));
+            }
+        }
+    }
+
+    /// Leaves no variable.
+    pub fn only_nothing(&mut self) {
+        self.places = None;
+        self.entries.clear();
+    }
+
+    /// Drops the value of every variable, in the order they were first
+    /// bound, keeping the name of the first for [`only`](Self::only) to
+    /// find there.
+    pub fn spend(&mut self) {
+        self.places = None;
+        if let Some((_, first)) = self.entries.first_mut() {
+            *first = Value::None;
+        }
+        self.entries.truncate(1);
+    }
+
     /// Every variable, in the order they were first bound.
     pub fn iter(&self) -> impl Iterator<Item = (&Rc<str>, &Value)> {
         self.entries.iter().map(|(name, value)| (name, value))

@@ -129,6 +129,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             bases: vec![],
             members: RefCell::new(object_members),
             constructor: "__init__".into(),
+            resolution: Default::default(),
         })),
     );
     // `type` as a class, for metaclasses to derive from.
@@ -159,6 +160,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             bases: vec![],
             members: RefCell::new(type_members),
             constructor: "__init__".into(),
+            resolution: Default::default(),
         })),
     );
     m.insert_str("$bases", native("$bases", bases));
@@ -217,6 +219,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             bases: vec![],
             members: RefCell::new(complex_members),
             constructor: "__init__".into(),
+            resolution: Default::default(),
         })),
     );
     m.insert_str(
@@ -1421,6 +1424,7 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
         bases: vec![],
         members: RefCell::new(members),
         constructor: "__init__".into(),
+        resolution: Default::default(),
     }));
     if let Some(host) = i.host_as::<PythonHost>() {
         host.type_classes.insert(name, class.clone());
@@ -1700,6 +1704,7 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
                 bases: vec![],
                 members: RefCell::new(members),
                 constructor: Rc::from("__init__"),
+                resolution: Default::default(),
             }))
         })
         .clone()
@@ -1777,6 +1782,7 @@ fn class_of(name: &str, bases: &[Rc<Class>], members: Map) -> Value {
         bases: bases.to_vec(),
         members: RefCell::new(members),
         constructor: "__init__".into(),
+        resolution: Default::default(),
     }))
 }
 
