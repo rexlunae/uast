@@ -668,14 +668,17 @@ impl Body<'_, '_> {
     fn initializer_length(&mut self, init: &Init, at: usize) -> Result<u64> {
         match init {
             Init::Braced(items) => Ok(items.len() as u64),
+            // A string literal, or adjacent ones, which are one.
             Init::Expression(r)
-                if r.len() == 1 && self.p.sema.tokens[r.start].kind == TokenKind::String =>
+                if !r.is_empty()
+                    && r.clone()
+                        .all(|i| self.p.sema.tokens[i].kind == TokenKind::String) =>
             {
-                Ok(
-                    super::expressions::string_bytes(&self.p.sema.tokens[r.start].text).len()
-                        as u64
-                        + 1,
-                )
+                let bytes: usize = r
+                    .clone()
+                    .map(|i| super::expressions::string_bytes(&self.p.sema.tokens[i].text).len())
+                    .sum();
+                Ok(bytes as u64 + 1)
             }
             _ => Err(self.unsupported(at, "an array of unknown bound with this initializer")),
         }
@@ -1025,10 +1028,16 @@ impl Body<'_, '_> {
                 }
                 Ok(())
             }
+            // A string literal, or adjacent ones, which are one.
             Init::Expression(r)
-                if r.len() == 1 && self.p.sema.tokens[r.start].kind == TokenKind::String =>
+                if !r.is_empty()
+                    && r.clone()
+                        .all(|i| self.p.sema.tokens[i].kind == TokenKind::String) =>
             {
-                let bytes = super::expressions::string_bytes(&self.p.sema.tokens[r.start].text);
+                let bytes: Vec<u8> = r
+                    .clone()
+                    .flat_map(|i| super::expressions::string_bytes(&self.p.sema.tokens[i].text))
+                    .collect();
                 if bytes.len() as u64 + 1 > size && bytes.len() as u64 != size {
                     return Err(LowerError::at(at, "a string longer than its array"));
                 }
