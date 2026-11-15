@@ -344,11 +344,7 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
             },
             _ => None,
         };
-        let number = if one.is_none()
-            && (crate::library::helpers::int_value(i, value).is_some()
-                || (matches!(value, Value::Object(_))
-                    && i.special_member(value, "__index__")?.is_some()))
-        {
+        let number = if one.is_none() && crate::library::helpers::indexes(i, value) {
             Some(crate::library::sys_module::index(i, value)?)
         } else {
             None

@@ -9,9 +9,9 @@
 use crate::library::builtins::raise;
 use crate::library::encoding::Encoding;
 use crate::library::error_mode::ErrorMode;
-use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, indexes, integer, method, opt, text};
 use crate::library::str_methods;
-use crate::library::sys_module::class_name;
+use crate::library::sys_module::{class_name, index};
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Value};
 
@@ -388,8 +388,14 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
             positional,
             keywords,
         },
-    )?;
-    let result = to_bytes(&result);
+    );
+    let result = match result {
+        // What `index` does not find is no part of text here.
+        Err(e) if matches!(name, "index" | "rindex") && e.kind == Some(ErrorKind::Value) => {
+            return Err(fail(i, ErrorKind::Value, "subsection not found"));
+        }
+        other => to_bytes(&other?),
+    };
     // What the bytes were parted at is given back as it was given, a
     // bytearray as the bytearray it is.
     if let ("partition" | "rpartition", Value::Tuple(parts), Some(given)) =
@@ -441,29 +447,23 @@ fn joined(i: &mut Interpreter, a: &Arguments) -> Result<Vec<Value>, Exception> {
 fn as_text(i: &mut Interpreter, name: &str, at: usize, v: &Value) -> Result<Value, Exception> {
     let text = |bytes: &[u8]| Value::str(latin1(bytes));
     match (name, at) {
-        // The searches take one byte as an integer too.
+        // The searches take a buffer, or one byte as a whole number (an
+        // int, a bool, or what is one as an index is).
         ("find" | "rfind" | "index" | "rindex" | "count", 0) => {
-            let byte = match v {
-                Value::Int(n) => Some(*n),
-                Value::Bool(b) => Some(i128::from(*b)),
-                _ => None,
-            };
-            if let Some(byte) = byte {
-                return match u8::try_from(byte) {
-                    Ok(byte) => Ok(text(&[byte])),
-                    Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
-                };
+            if let Some(bytes) = bytes_like(i, v)? {
+                return Ok(text(&bytes));
             }
-            match bytes_like(i, v)? {
-                Some(bytes) => Ok(text(&bytes)),
-                None => {
-                    let class = class_name(i, v);
-                    Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("argument should be integer or bytes-like object, not '{class}'"),
-                    ))
-                }
+            if !indexes(i, v) {
+                let class = class_name(i, v);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("argument should be integer or bytes-like object, not '{class}'"),
+                ));
+            }
+            match u8::try_from(index(i, v)?) {
+                Ok(byte) => Ok(text(&[byte])),
+                Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
             }
         }
         // What pads is one byte, of bytes or of a bytearray: no other
@@ -504,12 +504,12 @@ fn as_text(i: &mut Interpreter, name: &str, at: usize, v: &Value) -> Result<Valu
 /// a whole number is a byte's value or an error.
 fn holds(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     let element = arg(i, &a, 0, "key")?;
-    let byte = match element {
-        Value::Int(n) => Some(n),
-        Value::Bool(b) => Some(i128::from(b)),
-        _ => None,
-    };
-    if let Some(byte) = byte {
+    // A whole number, as an index is one, is a byte's value. One that
+    // cannot say which number it is is looked for as a buffer instead,
+    // and refused as none.
+    if indexes(i, &element)
+        && let Ok(byte) = index(i, &element)
+    {
         return match u8::try_from(byte) {
             Ok(byte) => Ok(Value::Bool(b.contains(&byte))),
             Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
@@ -918,10 +918,8 @@ pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// int, a bool, or what an object's `__index__` gives. `None` for what
 /// is no whole number.
 fn whole(i: &mut Interpreter, v: &Value) -> Result<Option<i128>, Exception> {
-    let is_whole = crate::library::helpers::int_value(i, v).is_some()
-        || (matches!(v, Value::Object(_)) && i.special_member(v, "__index__")?.is_some());
-    match is_whole {
-        true => Ok(Some(crate::library::sys_module::index(i, v)?)),
+    match indexes(i, v) {
+        true => Ok(Some(index(i, v)?)),
         false => Ok(None),
     }
 }

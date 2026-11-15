@@ -358,6 +358,29 @@ bytearray named what TypeError bytearray.startswith() takes no keyword arguments
 bytearray none given TypeError startswith expected at least 1 argument, got 0
 bytearray none given, end TypeError endswith expected at least 1 argument, got 0
 bytearray four given TypeError endswith expected at most 3 arguments, got 4
+asked once from (True, 1)
+asked once from, bytes (True, 1)
+asked once to, bytearray (True, 1)
+asked once count (98, 1)
+asked once value (b'b', 1)
+asked once from_bytes (98, 1)
+asked once find (1, 1)
+asked once in (True, 1)
+asked once %c (b'b', 1)
+find whole (1, 4, 2, 5, 2, -1, 0)
+find big ValueError byte must be in range(0, 256)
+find negative ValueError byte must be in range(0, 256)
+find no whole TypeError __index__ returned non-int (type str)
+find float TypeError argument should be integer or bytes-like object, not 'float'
+find none TypeError argument should be integer or bytes-like object, not 'NoneType'
+find missing ValueError subsection not found
+find missing bytes ValueError subsection not found
+in whole (True, True, False, True)
+in big ValueError byte must be in range(0, 256)
+in negative ValueError byte must be in range(0, 256)
+in no whole TypeError a bytes-like object is required, not 'NoWhole'
+in float TypeError a bytes-like object is required, not 'float'
+in view (False, True)
 BytesIO bytes b'ab'
 write bytes 2
 BytesIO bytearray b'ab'

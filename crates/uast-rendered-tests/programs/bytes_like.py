@@ -264,6 +264,51 @@ for subject, a, x, e in (('abc', 'a', 'x', ''), (b'abc', b'a', b'x', b''), (byte
     ):
         attempt('%s %s' % (kind, label), run)
 
+
+# What says which whole number it is is asked once, however it says it.
+class Asked:
+    def __init__(self):
+        self.calls = 0
+
+    @property
+    def __index__(self):
+        self.calls += 1
+        return lambda: 97 + self.calls
+
+
+def once(run):
+    asked = Asked()
+    return run(asked), asked.calls
+
+
+attempt('asked once from', lambda: once(lambda n: ('a' * 200).startswith('a', n)))
+attempt('asked once from, bytes', lambda: once(lambda n: (b'a' * 200).startswith(b'a', n)))
+attempt('asked once to, bytearray', lambda: once(lambda n: bytearray(b'a' * 200).endswith(b'a', 0, n)))
+attempt('asked once count', lambda: once(lambda n: len(bytes(n))))
+attempt('asked once value', lambda: once(lambda n: bytes([n])))
+attempt('asked once from_bytes', lambda: once(lambda n: int.from_bytes([n], 'big')))
+attempt('asked once find', lambda: once(lambda n: b'abcabc'.find(n)))
+attempt('asked once in', lambda: once(lambda n: n in b'abcabc'))
+attempt('asked once %c', lambda: once(lambda n: b'%c' % n))
+
+# A whole number, as an index is one, is one byte to the searches and to
+# `in`; a buffer is looked for as bytes are.
+b = b'abcabc'
+attempt('find whole', lambda: (b.find(Whole(98)), b.rfind(Whole(98)), b.index(Kept(99)), b.rindex(Kept(99)), b.count(Whole(97)), b.find(True), b.count(Kept(1))))
+attempt('find big', lambda: b.find(Whole(256)))
+attempt('find negative', lambda: b.count(Whole(-1)))
+attempt('find no whole', lambda: b.find(NoWhole()))
+attempt('find float', lambda: b.find(98.0))
+attempt('find none', lambda: b.index(None))
+attempt('find missing', lambda: b.index(Whole(120)))
+attempt('find missing bytes', lambda: b.rindex(b'x'))
+attempt('in whole', lambda: (Whole(98) in b, Kept(99) in b, Whole(120) in b, True in b'\x01'))
+attempt('in big', lambda: Whole(256) in b)
+attempt('in negative', lambda: Whole(-1) in b)
+attempt('in no whole', lambda: NoWhole() in b)
+attempt('in float', lambda: 98.0 in b)
+attempt('in view', lambda: (Whole(98) in memoryview(b), Kept(99) in memoryview(b)))
+
 # BytesIO holds and is written what a buffer holds.
 for value in (b'ab', bytearray(b'ab'), memoryview(b'ab'), B(b'ab'), array.array('B', [97, 98]), array.array('H', [1, 2]), None, 'ab', 5, [97], Asked(), memoryview(b'abcd')[::2]):
     attempt('BytesIO %s' % type(value).__name__, lambda: io.BytesIO(value).getvalue())

@@ -141,13 +141,21 @@ pub(crate) fn slice_bound(i: &mut Interpreter, v: &Value) -> Result<Option<i128>
     if matches!(v, Value::None) {
         return Ok(None);
     }
-    let indexes = int_value(i, v).is_some()
-        || (matches!(v, Value::Object(_)) && i.special_member(v, "__index__")?.is_some());
-    if !indexes {
+    if !indexes(i, v) {
         let message = "slice indices must be integers or None or have an __index__ method";
         return Err(fail(i, ErrorKind::Type, message));
     }
     crate::library::sys_module::index(i, v).map(Some)
+}
+
+/// Whether `v` is a whole number as an index is one: an int, a bool, an
+/// object of a class deriving from int, or an object whose class has an
+/// `__index__`. The class is only asked whether it has one: the member
+/// is not read here, so one that is computed when it is read is computed
+/// once, by what then asks the object which number it is.
+pub(crate) fn indexes(i: &mut Interpreter, v: &Value) -> bool {
+    int_value(i, v).is_some()
+        || matches!(v, Value::Object(o) if o.class.member("__index__").is_some())
 }
 
 /// The whole number `v` is, without asking it to be one: an int, a bool,

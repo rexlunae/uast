@@ -452,6 +452,53 @@ def set_kept():
 attempt('set kept', set_kept)
 attempt('set kept big', lambda: memoryview(bytearray(b'a')).__setitem__(0, Kept(256)))
 
+
+# A slice's bounds are asked which numbers they are in CPython's order,
+# the step first, each once, and none after a step of zero.
+class Counter:
+    def __init__(self, n=0):
+        self.n = n
+
+    def __index__(self):
+        self.n += 1
+        return self.n
+
+
+class Asked:
+    def __init__(self):
+        self.calls = 0
+
+    @property
+    def __index__(self):
+        self.calls += 1
+        return lambda: self.calls
+
+
+def once(run):
+    asked = Asked()
+    return run(asked), asked.calls
+
+
+def counted(start, run):
+    counter = Counter(start)
+    try:
+        said = run(counter)
+    except Exception as e:
+        said = '%s %s' % (type(e).__name__, e)
+    return said, counter.n
+
+
+print('order', counted(0, lambda c: slice(c, None, c).indices(5)), counted(0, lambda c: slice(c, c, c).indices(9)))
+print('order view', counted(0, lambda c: memoryview(b'abcde')[c::c].tobytes()), counted(0, lambda c: memoryview(b'abcdefghi')[c:c:c].tobytes()))
+print('zero step', counted(-1, lambda c: slice(c, c, c).indices(5)), counted(0, lambda c: slice(c, c, 0).indices(5)), counted(-1, lambda c: memoryview(b'abc')[c:c:c]))
+print('no bound', counted(0, lambda c: slice('a', c, c).indices(5)), counted(0, lambda c: slice(c, 'a', c).indices(5)), counted(0, lambda c: slice(c, c, 'a').indices(5)))
+attempt('asked once', lambda: (once(lambda n: slice(n, None).indices(5)), once(lambda n: memoryview(b'abc')[n:].tobytes()), once(lambda n: memoryview(b'abc')[n])))
+attempt('asked once set', lambda: once(lambda n: (lambda b: (memoryview(b).__setitem__(0, n), bytes(b))[1])(bytearray(b'a'))))
+attempt('indices', lambda: (slice(1).indices(True), slice(None, None, -1).indices(3), slice(-9, 9).indices(4), slice(5, 1, -2).indices(6), slice(None).indices(Whole(5))))
+attempt('indices negative', lambda: slice(1).indices(-1))
+attempt('indices text', lambda: slice(1).indices('a'))
+attempt('indices none', lambda: slice(1).indices())
+
 # The error a view raises, and the other plain ones of its kind.
 for cls in (BufferError, ReferenceError, SystemError, StopAsyncIteration, EncodingWarning, PythonFinalizationError):
     try:

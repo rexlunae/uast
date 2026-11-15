@@ -1214,27 +1214,19 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
             let Some(bounds) = r.opaque::<uast_eval::SliceValue>() else {
                 unreachable!()
             };
-            let length = match a.positional.first() {
-                Some(Value::Int(n)) if *n >= 0 => *n,
-                _ => {
-                    return Err(crate::library::helpers::fail(
-                        i,
-                        ErrorKind::Type,
-                        "indices() takes a length that is not negative",
-                    ));
-                }
-            };
-            // Only `None` is a bound left out; anything else must be a
-            // whole number, as an index is one.
-            let mut bounds_given = [None; 3];
-            for (at, v) in [&bounds.start, &bounds.stop, &bounds.step]
-                .into_iter()
-                .enumerate()
-            {
-                bounds_given[at] = crate::library::helpers::slice_bound(i, v)?;
+            let length = crate::library::helpers::only(i, &a, "slice.indices")?;
+            let length = crate::library::sys_module::index(i, &length)?;
+            if length < 0 {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    ErrorKind::Value,
+                    "length should not be negative",
+                ));
             }
-            let [start_given, stop_given, step_given] = bounds_given;
-            let step = step_given.unwrap_or(1);
+            // Only `None` is a bound left out; anything else must be a
+            // whole number, as an index is one. The step is read first
+            // and refused if it is zero, then the start, then the stop.
+            let step = crate::library::helpers::slice_bound(i, &bounds.step)?.unwrap_or(1);
             if step == 0 {
                 return Err(crate::library::helpers::fail(
                     i,
@@ -1242,6 +1234,8 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
                     "slice step cannot be zero",
                 ));
             }
+            let start_given = crate::library::helpers::slice_bound(i, &bounds.start)?;
+            let stop_given = crate::library::helpers::slice_bound(i, &bounds.stop)?;
             let (low, high) = if step < 0 {
                 (-1, length - 1)
             } else {
