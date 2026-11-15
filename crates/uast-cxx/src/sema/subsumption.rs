@@ -34,6 +34,12 @@ impl Sema {
 
     /// The template `e`'s associated constraints in normal form.
     fn normal_form(&mut self, e: EntityId) -> Normal {
+        // A specialization declared from outside its template's scope
+        // has its header read where it is written.
+        self.as_written(e, |sema| sema.normal_form_here(e))
+    }
+
+    fn normal_form_here(&mut self, e: EntityId) -> Normal {
         let parameters = self
             .parameters_of(e)
             .map(|p| p.to_vec())

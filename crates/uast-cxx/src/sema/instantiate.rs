@@ -843,7 +843,7 @@ impl Sema {
     /// Runs `f` with the specialization `e` seen from where it was
     /// written, for reading its arguments: a parent other than its own
     /// when it was declared from outside its template's scope.
-    fn as_written<R>(&mut self, e: EntityId, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn as_written<R>(&mut self, e: EntityId, f: impl FnOnce(&mut Self) -> R) -> R {
         let Some(written) = self.written_in.get(&e).copied() else {
             return f(self);
         };

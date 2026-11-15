@@ -17,6 +17,12 @@ impl Sema {
     /// Whether the constraint the template `e` was declared with holds
     /// for the arguments in `env`; one without a constraint does.
     pub(crate) fn constraint_satisfied(&mut self, e: EntityId, env: &Env) -> bool {
+        // A specialization declared from outside its template's scope
+        // has its header read where it is written.
+        self.as_written(e, |sema| sema.satisfied(e, env))
+    }
+
+    fn satisfied(&mut self, e: EntityId, env: &Env) -> bool {
         let typed = self.typed_parameters(e);
         let clause = self.constraint_of(e);
         if typed.is_empty() && clause.is_none() {

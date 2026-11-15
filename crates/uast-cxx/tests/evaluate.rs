@@ -3087,3 +3087,28 @@ int main() { return n::v<int> + n::v<long> * 2 + n::v<X> + n::v<n::X> * 100 + n:
 "#,
     );
 }
+
+#[test]
+fn a_specialization_from_outside_reads_its_header_where_written() {
+    // The type-constraints and requires clause of a partial specialization
+    // declared from outside its namespace name what is seen where it is
+    // written, for satisfaction and for subsumption alike.
+    same(
+        "specialization_headers",
+        r#"
+template <class T> concept C = true;
+namespace n {
+template <class T> concept C = false;
+template <class T> inline constexpr int v = 0;
+template <class T> inline constexpr int w = 0;
+template <class T> inline constexpr int u = 0;
+}
+template <C T> inline constexpr int n::v<T*> = 1;
+template <class T> requires C<T> inline constexpr int n::w<T*> = 2;
+template <class T> concept D = sizeof(T) > 1;
+template <class T> requires C<T> inline constexpr int n::u<T*> = 4;
+template <class T> requires(C<T> && D<T>) inline constexpr int n::u<T*> = 8;
+int main() { return n::v<int*> + n::w<int*> + n::u<int*> + n::u<char*> * 2; }
+"#,
+    );
+}
