@@ -17,18 +17,15 @@ impl Sema {
     /// Whether the constraint the template `e` was declared with holds
     /// for the arguments in `env`; one without a constraint does.
     pub(crate) fn constraint_satisfied(&mut self, e: EntityId, env: &Env) -> bool {
-        // A specialization declared from outside its template's scope
-        // has its header read where it is written.
-        self.as_written(e, |sema| sema.satisfied(e, env))
-    }
-
-    fn satisfied(&mut self, e: EntityId, env: &Env) -> bool {
         let typed = self.typed_parameters(e);
         let clause = self.constraint_of(e);
         if typed.is_empty() && clause.is_none() {
             return true;
         }
-        let ctx = Context::new(e, Some(Rc::new(env.clone())));
+        // A specialization declared from outside its template's scope
+        // has its header read where it is written.
+        let header = self.header_scope(e);
+        let ctx = Context::new(header, Some(Rc::new(env.clone())));
         // The names of a requires-expression or body being typed are not
         // in scope in another declaration's constraint.
         let outer = std::mem::take(&mut self.named_types);
@@ -36,7 +33,7 @@ impl Sema {
         // or each of a pack's; then its `requires` clause.
         // A type-constraint's concept is named outside the template,
         // where the parameter's own name does not hide it.
-        let around = Context::new(self.entity(e).parent.unwrap_or(EntityId::UNIT), None);
+        let around = Context::new(self.entity(header).parent.unwrap_or(EntityId::UNIT), None);
         let holds = typed
             .into_iter()
             .all(|(p, tokens)| match env.get(p).cloned() {

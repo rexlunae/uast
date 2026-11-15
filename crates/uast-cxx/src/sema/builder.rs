@@ -493,7 +493,18 @@ impl Builder {
                     };
                     let id = new(sema, kind, spelled.clone(), parent, Some(name_at), attrs);
                     if elsewhere.is_some() {
-                        sema.written_in.insert(id, written_in);
+                        // Not a member of any scope: only a place to read
+                        // from.
+                        let header = sema.push(Entity {
+                            kind: sema.entity(id).kind.clone(),
+                            name: spelled.clone(),
+                            parent: Some(written_in),
+                            at: Some(name_at),
+                            attributes: Rc::from(Vec::<Attribute>::new()),
+                            children: vec![],
+                            pattern: None,
+                        });
+                        sema.header_scopes.insert(id, header);
                     }
                     if let Some(params) = &parameters {
                         for p in params {

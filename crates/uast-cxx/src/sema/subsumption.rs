@@ -36,10 +36,7 @@ impl Sema {
     fn normal_form(&mut self, e: EntityId) -> Normal {
         // A specialization declared from outside its template's scope
         // has its header read where it is written.
-        self.as_written(e, |sema| sema.normal_form_here(e))
-    }
-
-    fn normal_form_here(&mut self, e: EntityId) -> Normal {
+        let header = self.header_scope(e);
         let parameters = self
             .parameters_of(e)
             .map(|p| p.to_vec())
@@ -61,7 +58,7 @@ impl Sema {
             // A pack's constraint is a fold over its elements: one atom.
             // Its concept is named outside the template, where the
             // parameter's own name does not hide it (`template <C C>`).
-            let around = self.entity(e).parent.unwrap_or(EntityId::UNIT);
+            let around = self.entity(header).parent.unwrap_or(EntityId::UNIT);
             let expanded = if pack {
                 None
             } else {
@@ -73,7 +70,7 @@ impl Sema {
             }));
         }
         if let Some(tokens) = self.constraint_of(e) {
-            parts.push(self.normalize(tokens, &mapping, e));
+            parts.push(self.normalize(tokens, &mapping, header));
         }
         Normal::And(parts)
     }

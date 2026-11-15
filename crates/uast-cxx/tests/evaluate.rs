@@ -3112,3 +3112,20 @@ int main() { return n::v<int*> + n::w<int*> + n::u<int*> + n::u<char*> * 2; }
 "#,
     );
 }
+
+#[test]
+fn a_constraint_reentering_its_specialization_reads_the_initializer_in_the_namespace() {
+    // The header of `n::v<N>` is read where it is written while its
+    // constraint evaluates `n::v<N - 1>`, whose initializer is still read
+    // in `n`.
+    same(
+        "specialization_reentered",
+        r#"
+constexpr int flag = 0;
+namespace n { constexpr int flag = 1; template <int N> inline constexpr int v = 0; }
+template <int N> concept C = N == 0 || n::v<N - 1> == 1;
+template <int N> requires C<N> inline constexpr int n::v<N> = flag;
+int main() { return n::v<1> + n::v<0> * 2; }
+"#,
+    );
+}
