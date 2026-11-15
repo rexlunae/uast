@@ -40,4 +40,8 @@ pub enum Protocol {
     /// The object's hash (Python's `__hash__`): an object whose class's
     /// program defines it is a key by what it gives.
     Hash,
+    /// The keys of a mapping object (Python's `keys()`), each of whose
+    /// values is read by indexing: what spreading it as keyword arguments
+    /// (`f(**mapping)`) reads.
+    Keys,
 }

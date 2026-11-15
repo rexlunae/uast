@@ -5207,3 +5207,126 @@ print(ast._unescaped('a\\N{BULLET}b\\N{LATIN CAPITAL LETTER A}') == 'a\u2022bA')
         "Module(body=[AnnAssign(target=Name(id='a', ctx=Store(), lineno=1, col_offset=1, end_lineno=1, end_col_offset=2), annotation=Name(id='int', ctx=Load(), lineno=1, col_offset=5, end_lineno=1, end_col_offset=8), value=Constant(value=1, lineno=1, col_offset=11, end_lineno=1, end_col_offset=12), simple=0, lineno=1, col_offset=0, end_lineno=1, end_col_offset=12), Assign(targets=[Name(id='b', ctx=Store(), lineno=2, col_offset=1, end_lineno=2, end_col_offset=2)], value=Constant(value=2, lineno=2, col_offset=6, end_lineno=2, end_col_offset=7), lineno=2, col_offset=0, end_lineno=2, end_col_offset=7), AnnAssign(target=Name(id='c', ctx=Store(), lineno=3, col_offset=2, end_lineno=3, end_col_offset=3), annotation=Name(id='int', ctx=Load(), lineno=3, col_offset=7, end_lineno=3, end_col_offset=10), simple=0, lineno=3, col_offset=0, end_lineno=3, end_col_offset=10), Assign(targets=[Tuple(elts=[Name(id='d', ctx=Store(), lineno=4, col_offset=1, end_lineno=4, end_col_offset=2), Name(id='e', ctx=Store(), lineno=4, col_offset=4, end_lineno=4, end_col_offset=5)], ctx=Store(), lineno=4, col_offset=0, end_lineno=4, end_col_offset=6)], value=Name(id='f', ctx=Load(), lineno=4, col_offset=9, end_lineno=4, end_col_offset=10), lineno=4, col_offset=0, end_lineno=4, end_col_offset=10)])\nExpression(body=Constant(value='x', lineno=1, col_offset=0, end_lineno=1, end_col_offset=4))\nExpression(body=Constant(value='x', kind='u', lineno=1, col_offset=0, end_lineno=1, end_col_offset=4))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\n', lineno=1, col_offset=5, end_lineno=1, end_col_offset=7)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=7), lineno=1, col_offset=2, end_lineno=1, end_col_offset=8)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=9))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\n', lineno=1, col_offset=6, end_lineno=1, end_col_offset=8)], lineno=1, col_offset=5, end_lineno=1, end_col_offset=8), lineno=1, col_offset=3, end_lineno=1, end_col_offset=9)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=10))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[FormattedValue(value=Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), conversion=114, lineno=1, col_offset=5, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=10), lineno=1, col_offset=2, end_lineno=1, end_col_offset=11)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=12))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[Constant(value='y=', lineno=1, col_offset=6, end_lineno=1, end_col_offset=8), FormattedValue(value=Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), conversion=114, lineno=1, col_offset=5, end_lineno=1, end_col_offset=9)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=9), lineno=1, col_offset=2, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=11))\nExpression(body=Subscript(value=Name(id='a', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1), slice=Tuple(elts=[Constant(value=1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=3), Constant(value=2, lineno=1, col_offset=4, end_lineno=1, end_col_offset=5)], ctx=Load(), lineno=1, col_offset=2, end_lineno=1, end_col_offset=5), ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=6))\nExpression(body=Subscript(value=Name(id='a', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1), slice=Tuple(elts=[Constant(value=1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=3)], ctx=Load(), lineno=1, col_offset=2, end_lineno=1, end_col_offset=4), ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=5))\nExpression(body=Subscript(value=Name(id='a', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1), slice=Tuple(elts=[Constant(value=1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=3), Slice(lower=Constant(value=2, lineno=1, col_offset=5, end_lineno=1, end_col_offset=6), upper=Constant(value=3, lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), lineno=1, col_offset=5, end_lineno=1, end_col_offset=8)], ctx=Load(), lineno=1, col_offset=2, end_lineno=1, end_col_offset=8), ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=9))\nModule(body=[ImportFrom(module='x', names=[alias(name='*', lineno=1, col_offset=14, end_lineno=1, end_col_offset=15)], level=0, lineno=1, col_offset=0, end_lineno=1, end_col_offset=15)])\nExpression(body=JoinedStr(values=[Constant(value='ab'), FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1), Constant(value='cdef')]))\nTrue\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='5')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='5')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='5')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value=\"'\")]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\n\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1)]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\"')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='a\\nb')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\'\"\\'')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='AAé\\t')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='ab')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\q')]))]))\nTrue\n"
     );
 }
+
+#[test]
+fn keyword_arguments_spread_from_any_mapping() {
+    // As mako's SetLikeDict(**parent.topleveldefs) does: ** takes a dict
+    // subclass's entries, or a mapping's keys() and indexing, as CPython
+    // does.
+    let root = directory("mapping-spread");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class SetLikeDict(dict):
+    def union(self, other):
+        x = SetLikeDict(**self)
+        x.update(other)
+        return x
+
+def f(**kw):
+    return sorted(kw.items())
+
+d = SetLikeDict(a=1, b=2)
+print(f(**d), type(SetLikeDict(**d)).__name__, sorted(d.union({'c': 3}).items()))
+
+class M:
+    def keys(self):
+        return ['x', 'y']
+    def __getitem__(self, k):
+        return k * 2
+print(f(**M()))
+
+class Iterated(dict):
+    def __iter__(self):
+        return iter(['p'])
+    def keys(self):
+        return ['p']
+    def __getitem__(self, k):
+        return 'from-getitem'
+print(f(**Iterated(p=1, q=2)))
+
+class KeysOnly(dict):
+    def keys(self):
+        return ['zz']
+print(f(**KeysOnly(a=1)))
+
+from collections import OrderedDict
+print(f(**OrderedDict(m=1)))
+try:
+    f(**3)
+except TypeError:
+    print("TypeError int")
+try:
+    f(**{1: 2})
+except TypeError:
+    print("TypeError key")
+try:
+    f(**M(), x=1)
+except TypeError:
+    print("TypeError duplicate")
+
+class IterOnly(dict):
+    def __iter__(self):
+        return iter(['a'])
+print(f(**IterOnly(a=1, b=2)))
+
+class StaticIter(dict):
+    @staticmethod
+    def __iter__():
+        return iter([])
+    def keys(self):
+        return ['k']
+    def __getitem__(self, k):
+        return 'ks'
+print(f(**StaticIter(z=1)))
+
+class NoneIter(dict):
+    __iter__ = None
+    def keys(self):
+        return ['n']
+    def __getitem__(self, k):
+        return 'ns'
+print(f(**NoneIter(z=1)))
+
+class Prop:
+    @property
+    def keys(self):
+        return lambda: ['p']
+    def __getitem__(self, k):
+        return 'pv'
+print(f(**Prop()))
+
+class Inst:
+    def __init__(self):
+        self.keys = lambda: ['i']
+    def __getitem__(self, k):
+        return 'iv'
+print(f(**Inst()))
+
+class Base:
+    def keys(self):
+        return ['b']
+    def __getitem__(self, k):
+        return 'bv'
+class Derived(Base):
+    pass
+print(f(**Derived()))
+try:
+    f(**object())
+except TypeError:
+    print("TypeError object")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[('a', 1), ('b', 2)] SetLikeDict [('a', 1), ('b', 2), ('c', 3)]\n[('x', 'xx'), ('y', 'yy')]\n[('p', 'from-getitem')]\n[('a', 1)]\n[('m', 1)]\nTypeError int\nTypeError key\nTypeError duplicate\n[('a', 1), ('b', 2)]\n[('k', 'ks')]\n[('n', 'ns')]\n[('p', 'pv')]\n[('i', 'iv')]\n[('b', 'bv')]\nTypeError object\n"
+    );
+}
