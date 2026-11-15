@@ -18,4 +18,12 @@ pub(crate) enum PendingKind {
     /// value is not a constant read here: its initializer, run before
     /// the entry function. The pending definition is the variable.
     GlobalInitializer,
+    /// The constructor `class` has from a base's constructor, the pending
+    /// definition, through `using Base::Base;` in `class`: its base `via`
+    /// made by that constructor with the arguments it takes, the rest of
+    /// the object as its default constructor makes it.
+    InheritingConstructor {
+        class: crate::sema::EntityId,
+        via: crate::sema::EntityId,
+    },
 }

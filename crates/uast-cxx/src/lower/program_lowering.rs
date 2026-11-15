@@ -355,6 +355,45 @@ impl<'s> ProgramLowering<'s> {
         name
     }
 
+    /// The name of the constructor `class` inherits from constructor `f`
+    /// of a base, through its base `via`, made for template arguments
+    /// `env`; its first use queues it to be lowered.
+    pub(crate) fn inheriting(
+        &mut self,
+        class: EntityId,
+        via: EntityId,
+        f: EntityId,
+        env: Option<Rc<Env>>,
+    ) -> String {
+        let key = FunctionKey {
+            unit: self.unit,
+            definition: f,
+            arguments: format!(
+                "(inherited by {}) {}",
+                class.0,
+                self.arguments_spelling(env.as_deref())
+            ),
+        };
+        if let Some(name) = self.functions.get(&key) {
+            return name.clone();
+        }
+        let spelling = format!(
+            "{}::inherited {}",
+            self.sema.qualified_spelling(class),
+            self.sema.qualified_spelling(f)
+        );
+        let name = self.fresh(&spelling);
+        self.functions.insert(key, name.clone());
+        self.queue.push(Pending {
+            name: name.clone(),
+            unit: self.unit,
+            definition: f,
+            kind: PendingKind::InheritingConstructor { class, via },
+            env,
+        });
+        name
+    }
+
     /// The template arguments of an environment, in a fixed order.
     fn arguments_spelling(&mut self, env: Option<&Env>) -> String {
         let Some(env) = env else {

@@ -59,7 +59,7 @@ mod variable;
 
 pub use alias::Alias;
 pub use arg::Arg;
-pub(crate) use builder::Builder;
+pub(crate) use builder::{Builder, inherits_constructors};
 pub use builtin::Builtin;
 pub use category::Category;
 pub use context::Context;

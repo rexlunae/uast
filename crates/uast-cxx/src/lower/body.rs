@@ -54,6 +54,9 @@ pub(crate) struct Body<'p, 's> {
     /// runs: a subobject's first, where it has virtual bases; otherwise
     /// zero, which makes it a complete object.
     pub(crate) subobject_tag: Option<Expression>,
+    /// In a constructor inherited from a base: that base, the constructor
+    /// that makes it and the arguments passed on to it.
+    pub(crate) forwarded: Option<(EntityId, String, Vec<Expression>)>,
 }
 
 /// The binding of the address a class result is built at.
@@ -85,6 +88,7 @@ impl<'p, 's> Body<'p, 's> {
             end: 0,
             context: None,
             subobject_tag: None,
+            forwarded: None,
         }
     }
 
@@ -95,6 +99,9 @@ impl<'p, 's> Body<'p, 's> {
             PendingKind::DefaultDestructor => return Self::default_destructor(p, pending),
             PendingKind::MemberInitializer => return Self::member_initializer(p, pending),
             PendingKind::GlobalInitializer => return Self::global_initializer(p, pending),
+            PendingKind::InheritingConstructor { class, via } => {
+                return Self::inheriting_constructor(p, pending, class, via);
+            }
             PendingKind::Function => {}
         }
         let def = pending.definition;
