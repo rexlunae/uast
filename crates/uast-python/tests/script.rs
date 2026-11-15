@@ -4833,6 +4833,25 @@ print([type(v).__name__ for v in back[:7]], type(back[1]._identifier).__name__)
 print(back[0] == "abc", back[2], back[3], back[3].tag, back[4], back[5], back[6])
 print(back[7][39]._identifier, type(back[7][39]._identifier).__name__)
 print(blob[:2] == b"\x80\x04", blob.count(b"_extended_attributes"), blob.count(b"Identifier"))
+
+from collections import namedtuple
+
+
+class Label(str):
+    def __str__(self):
+        return "display"
+
+
+class Point(namedtuple("PointBase", "x y")):
+    pass
+
+
+items = []
+pair = Pair((items,))
+items.append(pair)
+v = pickle.loads(pickle.dumps([pair, "after", "after", [], Label("stored"), Point(1, 2)]))
+print(type(v[0]).__name__, v[0][0][0] is v[0], v[1:4], type(v[4]).__name__, v[4] == "stored",
+      type(v[5]).__name__, v[5].x, v[5].y)
 "##,
     )
     .unwrap();
@@ -4849,6 +4868,7 @@ print(blob[:2] == b"\x80\x04", blob.count(b"_extended_attributes"), blob.count(b
         "['Identifier', 'Named', 'Pair', 'Tagged', 'frozenset', 'set', 'bytes'] Identifier\n\
          True (1, 2) [1, 2] t frozenset({'a'}) {3} b'zz'\n\
          n39 Identifier\n\
-         True 1 1\n"
+         True 1 1\n\
+         Pair True ['after', 'after', []] Label True Point 1 2\n"
     );
 }

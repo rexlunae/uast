@@ -36,6 +36,30 @@ def _class_path(obj):
     return module, name
 
 
+def _wrapped(obj, base):
+    """The builtin value `obj` extends, as it is held, not as the class's
+    own conversions (`__str__`, `__iter__`) would give it."""
+    fields = getattr(obj, '__dict__', None)
+    if fields is not None and '$value' in fields:
+        return fields['$value']
+    for kind in (base,) if base is not None else (str, bytes, int, float, tuple):
+        if isinstance(obj, kind):
+            return kind(obj)
+    return obj
+
+
+def _own_hook(cls, obj, name):
+    """What `obj`'s `name` hook gives, when a class of the program defines
+    one (not the builtin type it extends)."""
+    hook = getattr(cls, name, None)
+    if hook is None:
+        return None
+    for base in (str, bytes, int, float, tuple, frozenset, set):
+        if isinstance(obj, base) and hook is getattr(base, name, None):
+            return None
+    return hook(obj)
+
+
 def _find(module, name):
     __import__(module)
     found = sys.modules[module]
@@ -239,7 +263,8 @@ class Pickler:
     def _save_extending(self, obj, cls):
         # An object of a class extending a builtin type (web_idl's
         # `Identifier(str)`), as CPython's copyreg writes it: made again
-        # by the class from the value it extends, then its attributes.
+        # by the class from the value it extends (or what its own
+        # __getnewargs_ex__ or __getnewargs__ gives), then its attributes.
         self._save_class(cls)
         if isinstance(obj, (list, dict)):
             self._w(b')\x81')
@@ -248,16 +273,30 @@ class Pickler:
                 self._batch(iter(obj), b'e', b'a')
             else:
                 self._save_pairs(obj.items())
-        elif isinstance(obj, (set, frozenset)):
-            self._save((list(obj),))
+            self._save_state(obj, extending=True)
+            return
+        if isinstance(obj, (set, frozenset)):
+            self._save((list(_wrapped(obj, set)),))
             self._w(b'R')
-            self._memoize(obj)
         else:
-            for base in (str, bytes, int, float, tuple):
-                if isinstance(obj, base):
-                    self._save((base(obj),))
-                    break
-            self._w(b'\x81')
+            new_args = _own_hook(cls, obj, '__getnewargs_ex__')
+            if new_args is not None:
+                args, kwargs = new_args
+                self._save(tuple(args))
+                self._save(dict(kwargs))
+                self._w(b'\x92')
+            else:
+                args = _own_hook(cls, obj, '__getnewargs__')
+                if args is None:
+                    args = (_wrapped(obj, None),)
+                self._save(tuple(args))
+                self._w(b'\x81')
+        if id(obj) in self._memo:
+            # Made while its arguments were written (they lead back to
+            # it): this copy goes, the one in the memo stands.
+            self._w(b'0')
+            self._get(obj)
+        else:
             self._memoize(obj)
         self._save_state(obj, extending=True)
 
