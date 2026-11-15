@@ -504,3 +504,27 @@ fn a_vector_comparison_is_not_a_boolean() {
         panic!("{errors:?}\n{}", Printer::function(&p.functions[0]));
     }
 }
+
+#[test]
+fn a_call_through_an_address_stays_where_it_is() {
+    // Its result is unused, but the call may have effects.
+    let mut p = program(vec![
+        Statement::Evaluate {
+            value: e(ExpressionKind::CallAddress {
+                address: Box::new(e(ExpressionKind::FunctionAddress { name: "f".into() })),
+                arguments: vec![name("x"), name("y")],
+                return_type: WORD,
+            }),
+        },
+        give(name("x")),
+    ]);
+    p.check().unwrap();
+    p.simplify();
+    p.check().unwrap();
+    assert!(
+        text(&p.functions[0].body).contains("x"),
+        "{}",
+        text(&p.functions[0].body)
+    );
+    assert!(format!("{:?}", p.functions[0].body).contains("CallAddress"));
+}

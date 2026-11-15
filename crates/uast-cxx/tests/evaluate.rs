@@ -2766,3 +2766,82 @@ int main() {
         Ok(10 + 3 + 500 + 1000 + 90000 + 27 + 12 + 2 + 11_000_000 + 600_000_000)
     );
 }
+
+#[test]
+fn copies_read_const_moves_move_arrays_and_calls_read_their_callee_first() {
+    // A defaulted or implicit copy reads the other object's members as
+    // `const`, so `M(const M&)` is chosen over `M(M&)`; a move moves an
+    // array member's elements; a call through a pointer reads the
+    // pointer before its arguments change it; `&f` of an overloaded `f`
+    // is chosen by the pointer it initializes.
+    same(
+        "const_copies_and_callees",
+        r#"
+struct M {
+    int k;
+    M(int v) : k(v) {}
+    M(M&) : k(1) {}
+    M(const M&) : k(2) {}
+    M& operator=(M&) { k = 10; return *this; }
+    M& operator=(const M&) { k = 20; return *this; }
+};
+struct H {
+    M m;
+    H(int v) : m(v) {}
+    H(const H&) = default;
+    H& operator=(const H&) = default;
+};
+struct I { M m; };
+struct T {
+    int n;
+    T(int v) : n(v) {}
+    T(const T& o) : n(o.n + 100) {}
+    T(T&& o) : n(o.n + 1) {}
+};
+struct A { T ts[2] = {T(1), T(2)}; };
+template <class X> X&& move(X& x) { return static_cast<X&&>(x); }
+int twice(int x) { return x * 2; }
+int square(int x) { return x * x; }
+template <class X> struct Bare { using type = X; };
+template <class X> struct Bare<X&> { using type = X; };
+template <class X> X&& fwd(typename Bare<X>::type& x) { return static_cast<X&&>(x); }
+template <class X> X&& declared();
+struct G { int v; int get() { return v; } };
+// `const J&` with `J` a reference is `J`: no `const` reaches `G`.
+template <class J> int through(const J& j) { return fwd<J>(j).get(); }
+template <class J> auto typed() -> decltype(fwd<J>(declared<const J&>()).get()) { return 4; }
+int (*fp)(int) = twice;
+int change() { fp = square; return 3; }
+int over(int x) { return x + 1; }
+int over(double x) { return 7; }
+int main() {
+    int r = 0;
+    H h(5);
+    H g = h;
+    r += g.m.k;
+    g = h;
+    r += g.m.k;
+    I a{M(3)};
+    I b = a;
+    r += b.m.k * 3;
+    b = a;
+    r += b.m.k;
+    A x;
+    A y = move(x);
+    r += y.ts[0].n + y.ts[1].n * 2;
+    A z = y;
+    r += z.ts[0].n;
+    r += fp(change());
+    r += fp(2);
+    int (*p)(int) = &over;
+    int (*q)(double) = &over;
+    r += p(4) + q(1.0);
+    G gv{2};
+    const M cm(3);
+    M dm = cm;
+    r += through<G&>(gv) * 5 + typed<G&>() + dm.k * 7;
+    return r % 251;
+}
+"#,
+    );
+}

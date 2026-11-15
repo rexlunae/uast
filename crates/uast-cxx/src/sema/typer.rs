@@ -619,6 +619,21 @@ impl Sema {
         explicit: Option<&[Arg]>,
         args: &[Typed],
     ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
+        // The candidate's types are read where it is declared: the
+        // caller's requires-expression parameters and locals are not
+        // in scope there, and its own parameters may share their names.
+        let outer = std::mem::take(&mut self.named_types);
+        let r = self.viable_inner(f, explicit, args);
+        self.named_types = outer;
+        r
+    }
+
+    fn viable_inner(
+        &mut self,
+        f: EntityId,
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+    ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
         };
@@ -1295,6 +1310,16 @@ impl Sema {
         let pu = self.unqualified(referee);
         let ac = self.canonical(at);
         let au = self.unqualified(ac);
+        // A reference binds to an object only as qualified as it is, or
+        // more: `M&` not to a `const M`. A scalar prvalue has no
+        // qualifiers to keep.
+        if reference.is_some() && (category != Category::PRValue || self.record_of(au).is_some()) {
+            let (a_const, a_volatile) = self.object_qualifiers(ac);
+            let (r_const, r_volatile) = self.object_qualifiers(referee);
+            if a_const && !r_const || a_volatile && !r_volatile {
+                return None;
+            }
+        }
         if pu == au {
             return Some(0);
         }
@@ -1389,6 +1414,19 @@ impl Sema {
 impl Sema {
     /// The `const` and `volatile` on a canonical type, and the type
     /// without them.
+    /// Whether an object of type `t` is `const` and `volatile`: an
+    /// array is as its elements are.
+    fn object_qualifiers(&mut self, t: TypeId) -> (bool, bool) {
+        let (c, v, inner) = self.qualifiers(t);
+        match *self.ty(inner) {
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                let (ec, ev) = self.object_qualifiers(element);
+                (c || ec, v || ev)
+            }
+            _ => (c, v),
+        }
+    }
+
     fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
         let c = self.canonical(t);
         match *self.ty(c) {

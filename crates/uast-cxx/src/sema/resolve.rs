@@ -198,6 +198,15 @@ impl Sema {
         if !constant && !volatile {
             return ty;
         }
+        // A reference has no qualifiers: `const T&` with `T` a reference
+        // is `T` ([dcl.ref]).
+        let c = self.canonical(ty);
+        if matches!(
+            self.ty(c),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        ) {
+            return ty;
+        }
         if let Type::Qualified {
             inner,
             constant: c,

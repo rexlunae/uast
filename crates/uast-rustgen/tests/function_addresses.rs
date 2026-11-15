@@ -54,9 +54,9 @@ fn function(
     }
 }
 
-/// `twice` called through a pointer kept in a variable, and `store`,
-/// which writes through its pointer argument, called through its
-/// address directly.
+/// `twice` called through a pointer kept in a variable; `store`, which
+/// writes through its pointer argument, called through its address
+/// directly; and C's `abs`, defined elsewhere, through its address.
 fn program() -> Program {
     let twice = function(
         "twice",
@@ -108,14 +108,33 @@ fn program() -> Program {
                         arguments: vec![int(21)],
                         return_type: I32,
                     })),
-                    right: Box::new(name("slot")),
+                    right: Box::new(e(ExpressionKind::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(name("slot")),
+                        right: Box::new(e(ExpressionKind::CallAddress {
+                            address: Box::new(address("abs")),
+                            arguments: vec![int(-4)],
+                            return_type: I32,
+                        })),
+                    })),
                 }),
             },
         ],
     );
     Program {
         functions: vec![twice, store, run],
+        declarations: vec![declaration("abs", DeclarationKind::Function)],
         ..Default::default()
+    }
+}
+
+fn declaration(n: &str, kind: DeclarationKind) -> Declaration {
+    Declaration {
+        name: n.into(),
+        parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+        return_type: I32,
+        span: Span::EMPTY,
+        kind,
     }
 }
 
@@ -146,8 +165,18 @@ fn functions_called_through_their_addresses_run() {
         .unwrap();
     assert_eq!(
         output.status.code(),
-        Some(47),
+        Some(51),
         "{}\n{main}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn a_variadic_function_defined_elsewhere_has_no_address() {
+    let mut p = program();
+    p.declarations = vec![declaration("abs", DeclarationKind::VariadicFunction)];
+    let error = uast_rustgen::compile_program(&p, &HashSet::new(), Some("run"), "addresses")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("variadic"), "{error}");
 }

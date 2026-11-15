@@ -17,6 +17,10 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the function being lowered operates on vectors through a library
     /// that needs the SIMD level passed in (`fearless_simd`).
     pub(crate) needs_simd_level: std::cell::Cell<bool>,
+    /// The functions defined elsewhere whose address is taken: each is
+    /// called through a Rust function that calls it, so every function
+    /// address is of a Rust function.
+    pub(crate) adapted: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -165,6 +169,70 @@ impl<'a> Lowerer<'a> {
             ident(function)?
         } else {
             scoped(&["sys", &identifier(function)?])
+        })
+    }
+
+    /// The Rust function whose address stands for `function`'s: its own,
+    /// or for one defined elsewhere, which Rust calls as `extern "C"`,
+    /// the Rust function calling it, so that every address a call goes
+    /// through is of a Rust function. A variadic one has no such caller.
+    fn addressed(&self, function: &str) -> Result<S> {
+        if self.signatures.contains_key(function) {
+            return ident(function);
+        }
+        let Some(declaration) = self.declared.get(function) else {
+            bail!("the address of `{function}`, which is not defined");
+        };
+        if declaration.kind == uast_semantic::DeclarationKind::VariadicFunction {
+            bail!(
+                "the address of `{function}`, a variadic function defined elsewhere, which no Rust function type calls"
+            );
+        }
+        let adapter = adapter_name(function);
+        if self.signatures.contains_key(adapter.as_str()) {
+            bail!("`{adapter}` is defined, so `{function}`'s address has no caller of its own");
+        }
+        self.adapted.borrow_mut().insert(function.to_string());
+        ident(&adapter)
+    }
+
+    /// The function [`addressed`](Self::addressed) makes for `function`,
+    /// which is defined elsewhere: it passes its parameters on and gives
+    /// what `function` gives.
+    pub(crate) fn adapter(&self, function: &str) -> Result<Function> {
+        let declaration = self
+            .declared
+            .get(function)
+            .with_context(|| format!("`{function}` is not declared"))?;
+        let parameters: Vec<uast_semantic::Parameter> = declaration
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                uast_semantic::Parameter::new(format!("p{i}"), p.value_type, uast_core::Span::EMPTY)
+            })
+            .collect();
+        let call = Expression::new(
+            K::Call {
+                function: function.to_string(),
+                arguments: parameters
+                    .iter()
+                    .map(|p| Expression::new(K::Name(p.name.clone()), uast_core::Span::EMPTY))
+                    .collect(),
+            },
+            uast_core::Span::EMPTY,
+        );
+        let body = if declaration.return_type == ValueType::Unit {
+            vec![Statement::Evaluate { value: call }]
+        } else {
+            vec![Statement::Return { value: call }]
+        };
+        Ok(Function {
+            name: adapter_name(function),
+            parameters,
+            return_type: declaration.return_type,
+            body,
+            span: uast_core::Span::EMPTY,
         })
     }
 
@@ -681,7 +749,9 @@ impl<'a> Lowerer<'a> {
             | K::Assign { .. } => {
                 bail!("a dynamic expression has no Rust form in this lowering")
             }
-            K::FunctionAddress { name } => cast(self.callee(name)?, rust_type(ValueType::Pointer)?),
+            K::FunctionAddress { name } => {
+                cast(self.addressed(name)?, rust_type(ValueType::Pointer)?)
+            }
             K::CallAddress {
                 address,
                 arguments: args,
@@ -909,4 +979,10 @@ impl<'a> Lowerer<'a> {
             }
         })
     }
+}
+
+/// The name of the Rust function that calls `function`, defined
+/// elsewhere, where its address is taken.
+pub(crate) fn adapter_name(function: &str) -> String {
+    format!("{function}__by_address")
 }

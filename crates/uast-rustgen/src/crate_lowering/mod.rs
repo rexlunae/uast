@@ -441,6 +441,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         simd: shape.simd,
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
+        adapted: Default::default(),
     };
     let binary = shape.entry.is_some();
     let mut items = vec![allow_attribute()];
@@ -454,6 +455,13 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         }
         let public = !binary && shape.exported.contains(&f.name);
         items.extend(lowerer.function(f, public, &name)?);
+    }
+    // The callers of functions defined elsewhere whose address is taken.
+    let adapted: Vec<String> = lowerer.adapted.borrow().iter().cloned().collect();
+    for function in adapted {
+        let adapter = lowerer.adapter(&function)?;
+        let name = identifier(&adapter.name)?;
+        items.extend(lowerer.function(&adapter, false, &name)?);
     }
     if let Some(entry) = shape.entry {
         let entry_function = lowerer

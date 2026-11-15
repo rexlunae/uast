@@ -48,6 +48,16 @@ impl<'p, 's> Body<'p, 's> {
         self.special_parameter(f, def)
     }
 
+    /// The type a copy reads a base or member of type `t` from: `const`,
+    /// as the copy's `const T&` parameter makes it; a move's is not.
+    fn source_type(&mut self, t: TypeId, moving: bool) -> TypeId {
+        if moving {
+            t
+        } else {
+            self.p.sema.qualify(t, true, false)
+        }
+    }
+
     /// When `f`'s one parameter is a reference to class `def`: whether
     /// it is an rvalue reference.
     pub(crate) fn special_parameter(&mut self, f: EntityId, def: EntityId) -> Option<bool> {
@@ -255,6 +265,7 @@ impl<'p, 's> Body<'p, 's> {
         };
         let mut given: HashMap<EntityId, (Init, usize)> = HashMap::new();
         for (bdef, b, address) in body.direct_base_places(def, name(THAT), at)? {
+            let b = body.source_type(b, moving);
             let op = Operand::Object(Lvalue::Memory(address), b, category);
             given.insert(bdef, (Init::Operand(op, at), at));
         }
@@ -266,6 +277,7 @@ impl<'p, 's> Body<'p, 's> {
                 .base_path(class, vt)
                 .ok_or_else(|| LowerError::at(at, "a virtual base not found"))?;
             let address = body.base_address(name(THAT), path, at)?;
+            let vt = body.source_type(vt, moving);
             let op = Operand::Object(Lvalue::Memory(address), vt, category);
             given.insert(v, (Init::Operand(op, at), at));
         }
@@ -285,7 +297,7 @@ impl<'p, 's> Body<'p, 's> {
                     let address = body.load(&place, pointer, at)?;
                     Operand::Object(Lvalue::Memory(address), r, Category::LValue)
                 }
-                _ => Operand::Object(place, ty, category),
+                _ => Operand::Object(place, body.source_type(ty, moving), category),
             };
             given.insert(c, (Init::Operand(op, at), at));
         }
@@ -333,7 +345,8 @@ impl<'p, 's> Body<'p, 's> {
         let from = body.direct_base_places(def, name(THAT), at)?;
         for ((_, b, target), (_, _, source)) in to.into_iter().zip(from) {
             let left = Operand::Object(Lvalue::Memory(target), b, Category::LValue);
-            let right = Operand::Object(Lvalue::Memory(source), b, category);
+            let from = body.source_type(b, moving);
+            let right = Operand::Object(Lvalue::Memory(source), from, category);
             body.overloaded("operator=", vec![left, right], at, &mut statements)?;
         }
         for c in body.p.sema.entity(def).children.clone() {
@@ -367,7 +380,8 @@ impl<'p, 's> Body<'p, 's> {
                 }
                 _ if body.class_definition(ty).is_some() => {
                     let left = Operand::Object(target, ty, Category::LValue);
-                    let right = Operand::Object(source, ty, category);
+                    let from = body.source_type(ty, moving);
+                    let right = Operand::Object(source, from, category);
                     body.overloaded("operator=", vec![left, right], at, &mut statements)?;
                 }
                 _ => {

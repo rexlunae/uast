@@ -1115,7 +1115,7 @@ impl Body<'_, '_> {
             }
             // A copy of an array of the same type (a lambda's capture):
             // element by element, each as its type copies.
-            Init::Operand(Operand::Object(place, from, _), op_at)
+            Init::Operand(Operand::Object(place, from, category), op_at)
                 if {
                     let f = self.p.sema.canonical(from);
                     let f = self.p.sema.unqualified(f);
@@ -1134,6 +1134,20 @@ impl Body<'_, '_> {
                 if self.element_class(element).is_none() {
                     return self.copy_bytes(base, source, element_size * size, at, out);
                 }
+                // Each element is read as the array is: `const` from a
+                // `const` array, and moved from one that is moved.
+                let f = self.p.sema.canonical(from);
+                let read_only = matches!(self.p.sema.ty(f), Type::Qualified { constant: true, .. });
+                let item_type = match self.p.sema.ty(self.p.sema.unqualified(f)).clone() {
+                    Type::ConstantArray { element: e, .. } => e,
+                    _ => element,
+                };
+                let item_type = self.p.sema.qualify(item_type, read_only, false);
+                let item_category = if category == Category::LValue {
+                    Category::LValue
+                } else {
+                    Category::XValue
+                };
                 for i in 0..size {
                     let offset = constant(
                         (i * element_size) as i128,
@@ -1145,7 +1159,7 @@ impl Body<'_, '_> {
                         source.clone(),
                         offset,
                     ));
-                    let item = Operand::Object(from_element, element, Category::LValue);
+                    let item = Operand::Object(from_element, item_type, item_category);
                     let target = element_at(i)?;
                     self.initialize(&target, element, Init::Operand(item, op_at), at, out)?;
                 }

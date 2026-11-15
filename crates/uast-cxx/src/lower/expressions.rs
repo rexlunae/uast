@@ -695,14 +695,20 @@ impl Body<'_, '_> {
                         let p = self.p.sema.intern(Type::Pointer(t));
                         Ok(Operand::Value(self.address(&place), p))
                     }
+                    // `&f` of one function is its address; of several, or
+                    // of a template, the set stays to be chosen from by
+                    // the pointer or reference it initializes, as `f` is.
                     Operand::Overload {
-                        candidates,
+                        ref candidates,
                         object: None,
                         ..
-                    } => {
-                        let (address, pointer) = self.sole_function(&candidates, at)?;
-                        Ok(Operand::Value(address, pointer))
-                    }
+                    } => match candidates.as_slice() {
+                        [f] if !self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty()) => {
+                            let (address, pointer) = self.sole_function(candidates, at)?;
+                            Ok(Operand::Value(address, pointer))
+                        }
+                        _ => Ok(operand),
+                    },
                     Operand::Object(place, t, _)
                         if {
                             let c = self.p.sema.canonical(t);
@@ -1339,6 +1345,9 @@ impl Body<'_, '_> {
                         // points to.
                         other => match self.called_address(other, at)? {
                             Some((address, function)) => {
+                                // The callee is read before the arguments
+                                // are evaluated, which may change it.
+                                let address = self.kept(address, ValueType::Pointer, out);
                                 let args = self.arguments(&items, out)?;
                                 self.call_address(address, function, args, at, out)?
                             }

@@ -227,7 +227,10 @@ pub(crate) fn count(expression: &Expression, name: &str) -> usize {
 pub(crate) fn calls(expression: &Expression) -> bool {
     let mut found = false;
     each(expression, &mut |e| {
-        found |= matches!(e.kind, ExpressionKind::Call { .. });
+        found |= matches!(
+            e.kind,
+            ExpressionKind::Call { .. } | ExpressionKind::CallAddress { .. }
+        );
     });
     found
 }

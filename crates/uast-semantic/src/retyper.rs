@@ -1,4 +1,4 @@
-use crate::names::{bodies_mut, each_statement, expressions, expressions_mut};
+use crate::names::{bodies_mut, each, each_statement, expressions, expressions_mut};
 use crate::read_kind::ReadKind;
 use crate::{Expression, ExpressionKind, Function, Program, Signedness, Statement, ValueType};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -163,7 +163,8 @@ impl Retyper {
         loop {
             let mut changed = false;
             for step in steps {
-                let changes = step(program);
+                let mut changes = step(program);
+                Self::keep_addressed(program, &mut changes);
                 if changes.values().all(BTreeMap::is_empty) {
                     continue;
                 }
@@ -309,6 +310,36 @@ impl Retyper {
                 .extend(pointers.into_iter().map(|name| (name, ValueType::Pointer)));
         }
         changes
+    }
+
+    /// Drops the changes to the parameters of functions whose address is
+    /// taken: a call through an address passes what the function's type
+    /// says, so the type stays as it is.
+    fn keep_addressed(program: &Program, changes: &mut Changes) {
+        let mut addressed = HashSet::new();
+        let mut visit = |statement: &Statement| {
+            for e in expressions(statement) {
+                each(e, &mut |e| {
+                    if let ExpressionKind::FunctionAddress { name } = &e.kind {
+                        addressed.insert(name.clone());
+                    }
+                });
+            }
+        };
+        each_statement(&program.body, &mut visit);
+        for function in &program.functions {
+            each_statement(&function.body, &mut visit);
+        }
+        for (index, function) in program.functions.iter().enumerate() {
+            if !addressed.contains(&function.name) {
+                continue;
+            }
+            if let Some(changed) = changes.get_mut(&Some(index)) {
+                for parameter in &function.parameters {
+                    changed.remove(&parameter.name);
+                }
+            }
+        }
     }
 
     /// Gives each changed variable its new type: its binding or parameter declares it,
