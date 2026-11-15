@@ -4762,6 +4762,20 @@ class Pair(tuple):
 print(hash((Frozen([1]),)) == hash((Frozen([1]),)),
       hash((Pair((a, 1)),)) == hash((Pair((b, 1)),)),
       hash(Frozen([a])) == hash(Frozen([b])))
+
+
+class Item(object):
+    def __eq__(self, other):
+        return isinstance(other, Item)
+
+    def __hash__(self):
+        return 7
+
+
+p = Pair((Item(),))
+before = hash((p,))
+hash(p)
+print(before == hash((p,)), hash((p,)) == hash((Pair((Item(),)),)))
 "##,
     )
     .unwrap();
@@ -4775,6 +4789,6 @@ print(hash((Frozen([1]),)) == hash((Frozen([1]),)),
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\nTrue True True\n"
+        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\nTrue True True\nTrue True\n"
     );
 }
