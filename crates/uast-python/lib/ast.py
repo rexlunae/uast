@@ -156,6 +156,47 @@ TypeVar = _define('TypeVar', ('name', 'bound', 'default_value'), type_param)
 ParamSpec = _define('ParamSpec', ('name', 'default_value'), type_param)
 TypeVarTuple = _define('TypeVarTuple', ('name', 'default_value'), type_param)
 
+_SIMPLE_ESCAPES = {'\n': '', '\\': '\\', "'": "'", '"': '"', 'a': '\a', 'b': '\b',
+                   'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+_HEX_ESCAPES = {'x': 2, 'u': 4, 'U': 8}
+
+
+def _unescaped(text):
+    """`text`, a piece of a string literal's body, with its escapes read as
+    a literal's are; one that is no escape (`\\{`, or a backslash ending the
+    piece) keeps its backslash."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c != '\\' or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        e = text[i + 1]
+        if e in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[e])
+            i += 2
+        elif e in '01234567':
+            j = i + 1
+            while j < n and j < i + 4 and text[j] in '01234567':
+                j += 1
+            out.append(chr(int(text[i + 1:j], 8)))
+            i = j
+        elif e in _HEX_ESCAPES:
+            digits = text[i + 2:i + 2 + _HEX_ESCAPES[e]]
+            out.append(chr(int(digits, 16)))
+            i += 2 + len(digits)
+        elif e == 'N' and i + 2 < n and text[i + 2] == '{':
+            close = text.index('}', i + 3)
+            import unicodedata
+            out.append(unicodedata.lookup(text[i + 3:close]))
+            i = close + 1
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
 _BINARY = {
     '+': Add,
     '-': Sub,
@@ -497,21 +538,10 @@ class _Reader:
     def _spec_text(self, start, end, quoting):
         """Literal text of a format spec, with its escapes read unless the
         string is raw."""
-        prefix, quote = quoting
+        prefix, _ = quoting
         text = self._data[start:end].decode()
         if 'r' not in prefix.lower():
-            # A lone backslash before a nested field (`\{`) is no escape and
-            # stands for itself; doubled, it ends the piece as one.
-            trailing = len(text) - len(text.rstrip('\\'))
-            if trailing % 2:
-                text += '\\'
-            # The piece is read as a literal of its own, quoted by a quote
-            # it does not hold.
-            for q in ("'", '"', "'" * 3, '"' * 3):
-                if q not in text:
-                    quote = q
-                    break
-            text = literal_eval(prefix + quote + text + quote)
+            text = _unescaped(text)
         return self.place(Constant(text, None), start, end)
 
     def place(self, made, start, end):
