@@ -273,7 +273,9 @@ class PackagePath(str):
         return self.dist.locate_file(str(self))
 
     def read_text(self, encoding="utf-8"):
-        return self.read_binary().decode(encoding)
+        # As a file opened in text mode reads it: universal newlines.
+        text = self.read_binary().decode(encoding or "utf-8")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
 
     def read_binary(self):
         # A file of a distribution in a zip archive is read from it.

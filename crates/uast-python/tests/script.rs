@@ -4880,7 +4880,7 @@ z = zipfile.ZipFile(os.path.join(root, "zipped.zip"), "w")
 z.writestr("Zipped-2.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: Zipped\nVersion: 2.0\n")
 z.writestr("Zipped-2.0.dist-info/entry_points.txt", "[mako.cache]\nz = os:getcwd\n")
 z.writestr("Zipped-2.0.dist-info/RECORD", "zipped/__init__.py,,\nZipped-2.0.dist-info/RECORD,,\n")
-z.writestr("zipped/__init__.py", "z = 2\n")
+z.writestr("zipped/__init__.py", "z = 2\r\ny = 3\rx = 4\n")
 z.close()
 here = root
 sys.path.insert(0, os.path.join(here, "site"))
@@ -4897,7 +4897,7 @@ j = md.metadata("demo-pkg").json
 print(j["requires_dist"], j["keywords"], j["name"])
 print(sorted((k, v) for k, v in md.packages_distributions().items() if k in ("demo", "old_egg")))
 zf = md.files("zipped")
-print([str(f) for f in zf], zf[0].read_text(), zf[0].read_binary())
+print([str(f) for f in zf], repr(zf[0].read_text()), zf[0].read_binary(), repr(zf[0].read_text(encoding=None)))
 "##,
     )
     .unwrap();
@@ -4911,6 +4911,6 @@ print([str(f) for f in zf], zf[0].read_text(), zf[0].read_binary())
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "['demo/__init__.py', 'demo/a,b.txt', 'Demo_Pkg-1.2.dist-info/RECORD'] sha256 abc 12 None None\nx = 1\n True\n2.0 ['z']\n3.0 Flat\n['six', 'cython; extra == \"fast\"', 'old; (python_version < \"3\") and extra == \"web\"', 'pywin32; sys_platform == \"win32\"']\n['old_egg/__init__.py']\n['six'] ['a', 'b'] Demo-Pkg\n[('demo', ['Demo-Pkg']), ('old_egg', ['Old-Egg'])]\n['zipped/__init__.py', 'Zipped-2.0.dist-info/RECORD'] z = 2\n b'z = 2\\n'\n"
+        "['demo/__init__.py', 'demo/a,b.txt', 'Demo_Pkg-1.2.dist-info/RECORD'] sha256 abc 12 None None\nx = 1\n True\n2.0 ['z']\n3.0 Flat\n['six', 'cython; extra == \"fast\"', 'old; (python_version < \"3\") and extra == \"web\"', 'pywin32; sys_platform == \"win32\"']\n['old_egg/__init__.py']\n['six'] ['a', 'b'] Demo-Pkg\n[('demo', ['Demo-Pkg']), ('old_egg', ['Old-Egg'])]\n['zipped/__init__.py', 'Zipped-2.0.dist-info/RECORD'] 'z = 2\\ny = 3\\nx = 4\\n' b'z = 2\\r\\ny = 3\\rx = 4\\n' 'z = 2\\ny = 3\\nx = 4\\n'\n"
     );
 }
