@@ -144,6 +144,14 @@ impl<'p, 's> Body<'p, 's> {
         if let Returns::Object(_) = returns {
             parameters.push(Parameter::new(RESULT, ValueType::Pointer, Span::EMPTY));
         }
+        // A lambda's body sees the types of the enclosing locals it names
+        // only in unevaluated operands, below its parameters; their
+        // bindings exist nowhere, so nothing that runs may read them.
+        if let Some(class) = uncaptured_locals(&body, def) {
+            for local in class {
+                body.declare(local);
+            }
+        }
         let ctx = body.ctx.clone();
         for (t, i, element) in body.expanded_parameters(&ft.parameters, &ctx) {
             let parameter = &ft.parameters[i];
@@ -169,14 +177,6 @@ impl<'p, 's> Body<'p, 's> {
                 },
                 None if parameter.name.is_some() => body.declare(local),
                 None => {}
-            }
-        }
-        // A lambda's body sees the types of the enclosing locals it names
-        // only in unevaluated operands; their bindings exist nowhere, so
-        // nothing that runs may read them.
-        if let Some(class) = uncaptured_locals(&body, def) {
-            for local in class {
-                body.declare(local);
             }
         }
         // A pack of no elements is still a pack.

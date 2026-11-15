@@ -175,7 +175,11 @@ impl Sema {
                 continue;
             }
             let name = self.tokens[i - 1].text.clone();
-            let found = self.lookup(&name, scope);
+            let found: Vec<EntityId> = self
+                .lookup(&name, scope)
+                .into_iter()
+                .flat_map(|f| self.follow(f))
+                .collect();
             if !found.is_empty() && !found.iter().any(|f| self.is_template_entity(*f)) {
                 comparisons.insert(i);
             }

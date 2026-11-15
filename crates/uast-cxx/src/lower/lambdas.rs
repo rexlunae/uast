@@ -124,14 +124,15 @@ impl Body<'_, '_> {
                 .collect();
             // Names the body declares itself are its own after their
             // declarations.
-            let declared = self.p.sema.declarations_in(lambda.body.clone());
+            let declared = self.body_declarations(lambda.body.clone())?;
             let unevaluated = self.unevaluated_in(lambda.body.clone())?;
             for i in lambda.body.clone() {
                 // A name only in an unevaluated operand (`sizeof(x)`) is
                 // not captured; its type is all the body sees of it.
                 if unevaluated.iter().any(|r| r.contains(&i)) {
                     let n = self.p.sema.tokens[i].text.clone();
-                    if let Some(local) = self.local(&n).cloned()
+                    if !parameters.contains(&n)
+                        && let Some(local) = self.local(&n).cloned()
                         && !uncaptured.iter().any(|l: &Local| l.name == n)
                     {
                         uncaptured.push(local);
@@ -151,7 +152,9 @@ impl Body<'_, '_> {
                 let n = t.text.clone();
                 if parameters.contains(&n)
                     || captures.iter().any(|c| c.name == n)
-                    || declared.iter().any(|(d, at)| *d == n && *at <= i)
+                    || declared
+                        .iter()
+                        .any(|(d, scope)| *d == n && scope.contains(&i))
                 {
                     continue;
                 }
@@ -167,6 +170,78 @@ impl Body<'_, '_> {
         // Those also captured are the closure's members.
         uncaptured.retain(|l| !captures.iter().any(|c| c.name == l.name));
         Ok((captures, uncaptured))
+    }
+
+    /// The names a lambda's body (`body`, braces included) declares, each
+    /// with where it is in scope: from its declarator to the end of its
+    /// block.
+    fn body_declarations(&self, body: Tokens) -> Result<Vec<(Rc<str>, Tokens)>> {
+        let mut out = vec![];
+        for (name, at) in self.p.sema.declarations_in(body.clone()) {
+            if !self.declares(body.start, at) {
+                continue;
+            }
+            // The innermost block open at the declarator.
+            let mut depth = 0i32;
+            let mut open = body.start;
+            for i in (body.start..at).rev() {
+                match self.text(i) {
+                    "}" => depth += 1,
+                    "{" if depth == 0 => {
+                        open = i;
+                        break;
+                    }
+                    "{" => depth -= 1,
+                    _ => {}
+                }
+            }
+            let close = self.matching(open)?;
+            out.push((name, at..close));
+        }
+        Ok(out)
+    }
+
+    /// Whether the name at `at` is a declarator: what comes before it in
+    /// its statement is a type (names, `::`, template arguments, `*`, `&`,
+    /// cv-qualifiers), not an expression such as `return a * b`.
+    fn declares(&self, start: usize, at: usize) -> bool {
+        let mut first = at;
+        let mut depth = 0i32;
+        while first > start + 1 {
+            match self.text(first - 1) {
+                "{" | ";" | "}" if depth == 0 => break,
+                // A `for`'s or `if`'s own declaration, or a nested
+                // lambda's parameter; inside any other parentheses, an
+                // expression.
+                "(" if depth == 0 => {
+                    let before = if first >= 2 { self.text(first - 2) } else { "" };
+                    if matches!(before, "for" | "if" | "while" | "switch" | "]") {
+                        break;
+                    }
+                    return false;
+                }
+                ")" | "]" => depth += 1,
+                "(" | "[" => depth -= 1,
+                _ => {}
+            }
+            first -= 1;
+        }
+        let head = self.text(first);
+        if matches!(
+            head,
+            "return" | "co_return" | "co_yield" | "throw" | "case" | "else" | "delete" | "new"
+        ) || self.local(head).is_some()
+        {
+            return false;
+        }
+        (first..at).all(|i| {
+            let t = &self.p.sema.tokens[i];
+            t.kind == TokenKind::Identifier
+                || matches!(
+                    &*t.text,
+                    "::" | "<" | ">" | ">>" | "," | "*" | "&" | "&&" | "..."
+                )
+        })
     }
 
     /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,

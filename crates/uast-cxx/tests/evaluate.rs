@@ -1623,6 +1623,11 @@ int copies = 0;
 struct C { C() {} C(const C&) { ++copies; } int v = 4; };
 int counter() { static int s = 3; auto g = [=] { return ++s; }; g(); return s; }
 struct W { operator int() const { return 3; } };
+int n0 = 1;
+int bounded[] = {n0 < 2, 3 > 2};
+namespace q { template <class A, class B> int f2() { return 1; } }
+using q::f2;
+int called[] = {f2<int, int>()};
 int main() {
     int r = run([] { return 1; }) + 10 * run([] { return 2; });
     C c;
@@ -1638,6 +1643,10 @@ int main() {
     r += n << (n = 1, w);
     int a[] = {n < 2, 3 > 2};
     r += (int)(sizeof(a) / sizeof(int)) * 3;
+    r += (int)(sizeof(bounded) / sizeof(int)) * 5 + (int)(sizeof(called) / sizeof(int)) * 9;
+    int p = 6, q = 7;
+    r += [=] { return p * q; }() + [=] { { int x = 1; (void)x; } return x; }();
+    r += [=](long x) { return (int)sizeof(x) + (int)x; }(2) * 11;
     return (r + x) % 251;
 }
 "#,

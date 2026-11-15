@@ -989,24 +989,33 @@ impl Evaluator<'_> {
         };
         if prefix.parts.is_empty() && !prefix.global {
             let found = self.sema.lookup(ident, self.ctx.scope);
-            return found.iter().any(|f| self.sema.is_template_entity(*f));
+            return self.any_template(found);
         }
         let ctx = self.ctx.clone();
         match self.sema.resolve_name(prefix, &ctx) {
             Some((Found::Entity(s), _)) => {
                 let found = self.sema.lookup_in(s, ident);
-                found.iter().any(|f| self.sema.is_template_entity(*f))
+                self.any_template(found)
             }
             Some((Found::Type(t), _)) => match self.sema.record_of(t) {
                 Some(r) => {
                     let def = self.sema.definition(r).unwrap_or(r);
                     let found = self.sema.lookup_in(def, ident);
-                    found.iter().any(|f| self.sema.is_template_entity(*f))
+                    self.any_template(found)
                 }
                 None => true,
             },
             None => false,
         }
+    }
+
+    /// Whether any of `found`, using-declarations followed, is a template.
+    fn any_template(&mut self, found: Vec<super::EntityId>) -> bool {
+        let followed: Vec<super::EntityId> = found
+            .into_iter()
+            .flat_map(|f| self.sema.follow(f))
+            .collect();
+        followed.iter().any(|f| self.sema.is_template_entity(*f))
     }
 
     /// A call of a constant function: `f()`, `T::max()`, `bit_ceil(n)`.
