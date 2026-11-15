@@ -213,7 +213,12 @@ impl Sema {
             pattern: Some(pattern),
         };
         match provisional {
-            Some(id) => *self.entity_mut(id) = entity,
+            Some(id) => {
+                *self.entity_mut(id) = entity;
+                // What was worked out about it while it was incomplete
+                // (no bases, no layout) is not what it is.
+                self.forget(id);
+            }
             None => {
                 self.push(entity);
             }
@@ -224,6 +229,19 @@ impl Sema {
             .by_arguments
             .insert(args, id);
         id
+    }
+
+    /// Drops what is kept about class `id`, worked out from what it was
+    /// before it was completed.
+    fn forget(&mut self, id: EntityId) {
+        self.scopes.remove(&id);
+        self.definitions.remove(&id);
+        self.layouts.remove(&id);
+        self.values.remove(&id);
+        self.resolved_bases.remove(&id);
+        self.virtual_bases.remove(&id);
+        self.outer_parameters.remove(&id);
+        self.implicit_guides.remove(&id);
     }
 
     /// A specialization of class template `template` for `args` that is

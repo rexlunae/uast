@@ -2064,6 +2064,90 @@ int main() { return X<int>::value; }
 }
 
 #[test]
+fn a_specialization_completed_after_its_constraint_keeps_its_bases() {
+    // The constraint deduces against the incomplete class, which has no
+    // bases yet; once complete, its layout and conversions have them.
+    same(
+        "completed_specialization_bases",
+        r#"
+template <class T> struct Base { int n; };
+template <class T> int probe(Base<T>*);
+char probe(...);
+template <class T> struct X : Base<T> {};
+template <class T> requires (sizeof(probe((X<T>*)nullptr)) == 1)
+struct X<T> : Base<T> { int m; };
+int main() {
+    X<int> x;
+    x.n = 3;
+    x.m = 4;
+    Base<int>* b = &x;
+    return (int)sizeof(X<int>) * 10 + b->n;
+}
+"#,
+    );
+}
+
+#[test]
+fn lambdas_capture_this_only_for_their_own_class_qualified_members() {
+    same(
+        "lambda_qualified_other_class",
+        r#"
+struct Other { static constexpr int v = 40; };
+struct B { int w = 5; };
+struct C : B {
+    int v = 3;
+    int run() {
+        auto o = [=] { return Other::v; };
+        auto b = [=] { return B::w; };
+        return o() + b() * 2 + (int)sizeof(o) * 100 + (int)(sizeof(b) == sizeof(void*)) * 1000;
+    }
+};
+int main() { return C().run() % 251; }
+"#,
+    );
+}
+
+#[test]
+fn temporaries_made_in_one_branch_of_a_conditional_die_only_if_it_ran() {
+    // Chromium's `LOG(severity)`: the message, a temporary with a
+    // destructor, is made only when the severity is on.
+    same(
+        "conditional_temporaries",
+        r#"
+int logged = 0;
+int destroyed = 0;
+struct Stream { int n = 0; };
+Stream& operator<<(Stream& s, int v) { s.n += v; return s; }
+struct LogMessage {
+    Stream s;
+    int severity;
+    LogMessage(int severity) : severity(severity) {}
+    virtual ~LogMessage() { logged += s.n * severity; ++destroyed; }
+    Stream& stream() { return s; }
+};
+struct Voidify { void operator&(Stream&) {} };
+bool on(int severity) { return severity >= 2; }
+#define LOG(severity) !(on(severity)) ? (void)0 : Voidify() & LogMessage(severity).stream()
+struct Tmp {
+    int v;
+    Tmp(int v) : v(v) {}
+    ~Tmp() { destroyed += 100 * v; }
+    int get() const { return v; }
+};
+int main() {
+    LOG(1) << 5;
+    LOG(3) << 7 << 1;
+    for (int i = 0; i < 4; ++i) LOG(i) << i;
+    int x = 0;
+    x += x == 0 ? Tmp(2).get() : Tmp(3).get();
+    x += x > 100 ? Tmp(4).get() : (x > 1 ? Tmp(5).get() : Tmp(6).get());
+    return (logged + destroyed + x * 1000) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

@@ -178,7 +178,7 @@ impl Body<'_, '_> {
                     let through_object = s >= 1 && matches!(self.text(s - 1), "." | "->" | "::");
                     if !through_object
                         && !captures.iter().any(|c| &*c.name == "this")
-                        && self.names_enclosing_member(&n)
+                        && self.qualifies_enclosing_member(s..i + 1)
                     {
                         let c = self.captured_this(i)?;
                         captures.push(c);
@@ -362,6 +362,75 @@ impl Body<'_, '_> {
                 EntityKind::Function(f) => !f.is_static,
                 _ => false,
             })
+    }
+
+    /// Whether the qualified name `r` (`C::v`) names a non-static member
+    /// of the class of the object the body runs on, or of one of its
+    /// bases.
+    fn qualifies_enclosing_member(&mut self, r: Tokens) -> bool {
+        if !self.has_enclosing_object() {
+            return false;
+        }
+        let Some(class) = self.enclosing_class() else {
+            return false;
+        };
+        let Some(enclosing) = self.class_definition(class) else {
+            return false;
+        };
+        let (pos, end) = (self.pos, self.end);
+        self.pos = r.start;
+        self.end = r.end;
+        let name = self.read_name();
+        let read_all = self.pos == r.end;
+        (self.pos, self.end) = (pos, end);
+        let Ok(name) = name else {
+            return false;
+        };
+        if !read_all {
+            return false;
+        }
+        let ctx = self.ctx.clone();
+        let Some((crate::sema::Found::Entity(e), _)) = self.p.sema.resolve_name(&name, &ctx) else {
+            return false;
+        };
+        let members: Vec<_> = self
+            .p
+            .sema
+            .overloads(e)
+            .into_iter()
+            .chain(std::iter::once(e))
+            .flat_map(|m| self.p.sema.follow(m))
+            .collect();
+        members.into_iter().any(|m| {
+            let non_static = match &self.p.sema.entity(m).kind {
+                EntityKind::Field(_) => true,
+                EntityKind::Function(f) => !f.is_static,
+                _ => false,
+            };
+            non_static
+                && self
+                    .p
+                    .sema
+                    .entity(m)
+                    .parent
+                    .is_some_and(|p| self.is_or_derives_from(enclosing, p))
+        })
+    }
+
+    /// Whether class `def` is class `base` or derives from it.
+    fn is_or_derives_from(
+        &mut self,
+        def: crate::sema::EntityId,
+        base: crate::sema::EntityId,
+    ) -> bool {
+        if def == base {
+            return true;
+        }
+        let bases = self.p.sema.bases(def);
+        bases.iter().any(|b| {
+            self.class_definition(*b)
+                .is_some_and(|d| self.is_or_derives_from(d, base))
+        })
     }
 
     /// The object a member function's body runs on, and its class: in a
