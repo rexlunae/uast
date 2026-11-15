@@ -1,16 +1,34 @@
-"""Formatting exceptions, after Python's traceback. Frames are not
-objects here, so the stack shows only the exception itself."""
+"""Formatting exceptions, after Python's traceback. A traceback holds
+the file and line of each call, not the function's name or the source
+line, so a frame is shown as `File "...", line N`."""
 
 import sys
 
+_sentinel = object()
+
 
 def _value_of(exc, value):
-    if value is None and isinstance(exc, BaseException):
+    if (value is None or value is _sentinel) and isinstance(exc, BaseException):
         return exc
-    return value
+    return None if value is _sentinel else value
 
 
-def format_exception_only(exc, value=None):
+def _traceback_of(exc, value, tb):
+    """The traceback to show: the one given (None shows no frames), or,
+    for an exception given alone, its own; the one of the exception being
+    handled stands in for its own while it is handled."""
+    if tb is not _sentinel:
+        return tb
+    value = _value_of(exc, value)
+    tb = getattr(value, "__traceback__", None)
+    if tb is None and value is not None:
+        _, handled, handled_tb = sys.exc_info()
+        if handled is value:
+            tb = handled_tb
+    return tb
+
+
+def format_exception_only(exc, value=_sentinel):
     value = _value_of(exc, value)
     if value is None:
         return ["%s\n" % getattr(exc, "__name__", exc)]
@@ -19,36 +37,42 @@ def format_exception_only(exc, value=None):
     return ["%s: %s\n" % (name, text) if text else "%s\n" % name]
 
 
-def format_exception(exc, value=None, tb=None, limit=None, chain=True):
+def format_exception(exc, value=_sentinel, tb=_sentinel, limit=None, chain=True):
+    tb = _traceback_of(exc, value, tb)
     value = _value_of(exc, value)
-    return ["Traceback (most recent call last):\n"] + format_exception_only(type(value), value)
+    made = TracebackException(type(value), value, tb, limit=limit, compact=True)
+    return list(made.format(chain=chain))
 
 
 def format_exc(limit=None, chain=True):
-    _, value, _ = sys.exc_info()
+    _, value, tb = sys.exc_info()
     if value is None:
         return "NoneType: None\n"
-    return "".join(format_exception(value))
+    return "".join(format_exception(type(value), value, tb, limit))
 
 
-def print_exception(exc, value=None, tb=None, limit=None, file=None, chain=True):
-    (file or sys.stderr).write("".join(format_exception(exc, value, tb)))
+def print_exception(exc, value=_sentinel, tb=_sentinel, limit=None, file=None, chain=True):
+    (file or sys.stderr).write("".join(format_exception(exc, value, tb, limit)))
 
 
 def print_exc(limit=None, file=None, chain=True):
-    (file or sys.stderr).write(format_exc())
+    (file or sys.stderr).write(format_exc(limit))
 
 
 def format_tb(tb, limit=None):
-    return []
+    return extract_tb(tb, limit).format()
+
+
+def print_tb(tb, limit=None, file=None):
+    (file or sys.stderr).write("".join(format_tb(tb, limit)))
 
 
 def extract_tb(tb, limit=None):
-    return []
+    return StackSummary.extract(walk_tb(tb), limit=limit)
 
 
 def extract_stack(f=None, limit=None):
-    return []
+    return StackSummary()
 
 
 def format_stack(f=None, limit=None):
@@ -82,7 +106,7 @@ class TracebackException:
             _seen = set()
         _seen.add(id(exc_value))
         self.exc_type = exc_type
-        self.stack = StackSummary()
+        self.stack = StackSummary.extract(walk_tb(exc_traceback), limit=limit)
         self._str = "" if exc_value is None else str(exc_value)
         self.__notes__ = getattr(exc_value, "__notes__", None)
         self.__cause__ = None
@@ -94,16 +118,17 @@ class TracebackException:
         cause = getattr(exc_value, "__cause__", None)
         if cause is not None and id(cause) not in _seen:
             self.__cause__ = TracebackException(
-                type(cause), cause, None, limit=limit, _seen=_seen)
+                type(cause), cause, getattr(cause, "__traceback__", None), limit=limit, _seen=_seen)
         context = getattr(exc_value, "__context__", None)
         if context is not None and id(context) not in _seen:
             if not (compact and (self.__cause__ is not None or self.__suppress_context__)):
                 self.__context__ = TracebackException(
-                    type(context), context, None, limit=limit, _seen=_seen)
+                    type(context), context, getattr(context, "__traceback__", None),
+                    limit=limit, _seen=_seen)
 
     @classmethod
     def from_exception(cls, exc, *args, **kwargs):
-        return cls(type(exc), exc, exc.__traceback__, *args, **kwargs)
+        return cls(type(exc), exc, _traceback_of(exc, _sentinel, _sentinel), *args, **kwargs)
 
     @property
     def exc_type_str(self):
@@ -137,8 +162,9 @@ class TracebackException:
             elif self.__context__ is not None and not self.__suppress_context__:
                 yield from self.__context__.format(chain=chain)
                 yield _context_message
-        yield "Traceback (most recent call last):\n"
-        yield from self.stack.format()
+        if self.stack:
+            yield "Traceback (most recent call last):\n"
+            yield from self.stack.format()
         yield from self.format_exception_only()
 
     def print(self, *, file=None, chain=True):
@@ -177,7 +203,17 @@ class StackSummary(list):
     @classmethod
     def extract(klass, frame_gen, *, limit=None, lookup_lines=True,
                 capture_locals=False):
-        return klass()
+        result = klass()
+        for frame, lineno in frame_gen:
+            code = frame.f_code
+            result.append(FrameSummary(code.co_filename, lineno, code.co_name))
+        # As Python's: the first `limit` frames, or the last `-limit`.
+        if limit is not None:
+            if limit >= 0:
+                del result[limit:]
+            else:
+                del result[:len(result) + limit]
+        return result
 
     @classmethod
     def from_list(klass, a_list):
@@ -191,8 +227,11 @@ class StackSummary(list):
         return result
 
     def format_frame_summary(self, frame_summary):
-        row = '  File "%s", line %s, in %s\n' % (
-            frame_summary.filename, frame_summary.lineno, frame_summary.name)
+        row = '  File "%s", line %s' % (frame_summary.filename, frame_summary.lineno)
+        # A frame taken from a traceback has no function name here.
+        if frame_summary.name and frame_summary.name != "<unknown>":
+            row += ", in %s" % frame_summary.name
+        row += "\n"
         if frame_summary.line:
             row += "    %s\n" % frame_summary.line.strip()
         return row
@@ -202,7 +241,11 @@ class StackSummary(list):
 
 
 def walk_tb(tb):
-    return iter(())
+    """Each frame of the traceback `tb` and its line, the outermost call
+    first."""
+    while tb is not None:
+        yield tb.tb_frame, tb.tb_lineno
+        tb = tb.tb_next
 
 
 def walk_stack(f):
