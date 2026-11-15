@@ -64,7 +64,7 @@ impl Interpreter {
                 _ => Ok(0),
             },
             Ok(_) => Ok(0),
-            Err(e) if e.kind == Some(ErrorKind::Exit) => match e.value {
+            Err(e) if matches!(e.kind, Some(ErrorKind::Exit | ErrorKind::Ended)) => match e.value {
                 Value::Int(n) => Ok(n),
                 _ => Err(e),
             },

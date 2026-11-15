@@ -2,6 +2,7 @@
 //! with: values packed into bytes and back, by format string (`<L`,
 //! `>2hq`, `@ix?`).
 
+use crate::library::bytes_methods::buffer_bytes;
 use crate::library::exceptions::Exceptions;
 use crate::library::helpers::{Outcome, arg, fail, float, int_value, integer, native, text};
 use crate::library::modules::module_of;
@@ -9,6 +10,7 @@ use crate::library::struct_code::StructCode;
 use crate::library::struct_field::StructField;
 use crate::library::struct_format::StructFormat;
 use crate::library::struct_iter::StructIter;
+use crate::library::sys_module::class_name;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
@@ -20,7 +22,8 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
     });
-    let (e1, e2, e3, e4, e5) = (
+    let (e1, e2, e3, e4, e5, e6) = (
+        error.clone(),
         error.clone(),
         error.clone(),
         error.clone(),
@@ -51,7 +54,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 native("unpack", move |i, a| {
                     let format = format_arg(i, &a, &e2)?;
                     let data = arg(i, &a, 1, "buffer")?;
-                    unpack(&format, &bytes_of(&data, &e2)?, &e2)
+                    unpack(&format, &bytes_of(i, &data)?, &e2)
                 }),
             ),
             (
@@ -63,7 +66,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                         Some(v) => integer(i, &v.clone())?,
                         None => 0,
                     };
-                    let data = bytes_of(&data, &e3)?;
+                    let data = bytes_of(i, &data)?;
                     unpack_from(&format, &data, offset, &e3)
                 }),
             ),
@@ -72,8 +75,17 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 native("iter_unpack", move |i, a| {
                     let format = format_arg(i, &a, &e5)?;
                     let data = arg(i, &a, 1, "buffer")?;
-                    let data = bytes_of(&data, &e5)?;
+                    let data = bytes_of(i, &data)?;
                     iter_unpack(format, data, &e5)
+                }),
+            ),
+            // A format read once, for `Struct` to keep: every function
+            // here takes it where it takes a format's text.
+            (
+                "read_format",
+                native("read_format", move |i, a| {
+                    let format = format_arg(i, &a, &e6)?;
+                    Ok(Value::Opaque(format))
                 }),
             ),
             (
@@ -100,30 +112,43 @@ fn real(i: &mut Interpreter, v: &Value, error: &Rc<Class>) -> Result<f64, Except
     float(i, v).map_err(|_| raise(error, "required argument is not a float"))
 }
 
-fn bytes_of(v: &Value, error: &Rc<Class>) -> Result<Rc<[u8]>, Exception> {
+/// The bytes a buffer holds: bytes themselves, or what a bytearray or
+/// an array holds now.
+fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+    if let Some(held) = buffer_bytes(i, v)? {
+        return Ok(held);
+    }
     match v {
         Value::Bytes(b) => Ok(b.clone()),
-        other => Err(raise(
-            error,
-            format!(
-                "a bytes-like object is required, not '{}'",
-                other.kind_name()
-            ),
-        )),
+        other => {
+            let class = class_name(i, other);
+            Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("a bytes-like object is required, not '{class}'"),
+            ))
+        }
     }
 }
 
+/// The format a function is given first: one read before
+/// (`read_format`), or its text, read now.
 fn format_arg(
     i: &mut Interpreter,
     a: &Arguments,
     error: &Rc<Class>,
-) -> Result<StructFormat, Exception> {
+) -> Result<Rc<StructFormat>, Exception> {
     let f = arg(i, a, 0, "format")?;
+    if let Value::Opaque(read) = &f
+        && let Ok(format) = read.clone().downcast::<StructFormat>()
+    {
+        return Ok(format);
+    }
     let f = match &f {
         Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
         other => text(i, other)?.to_string(),
     };
-    parse(&f, error)
+    parse(&f, error).map(Rc::new)
 }
 
 fn parse(format: &str, error: &Rc<Class>) -> Result<StructFormat, Exception> {
@@ -215,7 +240,7 @@ fn pack(
             StructCode::Pad => {}
             StructCode::Bytes | StructCode::Pascal => {
                 let v = next.next().expect("counted");
-                let b = bytes_of(v, error)
+                let b = bytes_of(i, v)
                     .map_err(|_| raise(error, "argument for 's' must be a bytes object"))?;
                 // A Pascal string's first byte is its length; a zero-width
                 // one has room for nothing, not even that.
@@ -330,7 +355,7 @@ fn unpack_from(format: &StructFormat, data: &[u8], offset: i128, error: &Rc<Clas
 
 /// `iter_unpack`: the buffer read as a run of `format`s, one tuple each,
 /// as an iterator that reads each when it is asked for.
-fn iter_unpack(format: StructFormat, data: Rc<[u8]>, error: &Rc<Class>) -> Outcome {
+fn iter_unpack(format: Rc<StructFormat>, data: Rc<[u8]>, error: &Rc<Class>) -> Outcome {
     let size = format.size;
     if size == 0 {
         return Err(raise(

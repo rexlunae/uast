@@ -1,12 +1,12 @@
 //! The `os` module.
 
-use crate::library::RunRequest;
 use crate::library::environment::FileStatus;
-use crate::library::helpers::{Outcome, arg, fail, native, opt, path_text, text};
+use crate::library::helpers::{Outcome, arg, fail, integer, native, opt, path_text, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::named_tuples::{self, Shape};
 use crate::library::path_module::{self, join};
 use crate::library::python_host::PythonHost;
+use crate::library::{RunInput, RunRequest};
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 pub(crate) fn module(host: &mut PythonHost) -> Map {
@@ -144,9 +144,9 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             // descriptors; this is what pathlib's `touch` does with
             // `os.open`.
             ("_create", native("_create", create)),
-            // Leaving at once: the run ends with the status, as SystemExit
-            // ends it.
-            ("_exit", native("_exit", crate::library::builtins::exit)),
+            // Leaving at once: the run ends with the status, and nothing
+            // the program kept for its end runs.
+            ("_exit", native("_exit", leave)),
             // A program taking this one's place: `execv(path, argv)`, with
             // the environment given last for the `e` ones. The `p` ones
             // name a program to be found on the path, which whatever runs
@@ -186,10 +186,11 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
 
 /// `os.execv(path, argv)` and its kin: the program at `path` takes this
 /// one's place. Nothing here can be replaced by another program, so it is
-/// run as a program this one starts is, with the environment as the
-/// program has left it (or the one given, when `given`); what it writes
-/// goes where this program's output goes, and this program then ends with
-/// its status, running nothing more of its own.
+/// run as a program this one starts is: told the name `argv` gives it,
+/// with the environment as the program has left it (or the one given,
+/// when `given`), reading on from this program's standard input. What it
+/// writes goes where this program's output goes, and this program then
+/// ends with its status, running nothing more of its own.
 fn exec(i: &mut Interpreter, a: &Arguments, given: bool) -> Outcome {
     let path = arg(i, a, 0, "path")?;
     let path = path_text(i, &path)?.to_string();
@@ -201,8 +202,6 @@ fn exec(i: &mut Interpreter, a: &Arguments, given: bool) -> Outcome {
     if argv.is_empty() {
         return Err(fail(i, ErrorKind::Value, "execv() arg 2 must not be empty"));
     }
-    // The program run is the one at `path`, whatever name it is given.
-    argv[0] = path.clone();
     let variables = if given {
         let env = arg(i, a, 2, "env")?;
         let entries: Vec<(Value, Value)> = match &env {
@@ -232,10 +231,13 @@ fn exec(i: &mut Interpreter, a: &Arguments, given: bool) -> Outcome {
     } else {
         variables(i)?
     };
+    // The program run is the one at `path`, told the name `argv` gives
+    // it, and it reads on from this program's input.
     let request = RunRequest {
         argv,
+        program: Some(path.clone()),
         cwd: None,
-        input: None,
+        input: RunInput::Inherited,
         variables: Some(variables),
     };
     let ran = match with_environment(i, |e| e.run(&request))? {
@@ -252,7 +254,16 @@ fn exec(i: &mut Interpreter, a: &Arguments, given: bool) -> Outcome {
     } else {
         ran.status
     };
-    crate::library::builtins::exit(i, Arguments::new(vec![Value::Int(status.into())]))
+    // The program that took this one's place has ended, and nothing of
+    // this one is left to run: no handler, `finally` or exit function.
+    Err(Exception::ended(status.into()))
+}
+
+/// `os._exit`: the program ends where it is with the status given, with
+/// none of what it left to run on its way out.
+fn leave(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let status = arg(i, &a, 0, "status")?;
+    Err(Exception::ended(integer(i, &status)?))
 }
 
 /// The variable `name`, as `os.environ` has it now.

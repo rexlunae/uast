@@ -8,7 +8,7 @@ use uast_eval::{Class, Value};
 /// A buffer read as a run of one format, a record at a time as it is
 /// asked for: what is left is the bytes from `at`.
 pub(crate) struct StructIter {
-    pub format: StructFormat,
+    pub format: Rc<StructFormat>,
     pub data: Rc<[u8]>,
     pub at: Cell<usize>,
     /// The `struct.error` class, raised as the module raises it.

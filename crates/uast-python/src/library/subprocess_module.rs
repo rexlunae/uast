@@ -245,8 +245,9 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     };
     let request = RunRequest {
         argv,
+        program: None,
         cwd,
-        input,
+        input: input.into(),
         variables,
     };
     let result = with_environment(i, |e| e.run(&request))?;
