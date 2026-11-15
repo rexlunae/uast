@@ -21,6 +21,7 @@ mod collector;
 mod compiled_function;
 mod descriptor;
 mod descriptors;
+mod edge;
 mod error_kind;
 mod exception;
 mod expressions;

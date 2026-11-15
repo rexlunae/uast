@@ -1,5 +1,5 @@
 use crate::live::Live;
-use crate::{BoundMethod, Class, Closure, Map, Native, Object, Scope, Value};
+use crate::{Accessor, BoundMethod, Class, Closure, Map, Native, Object, Scope, Value};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -33,10 +33,15 @@ impl Tracked {
             Value::Class(c) => Tracked::Class(Rc::downgrade(c)),
             Value::Function(c) => Tracked::Closure(Rc::downgrade(c)),
             Value::Method(m) => Tracked::Method(Rc::downgrade(m)),
-            // Only its attributes can hold the program's values.
-            Value::Native(n) if n.fields.try_borrow().is_ok_and(|f| !f.is_empty()) => {
+            // Its attributes and what it is handed hold the program's
+            // values; its body holds none.
+            Value::Native(n)
+                if n.held.is_some() || n.fields.try_borrow().is_ok_and(|f| !f.is_empty()) =>
+            {
                 Tracked::Native(Rc::downgrade(n))
             }
+            // A property holds the functions it reads and writes through.
+            Value::Opaque(o) if o.is::<Accessor>() => Tracked::Opaque(Rc::downgrade(o)),
             _ => return None,
         })
     }

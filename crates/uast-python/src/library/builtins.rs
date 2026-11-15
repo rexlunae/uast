@@ -960,7 +960,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
-                native("staticmethod", move |i, a| i.call(&f, a)),
+                Native::holding("staticmethod", f, |i, f, a| i.call(f, a)),
                 "staticmethod",
             ))
         }),
@@ -970,7 +970,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
-                Native::class_method("classmethod", move |i, a| i.call(&f, a)),
+                Native::class_method_holding("classmethod", f, |i, f, a| i.call(f, a)),
                 "classmethod",
             ))
         }),

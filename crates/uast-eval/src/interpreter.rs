@@ -21,6 +21,9 @@ pub struct Interpreter {
     pub(crate) handling: Vec<Exception>,
     /// The values the program made that can hold references, for
     /// [`collect`](Self::collect).
+    /// The host function being called, for one that holds a value
+    /// ([`Native::holding`](crate::Native::holding)) to take as it begins.
+    pub(crate) called: Option<Rc<crate::Native>>,
     pub(crate) tracked: Vec<crate::tracked::Tracked>,
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
@@ -51,6 +54,7 @@ impl Interpreter {
             modules: HashMap::new(),
             loading: HashMap::new(),
             handling: vec![],
+            called: None,
             tracked: vec![],
             swept_at: 64,
             tracked_at: Default::default(),
@@ -318,6 +322,11 @@ impl Interpreter {
             Value::Function(closure) => self.call_closure(closure, arguments),
             Value::Native(native) => {
                 let native = native.clone();
+                // One that holds a value is told which function it is,
+                // to read the value from.
+                if native.held.is_some() {
+                    self.called = Some(native.clone());
+                }
                 (native.body)(self, arguments)
             }
             Value::Method(method) => {

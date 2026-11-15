@@ -18,8 +18,9 @@ pub(crate) fn method(
     receiver: &Value,
     body: impl Fn(&mut Interpreter, &Value, Arguments) -> Outcome + 'static,
 ) -> Value {
-    let receiver = receiver.clone();
-    Native::value(name, move |i, a| body(i, &receiver, a))
+    // The receiver is the function's to hand to its body, where the
+    // collector sees it.
+    Native::holding(name, receiver.clone(), body)
 }
 
 pub(crate) fn fail(i: &mut Interpreter, kind: ErrorKind, message: impl AsRef<str>) -> Exception {

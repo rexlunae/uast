@@ -132,33 +132,70 @@ impl Interpreter {
         self.schedule.allocated = 0;
         // The watched values from `from` on, each at its place there less
         // `from`; one no longer alive is `None`.
-        let nodes: Vec<Option<Live>> = self.tracked[from..].iter().map(Tracked::upgrade).collect();
-        let tracked_at = &self.tracked_at;
-        let node_at = |address: usize| {
-            let at = *tracked_at.get(&address)?;
-            let n = at.checked_sub(from)?;
-            nodes.get(n)?.as_ref().map(|_| n)
-        };
+        let tracked = &mut self.tracked;
+        let tracked_at = &mut self.tracked_at;
         let host: &mut dyn crate::Host = &mut *self.host;
-        let mut held = |v: &Value| host.held(v).unwrap_or_default();
+        let mut nodes: Vec<Option<Live>> = tracked[from..].iter().map(Tracked::upgrade).collect();
         // What each node refers to among the nodes, its references from
         // `starts[n]` to `starts[n + 1]` in `targets`. A value whose
         // contents are being read or changed while the collector runs (a
         // list being sorted by a key the program computes) is in use: it
         // is kept, and what it holds counts as held from outside.
+        //
+        // A value a node refers to that was not watched (a tuple inside
+        // the tuple the program stored, the scope of a block a closure was
+        // made in) is watched from here on and is a node too: a cycle
+        // through it is otherwise held by a reference nothing accounts for.
         let mut targets: Vec<usize> = vec![];
         let mut starts: Vec<usize> = Vec::with_capacity(nodes.len() + 1);
-        let mut in_use = vec![false; nodes.len()];
-        let mut addresses: Vec<usize> = vec![];
-        for (n, node) in nodes.iter().enumerate() {
+        let mut in_use: Vec<bool> = Vec::with_capacity(nodes.len());
+        let mut found: Vec<Option<Live>> = vec![];
+        let mut n = 0;
+        while n < nodes.len() {
             starts.push(targets.len());
-            let Some(node) = node else { continue };
-            addresses.clear();
-            if node.edges(&mut held, &mut addresses).is_none() {
-                in_use[n] = true;
-                continue;
+            in_use.push(false);
+            if let Some(node) = &nodes[n] {
+                let before = targets.len();
+                let read = node.edges(host, &mut |host, edge| {
+                    let Some(address) = edge.address() else {
+                        return;
+                    };
+                    match tracked_at.get(&address) {
+                        // An older value is no node of this collection.
+                        Some(&at) if at < from => {
+                            if tracked[at].alive() {
+                                return;
+                            }
+                        }
+                        Some(&at) => {
+                            let alive = nodes.get(at - from).is_none_or(Option::is_some);
+                            if alive {
+                                targets.push(at - from);
+                                return;
+                            }
+                        }
+                        None => {}
+                    }
+                    // Not watched, or its address was a watched value's
+                    // that is gone.
+                    let Some(new) = edge.tracked(host) else {
+                        return;
+                    };
+                    let Some(live) = new.upgrade() else {
+                        return;
+                    };
+                    tracked_at.insert(address, tracked.len());
+                    targets.push(tracked.len() - from);
+                    tracked.push(new);
+                    found.push(Some(live));
+                });
+                if read.is_none() {
+                    in_use[n] = true;
+                    targets.truncate(before);
+                }
             }
-            targets.extend(addresses.iter().filter_map(|&a| node_at(a)));
+            nodes.append(&mut found);
+            n += 1;
         }
         starts.push(targets.len());
         let mut internal = vec![0usize; nodes.len()];
