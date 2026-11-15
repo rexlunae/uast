@@ -5,6 +5,9 @@ use std::rc::{Rc, Weak};
 /// A class: its members, and the classes searched after it.
 pub struct Class {
     pub name: Rc<str>,
+    /// The classes it derives from, which do not change once a member of
+    /// it has been read: the order its members are searched in is worked
+    /// out once.
     pub bases: Vec<Rc<Class>>,
     pub members: RefCell<Map>,
     /// The member a call of the class runs on the new object.
@@ -29,12 +32,15 @@ impl Class {
             0 => self.members.borrow().get_str(name),
             n => after[n - 1].upgrade()?.members.borrow().get_str(name),
         };
-        if let Some(place) = self.resolution.found(name) {
+        let kept = self.resolution.found(self, after, name);
+        if let Ok(Some(place)) = kept {
             return place.and_then(of);
         }
         let found = (0..=after.len()).find_map(|place| Some((place, of(place)?)));
-        self.resolution
-            .keep(name, found.as_ref().map(|(place, _)| *place));
+        if kept.is_ok() {
+            self.resolution
+                .keep(name, found.as_ref().map(|(place, _)| *place));
+        }
         found.map(|(_, value)| value)
     }
 

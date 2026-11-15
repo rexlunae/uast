@@ -39,6 +39,7 @@ mod machine;
 mod map;
 mod members;
 mod module_source;
+mod names_watch;
 mod native;
 mod number;
 mod object;

@@ -511,3 +511,62 @@ fn a_cycle_through_a_host_function_attribute_is_freed() {
         "the cycle through the attribute outlived the collection"
     );
 }
+
+/// What a class keeps of where its members are found holds only while the
+/// names of the classes it is searched through are what they were: a key
+/// set in or taken from a base's members, and a base's members made
+/// another map altogether, are all seen by the next read.
+#[test]
+fn a_class_sees_its_bases_members_as_they_are_now() {
+    let class = |name: &str, bases: Vec<Rc<Class>>| {
+        Rc::new(Class {
+            name: name.into(),
+            bases,
+            members: RefCell::new(Map::new()),
+            constructor: "__init__".into(),
+            resolution: Default::default(),
+        })
+    };
+    let a = class("A", vec![]);
+    let b = class("B", vec![a.clone()]);
+    let c = class("C", vec![a.clone()]);
+    let d = class("D", vec![b.clone(), c.clone()]);
+    let int = |v: Option<Value>| match v {
+        Some(Value::Int(n)) => Some(n),
+        _ => None,
+    };
+    // Nothing is found, twice: the second read is of what was kept.
+    assert_eq!(int(d.member("x")), None);
+    assert_eq!(int(d.member("x")), None);
+    assert_eq!(int(b.member("x")), None);
+    // A key set in a base's members.
+    a.members.borrow_mut().insert_str("x", Value::Int(1));
+    assert_eq!(int(d.member("x")), Some(1));
+    assert_eq!(int(b.member("x")), Some(1));
+    // One set in a class searched before it.
+    c.members.borrow_mut().insert_str("x", Value::Int(2));
+    assert_eq!(int(d.member("x")), Some(2));
+    assert_eq!(int(b.member("x")), Some(1));
+    // A value set under a key already there.
+    c.members.borrow_mut().insert_str("x", Value::Int(3));
+    assert_eq!(int(d.member("x")), Some(3));
+    // The key taken out again.
+    c.members.borrow_mut().remove(&Value::str("x")).unwrap();
+    assert_eq!(int(d.member("x")), Some(1));
+    // A base's members made another map: what the old one had is gone,
+    // and what the new one has, and gets later, is found.
+    let mut other = Map::new();
+    other.insert_str("y", Value::Int(4));
+    *a.members.borrow_mut() = other;
+    assert_eq!(int(d.member("x")), None);
+    assert_eq!(int(d.member("y")), Some(4));
+    assert_eq!(int(d.member("z")), None);
+    a.members.borrow_mut().insert_str("z", Value::Int(5));
+    assert_eq!(int(d.member("z")), Some(5));
+    // The members taken, leaving an empty map in their place.
+    drop(std::mem::take(&mut *a.members.borrow_mut()));
+    assert_eq!(int(d.member("y")), None);
+    a.members.borrow_mut().insert_str("y", Value::Int(6));
+    assert_eq!(int(b.member("y")), Some(6));
+    assert!(d.derives(&a) && d.derives(&c) && !b.derives(&c));
+}

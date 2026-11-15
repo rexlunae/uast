@@ -36,7 +36,7 @@ pub struct Map {
     /// Whether it holds the members of a class that keeps where its
     /// members are found (see [`Resolution`](crate::Resolution)), which a
     /// key added or removed here changes.
-    names_watched: std::cell::Cell<bool>,
+    names_watched: crate::names_watch::NamesWatch,
 }
 
 /// A copy is a plain map, linked to no scope and standing for no
@@ -123,14 +123,12 @@ impl Map {
     /// Has this map, a class's members, say from here on when a key is
     /// added to it or removed from it.
     pub(crate) fn watch_names(&self) {
-        self.names_watched.set(true);
+        self.names_watched.begin();
     }
 
     /// A key has been added or removed.
     fn names_changed(&self) {
-        if self.names_watched.get() {
-            crate::resolution::names_changed();
-        }
+        self.names_watched.changed();
     }
 
     /// Sets (or, given no value, removes) the string key `name` without
