@@ -1472,8 +1472,6 @@ source_set("marl") {
     );
 }
 
-/// The root of the build is never left out for another platform: without
-/// it the platform would have nothing, so an assert there (or in a file it
 /// For another platform, a name its build files never define for it reads
 /// as unknown, with a note, and the target is kept (Chromium's
 /// chrome_bundle_tmpl.gni reads `chrome_32_version_code` on Android
@@ -1488,27 +1486,60 @@ fn another_platforms_undefined_name_is_unknown() {
         );
         host.0.insert(
             PathBuf::from("/src/chrome/BUILD.gn"),
-            "group(\"bundle\") {\n  offset = chrome_32_version_code\n}\n".to_string(),
+            "group(\"bundle\") {\n  offset = chrome_32_version_code\n  \
+             name = \"v$chrome_32_version_code\"\n}\n"
+                .to_string(),
         );
         host
     };
     let mut settings = linux();
     settings.elsewhere = true;
-    let graph = evaluate(settings, &mut hosted()).unwrap();
+    let graph = evaluate(settings.clone(), &mut hosted()).unwrap();
     assert_eq!(graph.targets["//:app"].deps, ["//chrome:bundle"]);
     assert!(graph.targets.contains_key("//chrome:bundle"));
     let unknown = graph.unknown.join("\n");
-    assert!(
-        unknown.contains("//chrome/BUILD.gn:2:12: chrome_32_version_code is not defined for this platform: going on without it"),
-        "{unknown}"
-    );
+    for at in ["2:12", "3:10"] {
+        let expected = format!(
+            "//chrome/BUILD.gn:{at}: chrome_32_version_code is not defined for this platform: going on without it"
+        );
+        assert!(
+            unknown.contains(&expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
     let error = evaluate(linux(), &mut hosted()).unwrap_err().to_string();
     assert!(
         error.contains("chrome_32_version_code is not defined"),
         "{error}"
     );
+
+    // Changing an undefined name leaves its directory out instead (Devin
+    // on #266), and is still an error in the root of the build.
+    let mut host = hosted();
+    host.0.insert(
+        PathBuf::from("/src/chrome/BUILD.gn"),
+        "group(\"bundle\") {\n  never_set += [ 1 ]\n}\n".to_string(),
+    );
+    let graph = evaluate(settings.clone(), &mut host).unwrap();
+    assert!(graph.targets["//:app"].deps.is_empty());
+    assert!(!graph.targets.contains_key("//chrome:bundle"));
+    let unknown = graph.unknown.join("\n");
+    assert!(
+        unknown.contains(
+            "which stops at //chrome/BUILD.gn:2:3: never_set is not defined, so += cannot change it"
+        ),
+        "{unknown}"
+    );
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "never_set += [ 1 ]\n".to_string(),
+    );
+    let error = evaluate(settings, &mut host).unwrap_err().to_string();
+    assert!(error.contains("never_set is not defined"), "{error}");
 }
 
+/// The root of the build is never left out for another platform: without
+/// it the platform would have nothing, so an assert there (or in a file it
 /// imports) fails the platform as on this machine.
 #[test]
 fn another_platforms_root_is_not_left_out() {
