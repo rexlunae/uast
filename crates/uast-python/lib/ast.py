@@ -499,8 +499,20 @@ class _Reader:
         string is raw."""
         prefix, quote = quoting
         text = self._data[start:end].decode()
-        return self.place(Constant(literal_eval(prefix + quote + text + quote), None),
-                          start, end)
+        if 'r' not in prefix.lower():
+            # A lone backslash before a nested field (`\{`) is no escape and
+            # stands for itself; doubled, it ends the piece as one.
+            trailing = len(text) - len(text.rstrip('\\'))
+            if trailing % 2:
+                text += '\\'
+            # The piece is read as a literal of its own, quoted by a quote
+            # it does not hold.
+            for q in ("'", '"', "'" * 3, '"' * 3):
+                if q not in text:
+                    quote = q
+                    break
+            text = literal_eval(prefix + quote + text + quote)
+        return self.place(Constant(text, None), start, end)
 
     def place(self, made, start, end):
         """Locates `made` at the source's bytes start..end."""
