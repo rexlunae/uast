@@ -1702,3 +1702,24 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn arrays_from_adjacent_string_literals() {
+    same(
+        "adjacent_strings",
+        r##"
+const char kTemplate[] =
+    "// one\n"
+    "\n"
+    "#include "
+    "\"a.h\"\n"
+    "end";
+int main() {
+    char local[] = "ab" "cd";
+    int sum = 0;
+    for (char c : kTemplate) sum += c;
+    return (sum + (int)sizeof(kTemplate) * 3 + local[3] + (int)sizeof(local)) % 251;
+}
+"##,
+    );
+}

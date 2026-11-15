@@ -199,10 +199,12 @@ impl Body<'_, '_> {
             None if self.c_linkage(f) => (f, true),
             None => {
                 let spelled = self.p.sema.qualified_spelling(f);
-                return Err(LowerError::at(
+                let mut e = LowerError::at(
                     at,
                     format!("calls `{spelled}`, which is declared but not defined here"),
-                ));
+                );
+                e.undefined = Some(spelled);
+                return Err(e);
             }
         };
         let mut env = env.or_else(|| self.p.sema.env_of(def));

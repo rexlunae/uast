@@ -284,3 +284,43 @@ fn linkage_follows_redeclarations_and_unreferenced_members_initialize() {
         ],
     );
 }
+
+/// The units of the `.cc` files of `files`, parsed.
+fn units_of(files: &[(&str, &str)]) -> Vec<uast_cxx::sema::Sema> {
+    let mut memory = Memory(
+        files
+            .iter()
+            .map(|(n, s)| (PathBuf::from(n), s.to_string()))
+            .collect(),
+    );
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    files
+        .iter()
+        .filter(|(n, _)| n.ends_with(".cc"))
+        .map(|(name, _)| {
+            let pre = preprocess(Path::new(name), &config, &mut memory).unwrap();
+            uast_cxx::sema::Sema::new(uast_cxx::parse(&pre))
+        })
+        .collect()
+}
+
+#[test]
+fn an_undefined_call_names_what_a_unit_must_define() {
+    let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN)]);
+    let e = uast_cxx::lower::lower_units(&mut units, "main").unwrap_err();
+    assert_eq!(e.undefined.as_deref(), Some("twice"), "{e}");
+    // Linking in the unit that defines it gets past it; a C function no
+    // unit defines is the host's C library's.
+    let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN), ("other.cc", OTHER)]);
+    let lowered = uast_cxx::lower::lower_units(&mut units, "main").unwrap();
+    assert!(
+        lowered
+            .program
+            .declarations
+            .iter()
+            .any(|d| d.name == "c_square")
+    );
+}
