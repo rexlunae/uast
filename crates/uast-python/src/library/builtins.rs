@@ -2644,49 +2644,54 @@ fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Excep
         return i.call(&f, Arguments::new(vec![v.clone()]));
     }
     let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
+    // Calls each object's `__hash__` once, however deep it is held, and
+    // keeps what it gave on the object: the hashes below are made from
+    // those, so that no `__hash__` is called again for every level of
+    // nesting above it.
     i.prepare_key(&v)?;
-    let Some(key) = v.key() else {
+    if v.key().is_none() {
         return Err(i.fault(Fault::NoKey { key: v }));
+    }
+    Ok(Value::Int(i128::from(prepared_hash(&v))))
+}
+
+/// The hash of a value readied as a key, from the hashes its objects were
+/// given when readied: a key by value by its digest, an object hashed by
+/// its class by that hash, and a tuple or frozen set holding such objects
+/// from its elements' hashes.
+fn prepared_hash(v: &Value) -> i64 {
+    if let Value::Object(o) = v
+        && let Some((hash, _)) = o.hash.get()
+    {
+        return hash as i64;
+    }
+    let Some(key) = v.key() else {
+        return 0;
     };
     if key.is_plain() {
         // The same hash a key by value is found under in a map.
-        return Ok(Value::Int(key.digest()));
+        return key.digest() as i64;
     }
-    let element_hash = |i: &mut Interpreter, e: &Value| -> Result<i64, uast_eval::Exception> {
-        match python_hash(i, e)? {
-            Value::Int(h) => Ok(h as i64),
-            Value::Bool(b) => Ok(i64::from(b)),
-            other => {
-                let name = crate::library::sys_module::class_name(i, &other);
-                Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("__hash__ method should return an integer, not {name}"),
-                ))
-            }
-        }
-    };
-    match &v {
+    match v {
         Value::Tuple(elements) => {
             let mut acc: i64 = 0x345678;
             for e in elements.iter() {
-                let h = element_hash(i, e)?;
-                acc = (acc ^ h).wrapping_mul(1_000_003);
+                acc = (acc ^ prepared_hash(e)).wrapping_mul(1_000_003);
             }
-            Ok(Value::Int(i128::from(acc ^ elements.len() as i64)))
+            acc ^ elements.len() as i64
         }
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen && !s.view) => {
             let elements = crate::library::set_order::ordered(v.opaque::<PySet>().expect("a set"));
             let mut acc: i64 = 0;
             for e in &elements {
-                let h = element_hash(i, e)?;
+                let h = prepared_hash(e);
                 // Mixed, then summed: the order elements are kept in
                 // does not change it.
                 acc = acc.wrapping_add((h ^ (h << 16) ^ 89_869_747).wrapping_mul(3_644_798_167));
             }
-            Ok(Value::Int(i128::from(acc ^ elements.len() as i64)))
+            acc ^ elements.len() as i64
         }
         // An object without a hash of its own, by identity.
-        _ => Ok(Value::Int(key.digest())),
+        _ => key.digest() as i64,
     }
 }

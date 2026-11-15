@@ -4730,6 +4730,25 @@ left = {Sequence(Simple("double")), Simple("long")}
 right = {Simple("long"), Sequence(Simple("double"))}
 print(left == right, Sequence(b) in left)
 print({(a, 1): "found"}[(b, 1)], (b, 1) in {(a, 1)})
+
+
+class Counted(object):
+    calls = 0
+
+    def __eq__(self, other):
+        return isinstance(other, Counted)
+
+    def __hash__(self):
+        Counted.calls += 1
+        return 7
+
+
+nested = Counted()
+for _ in range(20):
+    nested = Sequence(nested)
+hash(nested)
+hash((nested, frozenset([Sequence(Counted())])))
+print(Counted.calls)
 "##,
     )
     .unwrap();
@@ -4743,6 +4762,6 @@ print({(a, 1): "found"}[(b, 1)], (b, 1) in {(a, 1)})
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n"
+        "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\n"
     );
 }
