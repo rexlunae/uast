@@ -21,6 +21,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         bases: vec![exceptions.classes["Exception"].clone()],
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
+        resolution: Default::default(),
     });
     let (e1, e2, e3, e4, e5, e6) = (
         error.clone(),

@@ -24,9 +24,29 @@ pub struct Code {
     body: Option<CompiledBlock>,
     /// The functions of a compiled program, in the order of `program`'s.
     compiled: Vec<CompiledFunction>,
+    /// The value of each literal of the program that has been evaluated,
+    /// by where the literal is in `program`: a string is made, and a
+    /// number read, once.
+    literals: std::cell::RefCell<HashMap<usize, crate::Value>>,
 }
 
 impl Code {
+    /// The value `literal`, one of this program's own, was last found to
+    /// have.
+    pub(crate) fn literal_value(&self, literal: &Literal) -> Option<crate::Value> {
+        self.literals
+            .borrow()
+            .get(&(literal as *const Literal as usize))
+            .cloned()
+    }
+
+    /// Keeps `value` as what `literal`, one of this program's own, is.
+    pub(crate) fn keep_literal(&self, literal: &Literal, value: &crate::Value) {
+        self.literals
+            .borrow_mut()
+            .insert(literal as *const Literal as usize, value.clone());
+    }
+
     pub fn new(program: Program) -> Self {
         let program = crate::machine::lower(program);
         let functions = program
@@ -40,6 +60,7 @@ impl Code {
             functions,
             body: None,
             compiled: vec![],
+            literals: Default::default(),
         }
     }
 
@@ -51,6 +72,7 @@ impl Code {
             functions: HashMap::default(),
             body: Some(body),
             compiled: vec![],
+            literals: Default::default(),
         }
     }
 

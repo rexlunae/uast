@@ -656,6 +656,7 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
                 bases: vec![],
                 members: std::cell::RefCell::new(uast_eval::Map::new()),
                 constructor: Rc::from("__init__"),
+                resolution: Default::default(),
             }))
         })
         .clone();

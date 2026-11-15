@@ -90,6 +90,7 @@ fn class(name: &str, base: &Rc<Class>) -> Rc<Class> {
         bases: vec![base.clone()],
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
+        resolution: Default::default(),
     })
 }
 

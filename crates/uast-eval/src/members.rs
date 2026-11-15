@@ -1,5 +1,6 @@
 //! Members, elements and places of values.
 
+use crate::callee::Callee;
 use crate::number::number;
 use crate::{
     Access, Accessor, Arguments, BoundMethod, Code, ErrorKind, Exception, Fault, Interpreter,
@@ -31,6 +32,45 @@ impl Interpreter {
             };
         }
         self.plain_member(value, name)
+    }
+
+    /// The member `name` of `value`, read only to be called. Where
+    /// [`member`](Self::member) would do nothing but bind a function of
+    /// the object's class to the object (no way of the class's own to read
+    /// every member, no field of the object under the name, and the class
+    /// member a program function or a host function that binds), the two
+    /// are given apart, and no bound method is made. Anything else is read
+    /// as `member` reads it.
+    pub(crate) fn callee_member(&mut self, value: &Value, name: &str) -> Result<Callee, Exception> {
+        if let Value::Object(object) = value
+            && let Some(function) = object.class.member(name)
+        {
+            let receiver = match &function {
+                Value::Function(_) => Some(value.clone()),
+                Value::Native(native) if native.binds_class => {
+                    Some(Value::Class(object.class.clone()))
+                }
+                Value::Native(native) if native.binds => Some(value.clone()),
+                _ => None,
+            };
+            if let Some(receiver) = receiver
+                && !self.reads_every_member(object)
+                && !object.fields.borrow().has_str(name)
+            {
+                return Ok(Callee::Method { receiver, function });
+            }
+        }
+        self.member(value, name).map(Callee::Read)
+    }
+
+    /// Whether the class of `object` has a function of the program's that
+    /// says how every member of its objects is read.
+    fn reads_every_member(&mut self, object: &crate::Object) -> bool {
+        self.host()
+            .protocol_method(Protocol::Member)
+            .is_some_and(|protocol| {
+                matches!(object.class.member(protocol), Some(Value::Function(_)))
+            })
     }
 
     /// The special method `name` of `value`, found as Python finds its

@@ -36,6 +36,7 @@ fn class(
         bases: base.clone().into_iter().collect(),
         members: RefCell::new(Map::new()),
         constructor: Rc::from("$init"),
+        resolution: Default::default(),
     });
     {
         let mut m = class.members.borrow_mut();
