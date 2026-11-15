@@ -25,7 +25,7 @@ impl Body<'_, '_> {
         {
             return Err(self.unsupported(at, "a generic lambda"));
         }
-        let (captures, uncaptured) = self.captures(&lambda, at, out)?;
+        let (captures, uncaptured) = self.captures(&lambda, out)?;
         self.pos = lambda.body.end;
         let fields: Vec<(Rc<str>, crate::sema::TypeId)> =
             captures.iter().map(|c| (c.name.clone(), c.ty)).collect();
@@ -79,7 +79,6 @@ impl Body<'_, '_> {
     fn captures(
         &mut self,
         lambda: &Lambda,
-        at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<(Vec<Capture>, Vec<Local>)> {
         let mut captures: Vec<Capture> = vec![];
@@ -95,8 +94,12 @@ impl Body<'_, '_> {
             match words.as_slice() {
                 ["&"] => default = Some(true),
                 ["="] => default = Some(false),
-                ["this"] | ["*", "this"] => {
-                    return Err(self.unsupported(item.start, "a lambda capturing `this`"));
+                ["this"] => {
+                    let c = self.captured_this(item.start)?;
+                    captures.push(c);
+                }
+                ["*", "this"] => {
+                    return Err(self.unsupported(item.start, "a lambda capturing `*this`"));
                 }
                 [.., "..."] => {
                     return Err(self.unsupported(item.start, "a lambda capturing a pack"));
@@ -143,7 +146,11 @@ impl Body<'_, '_> {
                 }
                 let t = &self.p.sema.tokens[i];
                 if t.is("this") {
-                    return Err(self.unsupported(at, "a lambda capturing `this`"));
+                    if !captures.iter().any(|c| &*c.name == "this") {
+                        let c = self.captured_this(i)?;
+                        captures.push(c);
+                    }
+                    continue;
                 }
                 if t.kind != TokenKind::Identifier
                     || i > 0 && matches!(self.text(i - 1), "." | "->" | "::")
@@ -167,6 +174,13 @@ impl Body<'_, '_> {
                     let c = self.captured_local(&n, by_reference, i)?;
                     captures.push(c);
                 } else if let Some(c) = self.captured_capture(&n, by_reference, i, out)? {
+                    captures.push(c);
+                } else if !captures.iter().any(|c| &*c.name == "this")
+                    && self.names_enclosing_member(&n)
+                {
+                    // A member named without `this->`: the capture
+                    // default takes the enclosing object.
+                    let c = self.captured_this(i)?;
                     captures.push(c);
                 }
             }
@@ -250,6 +264,139 @@ impl Body<'_, '_> {
             init: Init::Operand(op, at),
             at,
         }))
+    }
+
+    /// `this` captured: the enclosing object's address, in a member named
+    /// `this`, which no name written can be.
+    fn captured_this(&mut self, at: usize) -> Result<Capture> {
+        let (address, class) = self.enclosing_object(at)?;
+        let ty = self.p.sema.intern(Type::Pointer(class));
+        Ok(Capture {
+            name: Rc::from("this"),
+            ty,
+            init: Init::Operand(Operand::Value(address, ty), at),
+            at,
+        })
+    }
+
+    /// Whether the body has an object it runs on: a member function's, or
+    /// in a lambda's body, one its closure captured.
+    fn has_enclosing_object(&mut self) -> bool {
+        let Some(class) = self.this else {
+            return false;
+        };
+        match self.class_definition(class) {
+            Some(def) if self.p.sema.is_closure(def) => self
+                .p
+                .sema
+                .lookup_member(def, "this")
+                .into_iter()
+                .any(|m| matches!(self.p.sema.entity(m).kind, EntityKind::Field(_))),
+            _ => true,
+        }
+    }
+
+    /// Whether `n` names a non-static member of the class of the object
+    /// the body runs on.
+    fn names_enclosing_member(&mut self, n: &str) -> bool {
+        if !self.has_enclosing_object() {
+            return false;
+        }
+        let Some(mut class) = self.this else {
+            return false;
+        };
+        if let Some(def) = self.class_definition(class)
+            && self.p.sema.is_closure(def)
+        {
+            let Some(field) = self
+                .p
+                .sema
+                .lookup_member(def, "this")
+                .into_iter()
+                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
+            else {
+                return false;
+            };
+            let pointer = self.p.sema.declared_type(field);
+            let pointer = self.p.sema.canonical(pointer);
+            let Type::Pointer(enclosing) = *self.p.sema.ty(pointer) else {
+                return false;
+            };
+            class = enclosing;
+        }
+        let Some(def) = self.class_definition(class) else {
+            return false;
+        };
+        self.p
+            .sema
+            .lookup_member(def, n)
+            .into_iter()
+            .any(|m| match &self.p.sema.entity(m).kind {
+                EntityKind::Field(_) => true,
+                EntityKind::Function(f) => !f.is_static,
+                _ => false,
+            })
+    }
+
+    /// The object a member function's body runs on, and its class: in a
+    /// lambda's body, the object its closure captured.
+    pub(crate) fn enclosing_object(
+        &mut self,
+        at: usize,
+    ) -> Result<(Expression, crate::sema::TypeId)> {
+        let class = self
+            .this
+            .ok_or_else(|| LowerError::at(at, "`this` outside a member function"))?;
+        if let Some(def) = self.class_definition(class)
+            && self.p.sema.is_closure(def)
+        {
+            let field = self
+                .p
+                .sema
+                .lookup_member(def, "this")
+                .into_iter()
+                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
+                .ok_or_else(|| {
+                    self.unsupported(at, "`this` in a lambda that does not capture it")
+                })?;
+            let op = self.field_operand(
+                def,
+                field,
+                super::conversions::name(super::body::THIS),
+                Category::LValue,
+                at,
+            )?;
+            let (address, pointer) = self.value(op, at)?;
+            let pointer = self.p.sema.canonical(pointer);
+            let Type::Pointer(enclosing) = *self.p.sema.ty(pointer) else {
+                return Err(LowerError::at(
+                    at,
+                    "a captured `this` that is not a pointer",
+                ));
+            };
+            return Ok((address, enclosing));
+        }
+        Ok((super::conversions::name(super::body::THIS), class))
+    }
+
+    /// The object member `m` of a class is reached through when named
+    /// without one, and the object's class: in a lambda's body, the object
+    /// its closure captured, unless `m` is the closure's own.
+    pub(crate) fn implicit_object(
+        &mut self,
+        m: crate::sema::EntityId,
+        at: usize,
+    ) -> Result<(Expression, crate::sema::TypeId)> {
+        let class = self
+            .this
+            .ok_or_else(|| self.unsupported(at, "a member named outside a member function"))?;
+        if let Some(def) = self.class_definition(class)
+            && self.p.sema.is_closure(def)
+            && self.p.sema.entity(m).parent != Some(def)
+        {
+            return self.enclosing_object(at);
+        }
+        Ok((super::conversions::name(super::body::THIS), class))
     }
 
     /// A local captured by its name: by reference, or by copy.

@@ -13,7 +13,7 @@ use uast_semantic::{
     BinaryOp, Expression, ExpressionKind as K, Literal, Statement, UnaryOp, ValueType,
 };
 
-use super::body::{Result, THIS};
+use super::body::Result;
 use super::conversions::{address_of_binding, binary, constant, name, offset_integer};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::Parser;
@@ -864,7 +864,7 @@ impl Body<'_, '_> {
 
     /// The expression `r` lowered without being evaluated: what it makes
     /// is dropped.
-    fn unevaluated(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
+    pub(crate) fn unevaluated(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
         let (pos, end) = (self.pos, self.end);
         let mark = self.temporaries.len();
         let mut scratch = vec![];
@@ -876,6 +876,12 @@ impl Body<'_, '_> {
 
     /// The type of the expression `r`, which is not evaluated.
     fn unevaluated_type(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+        if self.text(r.start) == "{" {
+            return match self.braced_operand(r)? {
+                Operand::Braced(_, t) => Ok(t),
+                _ => unreachable!("a braced operand"),
+            };
+        }
         match self.unevaluated(r.clone())? {
             Operand::Object(_, t, _) | Operand::Value(_, t) => Ok(t),
             _ => Err(self.unsupported(r.start, "the type of a function or type")),
@@ -1120,6 +1126,41 @@ impl Body<'_, '_> {
         }
     }
 
+    /// A braced list as an argument: its items, typed without being
+    /// lowered.
+    fn braced_operand(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
+        let close = self.matching(r.start)?;
+        let items = self.items(r.start + 1, close);
+        self.list_operand(items)
+    }
+
+    /// The braced list of `items`, typed without being lowered.
+    pub(crate) fn list_operand(&mut self, items: Vec<crate::syntax::Tokens>) -> Result<Operand> {
+        let mut types = vec![];
+        for item in &items {
+            if self.text(item.start) == "{" {
+                let t = self.unevaluated_type(item.clone())?;
+                types.push((t, Category::PRValue));
+            } else if self.is_expansion(item) {
+                // Each of a pack expansion's elements is an item.
+                let pattern = item.start..item.end - 1;
+                let expansion = self.expansion(pattern.clone())?;
+                for k in 0..expansion.length {
+                    let mark = self.temporaries.len();
+                    let mut scratch = vec![];
+                    let op = self.element_operand(pattern.clone(), k, &expansion, &mut scratch);
+                    self.temporaries.truncate(mark);
+                    types.push(self.typed(&op?, item.start)?);
+                }
+            } else {
+                let op = self.unevaluated(item.clone())?;
+                types.push(self.typed(&op, item.start)?);
+            }
+        }
+        let t = self.p.sema.intern(Type::InitList(Rc::from(types)));
+        Ok(Operand::Braced(items, t))
+    }
+
     /// A temporary object of class type `t`, initialized.
     pub(crate) fn temporary_object(
         &mut self,
@@ -1358,7 +1399,9 @@ impl Body<'_, '_> {
         let mut args: Vec<Operand> = vec![];
         for r in items {
             if self.text(r.start) == "{" {
-                return Err(self.unsupported(r.start, "a braced list as an argument"));
+                let a = self.braced_operand(r.clone())?;
+                args.push(a);
+                continue;
             }
             if self.is_expansion(r) {
                 let pattern = r.start..r.end - 1;
@@ -1590,7 +1633,7 @@ impl Body<'_, '_> {
     /// The field `field` of the `def` at `object`, of the object's
     /// value category: a reference member's referee, a bit-field, or the
     /// member object.
-    fn field_operand(
+    pub(crate) fn field_operand(
         &mut self,
         def: crate::sema::EntityId,
         field: crate::sema::EntityId,
@@ -1661,11 +1704,9 @@ impl Body<'_, '_> {
             }
             "this" => {
                 self.pos += 1;
-                let class = self
-                    .this
-                    .ok_or_else(|| LowerError::at(at, "`this` outside a member function"))?;
+                let (address, class) = self.enclosing_object(at)?;
                 let p = self.p.sema.intern(Type::Pointer(class));
-                Ok(Operand::Value(name(THIS), p))
+                Ok(Operand::Value(address, p))
             }
             "(" => {
                 let close = self.matching(at)?;
@@ -1682,6 +1723,14 @@ impl Body<'_, '_> {
                 Ok(op)
             }
             "[" => self.lambda(out),
+            // A functional cast to a dependent name's type:
+            // `typename T::U(x)`.
+            "typename" => {
+                self.pos = at + 1;
+                self.read_name()?;
+                let t = self.type_in(at..self.pos)?;
+                Ok(Operand::Type(t))
+            }
             t if super::declarations::is_builtin(t) => {
                 // A functional cast to a fundamental type: `int(x)`.
                 let mut end = at;
@@ -1872,13 +1921,11 @@ impl Body<'_, '_> {
                         })
                     }
                     EntityKind::Field(_) => {
-                        let class = self.this.ok_or_else(|| {
-                            self.unsupported(at, "a member named outside a member function")
-                        })?;
+                        let (object, class) = self.implicit_object(e, at)?;
                         let def = self
                             .class_definition(class)
                             .ok_or_else(|| LowerError::at(at, "a member function of no class"))?;
-                        self.field_operand(def, e, name_expression(THIS), Category::LValue, at)
+                        self.field_operand(def, e, object, Category::LValue, at)
                     }
                     // A variable template's specialization, a constant.
                     EntityKind::Variable(v)
@@ -1987,10 +2034,6 @@ impl Body<'_, '_> {
             _ => Err(self.unsupported(at, "a constant that is an address or object")),
         }
     }
-}
-
-fn name_expression(binding: &str) -> Expression {
-    name(binding)
 }
 
 fn comparison(op: &str) -> BinaryOp {

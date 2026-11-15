@@ -219,6 +219,26 @@ impl Body<'_, '_> {
         // first unless a constructor written provides the default one.
         let value_init =
             matches!(&init, Init::Parenthesized(items) | Init::Braced(items) if items.is_empty());
+        // A list initializes through an initializer-list constructor
+        // first, when one takes it.
+        if let Init::Braced(items) = &init
+            && !items.is_empty()
+        {
+            let list_ctors: Vec<EntityId> = ctors
+                .iter()
+                .copied()
+                .filter(|c| self.p.sema.is_initializer_list_constructor(*c))
+                .collect();
+            if !list_ctors.is_empty() {
+                let list = self.list_operand(items.clone())?;
+                let typed = vec![self.typed(&list, at)?];
+                if let Ok((f, _, env)) = self.p.sema.choose_with_env(&list_ctors, None, &typed) {
+                    let address = self.address(target);
+                    self.invoke(f, env, Some(address), vec![list], false, at, out)?;
+                    return Ok(());
+                }
+            }
+        }
         let args = match init {
             Init::Default => vec![],
             Init::Braced(items) if ctors.is_empty() => {
@@ -315,6 +335,25 @@ impl Body<'_, '_> {
                     && let Some((place, from)) = copy_from
                 {
                     return self.copy_object(address, place, from, t, at, out);
+                }
+                // The same from an object of another class, converted by
+                // its conversion function: the object the conversion
+                // gives, then copied or moved.
+                if !provided
+                    && self.copies_or_moves(f, def)
+                    && let [Operand::Object(place, from, category)] = args.as_slice()
+                {
+                    let from_bare = self.bare(*from);
+                    let to = self.bare(t);
+                    let to = self.p.sema.canonical(to);
+                    if let Some((g, genv)) = self.p.sema.conversion_function(*from, *category, to) {
+                        let object = self.address(place);
+                        let this = self.adjusted_this(object, from_bare, g, at)?;
+                        let dynamic = self.is_virtual(g);
+                        let converted =
+                            self.invoke(g, genv, Some(this), vec![], dynamic, at, out)?;
+                        return self.construct(target, t, Init::Operand(converted, at), at, out);
+                    }
                 }
                 self.invoke(f, env, Some(address), args, false, at, out)?;
                 Ok(())
@@ -497,7 +536,7 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        let mut items = items.iter();
+        let mut items = self.expanded_items(items, out)?.into_iter();
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         for b in bases {
             let bdef = self
@@ -510,7 +549,7 @@ impl Body<'_, '_> {
                 .map(|(_, o)| *o)
                 .unwrap_or(0);
             let place = Lvalue::Memory(plus(address.clone(), offset, at)?);
-            let init = self.item_init(items.next());
+            let init = items.next().unwrap_or(Init::Braced(vec![]));
             self.initialize(&place, b, init, at, out)?;
         }
         let children = self.p.sema.entity(def).children.clone();
@@ -531,7 +570,7 @@ impl Body<'_, '_> {
             }
             let (place, ty) = self.field_lvalue(def, c, address.clone(), at)?;
             let init = match items.next() {
-                Some(r) => self.item_init(Some(r)),
+                Some(init) => init,
                 // Its default member initializer runs as it would in a
                 // constructor, with `this` the aggregate.
                 None if f.default.is_some() => {
@@ -564,18 +603,6 @@ impl Body<'_, '_> {
             ));
         }
         Ok(())
-    }
-
-    /// How a braced list's item initializes the member it is for.
-    fn item_init(&mut self, item: Option<&Tokens>) -> Init {
-        match item {
-            None => Init::Braced(vec![]),
-            Some(r) if self.text(r.start) == "{" => match self.matching(r.start) {
-                Ok(close) => Init::Braced(self.items(r.start + 1, close)),
-                Err(_) => Init::Expression(r.clone()),
-            },
-            Some(r) => Init::Expression(r.clone()),
-        }
     }
 
     /// Reads a constructor's member initializers, from `start` (its `:`

@@ -803,6 +803,9 @@ impl Sema {
         b: &mut HashMap<EntityId, Arg>,
     ) -> bool {
         let (at, category) = a;
+        if let Type::InitList(items) = self.ty(at).clone() {
+            return self.deduce_list(p, &items, params, b);
+        }
         let pc = match *self.ty(p) {
             Type::Elaborated { named, .. } => named,
             _ => p,
@@ -911,6 +914,89 @@ impl Sema {
         false
     }
 
+    /// Deduces template parameters from a braced list's items, of types
+    /// `items`, for a parameter of type `p`: an array's element type and
+    /// bound, or `std::initializer_list`'s element type. Any other
+    /// parameter is not deduced from a braced list.
+    fn deduce_list(
+        &mut self,
+        p: TypeId,
+        items: &[Typed],
+        params: &[EntityId],
+        b: &mut HashMap<EntityId, Arg>,
+    ) -> bool {
+        let t = self.list_target(p);
+        let element = match self.ty(t).clone() {
+            Type::DependentArray { element, size } => {
+                if size.len() == 1 {
+                    let name = self.tokens[size.start].text.clone();
+                    if let Some(e) = params
+                        .iter()
+                        .copied()
+                        .find(|e| self.entity(*e).name == name)
+                    {
+                        let size_t = self.intern(Type::Builtin(Builtin::UnsignedLong));
+                        let n = Arg::Value(super::Value::Integer(items.len() as i128, size_t));
+                        if b.get(&e).is_some_and(|v| *v != n) {
+                            return false;
+                        }
+                        b.insert(e, n);
+                    }
+                }
+                element
+            }
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => element,
+            _ => match self.initializer_list_element(t) {
+                Some(element) => element,
+                None => return true,
+            },
+        };
+        if !self.is_dependent(element) {
+            return true;
+        }
+        items
+            .iter()
+            .all(|i| self.deduce_argument(element, *i, params, b))
+    }
+
+    /// The type a parameter of type `p` gives an object of when a braced
+    /// list initializes it: what a reference refers to, unqualified.
+    fn list_target(&mut self, p: TypeId) -> TypeId {
+        let mut t = p;
+        loop {
+            match *self.ty(t) {
+                Type::Elaborated { named, .. } => t = named,
+                Type::LValueReference(i) | Type::RValueReference(i) => t = i,
+                Type::Qualified { inner, .. } => t = inner,
+                Type::Typedef { underlying, .. } => t = underlying,
+                _ => return t,
+            }
+        }
+    }
+
+    /// `E` when `t` is `std::initializer_list<E>`, as written.
+    pub(crate) fn initializer_list_element(&mut self, t: TypeId) -> Option<TypeId> {
+        let template = match *self.ty(t) {
+            Type::Specialization { template, .. } => template,
+            Type::Record(r) => self.record(r)?.template?,
+            _ => return None,
+        };
+        if &*self.entity(template).name != "initializer_list"
+            || self.qualified_spelling(template) != "std::initializer_list"
+        {
+            return None;
+        }
+        let arguments = match self.ty(t).clone() {
+            Type::Specialization { arguments, .. } => arguments,
+            Type::Record(r) => self.record(r)?.arguments.clone()?,
+            _ => return None,
+        };
+        match arguments.first() {
+            Some(Arg::Type(e)) => Some(*e),
+            _ => None,
+        }
+    }
+
     /// For a pattern `const U*` and an argument `char*` (or `const
     /// char*`): the pattern and argument with the pattern's qualifiers on
     /// what they point at taken off both, `U*` and `char*`.
@@ -951,9 +1037,174 @@ impl Sema {
     /// how a reference binding or pointer conversion qualifies: see
     /// [`qualification`](Self::qualification).
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
+        if let Type::InitList(items) = self.ty(a.0).clone() {
+            let r = self.list_rank(p, &items)?;
+            let target = self.list_target(p);
+            let to_list = self.initializer_list_element(target).is_some() || {
+                let c = self.canonical(target);
+                self.initializer_list_element(c).is_some()
+            };
+            return Some(if to_list {
+                r
+            } else {
+                r | Self::NOT_TO_INITIALIZER_LIST
+            });
+        }
         let user = self.converting == 0;
         let r = self.rank_with(p, a, user)?;
         Some(r * 4 + self.qualification(p, a.0))
+    }
+
+    /// Marks the rank of a braced list that initializes something other
+    /// than an `std::initializer_list`: one that initializes one is
+    /// better, whatever its elements' conversions ([over.ics.rank]/3.1).
+    pub(crate) const NOT_TO_INITIALIZER_LIST: u8 = 128;
+
+    /// How a braced list of `items` initializes a parameter of type `p`,
+    /// ranked as [`rank`](Self::rank) ranks. One item of a type that is
+    /// not a class or an aggregate, or of the class itself, converts as
+    /// the item does, a reference binding to it. Otherwise the list
+    /// initializes an object: as its worst item converts to an array's or
+    /// `initializer_list`'s elements, through an initializer-list
+    /// constructor or another, as an aggregate's members.
+    fn list_rank(&mut self, p: TypeId, items: &[Typed]) -> Option<u8> {
+        let target = self.list_target(p);
+        let tc = self.canonical(target);
+        let tc = self.unqualified(tc);
+        let to_list = self.initializer_list_element(target).is_some()
+            || self.initializer_list_element(tc).is_some();
+        let pc = self.canonical(p);
+        let reference = matches!(
+            self.ty(pc),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        );
+        if let [one] = items
+            && !matches!(self.ty(one.0), Type::InitList(_))
+            && !to_list
+        {
+            let class = self.record_of(tc).is_some();
+            let array = matches!(
+                self.ty(tc),
+                Type::ConstantArray { .. } | Type::IncompleteArray(_)
+            );
+            let own = {
+                let oc = self.canonical(one.0);
+                let oc = self.remove_reference(oc);
+                let oc = self.canonical(oc);
+                self.unqualified(oc) == tc
+            };
+            if !class && !array || class && own {
+                match self.rank(p, *one) {
+                    Some(r) => return Some(r),
+                    // A reference the item cannot bind takes a temporary
+                    // made from it.
+                    None if reference && !class => {}
+                    None => return None,
+                }
+            }
+        }
+        // A reference binds to the object the list initializes: not an
+        // lvalue reference unless to `const`.
+        if let Type::LValueReference(i) = *self.ty(pc) {
+            let ic = self.canonical(i);
+            let (constant, volatile, _) = self.qualifiers(ic);
+            if !constant || volatile {
+                return None;
+            }
+        }
+        let worst = |this: &mut Self, element: TypeId| -> Option<u8> {
+            let mut worst = 0;
+            for i in items {
+                let r = this.rank(element, *i)? & !Self::NOT_TO_INITIALIZER_LIST;
+                worst = worst.max(r / 4);
+            }
+            Some(worst * 4)
+        };
+        if let Some(element) = self.initializer_list_element(target) {
+            return worst(self, element);
+        }
+        if let Some(element) = self.initializer_list_element(tc) {
+            return worst(self, element);
+        }
+        match self.ty(tc).clone() {
+            Type::ConstantArray { element, size } => {
+                if items.len() as u64 > size {
+                    return None;
+                }
+                worst(self, element)
+            }
+            Type::IncompleteArray(element) => worst(self, element),
+            Type::Record(r) => {
+                let def = self.definition(r)?;
+                let constructors = self.declared_constructors(def);
+                if constructors.is_empty() {
+                    // An aggregate's bases and members, in order.
+                    let fields = self
+                        .entity(def)
+                        .children
+                        .iter()
+                        .filter(|c| matches!(self.entity(**c).kind, EntityKind::Field(_)))
+                        .count();
+                    let bases = self.bases(def).len();
+                    return (items.len() <= fields + bases).then_some(12);
+                }
+                // Initializer-list constructors first, taking the list.
+                let list_constructors: Vec<EntityId> = constructors
+                    .iter()
+                    .copied()
+                    .filter(|c| self.is_initializer_list_constructor(*c))
+                    .collect();
+                if !list_constructors.is_empty() {
+                    let list = self.intern(Type::InitList(Rc::from(items.to_vec())));
+                    if let Ok((f, _)) =
+                        self.choose(&list_constructors, None, &[(list, Category::PRValue)])
+                        && !self.deleted(f)
+                    {
+                        return Some(12);
+                    }
+                }
+                if self.converting > 0 {
+                    return None;
+                }
+                self.converting += 1;
+                let chosen = self.choose(&constructors, None, items);
+                self.converting -= 1;
+                match chosen {
+                    Ok((f, _)) if !self.deleted(f) => Some(12),
+                    _ => None,
+                }
+            }
+            _ => match items {
+                [] => Some(0),
+                // A temporary for a reference the item cannot bind.
+                [one] => Some(self.rank(tc, *one)? & !3),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether constructor `c` is an initializer-list constructor: its
+    /// first parameter is `std::initializer_list<E>`, or a reference to
+    /// one, and any others have defaults.
+    pub(crate) fn is_initializer_list_constructor(&mut self, c: EntityId) -> bool {
+        let EntityKind::Function(f) = self.entity(c).kind.clone() else {
+            return false;
+        };
+        let TypeName::Function(ft) = &*f.ty else {
+            return false;
+        };
+        let Some((first, rest)) = ft.parameters.split_first() else {
+            return false;
+        };
+        if rest.iter().any(|p| p.default.is_none()) {
+            return false;
+        }
+        let ctx = Context::new(c, self.env_of(c));
+        let t = self.resolve_type(&first.ty, &ctx);
+        let t = self.list_target(t);
+        let tc = self.canonical(t);
+        let tc = self.unqualified(tc);
+        self.initializer_list_element(t).is_some() || self.initializer_list_element(tc).is_some()
     }
 
     /// The rank of an argument passed to an ellipsis.
@@ -964,6 +1215,11 @@ impl Sema {
     /// bind a reference or convert a pointer: of those, the one adding
     /// no `const` or `volatile` is better.
     pub(crate) fn compare_ranks(x: u8, y: u8) -> std::cmp::Ordering {
+        let list = Self::NOT_TO_INITIALIZER_LIST;
+        if x & list != y & list {
+            return (x & list).cmp(&(y & list));
+        }
+        let (x, y) = (x & !list, y & !list);
         let by_category = (x / 4).cmp(&(y / 4));
         if by_category.is_ne() || x.is_multiple_of(4) || y.is_multiple_of(4) {
             return by_category;
@@ -1600,6 +1856,18 @@ impl Typer<'_> {
             if p.is_empty() {
                 continue;
             }
+            // A braced list: its items' types, until the parameter it
+            // initializes is known.
+            if self.ev.sema.tokens[p.start].is("{") && self.ev.matching(p.start) == Some(p.end - 1)
+            {
+                let resume = self.ev.pos;
+                self.ev.pos = p.start;
+                let items = self.arguments();
+                self.ev.pos = resume;
+                let t = self.sema().intern(Type::InitList(Rc::from(items?)));
+                out.push((t, Category::PRValue));
+                continue;
+            }
             if self.ev.sema.tokens[p.end - 1].is("...") {
                 let pattern = p.start..p.end - 1;
                 for env in self.expansions(pattern.clone())? {
@@ -1919,7 +2187,8 @@ impl Typer<'_> {
                 let s = self.sema();
                 let mut current = Some(scope);
                 while let Some(c) = current {
-                    if s.record(c).is_some() {
+                    // In a lambda's body, `this` is the enclosing object.
+                    if s.record(c).is_some() && !s.is_closure(c) {
                         let t = s.type_of_entity(c);
                         let p = s.intern(Type::Pointer(t));
                         return Ok(Operand::Value(p, Category::PRValue));
@@ -2056,6 +2325,11 @@ impl Typer<'_> {
                     self.sema().builtin(Builtin::Bool),
                     Category::PRValue,
                 ))
+            }
+            // `typename T::U(x)`: the name that follows is a type's.
+            "typename" => {
+                self.ev.pos += 1;
+                self.named()
             }
             _ if token.kind == TokenKind::Identifier || token.is("::") => self.named(),
             _ => Err(EvalError::Unknown),

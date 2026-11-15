@@ -16,6 +16,11 @@ impl Sema {
     /// members hold `captures` (each a name and the member's type): its
     /// definition, made once for the lambda and the arguments `ctx`
     /// gives its template parameters.
+    /// Whether record `r` is a lambda's closure class.
+    pub(crate) fn is_closure(&self, r: EntityId) -> bool {
+        self.closures.values().any(|c| *c == r)
+    }
+
     pub(crate) fn closure(
         &mut self,
         at: usize,
