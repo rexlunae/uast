@@ -35,6 +35,41 @@ enum Step {
 }
 
 impl Loader<'_> {
+    /// What reading `name` at `id`, which is not defined, gives. For
+    /// another platform it is unknown, with a note, as a value only that
+    /// platform's machine could give is: Chromium reads
+    /// `chrome_32_version_code` for every 64-bit Android, though riscv64's
+    /// version file never defines it. On this machine it is an error.
+    pub(crate) fn undefined_read(
+        &mut self,
+        frame: &Frame,
+        id: NodeId,
+        name: &str,
+    ) -> Result<Value, Error> {
+        if !self.settings.elsewhere {
+            return Err(self.error_at(frame, id, format!("{name} is not defined")));
+        }
+        self.note_unknown(
+            frame,
+            id,
+            &format!("{name} is not defined for this platform: going on without it"),
+        );
+        Ok(Value::unknown(
+            &format!("{name}, which no build file defines for this platform"),
+            None,
+        ))
+    }
+
+    /// That `name`, changed at `id`, is not defined. For another platform
+    /// the `BUILD.gn` is left out as one whose assert fails is.
+    pub(crate) fn undefined(&mut self, frame: &Frame, id: NodeId, message: String) -> Error {
+        let error = self.error_at(frame, id, message);
+        if self.settings.elsewhere {
+            self.left_out = Some(format!("stops at {error}"));
+        }
+        error
+    }
+
     pub(crate) fn error_at(&self, frame: &Frame, id: NodeId, message: impl Into<String>) -> Error {
         let start = frame.file.tree.node(id).span.start as usize;
         Error::at(&frame.file.name, &frame.file.source, start, message)
@@ -161,13 +196,13 @@ impl Loader<'_> {
         let mut current = match scope.get_own(&name).or_else(|| scope.get(&name)) {
             Some(v) => v,
             None if steps.is_empty() => {
-                return Err(self.error_at(
+                return Err(self.undefined(
                     frame,
                     node,
                     format!("{name} is not defined, so {op} cannot change it"),
                 ));
             }
-            None => return Err(self.error_at(frame, node, format!("{name} is not defined"))),
+            None => return Err(self.undefined(frame, node, format!("{name} is not defined"))),
         };
         let mut slot = &mut current;
         for step in &steps {
@@ -393,8 +428,10 @@ impl Loader<'_> {
         match kind(&file, id) {
             NodeKind::Identifier => {
                 let name = text(&file, id);
-                self.lookup(frame, scope, name)
-                    .ok_or_else(|| self.error_at(frame, id, format!("{name} is not defined")))
+                match self.lookup(frame, scope, name) {
+                    Some(value) => Ok(value),
+                    None => self.undefined_read(frame, id, name),
+                }
             }
             NodeKind::Integer => text(&file, id)
                 .parse()
