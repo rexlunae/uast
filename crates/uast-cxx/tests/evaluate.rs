@@ -3129,3 +3129,179 @@ int main() { return n::v<1> + n::v<0> * 2; }
 "#,
     );
 }
+
+#[test]
+fn format_specs_deduce_from_the_other_arguments_and_work_out_their_conversions() {
+    // absl's `FormatSpec<Args...>`: an alias whose arguments are calls
+    // (`ToConv<Args>()...`) deduces nothing, so `Args` comes from the
+    // other arguments and the string converts to it. Working the
+    // conversions out takes a string literal's character (`"c"[0]`), a
+    // variadic constexpr function calling itself with `rest...`,
+    // `decltype(call){}`, an enumeration's functional cast as a template
+    // argument, and a base class named through `decltype(C)...`.
+    same(
+        "format_specs",
+        r#"
+typedef unsigned long uint64_t;
+typedef unsigned char uint8_t;
+enum class Conv : uint64_t;
+enum class Char : uint8_t { c, s, d };
+struct CharInternal { static constexpr Char c = Char::c, s = Char::s, d = Char::d; };
+constexpr uint64_t ToInt(Char c) { return uint64_t{1} << (1 + static_cast<uint8_t>(c)); }
+constexpr uint64_t ToInt(char conv) {
+    return conv == "c"[0] ? ToInt(CharInternal::c)
+         : conv == "s"[0] ? ToInt(CharInternal::s)
+         : conv == "d"[0] ? ToInt(CharInternal::d) : conv == '*' ? 1 : 0;
+}
+enum class Conv : uint64_t { c = ToInt('c'), s = ToInt('s'), d = ToInt('d') };
+constexpr Conv Union(Conv a) { return a; }
+template <typename... Rest> constexpr Conv Union(Conv a, Rest... rest) {
+    return static_cast<Conv>(static_cast<uint64_t>(a) | static_cast<uint64_t>(Union(rest...)));
+}
+template <Conv C> struct Result { bool value; };
+template <Conv C> constexpr Conv Extract(Result<C>) { return C; }
+Result<Union(Conv::c, Conv::d)> Impl(int);
+Result<Conv::s> Impl(const char*);
+template <typename T> T&& declval();
+template <typename Arg> constexpr Conv ToConv() { return Extract(decltype(Impl(declval<const Arg&>())){}); }
+struct Untyped { explicit Untyped(const char* s) : s_(s) {} const char* s_; };
+template <typename T, typename...> struct MakeDependent { using type = T; };
+template <Conv... C>
+class Spec : public MakeDependent<Untyped, decltype(C)...>::type {
+    using Base = typename MakeDependent<Untyped, decltype(C)...>::type;
+  public:
+    Spec(const char* s) : Base(s) {}
+    static constexpr uint64_t all = (0 | ... | static_cast<uint64_t>(C));
+};
+template <typename... Args> using FormatSpec = Spec<ToConv<Args>()...>;
+template <typename... Args>
+int Print(const FormatSpec<Args...>& format, const Args&...) {
+    return *format.s_ + static_cast<int>(FormatSpec<Args...>::all) * 2 + sizeof...(Args);
+}
+template <Conv C> struct Q { static constexpr Conv v = C; };
+int main() {
+    int k = 3;
+    return Print("x%d", k) + Print("y%s %d", "s", k) * 3 + static_cast<int>(Q<Conv(4)>::v) * 7;
+}
+"#,
+    );
+}
+
+#[test]
+fn friends_named_by_parenthesized_qualified_names() {
+    // `friend int(::ns::f)(args);`, as Chromium befriends functions in
+    // other namespaces: the parentheses hold a qualified declarator-id.
+    same(
+        "parenthesized_friends",
+        r#"
+namespace content { struct Params { int v; }; int RendererMain(Params); }
+namespace l10n { struct Str { int n; }; Str Locale(int, bool); }
+int global_hook(int);
+class Hidden {
+    static int secret() { return 7; }
+    friend int(::content::RendererMain)(::content::Params);
+    friend l10n::Str (::l10n::Locale)(int, bool);
+    friend int(::global_hook)(int);
+};
+namespace content { int RendererMain(Params p) { return p.v + Hidden::secret(); } }
+namespace l10n { Str Locale(int a, bool b) { return {a * (b ? 2 : 1) + Hidden::secret()}; } }
+int global_hook(int x) { return x + Hidden::secret(); }
+int main() { return content::RendererMain({3}) + l10n::Locale(5, true).n + global_hook(1); }
+"#,
+    );
+}
+
+#[test]
+fn functions_hide_classes_of_their_name_in_constant_calls() {
+    // `struct hook` and `hook()` in one scope: the call names the function.
+    same(
+        "function_hides_class",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+struct hook {};
+constexpr int hook(int x) { return x + 7; }
+enum shade { dark };
+constexpr int shade(int x) { return x * 3; }
+int main() { return Value<hook(1)>::v + Value<shade(2)>::v; }
+"#,
+    );
+}
+
+#[test]
+fn constant_function_packs_convert_each_element_to_its_type() {
+    // `Byte<Ts>... xs` holds unsigned chars, so 257 is 1 inside.
+    same(
+        "pack_element_types",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+template<class> using Byte = unsigned char;
+constexpr int take(int n) { return n; }
+constexpr int take(int a, int b) { return a * 10 + b; }
+template<class... Ts> constexpr int packed(Byte<Ts>... xs) { return take(xs...); }
+template<class... Ts> constexpr int mixed(Ts... xs) { return take(xs...); }
+constexpr int one = packed<int>(300) == 44;
+constexpr int two = packed<int, long>(258, 259) == 23;
+constexpr int three = mixed<bool, int>(5, 4);
+int main() { return Value<one>::v + Value<two>::v * 2 + Value<three>::v * 4; }
+"#,
+    );
+}
+
+#[test]
+fn utf8_string_literal_elements_are_unsigned_char8() {
+    // `u8"\xFF"[0]` is the char8_t 255, and chooses a char8_t overload.
+    same(
+        "utf8_literal_elements",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+constexpr int pick(char) { return 1; }
+constexpr int pick(char8_t) { return 2; }
+int main() { return Value<u8"\xFF"[0] == 255>::v + Value<pick(u8"x"[0])>::v * 2 + Value<pick("x"[0])>::v * 4 + Value<"a" u8"\xFE"[1] == 254>::v * 8; }
+"#,
+    );
+}
+
+#[test]
+fn packs_an_inner_expansion_consumes_are_not_expanded_again() {
+    // `count(Ts{}...)` and `sizeof...(Ts)` expand Ts themselves, so the
+    // outer `...` expands only Us.
+    same(
+        "inner_expansions",
+        r#"
+int count(...);
+template<class A, class B> struct Pair {};
+template<class... T> struct List { static constexpr int size = sizeof...(T); };
+template<class... Ts> struct Outer {
+    template<class... Us> using type = List<Pair<decltype(count(Ts{}...)), Us>...>;
+    template<class... Us> using sized = List<Pair<Us, char[sizeof...(Ts)]>...>;
+    template<class... Us> using counted = List<Pair<Ts, char[sizeof...(Us)]>...>;
+};
+int main() {
+    return Outer<int, char>::type<long>::size
+        + Outer<int, char>::sized<long, short, int>::size * 2
+        + Outer<int, char, bool>::counted<long>::size * 10;
+}
+"#,
+    );
+}
+
+#[test]
+fn injected_class_names_are_not_hidden_by_enclosing_functions() {
+    // Inside `A`, `A` is its injected class name, so `A{3}` and `A(3)`
+    // construct; outside, the function `A` declared beside it hides it.
+    same(
+        "injected_class_names",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+struct A {
+    int x;
+    constexpr A(int v) : x(v) {}
+    static constexpr int braced() { return A{3}.x; }
+    static constexpr int parens() { return A(4).x; }
+    struct B { static constexpr int get() { return A{5}.x; } };
+};
+constexpr int A(int x) { return x * 10; }
+int main() { return Value<A::braced()>::v + Value<A::parens()>::v * 2 + Value<A::B::get()>::v * 3 + Value<A(6)>::v; }
+"#,
+    );
+}

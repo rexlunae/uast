@@ -99,3 +99,14 @@ pub use variable::Variable;
 
 #[cfg(test)]
 mod tests;
+
+/// The local naming a function parameter pack's element count, by the
+/// pack's name: not a name the source can write.
+pub(crate) fn pack_local(name: &str) -> std::rc::Rc<str> {
+    format!("{name}...").into()
+}
+
+/// The local naming element `k` of the function parameter pack `name`.
+pub(crate) fn pack_element(name: &str, k: usize) -> std::rc::Rc<str> {
+    format!("{name}...{k}").into()
+}
