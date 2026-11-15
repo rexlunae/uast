@@ -260,6 +260,30 @@ fn a_text_file_s_lines_end_as_it_was_opened_to_end_them() {
 }
 
 #[test]
+fn a_memoryview_is_a_view_of_the_bytes_another_object_holds() {
+    // Indexed, sliced, compared, hashed, cast and released as CPython's;
+    // written through to a bytearray; read wherever bytes are taken,
+    // and refused there when it steps over bytes.
+    assert_eq!(prints_as_python("memoryview.py", &[]), []);
+}
+
+#[test]
+fn bytes_like_objects_are_taken_where_bytes_are() {
+    // A bytearray, a memoryview and an object of a class deriving from
+    // bytes given to the methods of bytes, `in`, `bytes.hex`, hashlib,
+    // zlib, binascii, struct and `BytesIO`; and what each refuses, an
+    // object that only says which bytes it is among it.
+    assert_eq!(prints_as_python("bytes_like.py", &[]), []);
+}
+
+#[test]
+fn numbers_are_made_of_text_and_of_bytes() {
+    // `int()` and `float()` of text, bytes, buffers of bytes and
+    // objects, in CPython's words where they are refused.
+    assert_eq!(prints_as_python("number_constructors.py", &[]), []);
+}
+
+#[test]
 fn bytes_are_formatted_and_subcommands_required_as_python_does() {
     // `%` with bytes on the left, as grit packs brotli sizes, and an
     // argparse subparsers action made required after it is made, as

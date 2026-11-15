@@ -11,6 +11,7 @@ use crate::library::encoding::Encoding;
 use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::str_methods;
+use crate::library::sys_module::class_name;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Value};
 
@@ -37,11 +38,7 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
     let receiver = Value::Bytes(b.clone());
     let own: Option<Body> = match name {
         "decode" => Some(decode),
-        "hex" => Some(|_, b, _| {
-            Ok(Value::str(
-                b.iter().map(|b| format!("{b:02x}")).collect::<String>(),
-            ))
-        }),
+        "hex" => Some(crate::library::bytes_hex::hex),
         "strip" => Some(|i, b, a| strip(i, b, a, true, true)),
         "lstrip" => Some(|i, b, a| strip(i, b, a, true, false)),
         "rstrip" => Some(|i, b, a| strip(i, b, a, false, true)),
@@ -55,6 +52,7 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
         "splitlines" => Some(splitlines),
         "translate" => Some(translate),
         "maketrans" => Some(|i, _, a| maketrans(i, a)),
+        "__contains__" => Some(holds),
         "split" | "rsplit" => {
             // Split on runs of whitespace when no separator is given.
             let reverse = name == "rsplit";
@@ -132,12 +130,13 @@ fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
 }
 
 /// The library's buffer of bytes that `class` is or derives from, a
-/// `bytearray` or an `array`: the class that knows which bytes its
-/// objects hold.
+/// `bytearray`, a `memoryview` or an `array`: the class that knows which
+/// bytes its objects hold.
 fn buffer_class(class: &Rc<Class>) -> Option<Rc<Class>> {
     let module = class.members.borrow().get_str("__module__");
     let library = match (&*class.name, module) {
         ("bytearray", Some(Value::Str(module))) => &*module == "_bytearray",
+        ("memoryview", Some(Value::Str(module))) => &*module == "_memoryview",
         ("array", Some(Value::Str(module))) => &*module == "array",
         _ => false,
     };
@@ -152,19 +151,42 @@ pub(crate) fn is_bytearray(value: &Value) -> bool {
     matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| &*c.name == "bytearray"))
 }
 
-/// The bytes the buffer `value` holds, `None` for what is no buffer of
-/// the library's. They are what the library's class says they are,
-/// whatever a class deriving from it says of itself (`__bytes__`): a
-/// buffer is read, not asked.
+/// The bytes the buffer `value` holds, read as one run of them; `None`
+/// for what is no buffer of the library's. They are what the library's
+/// class says they are, whatever a class deriving from it says of
+/// itself (`__bytes__`): a buffer is read, not asked.
+///
+/// A view that steps over bytes holds no one run of them, and raises
+/// `BufferError` as CPython's does (`_read` in `memoryview.py`).
 pub(crate) fn buffer_bytes(
     i: &mut Interpreter,
     value: &Value,
 ) -> Result<Option<Rc<[u8]>>, Exception> {
+    held(i, value, "_read")
+}
+
+/// The bytes the buffer `value` holds, gathered however they lie in
+/// what it is a view of: what `bytes(value)` gives. `None` for what is
+/// no buffer of the library's.
+pub(crate) fn buffer_gathered(
+    i: &mut Interpreter,
+    value: &Value,
+) -> Result<Option<Rc<[u8]>>, Exception> {
+    held(i, value, "__bytes__")
+}
+
+/// The bytes the library's buffer `value` holds, as its class's
+/// `reader` gives them, or its `__bytes__` where it has no such member.
+fn held(i: &mut Interpreter, value: &Value, reader: &str) -> Result<Option<Rc<[u8]>>, Exception> {
     let Value::Object(object) = value else {
         return Ok(None);
     };
-    let read = buffer_class(&object.class)
-        .and_then(|library| library.members.borrow().get_str("__bytes__"));
+    let read = buffer_class(&object.class).and_then(|library| {
+        let members = library.members.borrow();
+        members
+            .get_str(reader)
+            .or_else(|| members.get_str("__bytes__"))
+    });
     let Some(read) = read else {
         return Ok(None);
     };
@@ -178,7 +200,42 @@ pub(crate) fn buffer_bytes(
     }
 }
 
-/// The bytes of `v`, an argument where bytes are wanted.
+/// The bytes a bytes-like value holds, read as one run: bytes
+/// themselves, those an object of a class deriving from `bytes` keeps,
+/// or what a buffer of the library's (a bytearray, a memoryview, an
+/// array) holds now. `None` for anything else, an object that only says
+/// which bytes it is (`__bytes__`) among them.
+pub(crate) fn bytes_like(i: &mut Interpreter, v: &Value) -> Result<Option<Rc<[u8]>>, Exception> {
+    match v {
+        Value::Bytes(b) => Ok(Some(b.clone())),
+        Value::Object(_) => match buffer_bytes(i, v)? {
+            Some(held) => Ok(Some(held)),
+            None => Ok(match i.host().unwrap(v) {
+                Some(Value::Bytes(b)) => Some(b),
+                _ => None,
+            }),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// The bytes of `v` where a bytes-like object is required.
+pub(crate) fn bytes_required(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+    match bytes_like(i, v)? {
+        Some(bytes) => Ok(bytes),
+        None => {
+            let class = class_name(i, v);
+            Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("a bytes-like object is required, not '{class}'"),
+            ))
+        }
+    }
+}
+
+/// The bytes `v` is made into by `bytes(v)`: bytes themselves, or what
+/// an object says it is (`__bytes__`).
 pub(crate) fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     match v {
         Value::Bytes(b) => Ok(b.clone()),
@@ -208,7 +265,7 @@ pub(crate) fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Excep
 fn strip(i: &mut Interpreter, b: &[u8], a: Arguments, left: bool, right: bool) -> Outcome {
     let chars: Option<Rc<[u8]>> = match a.get(0, "chars") {
         None | Some(Value::None) => None,
-        Some(v) => Some(bytes_of(i, &v.clone())?),
+        Some(v) => Some(bytes_required(i, &v.clone())?),
     };
     let strips = |c: &u8| match &chars {
         Some(set) => set.contains(c),
@@ -267,34 +324,22 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
             format!("a bytes has no member {name}"),
         ));
     };
-    // `join` takes an iterable of bytes.
+    // `join` takes an iterable of bytes-like objects.
     let positional = if name == "join" {
-        let parts = arg(i, &a, 0, "iterable")?;
-        let mut texts = vec![];
-        for part in i.elements(&parts)? {
-            texts.push(Value::str(latin1(&bytes_of(i, &part)?)));
-        }
-        vec![Value::list(texts)]
+        vec![Value::list(joined(i, &a)?)]
     } else {
-        // The searches take one byte as an integer too.
-        let searches = matches!(name, "find" | "rfind" | "index" | "rindex" | "count");
         let mut out = vec![];
         for (at, v) in a.positional.iter().enumerate() {
-            out.push(match v {
-                Value::Int(n) if searches && at == 0 => match u8::try_from(*n) {
-                    Ok(byte) => Value::str(char::from(byte).to_string()),
-                    Err(_) => {
-                        return Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)"));
-                    }
-                },
-                v => to_text(i, v)?,
-            });
+            out.push(as_text(i, name, at, v)?);
         }
         out
     };
     let mut keywords = vec![];
     for (k, v) in &a.keywords {
-        keywords.push((k.clone(), to_text(i, v)?));
+        // The one argument that is bytes and has a name is what to
+        // split at.
+        let at = if &**k == "sep" { 0 } else { usize::MAX };
+        keywords.push((k.clone(), as_text(i, name, at, v)?));
     }
     let result = i.call(
         &found,
@@ -303,30 +348,156 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
             keywords,
         },
     )?;
-    Ok(to_bytes(&result))
+    let result = to_bytes(&result);
+    // What the bytes were parted at is given back as it was given, a
+    // bytearray as the bytearray it is.
+    if let ("partition" | "rpartition", Value::Tuple(parts), Some(given)) =
+        (name, &result, a.positional.first())
+        && let [before, Value::Bytes(at), after] = &parts[..]
+        && !at.is_empty()
+    {
+        return Ok(Value::tuple(vec![
+            before.clone(),
+            given.clone(),
+            after.clone(),
+        ]));
+    }
+    Ok(result)
 }
 
-/// An argument for `str`'s method: bytes as text, tuples of them too, and
-/// numbers as they are; text is refused, as bytes take none.
-fn to_text(i: &mut Interpreter, v: &Value) -> Result<Value, Exception> {
-    Ok(match v {
-        Value::Bytes(b) => Value::str(latin1(b)),
-        Value::Tuple(t) => {
-            let mut out = vec![];
-            for v in t.iter() {
-                out.push(to_text(i, v)?);
+/// The parts `join` is given, as text: each is bytes-like, and one that
+/// cannot be read as bytes, for whatever reason, is refused as none.
+fn joined(i: &mut Interpreter, a: &Arguments) -> Result<Vec<Value>, Exception> {
+    let parts = arg(i, a, 0, "iterable")?;
+    let parts = match i.elements(&parts) {
+        Ok(parts) => parts,
+        Err(e) if e.kind == Some(ErrorKind::Type) => {
+            return Err(fail(i, ErrorKind::Type, "can only join an iterable"));
+        }
+        Err(e) => return Err(e),
+    };
+    let mut texts = Vec::with_capacity(parts.len());
+    for (n, part) in parts.iter().enumerate() {
+        match bytes_like(i, part) {
+            Ok(Some(bytes)) => texts.push(Value::str(latin1(&bytes))),
+            _ => {
+                let class = class_name(i, part);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("sequence item {n}: expected a bytes-like object, {class} found"),
+                ));
             }
-            Value::tuple(out)
         }
-        Value::Str(_) => {
-            return Err(fail(
-                i,
-                ErrorKind::Type,
-                "a bytes-like object is required, not 'str'",
-            ));
+    }
+    Ok(texts)
+}
+
+/// The argument `v` at `at` of `str`'s method `name`, as that method
+/// takes it: what is bytes-like where bytes are taken as text, and
+/// anything else (a count, a place) as it is. Text is refused where
+/// bytes are taken, as is an object that only says which bytes it is.
+fn as_text(i: &mut Interpreter, name: &str, at: usize, v: &Value) -> Result<Value, Exception> {
+    let text = |bytes: &[u8]| Value::str(latin1(bytes));
+    match (name, at) {
+        // The searches take one byte as an integer too.
+        ("find" | "rfind" | "index" | "rindex" | "count", 0) => {
+            let byte = match v {
+                Value::Int(n) => Some(*n),
+                Value::Bool(b) => Some(i128::from(*b)),
+                _ => None,
+            };
+            if let Some(byte) = byte {
+                return match u8::try_from(byte) {
+                    Ok(byte) => Ok(text(&[byte])),
+                    Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
+                };
+            }
+            match bytes_like(i, v)? {
+                Some(bytes) => Ok(text(&bytes)),
+                None => {
+                    let class = class_name(i, v);
+                    Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        format!("argument should be integer or bytes-like object, not '{class}'"),
+                    ))
+                }
+            }
         }
-        other => other.clone(),
-    })
+        ("startswith" | "endswith", 0) => {
+            if let Value::Tuple(parts) = v {
+                let mut out = Vec::with_capacity(parts.len());
+                for part in parts.iter() {
+                    out.push(text(&bytes_required(i, part)?));
+                }
+                return Ok(Value::tuple(out));
+            }
+            match bytes_like(i, v)? {
+                Some(bytes) => Ok(text(&bytes)),
+                None => {
+                    let class = class_name(i, v);
+                    Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        format!("{name} first arg must be bytes or a tuple of bytes, not {class}"),
+                    ))
+                }
+            }
+        }
+        // What pads is one byte, of bytes or of a bytearray: no other
+        // buffer is taken.
+        ("center" | "ljust" | "rjust", 1) => {
+            let fill = match v {
+                Value::Object(_) if !is_bytearray(v) && i.host().unwrap(v).is_none() => None,
+                _ => bytes_like(i, v)?,
+            };
+            match fill {
+                Some(fill) if fill.len() == 1 => Ok(text(&fill)),
+                _ => {
+                    let class = match v {
+                        Value::None => "None".to_string(),
+                        other => class_name(i, other),
+                    };
+                    Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        format!(
+                            "{name}() argument 2 must be a byte string of length 1, not {class}"
+                        ),
+                    ))
+                }
+            }
+        }
+        ("replace", 0 | 1)
+        | ("split" | "rsplit" | "partition" | "rpartition" | "removeprefix" | "removesuffix", 0) => {
+            Ok(text(&bytes_required(i, v)?))
+        }
+        _ => Ok(v.clone()),
+    }
+}
+
+/// `element in b`, asked of the bytes themselves (`b.__contains__`),
+/// which the evaluator does for an element that is neither bytes nor a
+/// byte's value: any bytes-like object is looked for as bytes are, and
+/// a whole number is a byte's value or an error.
+fn holds(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+    let element = arg(i, &a, 0, "key")?;
+    let byte = match element {
+        Value::Int(n) => Some(n),
+        Value::Bool(b) => Some(i128::from(b)),
+        _ => None,
+    };
+    if let Some(byte) = byte {
+        return match u8::try_from(byte) {
+            Ok(byte) => Ok(Value::Bool(b.contains(&byte))),
+            Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
+        };
+    }
+    let part = bytes_required(i, &element)?;
+    Ok(Value::Bool(
+        part.is_empty() || b.windows(part.len()).any(|run| run == &*part),
+    ))
 }
 
 /// A result of `str`'s method as `bytes` gives it.
@@ -735,7 +906,7 @@ pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
 pub(crate) fn maketrans(i: &mut Interpreter, a: Arguments) -> Outcome {
     let from = arg(i, &a, 0, "frm")?;
     let to = arg(i, &a, 1, "to")?;
-    let (from, to) = (bytes_of(i, &from)?, bytes_of(i, &to)?);
+    let (from, to) = (bytes_required(i, &from)?, bytes_required(i, &to)?);
     if from.len() != to.len() {
         return Err(fail(
             i,
@@ -756,7 +927,7 @@ fn translate(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     let table = arg(i, &a, 0, "table")?;
     let table = match table {
         Value::None => None,
-        t => Some(bytes_of(i, &t)?),
+        t => Some(bytes_required(i, &t)?),
     };
     if table.as_ref().is_some_and(|t| t.len() != 256) {
         return Err(fail(
@@ -766,7 +937,7 @@ fn translate(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
         ));
     }
     let delete = match opt(&a, 1, "delete") {
-        Some(d) => bytes_of(i, &d)?.to_vec(),
+        Some(d) => bytes_required(i, &d)?.to_vec(),
         None => vec![],
     };
     Ok(Value::bytes(

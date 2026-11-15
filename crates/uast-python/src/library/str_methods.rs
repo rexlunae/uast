@@ -169,17 +169,15 @@ fn join(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
         }
         match item {
             Value::Str(part) => out.push_str(part),
-            Value::Object(_) if i.host().unwrap(item).is_some() => {
+            Value::Object(_) if matches!(i.host().unwrap(item), Some(Value::Str(_))) => {
                 out.push_str(&crate::library::helpers::text(i, item)?);
             }
             other => {
+                let class = crate::library::sys_module::class_name(i, other);
                 return Err(fail(
                     i,
                     ErrorKind::Type,
-                    format!(
-                        "sequence item {n}: expected str instance, {} found",
-                        other.kind_name()
-                    ),
+                    format!("sequence item {n}: expected str instance, {class} found"),
                 ));
             }
         }

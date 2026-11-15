@@ -1,0 +1,196 @@
+6 97 102 b'abcdef' b'abcdef' [97, 98, 99, 100, 101, 102]
+6 True B 1 1 (6,) (1,) b'abcdef'
+True True True ()
+b'bcd' b'ace' b'fedcba' b'edc' 0 99
+True True True True False False
+True True True
+[97, 98, 99, 100, 101, 102] [97, 98] True False None
+616263646566 61:62:63:64:65:66 6263
+True True memoryview
+True False <memory at 
+index IndexError index out of bounds on dimension 1
+index IndexError index out of bounds on dimension 1
+key TypeError memoryview: invalid slice key
+assign TypeError cannot modify read-only memory
+str TypeError memoryview: a bytes-like object is required, not 'str'
+int TypeError memoryview: a bytes-like object is required, not 'int'
+list TypeError memoryview: a bytes-like object is required, not 'list'
+none TypeError memoryview() missing required argument 'object' (pos 1)
+two TypeError memoryview() takes at most 1 argument (2 given)
+False True b'world'
+bytearray(b'Hello WORLD') b'Hello WORLD'
+bytearray(b'Hello woRLD') b'woRLD' True
+b'HE'
+bytearray(b'.E.l. .o.L.')
+short ValueError memoryview assignment: lvalue and rvalue have different structures
+big ValueError memoryview: invalid value for format 'B'
+kind TypeError memoryview: invalid type for format 'B'
+kind TypeError a bytes-like object is required, not 'str'
+del TypeError cannot delete memory
+hash ValueError cannot hash writable memoryview object
+b'E.' True b'abcdef'
+b'xyz' 3
+released ValueError operation forbidden on released memoryview object
+released ValueError operation forbidden on released memoryview object
+released ValueError operation forbidden on released memoryview object
+released ValueError operation forbidden on released memoryview object
+released ValueError operation forbidden on released memoryview object
+released ValueError operation forbidden on released memoryview object
+released ValueError operation forbidden on released memoryview object
+<released memory at 
+with ValueError operation forbidden on released memoryview object
+b'ab34' b'ab34' B b c
+[97, 98, 51, 52] [97, 98, 51, 52] [b'a', b'b', b'3', b'4']
+True False
+readonly TypeError cannot modify read-only memory
+b'abcdef' bytearray(b'abcdef') b'abcdefa' b'a-b'
+1f8ac10f23c5b5bc1167bda84b833e5c057a77d2 0c4337fdf6d3c5f526f577dd63b87da3
+(25185,) (25699,) 24930
+b'YWJjZGVm' b'6162' b'abc'
+b'abcdef' None abcdef
+abc abc b'xxab' bytearray(b'xxab')
+6 b'abcdef' 2 b'12'
+text TypeError memoryview: a bytes-like object is required, not 'str'
+2 2
+b'bc.Eaf'
+6 2
+b'abcdefgh'
+b'abc.'
+view+bytes TypeError unsupported operand type(s) for +: 'memoryview' and 'bytes'
+bytes+view b'xabcdef'
+bytearray+view bytearray(b'xabcdef')
+view+view TypeError unsupported operand type(s) for +: 'memoryview' and 'memoryview'
+str+view TypeError can only concatenate str (not "memoryview") to str
+list+view TypeError can only concatenate list (not "memoryview") to list
+view*2 TypeError unsupported operand type(s) for *: 'memoryview' and 'int'
+iadd bytearray(b'xabcdef')
+bytearray(b'ef2abcd')
+less TypeError '<' not supported between instances of 'memoryview' and 'memoryview'
+less TypeError '<' not supported between instances of 'memoryview' and 'bytes'
+bytes less TypeError '<' not supported between instances of 'bytes' and 'memoryview'
+True False True True True False False True
+b'ab|cd' b'a-a-z-q'
+True True True True
+True 1 2
+102 97 597 True True [102, 101, 100, 99, 98, 97] [(0, 97), (1, 98)] (97, 98)
+True [102, 100, 98] b'be' b'fdb' b'eca' b'def'
+3 6 0 3 (3,) (2,) (-1,) False True
+step ValueError slice step cannot be zero
+float TypeError memoryview: invalid slice key
+none TypeError memoryview: invalid slice key
+tuple TypeError cannot index 1-dimension view with 2-element tuple
+25185 (1633837924,) 4 b'616263' 1267612143 2659403885
+True b'xyz'
+abcdef abcdef bc 6162 61-62
+decode AttributeError 'memoryview' object has no attribute 'decode'
+upper AttributeError 'memoryview' object has no attribute 'upper'
+str <memory at 
+format <memory at 
+int ValueError invalid literal for int() with base 10: b'abcdef'
+iter-next 97
+index-method AttributeError 'memoryview' object has no attribute 'index'
+count-method AttributeError 'memoryview' object has no attribute 'count'
+b'ABCDEF' bytearray(b'ABCDEF')
+range ValueError memoryview: invalid value for format 'B'
+float TypeError memoryview: invalid type for format 'B'
+bool 1
+none TypeError memoryview: invalid type for format 'B'
+bytes TypeError memoryview: invalid type for format 'B'
+long ValueError memoryview assignment: lvalue and rvalue have different structures
+list TypeError a bytes-like object is required, not 'list'
+readonly slice TypeError cannot modify read-only memory
+del slice TypeError cannot delete memory
+out IndexError index out of bounds on dimension 1
+readonly TypeError cannot modify read-only memory
+True False True True
+hash of a view of a bytearray TypeError unhashable type: 'bytearray'
+hash of a slice True
+6 2 2
+b'abcdef\x01Bcd'
+text TypeError write() argument must be str, not memoryview
+text bytes TypeError write() argument must be str, not bytes
+text bytearray TypeError write() argument must be str, not bytearray
+text int TypeError write() argument must be str, not int
+text NoneType TypeError write() argument must be str, not None
+text list TypeError write() argument must be str, not list
+binary str TypeError a bytes-like object is required, not 'str'
+binary int TypeError a bytes-like object is required, not 'int'
+binary NoneType TypeError a bytes-like object is required, not 'NoneType'
+binary list TypeError a bytes-like object is required, not 'list'
+binary float TypeError a bytes-like object is required, not 'float'
+int 12
+float 12.0
+int 34
+float 34.0
+int 5
+float 5.0
+int ValueError invalid literal for int() with base 10: b'x'
+float ValueError could not convert string to float: bytearray(b'x')
+int ValueError invalid literal for int() with base 10: b''
+float ValueError could not convert string to float: <memory>
+int base TypeError int() can't convert non-string with explicit base
+2 4 b'abCDEF' b'bc'
+b'ab'
+abc
+def
+memoryview True False True False
+False False True False True True True
+(2,) (-1,) (2,) (4,) (1,) True
+bytes b'ace'
+bytearray bytearray(b'ace')
+tobytes b'ace'
+list [97, 99, 101]
+join TypeError sequence item 0: expected a bytes-like object, memoryview found
+add TypeError can't concat memoryview to bytes
+setslice None
+eq True
+beq True
+in BufferError memoryview: underlying buffer is not C-contiguous
+sha1 BufferError memoryview: underlying buffer is not C-contiguous
+update BufferError memoryview: underlying buffer is not C-contiguous
+unpack BufferError memoryview: underlying buffer is not C-contiguous
+crc BufferError memoryview: underlying buffer is not C-contiguous
+compress BufferError memoryview: underlying buffer is not C-contiguous
+hexlify BufferError memoryview: underlying buffer is not C-contiguous
+b64 BufferError memoryview: underlying buffer is not C-contiguous
+bytesio BufferError memoryview: underlying buffer is not C-contiguous
+bytesio write BufferError memoryview: underlying buffer is not C-contiguous
+format b'ace'
+formatb b'ace'
+str TypeError decoding to str: need a bytes-like object, memoryview found
+decode ace
+from_bytes 6382437
+int TypeError int() argument must be a string, a bytes-like object or a real number, not 'memoryview'
+startswith BufferError memoryview: underlying buffer is not C-contiguous
+find BufferError memoryview: underlying buffer is not C-contiguous
+replace BufferError memoryview: underlying buffer is not C-contiguous
+split BufferError memoryview: underlying buffer is not C-contiguous
+strip BufferError memoryview: underlying buffer is not C-contiguous
+pickle TypeError cannot pickle memoryview objects
+hash True
+empty strided BufferError memoryview: underlying buffer is not C-contiguous
+one strided 86f7e4
+reversed twice 1f8ac1
+cast TypeError memoryview: casts are restricted to C-contiguous views
+view of view b'ace'
+write BufferError memoryview: underlying buffer is not C-contiguous
+writelines BufferError memoryview: underlying buffer is not C-contiguous
+write one 1
+BufferError ('said', 2) ('said', 2) BufferError('said', 2) ['BufferError', 'Exception', 'BaseException'] builtins BufferError
+True False  BufferError() ('p',) ('c',)
+Mine True
+ReferenceError ('said', 2) ('said', 2) ReferenceError('said', 2) ['ReferenceError', 'Exception', 'BaseException'] builtins ReferenceError
+True False  ReferenceError() ('p',) ('c',)
+Mine True
+SystemError ('said', 2) ('said', 2) SystemError('said', 2) ['SystemError', 'Exception', 'BaseException'] builtins SystemError
+True False  SystemError() ('p',) ('c',)
+Mine True
+StopAsyncIteration ('said', 2) ('said', 2) StopAsyncIteration('said', 2) ['StopAsyncIteration', 'Exception', 'BaseException'] builtins StopAsyncIteration
+True False  StopAsyncIteration() ('p',) ('c',)
+Mine True
+EncodingWarning ('said', 2) ('said', 2) EncodingWarning('said', 2) ['EncodingWarning', 'Warning', 'Exception', 'BaseException'] builtins EncodingWarning
+True False  EncodingWarning() ('p',) ('c',)
+Mine True
+PythonFinalizationError ('said', 2) ('said', 2) PythonFinalizationError('said', 2) ['PythonFinalizationError', 'RuntimeError', 'Exception', 'BaseException'] builtins PythonFinalizationError
+True False  PythonFinalizationError() ('p',) ('c',)
+Mine True

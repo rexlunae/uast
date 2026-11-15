@@ -2,6 +2,7 @@
 BytesIO, and the buffered and text wrappers over another stream."""
 
 import os
+from _zlib import held as _buffer_bytes
 
 SEEK_SET = 0
 SEEK_CUR = 1
@@ -553,28 +554,15 @@ class BytesIO(_Memory, BufferedIOBase):
     def __init__(self, initial_bytes=b""):
         if initial_bytes is None:
             initial_bytes = b""
-        if not isinstance(initial_bytes, bytes) and not hasattr(
-            type(initial_bytes), "__bytes__"
-        ):
-            raise TypeError(
-                "a bytes-like object is required, not '%s'"
-                % type(initial_bytes).__name__
-            )
-        _Memory.__init__(self, bytes(initial_bytes))
+        _Memory.__init__(self, _buffer_bytes(initial_bytes))
 
     def _pad(self, count):
         return b"\0" * count
 
     def write(self, data):
-        if not isinstance(data, bytes):
-            # A bytearray, an array of numbers: written as the bytes it
-            # says it is, and counted by them.
-            if not hasattr(type(data), "__bytes__"):
-                raise TypeError(
-                    "a bytes-like object is required, not '%s'" % type(data).__name__
-                )
-            data = bytes(data)
-        return _Memory.write(self, data)
+        # Bytes, or what a buffer of them holds now (a bytearray, a
+        # view, an array of numbers), counted by its bytes.
+        return _Memory.write(self, _buffer_bytes(data))
 
     def getbuffer(self):
         return self._value

@@ -1,0 +1,301 @@
+6162636465 61:62:63:64:65 61:6263:6465 6162:6364:65 6162-636465 616263-6465 6162636465 6162636465 6162636465 6162636465
+61_62_63_64_65 61 62 63 64 65 61 6263 6465  61 6162:6364:6566 61626364:6566
+61:62:63 61.6263
+refused ValueError sep must be length 1.
+refused ValueError sep must be length 1.
+refused TypeError object of type 'int' has no len()
+refused TypeError object of type 'NoneType' has no len()
+refused ValueError sep must be ASCII.
+refused TypeError 'str' object cannot be interpreted as an integer
+refused ValueError sep must be length 1.
+refused TypeError hex() takes at most 2 arguments (3 given)
+refused '6162636465'
+a9993e364706816aba3e25717850c26c9cd0d89d 900150983cd24fb0d6963f7d28e17f72
+True
+refused TypeError Strings must be encoded before hashing
+refused TypeError object supporting the buffer API required
+refused TypeError object supporting the buffer API required
+refused TypeError object supporting the buffer API required
+from_bytes 25185
+unpack (1633837924,)
+hexlify b'616263'
+zcrc 1267612143
+bcrc 2659403885
+compress 14
+decompress b'xyz'
+adler 136184406
+unhexlify b'ab'
+a2b b'abc'
+b2a b'YWJj\n'
+ba hexlify b'6162'
+ba crc 2659403885
+ba compress 10
+str hexlify TypeError a bytes-like object is required, not 'str'
+int crc TypeError a bytes-like object is required, not 'int'
+str compress TypeError a bytes-like object is required, not 'str'
+hexlify bytes b'36313632'
+hexlify bytearray b'36313632'
+hexlify memoryview b'36313632'
+hexlify str TypeError a bytes-like object is required, not 'str'
+hexlify int TypeError a bytes-like object is required, not 'int'
+hexlify NoneType TypeError a bytes-like object is required, not 'NoneType'
+hexlify list TypeError a bytes-like object is required, not 'list'
+hexlify str TypeError a bytes-like object is required, not 'str'
+b2a_hex bytes b'36313632'
+b2a_hex bytearray b'36313632'
+b2a_hex memoryview b'36313632'
+b2a_hex str TypeError a bytes-like object is required, not 'str'
+b2a_hex int TypeError a bytes-like object is required, not 'int'
+b2a_hex NoneType TypeError a bytes-like object is required, not 'NoneType'
+b2a_hex list TypeError a bytes-like object is required, not 'list'
+b2a_hex str TypeError a bytes-like object is required, not 'str'
+b2a_base64 bytes b'NjE2Mg==\n'
+b2a_base64 bytearray b'NjE2Mg==\n'
+b2a_base64 memoryview b'NjE2Mg==\n'
+b2a_base64 str TypeError a bytes-like object is required, not 'str'
+b2a_base64 int TypeError a bytes-like object is required, not 'int'
+b2a_base64 NoneType TypeError a bytes-like object is required, not 'NoneType'
+b2a_base64 list TypeError a bytes-like object is required, not 'list'
+b2a_base64 str TypeError a bytes-like object is required, not 'str'
+crc32 bytes 2422617907
+crc32 bytearray 2422617907
+crc32 memoryview 2422617907
+crc32 str TypeError a bytes-like object is required, not 'str'
+crc32 int TypeError a bytes-like object is required, not 'int'
+crc32 NoneType TypeError a bytes-like object is required, not 'NoneType'
+crc32 list TypeError a bytes-like object is required, not 'list'
+crc32 str TypeError a bytes-like object is required, not 'str'
+unhexlify bytes b'ab'
+unhexlify bytearray b'ab'
+unhexlify memoryview b'ab'
+unhexlify str b'ab'
+unhexlify int TypeError argument should be bytes, buffer or ASCII string, not 'int'
+unhexlify NoneType TypeError argument should be bytes, buffer or ASCII string, not 'NoneType'
+unhexlify list TypeError argument should be bytes, buffer or ASCII string, not 'list'
+unhexlify str ValueError string argument should contain only ASCII characters
+a2b_hex bytes b'ab'
+a2b_hex bytearray b'ab'
+a2b_hex memoryview b'ab'
+a2b_hex str b'ab'
+a2b_hex int TypeError argument should be bytes, buffer or ASCII string, not 'int'
+a2b_hex NoneType TypeError argument should be bytes, buffer or ASCII string, not 'NoneType'
+a2b_hex list TypeError argument should be bytes, buffer or ASCII string, not 'list'
+a2b_hex str ValueError string argument should contain only ASCII characters
+a2b_base64 bytes b'\xeb^\xb6'
+a2b_base64 bytearray b'\xeb^\xb6'
+a2b_base64 memoryview b'\xeb^\xb6'
+a2b_base64 str b'\xeb^\xb6'
+a2b_base64 int TypeError argument should be bytes, buffer or ASCII string, not 'int'
+a2b_base64 NoneType TypeError argument should be bytes, buffer or ASCII string, not 'NoneType'
+a2b_base64 list TypeError argument should be bytes, buffer or ASCII string, not 'list'
+a2b_base64 str ValueError string argument should contain only ASCII characters
+crc_hqx TypeError a bytes-like object is required, not 'str'
+crc_hqx 29951
+b'61:62:63:64:65' b'61-6263-6465' b'6162:6364:65' b'6162.636465' b'61_62'
+sep ValueError sep must be length 1.
+sep TypeError object of type 'int' has no len()
+sep b'61\xe962'
+sep TypeError object of type 'NoneType' has no len()
+zlib compress str TypeError a bytes-like object is required, not 'str'
+zlib compress int TypeError a bytes-like object is required, not 'int'
+zlib compress NoneType TypeError a bytes-like object is required, not 'NoneType'
+zlib compress list TypeError a bytes-like object is required, not 'list'
+zlib decompress str TypeError a bytes-like object is required, not 'str'
+zlib decompress int TypeError a bytes-like object is required, not 'int'
+zlib decompress NoneType TypeError a bytes-like object is required, not 'NoneType'
+zlib decompress list TypeError a bytes-like object is required, not 'list'
+zlib crc32 str TypeError a bytes-like object is required, not 'str'
+zlib crc32 int TypeError a bytes-like object is required, not 'int'
+zlib crc32 NoneType TypeError a bytes-like object is required, not 'NoneType'
+zlib crc32 list TypeError a bytes-like object is required, not 'list'
+zlib adler32 str TypeError a bytes-like object is required, not 'str'
+zlib adler32 int TypeError a bytes-like object is required, not 'int'
+zlib adler32 NoneType TypeError a bytes-like object is required, not 'NoneType'
+zlib adler32 list TypeError a bytes-like object is required, not 'list'
+compressobj True
+compressobj str TypeError a bytes-like object is required, not 'str'
+decompressobj b'abc'
+decompressobj str TypeError a bytes-like object is required, not 'str'
+bytes find (1, 4, 1, 4, 2)
+bytes in (True, False, True)
+bytes startswith (True, True, True, True)
+bytes replace (b'x-c-cx', b'x-cabcx')
+bytes split ([b'x', b'c', b'cx'], [b'xabc', b'cx'], ['bytes', 'bytes', 'bytes'], (b'xabc', b'cx'))
+bytes strip (b'abcabc', b'abcabcx', b'xabcabc')
+bytes join (b'ab-x', b'ab-x', bytearray(b'ab-x'))
+bytes prefix (b'abcabcx', b'xabcabc')
+bytes pad (b'--xabcabcx--', b'xabcabcx--', b'--xabcabcx')
+bytes translate (b'abcabc', b'xccx')
+bytes maketrans b'AB'
+bytes add (b'xabcabcxab', b'abxabcabcx')
+bytes eq (True, True, False, True)
+bytes fromhex True
+bytes decode ('ab', 'ab')
+bytes format (b'ab x', b'x')
+bytes bytes join str TypeError sequence item 0: expected str instance, bytes found
+bytes int.from_bytes (24930, 25185)
+bytearray find (1, 4, 1, 4, 2)
+bytearray in (True, False, True)
+bytearray startswith (True, True, True, True)
+bytearray replace (b'x-c-cx', b'x-cabcx')
+bytearray split ([b'x', b'c', b'cx'], [b'xabc', b'cx'], ['bytes', 'bytearray', 'bytes'], (b'xabc', b'cx'))
+bytearray strip (b'abcabc', b'abcabcx', b'xabcabc')
+bytearray join (bytearray(b'ab-x'), b'ab-x', bytearray(b'ab-x'))
+bytearray prefix (b'abcabcx', b'xabcabc')
+bytearray pad (b'--xabcabcx--', b'xabcabcx--', b'--xabcabcx')
+bytearray translate (b'abcabc', b'xccx')
+bytearray maketrans b'AB'
+bytearray add (b'xabcabcxab', bytearray(b'abxabcabcx'))
+bytearray eq (True, True, False, True)
+bytearray fromhex True
+bytearray decode ('ab', 'ab')
+bytearray format (b'ab x', b'x')
+bytearray bytes join str TypeError sequence item 0: expected str instance, bytearray found
+bytearray int.from_bytes (24930, 25185)
+view find (1, 4, 1, 4, 2)
+view in (True, False, True)
+view startswith (True, True, True, True)
+view replace (b'x-c-cx', b'x-cabcx')
+view split ([b'x', b'c', b'cx'], [b'xabc', b'cx'], ['bytes', 'memoryview', 'bytes'], (b'xabc', b'cx'))
+view strip (b'abcabc', b'abcabcx', b'xabcabc')
+view join (None, b'ab-x', bytearray(b'ab-x'))
+view prefix (b'abcabcx', b'xabcabc')
+view pad TypeError center() argument 2 must be a byte string of length 1, not memoryview
+view translate (b'abcabc', b'xccx')
+view maketrans b'AB'
+view add (b'xabcabcxab', None)
+view eq (True, True, False, None)
+view fromhex True
+view decode ('ab', 'ab')
+view format (b'ab x', None)
+view bytes join str TypeError sequence item 0: expected str instance, memoryview found
+view int.from_bytes (24930, 25185)
+sub find (1, 4, 1, 4, 2)
+sub in (True, False, True)
+sub startswith (True, True, True, True)
+sub replace (b'x-c-cx', b'x-cabcx')
+sub split ([b'x', b'c', b'cx'], [b'xabc', b'cx'], ['bytes', 'B', 'bytes'], (b'xabc', b'cx'))
+sub strip (b'abcabc', b'abcabcx', b'xabcabc')
+sub join (b'ab-x', b'ab-x', bytearray(b'ab-x'))
+sub prefix (b'abcabcx', b'xabcabc')
+sub pad (b'--xabcabcx--', b'xabcabcx--', b'--xabcabcx')
+sub translate (b'abcabc', b'xccx')
+sub maketrans b'AB'
+sub add (b'xabcabcxab', b'abxabcabcx')
+sub eq (True, True, False, True)
+sub fromhex True
+sub decode ('ab', 'ab')
+sub format (b'ab x', b'x')
+sub bytes join str TypeError sequence item 0: expected str instance, B found
+sub int.from_bytes (24930, 25185)
+pad two TypeError center() argument 2 must be a byte string of length 1, not bytes
+pad str TypeError center() argument 2 must be a byte string of length 1, not str
+pad int TypeError ljust() argument 2 must be a byte string of length 1, not int
+pad none TypeError rjust() argument 2 must be a byte string of length 1, not None
+pad view TypeError ljust() argument 2 must be a byte string of length 1, not memoryview
+pad bytearray2 TypeError rjust() argument 2 must be a byte string of length 1, not bytearray
+pad sub b'--xabcabcx--'
+pad asked TypeError center() argument 2 must be a byte string of length 1, not Asked
+join int TypeError sequence item 1: expected a bytes-like object, int found
+join str TypeError sequence item 0: expected a bytes-like object, str found
+join asked TypeError sequence item 0: expected a bytes-like object, Asked found
+join mixed b'a-b-c-d'
+join strided TypeError sequence item 0: expected a bytes-like object, memoryview found
+join none TypeError can only join an iterable
+strip asked TypeError a bytes-like object is required, not 'Asked'
+strip int TypeError a bytes-like object is required, not 'int'
+strip str TypeError a bytes-like object is required, not 'str'
+strip strided BufferError memoryview: underlying buffer is not C-contiguous
+find asked TypeError argument should be integer or bytes-like object, not 'Asked'
+find str TypeError argument should be integer or bytes-like object, not 'str'
+find none TypeError argument should be integer or bytes-like object, not 'NoneType'
+find strided BufferError memoryview: underlying buffer is not C-contiguous
+find int (1, 2, 3, 5)
+find big ValueError byte must be in range(0, 256)
+replace asked TypeError a bytes-like object is required, not 'Asked'
+replace str TypeError a bytes-like object is required, not 'str'
+replace view b'x-c-cx'
+split asked TypeError a bytes-like object is required, not 'Asked'
+split view max ([b'x', b'cabcx'], [b'xabc', b'cx'])
+startswith asked TypeError startswith first arg must be bytes or a tuple of bytes, not Asked
+startswith tuple (True, True)
+startswith str TypeError startswith first arg must be bytes or a tuple of bytes, not str
+partition view ((b'xabcabcx', b'', b''), (b'', b'', b'xabcabcx'))
+partition same ['bytes', 'bytearray', 'bytes']
+partition asked TypeError a bytes-like object is required, not 'Asked'
+prefix asked TypeError a bytes-like object is required, not 'Asked'
+prefix view (b'bcabcx', b'xabcab')
+translate asked TypeError a bytes-like object is required, not 'Asked'
+translate short ValueError translation table must be 256 characters long
+translate view b'abcabc'
+maketrans asked TypeError a bytes-like object is required, not 'Asked'
+maketrans view b'AB'
+in asked TypeError a bytes-like object is required, not 'Asked'
+in none TypeError a bytes-like object is required, not 'NoneType'
+in str TypeError a bytes-like object is required, not 'str'
+in view (True, False, True, True, True)
+in strided BufferError memoryview: underlying buffer is not C-contiguous
+in bool (True, False)
+contains member (True, True, False)
+in sub container (True, True, True)
+str join TypeError sequence item 0: expected str instance, bytearray found
+str join view TypeError sequence item 1: expected str instance, memoryview found
+str join sub TypeError sequence item 0: expected str instance, B found
+str of sub ('ab', "b'ab'", "b'ab'")
+format sub (b'ab|x|y', b'ab', b'ab')
+format view b'ab|x'
+format c view TypeError %c requires an integer in range(256) or a single byte
+format c bytearray b'x'
+hash sub True
+hash asked TypeError object supporting the buffer API required
+zlib sub True
+zlib asked TypeError a bytes-like object is required, not 'Asked'
+hexlify sub b'6162'
+struct sub (25185,)
+struct asked TypeError a bytes-like object is required, not 'Asked'
+int sub (12, 1.5, 255)
+from_bytes (24930, 24930, 258)
+bytes of (b'ab', b'ab', bytearray(b'ab'), b'ab', 'bytes')
+eq (True, True, True, True)
+add (b'abc', bytearray(b'cab'), b'abc', 'bytes')
+decode ('ab', '61-62', b'AB', 'bytes')
+from_bytes big ValueError bytes must be in range(0, 256)
+from_bytes neg ValueError bytes must be in range(0, 256)
+from_bytes str TypeError cannot convert 'str' object to bytes
+from_bytes int TypeError cannot convert 'int' object to bytes
+from_bytes none TypeError cannot convert 'NoneType' object to bytes
+from_bytes gen 258
+from_bytes view (258, 258, 513)
+in 256 ValueError byte must be in range(0, 256)
+in -1 ValueError byte must be in range(0, 256)
+in float TypeError a bytes-like object is required, not 'float'
+contains none TypeError a bytes-like object is required, not 'NoneType'
+str contains (True, None)
+str in int TypeError 'in <string>' requires string as left operand, not int
+str in bytes TypeError 'in <string>' requires string as left operand, not bytes
+str in none TypeError 'in <string>' requires string as left operand, not NoneType
+BytesIO bytes b'ab'
+write bytes 2
+BytesIO bytearray b'ab'
+write bytearray 2
+BytesIO memoryview b'ab'
+write memoryview 2
+BytesIO B b'ab'
+write B 2
+BytesIO array b'ab'
+write array 2
+BytesIO array b'\x01\x00\x02\x00'
+write array 4
+BytesIO NoneType b''
+write NoneType TypeError a bytes-like object is required, not 'NoneType'
+BytesIO str TypeError a bytes-like object is required, not 'str'
+write str TypeError a bytes-like object is required, not 'str'
+BytesIO int TypeError a bytes-like object is required, not 'int'
+write int TypeError a bytes-like object is required, not 'int'
+BytesIO list TypeError a bytes-like object is required, not 'list'
+write list TypeError a bytes-like object is required, not 'list'
+BytesIO Asked TypeError a bytes-like object is required, not 'Asked'
+write Asked TypeError a bytes-like object is required, not 'Asked'
+BytesIO memoryview BufferError memoryview: underlying buffer is not C-contiguous
+write memoryview BufferError memoryview: underlying buffer is not C-contiguous
+2 b'abcde' 5

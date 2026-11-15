@@ -2,7 +2,7 @@
 //! with: values packed into bytes and back, by format string (`<L`,
 //! `>2hq`, `@ix?`).
 
-use crate::library::bytes_methods::buffer_bytes;
+use crate::library::bytes_methods::bytes_required;
 use crate::library::exceptions::Exceptions;
 use crate::library::helpers::{Outcome, arg, fail, float, int_value, integer, native, text};
 use crate::library::modules::module_of;
@@ -10,7 +10,6 @@ use crate::library::struct_code::StructCode;
 use crate::library::struct_field::StructField;
 use crate::library::struct_format::StructFormat;
 use crate::library::struct_iter::StructIter;
-use crate::library::sys_module::class_name;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
@@ -55,7 +54,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 native("unpack", move |i, a| {
                     let format = format_arg(i, &a, &e2)?;
                     let data = arg(i, &a, 1, "buffer")?;
-                    unpack(&format, &bytes_of(i, &data)?, &e2)
+                    unpack(&format, &bytes_required(i, &data)?, &e2)
                 }),
             ),
             (
@@ -67,7 +66,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                         Some(v) => integer(i, &v.clone())?,
                         None => 0,
                     };
-                    let data = bytes_of(i, &data)?;
+                    let data = bytes_required(i, &data)?;
                     unpack_from(&format, &data, offset, &e3)
                 }),
             ),
@@ -76,7 +75,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 native("iter_unpack", move |i, a| {
                     let format = format_arg(i, &a, &e5)?;
                     let data = arg(i, &a, 1, "buffer")?;
-                    let data = bytes_of(i, &data)?;
+                    let data = bytes_required(i, &data)?;
                     iter_unpack(format, data, &e5)
                 }),
             ),
@@ -111,25 +110,6 @@ fn raise(class: &Rc<Class>, message: impl Into<String>) -> Exception {
 /// when it is none.
 fn real(i: &mut Interpreter, v: &Value, error: &Rc<Class>) -> Result<f64, Exception> {
     float(i, v).map_err(|_| raise(error, "required argument is not a float"))
-}
-
-/// The bytes a buffer holds: bytes themselves, or what a bytearray or
-/// an array holds now.
-fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
-    if let Some(held) = buffer_bytes(i, v)? {
-        return Ok(held);
-    }
-    match v {
-        Value::Bytes(b) => Ok(b.clone()),
-        other => {
-            let class = class_name(i, other);
-            Err(fail(
-                i,
-                ErrorKind::Type,
-                format!("a bytes-like object is required, not '{class}'"),
-            ))
-        }
-    }
 }
 
 /// The format a function is given first: one read before
@@ -241,7 +221,7 @@ fn pack(
             StructCode::Pad => {}
             StructCode::Bytes | StructCode::Pascal => {
                 let v = next.next().expect("counted");
-                let b = bytes_of(i, v)
+                let b = bytes_required(i, v)
                     .map_err(|_| raise(error, "argument for 's' must be a bytes object"))?;
                 // A Pascal string's first byte is its length; a zero-width
                 // one has room for nothing, not even that.

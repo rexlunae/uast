@@ -1154,28 +1154,28 @@ fn as_written(i: &mut Interpreter, f: &PyFile, value: &Value) -> Option<Value> {
 /// What writing `v` to `f` writes, and the count `write` gives back:
 /// bytes to a binary file, text to any other.
 fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
-    match (f.mode.binary(), v) {
-        (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
-        // A bytearray, an array of numbers: an object that says which
-        // bytes it is, written as those.
-        (true, Value::Object(o)) if o.class.member("__bytes__").is_some() => {
-            let b = crate::library::bytes_methods::bytes_of(i, v)?;
-            Ok((b.to_vec(), b.len()))
-        }
-        (false, Value::Str(s)) => Ok((written_text(i, f, s)?, s.chars().count())),
-        (true, other) => Err(fail(
-            i,
-            ErrorKind::Type,
-            format!(
-                "a bytes-like object is required, not '{}'",
-                other.kind_name()
-            ),
-        )),
-        (false, other) => {
-            let s = text(i, other)?;
-            Ok((written_text(i, f, &s)?, s.chars().count()))
-        }
+    use crate::library::sys_module::class_name;
+    if !f.mode.binary() {
+        // Text, or that of a class deriving from `str`.
+        return match as_text(i, v) {
+            Some(s) => Ok((written_text(i, f, &s)?, s.chars().count())),
+            None => {
+                let class = match v {
+                    Value::None => "None".to_string(),
+                    other => class_name(i, other),
+                };
+                Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("write() argument must be str, not {class}"),
+                ))
+            }
+        };
     }
+    // Bytes, those an object of a class deriving from `bytes` keeps, or
+    // what a bytearray, a memoryview or an array holds now.
+    let held = crate::library::bytes_methods::bytes_required(i, v)?;
+    Ok((held.to_vec(), held.len()))
 }
 
 /// `s` as text that is not at the start of the file: in the text file's

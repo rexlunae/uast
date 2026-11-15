@@ -281,34 +281,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::str(py_ascii(i, &v)?))
         }),
     );
-    m.insert_str("int", native("int", int));
+    m.insert_str(
+        "int",
+        native("int", crate::library::number_constructors::int),
+    );
     m.insert_str(
         "float",
-        native("float", |i, a| {
-            let Some(v) = a.positional.first() else {
-                return Ok(Value::Float(0.0));
-            };
-            if let Value::Str(s) = v {
-                let t = s.trim().to_ascii_lowercase();
-                let parsed = match t.as_str() {
-                    "inf" | "+inf" | "infinity" => Some(f64::INFINITY),
-                    "-inf" | "-infinity" => Some(f64::NEG_INFINITY),
-                    "nan" => Some(f64::NAN),
-                    _ => t.replace('_', "").parse().ok(),
-                };
-                return parsed.map(Value::Float).ok_or_else(|| {
-                    fail(
-                        i,
-                        ErrorKind::Value,
-                        format!(
-                            "could not convert string to float: {}",
-                            crate::library::format::quote(s)
-                        ),
-                    )
-                });
-            }
-            Ok(Value::Float(float(i, v)?))
-        }),
+        native("float", crate::library::number_constructors::float),
     );
     m.insert_str(
         "bool",
@@ -1449,19 +1428,19 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
 /// `str(object, encoding, errors)`: the bytes `object` is, decoded as
 /// `bytes.decode` does with the rest of the arguments.
 fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
-    let bytes = match object {
-        Value::Str(_) => return Err(fail(i, ErrorKind::Type, "decoding str is not supported")),
-        Value::Bytes(bytes) => bytes.clone(),
-        // The library's own buffers of bytes are read; that an object
-        // says which bytes it is (`__bytes__`) makes it none.
-        other => match crate::library::bytes_methods::buffer_bytes(i, other)? {
-            Some(bytes) => bytes,
-            None => {
-                let class = crate::library::sys_module::class_name(i, other);
-                let message = format!("decoding to str: need a bytes-like object, {class} found");
-                return Err(fail(i, ErrorKind::Type, message));
-            }
-        },
+    if crate::library::helpers::text(i, object).is_ok() {
+        return Err(fail(i, ErrorKind::Type, "decoding str is not supported"));
+    }
+    // Bytes and buffers of them are read; that an object says which
+    // bytes it is (`__bytes__`) makes it none, and a view that cannot be
+    // read as one run of bytes is none here.
+    let bytes = match crate::library::bytes_methods::bytes_like(i, object) {
+        Ok(Some(bytes)) => bytes,
+        _ => {
+            let class = crate::library::sys_module::class_name(i, object);
+            let message = format!("decoding to str: need a bytes-like object, {class} found");
+            return Err(fail(i, ErrorKind::Type, message));
+        }
     };
     let rest = Arguments {
         positional: a.positional.iter().skip(1).cloned().collect(),
@@ -1893,103 +1872,6 @@ fn unpack(i: &mut Interpreter, a: Arguments) -> Outcome {
     match wrong {
         Some(message) => Err(fail(i, ErrorKind::Value, message)),
         None => Ok(Value::list(elements)),
-    }
-}
-
-fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let Some(v) = a.positional.first().cloned() else {
-        return Ok(Value::Int(0));
-    };
-    let base = match opt(&a, 1, "base") {
-        Some(b) => Some(integer(i, &b)?),
-        None => None,
-    };
-    match (&v, base) {
-        (Value::Str(s), base) => {
-            let t = s.trim().replace('_', "");
-            let (negative, digits) = match t.strip_prefix('-') {
-                Some(d) => (true, d.to_string()),
-                None => (false, t.strip_prefix('+').unwrap_or(&t).to_string()),
-            };
-            let lower = digits.to_ascii_lowercase();
-            let (radix, digits) = match base.unwrap_or(10) {
-                0 => {
-                    if let Some(h) = lower.strip_prefix("0x") {
-                        (16, h.to_string())
-                    } else if let Some(o) = lower.strip_prefix("0o") {
-                        (8, o.to_string())
-                    } else if let Some(b) = lower.strip_prefix("0b") {
-                        (2, b.to_string())
-                    } else {
-                        (10, lower.clone())
-                    }
-                }
-                16 => (16, lower.strip_prefix("0x").unwrap_or(&lower).to_string()),
-                8 => (8, lower.strip_prefix("0o").unwrap_or(&lower).to_string()),
-                2 => (2, lower.strip_prefix("0b").unwrap_or(&lower).to_string()),
-                b @ 2..=36 => (b as u32, lower.clone()),
-                _ => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Value,
-                        "int() base must be >= 2 and <= 36, or 0",
-                    ));
-                }
-            };
-            let sign = if negative { "-" } else { "" };
-            match i128::from_str_radix(&format!("{sign}{digits}"), radix) {
-                Ok(n) if !digits.is_empty() => Ok(Value::Int(n)),
-                _ => Err(fail(
-                    i,
-                    ErrorKind::Value,
-                    format!(
-                        "invalid literal for int() with base {radix}: {}",
-                        crate::library::format::quote(s)
-                    ),
-                )),
-            }
-        }
-        (Value::Object(_), None) => {
-            // The class's `__int__`; then the number an object of a class
-            // deriving from a number keeps; then `__index__`; then the
-            // text one deriving from `str` or `bytes` keeps. What either
-            // member gives must be an int.
-            use crate::library::sys_module::{class_name, whole};
-            if let Some(method) = i.special_member(&v, "__int__")? {
-                let got = i.call(&method, Arguments::default())?;
-                return Ok(Value::Int(whole(i, &got, "__int__")?));
-            }
-            let kept = i.host().unwrap(&v);
-            if let Some(number @ (Value::Int(_) | Value::Bool(_) | Value::Float(_))) = &kept {
-                return i.convert(uast_semantic::ValueType::Integer, number.clone());
-            }
-            if let Some(method) = i.special_member(&v, "__index__")? {
-                let got = i.call(&method, Arguments::default())?;
-                return Ok(Value::Int(whole(i, &got, "__index__")?));
-            }
-            match kept {
-                Some(text @ (Value::Str(_) | Value::Bytes(_))) => {
-                    int(i, Arguments::new(vec![text]))
-                }
-                _ => {
-                    let name = class_name(i, &v);
-                    Err(raise(
-                        i,
-                        "TypeError",
-                        vec![Value::str(format!(
-                            "int() argument must be a string, a bytes-like object or a real \
-                             number, not '{name}'"
-                        ))],
-                    ))
-                }
-            }
-        }
-        (v, None) => i.convert(uast_semantic::ValueType::Integer, v.clone()),
-        _ => Err(fail(
-            i,
-            ErrorKind::Type,
-            "int() can't convert a non-string with an explicit base",
-        )),
     }
 }
 

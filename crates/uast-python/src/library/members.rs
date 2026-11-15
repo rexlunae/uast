@@ -207,6 +207,9 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         },
         Value::Class(c) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*c.name)),
+            // A class that names no module it was defined in is one of
+            // Python's own, such as an exception.
+            "__module__" => Some(Value::str("builtins")),
             // Every class derives from `object`, whose `__new__` it has
             // unless it defines its own.
             "__new__" => Some(crate::library::helpers::native("__new__", |i, a| {
@@ -1065,15 +1068,29 @@ fn int_from_bytes(
     i: &mut uast_eval::Interpreter,
     a: uast_eval::Arguments,
 ) -> crate::library::helpers::Outcome {
+    // The bytes `bytes()` makes of what is given: bytes, a buffer of
+    // them, what an object says it is, or an iterable of their values.
+    // Text and a number are neither.
     let data = crate::library::helpers::arg(i, &a, 0, "bytes")?;
-    let mut data = match &data {
-        Value::Bytes(b) => b.to_vec(),
-        other => i
-            .elements(other)?
-            .iter()
-            .map(|v| crate::library::helpers::integer(i, v).map(|n| n as u8))
-            .collect::<Result<Vec<u8>, _>>()?,
+    let neither = crate::library::helpers::text(i, &data).is_ok()
+        || crate::library::helpers::int_value(i, &data).is_some()
+        || matches!(data, Value::None | Value::Float(_));
+    let made = match neither {
+        true => None,
+        false => Some(crate::library::bytes_methods::construct(
+            i,
+            uast_eval::Arguments::new(vec![data.clone()]),
+        )?),
     };
+    let Some(Value::Bytes(made)) = made else {
+        let class = crate::library::sys_module::class_name(i, &data);
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Type,
+            format!("cannot convert '{class}' object to bytes"),
+        ));
+    };
+    let mut data = made.to_vec();
     if !little_endian(i, &a, 1)? {
         data.reverse();
     }

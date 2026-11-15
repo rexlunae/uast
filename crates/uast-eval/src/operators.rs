@@ -687,16 +687,37 @@ impl Interpreter {
                 Value::Bytes(part) => {
                     part.is_empty() || bytes.windows(part.len()).any(|w| w == &**part)
                 }
-                Value::Int(n) => u8::try_from(*n).is_ok_and(|b| bytes.contains(&b)),
-                other => {
-                    return Err(self.fault(Fault::Within {
-                        element: other.clone(),
-                        container: container.clone(),
-                    }));
-                }
+                Value::Int(n) if u8::try_from(*n).is_ok() => bytes.contains(&(*n as u8)),
+                other => self.held_in_bytes(container, other)?,
             },
             _ => return Ok(None),
         }))
+    }
+
+    /// Whether the bytes `container` hold an `element` that is neither
+    /// bytes nor one byte's value: what the language's own membership
+    /// member of bytes says (in Python any buffer of bytes is looked for
+    /// as bytes are, and a number that is no byte's is an error). Where
+    /// bytes have no such member, a number that is no byte's is not
+    /// there and anything else is a fault. The member answers for
+    /// itself: it does not ask the evaluator about the same element
+    /// again.
+    fn held_in_bytes(&mut self, container: &Value, element: &Value) -> Result<bool, Exception> {
+        let member = match self.host().operator_method(BinaryOp::In, false) {
+            Some(name) => self.host().member(container, name),
+            None => None,
+        };
+        match (member, element) {
+            (Some(member), _) => {
+                let found = self.call(&member, crate::Arguments::new(vec![element.clone()]))?;
+                self.truth(&found)
+            }
+            (None, Value::Int(_)) => Ok(false),
+            (None, _) => Err(self.fault(Fault::Within {
+                element: element.clone(),
+                container: container.clone(),
+            })),
+        }
     }
 
     /// Arithmetic on numbers and joining sequences, or `None` for operands the
