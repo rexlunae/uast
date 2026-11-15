@@ -3,6 +3,8 @@ spans (time.perf_counter)."""
 
 import time
 
+_globals = globals
+
 __all__ = ["Timer", "timeit", "repeat", "default_timer"]
 
 default_timer = time.perf_counter
@@ -12,36 +14,53 @@ default_repeat = 5
 dummy_src_name = "<timeit-src>"
 
 
-def _callable(code, globals_):
-    """`code` (a callable, or source) as a callable of no arguments."""
+_template = """
+def inner(_it, _timer{init}):
+    {setup}
+    _t0 = _timer()
+    for _i in _it:
+        {stmt}
+        pass
+    _t1 = _timer()
+    return _t1 - _t0
+"""
+
+
+def reindent(src, indent):
+    return src.replace("\n", "\n" + " " * indent)
+
+
+def _piece(code, name, local_ns):
+    """`code` as the source it adds to the timing function: its own text, or
+    a call to it when it is a callable."""
+    if isinstance(code, str):
+        # Each is compiled alone first, so its syntax errors name it.
+        compile(code, dummy_src_name, "exec")
+        return reindent(code, 4 if name == "_setup" else 8), ""
     if callable(code):
-        return code
-    if not isinstance(code, str):
-        raise ValueError("stmt is neither a string nor callable")
-    compiled = compile(code, dummy_src_name, "exec")
-    scope = globals_ if globals_ is not None else {}
-
-    def run():
-        exec(compiled, scope)
-
-    return run
+        local_ns[name] = code
+        return name + "()", ", " + name + "=" + name
+    raise ValueError(name[1:] + " is neither a string nor callable")
 
 
 class Timer:
+    """Times `stmt` after running `setup` once. As in CPython, both run in
+    one function's local scope, so neither changes `globals`."""
+
     def __init__(self, stmt="pass", setup="pass", timer=default_timer, globals=None):
         self.timer = timer
-        self._globals = globals if globals is not None else {}
-        self._setup = _callable(setup, self._globals)
-        self._stmt = _callable(stmt, self._globals)
+        local_ns = {}
+        global_ns = _globals() if globals is None else globals
+        stmt, init_stmt = _piece(stmt, "_stmt", local_ns)
+        setup, init_setup = _piece(setup, "_setup", local_ns)
+        src = _template.format(stmt=stmt, setup=setup, init=init_setup + init_stmt)
+        self.src = src
+        code = compile(src, dummy_src_name, "exec")
+        exec(code, global_ns, local_ns)
+        self.inner = local_ns["inner"]
 
     def timeit(self, number=default_number):
-        self._setup()
-        stmt = self._stmt
-        timer = self.timer
-        start = timer()
-        for _ in range(number):
-            stmt()
-        return timer() - start
+        return self.inner(range(number), self.timer)
 
     def repeat(self, repeat=default_repeat, number=default_number):
         return [self.timeit(number) for _ in range(repeat)]

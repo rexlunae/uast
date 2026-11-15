@@ -345,6 +345,21 @@ impl Interpreter {
     }
 
     fn instantiate(&mut self, class: &Rc<Class>, arguments: Arguments) -> Result<Value, Exception> {
+        if let Some(call) = self.host.class_call(class) {
+            let mut arguments = arguments;
+            arguments.positional.insert(0, Value::Class(class.clone()));
+            return self.call(&call, arguments);
+        }
+        self.construct(class, arguments)
+    }
+
+    /// Makes an object of `class` and runs its constructor, whatever the
+    /// host would run for a call of the class (Python's `type.__call__`).
+    pub fn construct(
+        &mut self,
+        class: &Rc<Class>,
+        arguments: Arguments,
+    ) -> Result<Value, Exception> {
         let new = self
             .host
             .protocol_method(crate::Protocol::New)

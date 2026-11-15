@@ -35,6 +35,7 @@ operator = _define('operator', ())
 unaryop = _define('unaryop', ())
 cmpop = _define('cmpop', ())
 excepthandler = _define('excepthandler', ())
+type_param = _define('type_param', ())
 
 # What compile() is given to give the tree rather than code.
 PyCF_ONLY_AST = 1024
@@ -74,6 +75,7 @@ Expr = _define('Expr', ('value',), stmt)
 Pass = _define('Pass', (), stmt)
 Break = _define('Break', (), stmt)
 Continue = _define('Continue', (), stmt)
+TypeAlias = _define('TypeAlias', ('name', 'type_params', 'value'), stmt)
 # A statement of a kind read no further (a match statement), with its
 # statements.
 Stmt = _define('Stmt', ('kind', 'body'), stmt)
@@ -150,6 +152,9 @@ arg = _define('arg', ('arg', 'annotation', 'type_comment'))
 keyword = _define('keyword', ('arg', 'value'))
 alias = _define('alias', ('name', 'asname'))
 withitem = _define('withitem', ('context_expr', 'optional_vars'))
+TypeVar = _define('TypeVar', ('name', 'bound', 'default_value'), type_param)
+ParamSpec = _define('ParamSpec', ('name', 'default_value'), type_param)
+TypeVarTuple = _define('TypeVarTuple', ('name', 'default_value'), type_param)
 
 _BINARY = {
     '+': Add,
@@ -332,6 +337,16 @@ class _Reader:
             return self.expr(parts[0], ctx)
         if kind == 'type':
             return self.expr(parts[0], ctx) if parts else self.at(node, Name(self.text(node), ctx))
+        if kind == 'generic_type':
+            # list[T] where a type is written, as in `type X = list[T]`.
+            args = [self.expr(c) for c in self.named(parts[1])]
+            index = args[0]
+            if len(args) > 1:
+                index = Tuple(args, Load())
+                index.lineno, index.col_offset = args[0].lineno, args[0].col_offset
+                index.end_lineno = args[-1].end_lineno
+                index.end_col_offset = args[-1].end_col_offset
+            return self.at(node, Subscript(self.expr(parts[0]), index, ctx or Load()))
         return self.at(node, Expr_([self.expr(c) for c in parts]))
 
     def _trailing_comma(self, node):
@@ -424,18 +439,29 @@ class _Reader:
             if c[0] in ('string_start', 'string_end'):
                 continue
             if c[0] == 'interpolation':
-                values.append(self.interpolation(c))
+                self.interpolation(c, values)
             elif c[2] or c[0] in ('string_content', 'escape_sequence'):
                 text = self.text(c)
                 if formatted:
                     text = text.replace('{{', '{').replace('}}', '}')
                 values.append(Constant(literal_eval(prefix + quote + text + quote), None))
 
-    def interpolation(self, node):
-        value = self.expr(self.field(node, 'expression'))
+    def interpolation(self, node, values):
+        expression = self.field(node, 'expression')
+        value = self.expr(expression)
         conversion = self.field(node, 'type_conversion')
-        conversion = _CONVERSIONS.get(self.text(conversion), -1) if conversion else -1
         spec = self.field(node, 'format_specifier')
+        after = [c for c in node[8] if self.span(c)[0] >= self.span(expression)[1]]
+        if after and not after[0][2] and self.text(after[0]) == '=':
+            # f"{x=}" writes its own text, through the `=` and the spaces
+            # after it, before the value, and shows the value's repr unless
+            # told otherwise.
+            values.append(Constant(self._data[self.span(node)[0] + 1:
+                                              self.span(after[1])[0]].decode(), None))
+            if conversion is None and spec is None:
+                conversion = 114
+        if not isinstance(conversion, int):
+            conversion = _CONVERSIONS.get(self.text(conversion), -1) if conversion else -1
         format_spec = None
         if spec is not None:
             # The spec's text runs between its nested `{...}` fields, which
@@ -455,7 +481,25 @@ class _Reader:
             if end > at:
                 parts.append(Constant(self._data[at:end].decode(), None))
             format_spec = JoinedStr(self._merged(parts))
-        return self.at(node, FormattedValue(value, conversion, format_spec))
+        values.append(self.at(node, FormattedValue(value, conversion, format_spec)))
+
+    def type_params(self, node):
+        """The `[T: bound, *Ts, **P]` of a function, class or type alias."""
+        if node is None:
+            return []
+        params = []
+        for t in self.named(node):
+            inner = self.named(t)[0] if self.named(t) else t
+            if inner[0] == 'constrained_type':
+                name, bound = self.named(inner)
+                made = TypeVar(self.text(name), self.expr(bound), None)
+            elif inner[0] == 'splat_type':
+                made = (ParamSpec if '**' in self.tokens(inner) else TypeVarTuple)(
+                    self.text(self.named(inner)[0]), None)
+            else:
+                made = TypeVar(self.text(inner), None, None)
+            params.append(self.at(t, made))
+        return params
 
     def _merged(self, values):
         merged = []
@@ -563,14 +607,16 @@ class _Reader:
             made = self.stmt(self.field(node, 'definition'))
             made.decorator_list = [self.expr(self.named(d)[0]) for d in parts
                                    if d[0] == 'decorator']
-            return self.at(node, made)
+            # The definition keeps its own place: its `def` or `class` line.
+            return made
         if kind == 'function_definition':
             made = (AsyncFunctionDef if self.is_async(node) else FunctionDef)(
                 self.text(self.field(node, 'name')),
                 self.arguments(self.field(node, 'parameters')),
                 self.block(self.field(node, 'body')), [],
                 self.expr(self.field(node, 'return_type'))
-                if self.field(node, 'return_type') else None, None, [])
+                if self.field(node, 'return_type') else None, None,
+                self.type_params(self.field(node, 'type_parameters')))
             return self.at(node, made)
         if kind == 'class_definition':
             bases, keywords = [], []
@@ -585,7 +631,16 @@ class _Reader:
                     else:
                         bases.append(self.expr(a))
             return self.at(node, ClassDef(self.text(self.field(node, 'name')), bases, keywords,
-                                          self.block(self.field(node, 'body')), [], []))
+                                          self.block(self.field(node, 'body')), [],
+                                          self.type_params(self.field(node, 'type_parameters'))))
+        if kind == 'type_alias_statement':
+            left = self.named(self.field(node, 'left'))[0]
+            params = []
+            if left[0] == 'generic_type':
+                params = self.type_params(self.named(left)[1])
+                left = self.named(left)[0]
+            return self.at(node, TypeAlias(self.at(left, Name(self.text(left), Store())), params,
+                                           self.expr(self.field(node, 'right'))))
         if kind == 'if_statement':
             return self.at(node, self.if_of(node, self.fields(node, 'alternative')))
         if kind == 'for_statement':

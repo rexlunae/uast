@@ -106,6 +106,16 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             i.call(&hash, uast_eval::Arguments::new(vec![v.clone()]))
         }));
     }
+    // `type.__call__`, `type.__new__` and `type.__init__` are those of the
+    // class metaclasses derive from (Mako calls `type.__call__(cls, ...)`
+    // to make an object past its metaclass's own `__call__`).
+    if let Value::Native(n) = value
+        && &*n.name == "type"
+        && matches!(name, "__call__" | "__new__" | "__init__")
+        && let Some(Value::Class(ty)) = host.builtins.get_str("$type")
+    {
+        return ty.members.borrow().get_str(name);
+    }
     // Calling `f.__call__` calls `f`.
     if name == "__call__"
         && matches!(
@@ -455,7 +465,12 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
         _ => return None,
     };
     let order = order(&start);
-    let at = order.iter().position(|c| Rc::ptr_eq(c, &proxy.class))?;
+    let Some(at) = order.iter().position(|c| Rc::ptr_eq(c, &proxy.class)) else {
+        // super() in a metaclass's method, given a class: the members after
+        // the metaclass in its own order (ending in `type`), bound to the
+        // class.
+        return after_in_metaclass(proxy, &start, name);
+    };
     for class in &order[at + 1..] {
         let Some(found) = class.members.borrow().get_str(name) else {
             continue;
@@ -534,6 +549,39 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
         }
         _ => None,
     }
+}
+
+/// `super(metaclass, class).name` in a metaclass's method: the member
+/// from the classes after the metaclass in the class's metaclass's order,
+/// bound to the class.
+fn after_in_metaclass(proxy: &SuperProxy, class: &Rc<Class>, name: &str) -> Option<Value> {
+    if !matches!(proxy.object, Value::Class(_)) {
+        return None;
+    }
+    let Some(Value::Class(meta)) = class.member("__metaclass__") else {
+        return None;
+    };
+    let order = order(&meta);
+    let at = order.iter().position(|c| Rc::ptr_eq(c, &proxy.class))?;
+    for c in &order[at + 1..] {
+        let Some(found) = c.members.borrow().get_str(name) else {
+            continue;
+        };
+        let binds = match &found {
+            Value::Function(_) => true,
+            Value::Native(n) => n.binds || matches!(name, "__init__" | "__call__"),
+            _ => false,
+        };
+        return Some(if binds {
+            Value::Method(Rc::new(BoundMethod {
+                receiver: proxy.object.clone(),
+                function: found,
+            }))
+        } else {
+            found
+        });
+    }
+    None
 }
 
 /// A function's `__code__`: where it is defined and what it takes, as

@@ -134,6 +134,24 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     // `type` as a class, for metaclasses to derive from.
     let mut type_members = Map::new();
     type_members.insert_str("__new__", native("__new__", type_new));
+    // type.__init__(cls, name, bases, namespace) does nothing more than
+    // __new__ did, for a metaclass's __init__ to call through super().
+    type_members.insert_str("__init__", native("__init__", |_, _| Ok(Value::None)));
+    // type.__call__(cls, *args, **kwargs): the object of cls, made and
+    // constructed whatever cls's metaclass's own __call__ would do.
+    type_members.insert_str(
+        "__call__",
+        native("__call__", |i, a| {
+            let mut a = a;
+            if a.positional.is_empty() {
+                return Err(fail(i, ErrorKind::Type, "type.__call__() needs a class"));
+            }
+            let Value::Class(class) = a.positional.remove(0) else {
+                return Err(fail(i, ErrorKind::Type, "type.__call__() needs a class"));
+            };
+            i.construct(&class, a)
+        }),
+    );
     m.insert_str(
         "$type",
         Value::Class(Rc::new(Class {

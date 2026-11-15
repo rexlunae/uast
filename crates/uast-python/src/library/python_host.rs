@@ -447,6 +447,18 @@ impl Host for PythonHost {
         self.builtins.get_str(name)
     }
 
+    fn class_call(&mut self, class: &Rc<uast_eval::Class>) -> Option<Value> {
+        // A metaclass's own __call__ makes the class's objects (Mako's
+        // _TagMeta picks the Tag subclass by the keyword it is given).
+        let Some(Value::Class(meta)) = class.member("__metaclass__") else {
+            return None;
+        };
+        match meta.member("__call__") {
+            Some(call @ Value::Function(_)) => Some(call),
+            _ => None,
+        }
+    }
+
     fn constructed(&mut self, value: &Value) {
         let Value::Object(object) = value else {
             return;
