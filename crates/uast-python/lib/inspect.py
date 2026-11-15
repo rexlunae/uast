@@ -34,7 +34,7 @@ def ismodule(value):
 
 
 def isgenerator(value):
-    return False
+    return isinstance(value, types.GeneratorType)
 
 
 def isgeneratorfunction(value):
