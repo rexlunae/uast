@@ -5,7 +5,14 @@ start, how far apart they are and how many), so a view of a bytearray
 changes it and sees it change, and a slice of a view is a view of the
 same object. One item is one byte: the formats are 'B', 'b' and 'c',
 which is all `bytes` and `bytearray` hold.
+
+The bytes are read from what holds them, the bytes themselves or a
+bytearray's own values: what a class deriving from either says of its
+length and its items is not asked.
 """
+
+import operator
+from _zlib import held as _held
 
 _RELEASED = 'operation forbidden on released memoryview object'
 _FORMATS = ('B', 'b', 'c')
@@ -15,11 +22,41 @@ def _name(value):
     return type(value).__name__
 
 
+def _whole(value):
+    # The whole number a value is (an int, or what its `__index__`
+    # gives), or None for what is none.
+    if isinstance(value, int):
+        return int(value)
+    if hasattr(type(value), '__index__'):
+        return operator.index(value)
+    return None
+
+
 def _span(start, stop, step):
     # How many places a slice's `indices` go through.
     if step > 0:
         return max(0, (stop - start + step - 1) // step)
     return max(0, (start - stop - step - 1) // -step)
+
+
+class memory_iterator:
+    """The items of a view, each read from it when it is asked for."""
+
+    def __init__(self, view):
+        self._view = view
+        self._count = view._count
+        self._next = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._view is None or self._next >= self._count:
+            self._view = None
+            raise StopIteration
+        item = self._view[self._next]
+        self._next += 1
+        return item
 
 
 class memoryview:
@@ -43,12 +80,14 @@ class memoryview:
             self._count = source._count
             self._fixed = source._fixed
             self._format = source._format
+            self._bytes = source._bytes
         elif isinstance(source, (bytes, bytearray)):
             self._object = source
             self._start = 0
             self._step = 1
-            self._count = len(source)
             self._fixed = isinstance(source, bytes)
+            self._bytes = _held(source) if self._fixed else None
+            self._count = len(self._values())
         elif _name(source) == 'array' and hasattr(source, 'typecode'):
             raise NotImplementedError('memoryview of an array')
         else:
@@ -57,6 +96,13 @@ class memoryview:
     def _live(self):
         if self._released:
             raise ValueError(_RELEASED)
+
+    def _values(self):
+        # The values this is a view of, as what holds them holds them
+        # now: bytes, which never change, or a bytearray's own list.
+        if self._bytes is not None:
+            return self._bytes
+        return self._object._b
 
     def _part(self, part):
         # The view of the items the slice `part` takes of this one.
@@ -70,21 +116,26 @@ class memoryview:
     def _at(self, index):
         # Where in the object the item at `index` is. A view has one
         # dimension, so a tuple that indexes it is of one index.
-        if isinstance(index, tuple) and all(isinstance(one, int) for one in index):
-            if not index:
+        if isinstance(index, tuple):
+            if all(isinstance(one, slice) for one in index) and index:
+                raise NotImplementedError('multi-dimensional slicing is not implemented')
+            places = [_whole(one) for one in index]
+            if None in places:
+                raise TypeError('memoryview: invalid slice key')
+            if not places:
                 raise NotImplementedError('sub-views are not implemented')
-            if len(index) > 1:
-                raise TypeError('cannot index 1-dimension view with %d-element tuple' % len(index))
-            index = index[0]
-        elif isinstance(index, tuple) and all(isinstance(one, slice) for one in index):
-            raise NotImplementedError('multi-dimensional slicing is not implemented')
-        if not isinstance(index, int):
-            raise TypeError('memoryview: invalid slice key')
-        if not -self._count <= index < self._count:
+            if len(places) > 1:
+                raise TypeError('cannot index 1-dimension view with %d-element tuple' % len(places))
+            place = places[0]
+        else:
+            place = _whole(index)
+            if place is None:
+                raise TypeError('memoryview: invalid slice key')
+        if not -self._count <= place < self._count:
             raise IndexError('index out of bounds on dimension 1')
-        if index < 0:
-            index += self._count
-        return self._start + index * self._step
+        if place < 0:
+            place += self._count
+        return self._start + place * self._step
 
     def _item(self, byte):
         if self._format == 'c':
@@ -100,12 +151,16 @@ class memoryview:
             if len(item) != 1:
                 raise ValueError("memoryview: invalid value for format 'c'")
             return item[0]
-        if not isinstance(item, int):
+        try:
+            whole = _whole(item)
+        except TypeError:
+            whole = None
+        if whole is None:
             raise TypeError("memoryview: invalid type for format '%s'" % self._format)
         low = -128 if self._format == 'b' else 0
-        if not low <= item < low + 256:
+        if not low <= whole < low + 256:
             raise ValueError("memoryview: invalid value for format '%s'" % self._format)
-        return item & 255
+        return whole & 255
 
     def _read(self):
         # The bytes, for what reads a buffer as one run of them, which a
@@ -118,9 +173,10 @@ class memoryview:
 
     def __bytes__(self):
         self._live()
+        values = self._values()
         if self._step == 1:
-            return bytes(self._object[self._start:self._start + self._count])
-        return bytes([self._object[self._start + n * self._step] for n in range(self._count)])
+            return bytes(values[self._start:self._start + self._count])
+        return bytes([values[self._start + n * self._step] for n in range(self._count)])
 
     def __len__(self):
         self._live()
@@ -130,42 +186,59 @@ class memoryview:
         self._live()
         if isinstance(index, slice):
             return self._part(index)
-        return self._item(self._object[self._at(index)])
+        return self._item(self._values()[self._at(index)])
 
     def __setitem__(self, index, value):
         self._live()
         if self._fixed:
             raise TypeError('cannot modify read-only memory')
+        values = self._values()
         if not isinstance(index, slice):
-            self._object[self._at(index)] = self._byte(value)
+            values[self._at(index)] = self._byte(value)
             return
-        if not isinstance(value, (bytes, bytearray, memoryview)):
+        # What a slice is set to is a buffer of items of the same kind
+        # and number, read before any is written: it may be of the same
+        # bytes.
+        if isinstance(value, memoryview):
+            given, format = bytes(value), value._format
+        elif isinstance(value, (bytes, bytearray)):
+            given, format = _held(value), 'B'
+        else:
             raise TypeError("a bytes-like object is required, not '%s'" % _name(value))
         part = self._part(index)
-        values = bytes(value)
-        if len(values) != part._count:
+        if format != self._format or len(given) != part._count:
             raise ValueError('memoryview assignment: lvalue and rvalue have different structures')
-        for n, byte in enumerate(values):
-            self._object[part._start + n * part._step] = byte
+        for n, byte in enumerate(given):
+            values[part._start + n * part._step] = byte
 
     def __delitem__(self, index):
         raise TypeError('cannot delete memory')
 
     def __iter__(self):
-        return iter(self.tolist())
+        self._live()
+        return memory_iterator(self)
 
     def __contains__(self, item):
         return item in self.tolist()
 
     def __eq__(self, other):
+        # Equal views have equal items: a signed byte of -1 is not an
+        # unsigned one of 255, and a character is no number. Bytes and a
+        # bytearray are compared as the unsigned bytes they hold.
         if self is other:
             return True
         if isinstance(other, memoryview):
             if self._released or other._released:
                 return False
-            return bytes(self) == bytes(other)
+            if self._format == other._format:
+                return bytes(self) == bytes(other)
+            return self.tolist() == other.tolist()
         if isinstance(other, (bytes, bytearray)):
-            return not self._released and bytes(self) == bytes(other)
+            if self._released:
+                return False
+            if self._format == 'B':
+                return bytes(self) == _held(other)
+            return self.tolist() == list(_held(other))
         return NotImplemented
 
     def __ne__(self, other):

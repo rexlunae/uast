@@ -34,3 +34,30 @@ attempt('int kw x', lambda: int(x=5))
 attempt('float many', lambda: float(1, 2))
 attempt('int many', lambda: int(1, 2, 3))
 attempt('float kw', lambda: float(x=1))
+
+# A value is shown only where it is refused: reading a number runs no
+# __repr__.
+class Loud(bytes):
+    def __repr__(self):
+        raise RuntimeError('repr')
+
+
+class LoudArray(bytearray):
+    def __repr__(self):
+        raise RuntimeError('repr')
+
+
+class LoudText(str):
+    def __repr__(self):
+        raise RuntimeError('repr')
+
+
+attempt('loud', lambda: (float(Loud(b'12')), float(LoudArray(b'1.25')), float(LoudText('2.5')), int(Loud(b'12')), int(LoudArray(b'7')), int(LoudText('8')), int(Loud(b'ff'), 16), int(LoudText('ff'), 16)))
+attempt('float loud bytes', lambda: float(Loud(b'x')))
+attempt('float loud bytearray', lambda: float(LoudArray(b'x')))
+attempt('float loud text', lambda: float(LoudText('x')))
+attempt('int loud bytes', lambda: int(Loud(b'x')))
+attempt('int loud bytearray', lambda: int(LoudArray(b'x')))
+attempt('int loud text', lambda: int(LoudText('x')))
+attempt('int loud bytes base', lambda: int(Loud(b'x'), 16))
+attempt('int loud text base', lambda: int(LoudText('x'), 16))

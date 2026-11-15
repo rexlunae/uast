@@ -185,6 +185,48 @@ attempt('str in int', lambda: 5 in 'abc')
 attempt('str in bytes', lambda: b'a' in 'abc')
 attempt('str in none', lambda: None in 'abc')
 
+# A tuple of affixes is tried one at a time.
+attempt('affix', lambda: (b'abc'.startswith((b'abc', None)), b'abc'.endswith((b'abc', None)), b'abc'.startswith((b'a', 1)), b'abc'.endswith((bytearray(b'c'), 'x'))))
+attempt('affix reached', lambda: b'abc'.startswith((b'x', None)))
+attempt('affix reached int', lambda: b'abc'.endswith((b'x', 1, b'c')))
+attempt('affix places', lambda: (b'abc'.startswith(()), b'abc'.startswith((b'',)), b'abc'.startswith((b'b', b'c'), 1), b'abc'.endswith((b'a', b'b'), 0, 2)))
+attempt('affix text', lambda: ('abc'.startswith(('abc', None)), 'abc'.endswith(('c', 1))))
+attempt('affix text reached', lambda: 'abc'.startswith(('x', None)))
+attempt('affix text int', lambda: 'abc'.endswith(5))
+
+
+# bytes() of whole numbers of any kind, and of what is none.
+class Whole:
+    def __init__(self, n):
+        self.n = n
+
+    def __index__(self):
+        return self.n
+
+
+class NoWhole:
+    def __index__(self):
+        return 'x'
+
+
+attempt('whole numbers', lambda: (int.from_bytes([True, False], 'big'), int.from_bytes((Whole(1), 2), 'big'), bytes([True, Whole(2)]), bytes(Whole(3)), bytes(True), bytes(0)))
+attempt('no whole', lambda: int.from_bytes([NoWhole()], 'big'))
+attempt('negative', lambda: bytes(-1))
+attempt('values', lambda: (bytes([104, 105]), bytes((1, 2)), bytes(n for n in (7, 8)), bytes({5})))
+for bad in (None, 2.5, ['a'], [1.0], [256], [-1], [None], len, 'ab'):
+    attempt('bytes of %s' % type(bad).__name__, lambda: bytes(bad))
+
+
+def raising():
+    yield 1
+    raise TypeError("'generator' object is not iterable")
+
+
+attempt('bytes raising', lambda: bytes(raising()))
+attempt('bytes text', lambda: (bytes('h\xe9', 'utf-8'), bytes('hi', encoding='ascii'), bytes('h\xe9', 'ascii', 'ignore')))
+attempt('bytes encoding alone', lambda: bytes(b'hi', 'ascii'))
+attempt('bytes errors alone', lambda: bytes(b'hi', errors='strict'))
+
 # BytesIO holds and is written what a buffer holds.
 for value in (b'ab', bytearray(b'ab'), memoryview(b'ab'), B(b'ab'), array.array('B', [97, 98]), array.array('H', [1, 2]), None, 'ab', 5, [97], Asked(), memoryview(b'abcd')[::2]):
     attempt('BytesIO %s' % type(value).__name__, lambda: io.BytesIO(value).getvalue())

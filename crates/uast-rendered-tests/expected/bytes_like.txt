@@ -274,6 +274,30 @@ str contains (True, None)
 str in int TypeError 'in <string>' requires string as left operand, not int
 str in bytes TypeError 'in <string>' requires string as left operand, not bytes
 str in none TypeError 'in <string>' requires string as left operand, not NoneType
+affix (True, True, True, True)
+affix reached TypeError a bytes-like object is required, not 'NoneType'
+affix reached int TypeError a bytes-like object is required, not 'int'
+affix places (False, True, True, True)
+affix text (True, True)
+affix text reached TypeError tuple for startswith must only contain str, not NoneType
+affix text int TypeError endswith first arg must be str or a tuple of str, not int
+whole numbers (256, 258, b'\x01\x02', b'\x00\x00\x00', b'\x00', b'')
+no whole TypeError __index__ returned non-int (type str)
+negative ValueError negative count
+values (b'hi', b'\x01\x02', b'\x07\x08', b'\x05')
+bytes of NoneType TypeError cannot convert 'NoneType' object to bytes
+bytes of float TypeError cannot convert 'float' object to bytes
+bytes of list TypeError 'str' object cannot be interpreted as an integer
+bytes of list TypeError 'float' object cannot be interpreted as an integer
+bytes of list ValueError bytes must be in range(0, 256)
+bytes of list ValueError bytes must be in range(0, 256)
+bytes of list TypeError 'NoneType' object cannot be interpreted as an integer
+bytes of builtin_function_or_method TypeError cannot convert 'builtin_function_or_method' object to bytes
+bytes of str TypeError string argument without an encoding
+bytes raising TypeError 'generator' object is not iterable
+bytes text (b'h\xc3\xa9', b'hi', b'h')
+bytes encoding alone TypeError encoding without a string argument
+bytes errors alone TypeError errors without a string argument
 BytesIO bytes b'ab'
 write bytes 2
 BytesIO bytearray b'ab'

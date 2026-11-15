@@ -176,6 +176,40 @@ view of view b'ace'
 write BufferError memoryview: underlying buffer is not C-contiguous
 writelines BufferError memoryview: underlying buffer is not C-contiguous
 write one 1
+signed and unsigned (False, False, True, True, True)
+signed and bytes (False, False, False)
+small signed (True, True, False)
+characters (False, False, True, True, False, [b'a'])
+as keys 1
+hashes (True, True, True)
+items in (False, False, True, False, True, True, False)
+b from bytes ('ValueError', 'memoryview assignment: lvalue and rvalue have different structures', b'ab')
+b from signed b'xy'
+b from bytearray ('ValueError', 'memoryview assignment: lvalue and rvalue have different structures', b'ab')
+c from bytes ('ValueError', 'memoryview assignment: lvalue and rvalue have different structures', b'ab')
+c from c b'xy'
+B from signed ('ValueError', 'memoryview assignment: lvalue and rvalue have different structures', b'ab')
+B from c ('ValueError', 'memoryview assignment: lvalue and rvalue have different structures', b'ab')
+B from B b'xy'
+B from list ('TypeError', "a bytes-like object is required, not 'list'", b'ab')
+B from str ('TypeError', "a bytes-like object is required, not 'str'", b'ab')
+overlap b'aabcdf'
+iterate (97, 99, [])
+iterate released (97, 'ValueError', 'operation forbidden on released memoryview object')
+iterate set 122
+iterator ('memory_iterator', [97, 98], [b'a', b'b'], [98, 97])
+bytes subclass (2, 97, b'ab', [97, 98], b'b', True, True, [97, 98])
+bytearray subclass (2, 97, b'ab', [97, 98], b'b', True, True, [97, 98])
+bytearray subclass set (b'AB', [65, 66])
+index (98, 98, 98, 98, 98)
+index out IndexError index out of bounds on dimension 1
+index no whole TypeError __index__ returned non-int (type str)
+index two TypeError cannot index 1-dimension view with 2-element tuple
+index text TypeError memoryview: invalid slice key
+set by index b'A\xfe'
+set no whole TypeError memoryview: invalid type for format 'B'
+set float TypeError memoryview: invalid type for format 'B'
+set big ValueError memoryview: invalid value for format 'B'
 BufferError ('said', 2) ('said', 2) BufferError('said', 2) ['BufferError', 'Exception', 'BaseException'] builtins BufferError
 True False  BufferError() ('p',) ('c',)
 Mine True

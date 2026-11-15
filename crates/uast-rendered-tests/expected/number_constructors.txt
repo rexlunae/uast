@@ -109,3 +109,12 @@ int kw x TypeError int() got an unexpected keyword argument 'x'
 float many TypeError float expected at most 1 argument, got 2
 int many TypeError int expected at most 2 arguments, got 3
 float kw TypeError float() takes no keyword arguments
+loud (12.0, 1.25, 2.5, 12, 7, 8, 255, 255)
+float loud bytes RuntimeError repr
+float loud bytearray RuntimeError repr
+float loud text RuntimeError repr
+int loud bytes ValueError invalid literal for int() with base 10: b'x'
+int loud bytearray ValueError invalid literal for int() with base 10: b'x'
+int loud text RuntimeError repr
+int loud bytes base ValueError invalid literal for int() with base 16: b'x'
+int loud text base RuntimeError repr

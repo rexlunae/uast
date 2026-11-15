@@ -306,8 +306,18 @@ fn affix(i: &mut Interpreter, s: &str, a: Arguments, prefix: bool) -> Outcome {
         Value::Tuple(t) => t.to_vec(),
         other => vec![other.clone()],
     };
+    // Each is tried as it is reached: what comes after one that matches
+    // is not looked at, so it is not refused.
     for c in candidates {
-        let c = text(i, &c)?;
+        let Ok(c) = text(i, &c) else {
+            let name = if prefix { "startswith" } else { "endswith" };
+            let class = crate::library::sys_module::class_name(i, &c);
+            let message = match &wanted {
+                Value::Tuple(_) => format!("tuple for {name} must only contain str, not {class}"),
+                _ => format!("{name} first arg must be str or a tuple of str, not {class}"),
+            };
+            return Err(fail(i, ErrorKind::Type, message));
+        };
         if (prefix && s.starts_with(&*c)) || (!prefix && s.ends_with(&*c)) {
             return Ok(Value::Bool(true));
         }

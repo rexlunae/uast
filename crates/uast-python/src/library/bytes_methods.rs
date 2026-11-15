@@ -324,6 +324,19 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
             format!("a bytes has no member {name}"),
         ));
     };
+    // Of a tuple of affixes each is tried as it is reached: what comes
+    // after one that matches is not looked at, so it is not refused.
+    if let ("startswith" | "endswith", Some(Value::Tuple(affixes))) = (name, a.positional.first()) {
+        for affix in affixes.iter() {
+            let mut positional = vec![Value::str(latin1(&bytes_required(i, affix)?))];
+            positional.extend(a.positional[1..].iter().cloned());
+            let matched = i.call(&found, Arguments::new(positional))?;
+            if i.truth(&matched)? {
+                return Ok(Value::Bool(true));
+            }
+        }
+        return Ok(Value::Bool(false));
+    }
     // `join` takes an iterable of bytes-like objects.
     let positional = if name == "join" {
         vec![Value::list(joined(i, &a)?)]
@@ -425,26 +438,17 @@ fn as_text(i: &mut Interpreter, name: &str, at: usize, v: &Value) -> Result<Valu
                 }
             }
         }
-        ("startswith" | "endswith", 0) => {
-            if let Value::Tuple(parts) = v {
-                let mut out = Vec::with_capacity(parts.len());
-                for part in parts.iter() {
-                    out.push(text(&bytes_required(i, part)?));
-                }
-                return Ok(Value::tuple(out));
+        ("startswith" | "endswith", 0) => match bytes_like(i, v)? {
+            Some(bytes) => Ok(text(&bytes)),
+            None => {
+                let class = class_name(i, v);
+                Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("{name} first arg must be bytes or a tuple of bytes, not {class}"),
+                ))
             }
-            match bytes_like(i, v)? {
-                Some(bytes) => Ok(text(&bytes)),
-                None => {
-                    let class = class_name(i, v);
-                    Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("{name} first arg must be bytes or a tuple of bytes, not {class}"),
-                    ))
-                }
-            }
-        }
+        },
         // What pads is one byte, of bytes or of a bytearray: no other
         // buffer is taken.
         ("center" | "ljust" | "rjust", 1) => {
@@ -882,23 +886,62 @@ pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
             ErrorKind::Type,
             "string argument without an encoding",
         )),
-        Value::Int(n) => match usize::try_from(n) {
-            Ok(n) => Ok(Value::bytes(vec![0; n])),
-            Err(_) => Err(fail(i, ErrorKind::Value, "negative count")),
+        other => match whole(i, &other)? {
+            // As many zeros as a whole number says.
+            Some(count) => match usize::try_from(count) {
+                Ok(count) => Ok(Value::bytes(vec![0; count])),
+                Err(_) => Err(fail(i, ErrorKind::Value, "negative count")),
+            },
+            None => Ok(Value::Bytes(values(i, &other)?)),
         },
-        other => {
-            let mut out = vec![];
-            for v in i.elements(&other)? {
-                match v {
-                    Value::Int(n) if (0..256).contains(&n) => out.push(n as u8),
-                    _ => {
-                        return Err(fail(i, ErrorKind::Value, "bytes must be in range(0, 256)"));
-                    }
-                }
-            }
-            Ok(Value::bytes(out))
+    }
+}
+
+/// The whole number `v` is, where one says how many bytes to make: an
+/// int, a bool, or what an object's `__index__` gives. `None` for what
+/// is no whole number.
+fn whole(i: &mut Interpreter, v: &Value) -> Result<Option<i128>, Exception> {
+    let is_whole = crate::library::helpers::int_value(i, v).is_some()
+        || (matches!(v, Value::Object(_)) && i.special_member(v, "__index__")?.is_some());
+    match is_whole {
+        true => Ok(Some(crate::library::sys_module::index(i, v)?)),
+        false => Ok(None),
+    }
+}
+
+/// The bytes `bytes(v)` makes of what is neither bytes, text nor a
+/// count: those a bytes-like object holds, or the values an iterable
+/// gives, each a whole number that is a byte's. What cannot be iterated
+/// cannot be made into bytes.
+fn values(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+    if let Some(held) = bytes_like(i, v)? {
+        return Ok(held);
+    }
+    let class = class_name(i, v);
+    let elements = match i.elements(v) {
+        Ok(elements) => elements,
+        // That it gives no elements at all, not an error one of them
+        // raised as it was made.
+        Err(e)
+            if e.kind == Some(ErrorKind::Type)
+                && e.message == format!("'{class}' object is not iterable") =>
+        {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("cannot convert '{class}' object to bytes"),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::with_capacity(elements.len());
+    for element in &elements {
+        match u8::try_from(crate::library::sys_module::index(i, element)?) {
+            Ok(byte) => out.push(byte),
+            Err(_) => return Err(fail(i, ErrorKind::Value, "bytes must be in range(0, 256)")),
         }
     }
+    Ok(out.into())
 }
 
 /// `bytes.maketrans(from, to)`: the table `translate` takes, mapping each

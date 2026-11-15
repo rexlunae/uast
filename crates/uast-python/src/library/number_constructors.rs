@@ -159,14 +159,19 @@ fn value_error(i: &mut Interpreter, message: String) -> Exception {
     raise(i, "ValueError", vec![Value::str(message)])
 }
 
+/// What a value that was given is shown as where it is refused: asked
+/// for only then, since showing an object may run its class's `__repr__`,
+/// which a number that is read has no business running.
+type Shown<'a> = &'a dyn Fn(&mut Interpreter) -> Result<String, Exception>;
+
 /// The whole number `text` writes in `base`, or the `ValueError` that
 /// shows what was given (`shown`, no more than its first 200 characters)
 /// and the base asked for.
-fn whole_of_text(i: &mut Interpreter, text: &[u8], base: u32, shown: &str) -> Outcome {
+fn whole_of_text(i: &mut Interpreter, text: &[u8], base: u32, shown: Shown) -> Outcome {
     match parse_whole(text, base) {
         Some(n) => Ok(Value::Int(n)),
         None => {
-            let shown: String = shown.chars().take(200).collect();
+            let shown: String = shown(i)?.chars().take(200).collect();
             Err(value_error(
                 i,
                 format!("invalid literal for int() with base {base}: {shown}"),
@@ -177,13 +182,16 @@ fn whole_of_text(i: &mut Interpreter, text: &[u8], base: u32, shown: &str) -> Ou
 
 /// The number `text` writes, or the `ValueError` that shows what was
 /// given.
-fn real_of_text(i: &mut Interpreter, text: &[u8], shown: &str) -> Outcome {
+fn real_of_text(i: &mut Interpreter, text: &[u8], shown: Shown) -> Outcome {
     match parse_real(text) {
         Some(f) => Ok(Value::Float(f)),
-        None => Err(value_error(
-            i,
-            format!("could not convert string to float: {shown}"),
-        )),
+        None => {
+            let shown = shown(i)?;
+            Err(value_error(
+                i,
+                format!("could not convert string to float: {shown}"),
+            ))
+        }
     }
 }
 
@@ -227,11 +235,16 @@ pub(crate) fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
         _ => None,
     };
     match kept.as_ref().unwrap_or(&v) {
-        Value::Str(text) => whole_of_text(i, &plain(text), base, &quote(text)),
-        Value::Bytes(bytes) => whole_of_text(i, bytes, base, &bytes_repr(bytes)),
+        // Text of a class deriving from `str` is shown as its class
+        // shows it; bytes always as the bytes they are.
+        Value::Str(text) if kept.is_some() => {
+            whole_of_text(i, &plain(text), base, &|i| py_repr(i, &v))
+        }
+        Value::Str(text) => whole_of_text(i, &plain(text), base, &|_| Ok(quote(text))),
+        Value::Bytes(bytes) => whole_of_text(i, bytes, base, &|_| Ok(bytes_repr(bytes))),
         other => match buffer_bytes(i, other)? {
             Some(bytes) if is_bytearray(other) => {
-                whole_of_text(i, &bytes, base, &bytes_repr(&bytes))
+                whole_of_text(i, &bytes, base, &|_| Ok(bytes_repr(&bytes)))
             }
             _ => Err(type_error(
                 i,
@@ -253,8 +266,8 @@ fn whole_of(i: &mut Interpreter, v: &Value) -> Outcome {
             "OverflowError",
             vec![Value::str("cannot convert float infinity to integer")],
         )),
-        Value::Str(text) => whole_of_text(i, &plain(text), 10, &quote(text)),
-        Value::Bytes(bytes) => whole_of_text(i, bytes, 10, &bytes_repr(bytes)),
+        Value::Str(text) => whole_of_text(i, &plain(text), 10, &|_| Ok(quote(text))),
+        Value::Bytes(bytes) => whole_of_text(i, bytes, 10, &|_| Ok(bytes_repr(bytes))),
         Value::Object(_) => {
             // The class's `__int__`; then the number an object of a class
             // deriving from a number keeps; then `__index__`; then the
@@ -273,13 +286,19 @@ fn whole_of(i: &mut Interpreter, v: &Value) -> Outcome {
                 let got = i.call(&method, Arguments::default())?;
                 return Ok(Value::Int(whole(i, &got, "__index__")?));
             }
-            if let Some(text @ (Value::Str(_) | Value::Bytes(_))) = &kept {
-                return whole_of(i, text);
+            // Text of a class deriving from `str` is shown as its class
+            // shows it; bytes always as the bytes they are.
+            match &kept {
+                Some(Value::Str(text)) => {
+                    return whole_of_text(i, &plain(text), 10, &|i| py_repr(i, v));
+                }
+                Some(bytes @ Value::Bytes(_)) => return whole_of(i, bytes),
+                _ => {}
             }
             // A buffer that cannot be read as one run of bytes is no
             // number's text.
             if let Ok(Some(bytes)) = buffer_bytes(i, v) {
-                return whole_of_text(i, &bytes, 10, &bytes_repr(&bytes));
+                return whole_of_text(i, &bytes, 10, &|_| Ok(bytes_repr(&bytes)));
             }
             let class = class_name(i, v);
             Err(type_error(
@@ -315,8 +334,8 @@ fn real_of(i: &mut Interpreter, v: &Value) -> Outcome {
         Value::Float(_) => Ok(v.clone()),
         Value::Int(n) => Ok(Value::Float(*n as f64)),
         Value::Bool(b) => Ok(Value::Float(f64::from(u8::from(*b)))),
-        Value::Str(text) => real_of_text(i, &plain(text), &quote(text)),
-        Value::Bytes(bytes) => real_of_text(i, bytes, &bytes_repr(bytes)),
+        Value::Str(text) => real_of_text(i, &plain(text), &|_| Ok(quote(text))),
+        Value::Bytes(bytes) => real_of_text(i, bytes, &|_| Ok(bytes_repr(bytes))),
         Value::Object(_) => {
             // The class's `__float__`, which must give a float; then the
             // number an object of a class deriving from a number keeps;
@@ -347,14 +366,16 @@ fn real_of(i: &mut Interpreter, v: &Value) -> Outcome {
                 let got = i.call(&method, Arguments::default())?;
                 return Ok(Value::Float(whole(i, &got, "__index__")? as f64));
             }
-            let shown = py_repr(i, v)?;
+            // An object is shown as its class shows it, and only when
+            // it is refused.
+            let shown: Shown = &|i| py_repr(i, v);
             match &kept {
-                Some(Value::Str(text)) => return real_of_text(i, &plain(text), &shown),
-                Some(Value::Bytes(bytes)) => return real_of_text(i, bytes, &shown),
+                Some(Value::Str(text)) => return real_of_text(i, &plain(text), shown),
+                Some(Value::Bytes(bytes)) => return real_of_text(i, bytes, shown),
                 _ => {}
             }
             if let Ok(Some(bytes)) = buffer_bytes(i, v) {
-                return real_of_text(i, &bytes, &shown);
+                return real_of_text(i, &bytes, shown);
             }
             Err(no_real(i, v))
         }

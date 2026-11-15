@@ -263,6 +263,166 @@ with open(os.path.join(d, 'x'), 'wb') as f:
     attempt('write one', lambda: f.write(memoryview(b'a')[::2]))
 shutil.rmtree(d)
 
+# Views of other formats: equal when their items are, and set only from
+# items of the same kind.
+class Whole:
+    def __init__(self, n):
+        self.n = n
+
+    def __index__(self):
+        return self.n
+
+
+class NoWhole:
+    def __index__(self):
+        return 'x'
+
+
+u = memoryview(b'\xff')
+s = u.cast('b')
+c = memoryview(b'a').cast('c')
+attempt('signed and unsigned', lambda: (s == u, u == s, s != u, s == s, s == memoryview(b'\xff').cast('b')))
+attempt('signed and bytes', lambda: (s == b'\xff', b'\xff' == s, s == bytearray(b'\xff')))
+attempt('small signed', lambda: (memoryview(b'\x05').cast('b') == memoryview(b'\x05'), memoryview(b'\x05').cast('b') == b'\x05', memoryview(b'\x05\xff').cast('b') == b'\x05\xff'))
+attempt('characters', lambda: (c == b'a', c == memoryview(b'a'), c == c, c == memoryview(b'a').cast('c'), c == memoryview(b'b').cast('c'), c.tolist()))
+attempt('as keys', lambda: len({memoryview(b'\x05').cast('b'): 1, memoryview(b'\x05'): 2}))
+attempt('hashes', lambda: (hash(memoryview(b'a').cast('B')) == hash(b'a'), hash(memoryview(b'\x05').cast('b')) == hash(b'\x05'), hash(c) == hash(b'a')))
+attempt('items in', lambda: (s in [u], u in [s], -1 in s, 255 in s, 255 in u, b'a' in c, 97 in c))
+
+
+def assign(cast_to, source):
+    b = bytearray(b'ab')
+    v = memoryview(b).cast(cast_to) if cast_to else memoryview(b)
+    try:
+        v[:] = source
+    except Exception as e:
+        return (type(e).__name__, str(e), bytes(b))
+    return bytes(b)
+
+
+attempt('b from bytes', lambda: assign('b', b'xy'))
+attempt('b from signed', lambda: assign('b', memoryview(b'xy').cast('b')))
+attempt('b from bytearray', lambda: assign('b', bytearray(b'xy')))
+attempt('c from bytes', lambda: assign('c', b'xy'))
+attempt('c from c', lambda: assign('c', memoryview(b'xy').cast('c')))
+attempt('B from signed', lambda: assign('', memoryview(b'xy').cast('b')))
+attempt('B from c', lambda: assign('B', memoryview(b'xy').cast('c')))
+attempt('B from B', lambda: assign('B', memoryview(b'xy')))
+attempt('B from list', lambda: assign('B', [1, 2]))
+attempt('B from str', lambda: assign('B', 'xy'))
+
+
+def overlap():
+    b = bytearray(b'abcdef')
+    v = memoryview(b)
+    v[1:5] = v[0:4]
+    return bytes(b)
+
+
+attempt('overlap', overlap)
+
+
+# Iterating reads the view as it is when each item is asked for.
+def iterate():
+    b = bytearray(b'ab')
+    v = memoryview(b)
+    it = iter(v)
+    first = next(it)
+    b[1] = 99
+    return first, next(it), list(it)
+
+
+def iterate_released():
+    v = memoryview(bytearray(b'ab'))
+    it = iter(v)
+    first = next(it)
+    v.release()
+    try:
+        return first, next(it)
+    except Exception as e:
+        return first, type(e).__name__, str(e)
+
+
+def iterate_set():
+    v = memoryview(bytearray(b'ab'))
+    it = iter(v)
+    v[0] = 122
+    return next(it)
+
+
+attempt('iterate', iterate)
+attempt('iterate released', iterate_released)
+attempt('iterate set', iterate_set)
+attempt('iterator', lambda: (type(iter(memoryview(b'a'))).__name__, list(iter(iter(memoryview(b'ab')))), list(iter(memoryview(b'ab').cast('c'))), list(reversed(memoryview(b'ab')))))
+
+
+# A class deriving from bytes or bytearray is read past what it says of
+# its length and items.
+class Zero(bytes):
+    def __len__(self):
+        return 0
+
+    def __getitem__(self, at):
+        return 120
+
+    def __bytes__(self):
+        return b'no'
+
+
+class ZeroArray(bytearray):
+    def __len__(self):
+        return 0
+
+    def __getitem__(self, at):
+        return 120
+
+    def __setitem__(self, at, value):
+        raise RuntimeError('set')
+
+    def __bytes__(self):
+        return b'no'
+
+
+def overridden(source):
+    v = memoryview(source)
+    return len(v), v[0], bytes(v), v.tolist(), v[1:].tobytes(), v.obj is source, v == b'ab', list(v)
+
+
+def overridden_set():
+    b = ZeroArray(b'ab')
+    v = memoryview(b)
+    v[0] = 65
+    v[1:] = b'B'
+    return v.tobytes(), memoryview(b).tolist()
+
+
+attempt('bytes subclass', lambda: overridden(Zero(b'ab')))
+attempt('bytearray subclass', lambda: overridden(ZeroArray(b'ab')))
+attempt('bytearray subclass set', overridden_set)
+
+# Indices and items by __index__.
+v = memoryview(b'ab')
+attempt('index', lambda: (v[Whole(1)], v[(Whole(1),)], v[Whole(-1)], v[True], v[(True,)]))
+attempt('index out', lambda: v[Whole(5)])
+attempt('index no whole', lambda: v[NoWhole()])
+attempt('index two', lambda: v[(Whole(0), 1)])
+attempt('index text', lambda: v[('a',)])
+
+
+def set_by_index():
+    b = bytearray(b'ab')
+    w = memoryview(b)
+    w[Whole(0)] = Whole(65)
+    w[1] = True
+    w.cast('b')[1] = Whole(-2)
+    return bytes(b)
+
+
+attempt('set by index', set_by_index)
+attempt('set no whole', lambda: memoryview(bytearray(b'a')).__setitem__(0, NoWhole()))
+attempt('set float', lambda: memoryview(bytearray(b'a')).__setitem__(0, 1.5))
+attempt('set big', lambda: memoryview(bytearray(b'a')).__setitem__(0, Whole(256)))
+
 # The error a view raises, and the other plain ones of its kind.
 for cls in (BufferError, ReferenceError, SystemError, StopAsyncIteration, EncodingWarning, PythonFinalizationError):
     try:
