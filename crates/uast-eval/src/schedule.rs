@@ -9,8 +9,9 @@ pub(crate) struct Schedule {
     /// Whether it runs on its own at all (Python's `gc.enable`).
     pub enabled: bool,
     /// How many values may be watched before a young collection; 0 stops
-    /// it running on its own, as Python's `gc.set_threshold(0)` does.
-    pub threshold: usize,
+    /// it running on its own and one below 0 runs it on every value, as
+    /// Python's `gc.set_threshold` does with them.
+    pub threshold: i32,
     /// How many have been since the last collection.
     pub allocated: usize,
     /// Where in the watched values those watched since the last
@@ -38,7 +39,9 @@ impl Default for Schedule {
 impl Schedule {
     /// Whether a young collection is due.
     pub fn young_due(&self) -> bool {
-        self.enabled && self.threshold > 0 && self.allocated >= self.threshold
+        self.enabled
+            && self.threshold != 0
+            && i64::try_from(self.allocated).unwrap_or(i64::MAX) >= i64::from(self.threshold)
     }
 
     /// Whether the collection due should look at every watched value.

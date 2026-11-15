@@ -5356,6 +5356,16 @@ for _ in range(10):
     tree()
 print(gc.isenabled(), gc.collect() >= 40)
 
+gc.set_threshold(-1)
+print(gc.get_threshold()[0])
+gc.set_threshold(0)
+print(gc.get_threshold()[0])
+for big in (2**31, -2**31 - 1, 2**64, -2**64):
+    try:
+        gc.set_threshold(big)
+    except OverflowError as e:
+        print("OverflowError", e)
+
 gc.enable()
 gc.set_threshold(50)
 print(gc.isenabled(), gc.get_threshold()[0])
@@ -5393,6 +5403,6 @@ print(next(iter(held)) is kept, sorted(n.n for n in items) == list(range(20)))
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "False True\nTrue 50\nTrue\n[19, 18, 17] 1 True\nTrue True\n"
+        "False True\n-1\n0\nOverflowError signed integer is greater than maximum\nOverflowError signed integer is less than minimum\nOverflowError Python int too large to convert to C long\nOverflowError Python int too large to convert to C long\nTrue 50\nTrue\n[19, 18, 17] 1 True\nTrue True\n"
     );
 }

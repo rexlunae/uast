@@ -226,13 +226,14 @@ impl Interpreter {
 
     /// How many values may be watched before the collector runs on its
     /// own, and how many have been since it last ran.
-    pub fn collect_threshold(&self) -> (usize, usize) {
+    pub fn collect_threshold(&self) -> (i32, usize) {
         (self.schedule.threshold, self.schedule.allocated)
     }
 
     /// Sets how many values may be watched before the collector runs on
-    /// its own; 0 stops it, as Python's `gc.set_threshold(0)` does.
-    pub fn set_collect_threshold(&mut self, threshold: usize) {
+    /// its own; 0 stops it and one below 0 runs it on every value, as
+    /// Python's `gc.set_threshold` does with them.
+    pub fn set_collect_threshold(&mut self, threshold: i32) {
         self.schedule.threshold = threshold;
     }
 }

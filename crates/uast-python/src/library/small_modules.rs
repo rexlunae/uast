@@ -612,15 +612,21 @@ pub(crate) fn gc() -> Map {
             (
                 "set_threshold",
                 native("set_threshold", |i, a| {
+                    // A C int, as CPython reads it.
                     let threshold = match arg(i, &a, 0, "threshold")? {
-                        Value::Int(n) => usize::try_from(n).unwrap_or(0),
-                        Value::Bool(b) => usize::from(b),
+                        Value::Int(n) => i32::try_from(n).map_err(|_| {
+                            let message = if i64::try_from(n).is_err() {
+                                "Python int too large to convert to C long"
+                            } else if n < 0 {
+                                "signed integer is less than minimum"
+                            } else {
+                                "signed integer is greater than maximum"
+                            };
+                            fail(i, ErrorKind::Overflow, message)
+                        })?,
+                        Value::Bool(b) => i32::from(b),
                         _ => {
-                            return Err(fail(
-                                i,
-                                uast_eval::ErrorKind::Type,
-                                "the threshold is an integer",
-                            ));
+                            return Err(fail(i, ErrorKind::Type, "the threshold is an integer"));
                         }
                     };
                     i.set_collect_threshold(threshold);
