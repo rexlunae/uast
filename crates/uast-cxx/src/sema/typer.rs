@@ -1310,10 +1310,20 @@ impl Sema {
         let pu = self.unqualified(referee);
         let ac = self.canonical(at);
         let au = self.unqualified(ac);
-        // A reference binds to an object only as qualified as it is, or
-        // more: `M&` not to a `const M`. A scalar prvalue has no
-        // qualifiers to keep.
-        if reference.is_some() && (category != Category::PRValue || self.record_of(au).is_some()) {
+        // A reference binds directly to an object of its type, or of a
+        // class derived from it, only as qualified as it is or more:
+        // `M&` not to a `const M`. A scalar prvalue has no qualifiers to
+        // keep; another type may still convert, by a conversion function
+        // whose result is then what binds.
+        let direct = pu == au
+            || match (self.record_of(pu), self.record_of(au)) {
+                (Some(base), Some(derived)) => self.derives_from(derived, base),
+                _ => false,
+            };
+        if reference.is_some()
+            && direct
+            && (category != Category::PRValue || self.record_of(au).is_some())
+        {
             let (a_const, a_volatile) = self.object_qualifiers(ac);
             let (r_const, r_volatile) = self.object_qualifiers(referee);
             if a_const && !r_const || a_volatile && !r_volatile {

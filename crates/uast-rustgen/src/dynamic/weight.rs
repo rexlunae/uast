@@ -95,7 +95,7 @@ fn count(e: &Expression, left: &mut usize) {
 
 /// Each expression `e` is made of directly. A namespace's body is a
 /// function of its own, so nothing of it is counted.
-fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
+pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
     match &e.kind {
         K::Literal(_)
         | K::Name(_)

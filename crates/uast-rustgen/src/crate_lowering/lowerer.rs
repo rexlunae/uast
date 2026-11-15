@@ -17,10 +17,11 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the function being lowered operates on vectors through a library
     /// that needs the SIMD level passed in (`fearless_simd`).
     pub(crate) needs_simd_level: std::cell::Cell<bool>,
-    /// The functions defined elsewhere whose address is taken: each is
-    /// called through a Rust function that calls it, so every function
-    /// address is of a Rust function.
-    pub(crate) adapted: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// The functions whose address the program takes: each is `extern
+    /// "C"`, as those the system defines are, so that a call through an
+    /// address calls either alike and an address passed to or from the
+    /// system is the function's own.
+    pub(crate) addressed: HashSet<String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -172,10 +173,9 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// The Rust function whose address stands for `function`'s: its own,
-    /// or for one defined elsewhere, which Rust calls as `extern "C"`,
-    /// the Rust function calling it, so that every address a call goes
-    /// through is of a Rust function. A variadic one has no such caller.
+    /// The path to `function`, whose address is taken: its own item, or
+    /// the system's. Calls through addresses go through `extern "C"`,
+    /// which a variadic function cannot be called as.
     fn addressed(&self, function: &str) -> Result<S> {
         if self.signatures.contains_key(function) {
             return ident(function);
@@ -188,55 +188,10 @@ impl<'a> Lowerer<'a> {
                 "the address of `{function}`, a variadic function defined elsewhere, which no Rust function type calls"
             );
         }
-        let adapter = adapter_name(function);
-        if self.signatures.contains_key(adapter.as_str()) {
-            bail!("`{adapter}` is defined, so `{function}`'s address has no caller of its own");
-        }
-        self.adapted.borrow_mut().insert(function.to_string());
-        ident(&adapter)
+        self.callee(function)
     }
 
-    /// The function [`addressed`](Self::addressed) makes for `function`,
-    /// which is defined elsewhere: it passes its parameters on and gives
-    /// what `function` gives.
-    pub(crate) fn adapter(&self, function: &str) -> Result<Function> {
-        let declaration = self
-            .declared
-            .get(function)
-            .with_context(|| format!("`{function}` is not declared"))?;
-        let parameters: Vec<uast_semantic::Parameter> = declaration
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                uast_semantic::Parameter::new(format!("p{i}"), p.value_type, uast_core::Span::EMPTY)
-            })
-            .collect();
-        let call = Expression::new(
-            K::Call {
-                function: function.to_string(),
-                arguments: parameters
-                    .iter()
-                    .map(|p| Expression::new(K::Name(p.name.clone()), uast_core::Span::EMPTY))
-                    .collect(),
-            },
-            uast_core::Span::EMPTY,
-        );
-        let body = if declaration.return_type == ValueType::Unit {
-            vec![Statement::Evaluate { value: call }]
-        } else {
-            vec![Statement::Return { value: call }]
-        };
-        Ok(Function {
-            name: adapter_name(function),
-            parameters,
-            return_type: declaration.return_type,
-            body,
-            span: uast_core::Span::EMPTY,
-        })
-    }
-
-    /// `unsafe { transmute::<*mut u8, unsafe fn(A, ..) -> R>(address)(args) }`:
+    /// `unsafe { transmute::<*mut u8, unsafe extern "C" fn(A, ..) -> R>(address)(args) }`:
     /// a call through a function's address, typed by the arguments and
     /// `return_type`, as the semantic layer types it.
     fn call_address(
@@ -256,7 +211,7 @@ impl<'a> Lowerer<'a> {
         }
         parameters.push(tok(")"));
         let mut function_type = vec![
-            S::node("function_modifiers", vec![tok("unsafe")]),
+            S::node("function_modifiers", vec![tok("unsafe"), extern_c()]),
             tok("fn"),
             S::node("parameters", parameters).at("parameters"),
         ];
@@ -412,8 +367,15 @@ impl<'a> Lowerer<'a> {
         if public {
             children.push(S::node("visibility_modifier", vec![tok("pub")]));
         }
+        let mut modifiers = vec![];
         if self.unsafe_functions.contains(&f.name) {
-            children.push(S::node("function_modifiers", vec![tok("unsafe")]));
+            modifiers.push(tok("unsafe"));
+        }
+        if self.addressed.contains(&f.name) {
+            modifiers.push(extern_c());
+        }
+        if !modifiers.is_empty() {
+            children.push(S::node("function_modifiers", modifiers));
         }
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
@@ -981,8 +943,16 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// The name of the Rust function that calls `function`, defined
-/// elsewhere, where its address is taken.
-pub(crate) fn adapter_name(function: &str) -> String {
-    format!("{function}__by_address")
+/// `extern "C"`.
+pub(crate) fn extern_c() -> S {
+    S::node(
+        "extern_modifier",
+        vec![
+            tok("extern"),
+            S::node(
+                "string_literal",
+                vec![tok("\""), S::leaf("string_content", "C"), tok("\"")],
+            ),
+        ],
+    )
 }

@@ -48,14 +48,82 @@ impl<'p, 's> Body<'p, 's> {
         self.special_parameter(f, def)
     }
 
-    /// The type a copy reads a base or member of type `t` from: `const`,
-    /// as the copy's `const T&` parameter makes it; a move's is not.
-    fn source_type(&mut self, t: TypeId, moving: bool) -> TypeId {
-        if moving {
-            t
-        } else {
-            self.p.sema.qualify(t, true, false)
+    /// The type a copy reads a base or member of type `t` from: `const`
+    /// when the copy's parameter is `const T&` (`constant`) and the
+    /// member is not `mutable`; a move's is not.
+    fn source_type(&mut self, t: TypeId, constant: bool) -> TypeId {
+        self.p.sema.qualify(t, constant, false)
+    }
+
+    /// Whether the copy constructor (or, when `assignment`, the copy
+    /// assignment) of class `def` takes a `const` reference: as the one
+    /// declared says, `= default` or not; else, for the one the class
+    /// has without one declared, unless a base or member of class type
+    /// can only be copied from one that is not `const` ([class.copy.ctor]).
+    pub(crate) fn copies_from_const(&mut self, def: EntityId, assignment: bool) -> bool {
+        let mut declared = vec![];
+        for c in self.p.sema.entity(def).children.clone() {
+            let EntityKind::Function(f) = self.p.sema.entity(c).kind.clone() else {
+                continue;
+            };
+            let kind_matches = if assignment {
+                self.p.sema.entity(c).name.as_ref() == "operator="
+            } else {
+                f.kind == FunctionKind::Constructor
+            };
+            if kind_matches && let Some(constant) = self.copy_parameter_const(c, def) {
+                declared.push(constant);
+            }
         }
+        if !declared.is_empty() {
+            return declared.contains(&true);
+        }
+        let mut parts: Vec<TypeId> = self.p.sema.bases(def).to_vec();
+        for c in self.p.sema.entity(def).children.clone() {
+            if let EntityKind::Field(_) = self.p.sema.entity(c).kind
+                && let Ok(place) = self.field_place(def, c, 0)
+            {
+                parts.push(place.ty);
+            }
+        }
+        for t in parts {
+            let mut t = self.p.sema.canonical(t);
+            while let Type::ConstantArray { element, .. } = self.p.sema.ty(t).clone() {
+                t = self.p.sema.canonical(element);
+            }
+            if let Some(part) = self.class_definition(t)
+                && part != def
+                && !self.copies_from_const(part, assignment)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// When `f` is a copy (not a move) of class `def`, taking one
+    /// lvalue reference to it: whether the referee is `const`.
+    fn copy_parameter_const(&mut self, f: EntityId, def: EntityId) -> Option<bool> {
+        if self.special_parameter(f, def) != Some(false) {
+            return None;
+        }
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        let TypeName::Function(ft) = &*func.ty else {
+            return None;
+        };
+        let ctx = self.p.sema.context_of(f);
+        let t = self.p.sema.resolve_type(&ft.parameters[0].ty, &ctx);
+        let c = self.p.sema.canonical(t);
+        let Type::LValueReference(referee) = *self.p.sema.ty(c) else {
+            return None;
+        };
+        let referee = self.p.sema.canonical(referee);
+        Some(matches!(
+            self.p.sema.ty(referee),
+            Type::Qualified { constant: true, .. }
+        ))
     }
 
     /// When `f`'s one parameter is a reference to class `def`: whether
@@ -263,9 +331,10 @@ impl<'p, 's> Body<'p, 's> {
         } else {
             Category::LValue
         };
+        let constant = !moving && body.copies_from_const(def, false);
         let mut given: HashMap<EntityId, (Init, usize)> = HashMap::new();
         for (bdef, b, address) in body.direct_base_places(def, name(THAT), at)? {
-            let b = body.source_type(b, moving);
+            let b = body.source_type(b, constant);
             let op = Operand::Object(Lvalue::Memory(address), b, category);
             given.insert(bdef, (Init::Operand(op, at), at));
         }
@@ -277,7 +346,7 @@ impl<'p, 's> Body<'p, 's> {
                 .base_path(class, vt)
                 .ok_or_else(|| LowerError::at(at, "a virtual base not found"))?;
             let address = body.base_address(name(THAT), path, at)?;
-            let vt = body.source_type(vt, moving);
+            let vt = body.source_type(vt, constant);
             let op = Operand::Object(Lvalue::Memory(address), vt, category);
             given.insert(v, (Init::Operand(op, at), at));
         }
@@ -297,7 +366,10 @@ impl<'p, 's> Body<'p, 's> {
                     let address = body.load(&place, pointer, at)?;
                     Operand::Object(Lvalue::Memory(address), r, Category::LValue)
                 }
-                _ => Operand::Object(place, body.source_type(ty, moving), category),
+                _ => {
+                    let constant = constant && !f.mutable;
+                    Operand::Object(place, body.source_type(ty, constant), category)
+                }
             };
             given.insert(c, (Init::Operand(op, at), at));
         }
@@ -341,11 +413,12 @@ impl<'p, 's> Body<'p, 's> {
             Category::LValue
         };
         let mut statements = vec![];
+        let constant = !moving && body.copies_from_const(def, true);
         let to = body.direct_base_places(def, name(THIS), at)?;
         let from = body.direct_base_places(def, name(THAT), at)?;
         for ((_, b, target), (_, _, source)) in to.into_iter().zip(from) {
             let left = Operand::Object(Lvalue::Memory(target), b, Category::LValue);
-            let from = body.source_type(b, moving);
+            let from = body.source_type(b, constant);
             let right = Operand::Object(Lvalue::Memory(source), from, category);
             body.overloaded("operator=", vec![left, right], at, &mut statements)?;
         }
@@ -380,7 +453,7 @@ impl<'p, 's> Body<'p, 's> {
                 }
                 _ if body.class_definition(ty).is_some() => {
                     let left = Operand::Object(target, ty, Category::LValue);
-                    let from = body.source_type(ty, moving);
+                    let from = body.source_type(ty, constant && !f.mutable);
                     let right = Operand::Object(source, from, category);
                     body.overloaded("operator=", vec![left, right], at, &mut statements)?;
                 }

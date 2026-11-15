@@ -2792,6 +2792,15 @@ struct H {
     H& operator=(const H&) = default;
 };
 struct I { M m; };
+// A copy declared from a non-const reference, an implicit one that a
+// member makes non-const, and a `mutable` member read as it is.
+struct HN { M m; HN(int v) : m(v) {} HN(HN&) = default; };
+struct N { int k; N(int v) : k(v) {} N(N&) : k(9) {} };
+struct J { N n; };
+struct Q { mutable M m; Q(int v) : m(v) {} Q(const Q&) = default; };
+int stored = 6;
+struct Box { operator int&() const { return stored; } };
+int read(int& x) { return x; }
 struct T {
     int n;
     T(int v) : n(v) {}
@@ -2840,6 +2849,14 @@ int main() {
     const M cm(3);
     M dm = cm;
     r += through<G&>(gv) * 5 + typed<G&>() + dm.k * 7;
+    HN hn(4);
+    HN hn2 = hn;
+    J ja{N(1)};
+    J jb = ja;
+    Q qa(2);
+    Q qb = qa;
+    const Box cb{};
+    r += hn2.m.k * 11 + jb.n.k * 13 + qb.m.k * 17 + read(cb) * 19;
     return r % 251;
 }
 "#,

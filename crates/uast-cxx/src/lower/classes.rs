@@ -449,9 +449,16 @@ impl Body<'_, '_> {
                 }
                 _ => {
                     let spelled = self.p.sema.spelling(t);
+                    let given: Vec<String> = typed
+                        .iter()
+                        .map(|(t, c)| format!("{} {c:?}", self.p.sema.spelling(*t)))
+                        .collect();
                     Err(LowerError::at(
                         at,
-                        format!("no constructor of `{spelled}` takes these arguments"),
+                        format!(
+                            "no constructor of `{spelled}` takes these arguments ({})",
+                            given.join(", ")
+                        ),
                     ))
                 }
             },

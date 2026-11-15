@@ -157,6 +157,12 @@ fn functions_called_through_their_addresses_run() {
     }
     let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
     assert!(main.contains("transmute"), "{main}");
+    // A function whose address is taken is `extern "C"`, as the system's
+    // are, and the system's address is its own: no Rust function stands
+    // between, so a pointer the system hands back compares equal.
+    assert!(main.contains("extern \"C\" fn twice"), "{main}");
+    assert!(main.contains("sys :: abs as"), "{main}");
+    assert!(!main.contains("__by_address"), "{main}");
     let output = Command::new(env!("CARGO"))
         .args(["run", "--quiet", "--offline", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
