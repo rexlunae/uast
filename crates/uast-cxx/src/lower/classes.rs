@@ -227,7 +227,7 @@ impl Body<'_, '_> {
             let list_ctors: Vec<EntityId> = ctors
                 .iter()
                 .copied()
-                .filter(|c| self.takes_initializer_list(*c))
+                .filter(|c| self.p.sema.is_initializer_list_constructor(*c))
                 .collect();
             if !list_ctors.is_empty() {
                 let list = self.list_operand(items.clone())?;
@@ -603,34 +603,6 @@ impl Body<'_, '_> {
             ));
         }
         Ok(())
-    }
-
-    /// Whether constructor `c` is an initializer-list constructor: its
-    /// first parameter is `std::initializer_list<E>`, or a reference to
-    /// one, and any others have defaults.
-    fn takes_initializer_list(&mut self, c: EntityId) -> bool {
-        let EntityKind::Function(f) = self.p.sema.entity(c).kind.clone() else {
-            return false;
-        };
-        let crate::syntax::TypeName::Function(ft) = &*f.ty else {
-            return false;
-        };
-        let Some((first, rest)) = ft.parameters.split_first() else {
-            return false;
-        };
-        if rest.iter().any(|p| p.default.is_none()) {
-            return false;
-        }
-        let ctx = crate::sema::Context::new(c, self.p.sema.env_of(c));
-        let t = self.p.sema.resolve_type(&first.ty, &ctx);
-        let t = self.p.sema.canonical(t);
-        let t = match *self.p.sema.ty(t) {
-            crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => r,
-            _ => t,
-        };
-        let t = self.bare(t);
-        let t = self.p.sema.canonical(t);
-        self.p.sema.initializer_list_element(t).is_some()
     }
 
     /// Reads a constructor's member initializers, from `start` (its `:`

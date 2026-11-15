@@ -1876,6 +1876,68 @@ int main() { C c; return c.run() % 251; }
 }
 
 #[test]
+fn braced_list_arguments_choose_as_list_initialization_does() {
+    same(
+        "braced_list_choice",
+        r#"
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E> class initializer_list {
+    const E* b;
+    size_t n;
+    constexpr initializer_list(const E* b, size_t n) : b(b), n(n) {}
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+    constexpr size_t size() const { return n; }
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return b + n; }
+};
+}
+int pick(int&) { return 1; }
+int pick(const int&) { return 2; }
+int first(int) { return 3; }
+int first(std::initializer_list<int>) { return 4; }
+int second(std::initializer_list<int>) { return 5; }
+int second(int) { return 6; }
+struct OnlyList { int n; OnlyList(std::initializer_list<int> l) : n((int)l.size()) {} };
+int take(OnlyList o) { return o.n; }
+struct One { int x; };
+struct Two { int a, b; };
+int arity(One) { return 7; }
+int arity(Two) { return 8; }
+struct Both {
+    int v;
+    Both(int a, int b) : v(a * b) {}
+    Both(std::initializer_list<int> l) : v((int)l.size() * 100) {}
+};
+template <class... A> int make(A... a) { return Both{a...}.v; }
+int counter = 0;
+int next() { return ++counter; }
+template <int... I> int ordered() {
+    int x = 1;
+    int a[]{++x, (x += I)...};
+    int b[]{next(), (I + next())...};
+    return a[0] * 1000 + a[1] * 100 + b[0] * 10 + b[1];
+}
+struct C {
+    int v = 2;
+    int run() {
+        auto unused = [=] { return 1; };
+        auto used = [=] { return v; };
+        return (int)sizeof(unused) * 10 + (int)sizeof(used) + used();
+    }
+};
+int main() {
+    int x = 0;
+    int r = pick({x}) + first({1}) * 2 + second({1}) * 3 + take({1, 2}) * 5;
+    r += arity({1, 2}) * 7 + make(2, 3) + ordered<2>() + C().run() * 11;
+    return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

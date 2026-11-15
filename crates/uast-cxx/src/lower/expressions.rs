@@ -864,7 +864,7 @@ impl Body<'_, '_> {
 
     /// The expression `r` lowered without being evaluated: what it makes
     /// is dropped.
-    fn unevaluated(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
+    pub(crate) fn unevaluated(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
         let (pos, end) = (self.pos, self.end);
         let mark = self.temporaries.len();
         let mut scratch = vec![];
@@ -1138,7 +1138,24 @@ impl Body<'_, '_> {
     pub(crate) fn list_operand(&mut self, items: Vec<crate::syntax::Tokens>) -> Result<Operand> {
         let mut types = vec![];
         for item in &items {
-            types.push(self.unevaluated_type(item.clone())?);
+            if self.text(item.start) == "{" {
+                let t = self.unevaluated_type(item.clone())?;
+                types.push((t, Category::PRValue));
+            } else if self.is_expansion(item) {
+                // Each of a pack expansion's elements is an item.
+                let pattern = item.start..item.end - 1;
+                let expansion = self.expansion(pattern.clone())?;
+                for k in 0..expansion.length {
+                    let mark = self.temporaries.len();
+                    let mut scratch = vec![];
+                    let op = self.element_operand(pattern.clone(), k, &expansion, &mut scratch);
+                    self.temporaries.truncate(mark);
+                    types.push(self.typed(&op?, item.start)?);
+                }
+            } else {
+                let op = self.unevaluated(item.clone())?;
+                types.push(self.typed(&op, item.start)?);
+            }
         }
         let t = self.p.sema.intern(Type::InitList(Rc::from(types)));
         Ok(Operand::Braced(items, t))

@@ -921,7 +921,7 @@ impl Sema {
     fn deduce_list(
         &mut self,
         p: TypeId,
-        items: &[TypeId],
+        items: &[Typed],
         params: &[EntityId],
         b: &mut HashMap<EntityId, Arg>,
     ) -> bool {
@@ -956,7 +956,7 @@ impl Sema {
         }
         items
             .iter()
-            .all(|i| self.deduce_argument(element, (*i, Category::PRValue), params, b))
+            .all(|i| self.deduce_argument(element, *i, params, b))
     }
 
     /// The type a parameter of type `p` gives an object of when a braced
@@ -1038,22 +1038,73 @@ impl Sema {
     /// [`qualification`](Self::qualification).
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
         if let Type::InitList(items) = self.ty(a.0).clone() {
-            return Some(self.list_rank(p, &items)? * 4);
+            let r = self.list_rank(p, &items)?;
+            let target = self.list_target(p);
+            let to_list = self.initializer_list_element(target).is_some() || {
+                let c = self.canonical(target);
+                self.initializer_list_element(c).is_some()
+            };
+            return Some(if to_list {
+                r
+            } else {
+                r | Self::NOT_TO_INITIALIZER_LIST
+            });
         }
         let user = self.converting == 0;
         let r = self.rank_with(p, a, user)?;
         Some(r * 4 + self.qualification(p, a.0))
     }
 
-    /// How a braced list of items of types `items` initializes a
-    /// parameter of type `p`, as [`rank_with`](Self::rank_with) ranks: as
-    /// its worst item converts to an array's or `initializer_list`'s
-    /// elements, a user-defined conversion to a class, as its one item
-    /// converts to a scalar.
-    fn list_rank(&mut self, p: TypeId, items: &[TypeId]) -> Option<u8> {
+    /// Marks the rank of a braced list that initializes something other
+    /// than an `std::initializer_list`: one that initializes one is
+    /// better, whatever its elements' conversions ([over.ics.rank]/3.1).
+    pub(crate) const NOT_TO_INITIALIZER_LIST: u8 = 128;
+
+    /// How a braced list of `items` initializes a parameter of type `p`,
+    /// ranked as [`rank`](Self::rank) ranks. One item of a type that is
+    /// not a class or an aggregate, or of the class itself, converts as
+    /// the item does, a reference binding to it. Otherwise the list
+    /// initializes an object: as its worst item converts to an array's or
+    /// `initializer_list`'s elements, through an initializer-list
+    /// constructor or another, as an aggregate's members.
+    fn list_rank(&mut self, p: TypeId, items: &[Typed]) -> Option<u8> {
+        let target = self.list_target(p);
+        let tc = self.canonical(target);
+        let tc = self.unqualified(tc);
+        let to_list = self.initializer_list_element(target).is_some()
+            || self.initializer_list_element(tc).is_some();
+        let pc = self.canonical(p);
+        let reference = matches!(
+            self.ty(pc),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        );
+        if let [one] = items
+            && !matches!(self.ty(one.0), Type::InitList(_))
+            && !to_list
+        {
+            let class = self.record_of(tc).is_some();
+            let array = matches!(
+                self.ty(tc),
+                Type::ConstantArray { .. } | Type::IncompleteArray(_)
+            );
+            let own = {
+                let oc = self.canonical(one.0);
+                let oc = self.remove_reference(oc);
+                let oc = self.canonical(oc);
+                self.unqualified(oc) == tc
+            };
+            if !class && !array || class && own {
+                match self.rank(p, *one) {
+                    Some(r) => return Some(r),
+                    // A reference the item cannot bind takes a temporary
+                    // made from it.
+                    None if reference && !class => {}
+                    None => return None,
+                }
+            }
+        }
         // A reference binds to the object the list initializes: not an
         // lvalue reference unless to `const`.
-        let pc = self.canonical(p);
         if let Type::LValueReference(i) = *self.ty(pc) {
             let ic = self.canonical(i);
             let (constant, volatile, _) = self.qualifiers(ic);
@@ -1061,20 +1112,21 @@ impl Sema {
                 return None;
             }
         }
-        let target = self.list_target(p);
         let worst = |this: &mut Self, element: TypeId| -> Option<u8> {
             let mut worst = 0;
             for i in items {
-                worst = worst.max(this.rank(element, (*i, Category::PRValue))? / 4);
+                let r = this.rank(element, *i)? & !Self::NOT_TO_INITIALIZER_LIST;
+                worst = worst.max(r / 4);
             }
-            Some(worst)
+            Some(worst * 4)
         };
         if let Some(element) = self.initializer_list_element(target) {
             return worst(self, element);
         }
-        let c = self.canonical(target);
-        let c = self.unqualified(c);
-        match self.ty(c).clone() {
+        if let Some(element) = self.initializer_list_element(tc) {
+            return worst(self, element);
+        }
+        match self.ty(tc).clone() {
             Type::ConstantArray { element, size } => {
                 if items.len() as u64 > size {
                     return None;
@@ -1083,33 +1135,76 @@ impl Sema {
             }
             Type::IncompleteArray(element) => worst(self, element),
             Type::Record(r) => {
-                if self.converting > 0 {
-                    return None;
-                }
-                if let Some(element) = self.initializer_list_element(c) {
-                    return worst(self, element);
-                }
                 let def = self.definition(r)?;
                 let constructors = self.declared_constructors(def);
                 if constructors.is_empty() {
-                    // An aggregate's members, in order.
-                    return Some(3);
+                    // An aggregate's bases and members, in order.
+                    let fields = self
+                        .entity(def)
+                        .children
+                        .iter()
+                        .filter(|c| matches!(self.entity(**c).kind, EntityKind::Field(_)))
+                        .count();
+                    let bases = self.bases(def).len();
+                    return (items.len() <= fields + bases).then_some(12);
                 }
-                let typed: Vec<Typed> = items.iter().map(|i| (*i, Category::PRValue)).collect();
+                // Initializer-list constructors first, taking the list.
+                let list_constructors: Vec<EntityId> = constructors
+                    .iter()
+                    .copied()
+                    .filter(|c| self.is_initializer_list_constructor(*c))
+                    .collect();
+                if !list_constructors.is_empty() {
+                    let list = self.intern(Type::InitList(Rc::from(items.to_vec())));
+                    if let Ok((f, _)) =
+                        self.choose(&list_constructors, None, &[(list, Category::PRValue)])
+                        && !self.deleted(f)
+                    {
+                        return Some(12);
+                    }
+                }
+                if self.converting > 0 {
+                    return None;
+                }
                 self.converting += 1;
-                let chosen = self.choose(&constructors, None, &typed);
+                let chosen = self.choose(&constructors, None, items);
                 self.converting -= 1;
                 match chosen {
-                    Ok((f, _)) if !self.deleted(f) => Some(3),
+                    Ok((f, _)) if !self.deleted(f) => Some(12),
                     _ => None,
                 }
             }
             _ => match items {
                 [] => Some(0),
-                [one] => Some(self.rank(target, (*one, Category::PRValue))? / 4),
+                // A temporary for a reference the item cannot bind.
+                [one] => Some(self.rank(tc, *one)? & !3),
                 _ => None,
             },
         }
+    }
+
+    /// Whether constructor `c` is an initializer-list constructor: its
+    /// first parameter is `std::initializer_list<E>`, or a reference to
+    /// one, and any others have defaults.
+    pub(crate) fn is_initializer_list_constructor(&mut self, c: EntityId) -> bool {
+        let EntityKind::Function(f) = self.entity(c).kind.clone() else {
+            return false;
+        };
+        let TypeName::Function(ft) = &*f.ty else {
+            return false;
+        };
+        let Some((first, rest)) = ft.parameters.split_first() else {
+            return false;
+        };
+        if rest.iter().any(|p| p.default.is_none()) {
+            return false;
+        }
+        let ctx = Context::new(c, self.env_of(c));
+        let t = self.resolve_type(&first.ty, &ctx);
+        let t = self.list_target(t);
+        let tc = self.canonical(t);
+        let tc = self.unqualified(tc);
+        self.initializer_list_element(t).is_some() || self.initializer_list_element(tc).is_some()
     }
 
     /// The rank of an argument passed to an ellipsis.
@@ -1120,6 +1215,11 @@ impl Sema {
     /// bind a reference or convert a pointer: of those, the one adding
     /// no `const` or `volatile` is better.
     pub(crate) fn compare_ranks(x: u8, y: u8) -> std::cmp::Ordering {
+        let list = Self::NOT_TO_INITIALIZER_LIST;
+        if x & list != y & list {
+            return (x & list).cmp(&(y & list));
+        }
+        let (x, y) = (x & !list, y & !list);
         let by_category = (x / 4).cmp(&(y / 4));
         if by_category.is_ne() || x.is_multiple_of(4) || y.is_multiple_of(4) {
             return by_category;
@@ -1764,8 +1864,7 @@ impl Typer<'_> {
                 self.ev.pos = p.start;
                 let items = self.arguments();
                 self.ev.pos = resume;
-                let types: Vec<TypeId> = items?.into_iter().map(|(t, _)| t).collect();
-                let t = self.sema().intern(Type::InitList(Rc::from(types)));
+                let t = self.sema().intern(Type::InitList(Rc::from(items?)));
                 out.push((t, Category::PRValue));
                 continue;
             }

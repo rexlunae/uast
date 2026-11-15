@@ -989,7 +989,7 @@ impl Sema {
             Type::Unknown(_) => true,
             Type::Decltype(_) => false,
             Type::Builtin(_) | Type::Record(_) | Type::Enum(_) | Type::Parameter(_) => false,
-            Type::InitList(items) => items.iter().any(|i| self.type_failed(*i)),
+            Type::InitList(items) => items.iter().any(|(i, _)| self.type_failed(*i)),
             Type::Qualified { inner, .. }
             | Type::Pointer(inner)
             | Type::LValueReference(inner)

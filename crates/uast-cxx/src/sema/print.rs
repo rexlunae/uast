@@ -153,7 +153,7 @@ impl Sema {
                 format!("_Atomic({i})")
             }
             Type::InitList(items) => {
-                let items: Vec<String> = items.iter().map(|i| self.spelling(*i)).collect();
+                let items: Vec<String> = items.iter().map(|(i, _)| self.spelling(*i)).collect();
                 format!("{{{}}}", items.join(", "))
             }
             Type::Vector { element, bytes } => {

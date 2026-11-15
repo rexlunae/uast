@@ -25,7 +25,7 @@ impl Body<'_, '_> {
         {
             return Err(self.unsupported(at, "a generic lambda"));
         }
-        let (captures, uncaptured) = self.captures(&lambda, at, out)?;
+        let (captures, uncaptured) = self.captures(&lambda, out)?;
         self.pos = lambda.body.end;
         let fields: Vec<(Rc<str>, crate::sema::TypeId)> =
             captures.iter().map(|c| (c.name.clone(), c.ty)).collect();
@@ -79,7 +79,6 @@ impl Body<'_, '_> {
     fn captures(
         &mut self,
         lambda: &Lambda,
-        at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<(Vec<Capture>, Vec<Local>)> {
         let mut captures: Vec<Capture> = vec![];
@@ -118,15 +117,6 @@ impl Body<'_, '_> {
                     captures.push(c);
                 }
             }
-        }
-        // A capture default takes the enclosing object, which a member
-        // named in the body without `this->` is of.
-        if default.is_some()
-            && self.has_enclosing_object()
-            && !captures.iter().any(|c| &*c.name == "this")
-        {
-            let c = self.captured_this(at)?;
-            captures.push(c);
         }
         if let Some(by_reference) = default {
             // Its parameters and init-captures are variables in its body.
@@ -184,6 +174,13 @@ impl Body<'_, '_> {
                     let c = self.captured_local(&n, by_reference, i)?;
                     captures.push(c);
                 } else if let Some(c) = self.captured_capture(&n, by_reference, i, out)? {
+                    captures.push(c);
+                } else if !captures.iter().any(|c| &*c.name == "this")
+                    && self.names_enclosing_member(&n)
+                {
+                    // A member named without `this->`: the capture
+                    // default takes the enclosing object.
+                    let c = self.captured_this(i)?;
                     captures.push(c);
                 }
             }
@@ -297,6 +294,48 @@ impl Body<'_, '_> {
                 .any(|m| matches!(self.p.sema.entity(m).kind, EntityKind::Field(_))),
             _ => true,
         }
+    }
+
+    /// Whether `n` names a non-static member of the class of the object
+    /// the body runs on.
+    fn names_enclosing_member(&mut self, n: &str) -> bool {
+        if !self.has_enclosing_object() {
+            return false;
+        }
+        let Some(mut class) = self.this else {
+            return false;
+        };
+        if let Some(def) = self.class_definition(class)
+            && self.p.sema.is_closure(def)
+        {
+            let Some(field) = self
+                .p
+                .sema
+                .lookup_member(def, "this")
+                .into_iter()
+                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
+            else {
+                return false;
+            };
+            let pointer = self.p.sema.declared_type(field);
+            let pointer = self.p.sema.canonical(pointer);
+            let Type::Pointer(enclosing) = *self.p.sema.ty(pointer) else {
+                return false;
+            };
+            class = enclosing;
+        }
+        let Some(def) = self.class_definition(class) else {
+            return false;
+        };
+        self.p
+            .sema
+            .lookup_member(def, n)
+            .into_iter()
+            .any(|m| match &self.p.sema.entity(m).kind {
+                EntityKind::Field(_) => true,
+                EntityKind::Function(f) => !f.is_static,
+                _ => false,
+            })
     }
 
     /// The object a member function's body runs on, and its class: in a

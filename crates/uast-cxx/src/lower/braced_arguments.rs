@@ -6,7 +6,7 @@ use uast_semantic::{Statement, ValueType};
 use super::body::Result;
 use super::conversions::constant;
 use super::{Body, Init, LowerError, Operand};
-use crate::sema::{EntityKind, Type, TypeId};
+use crate::sema::{Category, EntityKind, Type, TypeId};
 use crate::syntax::Tokens;
 
 impl Body<'_, '_> {
@@ -34,13 +34,43 @@ impl Body<'_, '_> {
             self.p.sema.ty(tc),
             Type::ConstantArray { .. } | Type::IncompleteArray(_)
         );
-        if array || self.p.is_class(t) {
+        let class = self.p.is_class(t);
+        // One item of a type that is not a class or an aggregate, or of
+        // the class itself: the item, which a reference binds when it
+        // can, as overload resolution ranked it.
+        if let [one] = items.as_slice()
+            && self.text(one.start) != "{"
+            && !self.is_expansion(one)
+            && !array
+        {
+            let unevaluated = self.unevaluated(one.clone())?;
+            let (from, _) = self.typed(&unevaluated, one.start)?;
+            if !class || self.bare(from) == t {
+                let op = self.operand_in(one.clone(), out)?;
+                let (_, category) = self.typed(&op, one.start)?;
+                let binds = match *self.p.sema.ty(c) {
+                    Type::LValueReference(_) => true,
+                    Type::RValueReference(_) => category != Category::LValue,
+                    _ => true,
+                };
+                if binds {
+                    return Ok(op);
+                }
+                // An rvalue reference to a copy of an lvalue.
+                if class {
+                    return self.temporary_object(t, Init::Operand(op, one.start), at, out);
+                }
+                let v = self.value_as(op, t, one.start, out)?;
+                return Ok(Operand::Value(v, t));
+            }
+        }
+        if array || class {
             let t = match self.p.sema.ty(tc).clone() {
                 // `T[]` takes the list's length.
-                Type::IncompleteArray(element) => self.p.sema.intern(Type::ConstantArray {
-                    element,
-                    size: items.len() as u64,
-                }),
+                Type::IncompleteArray(element) => {
+                    let size = self.expanded_length(&items)?;
+                    self.p.sema.intern(Type::ConstantArray { element, size })
+                }
                 _ => t,
             };
             return self.temporary_object(t, Init::Braced(items), at, out);
@@ -50,10 +80,9 @@ impl Body<'_, '_> {
                 let vt = self.scalar_of(t, at)?;
                 Ok(Operand::Value(constant(0, vt, at)?, t))
             }
-            [one] => self.operand_in(one.clone(), out),
             _ => Err(LowerError::at(
                 at,
-                "a scalar initialized from a list of more than one item",
+                "a scalar initialized from a list of other than one item",
             )),
         }
     }
@@ -70,7 +99,7 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        let n = items.len();
+        let n = self.expanded_length(&items)? as usize;
         let pointer_t = {
             let e = self.p.sema.qualify(element, true, false);
             self.p.sema.intern(Type::Pointer(e))
@@ -127,16 +156,26 @@ impl Body<'_, '_> {
         items: &[Tokens],
         out: &mut Vec<Statement>,
     ) -> Result<Vec<Init>> {
+        // With an expansion, which is lowered here, the other items are
+        // lowered here too, so that all run in order.
+        let eager = items
+            .iter()
+            .any(|r| self.text(r.start) != "{" && self.is_expansion(r));
         let mut inits = vec![];
         for r in items {
             if self.text(r.start) == "{" {
                 let close = self.matching(r.start)?;
                 inits.push(Init::Braced(self.items(r.start + 1, close)));
+            } else if eager && !self.is_expansion(r) {
+                let op = self.operand_in(r.clone(), out)?;
+                let op = self.read_now(op, r.start, out)?;
+                inits.push(Init::Operand(op, r.start));
             } else if self.is_expansion(r) {
                 let pattern = r.start..r.end - 1;
                 let expansion = self.expansion(pattern.clone())?;
                 for k in 0..expansion.length {
                     let op = self.element_operand(pattern.clone(), k, &expansion, out)?;
+                    let op = self.read_now(op, r.start, out)?;
                     inits.push(Init::Operand(op, r.start));
                 }
             } else {
@@ -144,6 +183,20 @@ impl Body<'_, '_> {
             }
         }
         Ok(inits)
+    }
+
+    /// A scalar object's value read now, before the items after it run;
+    /// another operand as it is.
+    fn read_now(&mut self, op: Operand, at: usize, out: &mut Vec<Statement>) -> Result<Operand> {
+        let Operand::Object(_, t, _) = &op else {
+            return Ok(op);
+        };
+        let Some(vt) = self.p.scalar(*t) else {
+            return Ok(op);
+        };
+        let (e, t) = self.value(op, at)?;
+        let e = self.kept(e, vt, out);
+        Ok(Operand::Value(e, t))
     }
 
     /// How many items a braced list has, a pack expansion's elements
