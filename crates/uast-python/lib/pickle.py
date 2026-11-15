@@ -1,7 +1,7 @@
 """Python objects to bytes and back, in the pickle format.
 
-Written for uast's Python: it writes protocol 2 opcodes, which every
-Python 3 reads, and reads the opcodes of protocols 0 to 5 that hold
+Written for uast's Python: it writes protocol 4 opcodes, which Python 3.4
+and later read, and reads the opcodes of protocols 0 to 5 that hold
 plain data, classes and objects (not out-of-band buffers).
 """
 
@@ -36,6 +36,32 @@ def _class_path(obj):
     return module, name
 
 
+def _wrapped(obj, base):
+    """The builtin value `obj` extends, as it is held, not as the class's
+    own conversions (`__str__`, `__iter__`) would give it."""
+    fields = getattr(obj, '__dict__', None)
+    if fields is not None and '$value' in fields:
+        return fields['$value']
+    for kind in (base,) if base is not None else (str, bytes, int, float, tuple):
+        if isinstance(obj, kind):
+            return kind(obj)
+    return obj
+
+
+def _own_hook(cls, obj, name):
+    """What `obj`'s `name` hook gives, when a class of the program defines
+    one (not the builtin type it extends)."""
+    hook = getattr(cls, name, None)
+    if hook is None:
+        return None
+    for base in (str, bytes, int, float, tuple, frozenset, set):
+        if isinstance(obj, base) and hook is getattr(base, name, None):
+            return None
+    # Read through the object, so that a static or class method binds as
+    # it should.
+    return getattr(obj, name)()
+
+
 def _find(module, name):
     __import__(module)
     found = sys.modules[module]
@@ -44,11 +70,20 @@ def _find(module, name):
     return found
 
 
+# The builtin types a value of exactly that type is written as itself; an
+# object of a class extending one is written as its class and that value.
+_PLAIN_TYPES = (str, bytes, int, float, tuple, list, dict, set, frozenset)
+
+
 class Pickler:
 
     def __init__(self, file, protocol=None, fix_imports=True, buffer_callback=None):
         self._file = file
         self._memo = {}
+        # Strings and bytes are memoized by value, as CPython's interned
+        # names are by identity: an attribute name written once is fetched
+        # from the memo after that.
+        self._values = {}
         self._kept = []
 
     def reducer_override(self, obj):
@@ -56,37 +91,66 @@ class Pickler:
 
     def dump(self, obj):
         self._out = []
-        self._out.append(b'\x80\x02')
+        self._out.append(b'\x80\x04')
         self._save(obj)
         self._out.append(b'.')
         self._file.write(b''.join(self._out))
+        self._out = None
 
     def clear_memo(self):
         self._memo = {}
+        self._values = {}
         self._kept = []
 
     def _w(self, data):
         self._out.append(data)
 
+    def _next_index(self):
+        return len(self._memo) + len(self._values)
+
     def _memoize(self, obj):
-        index = len(self._memo)
-        self._memo[id(obj)] = index
+        self._memo[id(obj)] = self._next_index()
         # The object stays alive, so its id is not reused while pickling.
         self._kept.append(obj)
+        self._w(b'\x94')
+
+    def _write_get(self, index):
         if index < 256:
-            self._w(b'q' + bytes([index]))
+            self._w(b'h' + bytes([index]))
         else:
-            self._w(b'r' + struct.pack('<I', index))
+            self._w(b'j' + struct.pack('<I', index))
 
     def _get(self, obj):
         index = self._memo.get(id(obj))
         if index is None:
             return False
-        if index < 256:
-            self._w(b'h' + bytes([index]))
-        else:
-            self._w(b'j' + struct.pack('<I', index))
+        self._write_get(index)
         return True
+
+    def _save_str(self, obj):
+        index = self._values.get(obj)
+        if index is not None:
+            self._write_get(index)
+            return
+        data = obj.encode('utf-8', 'surrogatepass')
+        n = len(data)
+        if n < 256:
+            self._w(b'\x8c' + bytes([n]) + data + b'\x94')
+        else:
+            self._w(b'X' + struct.pack('<I', n) + data + b'\x94')
+        self._values[obj] = self._next_index()
+
+    def _save_bytes(self, obj):
+        index = self._values.get(obj)
+        if index is not None:
+            self._write_get(index)
+            return
+        n = len(obj)
+        if n < 256:
+            self._w(b'C' + bytes([n]) + obj + b'\x94')
+        else:
+            self._w(b'B' + struct.pack('<I', n) + obj + b'\x94')
+        self._values[obj] = self._next_index()
 
     def _save(self, obj):
         if obj is None:
@@ -98,7 +162,11 @@ class Pickler:
         if obj is False:
             self._w(b'\x89')
             return
-        if isinstance(obj, int):
+        kind = type(obj)
+        if kind is str:
+            self._save_str(obj)
+            return
+        if kind is int:
             if 0 <= obj < 256:
                 self._w(b'K' + bytes([obj]))
             elif 0 <= obj < 65536:
@@ -110,30 +178,11 @@ class Pickler:
                 data = obj.to_bytes(n, 'little', signed=True)
                 self._w(b'\x8a' + bytes([n]) + data)
             return
-        if isinstance(obj, float):
+        if kind is float:
             self._w(b'G' + struct.pack('>d', obj))
             return
-        if isinstance(obj, str):
-            if self._get(obj):
-                return
-            data = obj.encode('utf-8', 'surrogatepass')
-            self._w(b'X' + struct.pack('<I', len(data)) + data)
-            self._memoize(obj)
-            return
-        if isinstance(obj, bytes):
-            # Protocol 2 has no bytes opcode: as Python does, through
-            # _codecs.encode of the latin-1 text.
-            if self._get(obj):
-                return
-            if not obj:
-                self._global('builtins', 'bytes')
-                self._w(b')R')
-            else:
-                self._global('_codecs', 'encode')
-                self._save(obj.decode('latin-1'))
-                self._save('latin1')
-                self._w(b'\x86R')
-            self._memoize(obj)
+        if kind is bytes:
+            self._save_bytes(obj)
             return
         if self._get(obj):
             return
@@ -141,29 +190,37 @@ class Pickler:
         if reduced is not NotImplemented:
             self._save_reduce(obj, reduced)
             return
-        if isinstance(obj, tuple):
+        if kind is tuple:
             self._save_tuple(obj)
             return
-        if isinstance(obj, list):
-            self._w(b']')
-            self._memoize(obj)
+        if kind is list:
+            self._w(b']\x94')
+            self._memoize_quietly(obj)
             self._batch(obj, b'e', b'a')
             return
-        if isinstance(obj, dict):
-            self._w(b'}')
-            self._memoize(obj)
+        if kind is dict:
+            self._w(b'}\x94')
+            self._memoize_quietly(obj)
+            self._save_pairs(obj.items())
+            return
+        if kind is set:
+            self._w(b'\x8f\x94')
+            self._memoize_quietly(obj)
             if obj:
                 self._w(b'(')
-                for k, v in obj.items():
-                    self._save(k)
-                    self._save(v)
-                self._w(b'u')
+                for item in obj:
+                    self._save(item)
+                self._w(b'\x90')
             return
-        if isinstance(obj, (set, frozenset)):
-            name = 'frozenset' if isinstance(obj, frozenset) else 'set'
-            self._global('builtins', name)
-            self._save(list(obj))
-            self._w(b'\x85R')
+        if kind is frozenset:
+            self._w(b'(')
+            for item in obj:
+                self._save(item)
+            if id(obj) in self._memo:
+                self._w(b'1')
+                self._get(obj)
+                return
+            self._w(b'\x91')
             self._memoize(obj)
             return
         if isinstance(obj, type) or hasattr(obj, '__qualname__'):
@@ -171,26 +228,90 @@ class Pickler:
             self._global(module, name)
             self._memoize(obj)
             return
-        if hasattr(type(obj), '__reduce_ex__'):
-            self._save_reduce(obj, obj.__reduce_ex__(2))
+        if hasattr(kind, '__reduce_ex__'):
+            self._save_reduce(obj, obj.__reduce_ex__(4))
             return
-        if hasattr(type(obj), '__reduce__'):
+        if hasattr(kind, '__reduce__'):
             self._save_reduce(obj, obj.__reduce__())
             return
+        if isinstance(obj, _PLAIN_TYPES):
+            self._save_extending(obj, kind)
+            return
         if isinstance(obj, object) and hasattr(obj, '__dict__'):
-            cls = type(obj)
-            if hasattr(cls, '__getstate__'):
-                state = obj.__getstate__()
-            else:
-                state = obj.__dict__ or None
-            self._save_class(cls)
+            self._save_class(kind)
             self._w(b')\x81')
             self._memoize(obj)
-            if state is not None:
-                self._save(state)
-                self._w(b'b')
+            self._save_state(obj)
             return
-        raise PicklingError("can't pickle %r object" % (type(obj).__name__,))
+        raise PicklingError("can't pickle %r object" % (kind.__name__,))
+
+    def _memoize_quietly(self, obj):
+        # For an opcode written together with its MEMOIZE.
+        self._memo[id(obj)] = self._next_index()
+        self._kept.append(obj)
+
+    def _save_state(self, obj, extending=False):
+        if hasattr(type(obj), '__getstate__'):
+            state = obj.__getstate__()
+        else:
+            state = getattr(obj, '__dict__', None) or None
+            if extending and state and '$value' in state:
+                # The value it extends, which its class was given above.
+                state = {k: v for k, v in state.items() if k != '$value'} or None
+        if state is not None:
+            self._save(state)
+            self._w(b'b')
+
+    def _save_extending(self, obj, cls):
+        # An object of a class extending a builtin type (web_idl's
+        # `Identifier(str)`), as CPython's copyreg writes it: made again
+        # by the class from the value it extends (or what its own
+        # __getnewargs_ex__ or __getnewargs__ gives), then its attributes.
+        self._save_class(cls)
+        if isinstance(obj, (list, dict)):
+            self._w(b')\x81')
+            self._memoize(obj)
+            if isinstance(obj, list):
+                self._batch(iter(obj), b'e', b'a')
+            else:
+                self._save_pairs(obj.items())
+            self._save_state(obj, extending=True)
+            return
+        if isinstance(obj, (set, frozenset)):
+            self._save((list(_wrapped(obj, set)),))
+            self._w(b'R')
+        else:
+            new_args = _own_hook(cls, obj, '__getnewargs_ex__')
+            if new_args is not None:
+                args, kwargs = new_args
+                self._save(tuple(args))
+                self._save(dict(kwargs))
+                self._w(b'\x92')
+            else:
+                args = _own_hook(cls, obj, '__getnewargs__')
+                if args is None:
+                    args = (_wrapped(obj, None),)
+                self._save(tuple(args))
+                self._w(b'\x81')
+        if id(obj) in self._memo:
+            # Made while its arguments were written (they lead back to
+            # it): this copy goes, the one in the memo stands.
+            self._w(b'0')
+            self._get(obj)
+        else:
+            self._memoize(obj)
+        self._save_state(obj, extending=True)
+
+    def _save_pairs(self, pairs):
+        opened = False
+        for k, v in pairs:
+            if not opened:
+                self._w(b'(')
+                opened = True
+            self._save(k)
+            self._save(v)
+        if opened:
+            self._w(b'u')
 
     def _save_class(self, cls):
         if self._get(cls):
@@ -200,7 +321,9 @@ class Pickler:
         self._memoize(cls)
 
     def _global(self, module, name):
-        self._w(b'c' + module.encode('utf-8') + b'\n' + name.encode('utf-8') + b'\n')
+        self._save_str(module)
+        self._save_str(name)
+        self._w(b'\x93')
 
     def _save_tuple(self, obj):
         n = len(obj)
@@ -223,12 +346,14 @@ class Pickler:
         self._memoize(obj)
 
     def _batch(self, items, many, one):
-        if not items:
-            return
-        self._w(b'(')
+        opened = False
         for item in items:
+            if not opened:
+                self._w(b'(')
+                opened = True
             self._save(item)
-        self._w(many)
+        if opened:
+            self._w(many)
 
     def _save_reduce(self, obj, reduced):
         if isinstance(reduced, str):
@@ -252,16 +377,9 @@ class Pickler:
         if obj is not None and id(obj) not in self._memo:
             self._memoize(obj)
         if items is not None:
-            self._w(b'(')
-            for item in items:
-                self._save(item)
-            self._w(b'e')
+            self._batch(items, b'e', b'a')
         if pairs is not None:
-            self._w(b'(')
-            for k, v in pairs:
-                self._save(k)
-                self._save(v)
-            self._w(b'u')
+            self._save_pairs(pairs)
         if state is not None:
             if setter is not None:
                 self._save_callable(setter)

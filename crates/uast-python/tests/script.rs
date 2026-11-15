@@ -4793,6 +4793,93 @@ print(before == hash((p,)), hash((p,)) == hash((Pair((Item(),)),)))
     );
 }
 
+/// `pickle` writes an object of a class extending a builtin type as that
+/// class (web_idl's `Identifier(str)` stays an `Identifier`), and writes a
+/// string once however many objects use it, as CPython's memo of interned
+/// names does: attribute names are not written again for every object.
+#[test]
+fn pickles_keep_builtin_subclasses_and_write_each_string_once() {
+    let root = directory("pickle-subclasses-and-strings");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import pickle
+
+
+class Identifier(str):
+    pass
+
+
+class Pair(tuple):
+    pass
+
+
+class Tagged(list):
+    pass
+
+
+class Named(object):
+    def __init__(self, identifier):
+        self._identifier = identifier
+        self._extended_attributes = {}
+
+
+tagged = Tagged([1, 2])
+tagged.tag = "t"
+data = [Identifier("abc"), Named(Identifier("q")), Pair((1, 2)), tagged,
+        frozenset(["a"]), {3}, b"zz", [Named(Identifier("n%d" % i)) for i in range(40)]]
+blob = pickle.dumps(data)
+back = pickle.loads(blob)
+print([type(v).__name__ for v in back[:7]], type(back[1]._identifier).__name__)
+print(back[0] == "abc", back[2], back[3], back[3].tag, back[4], back[5], back[6])
+print(back[7][39]._identifier, type(back[7][39]._identifier).__name__)
+print(blob[:2] == b"\x80\x04", blob.count(b"_extended_attributes"), blob.count(b"Identifier"))
+
+from collections import namedtuple
+
+
+class Label(str):
+    def __str__(self):
+        return "display"
+
+
+class Point(namedtuple("PointBase", "x y")):
+    pass
+
+
+class Fixed(tuple):
+    @staticmethod
+    def __getnewargs__():
+        return ((7, 8),)
+
+
+items = []
+pair = Pair((items,))
+items.append(pair)
+v = pickle.loads(pickle.dumps([pair, "after", "after", [], Label("stored"), Point(1, 2)]))
+print(type(v[0]).__name__, v[0][0][0] is v[0], v[1:4], type(v[4]).__name__, v[4] == "stored",
+      type(v[5]).__name__, v[5].x, v[5].y)
+print(pickle.loads(pickle.dumps(Fixed((1, 2)))))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "['Identifier', 'Named', 'Pair', 'Tagged', 'frozenset', 'set', 'bytes'] Identifier\n\
+         True (1, 2) [1, 2] t frozenset({'a'}) {3} b'zz'\n\
+         n39 Identifier\n\
+         True 1 1\n\
+         Pair True ['after', 'after', []] Label True Point 1 2\n(7, 8)\n"
+    );
+}
+
 /// `ast.parse` reads every kind of statement and expression into the
 /// nodes CPython 3.13 gives (as `ast.dump` shows them, compared with
 /// CPython's own output), and `compile(..., PyCF_ONLY_AST)` from `_ast`

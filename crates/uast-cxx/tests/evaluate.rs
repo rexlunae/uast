@@ -1723,3 +1723,83 @@ int main() {
 "##,
     );
 }
+
+#[test]
+fn pointers_to_derived_classes_deduce_their_bases_arguments() {
+    same(
+        "pointer_to_derived_deduction",
+        r#"
+template <class T> struct Base { T value; };
+template <class T, class B = Base<T>> struct Impl : B {};
+template <class T> T get(Base<T> volatile* b) { return b->value * 2; }
+template <class T> T get(Base<T>* b) { return b->value; }
+int main() {
+    Impl<int> i;
+    i.value = 21;
+    volatile Impl<int>* v = &i;
+    return get(&i) + get(v) * 10;
+}
+"#,
+    );
+}
+
+#[test]
+fn qualification_breaks_ties_only_between_references_and_pointers() {
+    same(
+        "qualification_tie_break",
+        r#"
+template <class T> int f(T) { return 1; }
+int f(const int&) { return 2; }
+int g(const int&) { return 3; }
+int g(int&) { return 4; }
+template <class T> int h(T*) { return 5; }
+int h(const int*) { return 6; }
+int main() {
+    int i = 0;
+    const int c = 0;
+    return f(i) + g(i) * 10 + g(c) * 100 + h(&i) * 1000 % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn c11_atomics_run_as_plain_reads_and_writes() {
+    // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
+    // compiler here has neither, so the result is worked out by hand.
+    let source = r#"
+struct Holder { _Atomic(int) a; _Atomic(bool) flag; _Atomic(double) d; };
+Holder h;
+int orders = 0;
+int order() { ++orders; return 5; }
+int main() {
+    __c11_atomic_init(&h.a, 3);
+    __c11_atomic_store(&h.flag, true, order());
+    int r = __c11_atomic_load(&h.flag, 5) ? 10 : 0;
+    r += __c11_atomic_fetch_add(&h.a, 2, 5);
+    r += __c11_atomic_load(&h.a, 5) * 100;
+    int expected = 5;
+    if (__c11_atomic_compare_exchange_strong(&h.a, &expected, 9, order(), order())) r += 1000;
+    expected = 1;
+    if (!__c11_atomic_compare_exchange_weak(&h.a, &expected, 4, 5, 5)) r += expected * 10000;
+    r += __c11_atomic_exchange(&h.a, 7, order()) * 3;
+    __c11_atomic_fetch_max(&h.a, 12, 5);
+    __c11_atomic_fetch_min(&h.a, 20, 5);
+    r += __c11_atomic_fetch_sub(&h.a, 1, order());
+    __c11_atomic_thread_fence(order());
+    r += orders * 100000000;
+    __builtin_clear_padding(&expected);
+    // Compared by their bytes: -0.0 is not 0.0.
+    __c11_atomic_init(&h.d, -0.0);
+    double zero = 0.0;
+    if (!__c11_atomic_compare_exchange_strong(&h.d, &zero, 1.0, 5, 5)) r += 2;
+    return r + __c11_atomic_load(&h.a, 5) * 1000000;
+}
+"#;
+    // 10 + 3 + 500 + 1000 + 90000 + 27 + 12, then 11 left in `a`, and
+    // each of the six memory orders from `order()` evaluated once.
+    assert_eq!(
+        evaluated(source),
+        Ok(10 + 3 + 500 + 1000 + 90000 + 27 + 12 + 2 + 11_000_000 + 600_000_000)
+    );
+}
