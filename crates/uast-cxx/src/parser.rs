@@ -2921,6 +2921,12 @@ impl<'t> Parser<'t> {
         }
         let (_, base) = self.decl_specifiers(false)?;
         let (name, ty) = self.declarator(base, true)?;
+        // A parameter declared an array or a function is a pointer.
+        let ty = match ty {
+            TypeName::Array(element, _) => TypeName::Pointer(element),
+            TypeName::Function(f) => TypeName::Pointer(Box::new(TypeName::Function(f))),
+            ty => ty,
+        };
         self.attributes()?;
         let default = if self.eat("=") {
             Some(self.skip_expression(&[",", ")"])?)

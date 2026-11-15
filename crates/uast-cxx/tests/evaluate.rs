@@ -1678,3 +1678,27 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn static_members_defined_outside_their_class() {
+    same(
+        "static_members",
+        r#"
+struct A {
+    static int n;
+    static int zeroed;
+    static const int k[];
+    static int bump() { return ++n; }
+};
+namespace ns { extern int x; }
+int A::n = 4;
+int A::zeroed;
+const int A::k[] = {1, 2, 3};
+int ns::x = 6;
+int main() {
+    A::bump();
+    return A::n * 10 + A::zeroed + A::k[2] + (int)(sizeof(A::k) / sizeof(int)) * 100 + ns::x;
+}
+"#,
+    );
+}

@@ -32,7 +32,7 @@ impl Body<'_, '_> {
         let ctx = self.ctx.clone();
         let record = self.p.sema.closure(at, &lambda, &ctx, &fields);
         if !uncaptured.is_empty() {
-            self.p.unevaluated.insert(record, uncaptured);
+            self.p.unevaluated.insert((self.p.unit, record), uncaptured);
         }
         let t = self.p.sema.type_of_entity(record);
         let storage = self.p.storage(t, at)?;

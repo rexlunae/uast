@@ -27,6 +27,8 @@ impl Sema {
                 constexpr: true,
                 is_static: false,
                 is_extern: false,
+                is_inline: false,
+                defined_outside: None,
                 parameters: None,
                 written_arguments: None,
             })),

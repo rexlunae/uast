@@ -556,5 +556,5 @@ impl<'p, 's> Body<'p, 's> {
 /// `def`, when it is one.
 fn uncaptured_locals(body: &Body<'_, '_>, def: EntityId) -> Option<Vec<Local>> {
     let parent = body.p.sema.entity(def).parent?;
-    body.p.unevaluated.get(&parent).cloned()
+    body.p.unevaluated.get(&(body.p.unit, parent)).cloned()
 }

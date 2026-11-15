@@ -21,7 +21,7 @@ use crate::syntax::TypeName;
 impl ProgramLowering<'_> {
     /// The tag the part at `offset` of a complete `def` holds.
     pub(crate) fn tag(&mut self, def: EntityId, offset: u64) -> u64 {
-        let key = (def, offset);
+        let key = (self.unit, def, offset);
         match self.tags.iter().position(|t| *t == key) {
             Some(i) => i as u64 + 1,
             None => {
@@ -35,17 +35,18 @@ impl ProgramLowering<'_> {
     /// `deleting` (`f` a destructor), the one that also frees the complete
     /// object, as `delete` does.
     pub(crate) fn dispatcher(&mut self, f: EntityId, deleting: bool) -> String {
-        if let Some((_, _, name)) = self
+        let unit = self.unit;
+        if let Some((_, _, _, name)) = self
             .dispatchers
             .iter()
-            .find(|(g, d, _)| *g == f && *d == deleting)
+            .find(|(u, g, d, _)| *u == unit && *g == f && *d == deleting)
         {
             return name.clone();
         }
         let kind = if deleting { "delete" } else { "virtual" };
         let spelled = format!("{kind} {}", self.sema.qualified_spelling(f));
         let name = self.fresh(&spelled);
-        self.dispatchers.push((f, deleting, name.clone()));
+        self.dispatchers.push((unit, f, deleting, name.clone()));
         name
     }
 }
@@ -370,31 +371,35 @@ impl Body<'_, '_> {
             ),
             span: Span::EMPTY,
         });
-        for (i, (complete, offset)) in self.p.tags.clone().into_iter().enumerate() {
-            let complete_type = self.p.sema.type_of_entity(complete);
-            if self.base_offset(complete_type, class, at)? != Some(offset) {
-                continue;
-            }
-            // The function to run, and where its object is in the
-            // complete one.
-            let (function, target) = if destructor {
-                (self.destructor(complete, at)?, 0)
+        let linkage = self.p.function_linkage(f);
+        for (i, (unit, complete, offset)) in self.p.tags.clone().into_iter().enumerate() {
+            let case = if unit == self.p.unit {
+                self.tag_case(f, class, complete, offset, destructor, at)?
             } else {
-                let Some(g) = self.final_overrider(complete, f) else {
+                // A class of another unit: the same function there, if
+                // that unit declares it.
+                // A function without linkage is of a class only its own
+                // unit has, which no other unit's class derives from.
+                let Some(spelling) = &linkage else {
                     continue;
                 };
-                let Some(body_def) = self.p.sema.with_body(g) else {
-                    // Pure: calling it is an error.
+                let declared = self.p.declared_in(unit, spelling)?;
+                let Some(&g) = declared.first() else {
                     continue;
                 };
-                let owner = self.p.sema.entity(g).parent.unwrap_or(complete);
-                let owner_type = self.p.sema.type_of_entity(owner);
-                let target = self
-                    .base_offset(complete_type, owner_type, at)?
-                    .unwrap_or(0);
-                self.covariant(f, g, at)?;
-                let env = self.p.sema.env_of(body_def);
-                (self.p.function(body_def, env)?, target)
+                self.p.in_unit(unit, |p| {
+                    let at = p.sema.entity(g).at.unwrap_or(0);
+                    let Some(owner) = p.sema.entity(g).parent else {
+                        return Ok(None);
+                    };
+                    let ctx = p.sema.context_of(g);
+                    let mut body = Body::new(p, ctx, None, Returns::Nothing);
+                    let class = body.p.sema.type_of_entity(owner);
+                    body.tag_case(g, class, complete, offset, destructor, at)
+                })?
+            };
+            let Some((function, target)) = case else {
+                continue;
             };
             let delta = i128::from(target) - i128::from(offset);
             let this = if delta == 0 {
@@ -471,6 +476,49 @@ impl Body<'_, '_> {
         })
     }
 
+    /// What a dispatcher of virtual function `f`, a member of `class`,
+    /// runs for the part at `offset` of a complete `complete`: the
+    /// function, and where its object is in the complete one; nothing when
+    /// that part is not a `class` or has no overrider.
+    fn tag_case(
+        &mut self,
+        f: EntityId,
+        class: TypeId,
+        complete: EntityId,
+        offset: u64,
+        destructor: bool,
+        at: usize,
+    ) -> Result<Option<(String, u64)>> {
+        let complete_type = self.p.sema.type_of_entity(complete);
+        if self.base_offset(complete_type, class, at)? != Some(offset) {
+            return Ok(None);
+        }
+        if destructor {
+            return Ok(Some((self.destructor(complete, at)?, 0)));
+        }
+        let Some(g) = self.final_overrider(complete, f) else {
+            return Ok(None);
+        };
+        let owner = self.p.sema.entity(g).parent.unwrap_or(complete);
+        let owner_type = self.p.sema.type_of_entity(owner);
+        let target = self
+            .base_offset(complete_type, owner_type, at)?
+            .unwrap_or(0);
+        self.covariant(f, g, at)?;
+        let function = match self.p.sema.with_body(g) {
+            Some(body_def) => {
+                let env = self.p.sema.env_of(body_def);
+                self.p.function(body_def, env)?
+            }
+            // Defined in another unit, or pure: calling it is an error.
+            None => match self.p.linked_function(g)? {
+                Some(name) => name,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some((function, target)))
+    }
+
     /// Checks that overrider `g` of `f` gives what `f` gives: a covariant
     /// result must need no adjustment.
     fn covariant(&mut self, f: EntityId, g: EntityId, at: usize) -> Result<()> {
@@ -507,10 +555,13 @@ impl Body<'_, '_> {
     /// classes made so far.
     pub(crate) fn dispatchers(p: &mut ProgramLowering<'_>) -> Result<Vec<Function>> {
         let mut made = vec![];
-        for (f, deleting, name_) in p.dispatchers.clone() {
-            let ctx = p.sema.context_of(f);
-            let mut body = Body::new(p, ctx, None, Returns::Nothing);
-            made.push(body.dispatcher_function(f, deleting, name_)?);
+        for (unit, f, deleting, name_) in p.dispatchers.clone() {
+            let function = p.in_unit(unit, |p| {
+                let ctx = p.sema.context_of(f);
+                let mut body = Body::new(p, ctx, None, Returns::Nothing);
+                body.dispatcher_function(f, deleting, name_)
+            })?;
+            made.push(function);
         }
         Ok(made)
     }

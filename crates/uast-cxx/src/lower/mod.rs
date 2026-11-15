@@ -41,6 +41,7 @@ mod heap;
 mod init;
 mod jump;
 mod lambdas;
+mod linking;
 mod local;
 mod local_alias;
 mod lower_error;
@@ -82,5 +83,17 @@ use storage::Storage;
 /// Lowers the program whose entry is the function named `entry` at
 /// namespace scope (`main`), with every function it may call.
 pub fn lower(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
-    ProgramLowering::new(sema).run(entry)
+    ProgramLowering::new(vec![sema]).run(entry)
+}
+
+/// Lowers the program made by linking the translation units `units`, in
+/// that order, whose entry is the function named `entry` at namespace
+/// scope in one of them: a function or variable one unit declares and
+/// another defines is the other's. An error's `unit` is the place in
+/// `units` of the unit its token is in.
+pub fn lower_units(units: &mut [Sema], entry: &str) -> Result<Lowered, LowerError> {
+    if units.is_empty() {
+        return Err(LowerError::new("no translation unit to lower"));
+    }
+    ProgramLowering::new(units.iter_mut().collect()).run(entry)
 }

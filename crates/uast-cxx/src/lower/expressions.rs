@@ -1769,6 +1769,36 @@ impl Body<'_, '_> {
         ))
     }
 
+    /// The variable or function unqualified `name` names where it also
+    /// names a class or enumeration in the same scope, which it hides, as
+    /// `struct s {}; int s;` does.
+    fn hidden_by_value(&mut self, name: &crate::syntax::Name) -> Option<crate::sema::EntityId> {
+        let [part] = name.parts.as_slice() else {
+            return None;
+        };
+        if name.global || part.arguments.is_some() {
+            return None;
+        }
+        let crate::syntax::UnqualifiedName::Identifier(text) = &part.name else {
+            return None;
+        };
+        let found = self.p.sema.lookup(text, self.ctx.scope);
+        let mut value = None;
+        let mut ty = false;
+        for f in found {
+            for g in self.p.sema.follow(f) {
+                match self.p.sema.entity(g).kind {
+                    EntityKind::Variable(_) | EntityKind::Function(_) => {
+                        value.get_or_insert(f);
+                    }
+                    EntityKind::Record(_) | EntityKind::Enumeration(_) => ty = true,
+                    _ => {}
+                }
+            }
+        }
+        value.filter(|_| ty)
+    }
+
     /// A name: a local, a global, a function, an enumerator, a member of
     /// the object a member function runs on, a type.
     fn named(&mut self, _out: &mut Vec<Statement>) -> Result<Operand> {
@@ -1795,11 +1825,17 @@ impl Body<'_, '_> {
         }) {
             return Err(self.unsupported(at, "this kind of name"));
         }
-        if let Some(t) = self.name_type(&name) {
+        let hiding = self.hidden_by_value(&name);
+        if hiding.is_none()
+            && let Some(t) = self.name_type(&name)
+        {
             return Ok(Operand::Type(t));
         }
         let ctx = self.ctx.clone();
-        let found = self.p.sema.resolve_name(&name, &ctx);
+        let found = match hiding {
+            Some(e) => Some((Found::Entity(e), self.p.sema.entity(e).name.clone())),
+            None => self.p.sema.resolve_name(&name, &ctx),
+        };
         match found {
             Some((Found::Type(t), _)) => Ok(Operand::Type(t)),
             Some((Found::Entity(e), _)) => {
