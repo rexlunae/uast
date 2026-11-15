@@ -11,8 +11,11 @@ use crate::TokenKind;
 use crate::syntax::Tokens;
 
 /// Names declared, each with the tokens where it is in scope; and the
-/// local type aliases declared, which make declarations of what follows.
-type Declared = (Vec<(Rc<str>, Tokens)>, Vec<Rc<str>>);
+/// local type aliases declared, each with where it is in scope, which make
+/// declarations of what follows. Scopes are token ranges, so a nested
+/// lambda's body, read after its enclosing block, still sees the enclosing
+/// block's aliases.
+type Declared = (Vec<(Rc<str>, Tokens)>, Vec<(Rc<str>, Tokens)>);
 
 impl Body<'_, '_> {
     /// The names a lambda's `parameters` and body (`body`, braces
@@ -56,6 +59,10 @@ impl Body<'_, '_> {
                         out.0.push((n.clone(), l.body.clone()));
                     }
                 }
+                // Its init-captures are variables in its body too.
+                for n in self.init_capture_names(l.captures.clone()) {
+                    out.0.push((n, l.body.clone()));
+                }
                 self.block_declarations(l.body.start, out)?;
             }
             i += 1;
@@ -63,16 +70,32 @@ impl Body<'_, '_> {
         Ok(())
     }
 
+    /// The names a lambda's init-captures (`x = e`, `&x = e`, `x(e)`,
+    /// `x{e}`) declare, among the capture brackets' tokens `captures`.
+    pub(crate) fn init_capture_names(&mut self, captures: Tokens) -> Vec<Rc<str>> {
+        let mut names = vec![];
+        for item in self.items(captures.start, captures.end) {
+            let mut i = item.start;
+            if self.text(i) == "&" {
+                i += 1;
+            }
+            if i + 1 < item.end
+                && self.p.sema.tokens[i].kind == TokenKind::Identifier
+                && matches!(self.text(i + 1), "=" | "(" | "{")
+            {
+                names.push(self.p.sema.tokens[i].text.clone());
+            }
+        }
+        names
+    }
+
     /// The declarations in the block opening at `open`.
     fn block_declarations(&mut self, open: usize, out: &mut Declared) -> Result<()> {
         let close = self.matching(open)?;
-        // The aliases a block declares end with it.
-        let aliases = out.1.len();
         let mut i = open + 1;
         while i < close {
             i = self.statement_declarations(i, close, close, out)?;
         }
-        out.1.truncate(aliases);
         Ok(())
     }
 
@@ -214,7 +237,8 @@ impl Body<'_, '_> {
             && self.text(r.start + 2) == "="
             && self.p.sema.tokens[r.start + 1].kind == TokenKind::Identifier
         {
-            out.1.push(self.p.sema.tokens[r.start + 1].text.clone());
+            let n = self.p.sema.tokens[r.start + 1].text.clone();
+            out.1.push((n, r.start..scope_end));
             return Ok(());
         }
         if self.text(r.start) == "typedef" {
@@ -222,7 +246,8 @@ impl Body<'_, '_> {
                 .rev()
                 .find(|k| self.p.sema.tokens[*k].kind == TokenKind::Identifier);
             if let Some(k) = last {
-                out.1.push(self.p.sema.tokens[k].text.clone());
+                let n = self.p.sema.tokens[k].text.clone();
+                out.1.push((n, r.start..scope_end));
             }
             return Ok(());
         }
@@ -238,7 +263,10 @@ impl Body<'_, '_> {
         }
         self.pos = r.start;
         self.end = r.end;
-        let aliased = out.1.iter().any(|a| **a == *head);
+        let aliased = out
+            .1
+            .iter()
+            .any(|(a, scope)| **a == *head && scope.contains(&r.start));
         if !aliased && !self.is_declaration()? {
             return Ok(());
         }

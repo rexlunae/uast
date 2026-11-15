@@ -1667,6 +1667,12 @@ int main() {
     r += (copies - before) * 19;
     int xs = 3;
     r += [=] { { using T = int; (void)sizeof(T); } int T = 2; T * xs; return [=](int C) { C * xs; return C + xs; }(T) + xs; }();
+    // An enclosing block's alias declares in a nested lambda: no copy of `c`.
+    int before2 = copies;
+    r += [=] { using T = int; return [=] { T c = 1; return c; }(); }() * 29;
+    r += (copies - before2) * 23;
+    // A nested lambda's init-capture is a variable, not the enclosing alias.
+    r += [=] { using T = int; return [=, T = 2] { T * xs; return T + xs; }(); }() * 31;
     return (r + x) % 251;
 }
 "#,
