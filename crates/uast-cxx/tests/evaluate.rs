@@ -2160,6 +2160,41 @@ int main() {
 }
 
 #[test]
+fn a_switch_whose_body_is_one_labeled_statement() {
+    // Chromium's `CHECK_EQ`: `switch (0) case 0: default: if (...) ; else ...`.
+    same(
+        "switch_one_statement",
+        r#"
+int failures = 0;
+struct Message { int code; };
+Message m;
+template <class F> Message* check_eq(int a, int b, F describe) {
+    if (a == b) return nullptr;
+    m.code = describe(a, b);
+    return &m;
+}
+struct Fail { Fail(Message* m) { failures += m->code; } };
+#define CHECK_EQ(a, b) \
+    switch (0) case 0: default: \
+        if (Message* const on_fail = check_eq((a), (b), [](int x, int y) { return x * 10 + y; }); !on_fail) \
+            ; \
+        else \
+            (Fail)(on_fail)
+int main() {
+    int r = 0;
+    CHECK_EQ(3, 3);
+    CHECK_EQ(2, 4);
+    for (int i = 0; i < 4; ++i)
+        switch (i) case 1: case 3: r += i;
+    switch (r) default: r *= 2;
+    switch (r) case 100: r = 0;
+    return r + failures;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

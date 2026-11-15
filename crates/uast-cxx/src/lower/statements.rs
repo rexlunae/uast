@@ -470,11 +470,14 @@ impl Body<'_, '_> {
             span: self.span(at),
         });
         self.pos = close + 1;
-        if !self.at("{") {
-            return Err(self.unsupported(self.pos, "a switch whose body is not a block"));
-        }
-        let body_open = self.pos;
-        let body_close = self.matching(body_open)?;
+        // Its body: a block, or one statement, labels and all (as
+        // `CHECK_EQ` writes `switch (0) case 0: default: if ...`).
+        let braced = self.at("{");
+        let (body_open, body_close) = if braced {
+            (self.pos, self.matching(self.pos)?)
+        } else {
+            (close, end)
+        };
         let exit = self.binding("switch");
         self.open_scope();
         let depth = self.scopes.len();
@@ -483,21 +486,34 @@ impl Body<'_, '_> {
             next: None,
             depth,
         });
-        let r = self.switch_sections(body_open, body_close, &subject, &matched, promoted);
+        let r = self.switch_sections(
+            body_open,
+            body_close,
+            !braced,
+            &subject,
+            &matched,
+            promoted,
+        );
         self.jumps.pop();
         let mut sections = r?;
         self.close_scope(&mut sections)?;
         sections.push(leave(&exit));
         out.push(forever(&exit, sections));
         self.end = end;
-        self.pos = body_close + 1;
+        if braced {
+            self.pos = body_close + 1;
+        }
         Ok(())
     }
 
+    /// The sections of a switch's body, after `open` and before `close`:
+    /// all of them, or with `single`, the one statement there and the
+    /// labels before it, leaving the position after it.
     fn switch_sections(
         &mut self,
         open: usize,
         close: usize,
+        single: bool,
         subject: &str,
         matched: &str,
         ty: crate::sema::TypeId,
@@ -547,6 +563,9 @@ impl Body<'_, '_> {
                 section.2 = statements;
             }
             r?;
+            if single {
+                break;
+            }
         }
         let mut out = vec![];
         let any = values
