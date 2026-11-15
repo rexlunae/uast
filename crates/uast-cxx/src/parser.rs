@@ -251,33 +251,28 @@ impl<'t> Parser<'t> {
         Ok(())
     }
 
-    /// The names the declarators at `range` declare, after a
-    /// declaration's specifiers and up to its `;`: each with the token
-    /// naming it. None when they do not read as declarators.
-    pub fn declarator_names_in(
-        tokens: &'t [Token],
-        range: Tokens,
-    ) -> Option<Vec<(Rc<str>, usize)>> {
+    /// The name the one declarator at `range` declares (its
+    /// initializer left out), with the token naming it; None when the
+    /// tokens are not exactly a declarator.
+    pub fn declarator_name_in(tokens: &'t [Token], range: Tokens) -> Option<(Rc<str>, usize)> {
         let mut p = Parser::new(&tokens[..range.end]);
         p.pos = range.start;
         p.alone = true;
-        let mut out = vec![];
-        loop {
-            let (name, _) = p.declarator(TypeName::Auto, false).ok()?;
-            if let Some(n) = name {
-                let at = n.parts.last()?.at;
-                out.push((Rc::from(n.identifier()?), at));
-            }
-            if p.eat("=") {
-                p.skip_expression(&[",", ";"]).ok()?;
-            } else if p.at("{") || p.at("(") {
-                p.balanced().ok()?;
-            }
-            if !p.eat(",") {
-                break;
-            }
+        let (name, _) = p.declarator(TypeName::Auto, false).ok()?;
+        if p.pos != range.end {
+            return None;
         }
-        (p.at(";") || p.pos == range.end).then_some(out)
+        let n = name?;
+        let at = n.parts.last()?.at;
+        Some((Rc::from(n.identifier()?), at))
+    }
+
+    /// Whether the `[` at `at` starts a lambda (not a subscript or an
+    /// attribute): it does where an operand starts.
+    pub fn lambda_starts_at(tokens: &'t [Token], at: usize) -> bool {
+        let mut p = Parser::new(tokens);
+        p.pos = at;
+        p.lambda_at()
     }
 
     // ---- tokens ----

@@ -1651,6 +1651,20 @@ int main() {
     r += [=] { alignas(8) C c; Box<2> x; return c.v + x.n; }() * 13 + copies * 17;
     int arr[2] = {3, 4};
     r += [=] { int s = 0; arr[0] * p; n < 2 * q; for (int k : arr) s += k; if (int t = s; t > 0) s += t; return s + p; }();
+    C grid[1][2];
+    bool flag = true;
+    int before = copies;
+    r += [=] {
+        int c = 2;
+        using T = int;
+        T x = 3;
+        [[maybe_unused]] C arr2;
+        auto y = f2<int, int>();
+        int z(4), w{5};
+        if (int m = flag ? 1 : 2; m > 0) z += m;
+        return c + x + y + z + w + grid[0][1].v + [](int c) { return c; }(1);
+    }() * 3;
+    r += (copies - before) * 19;
     return (r + x) % 251;
 }
 "#,

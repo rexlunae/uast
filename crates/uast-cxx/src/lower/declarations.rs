@@ -1056,7 +1056,9 @@ impl Body<'_, '_> {
                 } =>
             {
                 let source = self.address(&place);
-                if !self.p.is_class(element) {
+                // Copied as bytes unless a class is within: arrays of
+                // arrays of a class copy each one.
+                if self.element_class(element).is_none() {
                     return self.copy_bytes(base, source, element_size * size, at, out);
                 }
                 for i in 0..size {
