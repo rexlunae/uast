@@ -251,6 +251,30 @@ impl<'t> Parser<'t> {
         Ok(())
     }
 
+    /// The name the one declarator at `range` declares (its
+    /// initializer left out), with the token naming it; None when the
+    /// tokens are not exactly a declarator.
+    pub fn declarator_name_in(tokens: &'t [Token], range: Tokens) -> Option<(Rc<str>, usize)> {
+        let mut p = Parser::new(&tokens[..range.end]);
+        p.pos = range.start;
+        p.alone = true;
+        let (name, _) = p.declarator(TypeName::Auto, false).ok()?;
+        if p.pos != range.end {
+            return None;
+        }
+        let n = name?;
+        let at = n.parts.last()?.at;
+        Some((Rc::from(n.identifier()?), at))
+    }
+
+    /// Whether the `[` at `at` starts a lambda (not a subscript or an
+    /// attribute): it does where an operand starts.
+    pub fn lambda_starts_at(tokens: &'t [Token], at: usize) -> bool {
+        let mut p = Parser::new(tokens);
+        p.pos = at;
+        p.lambda_at()
+    }
+
     // ---- tokens ----
 
     fn text(&self, n: usize) -> &str {

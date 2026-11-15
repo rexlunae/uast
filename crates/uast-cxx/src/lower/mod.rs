@@ -22,6 +22,7 @@
 
 mod bit_fields;
 mod body;
+mod body_declarations;
 mod builtins;
 mod calls;
 mod capture;

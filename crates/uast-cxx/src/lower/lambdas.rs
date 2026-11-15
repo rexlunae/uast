@@ -124,7 +124,7 @@ impl Body<'_, '_> {
                 .collect();
             // Names the body declares itself are its own after their
             // declarations.
-            let declared = self.body_declarations(lambda.body.clone())?;
+            let declared = self.body_declarations(lambda.body.clone(), &parameters)?;
             let unevaluated = self.unevaluated_in(lambda.body.clone())?;
             for i in lambda.body.clone() {
                 // A name only in an unevaluated operand (`sizeof(x)`) is
@@ -164,108 +164,14 @@ impl Body<'_, '_> {
                 if self.local(&n).is_some() {
                     let c = self.captured_local(&n, by_reference, i)?;
                     captures.push(c);
+                } else if let Some(c) = self.captured_capture(&n, by_reference, i, out)? {
+                    captures.push(c);
                 }
             }
         }
         // Those also captured are the closure's members.
         uncaptured.retain(|l| !captures.iter().any(|c| c.name == l.name));
         Ok((captures, uncaptured))
-    }
-
-    /// The names a lambda's body (`body`, braces included) declares, each
-    /// with where it is in scope: from its declarator to the end of its
-    /// block.
-    fn body_declarations(&self, body: Tokens) -> Result<Vec<(Rc<str>, Tokens)>> {
-        let mut out = vec![];
-        for (name, at) in self.p.sema.declarations_in(body.clone()) {
-            if !self.declares(body.start, at) {
-                continue;
-            }
-            // The innermost block open at the declarator.
-            let mut depth = 0i32;
-            let mut open = body.start;
-            for i in (body.start..at).rev() {
-                match self.text(i) {
-                    "}" => depth += 1,
-                    "{" if depth == 0 => {
-                        open = i;
-                        break;
-                    }
-                    "{" => depth -= 1,
-                    _ => {}
-                }
-            }
-            let close = self.matching(open)?;
-            out.push((name, at..close));
-        }
-        Ok(out)
-    }
-
-    /// Whether the name at `at` is a declarator: what comes before it in
-    /// its statement is a type (names, `::`, template arguments, `*`, `&`,
-    /// cv-qualifiers), not an expression such as `return a * b`.
-    fn declares(&self, start: usize, at: usize) -> bool {
-        let mut first = at;
-        let mut depth = 0i32;
-        while first > start + 1 {
-            match self.text(first - 1) {
-                "{" | ";" | "}" if depth == 0 => break,
-                // A `for`'s or `if`'s own declaration, or a nested
-                // lambda's parameter; inside any other parentheses, an
-                // expression.
-                "(" if depth == 0 => {
-                    let before = if first >= 2 { self.text(first - 2) } else { "" };
-                    if matches!(before, "for" | "if" | "while" | "switch" | "]") {
-                        break;
-                    }
-                    return false;
-                }
-                ")" | "]" => depth += 1,
-                "(" | "[" => depth -= 1,
-                _ => {}
-            }
-            first -= 1;
-        }
-        let head = self.text(first);
-        if matches!(
-            head,
-            "return" | "co_return" | "co_yield" | "throw" | "case" | "else" | "delete" | "new"
-        ) || self.local(head).is_some()
-        {
-            return false;
-        }
-        // Inside template arguments, attributes and `alignas(...)` or
-        // `decltype(...)`, anything; outside them, only a type's tokens.
-        let mut nested = 0i32;
-        let mut angles = 0i32;
-        for i in first..at {
-            let t = &self.p.sema.tokens[i];
-            match &*t.text {
-                "(" | "[" => {
-                    let opener = if i > first { self.text(i - 1) } else { "" };
-                    if nested == 0
-                        && t.is("(")
-                        && !matches!(
-                            opener,
-                            "alignas" | "_Alignas" | "decltype" | "__attribute__"
-                        )
-                    {
-                        return false;
-                    }
-                    nested += 1;
-                }
-                ")" | "]" => nested -= 1,
-                _ if nested > 0 => {}
-                "<" => angles += 1,
-                ">" => angles -= 1,
-                ">>" => angles -= 2,
-                _ if angles > 0 => {}
-                _ if t.kind == TokenKind::Identifier => {}
-                "::" | "," | "*" | "&" | "&&" | "..." => {}
-                _ => return false,
-            }
-        }
-        true
     }
 
     /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,
@@ -298,6 +204,50 @@ impl Body<'_, '_> {
             }
         }
         Ok(out)
+    }
+
+    /// In a lambda's body, what the enclosing lambda captured, captured
+    /// again by a nested one: the enclosing closure's member stands for
+    /// the variable. None when `n` is no such member.
+    fn captured_capture(
+        &mut self,
+        n: &Rc<str>,
+        by_reference: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Option<Capture>> {
+        let Some(class) = self.this else {
+            return Ok(None);
+        };
+        let Some(def) = self.class_definition(class) else {
+            return Ok(None);
+        };
+        if !self.p.sema.closures.values().any(|c| *c == def)
+            || !self
+                .p
+                .sema
+                .lookup_member(def, n)
+                .iter()
+                .any(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
+        {
+            return Ok(None);
+        }
+        let op = self.operand_in(at..at + 1, out)?;
+        let Operand::Object(_, t, _) = &op else {
+            return Ok(None);
+        };
+        let ty = if by_reference {
+            self.p.sema.intern(Type::LValueReference(*t))
+        } else {
+            // The member's type, `const` kept, as a copy of it is declared.
+            self.p.sema.canonical(*t)
+        };
+        Ok(Some(Capture {
+            name: n.clone(),
+            ty,
+            init: Init::Operand(op, at),
+            at,
+        }))
     }
 
     /// A local captured by its name: by reference, or by copy.
