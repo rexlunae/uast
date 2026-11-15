@@ -1287,6 +1287,55 @@ sys.stderr.write('more\n')
 }
 
 #[test]
+fn standard_input_read_any_way_reads_an_ending_once_however_it_arrives() {
+    // The expected output is CPython 3.13's with the same input piped in.
+    // The input comes a byte at a time when a character at a time is
+    // asked for, so a `\r\n` arrives in two halves.
+    let source = r#"import sys
+sys.stdin.reconfigure(newline=None)
+print([sys.stdin.read(1) for _ in range(6)], repr(sys.stdin.readline()), repr(sys.stdin.read(3)), repr(sys.stdin.read()))
+"#;
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"a\r\nb\rc\n\r\nline\r\nxy\r\nz\r");
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "['a', '\\n', 'b', '\\n', 'c', '\\n'] '\\n' 'lin' 'e\\nxy\\nz\\n'\n"
+    );
+
+    // By line, any way its lines may end.
+    let source = r#"import sys
+sys.stdin.reconfigure(newline=sys.argv[1] or None)
+print([sys.stdin.readline() for _ in range(3)], repr(sys.stdin.read(2)))
+"#;
+    let cases = [
+        ("", "['a\\n', 'b\\n', 'c\\n'] '\\nd'\n"),
+        ("\r", "['a\\r', '\\nb\\r', 'c\\n\\r'] '\\nd'\n"),
+        ("\r\n", "['a\\r\\n', 'b\\rc\\n\\r\\n', 'd\\re\\n'] ''\n"),
+    ];
+    for (newline, expected) in cases {
+        let memory = Memory::default();
+        memory
+            .input
+            .borrow_mut()
+            .extend_from_slice(b"a\r\nb\rc\n\r\nd\re\n");
+        run_in(memory.clone(), source, &[], &[newline]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{newline:?}");
+    }
+
+    // The bytes under it are as they come, a line of them ending at
+    // `\n` only, on every system.
+    let memory = Memory::default();
+    memory.input.borrow_mut().extend_from_slice(b"a\rb\nc");
+    let source = "import sys\nprint(sys.stdin.buffer.readline(), sys.stdin.buffer.read())\n";
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(memory.output.borrow().as_str(), "b'a\\rb\\n' b'c'\n");
+}
+
+#[test]
 fn os_access_says_whether_a_path_is_there_and_usable() {
     let out = run_with(
         r#"

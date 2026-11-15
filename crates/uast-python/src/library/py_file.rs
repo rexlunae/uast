@@ -74,10 +74,14 @@ pub(crate) struct PyFile {
     /// bytes from its start: text that did not decode exactly, or that
     /// was read again in another encoding.
     pub end: Cell<Option<u64>>,
-    /// How many bytes a handle open only to write has written: where it
-    /// has got (`tell`) in a file it emptied or made when it opened it.
-    /// (One opened to append is at its file's end, wherever that is.)
+    /// How many bytes into its file a handle open only to write has got
+    /// (`tell`): past what it has written to a file it emptied or made,
+    /// or, opened to append, at the end of the file as it was when the
+    /// handle was opened or last wrote, where its writes go.
     pub written: Cell<u64>,
+    /// The line endings met in what was read of a text file
+    /// (`newlines`), and how far it has been decoded to read that.
+    pub met: Cell<crate::library::endings_met::EndingsMet>,
     /// Where the file is: the path it is read and written by, and what it
     /// is known by for telling when the program writes it some other way
     /// than through this handle. None for a stream or a pipe, which is no

@@ -2565,14 +2565,17 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     // How a text file's lines end.
     let endings = match opt(&a, 5, "newline") {
         None => LineEndings::Universal,
-        Some(Value::Str(_)) if binary => {
-            return Err(fail(
-                i,
-                ErrorKind::Value,
-                "binary mode doesn't take a newline argument",
-            ));
+        Some(newline) => {
+            let named = crate::library::file_methods::newline_named(i, &newline, "open")?;
+            if binary {
+                return Err(fail(
+                    i,
+                    ErrorKind::Value,
+                    "binary mode doesn't take a newline argument",
+                ));
+            }
+            crate::library::file_methods::endings_named(i, named.as_deref())?
         }
-        Some(newline) => crate::library::file_methods::endings_asked(i, &newline, "open")?,
     };
     // A binary file's lines end at `\n`, and nothing in them is changed.
     let endings = if binary { LineEndings::Feed } else { endings };
@@ -2589,6 +2592,8 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     // Opening to write creates the file now: `w` empties it, `a` keeps what
     // is there, and `x` only creates it when nothing is there.
     let mut made = None;
+    // Where a file open only to write starts.
+    let mut written = 0;
     if writing {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
@@ -2605,6 +2610,13 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
             Err(e) => return Err(os_error(i, &e, &path)),
         }
         host.changes.wrote(place.known());
+        // A file opened only to append starts at its end.
+        if append && !mode.update {
+            written = host
+                .environment
+                .status(place.reach())
+                .map_or(0, |status| status.size);
+        }
     }
     let mut buffer = String::new();
     let mut contents = None;
@@ -2648,7 +2660,8 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         marked: std::cell::Cell::new(false),
         past_mark: std::cell::Cell::new(false),
         end: std::cell::Cell::new(end),
-        written: std::cell::Cell::new(0),
+        written: std::cell::Cell::new(written),
+        met: std::cell::Cell::default(),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
         place: Some(place),

@@ -15,6 +15,7 @@ mod container_methods;
 mod done;
 mod dump_hooks;
 mod encoding;
+mod endings_met;
 mod environment;
 mod error_mode;
 mod evaluated_module;

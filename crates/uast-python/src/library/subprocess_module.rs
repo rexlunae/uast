@@ -345,6 +345,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             origin: std::cell::Cell::new(0),
             place: None,
             written: std::cell::Cell::new(0),
+            met: std::cell::Cell::default(),
             seen: std::cell::Cell::new(0),
         }))
     };

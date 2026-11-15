@@ -65,6 +65,30 @@ impl LineEndings {
         }
     }
 
+    /// Whether `text` holds a whole line whatever comes after it: an
+    /// ending that more text could not make part of another. Where
+    /// `\r\n` ends a line as `\r` does, a `\r` that ends `text` is not
+    /// one yet.
+    pub(crate) fn holds_line(self, text: &str) -> bool {
+        match self {
+            Self::Feed => text.contains('\n'),
+            Self::Return => text.contains('\r'),
+            Self::ReturnFeed => text.contains("\r\n"),
+            Self::Universal | Self::Kept => self.line(text) < text.len() || text.ends_with('\n'),
+        }
+    }
+
+    /// How many characters `text` holds as they are read, whatever comes
+    /// after it: a `\r\n` read as `\n` is one, and a `\r` that ends
+    /// `text`, which a `\n` may follow, is none yet.
+    pub(crate) fn held(self, text: &str) -> usize {
+        if self != Self::Universal {
+            return text.chars().count();
+        }
+        let sure = text.strip_suffix('\r').unwrap_or(text);
+        sure.chars().count() - sure.matches("\r\n").count()
+    }
+
     /// How many bytes of `text` the first `count` characters read from it
     /// take: a `\r\n` that is read as `\n` is one character.
     pub(crate) fn characters(self, text: &str, count: usize) -> usize {
@@ -170,6 +194,28 @@ mod tests {
         assert_eq!(LineEndings::Kept.characters(text, 2), 2);
         assert_eq!(LineEndings::Universal.read(text.to_string()), "a\nb\nc");
         assert_eq!(LineEndings::Kept.read(text.to_string()), text);
+    }
+
+    #[test]
+    fn text_that_more_may_follow_holds_what_is_sure_of_it() {
+        // A `\r` at the end may be half of a `\r\n`.
+        assert_eq!(LineEndings::Universal.held("a\r\nb\r"), 3);
+        assert_eq!(LineEndings::Universal.held("a\r\nb\rc"), 5);
+        assert_eq!(LineEndings::Universal.held("\r"), 0);
+        assert_eq!(LineEndings::Kept.held("a\r\nb\r"), 5);
+        assert_eq!(LineEndings::Feed.held("a\r\nb\r"), 5);
+        for endings in [LineEndings::Universal, LineEndings::Kept] {
+            assert!(!endings.holds_line("ab\r") && !endings.holds_line("ab"));
+            assert!(endings.holds_line("ab\rc") && endings.holds_line("ab\r\n"));
+            assert!(endings.holds_line("ab\n") && endings.holds_line("\n"));
+        }
+        assert!(LineEndings::Feed.holds_line("a\n") && !LineEndings::Feed.holds_line("a\r"));
+        assert!(LineEndings::Return.holds_line("a\r") && !LineEndings::Return.holds_line("a\n"));
+        assert!(LineEndings::ReturnFeed.holds_line("a\r\n"));
+        assert!(
+            !LineEndings::ReturnFeed.holds_line("a\r")
+                && !LineEndings::ReturnFeed.holds_line("a\n")
+        );
     }
 
     #[test]

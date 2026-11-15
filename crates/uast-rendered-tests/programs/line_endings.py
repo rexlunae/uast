@@ -132,6 +132,55 @@ print(8, met(b'x\n' + b'y' * 9000 + b'\r\nz\r', [0, 1, 'start', 'line', 'line', 
 print(9, met('\u00e9\n'.encode() * 3000 + b'q\r\n', ['line', 2500, 500, 'all']))
 print(10, met(b'a\r\nb', [0, 'start', 'all', 'start', 1]))
 
+# Only what was read has met them: a write, and a seek to the start or
+# the end, begin again.
+q = os.path.join(d, 'met.txt')
+with open(q, 'w+') as f:
+    f.write('a\n')
+    print(repr(f.newlines))
+    f.seek(0)
+    print(repr(f.newlines), repr(f.read()), repr(f.newlines))
+    f.write('b\r\n')
+    print(repr(f.newlines))
+    f.seek(0)
+    f.readline()
+    print(repr(f.newlines))
+    f.seek(2)
+    print(repr(f.newlines))
+    f.readline()
+    print(repr(f.newlines))
+    f.seek(0, 2)
+    print(repr(f.newlines))
+with open(q, 'a+') as f:
+    print(repr(f.newlines), repr(f.read()), repr(f.newlines))
+    f.write('c\r')
+    print(repr(f.newlines))
+    f.seek(0)
+    f.read()
+    print(repr(f.newlines))
+with open(q, 'r+') as f:
+    f.read()
+    print(repr(f.newlines))
+    f.seek(2)
+    print(repr(f.newlines))
+    f.write('X')
+    print(repr(f.newlines))
+    f.seek(0)
+    f.read(1)
+    print(repr(f.newlines))
+    f.seek(0)
+    f.truncate()
+    print(repr(f.newlines))
+with open(q, 'wb') as f:
+    f.write(b'a\r\nb\rc\nd')
+with open(q) as f:
+    f.read(1)
+    seen = f.newlines
+    f.seek(3)
+    after = f.newlines
+    f.reconfigure(newline='')
+    print(repr(seen), repr(after), repr(f.newlines), repr(f.read()), repr(f.newlines))
+
 # Written: \n becomes the ending asked for; nothing else is changed.
 for newline in (None, '', '\n', '\r', '\r\n'):
     q = os.path.join(d, 'written.txt')
@@ -168,6 +217,32 @@ with open(os.path.join(d, 'tell-a'), 'w') as f:
         print(other.tell())
         other.write('defg')
         print(other.tell())
+    print(f.tell())
+# A file open to append is where it was opened or last wrote, whatever
+# another handle has done to the file since.
+q = os.path.join(d, 'tell-idle')
+with open(q, 'wb') as f:
+    f.write(b'abc')
+with open(q, 'a') as f:
+    with open(q, 'a') as other:
+        other.write('def')
+    print(f.tell())
+    f.write('g')
+    print(f.tell())
+    with open(q, 'ab') as other:
+        other.write(b'hi')
+    print(f.tell())
+    with open(q, 'w') as other:
+        pass
+    print(f.tell())
+    f.write('j')
+    print(f.tell())
+with open(q, 'ab') as f:
+    print(f.tell())
+    with open(q, 'ab') as other:
+        other.write(b'kl')
+    print(f.tell(), f.write(b'm'))
+    f.flush()
     print(f.tell())
 
 # A file open to update, read and written with its endings.
@@ -219,16 +294,32 @@ with open(p) as f:
         other.write(b'\r\nadded\r')
     print(repr(f.read()))
 
+# Text of a class that derives from str is text.
+class Derived(str):
+    pass
+
+q = os.path.join(d, 'derived.txt')
+with open(q, 'w', newline=Derived('\r\n')) as f:
+    print(f.write(Derived('a\n')), f.write(Derived('b')))
+    f.writelines([Derived('c\n'), 'd\n'])
+    f.reconfigure(newline=Derived('\r'))
+    f.write(Derived('e\n'))
+with open(q, 'rb') as f:
+    print(f.read())
+with open(q, newline=Derived('')) as f:
+    print(repr(f.read()))
+
 # What the argument may be.
 for bad in ('x', '\n\r', 'crlf', 1, b'\n'):
     try:
         open(p, newline=bad)
     except (ValueError, TypeError) as e:
         print(type(e).__name__, repr(str(e)))
-try:
-    open(p, 'rb', newline='')
-except ValueError as e:
-    print(e)
+for bad in ('', 'x', Derived('\n'), 1):
+    try:
+        open(p, 'rb', newline=bad)
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__, e)
 try:
     open(p, 'rb', newline=None).close()
     print('binary with None')

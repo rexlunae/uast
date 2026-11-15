@@ -59,6 +59,22 @@ None
 8 [None, '\n', None, '\n', ('\n', '\r\n'), ('\r', '\n', '\r\n')]
 9 ['\n', '\n', '\n', ('\n', '\r\n')]
 10 [None, None, '\r\n', None, '\r\n']
+None
+None 'a\n' '\n'
+None
+('\n', '\r\n')
+('\n', '\r\n')
+('\n', '\r\n')
+None
+None '' None
+None
+('\r', '\n', '\r\n')
+('\r', '\n', '\r\n')
+('\r', '\n', '\r\n')
+None
+('\n', '\r\n')
+None
+('\r', '\n', '\r\n') ('\r', '\n', '\r\n') None 'b\rc\nd' ('\r', '\n')
 8 1 9
 None b'a\nb\r\nc\rd\nx\nyx\ny\n'
 8 1 9
@@ -81,6 +97,14 @@ xb 0 4 12 True
 3
 7
 3
+3
+7
+7
+7
+1
+1
+1 1
+4
 'ab\n' 4
 7 '\nef\n'
 b'ab\r\nXY\n\nef\r\n'
@@ -95,12 +119,18 @@ b'ab\r\nQ\r\n\nef\r\n'
 ['a\n', 'b\n', 'c\n'] ('\r', '\n', '\r\n')
 'one\n'
 'two\nthree\nfour\n\nlast\nadded\n'
+2 1
+b'a\r\nbc\r\nd\r\ne\r'
+'a\r\nbc\r\nd\r\ne\r'
 ValueError 'illegal newline value: x'
 ValueError 'illegal newline value: \n\r'
 ValueError 'illegal newline value: crlf'
 TypeError "open() argument 'newline' must be str or None, not int"
 TypeError "open() argument 'newline' must be str or None, not bytes"
-binary mode doesn't take a newline argument
+ValueError binary mode doesn't take a newline argument
+ValueError binary mode doesn't take a newline argument
+ValueError binary mode doesn't take a newline argument
+TypeError open() argument 'newline' must be str or None, not int
 binary with None
 'one\r\ntwo'
 'a\r\nb\rc\n' ('\r', '\n', '\r\n')
