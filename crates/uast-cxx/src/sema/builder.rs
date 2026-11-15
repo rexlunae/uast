@@ -990,10 +990,10 @@ fn out_of_class_variable(
         if d.initializer.is_some() {
             v.initializer = d.initializer.clone();
         }
-        if matches!(&*v.ty, TypeName::Array(_, None))
-            && matches!(&d.ty, TypeName::Array(_, Some(_)))
-        {
-            v.ty = Rc::new(d.ty.clone());
+        // Only the bound: the element's type as the declaration wrote it,
+        // where its names mean what they meant there.
+        if let (TypeName::Array(element, None), TypeName::Array(_, Some(bound))) = (&*v.ty, &d.ty) {
+            v.ty = Rc::new(TypeName::Array(element.clone(), Some(bound.clone())));
         }
     }
 }

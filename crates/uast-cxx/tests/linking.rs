@@ -223,8 +223,6 @@ extern int order;
 extern "C" { struct xs { int a; }; }
 extern int xs;
 int other_kk();
-extern const volatile int cv;
-extern const int ik;
 namespace N { extern int arr[]; }
 "#;
 
@@ -233,6 +231,9 @@ const MAIN2: &str = r#"
 const int kk = 1;
 extern const int kk;
 extern int N::arr[3];
+// Declared here only: the defining unit's first declarations are theirs.
+extern const volatile int cv;
+extern const int ik;
 namespace {
 struct Local { virtual int g() { return 3; } virtual ~Local() {} };
 }
