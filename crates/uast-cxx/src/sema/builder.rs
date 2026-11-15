@@ -388,7 +388,7 @@ impl Builder {
                             && parameters.is_none()
                             && self.outer_headers.is_empty()
                         {
-                            out_of_class_variable(sema, name, &d, parent);
+                            out_of_class_variable(sema, name, &d, parent, specifiers.extern_);
                         }
                         continue;
                     }
@@ -959,7 +959,12 @@ fn out_of_class_variable(
     name: &Name,
     d: &crate::syntax::Declarator,
     written_in: EntityId,
+    extern_: bool,
 ) {
+    // `extern int N::n;` redeclares it; it defines nothing.
+    if extern_ && d.initializer.is_none() {
+        return;
+    }
     let prefix = Name {
         global: name.global,
         parts: name.parts[..name.parts.len() - 1].to_vec(),

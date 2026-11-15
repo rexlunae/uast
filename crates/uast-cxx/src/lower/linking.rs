@@ -139,19 +139,19 @@ impl ProgramLowering<'_> {
         let parent = self.sema.entity(e).parent?;
         let external = match self.sema.entity(parent).kind {
             EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => {
-                // A `const` one is the unit's own unless a declaration of
-                // it is `extern`; one is the unit's own if any is `static`.
-                let variables: Vec<_> = self
-                    .namespace_redeclarations(e)
+                // The first declaration gives the linkage, which the later
+                // ones keep: `static`, or `const` and not `extern`, is the
+                // unit's own.
+                let first = self
+                    .variable_redeclarations(e)
                     .into_iter()
                     .chain([e])
-                    .filter_map(|d| match &self.sema.entity(d).kind {
-                        EntityKind::Variable(w) => Some(w.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                !variables.iter().any(|w| w.is_static)
-                    && (variables.iter().any(|w| w.is_extern) || !self.is_const_object(e))
+                    .min()
+                    .unwrap_or(e);
+                let EntityKind::Variable(w) = self.sema.entity(first).kind.clone() else {
+                    return None;
+                };
+                !w.is_static && (w.is_extern || !self.is_const_object(first))
             }
             EntityKind::Record(_) => v.is_static,
             _ => false,
@@ -162,13 +162,22 @@ impl ProgramLowering<'_> {
         if self.at_namespace_scope(e)
             && (self.has_c_linkage(e)
                 || self
-                    .namespace_redeclarations(e)
+                    .variable_redeclarations(e)
                     .into_iter()
                     .any(|d| self.has_c_linkage(d)))
         {
             return Some(format!("c {}", self.sema.entity(e).name));
         }
         Some(format!("var {}", self.sema.qualified_spelling(e)))
+    }
+
+    /// The other declarations of namespace-scope variable `e` in its
+    /// namespace.
+    fn variable_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
+        self.namespace_redeclarations(e)
+            .into_iter()
+            .filter(|d| matches!(self.sema.entity(*d).kind, EntityKind::Variable(_)))
+            .collect()
     }
 
     /// The other declarations of namespace-scope `e`'s name in its

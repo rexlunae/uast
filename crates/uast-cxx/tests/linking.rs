@@ -220,10 +220,15 @@ int from_c_block();
 extern const int k;
 int sum3(int a[]);
 extern int order;
+extern "C" { struct xs { int a; }; }
+extern int xs;
+int other_kk();
 "#;
 
 const MAIN2: &str = r#"
 #include "shared2.h"
+const int kk = 1;
+extern const int kk;
 namespace {
 struct Local { virtual int g() { return 3; } virtual ~Local() {} };
 }
@@ -232,7 +237,7 @@ int main() {
     Local l;
     Local* p = &l;
     return (A::n + B::n * 10 + k * 100 + from_c_block() * 1000 + sum3(a) * 7
-            + p->g() * 11 + order * 13) % 251;
+            + p->g() * 11 + order * 13 + kk * 17 + other_kk() * 19 + xs * 23) % 251;
 }
 "#;
 
@@ -248,6 +253,10 @@ int sum3(int* a) { return a[0] + a[1] + a[2]; }
 int order = 0;
 int step(int d) { order = order * 10 + d; return d; }
 int g1 = step(1);
+const int kk = 2;
+extern const int kk;
+int other_kk() { return kk; }
+int xs = 3;
 struct Registered { static int r; };
 int g2 = step(2);
 int Registered::r = step(3);
