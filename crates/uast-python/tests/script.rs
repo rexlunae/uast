@@ -4650,6 +4650,23 @@ try:
     print(1 in Base())
 except TypeError as e:
     print("TypeError", e)
+class D(dict):
+    def __iter__(self):
+        return iter(["z"])
+class S(str):
+    def __iter__(self):
+        return iter(["q"])
+class L(list):
+    def __iter__(self):
+        return iter([9])
+print('a' in D(a=1), 'z' in D(a=1), 'b' in S('abc'), 'q' in S('abc'), 1 in L([1]), 9 in L([1]))
+class G:
+    def __init__(self):
+        self.it = iter([1, 2, 3])
+    def __iter__(self):
+        return self.it
+g = G()
+print(1 in g, list(g.it))
 "##,
     )
     .unwrap();
@@ -4663,6 +4680,7 @@ except TypeError as e:
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True True False True\nTrue False\nTrue 1\nTypeError argument of type 'Base' is not iterable\n"
+        "True True False True\nTrue False\nTrue 1\nTypeError argument of type 'Base' is not iterable\n\
+         True False True False True False\nTrue [2, 3]\n"
     );
 }

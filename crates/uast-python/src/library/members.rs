@@ -347,6 +347,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if value.opaque::<PyIter>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    // One element at a time, so that a search stopping at a
+                    // match leaves the rest (`x in obj` over a shared
+                    // iterator: Devin on #272).
+                    "__next__" => Some(method(name, value, |i, r, _| {
+                        let next = r.opaque::<PyIter>().and_then(|it| {
+                            let mut at = it.next.borrow_mut();
+                            let element = it.elements.get(*at).cloned()?;
+                            *at += 1;
+                            Some(element)
+                        });
+                        next.ok_or_else(|| {
+                            crate::library::builtins::raise(i, "StopIteration", vec![])
+                        })
+                    })),
                     _ => None,
                 }
             } else if value.opaque::<StructIter>().is_some() {

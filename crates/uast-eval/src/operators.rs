@@ -318,8 +318,11 @@ impl Interpreter {
     }
 
     /// Whether `container`, an object whose class iterates it or indexes
-    /// it, has an element that is or equals `element`, looked for in turn;
-    /// `None` when its class does neither.
+    /// it, has an element that is or equals `element`, looked for in turn
+    /// and no further than the first one found; `None` when its class does
+    /// neither, or when it extends a host value, whose own membership
+    /// answers (a dict subclass iterating otherwise still has its keys:
+    /// Devin on #272).
     fn search_elements(
         &mut self,
         container: &Value,
@@ -328,14 +331,48 @@ impl Interpreter {
         let Value::Object(object) = container else {
             return Ok(None);
         };
+        if self.host().unwrap(container).is_some() {
+            return Ok(None);
+        }
         let iterates = self
             .host()
             .protocol_method(crate::Protocol::Iterate)
             .is_some_and(|name| object.class.member(name).is_some());
-        if !iterates && self.sequence_steps(container).is_none() {
-            return Ok(None);
-        }
-        let mut steps = self.steps(container)?;
+        let mut steps = if iterates {
+            let Some(iterator) = self.protocol(container, crate::Protocol::Iterate, vec![])? else {
+                return Ok(None);
+            };
+            // An iterator the host keeps is advanced one element at a time,
+            // so that what follows a match is left in it for whoever else
+            // holds it (Devin on #272).
+            if let Value::Opaque(_) = &iterator
+                && let Some(next) = self
+                    .host()
+                    .protocol_method(crate::Protocol::Next)
+                    .and_then(|name| self.host().member(&iterator, name))
+            {
+                loop {
+                    match self.call(&next, crate::Arguments::new(vec![])) {
+                        Ok(candidate) => {
+                            if self.element_equal(&candidate, element)? {
+                                return Ok(Some(true));
+                            }
+                        }
+                        Err(e) if self.host().exhausted(&e.value) => return Ok(Some(false)),
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            match &iterator {
+                Value::Object(_) => crate::Steps::Iterator(iterator),
+                _ => self.steps(&iterator)?,
+            }
+        } else {
+            match self.sequence_steps(container) {
+                Some(steps) => steps,
+                None => return Ok(None),
+            }
+        };
         while let Some(candidate) = self.step(&mut steps)? {
             if self.element_equal(&candidate, element)? {
                 return Ok(Some(true));
