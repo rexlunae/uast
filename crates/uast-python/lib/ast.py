@@ -188,9 +188,10 @@ def _unescaped(text):
             out.append(chr(int(digits, 16)))
             i += 2 + len(digits)
         elif e == 'N' and i + 2 < n and text[i + 2] == '{':
+            # The name read as a literal's \N{...} reads it: a name holds
+            # no quote or brace, so it quotes as it is.
             close = text.index('}', i + 3)
-            import unicodedata
-            out.append(unicodedata.lookup(text[i + 3:close]))
+            out.append(literal_eval("'" + text[i:close + 1] + "'"))
             i = close + 1
         else:
             out.append(c)
