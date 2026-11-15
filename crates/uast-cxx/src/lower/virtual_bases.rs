@@ -148,33 +148,6 @@ impl Body<'_, '_> {
         self.p.sema.spelling(t)
     }
 
-    /// The offset of class `target` in the subobject of class `behaving`
-    /// at `behaving_offset` of a complete `complete`.
-    pub(crate) fn context_offset(
-        &mut self,
-        complete: EntityId,
-        behaving_offset: u64,
-        behaving: EntityId,
-        target: EntityId,
-        at: usize,
-    ) -> Result<Option<u64>> {
-        if let Some(offset) = self.static_offset(behaving, target) {
-            return Ok(Some(behaving_offset + offset));
-        }
-        let virtual_bases = self
-            .p
-            .sema
-            .layout(behaving)
-            .map(|l| l.virtual_bases.clone())
-            .unwrap_or_default();
-        for v in virtual_bases {
-            if let Some(inner) = self.static_offset(v, target) {
-                return Ok(Some(self.virtual_base_offset(complete, v, at)? + inner));
-            }
-        }
-        Ok(None)
-    }
-
     /// The parts of a `def` that hold a tag, its own first: each with the
     /// virtual base it is in, if it is in one, and its offset there or
     /// in `def`.

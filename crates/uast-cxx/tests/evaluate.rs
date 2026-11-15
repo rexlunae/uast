@@ -2257,6 +2257,44 @@ int main() {
 }
 
 #[test]
+fn a_base_class_twice_calls_each_instances_own_overrider() {
+    // A class that is a base twice, not virtually: each instance's
+    // virtual functions are those of the bases on its own path, and a
+    // class deriving from both overrides them in both.
+    same(
+        "repeated_bases",
+        r#"
+struct A {
+    int n;
+    A() : n(1) {}
+    virtual int f() { return n; }
+    virtual int g() { return 10 * n; }
+    virtual ~A() {}
+};
+struct L : A { L() { n = 3; } int g() override { return 7 + n; } };
+struct B : A { B() { n = 4; } int f() override { return 2 * n; } };
+struct D : L, B { int d = 5; };
+struct E : D { int f() override { return 100 + d; } };
+int call_f(A* a) { return a->f(); }
+int call_g(A* a) { return a->g(); }
+int main() {
+    D d;
+    L* l = &d;
+    B* b = &d;
+    A* la = l;
+    A* ba = b;
+    int r = call_f(la) + call_g(la) * 3 + call_f(ba) * 5 + call_g(ba) * 7;
+    E e;
+    L* el = &e;
+    B* eb = &e;
+    r += call_f(el) * 11 + call_f(eb) * 13 + call_g(eb);
+    return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn streams_shaped_as_libcxx_lays_them_out_run() {
     // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
     // stream deriving from it with a buffer member, `iostream` joining

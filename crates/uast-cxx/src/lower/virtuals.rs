@@ -155,45 +155,97 @@ impl Body<'_, '_> {
         Some(types)
     }
 
-    /// The function a complete `def` runs for a call of virtual function
-    /// `f`: its own, or the one of the nearest class it derives from.
-    fn final_overrider(&mut self, def: EntityId, f: EntityId) -> Option<EntityId> {
+    /// The final overriders of virtual function `f` for the subobject
+    /// `target` (its class and offset in the complete `complete`), as
+    /// seen from the subobject of class `def` at `def_offset`: each with
+    /// where its class's subobject is. `None` when the `def` there does
+    /// not hold that subobject.
+    fn overriders_of(
+        &mut self,
+        complete: EntityId,
+        def: EntityId,
+        def_offset: u64,
+        target: (EntityId, u64),
+        f: EntityId,
+        at: usize,
+    ) -> Result<Option<Vec<(EntityId, u64)>>> {
+        let mut holds = def == target.0 && def_offset == target.1;
+        let mut found: Vec<(EntityId, u64)> = vec![];
+        let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
+        let flags = self.p.sema.virtual_flags(def);
+        let direct = self.nonvirtual_bases(def);
+        for (i, b) in bases.into_iter().enumerate() {
+            let Some(bdef) = self.class_definition(b) else {
+                continue;
+            };
+            // A base not virtual is where its layout puts it in `def`; a
+            // virtual one, the one instance the complete object has.
+            let offset = if flags.get(i).copied().unwrap_or(false) {
+                self.virtual_base_offset(complete, bdef, at)?
+            } else {
+                match direct.iter().find(|(d, _)| *d == bdef) {
+                    Some((_, o)) => def_offset + o,
+                    None => continue,
+                }
+            };
+            if let Some(more) = self.overriders_of(complete, bdef, offset, target, f, at)? {
+                holds = true;
+                for g in more {
+                    if !found.contains(&g) {
+                        found.push(g);
+                    }
+                }
+            }
+        }
+        if !holds {
+            return Ok(None);
+        }
         let children = self.p.sema.entity(def).children.clone();
         for g in children {
             if g == f || self.overrides(f, g) {
-                return Some(g);
+                return Ok(Some(vec![(g, def_offset)]));
             }
         }
-        // Of the bases' final overriders, the one whose class derives
-        // from the others' (a virtual base's function overridden on
-        // another path of a diamond).
-        let mut found: Vec<EntityId> = vec![];
-        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
-            if let Some(bdef) = self.class_definition(b)
-                && let Some(g) = self.final_overrider(bdef, f)
-                && !found.contains(&g)
-            {
-                found.push(g);
-            }
-        }
+        Ok(Some(found))
+    }
+
+    /// The function a `behaving` at `behaving_offset` of a complete
+    /// `complete` runs for a call of virtual function `f` on its
+    /// subobject `target`, and where that function's class's subobject
+    /// is: the overrider nearest the subobject on the bases between
+    /// them; of overriders on several paths to a virtual base, the one
+    /// whose class derives from the others'.
+    fn final_overrider(
+        &mut self,
+        complete: EntityId,
+        behaving: EntityId,
+        behaving_offset: u64,
+        target: (EntityId, u64),
+        f: EntityId,
+        at: usize,
+    ) -> Result<Option<(EntityId, u64)>> {
+        let Some(found) = self.overriders_of(complete, behaving, behaving_offset, target, f, at)?
+        else {
+            return Ok(None);
+        };
         let owner = |this: &mut Self, g: EntityId| {
-            let o = this.p.sema.entity(g).parent.unwrap_or(def);
+            let o = this.p.sema.entity(g).parent.unwrap_or(behaving);
             this.p.sema.type_of_entity(o)
         };
-        for &g in &found {
+        for &(g, offset) in &found {
             let og = owner(self, g);
             let mut dominates = true;
-            for &h in &found {
+            for &(h, _) in &found {
                 let oh = owner(self, h);
                 if h != g && self.base_path(og, oh).is_none() {
                     dominates = false;
                 }
             }
             if dominates {
-                return Some(g);
+                return Ok(Some((g, offset)));
             }
         }
-        found.first().copied()
+        Ok(found.first().copied())
     }
 
     /// The parts of a `def` at `offset` that hold a tag: itself and the
@@ -554,11 +606,14 @@ impl Body<'_, '_> {
         let Some(class_def) = self.class_definition(class) else {
             return Ok(None);
         };
-        if self.context_offset(complete, behaving_offset, behaving, class_def, at)? != Some(offset)
-        {
-            return Ok(None);
-        }
+        let target = (class_def, offset);
         if destructor {
+            if self
+                .overriders_of(complete, behaving, behaving_offset, target, f, at)?
+                .is_none()
+            {
+                return Ok(None);
+            }
             // Destroyed through a base while a subobject is made or
             // destroyed: not a complete object to destroy.
             if behaving != complete {
@@ -566,13 +621,13 @@ impl Body<'_, '_> {
             }
             return Ok(Some((self.destructor(complete, at)?, 0)));
         }
-        let Some(g) = self.final_overrider(behaving, f) else {
+        // The part at `offset` is the `class` called on, and which of
+        // its instances, when the class is a base more than once.
+        let Some((g, target)) =
+            self.final_overrider(complete, behaving, behaving_offset, target, f, at)?
+        else {
             return Ok(None);
         };
-        let owner = self.p.sema.entity(g).parent.unwrap_or(behaving);
-        let target = self
-            .context_offset(complete, behaving_offset, behaving, owner, at)?
-            .unwrap_or(behaving_offset);
         self.covariant(f, g, at)?;
         let function = match self.p.sema.with_body(g) {
             Some(body_def) => {
