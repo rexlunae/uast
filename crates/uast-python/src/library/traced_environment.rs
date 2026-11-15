@@ -116,6 +116,22 @@ impl<E: Environment> Environment for TracedEnvironment<E> {
         self.wrote(path);
         Ok(())
     }
+    fn write_at(&mut self, path: &str, at: u64, contents: &[u8]) -> io::Result<()> {
+        self.inner.write_at(path, at, contents)?;
+        self.wrote(path);
+        Ok(())
+    }
+    fn write_own_at(
+        &mut self,
+        path: &str,
+        at: u64,
+        contents: &[u8],
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        self.inner.write_own_at(path, at, contents, made)?;
+        self.wrote(path);
+        Ok(())
+    }
     fn is_dir(&mut self, path: &str) -> bool {
         self.probed(path);
         self.inner.is_dir(path)

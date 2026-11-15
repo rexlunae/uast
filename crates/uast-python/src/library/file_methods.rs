@@ -52,6 +52,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         beyond: std::cell::Cell::new(0),
         marked: std::cell::Cell::new(false),
         past_mark: std::cell::Cell::new(false),
+        end: std::cell::Cell::new(None),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
     }))
@@ -202,6 +203,9 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         // A text stream's encoding and error handling: text is UTF-8 here
         // whatever is asked, so there is nothing to change.
         "reconfigure" => |i, _, f, a| {
+            // Text written from here on may be in another encoding than
+            // the text the handle holds was written in.
+            f.end.set(None);
             if f.mode.binary() {
                 let class = f.mode.classes()[0];
                 return Err(fail(
@@ -521,6 +525,7 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
     let Some(bytes) = f.contents.borrow().clone() else {
         return;
     };
+    f.end.set(None);
     match decoded(i, f, &bytes) {
         Ok(text) => {
             f.origin.set(0);
@@ -581,6 +586,9 @@ fn decoded(i: &mut Interpreter, f: &PyFile, bytes: &[u8]) -> Result<String, Exce
 /// that text is not where the whole's decoding puts the place, it is the
 /// whole from then on, its places counted from `here`.
 fn decode_from(i: &mut Interpreter, f: &PyFile, here: i128) {
+    // What the handle holds is read again, its way: a write no longer
+    // goes where its last one ended.
+    f.end.set(None);
     let Some(bytes) = f.contents.borrow().clone() else {
         return;
     };
@@ -890,6 +898,7 @@ pub(crate) fn to_end(i: &mut Interpreter, f: &PyFile) {
 /// reached at its new end: the file as it is, with what other handles
 /// appended too.
 fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
+    f.end.set(None);
     let read = match i.host_as::<PythonHost>() {
         Some(host) => host.environment.read(&f.path),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
@@ -989,6 +998,7 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
     };
     f.marked.set(starts_marked(f, bytes));
     f.past_mark.set(at > 0);
+    f.end.set(Some(bytes.len() as u64));
     let exact =
         readable == bytes.len() && whole_bytes(i, f, &text).is_ok_and(|again| again == bytes);
     // The first character boundary at or after byte `at`.
@@ -1105,12 +1115,13 @@ fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(
 }
 
 /// A write of `text`, whose bytes are `bytes`, at the end of a file open
-/// to update: the bytes are added to the file and the text to what the
-/// handle holds of it, where each is, so that writing a file out piece
-/// by piece takes time by what is written and not by what the file
-/// already holds. Whether it was such a write; any other (one in the
-/// middle, one whose bytes would not read back as its text) is left to
-/// [`write_over`].
+/// to update that this handle wrote: the bytes go into the file where
+/// the handle's last write ended and the text onto what the handle holds
+/// of it, where each is, so that writing a file out piece by piece takes
+/// time by what is written and not by what the file already holds.
+/// Whether it was such a write; any other (one in the middle, one whose
+/// bytes would not read back as its text, one after the handle's text
+/// was read again or reconfigured) is left to [`write_over`].
 fn added_at_end(
     i: &mut Interpreter,
     f: &PyFile,
@@ -1118,7 +1129,7 @@ fn added_at_end(
     bytes: &[u8],
 ) -> Result<bool, Exception> {
     use crate::library::encoding::Encoding;
-    // The handle holds the file's text as it is, and has read all of it.
+    // The handle holds the text it wrote, and its place is at its end.
     let at_end = f.contents.borrow().is_none()
         && f.undecodable.borrow().is_none()
         && f.exact.get()
@@ -1130,22 +1141,25 @@ fn added_at_end(
     // them is read as another.
     let plain = f.mode.binary()
         || (f.encoding.get() == Encoding::Utf8 && bytes == text.as_bytes() && !text.contains('\r'));
-    if !at_end || !plain {
+    let (Some(at), true, true) = (f.end.get(), at_end, plain) else {
         return Ok(false);
-    }
+    };
     let mut whole = f.whole.borrow_mut();
     let Some(held) = whole.as_mut().and_then(Rc::get_mut) else {
         return Ok(false);
     };
+    // At the place the handle reached, whatever another handle has put
+    // in the file since, as the system writes it.
     let written = match i.host_as::<PythonHost>() {
         Some(host) if f.mode.opening == FileOpening::Create => {
-            host.environment.write_own(&f.path, bytes, true, f.made)
+            host.environment.write_own_at(&f.path, at, bytes, f.made)
         }
-        Some(host) => host.environment.write(&f.path, bytes, true),
+        Some(host) => host.environment.write_at(&f.path, at, bytes),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
     held.push_str(text);
+    f.end.set(Some(at + bytes.len() as u64));
     f.past_mark.set(true);
     Ok(true)
 }

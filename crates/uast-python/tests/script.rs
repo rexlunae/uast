@@ -5370,6 +5370,47 @@ with open("bin.dat", "w+b") as f:
     print(f.read())
     f.write(b"\xff\x00")
 print(len(open("bin.dat", "rb").read()), open("bin.dat", "rb").read()[-3:])
+
+# Another handle adds to the file between this one's writes: each write
+# still goes where this handle's last one ended.
+with open("two.dat", "w+b") as f:
+    f.write(b"abc")
+    f.flush()
+    with open("two.dat", "ab") as g:
+        g.write(b"d")
+    f.write(b"X")
+    f.flush()
+    print(open("two.dat", "rb").read())
+    f.write(b"YZ")
+    f.seek(0)
+    print(f.read())
+print(open("two.dat", "rb").read())
+
+with open("two.txt", "w+", encoding="utf-8") as f:
+    f.write("A")
+    f.flush()
+    with open("two.txt", "a") as g:
+        g.write("B")
+    f.write("C")
+    f.flush()
+    print(repr(open("two.txt").read()), f.tell())
+
+with open("made.txt", "x+") as f:
+    f.write("one\n")
+    f.write("two\n")
+    print(f.tell())
+    f.seek(0)
+    print(repr(f.read()))
+    f.write("three\n")
+print(repr(open("made.txt").read()))
+
+# After a change of encoding the place told is still the file's size.
+with open("enc.txt", "w+", encoding="latin-1") as f:
+    f.write("\u00e9")
+    f.reconfigure(encoding="utf-8")
+    f.write("x")
+    f.flush()
+    print(f.tell() == len(open("enc.txt", "rb").read()))
 "#,
     )
     .unwrap();
@@ -5383,6 +5424,6 @@ print(len(open("bin.dat", "rb").read()), open("bin.dat", "rb").read()[-3:])
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "10125\n10128 ''\n'0x00,0x01,'\n10136 '0x00,0x01,0x' 'f,\\né\\nend\\r\\nlast'\n'one\\n'\n'one\\ntwo\\nthree\\n'\n'one\\ntwo\\nthree\\n'\n300\nb'\\xfa\\xfb\\xfc\\xfd\\xfe\\xff\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&\\'()*+'\n302 b'+\\xff\\x00'\n"
+        "10125\n10128 ''\n'0x00,0x01,'\n10136 '0x00,0x01,0x' 'f,\\né\\nend\\r\\nlast'\n'one\\n'\n'one\\ntwo\\nthree\\n'\n'one\\ntwo\\nthree\\n'\n300\nb'\\xfa\\xfb\\xfc\\xfd\\xfe\\xff\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&\\'()*+'\n302 b'+\\xff\\x00'\nb'abcX'\nb'abcXYZ'\nb'abcXYZ'\n'AC' 2\n8\n'one\\ntwo\\n'\n'one\\ntwo\\nthree\\n'\nTrue\n"
     );
 }
