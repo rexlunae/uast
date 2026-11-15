@@ -171,6 +171,14 @@ impl<'p, 's> Body<'p, 's> {
                 None => {}
             }
         }
+        // A lambda's body sees the types of the enclosing locals it names
+        // only in unevaluated operands; their bindings exist nowhere, so
+        // nothing that runs may read them.
+        if let Some(class) = uncaptured_locals(&body, def) {
+            for local in class {
+                body.declare(local);
+            }
+        }
         // A pack of no elements is still a pack.
         for parameter in &ft.parameters {
             if let (TypeName::Pack(_), Some(name)) = (&parameter.ty, &parameter.name)
@@ -542,4 +550,11 @@ impl<'p, 's> Body<'p, 's> {
             end: at as u64 + 1,
         }
     }
+}
+
+/// The uncaptured enclosing locals of the lambda whose call operator is
+/// `def`, when it is one.
+fn uncaptured_locals(body: &Body<'_, '_>, def: EntityId) -> Option<Vec<Local>> {
+    let parent = body.p.sema.entity(def).parent?;
+    body.p.unevaluated.get(&parent).cloned()
 }

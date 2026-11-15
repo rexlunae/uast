@@ -18,6 +18,7 @@ pub mod lower;
 mod parse_error;
 mod parser;
 pub mod sema;
+mod string_literal;
 mod suffix;
 pub mod syntax;
 mod token;

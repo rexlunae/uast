@@ -8,7 +8,7 @@ use uast_semantic::{Expression, ExpressionKind as K, Statement};
 
 use super::body::Result;
 use super::conversions::address_of_binding;
-use super::{Body, Capture, Init, LowerError, Lvalue, Operand};
+use super::{Body, Capture, Init, Local, LowerError, Lvalue, Operand};
 use crate::Parser;
 use crate::TokenKind;
 use crate::sema::{Category, EntityKind, Type};
@@ -25,12 +25,15 @@ impl Body<'_, '_> {
         {
             return Err(self.unsupported(at, "a generic lambda"));
         }
-        let captures = self.captures(&lambda, at, out)?;
+        let (captures, uncaptured) = self.captures(&lambda, at, out)?;
         self.pos = lambda.body.end;
         let fields: Vec<(Rc<str>, crate::sema::TypeId)> =
             captures.iter().map(|c| (c.name.clone(), c.ty)).collect();
         let ctx = self.ctx.clone();
         let record = self.p.sema.closure(at, &lambda, &ctx, &fields);
+        if !uncaptured.is_empty() {
+            self.p.unevaluated.insert(record, uncaptured);
+        }
         let t = self.p.sema.type_of_entity(record);
         let storage = self.p.storage(t, at)?;
         let b = self.temporary();
@@ -78,8 +81,9 @@ impl Body<'_, '_> {
         lambda: &Lambda,
         at: usize,
         out: &mut Vec<Statement>,
-    ) -> Result<Vec<Capture>> {
+    ) -> Result<(Vec<Capture>, Vec<Local>)> {
         let mut captures: Vec<Capture> = vec![];
+        let mut uncaptured: Vec<Local> = vec![];
         let mut default: Option<bool> = None;
         let items = self.items(lambda.captures.start, lambda.captures.end);
         for item in items {
@@ -121,7 +125,19 @@ impl Body<'_, '_> {
             // Names the body declares itself are its own after their
             // declarations.
             let declared = self.p.sema.declarations_in(lambda.body.clone());
+            let unevaluated = self.unevaluated_in(lambda.body.clone())?;
             for i in lambda.body.clone() {
+                // A name only in an unevaluated operand (`sizeof(x)`) is
+                // not captured; its type is all the body sees of it.
+                if unevaluated.iter().any(|r| r.contains(&i)) {
+                    let n = self.p.sema.tokens[i].text.clone();
+                    if let Some(local) = self.local(&n).cloned()
+                        && !uncaptured.iter().any(|l: &Local| l.name == n)
+                    {
+                        uncaptured.push(local);
+                    }
+                    continue;
+                }
                 let t = &self.p.sema.tokens[i];
                 if t.is("this") {
                     return Err(self.unsupported(at, "a lambda capturing `this`"));
@@ -148,7 +164,41 @@ impl Body<'_, '_> {
                 }
             }
         }
-        Ok(captures)
+        // Those also captured are the closure's members.
+        uncaptured.retain(|l| !captures.iter().any(|c| c.name == l.name));
+        Ok((captures, uncaptured))
+    }
+
+    /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,
+    /// `decltype` and `noexcept` apply to.
+    fn unevaluated_in(&self, tokens: Tokens) -> Result<Vec<Tokens>> {
+        let mut out = vec![];
+        for i in tokens.clone() {
+            if !matches!(
+                self.text(i),
+                "sizeof"
+                    | "alignof"
+                    | "__alignof__"
+                    | "__alignof"
+                    | "_Alignof"
+                    | "decltype"
+                    | "noexcept"
+            ) {
+                continue;
+            }
+            let mut open = i + 1;
+            if self.text(open) == "..." {
+                open += 1;
+            }
+            if self.text(open) == "(" {
+                let close = self.matching(open)?;
+                out.push(open..close + 1);
+            } else if open < tokens.end && self.p.sema.tokens[open].kind == TokenKind::Identifier {
+                // `sizeof x`.
+                out.push(open..open + 1);
+            }
+        }
+        Ok(out)
     }
 
     /// A local captured by its name: by reference, or by copy.

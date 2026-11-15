@@ -2217,15 +2217,18 @@ fn string_length(text: &str) -> u64 {
         let inner = inner.rfind(')').map(|i| &inner[..i]).unwrap_or(inner);
         return inner.len() as u64;
     }
-    // A narrow string's elements are its UTF-8 bytes; a wide one's, its
-    // characters.
+    // A narrow string's elements are its bytes, as the lowering stores
+    // them; a wide one's, its characters.
     let prefix = &text[..open];
     let narrow = !(prefix.ends_with('u') || prefix.ends_with('U') || prefix.ends_with('L'));
+    if narrow {
+        return crate::string_literal::string_bytes(text).len() as u64;
+    }
     let mut n = 0;
     let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '\\' {
-            n += if narrow { c.len_utf8() as u64 } else { 1 };
+            n += 1;
             continue;
         }
         match chars.next() {
@@ -2243,20 +2246,13 @@ fn string_length(text: &str) -> u64 {
                     }
                 }
             }
-            // `\u00e9`, `\U0001f600`: a character, its UTF-8 in a narrow
-            // string.
+            // `\u00e9`, `\U0001f600`: one character.
             Some(u @ ('u' | 'U')) => {
                 let digits = if u == 'u' { 4 } else { 8 };
-                let mut v = 0u32;
                 for _ in 0..digits {
-                    if let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) {
-                        v = v * 16 + d;
+                    if chars.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
                         chars.next();
                     }
-                }
-                if narrow {
-                    n += char::from_u32(v).map(|c| c.len_utf8() as u64).unwrap_or(1);
-                    continue;
                 }
             }
             _ => {}

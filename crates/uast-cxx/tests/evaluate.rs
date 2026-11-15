@@ -1628,6 +1628,10 @@ int main() {
     C c;
     int x = 5;
     r += [=] { C c; int x = 2; return x + c.v; }() * 100;
+    auto sized = [=] { return (int)sizeof(c) + (int)sizeof x; };
+    r += (int)sizeof(sized) * 20 + sized();
+    char e[] = "\u00e9";
+    r += (int)sizeof(e) * 30 + (unsigned char)e[1];
     r += copies * 1000 + counter() * 7;
     W w;
     int n = 4;

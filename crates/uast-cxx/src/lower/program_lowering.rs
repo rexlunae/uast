@@ -43,6 +43,10 @@ pub(crate) struct ProgramLowering<'s> {
     /// What the `return` a deducing lowering stopped at returns: `None`
     /// within for `return;`.
     pub(crate) deduced: Option<Option<(crate::sema::TypeId, crate::sema::Category)>>,
+    /// The enclosing locals a lambda's body names only in unevaluated
+    /// operands (`sizeof(x)`), which it does not capture: by its closure
+    /// class, each with no value its body may read.
+    pub(crate) unevaluated: HashMap<EntityId, Vec<super::Local>>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -60,6 +64,7 @@ impl<'s> ProgramLowering<'s> {
             dispatchers: vec![],
             deducing: vec![],
             deduced: None,
+            unevaluated: HashMap::new(),
         }
     }
 
