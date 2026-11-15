@@ -240,6 +240,16 @@ fn an_error_says_what_python_says() {
 }
 
 #[test]
+fn an_open_file_reads_what_the_file_holds_now() {
+    // What another handle, a copy over the file, or the handle itself has
+    // written since it was opened, read whole, by line and by iteration,
+    // with the place reached kept (grit's pak_util.py compresses a pack it
+    // wrote by name through the temporary file's own handle); and
+    // `shutil.copyfileobj`, between any two objects that read and write.
+    assert_eq!(prints_as_python("open_files.py", &[]), []);
+}
+
+#[test]
 fn bytes_are_formatted_and_subcommands_required_as_python_does() {
     // `%` with bytes on the left, as grit packs brotli sizes, and an
     // argparse subparsers action made required after it is made, as

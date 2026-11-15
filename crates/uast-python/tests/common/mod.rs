@@ -19,6 +19,19 @@ pub struct Memory {
     pub raw: Rc<RefCell<Vec<u8>>>,
 }
 
+/// The directory the program is in, and stays in.
+const DIRECTORY: &str = "/work";
+
+/// `path` as the file map names it: taken from the directory the program
+/// is in when it is relative, as a system takes it.
+fn at(path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("{DIRECTORY}/{path}")
+    }
+}
+
 fn missing(path: &str) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, format!("no such file: {path}"))
 }
@@ -27,13 +40,13 @@ impl Environment for Memory {
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
         self.files
             .borrow()
-            .get(path)
+            .get(&at(path))
             .cloned()
             .ok_or_else(|| missing(path))
     }
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
         let mut files = self.files.borrow_mut();
-        let file = files.entry(path.to_string()).or_default();
+        let file = files.entry(at(path)).or_default();
         if !append {
             file.clear();
         }
@@ -41,14 +54,14 @@ impl Environment for Memory {
         Ok(())
     }
     fn exists(&mut self, path: &str) -> bool {
-        self.files.borrow().contains_key(path) || self.is_dir(path)
+        self.files.borrow().contains_key(&at(path)) || self.is_dir(path)
     }
     fn is_dir(&mut self, path: &str) -> bool {
-        let prefix = format!("{}/", path.trim_end_matches('/'));
+        let prefix = format!("{}/", at(path).trim_end_matches('/'));
         self.files.borrow().keys().any(|k| k.starts_with(&prefix))
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
-        let prefix = format!("{}/", path.trim_end_matches('/'));
+        let prefix = format!("{}/", at(path).trim_end_matches('/'));
         let mut names: Vec<String> = self
             .files
             .borrow()
@@ -65,7 +78,7 @@ impl Environment for Memory {
     fn remove(&mut self, path: &str) -> io::Result<()> {
         self.files
             .borrow_mut()
-            .remove(path)
+            .remove(&at(path))
             .map(|_| ())
             .ok_or_else(|| missing(path))
     }
@@ -73,9 +86,9 @@ impl Environment for Memory {
         let contents = self
             .files
             .borrow_mut()
-            .remove(from)
+            .remove(&at(from))
             .ok_or_else(|| missing(from))?;
-        self.files.borrow_mut().insert(to.to_string(), contents);
+        self.files.borrow_mut().insert(at(to), contents);
         Ok(())
     }
     fn modified(&mut self, path: &str) -> io::Result<f64> {
@@ -89,7 +102,7 @@ impl Environment for Memory {
         vec![("HOME".into(), "/home/test".into())]
     }
     fn current_dir(&mut self) -> String {
-        "/work".into()
+        DIRECTORY.into()
     }
     fn set_current_dir(&mut self, _: &str) -> io::Result<()> {
         Ok(())
@@ -206,7 +219,7 @@ pub fn run_in(
         memory
             .files
             .borrow_mut()
-            .insert(path.to_string(), contents.as_bytes().to_vec());
+            .insert(at(path), contents.as_bytes().to_vec());
     }
     let mut argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     argv.insert(0, "/work/main.py".into());

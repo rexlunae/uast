@@ -3,6 +3,7 @@
 use crate::library::builtins::raise;
 use crate::library::bytes_methods::{Handler, handler_named};
 use crate::library::error_mode::ErrorMode;
+use crate::library::file_changes::FileChanges;
 use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
@@ -10,6 +11,7 @@ use crate::library::input_refusal::InputRefusal;
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::python_host::PythonHost;
+use crate::library::unread::Unread;
 use crate::library::{Environment, InputWanted};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,7 +40,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
             },
             binary,
         ),
-        buffer: RefCell::new(String::new()),
+        buffer: RefCell::default(),
         closed: RefCell::new(false),
         stream: Some(number),
         made: None,
@@ -55,6 +57,8 @@ fn stream_of(number: u8, binary: bool) -> Value {
         end: std::cell::Cell::new(None),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
+        place: None,
+        seen: std::cell::Cell::new(0),
     }))
 }
 
@@ -94,6 +98,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     let body: fn(&mut Interpreter, &Value, &PyFile, Arguments) -> Outcome = match name {
         "read" => |i, _, f, a| {
             open(i, f)?;
+            readable(i, f)?;
             let size = match opt(&a, 0, "size") {
                 Some(v) => usize::try_from(integer(i, &v)?).ok(),
                 None => None,
@@ -103,22 +108,40 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             let taken = match size {
                 Some(n) => {
                     let end = buffer
+                        .as_str()
                         .char_indices()
                         .nth(n)
                         .map_or(buffer.len(), |(b, _)| b);
-                    buffer.drain(..end).collect()
+                    buffer.take(end)
                 }
-                None => std::mem::take(&mut *buffer),
+                None => buffer.take_all(),
             };
             Ok(f.read_value(taken))
         },
         "readline" => |i, _, f, _| {
             open(i, f)?;
+            readable(i, f)?;
             fill(i, f, InputWanted::Line)?;
             Ok(f.read_value(f.next_line().unwrap_or_default()))
         },
+        // A file is its own iterator: each step is its next line, until
+        // there is none.
+        "__iter__" => |i, r, f, _| {
+            open(i, f)?;
+            Ok(r.clone())
+        },
+        "__next__" => |i, _, f, _| {
+            open(i, f)?;
+            readable(i, f)?;
+            fill(i, f, InputWanted::Line)?;
+            match f.next_line() {
+                Some(line) => Ok(f.read_value(line)),
+                None => Err(raise(i, "StopIteration", vec![])),
+            }
+        },
         "readlines" => |i, _, f, _| {
             open(i, f)?;
+            readable(i, f)?;
             fill(i, f, InputWanted::All)?;
             let mut out = vec![];
             while let Some(line) = f.next_line() {
@@ -264,6 +287,14 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
 }
 
 impl PyFile {
+    /// The path the file is read and written by: where it was opened,
+    /// wherever the program has gone since.
+    fn reach(&self) -> &str {
+        self.place
+            .as_ref()
+            .map_or(&self.path, |place| place.reach())
+    }
+
     /// The binary stream under standard stream `n`, made the first time.
     fn under_stream(&self, n: u8) -> Value {
         self.under
@@ -297,8 +328,8 @@ impl PyFile {
     fn holds(&self, wanted: InputWanted) -> bool {
         let buffer = self.buffer.borrow();
         match wanted {
-            InputWanted::Line => buffer.contains('\n'),
-            InputWanted::Bytes(n) => buffer.chars().count() >= n,
+            InputWanted::Line => buffer.as_str().contains('\n'),
+            InputWanted::Bytes(n) => buffer.as_str().chars().count() >= n,
             InputWanted::All => false,
         }
     }
@@ -309,7 +340,7 @@ impl PyFile {
         while !self.holds(wanted) {
             let missing = match wanted {
                 InputWanted::Bytes(n) => {
-                    InputWanted::Bytes(n - self.buffer.borrow().chars().count())
+                    InputWanted::Bytes(n - self.buffer.borrow().as_str().chars().count())
                 }
                 other => other,
             };
@@ -339,10 +370,10 @@ impl PyFile {
             return Ok(());
         };
         while !self.holds(wanted) {
-            let waiting = raw.buffer.borrow().chars().count();
+            let waiting = raw.buffer.borrow().as_str().chars().count();
             let more = match wanted {
                 InputWanted::Bytes(n) => {
-                    InputWanted::Bytes(waiting + n - self.buffer.borrow().chars().count())
+                    InputWanted::Bytes(waiting + n - self.buffer.borrow().as_str().chars().count())
                 }
                 other => other,
             };
@@ -350,6 +381,7 @@ impl PyFile {
             let bytes: Vec<u8> = raw
                 .buffer
                 .borrow()
+                .as_str()
                 .chars()
                 .map(|c| c as u32 as u8)
                 .collect();
@@ -365,8 +397,12 @@ impl PyFile {
             self.buffer.borrow_mut().push_str(&decoded);
             // What was decoded leaves the bytes under, one character each.
             let mut left = raw.buffer.borrow_mut();
-            let end = left.char_indices().nth(used).map_or(left.len(), |(b, _)| b);
-            left.drain(..end);
+            let end = left
+                .as_str()
+                .char_indices()
+                .nth(used)
+                .map_or(left.len(), |(b, _)| b);
+            left.take(end);
             drop(left);
             if ended {
                 break;
@@ -429,14 +465,90 @@ impl PyFile {
         }
     }
 
+    /// Reads the file again when the program has written it some other
+    /// way since this handle last held what it holds (through another
+    /// handle, by a call that writes a file whole, or by running a
+    /// program), and keeps the place reached: a handle reads what the
+    /// file holds when it is read, not what it held when it was opened.
+    ///
+    /// So it is for a binary file, and for a text file read as UTF-8 that
+    /// still holds UTF-8. Any other text file keeps what it held, as does
+    /// a file that can no longer be read.
+    pub(crate) fn follow(&self, environment: &mut dyn Environment, changes: &FileChanges) {
+        let Some(place) = &self.place else {
+            return;
+        };
+        let now = changes.of(place.known());
+        if self.seen.replace(now) == now || !self.mode.readable() || *self.closed.borrow() {
+            return;
+        }
+        let Some(at) = self.reached() else {
+            return;
+        };
+        let Ok(bytes) = environment.read(place.reach()) else {
+            return;
+        };
+        let size = bytes.len();
+        // The file's text, and where in it the first character at or
+        // after the place reached begins.
+        let (text, cut) = if self.mode.binary() {
+            let text: String = bytes.iter().map(|&b| char::from(b)).collect();
+            let cut = text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
+            (text, cut)
+        } else {
+            let Ok(text) = String::from_utf8(bytes) else {
+                return;
+            };
+            let mut cut = at.min(text.len());
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            (text, cut)
+        };
+        // A file nothing has been read from is read again from these
+        // bytes when it is reconfigured.
+        if let Some(contents) = &mut *self.contents.borrow_mut() {
+            *contents = Rc::from(text.as_bytes());
+        }
+        self.beyond.set(at.saturating_sub(size) as u64);
+        self.end.set(Some(size as u64));
+        self.buffer.replace(Unread::new(text[cut..].to_string()));
+        self.whole.replace(Some(Rc::new(text)));
+    }
+
+    /// How many bytes into the file reading has reached, where the text
+    /// held tells it plainly: a binary file's, and that of a text file
+    /// read as UTF-8 from its start, with no mark before it.
+    fn reached(&self) -> Option<usize> {
+        use crate::library::encoding::Encoding;
+        let plain =
+            self.mode.binary() || (self.encoding.get() == Encoding::Utf8 && !self.marked.get());
+        if !plain
+            || !self.exact.get()
+            || self.origin.get() != 0
+            || self.undecodable.borrow().is_some()
+        {
+            return None;
+        }
+        let whole = self.whole.borrow();
+        let whole = whole.as_ref()?;
+        let used = whole.len() - self.buffer.borrow().len();
+        let within = if self.mode.binary() {
+            whole[..used].chars().count()
+        } else {
+            used
+        };
+        Some(within + usize::try_from(self.beyond.get()).ok()?)
+    }
+
     /// Takes the next line, with its ending, from what is left to read.
     pub(crate) fn next_line(&self) -> Option<String> {
         let mut buffer = self.buffer.borrow_mut();
         if buffer.is_empty() || !self.mode.readable() {
             return None;
         }
-        let end = buffer.find('\n').map_or(buffer.len(), |n| n + 1);
-        Some(buffer.drain(..end).collect())
+        let end = buffer.as_str().find('\n').map_or(buffer.len(), |n| n + 1);
+        Some(buffer.take(end))
     }
 }
 
@@ -537,13 +649,13 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
             f.exact.set(exact);
             f.end.set(exact.then_some(bytes.len() as u64));
             f.whole.replace(Some(Rc::new(text.clone())));
-            f.buffer.replace(text);
+            f.buffer.replace(Unread::new(text));
             f.undecodable.replace(None);
         }
         Err(e) => {
             f.origin.set(0);
             f.whole.replace(None);
-            f.buffer.replace(String::new());
+            f.buffer.borrow_mut().clear();
             f.undecodable.replace(Some(e));
         }
     }
@@ -602,7 +714,7 @@ fn decode_from(i: &mut Interpreter, f: &PyFile, here: i128) {
             // Kept so that a reconfigure before reading starts here again.
             f.origin.set(start as u64);
             f.whole.replace(None);
-            f.buffer.replace(String::new());
+            f.buffer.borrow_mut().clear();
             f.undecodable.replace(Some(e));
             return;
         }
@@ -626,7 +738,7 @@ fn decode_from(i: &mut Interpreter, f: &PyFile, here: i128) {
         f.whole.replace(Some(Rc::new(text.clone())));
     }
     f.undecodable.replace(None);
-    f.buffer.replace(text);
+    f.buffer.replace(Unread::new(text));
 }
 
 /// Standard input's next input, as much as `wanted` asks for; for a text
@@ -793,17 +905,61 @@ fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome 
         let mut one = [0u8; 4];
         counted += span(i, f, c.encode_utf8(&mut one))?;
     }
-    f.buffer.replace(whole[at..].to_string());
+    f.buffer.replace(Unread::new(whole[at..].to_string()));
     f.beyond.set(u64::try_from(target - end).unwrap_or(0));
     f.past_mark.set(target > origin);
     Ok(Value::Int(target))
 }
 
+/// What every method of a file begins with: a closed file is refused,
+/// and an open one holds what its file holds now
+/// ([`PyFile::follow`]).
 fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
     if *f.closed.borrow() || f.under_closed() {
         return Err(fail(i, ErrorKind::Value, "I/O operation on closed file."));
     }
+    if f.place.is_some()
+        && let Some(host) = i.host_as::<PythonHost>()
+    {
+        f.follow(host.environment.as_mut(), &host.changes);
+    }
     Ok(())
+}
+
+/// Refuses to read a file that was not opened to read, in CPython's
+/// words, which are a text file's or a binary one's.
+fn readable(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
+    if f.mode.readable() {
+        return Ok(());
+    }
+    let words = if f.mode.binary() {
+        "read"
+    } else {
+        "not readable"
+    };
+    Err(unsupported(i, words))
+}
+
+/// `io.UnsupportedOperation`, which a file raises for what it was not
+/// opened to do.
+fn unsupported(i: &mut Interpreter, words: &str) -> Exception {
+    let made = i
+        .import("io")
+        .and_then(|io| i.member(&io, "UnsupportedOperation"))
+        .and_then(|class| i.call(&class, Arguments::new(vec![Value::str(words)])));
+    match made {
+        Ok(value) => Exception::raised(value),
+        Err(e) => e,
+    }
+}
+
+/// Counts a write this handle made to its file, for the other handles
+/// on it; this one holds what it wrote.
+fn wrote(i: &mut Interpreter, f: &PyFile) {
+    if let (Some(place), Some(host)) = (&f.place, i.host_as::<PythonHost>()) {
+        host.changes.wrote(place.known());
+        f.seen.set(host.changes.of(place.known()));
+    }
 }
 
 /// What writing `v` to `f` writes, and the count `write` gives back:
@@ -866,7 +1022,7 @@ fn written_text(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exc
     if !mark.is_empty() && bytes.starts_with(mark) {
         let started = match (f.stream, i.host_as::<PythonHost>()) {
             (Some(_), _) | (None, None) => true,
-            (None, Some(host)) => host.environment.status(&f.path).is_ok_and(|s| s.size > 0),
+            (None, Some(host)) => host.environment.status(f.reach()).is_ok_and(|s| s.size > 0),
         };
         if started {
             bytes.drain(..mark.len());
@@ -889,7 +1045,7 @@ pub(crate) fn to_end(i: &mut Interpreter, f: &PyFile) {
         return;
     }
     f.contents.replace(None);
-    f.buffer.replace(String::new());
+    f.buffer.borrow_mut().clear();
     f.beyond.set(0);
     // At the end, past a mark the file holds even with no text after it.
     f.past_mark.set(true);
@@ -901,13 +1057,13 @@ pub(crate) fn to_end(i: &mut Interpreter, f: &PyFile) {
 fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
     f.end.set(None);
     let read = match i.host_as::<PythonHost>() {
-        Some(host) => host.environment.read(&f.path),
+        Some(host) => host.environment.read(f.reach()),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     let bytes = read.map_err(|e| os_error(i, &e, &f.path))?;
     if f.mode.binary() {
         let text: String = bytes.iter().map(|&b| char::from(b)).collect();
-        f.whole.replace(Some(Rc::new(text.clone())));
+        f.whole.replace(Some(Rc::new(text)));
         f.exact.set(true);
         f.origin.set(0);
     } else {
@@ -920,7 +1076,9 @@ fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 /// The text of a file open to update and where reading has reached in it, for a
 /// write or truncate there.
 fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<String>, usize), Exception> {
-    decode_contents(i, f);
+    // The text is as it was decoded when the file was opened, or
+    // reconfigured, or read again: decoding it here would put the place
+    // back at its start.
     if let Some(e) = f.undecodable.borrow().clone() {
         return Err(e);
     }
@@ -972,12 +1130,13 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
         // A file this open made (`x+`) is written only while it is that
         // file, never through a link or another file put in its place.
         Some(host) if f.mode.opening == FileOpening::Create => {
-            host.environment.write_own(&f.path, bytes, false, f.made)
+            host.environment.write_own(f.reach(), bytes, false, f.made)
         }
-        Some(host) => host.environment.write(&f.path, bytes, false),
+        Some(host) => host.environment.write(f.reach(), bytes, false),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
+    wrote(i, f);
     // What reads give: the bytes decoded, or, when a cut left the end
     // inside a character or an escape, the longest beginning that decodes
     // (the empty one always does), so the handle follows the file whatever
@@ -1017,7 +1176,7 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
     // does not go back to them, nor does the next write.
     f.contents.replace(None);
     f.exact.set(exact);
-    f.buffer.replace(text[cut..].to_string());
+    f.buffer.replace(Unread::new(text[cut..].to_string()));
     f.whole.replace(Some(Rc::new(text)));
     Ok(())
 }
@@ -1063,6 +1222,10 @@ fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Excepti
 /// `truncate(size=None)`: a file open to update cut to `size` bytes, or to the
 /// place reached; the place stays where it was.
 fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
+    // A file opened only to read is not cut, as CPython refuses it.
+    if !f.mode.writing() && !f.mode.update {
+        return Err(unsupported(i, "truncate"));
+    }
     if !updating(f) {
         return Err(fail(i, ErrorKind::Unsupported, "truncate"));
     }
@@ -1152,9 +1315,9 @@ fn added_at_end(
     // in the file since, as the system writes it.
     let written = match i.host_as::<PythonHost>() {
         Some(host) if f.mode.opening == FileOpening::Create => {
-            host.environment.write_own_at(&f.path, at, bytes, f.made)
+            host.environment.write_own_at(f.reach(), at, bytes, f.made)
         }
-        Some(host) => host.environment.write_at(&f.path, at, bytes),
+        Some(host) => host.environment.write_at(f.reach(), at, bytes),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
@@ -1162,6 +1325,8 @@ fn added_at_end(
     // does not go back to them.
     f.contents.replace(None);
     held.push_str(text);
+    drop(whole);
+    wrote(i, f);
     f.end.set(Some(at + bytes.len() as u64));
     f.past_mark.set(true);
     Ok(true)
@@ -1169,7 +1334,12 @@ fn added_at_end(
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
     if !f.mode.writing() {
-        return Err(fail(i, ErrorKind::Os, "not writable"));
+        let words = if f.mode.binary() {
+            "write"
+        } else {
+            "not writable"
+        };
+        return Err(unsupported(i, words));
     }
     match f.stream {
         Some(n) => {
@@ -1182,12 +1352,13 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
         None => {
             let written = match i.host_as::<PythonHost>() {
                 Some(host) if f.mode.opening == FileOpening::Create => {
-                    host.environment.write_own(&f.path, s, true, f.made)
+                    host.environment.write_own(f.reach(), s, true, f.made)
                 }
-                Some(host) => host.environment.write(&f.path, s, true),
+                Some(host) => host.environment.write(f.reach(), s, true),
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };
             written.map_err(|e| os_error(i, &e, &f.path))?;
+            wrote(i, f);
         }
     }
     Ok(())
