@@ -378,11 +378,10 @@ impl Body<'_, '_> {
             } else {
                 // A class of another unit: the same function there, if
                 // that unit declares it.
+                // A function without linkage is of a class only its own
+                // unit has, which no other unit's class derives from.
                 let Some(spelling) = &linkage else {
-                    return Err(self.unsupported(
-                        at,
-                        "a virtual call of a function without linkage on an object made in another unit",
-                    ));
+                    continue;
                 };
                 let declared = self.p.declared_in(unit, spelling)?;
                 let Some(&g) = declared.first() else {

@@ -469,7 +469,7 @@ impl Builder {
                             constexpr: specifiers.constexpr,
                             is_static: specifiers.static_,
                             is_extern: specifiers.extern_,
-                            defined_outside: false,
+                            defined_outside: None,
                             parameters: parameters.clone(),
                             written_arguments: name.last().arguments.clone().map(Rc::from),
                         }))
@@ -980,7 +980,7 @@ fn out_of_class_variable(
         return;
     };
     if let EntityKind::Variable(v) = &mut sema.entity_mut(decl).kind {
-        v.defined_outside = true;
+        v.defined_outside = Some(name.last().at);
         if d.initializer.is_some() {
             v.initializer = d.initializer.clone();
         }

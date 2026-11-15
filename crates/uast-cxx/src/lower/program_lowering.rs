@@ -163,11 +163,17 @@ impl<'s> ProgramLowering<'s> {
             let Some(parent) = self.sema.entity(e).parent else {
                 continue;
             };
-            if !matches!(
-                self.sema.entity(parent).kind,
-                EntityKind::Namespace { .. } | EntityKind::Unit
-            ) || self.sema.in_template_pattern(e)
-            {
+            // At namespace scope, or a static data member of a class that
+            // is not a template's specialization, whose members are made
+            // only where used.
+            let scope = match &self.sema.entity(parent).kind {
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => true,
+                EntityKind::Record(r) => {
+                    v.is_static && r.template.is_none() && r.parameters.is_none()
+                }
+                _ => false,
+            };
+            if !scope || self.sema.in_template_pattern(e) {
                 continue;
             }
             // A reference names an object; one bound to a constant is
@@ -252,7 +258,13 @@ impl<'s> ProgramLowering<'s> {
     /// `def`, whose storage starts zeroed.
     fn initialize_at_start(&mut self, def: EntityId, spelling: &str, dynamic: bool) {
         let name = self.fresh(&format!("{spelling}::initializer"));
-        let at = self.sema.entity(def).at.unwrap_or(0);
+        // Where its definition is: outside its class, for a member
+        // defined there.
+        let at = match &self.sema.entity(def).kind {
+            EntityKind::Variable(v) if v.defined_outside.is_some() => v.defined_outside,
+            _ => self.sema.entity(def).at,
+        }
+        .unwrap_or(0);
         self.initializers
             .push((dynamic, self.unit, at, name.clone()));
         let env = self.sema.env_of(def);
@@ -509,8 +521,18 @@ impl<'s> ProgramLowering<'s> {
                         if tokens.is_empty() {
                             None
                         } else {
-                            match self.sema.evaluate(tokens.clone(), &ctx) {
-                                Ok(v) if v.integer().is_some() => Some(v),
+                            let calls = self.sema.nonconstant_calls;
+                            let evaluated = self.sema.evaluate(tokens.clone(), &ctx);
+                            // A value that calls a function not `constexpr`
+                            // is not a constant: the call runs, its effects
+                            // with it, when the program starts.
+                            let constant = self.sema.nonconstant_calls == calls;
+                            match evaluated {
+                                Ok(v) if v.integer().is_some() && constant => Some(v),
+                                Ok(v) if v.integer().is_some() => {
+                                    dynamic = true;
+                                    None
+                                }
                                 // A constant address: set before any
                                 // other initializer runs.
                                 Ok(_) => {

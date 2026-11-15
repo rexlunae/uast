@@ -69,10 +69,25 @@ impl Sema {
         if self.calls >= DEPTH {
             return Err(EvalError::Unknown);
         }
+        if !self.is_constexpr_function(f) {
+            self.nonconstant_calls += 1;
+        }
         self.calls += 1;
         let v = self.run_function(f, result, env, values, this);
         self.calls -= 1;
         v
+    }
+
+    /// Whether a call of `f` may be part of a constant expression: it, or
+    /// its definition, is `constexpr` or `consteval`, or it is a lambda's
+    /// call operator, which is when it can be.
+    fn is_constexpr_function(&mut self, f: EntityId) -> bool {
+        let declared = |s: &Sema, g: EntityId| matches!(&s.entity(g).kind, EntityKind::Function(h) if h.constexpr);
+        if declared(self, f) || self.with_body(f).is_some_and(|g| declared(self, g)) {
+            return true;
+        }
+        let parent = self.entity(f).parent;
+        self.closures.values().any(|r| Some(*r) == parent)
     }
 
     /// The declaration of `f` with its body: `f`, or the redeclaration of
@@ -109,6 +124,14 @@ impl Sema {
             let t = self.resolve_type(&p.ty, &ctx);
             let t = self.canonical(t);
             let t = self.unqualified(t);
+            // A parameter declared an array or a function is a pointer.
+            let t = match self.ty(t).clone() {
+                Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                    self.intern(Type::Pointer(element))
+                }
+                Type::Function { .. } => self.intern(Type::Pointer(t)),
+                _ => t,
+            };
             types.push(self.spelling(t));
         }
         self.parameters_by_place = was;

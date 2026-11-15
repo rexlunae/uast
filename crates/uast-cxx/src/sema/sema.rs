@@ -44,6 +44,9 @@ pub struct Sema {
     /// template header gives, which stand for the enclosing template's.
     pub(crate) outer_parameters: HashMap<EntityId, Vec<EntityId>>,
     /// Constant function calls being run, one inside another.
+    /// Calls of functions not `constexpr` the evaluator has run: a value
+    /// worked out with one is not a constant expression.
+    pub(crate) nonconstant_calls: usize,
     pub(crate) calls: usize,
     /// Converting constructors being tried for a user-defined
     /// conversion: inside one, only standard conversions rank.
@@ -136,6 +139,7 @@ impl Sema {
             virtual_bases: HashMap::new(),
             outer_parameters: HashMap::new(),
             calls: 0,
+            nonconstant_calls: 0,
             converting: 0,
             out_of_class: vec![],
             local_aliases: HashMap::new(),

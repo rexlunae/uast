@@ -95,11 +95,25 @@ impl ProgramLowering<'_> {
             return None;
         }
         let namespace_scope = self.at_namespace_scope(f);
-        if func.is_static && namespace_scope {
-            return None;
-        }
-        if namespace_scope && self.has_c_linkage(f) {
-            return Some(format!("c {}", self.sema.entity(f).name));
+        if namespace_scope {
+            // A redeclaration has the linkage the first declaration gives:
+            // `static`, or `extern "C"`.
+            let signature = self.sema.signature(f);
+            let mut redeclarations = vec![f];
+            for g in self.namespace_redeclarations(f) {
+                if matches!(self.sema.entity(g).kind, EntityKind::Function(_))
+                    && self.sema.signature(g) == signature
+                {
+                    redeclarations.push(g);
+                }
+            }
+            let is_static = |s: &crate::sema::Sema, g: EntityId| matches!(&s.entity(g).kind, EntityKind::Function(h) if h.is_static);
+            if redeclarations.iter().any(|g| is_static(self.sema, *g)) {
+                return None;
+            }
+            if redeclarations.iter().any(|g| self.has_c_linkage(*g)) {
+                return Some(format!("c {}", self.sema.entity(f).name));
+            }
         }
         let spelling = self.sema.qualified_spelling(f);
         let signature = self.sema.signature(f)?;
@@ -125,8 +139,19 @@ impl ProgramLowering<'_> {
         let parent = self.sema.entity(e).parent?;
         let external = match self.sema.entity(parent).kind {
             EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => {
-                // A `const` one is the unit's own unless declared `extern`.
-                !v.is_static && (v.is_extern || !self.is_const_object(e))
+                // A `const` one is the unit's own unless a declaration of
+                // it is `extern`; one is the unit's own if any is `static`.
+                let variables: Vec<_> = self
+                    .namespace_redeclarations(e)
+                    .into_iter()
+                    .chain([e])
+                    .filter_map(|d| match &self.sema.entity(d).kind {
+                        EntityKind::Variable(w) => Some(w.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                !variables.iter().any(|w| w.is_static)
+                    && (variables.iter().any(|w| w.is_extern) || !self.is_const_object(e))
             }
             EntityKind::Record(_) => v.is_static,
             _ => false,
@@ -134,10 +159,40 @@ impl ProgramLowering<'_> {
         if !external {
             return None;
         }
-        if self.has_c_linkage(e) {
+        if self.at_namespace_scope(e)
+            && (self.has_c_linkage(e)
+                || self
+                    .namespace_redeclarations(e)
+                    .into_iter()
+                    .any(|d| self.has_c_linkage(d)))
+        {
             return Some(format!("c {}", self.sema.entity(e).name));
         }
         Some(format!("var {}", self.sema.qualified_spelling(e)))
+    }
+
+    /// The other declarations of namespace-scope `e`'s name in its
+    /// namespace, `extern "C"` blocks seen through.
+    fn namespace_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
+        let name = self.sema.entity(e).name.clone();
+        let mut scope = self.sema.entity(e).parent;
+        while let Some(s) = scope
+            && matches!(self.sema.entity(s).kind, EntityKind::Linkage)
+        {
+            scope = self.sema.entity(s).parent;
+        }
+        let Some(scope) = scope else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for d in self.sema.lookup_in(scope, &name) {
+            for d in self.sema.follow(d) {
+                if d != e && !out.contains(&d) {
+                    out.push(d);
+                }
+            }
+        }
+        out
     }
 
     /// Whether variable `e`'s type is `const`, or an array of `const`.
@@ -157,12 +212,15 @@ impl ProgramLowering<'_> {
 
     /// Whether this unit defines variable `e`: it has an initializer or a
     /// definition outside its class or namespace, or, at namespace scope,
-    /// it is not declared `extern`.
+    /// it is not declared `extern`. A redeclaration that defines it is
+    /// found by its own linkage spelling.
     pub(crate) fn defines_here(&mut self, e: EntityId) -> bool {
         let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
             return false;
         };
-        v.initializer.is_some() || v.defined_outside || self.at_namespace_scope(e) && !v.is_extern
+        v.initializer.is_some()
+            || v.defined_outside.is_some()
+            || self.at_namespace_scope(e) && !v.is_extern
     }
 
     /// The declarations in the current unit with external linkage, by
