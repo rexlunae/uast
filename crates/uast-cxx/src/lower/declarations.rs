@@ -878,6 +878,22 @@ impl Body<'_, '_> {
                 });
             }
         }
+        // A temporary of the class, made from the operand by a converting
+        // constructor.
+        if self.p.is_class(t) {
+            let c = self.p.sema.canonical(t);
+            let u = self.p.sema.unqualified(c);
+            if let Operand::Object(place, ..) =
+                self.temporary_object(u, Init::Operand(op, at), at, out)?
+            {
+                return Ok(self.address(&place));
+            }
+            let spelled = self.p.sema.spelling(t);
+            return Err(LowerError::at(
+                at,
+                format!("a temporary `{spelled}` that is not an object"),
+            ));
+        }
         // A temporary holding the value, converted.
         let Some(vt) = self.p.scalar(t) else {
             let spelled = self.p.sema.spelling(t);

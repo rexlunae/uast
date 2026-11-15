@@ -863,7 +863,7 @@ fn expressions_in(ty: &TypeName, out: &mut Vec<crate::syntax::Tokens>) {
                 expressions_in(&p.ty, out);
             }
         }
-        TypeName::Builtin(_) | TypeName::Auto | TypeName::Defined(_) => {}
+        TypeName::Builtin(_) | TypeName::Auto | TypeName::Defined(_) | TypeName::Resolved(_) => {}
     }
 }
 

@@ -144,6 +144,14 @@ impl<'p, 's> Body<'p, 's> {
         if let Returns::Object(_) = returns {
             parameters.push(Parameter::new(RESULT, ValueType::Pointer, Span::EMPTY));
         }
+        // A lambda's body sees the types of the enclosing locals it names
+        // only in unevaluated operands, below its parameters; their
+        // bindings exist nowhere, so nothing that runs may read them.
+        if let Some(class) = uncaptured_locals(&body, def) {
+            for local in class {
+                body.declare(local);
+            }
+        }
         let ctx = body.ctx.clone();
         for (t, i, element) in body.expanded_parameters(&ft.parameters, &ctx) {
             let parameter = &ft.parameters[i];
@@ -316,7 +324,9 @@ impl<'p, 's> Body<'p, 's> {
         };
         let mut statements = vec![];
         let place = super::Lvalue::Memory(super::conversions::address_of_binding(&global));
+        let mark = body.temporaries.len();
         body.initialize(&place, ty, init, at, &mut statements)?;
+        body.end_temporaries(mark, &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
         });
@@ -540,4 +550,11 @@ impl<'p, 's> Body<'p, 's> {
             end: at as u64 + 1,
         }
     }
+}
+
+/// The uncaptured enclosing locals of the lambda whose call operator is
+/// `def`, when it is one.
+fn uncaptured_locals(body: &Body<'_, '_>, def: EntityId) -> Option<Vec<Local>> {
+    let parent = body.p.sema.entity(def).parent?;
+    body.p.unevaluated.get(&parent).cloned()
 }

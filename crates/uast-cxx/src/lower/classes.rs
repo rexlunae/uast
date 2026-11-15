@@ -307,6 +307,14 @@ impl Body<'_, '_> {
                     }
                     return Ok(());
                 }
+                // `T(const T&) = default` and the move one: the copy the
+                // class would have without one written.
+                if !provided
+                    && self.copies_or_moves(f, def)
+                    && let Some((place, from)) = copy_from
+                {
+                    return self.copy_object(address, place, from, t, at, out);
+                }
                 self.invoke(f, env, Some(address), args, false, at, out)?;
                 Ok(())
             }
@@ -748,6 +756,10 @@ impl Body<'_, '_> {
             self.store(&place, pointer, address, init_at, out)?;
             return Ok(());
         }
-        self.initialize(&place, ty, init, init_at, out)
+        // Each member's initializer is a full-expression: its temporaries
+        // are destroyed once the member is made.
+        let mark = self.temporaries.len();
+        self.initialize(&place, ty, init, init_at, out)?;
+        self.end_temporaries(mark, out)
     }
 }

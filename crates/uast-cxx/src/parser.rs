@@ -168,6 +168,89 @@ impl<'t> Parser<'t> {
         whole.then_some(ty)
     }
 
+    /// Reads the lambda-expression starting at the `[` at `at`, within
+    /// the tokens before `end`.
+    pub fn lambda_in(tokens: &'t [Token], at: usize, end: usize) -> Option<Lambda> {
+        let mut p = Parser::new(&tokens[..end]);
+        p.pos = at;
+        p.alone = true;
+        p.lambda().ok()
+    }
+
+    fn lambda(&mut self) -> Result<Lambda> {
+        let captures = self.balanced()?;
+        let mut template_parameters = None;
+        if self.at("<") {
+            let end = self.pos
+                + self
+                    .skip_angles_ahead(0)
+                    .ok_or_else(|| self.error("expected `>`"))?;
+            template_parameters = Some(self.pos + 1..end - 1);
+            self.pos = end;
+        }
+        self.skip_requires_clause()?;
+        let (mut ty, mut trailing) = if self.at("(") {
+            let suffix = self.function_suffix()?;
+            (suffix.ty, suffix.trailing)
+        } else {
+            let ty = FunctionType {
+                result: TypeName::Auto,
+                parameters: vec![],
+                variadic: false,
+                qualifiers: Qualifiers::default(),
+                reference: None,
+                noexcept: false,
+            };
+            (ty, None)
+        };
+        let mut is_static = false;
+        let mut mutable = false;
+        loop {
+            if self.eat("static") {
+                is_static = true;
+            } else if self.eat("mutable") {
+                mutable = true;
+            } else if self.eat("constexpr") || self.eat("consteval") {
+            } else if self.eat("noexcept") {
+                ty.noexcept = true;
+                if self.at("(") {
+                    self.balanced()?;
+                }
+            } else if self.at("[") && self.text(1) == "[" || self.at("__attribute__") {
+                self.attributes()?;
+            } else if self.eat("->") {
+                trailing = Some(self.type_id()?);
+            } else {
+                break;
+            }
+        }
+        self.skip_requires_clause()?;
+        ty.result = trailing.unwrap_or(TypeName::Auto);
+        ty.qualifiers.constant = !mutable && !is_static;
+        if !self.at("{") {
+            return Err(self.error("expected a lambda's body"));
+        }
+        let start = self.pos;
+        self.balanced()?;
+        Ok(Lambda {
+            captures,
+            template_parameters,
+            ty,
+            is_static,
+            body: start..self.pos,
+        })
+    }
+
+    /// Skips a `requires` clause before a lambda's parameters or body.
+    fn skip_requires_clause(&mut self) -> Result<()> {
+        if self.eat("requires") {
+            while !self.at_end() && !self.at("(") && !self.at("{") {
+                self.bump();
+            }
+        }
+        Ok(())
+    }
+
     // ---- tokens ----
 
     fn text(&self, n: usize) -> &str {
@@ -1726,6 +1809,9 @@ impl<'t> Parser<'t> {
         let next = self.text(1);
         (self.is_identifier(1) && !is_keyword(next) && !matches!(next, "const" | "volatile"))
             || (matches!(next, "&" | "&&" | "*") && self.is_identifier(2) && self.text(3) != "(")
+            // `A&&... a`: only a type's pack expansion is written so.
+            || (matches!(next, "&" | "&&" | "*" | "...") && self.text(2) == "..." || next == "...")
+                && self.alone
     }
 
     /// Whether the class being defined's constructor (`X(`) starts here.

@@ -2,10 +2,12 @@
 //! each lowered as the compiler's build runs it.
 
 use uast_core::Span;
-use uast_semantic::{Expression, ExpressionKind as K, Literal, Statement, ValueType};
+use uast_semantic::{
+    BinaryOp, Expression, ExpressionKind as K, Literal, Signedness, Statement, ValueType,
+};
 
 use super::body::Result;
-use super::conversions::address_integer;
+use super::conversions::{address_integer, binary, constant};
 use super::{Body, LowerError, Operand};
 use crate::sema::{Builtin, Type};
 
@@ -56,6 +58,13 @@ impl Body<'_, '_> {
             ("__builtin_assume", 1) => {
                 let a = args.into_iter().next().expect("one argument");
                 self.value(a, at)?;
+                Operand::Value(unit(), void)
+            }
+            // A promise that two objects do not overlap: nothing runs.
+            ("__builtin_assume_separate_storage", 2) => {
+                for a in args {
+                    self.value(a, at)?;
+                }
                 Operand::Value(unit(), void)
             }
             // The pointer, which the alignment is only a promise about.
@@ -139,6 +148,85 @@ impl Body<'_, '_> {
                     at,
                 );
                 Operand::Value(self.kept(call, address_integer(), out), size_t)
+            }
+            // Integer addition and subtraction that stop at the type's
+            // bounds rather than wrap.
+            ("__builtin_elementwise_add_sat" | "__builtin_elementwise_sub_sat", 2) => {
+                let mut a = args.into_iter();
+                let (x, t) = self.value(a.next().expect("two"), at)?;
+                let vt = self.scalar_of(t, at)?;
+                let x = self.kept(x, vt, out);
+                let y = self.value_as(a.next().expect("two"), t, at, out)?;
+                let y = self.kept(y, vt, out);
+                let ValueType::Fixed { bits, signedness } = vt else {
+                    return Err(self.unsupported(at, &format!("`{name}` of a vector")));
+                };
+                let add = name.contains("add");
+                let op = if add {
+                    BinaryOp::Add
+                } else {
+                    BinaryOp::Subtract
+                };
+                let r = self.temporary();
+                out.push(Statement::Let {
+                    name: r.clone(),
+                    value_type: Some(vt),
+                    value: binary(op, x.clone(), y.clone()),
+                    span: self.span(at),
+                });
+                let result = super::conversions::name(&r);
+                let c = |i: i128| constant(i, vt, at);
+                let (overflow, bound) = match signedness {
+                    // Unsigned: a sum below an operand wrapped past the
+                    // top; a difference with the subtrahend larger, past 0.
+                    Signedness::Unsigned if add => (
+                        binary(BinaryOp::Less, result.clone(), x.clone()),
+                        // The top, every bit set, as wide as 128 bits.
+                        Expression::new(
+                            K::Literal(Literal::Fixed {
+                                value: (u128::MAX >> (128 - u32::from(bits))).to_string(),
+                                bits,
+                                signedness,
+                            }),
+                            Span::EMPTY,
+                        ),
+                    ),
+                    Signedness::Unsigned => (binary(BinaryOp::Less, x.clone(), y.clone()), c(0)?),
+                    // Signed: the result's sign differs from what both
+                    // operands' signs (for a sum) or the minuend's (for a
+                    // difference, when the operands differ in sign) say;
+                    // it stops at the bound on the minuend's side.
+                    Signedness::Signed => {
+                        let xr = binary(BinaryOp::BitXor, x.clone(), result.clone());
+                        let other = if add {
+                            binary(BinaryOp::BitXor, y.clone(), result.clone())
+                        } else {
+                            binary(BinaryOp::BitXor, x.clone(), y.clone())
+                        };
+                        let overflow =
+                            binary(BinaryOp::Less, binary(BinaryOp::BitAnd, xr, other), c(0)?);
+                        let max = ((1u128 << (bits - 1)) - 1) as i128;
+                        // MIN is MAX + 1 wrapped, and MAX + (x < 0) picks it.
+                        let negative = Expression::new(
+                            K::Convert {
+                                to: vt,
+                                value: Box::new(binary(BinaryOp::Less, x.clone(), c(0)?)),
+                            },
+                            Span::EMPTY,
+                        );
+                        (overflow, binary(BinaryOp::Add, c(max)?, negative))
+                    }
+                };
+                out.push(Statement::If {
+                    condition: overflow,
+                    then_body: vec![Statement::Assign {
+                        name: r.clone(),
+                        value: bound,
+                        span: self.span(at),
+                    }],
+                    else_body: vec![],
+                });
+                Operand::Value(result, t)
             }
             _ => return Ok(None),
         };

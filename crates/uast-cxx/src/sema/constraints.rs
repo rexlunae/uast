@@ -21,7 +21,12 @@ impl Sema {
             return true;
         };
         let ctx = Context::new(e, Some(Rc::new(env.clone())));
-        self.holds(tokens, &ctx)
+        // The names of a requires-expression or body being typed are not
+        // in scope in another declaration's constraint.
+        let outer = std::mem::take(&mut self.named_types);
+        let holds = self.holds(tokens, &ctx);
+        self.named_types = outer;
+        holds
     }
 
     /// Whether the template `e` was declared with a constraint.
@@ -71,12 +76,15 @@ impl Sema {
             env.bindings.insert(*p, a.clone());
         }
         let ctx = Context::new(concept, Some(Rc::new(env)));
+        // Names a requires-expression around the concept-id gives are not
+        // in scope in the concept's definition.
+        let outer = std::mem::take(&mut self.named_types);
         let holds = self.holds(tokens, &ctx);
+        self.named_types = outer;
         let t = self.intern(Type::Builtin(super::Builtin::Bool));
         Ok(Value::Integer(holds as i128, t))
     }
 
-    /// Whether a constraint's tokens hold in `ctx`.
     /// Whether a constraint holds, as [`Sema::holds`]; for a nested
     /// requirement.
     pub(crate) fn holds_constraint(&mut self, tokens: Tokens, ctx: &Context) -> bool {
@@ -148,7 +156,45 @@ impl Sema {
 
     /// The parts of `tokens` between the `op`s outside brackets and
     /// template argument lists.
-    fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
+    pub(crate) fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
+        self.split_top_except(tokens, op, &std::collections::HashSet::new())
+    }
+
+    /// The items of a braced list, `tokens` between its braces: split at
+    /// the commas outside brackets and template argument lists, where a
+    /// `<` after an unqualified name that `scope` sees as no template is
+    /// a comparison (`{n < 2, 3 > 2}`).
+    pub(crate) fn split_items(&mut self, tokens: Tokens, scope: EntityId) -> Vec<Tokens> {
+        let mut comparisons = std::collections::HashSet::new();
+        for i in tokens.clone() {
+            if !self.tokens[i].is("<")
+                || i == tokens.start
+                || self.tokens[i - 1].kind != crate::TokenKind::Identifier
+                || i - 1 > tokens.start && matches!(&*self.tokens[i - 2].text, "::" | "." | "->")
+            {
+                continue;
+            }
+            let name = self.tokens[i - 1].text.clone();
+            let found: Vec<EntityId> = self
+                .lookup(&name, scope)
+                .into_iter()
+                .flat_map(|f| self.follow(f))
+                .collect();
+            if !found.is_empty() && !found.iter().any(|f| self.is_template_entity(*f)) {
+                comparisons.insert(i);
+            }
+        }
+        self.split_top_except(tokens, ",", &comparisons)
+    }
+
+    /// [`split_top`](Self::split_top), with the `<`s at `comparisons`
+    /// read as operators.
+    fn split_top_except(
+        &self,
+        tokens: Tokens,
+        op: &str,
+        comparisons: &std::collections::HashSet<usize>,
+    ) -> Vec<Tokens> {
         let mut out = vec![];
         let mut depth = 0i32;
         // Template argument lists: a `<` after a name opens one.
@@ -160,6 +206,7 @@ impl Sema {
                 ")" | "]" | "}" => depth -= 1,
                 "<" if depth == 0
                     && i > tokens.start
+                    && !comparisons.contains(&i)
                     && self.tokens[i - 1].kind == crate::TokenKind::Identifier
                     && self.closes_angle(i, tokens.end) =>
                 {

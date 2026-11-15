@@ -164,7 +164,7 @@ impl Sema {
         let mut t = self.resolve_type(&ty, &ctx);
         // `T x[] = {...}`: the bound is the initializer's count.
         if let Some(init) = init
-            && let Some(bounded) = self.bounded_by_initializer(t, init)
+            && let Some(bounded) = self.bounded_by_initializer(t, init, ctx.scope)
         {
             t = bounded;
         }
@@ -185,7 +185,12 @@ impl Sema {
     /// An array of unknown bound given its bound by an initializer: the
     /// count of a braced list's items, or a string's characters and its
     /// terminator.
-    fn bounded_by_initializer(&mut self, t: TypeId, init: Tokens) -> Option<TypeId> {
+    fn bounded_by_initializer(
+        &mut self,
+        t: TypeId,
+        init: Tokens,
+        scope: EntityId,
+    ) -> Option<TypeId> {
         let c = self.canonical(t);
         let (u, constant, volatile) = match *self.ty(c) {
             Type::Qualified {
@@ -213,25 +218,13 @@ impl Sema {
             None
         };
         let size = match inner {
-            Some(r) => {
-                let mut count = 0u64;
-                let mut depth = 0i32;
-                let mut item = false;
-                for i in r {
-                    match &*self.tokens[i].text {
-                        "(" | "[" | "{" => depth += 1,
-                        ")" | "]" | "}" => depth -= 1,
-                        "," if depth == 0 => {
-                            count += item as u64;
-                            item = false;
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    item = true;
-                }
-                count + item as u64
-            }
+            // Its items, around template argument lists; a trailing `,`
+            // ends the last.
+            Some(r) => self
+                .split_items(r, scope)
+                .into_iter()
+                .filter(|item| !item.is_empty())
+                .count() as u64,
             None if init
                 .clone()
                 .all(|i| self.tokens[i].kind == TokenKind::String) =>
@@ -390,6 +383,20 @@ impl Sema {
         }
         let mut out = vec![];
         for s in scopes {
+            // An associated class's friends defined in it.
+            if self.record(s).is_some() {
+                let def = self.definition(s).unwrap_or(s);
+                self.instantiate_members(def);
+                for f in self.entity(def).children.clone() {
+                    if self.is_hidden_friend(f)
+                        && *self.entity(f).name == *name
+                        && !out.contains(&f)
+                    {
+                        out.push(f);
+                    }
+                }
+                continue;
+            }
             if !matches!(
                 self.entity(s).kind,
                 EntityKind::Namespace { .. } | EntityKind::Unit
@@ -405,6 +412,19 @@ impl Sema {
             }
         }
         out
+    }
+
+    /// Whether a function is a friend defined in its class, or made from
+    /// one.
+    pub(crate) fn is_hidden_friend(&self, f: EntityId) -> bool {
+        let mut e = Some(f);
+        while let Some(x) = e {
+            if self.hidden_friends.contains(&x) {
+                return true;
+            }
+            e = self.entity(x).pattern;
+        }
+        false
     }
 
     /// The function a call picks among candidates, and the call's type.
@@ -1039,6 +1059,18 @@ impl Sema {
         }
         match (self.ty(tu).clone(), self.ty(fu).clone()) {
             (Type::Pointer(t), Type::Pointer(f)) => self.qualifies(t, f, all_const && tc),
+            // An array's qualifiers are its elements': the same level.
+            (Type::IncompleteArray(t), Type::IncompleteArray(f)) => self.qualifies(t, f, all_const),
+            (
+                Type::ConstantArray {
+                    element: t,
+                    size: n,
+                },
+                Type::ConstantArray {
+                    element: f,
+                    size: m,
+                },
+            ) if n == m => self.qualifies(t, f, all_const),
             _ => false,
         }
     }
@@ -1222,6 +1254,15 @@ impl Typer<'_> {
             }
         }
         let s = self.sema();
+        // A class object takes part as the one type it converts to.
+        let au = match s.record_of(au) {
+            Some(_) => s.sole_conversion(a.0, a.1).unwrap_or(au),
+            None => au,
+        };
+        let bu = match s.record_of(bu) {
+            Some(_) => s.sole_conversion(b.0, b.1).unwrap_or(bu),
+            None => bu,
+        };
         let at = s.ty(au).clone();
         let bt = s.ty(bu).clone();
         let v = match op {
@@ -2176,11 +2217,45 @@ fn string_length(text: &str) -> u64 {
         let inner = inner.rfind(')').map(|i| &inner[..i]).unwrap_or(inner);
         return inner.len() as u64;
     }
+    // A narrow string's elements are its bytes, as the lowering stores
+    // them; a wide one's, its characters.
+    let prefix = &text[..open];
+    let narrow = !(prefix.ends_with('u') || prefix.ends_with('U') || prefix.ends_with('L'));
+    if narrow {
+        return crate::string_literal::string_bytes(text).len() as u64;
+    }
     let mut n = 0;
-    let mut chars = body.chars();
+    let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\' {
-            chars.next();
+        if c != '\\' {
+            n += 1;
+            continue;
+        }
+        match chars.next() {
+            // `\x41`: every hexadecimal digit after it.
+            Some('x') => {
+                while chars.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                    chars.next();
+                }
+            }
+            // `\101`: up to three octal digits.
+            Some(d) if d.is_digit(8) => {
+                for _ in 0..2 {
+                    if chars.peek().is_some_and(|c| c.is_digit(8)) {
+                        chars.next();
+                    }
+                }
+            }
+            // `\u00e9`, `\U0001f600`: one character.
+            Some(u @ ('u' | 'U')) => {
+                let digits = if u == 'u' { 4 } else { 8 };
+                for _ in 0..digits {
+                    if chars.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                        chars.next();
+                    }
+                }
+            }
+            _ => {}
         }
         n += 1;
     }

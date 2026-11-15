@@ -156,6 +156,7 @@ impl Sema {
             }
             TypeName::Pack(inner) => self.resolve_type(inner, ctx),
             TypeName::Transform(name, tokens) => self.transform(name, tokens.clone(), ctx),
+            TypeName::Resolved(t) => *t,
         }
     }
 
