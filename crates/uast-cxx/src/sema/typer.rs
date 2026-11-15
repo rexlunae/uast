@@ -658,6 +658,12 @@ impl Sema {
             let ctx0 = Context::new(f, Some(Rc::new(deduce_env)));
             for (i, p) in ft.parameters.iter().enumerate() {
                 if let TypeName::Pack(inner) = &p.ty {
+                    // Packs the explicit arguments gave already have their
+                    // elements: `f<bool, int>(5, 4)` converts 5 to bool.
+                    let named = self.packs_of_type(inner, &ctx0);
+                    if !named.is_empty() && named.iter().all(|(q, _)| bindings.contains_key(q)) {
+                        break;
+                    }
                     let pattern = self.resolve_type(inner, &ctx0);
                     let mut items: HashMap<EntityId, Vec<Arg>> = HashMap::new();
                     for a in args.get(i..).unwrap_or(&[]) {
@@ -748,19 +754,7 @@ impl Sema {
         let mut types: Vec<(TypeId, bool)> = vec![];
         for p in &ft.parameters {
             if let TypeName::Pack(inner) = &p.ty {
-                let packs = self.packs_of_type(inner, &ctx);
-                let n = packs.first().map(|(_, n)| *n).unwrap_or(0);
-                for k in 0..n {
-                    let mut e = ctx.env.as_ref().map(|e| (**e).clone()).unwrap_or_default();
-                    for (q, _) in &packs {
-                        if let Some(Arg::Pack(items)) =
-                            ctx.env.as_ref().and_then(|e| e.get(*q)).cloned()
-                            && let Some(item) = items.get(k)
-                        {
-                            e.bindings.insert(*q, item.clone());
-                        }
-                    }
-                    let t = self.resolve_type(inner, &Context::new(f, Some(Rc::new(e))));
+                for t in self.pack_element_types(inner, &ctx) {
                     types.push((t, false));
                 }
                 continue;
@@ -801,6 +795,26 @@ impl Sema {
             return None;
         }
         Some((ranks, result, ctx.env.clone()))
+    }
+
+    /// The types a function parameter pack's pattern `inner` gives, one for
+    /// each element of the packs it names, as `ctx` binds them.
+    pub(crate) fn pack_element_types(&mut self, inner: &TypeName, ctx: &Context) -> Vec<TypeId> {
+        let packs = self.packs_of_type(inner, ctx);
+        let n = packs.first().map(|(_, n)| *n).unwrap_or(0);
+        let mut out = vec![];
+        for k in 0..n {
+            let mut e = ctx.env.as_ref().map(|e| (**e).clone()).unwrap_or_default();
+            for (q, _) in &packs {
+                if let Some(Arg::Pack(items)) = ctx.env.as_ref().and_then(|e| e.get(*q)).cloned()
+                    && let Some(item) = items.get(k)
+                {
+                    e.bindings.insert(*q, item.clone());
+                }
+            }
+            out.push(self.resolve_type(inner, &Context::new(ctx.scope, Some(Rc::new(e)))));
+        }
+        out
     }
 
     /// The pack parameters a type names, with their lengths.

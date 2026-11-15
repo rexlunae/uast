@@ -586,10 +586,17 @@ impl Evaluator<'_> {
             // stringized macro argument is indexed.
             TokenKind::String if token.text.starts_with('"') || token.text.starts_with("u8") => {
                 let mut bytes = vec![];
+                // A `u8` piece makes the whole literal's elements char8_t.
+                let mut utf8 = false;
                 while self.pos < self.end && self.sema.tokens[self.pos].kind == TokenKind::String {
-                    bytes.extend(crate::string_literal::string_bytes(
-                        &self.sema.tokens[self.pos].text,
-                    ));
+                    let text = &self.sema.tokens[self.pos].text;
+                    let prefix = &text[..text.find('"').unwrap_or(0)];
+                    match prefix.strip_suffix('R').unwrap_or(prefix) {
+                        "" => {}
+                        "u8" => utf8 = true,
+                        _ => return Err(EvalError::Unknown),
+                    }
+                    bytes.extend(crate::string_literal::string_bytes(text));
                     self.pos += 1;
                 }
                 if !self.at("[") || self.dry {
@@ -605,6 +612,10 @@ impl Evaluator<'_> {
                     .ok()
                     .and_then(|i| bytes.get(i))
                     .ok_or(EvalError::Unknown)?;
+                if utf8 {
+                    let t = self.sema.intern(Type::Builtin(Builtin::Char8));
+                    return Ok(Value::Integer(i128::from(*b), t));
+                }
                 let t = self.sema.intern(Type::Builtin(Builtin::Char));
                 return Ok(Value::Integer(i128::from(*b as i8), t));
             }
@@ -989,15 +1000,26 @@ impl Evaluator<'_> {
         let ctx = self.ctx.clone();
         let mut found = self.sema.resolve_name(&name, &ctx);
         // An enumeration or class named by its declaration is a type:
-        // `E(1)` is a functional cast.
+        // `E(1)` is a functional cast. A function its scope declares by
+        // the same name hides it, so the name calls that function.
         if let Some((Found::Entity(e), q)) = found.clone()
             && matches!(
                 self.sema.entity(e).kind,
                 EntityKind::Enumeration(_) | EntityKind::Record(_)
             )
         {
-            let t = self.sema.type_of_found(Found::Entity(e), q.clone());
-            found = Some((Found::Type(t), q));
+            let function = self
+                .sema
+                .overloads(e)
+                .into_iter()
+                .find(|&g| matches!(self.sema.entity(g).kind, EntityKind::Function(_)));
+            found = match function {
+                Some(f) => Some((Found::Entity(f), q)),
+                None => Some((
+                    Found::Type(self.sema.type_of_found(Found::Entity(e), q.clone())),
+                    q,
+                )),
+            };
         }
         match found {
             Some((Found::Entity(e), _)) => {

@@ -204,14 +204,20 @@ impl Sema {
         for (i, p) in ft.parameters.iter().enumerate() {
             // A function parameter pack, last: the rest of the values, as
             // its elements and their count, which `rest...` expands.
-            if matches!(p.ty, TypeName::Pack(_)) {
+            if let TypeName::Pack(inner) = &p.ty {
                 if i + 1 != ft.parameters.len() {
                     return Err(EvalError::Unknown);
                 }
                 let rest = values.get(i..).unwrap_or(&[]);
+                // Each element converted to its own parameter's type.
+                let types = self.pack_element_types(inner, ctx);
+                if types.len() != rest.len() {
+                    return Err(EvalError::Unknown);
+                }
                 if let Some(n) = &p.name {
-                    for (k, v) in rest.iter().enumerate() {
-                        locals.push((super::pack_element(n, k), *v));
+                    for (k, (v, t)) in rest.iter().zip(types).enumerate() {
+                        let v = self.convert_to(*v, t)?;
+                        locals.push((super::pack_element(n, k), v));
                     }
                     let size_t = self.intern(Type::Builtin(super::Builtin::UnsignedLong));
                     locals.push((

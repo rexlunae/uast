@@ -1187,12 +1187,7 @@ fn inner_of(tokens: &[crate::Token], range: Tokens) -> Tokens {
 /// arguments, and the expressions in it (`decltype(C)`).
 fn type_identifiers(tokens: &[crate::Token], t: &TypeName, out: &mut Vec<Rc<str>>) {
     let words = |range: &Tokens, out: &mut Vec<Rc<str>>| {
-        out.extend(
-            tokens[range.clone()]
-                .iter()
-                .filter(|t| t.kind == TokenKind::Identifier)
-                .map(|t| t.text.clone()),
-        )
+        expression_identifiers(&tokens[range.clone()], out)
     };
     match t {
         TypeName::Named(n) | TypeName::Elaborated(_, n) => name_identifiers(tokens, n, out),
@@ -1237,15 +1232,100 @@ fn name_identifiers(tokens: &[crate::Token], n: &Name, out: &mut Vec<Rc<str>>) {
 fn argument_identifiers(tokens: &[crate::Token], a: &TemplateArgument, out: &mut Vec<Rc<str>>) {
     match a {
         TemplateArgument::Type(t) => type_identifiers(tokens, t, out),
-        TemplateArgument::Expression(range) => out.extend(
-            tokens[range.clone()]
-                .iter()
-                .filter(|t| t.kind == TokenKind::Identifier)
-                .map(|t| t.text.clone()),
-        ),
+        TemplateArgument::Expression(range) => expression_identifiers(&tokens[range.clone()], out),
         // An expansion inside is expanded by its own `...`.
         TemplateArgument::Pack(_) => {}
     }
+}
+
+/// The identifiers an expression's tokens name, leaving out those an
+/// expansion inside it consumes: an item followed by its own `...` (or a
+/// fold), and the operand of `sizeof...`. Those packs are expanded there,
+/// not by a `...` around the expression.
+fn expression_identifiers(tokens: &[crate::Token], out: &mut Vec<Rc<str>>) {
+    let mut start = 0;
+    while start < tokens.len() {
+        // One comma-separated item at this level.
+        let mut end = start;
+        let mut expansion = false;
+        while end < tokens.len() && tokens[end].text.as_ref() != "," {
+            match tokens[end].text.as_ref() {
+                "..." if end == 0 || tokens[end - 1].text.as_ref() != "sizeof" => {
+                    expansion = true;
+                    end += 1;
+                }
+                _ => end = group_end(tokens, end).unwrap_or(end) + 1,
+            }
+        }
+        if !expansion {
+            let mut i = start;
+            while i < end {
+                let t = &tokens[i];
+                if t.text.as_ref() == "sizeof"
+                    && tokens.get(i + 1).is_some_and(|t| t.text.as_ref() == "...")
+                {
+                    // `sizeof...(X)` or `sizeof...X`: the count of X.
+                    i = match tokens.get(i + 2) {
+                        Some(t) if t.text.as_ref() == "(" => {
+                            group_end(tokens, i + 2).unwrap_or(i + 2) + 1
+                        }
+                        _ => i + 3,
+                    };
+                    continue;
+                }
+                if t.kind == TokenKind::Identifier {
+                    out.push(t.text.clone());
+                }
+                match group_end(tokens, i) {
+                    Some(close) if close > i => {
+                        expression_identifiers(&tokens[i + 1..close], out);
+                        i = close + 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+        }
+        start = end + 1;
+    }
+}
+
+/// Where a bracketed group opening at `open` closes: `(`, `[` and `{`, and
+/// a `<` after a name when a `>` closes it before its enclosing group does.
+fn group_end(tokens: &[crate::Token], open: usize) -> Option<usize> {
+    let opener = tokens.get(open)?.text.as_ref();
+    let angle = opener == "<" && open > 0 && tokens[open - 1].kind == TokenKind::Identifier;
+    if !matches!(opener, "(" | "[" | "{") && !angle {
+        return None;
+    }
+    let mut stack: Vec<&str> = vec![];
+    let mut i = open;
+    while i < tokens.len() {
+        let text = tokens[i].text.as_ref();
+        match text {
+            "(" | "[" | "{" => stack.push(text),
+            "<" if i > 0 && tokens[i - 1].kind == TokenKind::Identifier => stack.push("<"),
+            ")" | "]" | "}" => {
+                // Unclosed angles inside were comparisons.
+                while stack.last() == Some(&"<") {
+                    stack.pop();
+                }
+                stack.pop()?;
+            }
+            ">" | ">>" => {
+                for _ in 0..text.len() {
+                    if stack.last() == Some(&"<") {
+                        stack.pop();
+                    }
+                }
+            }
+            _ => {}
+        }
+        if stack.is_empty() {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Whether clang's printer puts a space between two tokens.

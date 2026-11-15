@@ -3210,3 +3210,77 @@ int main() { return content::RendererMain({3}) + l10n::Locale(5, true).n + globa
 "#,
     );
 }
+
+#[test]
+fn functions_hide_classes_of_their_name_in_constant_calls() {
+    // `struct hook` and `hook()` in one scope: the call names the function.
+    same(
+        "function_hides_class",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+struct hook {};
+constexpr int hook(int x) { return x + 7; }
+enum shade { dark };
+constexpr int shade(int x) { return x * 3; }
+int main() { return Value<hook(1)>::v + Value<shade(2)>::v; }
+"#,
+    );
+}
+
+#[test]
+fn constant_function_packs_convert_each_element_to_its_type() {
+    // `Byte<Ts>... xs` holds unsigned chars, so 257 is 1 inside.
+    same(
+        "pack_element_types",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+template<class> using Byte = unsigned char;
+constexpr int take(int n) { return n; }
+constexpr int take(int a, int b) { return a * 10 + b; }
+template<class... Ts> constexpr int packed(Byte<Ts>... xs) { return take(xs...); }
+template<class... Ts> constexpr int mixed(Ts... xs) { return take(xs...); }
+constexpr int one = packed<int>(300) == 44;
+constexpr int two = packed<int, long>(258, 259) == 23;
+constexpr int three = mixed<bool, int>(5, 4);
+int main() { return Value<one>::v + Value<two>::v * 2 + Value<three>::v * 4; }
+"#,
+    );
+}
+
+#[test]
+fn utf8_string_literal_elements_are_unsigned_char8() {
+    // `u8"\xFF"[0]` is the char8_t 255, and chooses a char8_t overload.
+    same(
+        "utf8_literal_elements",
+        r#"
+template<int N> struct Value { static constexpr int v = N; };
+constexpr int pick(char) { return 1; }
+constexpr int pick(char8_t) { return 2; }
+int main() { return Value<u8"\xFF"[0] == 255>::v + Value<pick(u8"x"[0])>::v * 2 + Value<pick("x"[0])>::v * 4 + Value<"a" u8"\xFE"[1] == 254>::v * 8; }
+"#,
+    );
+}
+
+#[test]
+fn packs_an_inner_expansion_consumes_are_not_expanded_again() {
+    // `count(Ts{}...)` and `sizeof...(Ts)` expand Ts themselves, so the
+    // outer `...` expands only Us.
+    same(
+        "inner_expansions",
+        r#"
+int count(...);
+template<class A, class B> struct Pair {};
+template<class... T> struct List { static constexpr int size = sizeof...(T); };
+template<class... Ts> struct Outer {
+    template<class... Us> using type = List<Pair<decltype(count(Ts{}...)), Us>...>;
+    template<class... Us> using sized = List<Pair<Us, char[sizeof...(Ts)]>...>;
+    template<class... Us> using counted = List<Pair<Ts, char[sizeof...(Us)]>...>;
+};
+int main() {
+    return Outer<int, char>::type<long>::size
+        + Outer<int, char>::sized<long, short, int>::size * 2
+        + Outer<int, char, bool>::counted<long>::size * 10;
+}
+"#,
+    );
+}
