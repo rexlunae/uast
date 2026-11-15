@@ -28,6 +28,7 @@ mod fold;
 mod found;
 mod function;
 mod function_kind;
+mod inherited_constructors;
 mod instantiate;
 mod interpreter;
 mod layout;

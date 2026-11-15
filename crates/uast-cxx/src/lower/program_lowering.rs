@@ -331,6 +331,7 @@ impl<'s> ProgramLowering<'s> {
         let what = match kind {
             PendingKind::DefaultDestructor => "default_destructor",
             PendingKind::MemberInitializer => "default_member_initializer",
+            PendingKind::BaseDefaultConstructor => "base_default_constructor",
             _ => "default_constructor",
         };
         let key = FunctionKey {

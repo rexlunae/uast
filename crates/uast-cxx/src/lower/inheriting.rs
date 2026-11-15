@@ -13,71 +13,66 @@ use uast_semantic::{
 use super::body::{Result, Returns, THIS};
 use super::{Body, Init, LowerError, Lvalue, Pending, ProgramLowering};
 use crate::sema::{Context, EntityId, EntityKind, TypeId};
-use crate::syntax::{TypeName, UnqualifiedName};
+use crate::syntax::TypeName;
 
 impl<'p, 's> Body<'p, 's> {
     /// The constructors class `def` inherits, each with the direct base
-    /// it comes through: that base's own and those it inherits in turn,
-    /// less those with the parameters of one `def` declares.
+    /// it comes through.
     pub(crate) fn inherited_constructors(&mut self, def: EntityId) -> Vec<(EntityId, EntityId)> {
-        let mut out = vec![];
-        let bases: Vec<EntityId> = self
-            .p
-            .sema
-            .bases(def)
-            .iter()
-            .copied()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .filter_map(|b| self.class_definition(b))
-            .collect();
-        for u in self.p.sema.entity(def).children.clone() {
-            if !crate::sema::inherits_constructors(self.p.sema, u) {
-                continue;
+        self.p.sema.inherited_constructors(def)
+    }
+
+    /// The classes a constructor `f` that `class` inherits passes through,
+    /// from its direct base to `f`'s own class, each with whether it is a
+    /// virtual base of the one before.
+    pub(crate) fn inheritance_chain(
+        &mut self,
+        class: EntityId,
+        f: EntityId,
+    ) -> Option<Vec<(EntityId, bool)>> {
+        let owner = self.p.sema.entity(f).parent?;
+        let mut chain = vec![];
+        let mut at = class;
+        while at != owner {
+            let via = self
+                .inherited_constructors(at)
+                .into_iter()
+                .find(|(g, _)| *g == f)
+                .map(|(_, v)| v)?;
+            let bases = self.p.sema.bases(at).iter().copied().collect::<Vec<_>>();
+            let flags = self.p.sema.virtual_flags(at);
+            let mut virtual_edge = false;
+            for (i, b) in bases.into_iter().enumerate() {
+                if self.class_definition(b) == Some(via) {
+                    virtual_edge = flags.get(i).copied().unwrap_or(false);
+                }
             }
-            let EntityKind::Using(d) = self.p.sema.entity(u).kind.clone() else {
-                continue;
-            };
-            let Some(UnqualifiedName::Identifier(named)) =
-                d.name.parts.last().map(|p| p.name.clone())
-            else {
-                continue;
-            };
-            let Some(via) = bases
-                .iter()
-                .copied()
-                .find(|b| self.p.sema.entity(*b).name == named)
-            else {
-                continue;
-            };
-            for f in self.constructors(via) {
-                out.push((f, via));
-            }
-            for (f, _) in self.inherited_constructors(via) {
-                out.push((f, via));
-            }
+            chain.push((via, virtual_edge));
+            at = via;
         }
-        // A constructor declared with the same parameters hides one
-        // inherited.
-        let own: Vec<Option<Vec<TypeId>>> = self
-            .constructors(def)
-            .into_iter()
-            .map(|c| self.parameter_types(c))
-            .collect();
-        out.retain(|(f, _)| {
-            let p = self.parameter_types(*f);
-            p.is_none() || !own.contains(&p)
-        });
-        out
+        Some(chain)
+    }
+
+    /// Whether a constructor `class` inherits as `f` reaches its own
+    /// class through a virtual base: made as a subobject, `class` then
+    /// leaves that base to the complete object, and the constructor's
+    /// arguments are not evaluated.
+    pub(crate) fn inherited_through_virtual_base(&mut self, class: EntityId, f: EntityId) -> bool {
+        self.inheritance_chain(class, f)
+            .is_some_and(|chain| chain.iter().any(|(_, v)| *v))
     }
 
     /// Lowers the constructor `class` inherits from base constructor
-    /// `pending.definition` through its base `via`.
+    /// `pending.definition`: the class made as its default constructor
+    /// makes it, except that the base the constructor belongs to is made
+    /// by it. Through a virtual base, the complete object makes the last
+    /// virtual base on the way with the arguments, and the bases between
+    /// are made as their default constructors make them.
     pub(crate) fn inheriting_constructor(
         p: &'p mut ProgramLowering<'s>,
         pending: &Pending,
         class: EntityId,
-        via: EntityId,
+        _via: EntityId,
     ) -> Result<Function> {
         let f = pending.definition;
         let at = p.sema.entity(class).at.unwrap_or(0);
@@ -89,10 +84,15 @@ impl<'p, 's> Body<'p, 's> {
             Some(class_type),
             Returns::Nothing,
         );
+        let chain = body
+            .inheritance_chain(class, f)
+            .ok_or_else(|| LowerError::at(at, "an inherited constructor no base has"))?;
+        // The base made with the arguments: the last virtual base on the
+        // way, or else the direct one.
+        let made = chain.iter().rposition(|(_, v)| *v).unwrap_or(0);
         let def = body.p.sema.with_body(f).unwrap_or(f);
         let env = body.definition_env(f, def, pending.env.clone());
-        // A base's constructor, or the one the base itself inherits.
-        let function = if body.p.sema.entity(f).parent == Some(via) {
+        let function = if made + 1 == chain.len() {
             match body.p.sema.with_body(f) {
                 Some(_) => body.p.function(def, env.clone())?,
                 None => body.p.linked_function(f)?.ok_or_else(|| {
@@ -106,13 +106,8 @@ impl<'p, 's> Body<'p, 's> {
                 })?,
             }
         } else {
-            let next = body
-                .inherited_constructors(via)
-                .into_iter()
-                .find(|(g, _)| *g == f)
-                .map(|(_, v)| v)
-                .ok_or_else(|| LowerError::at(at, "an inherited constructor no base has"))?;
-            body.p.inheriting(via, next, f, pending.env.clone())
+            let (target, next) = (chain[made].0, chain[made + 1].0);
+            body.p.inheriting(target, next, f, pending.env.clone())
         };
         let EntityKind::Function(func) = body.p.sema.entity(def).kind.clone() else {
             return Err(LowerError::at(
@@ -137,7 +132,16 @@ impl<'p, 's> Body<'p, 's> {
             parameters.push(Parameter::new(binding.clone(), vt, Span::EMPTY));
             arguments.push(super::conversions::name(&binding));
         }
-        body.forwarded = Some((via, function, arguments));
+        body.forwarded = vec![(chain[made].0, function, arguments)];
+        // The direct base on the way to a virtual one: as its default
+        // constructor makes it, which leaves the virtual base alone.
+        if made > 0 {
+            let direct = chain[0].0;
+            let default = body
+                .p
+                .implicit(direct, super::PendingKind::BaseDefaultConstructor);
+            body.forwarded.push((direct, default, vec![]));
+        }
         let mut statements = vec![];
         body.member_initializations(class, &HashMap::new(), &mut statements)?;
         statements.push(Statement::Return {
@@ -164,10 +168,10 @@ impl<'p, 's> Body<'p, 's> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
-        let Some((_, function, arguments)) = self.forwarded.take_if(|(via, _, _)| *via == bdef)
-        else {
+        let Some(i) = self.forwarded.iter().position(|(via, _, _)| *via == bdef) else {
             return self.initialize(place, b, init, at, out);
         };
+        let (_, function, arguments) = self.forwarded.remove(i);
         let address = self.address(place);
         // Its tag, as `construct` would store it.
         if self.has_virtual_bases(bdef) {

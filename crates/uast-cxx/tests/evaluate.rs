@@ -2393,6 +2393,65 @@ int main() {
 }
 
 #[test]
+fn inherited_constructors_name_their_base_and_reach_virtual_bases() {
+    // The base a using-declaration names, qualified or through an
+    // alias; a constructor template with the parameters of an inherited
+    // constructor hides nothing; a constructor inherited from a virtual
+    // base is run by the complete object, and as a subobject not at all,
+    // its arguments unevaluated.
+    same(
+        "inheriting_constructors_bases",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 17 + k) % 100003; }
+int ticks = 0;
+int tick() { return ++ticks; }
+namespace a { struct B { int n; B() : n(1) {} B(int x) : n(x + 100) {} }; }
+namespace b { struct B { int n; B() : n(2) {} B(int x) : n(x + 200) {} }; }
+struct Both : a::B, b::B { using b::B::B; };
+struct Plain { int p; Plain() : p(3) {} Plain(int x) : p(x * 3) {} };
+using Alias = Plain;
+struct Aliased : Alias { using Alias::Alias; };
+struct Templated : Plain {
+    using Plain::Plain;
+    template <class T> Templated(int x) : Plain(x + 1000) {}
+};
+struct A { int n; A() : n(1) { note(1); } A(int x) : n(x) { note(2 + x); } };
+struct VB : virtual A { using A::A; int v = 4; };
+struct VC : VB { using VB::VB; };
+struct NoDefault { int m; NoDefault(int x) : m(x) { note(30); } };
+struct ND1 : virtual NoDefault { using NoDefault::NoDefault; ND1() : NoDefault(0) {} };
+struct ND2 : ND1 { using ND1::ND1; };
+struct V { int w; V(int x) : w(x) { note(40 + x); } };
+struct VB2 : virtual V { using V::V; int k = 6; };
+struct VD : VB2 { VD() : V(1), VB2(tick()) { note(ticks); } };
+struct Wide { int w; Wide(int x) : w(x * 2) {} explicit Wide(char* p) : w(*p) {} };
+struct Converted : Wide { using Wide::Wide; };
+int consume(Converted c) { return c.w; }
+int main() {
+    int r = 0;
+    Both both(7);
+    r += both.a::B::n + both.b::B::n * 3;
+    Aliased al(5);
+    r += al.p;
+    Templated tp(4);
+    r += tp.p;
+    VC c(7);
+    r += c.n * 5 + c.v;
+    VB vb(9);
+    r += vb.n + vb.v;
+    ND2 nd(8);
+    r += nd.m * 7;
+    VD vd;
+    r += vd.w * 11 + vd.k + ticks * 13;
+    r += consume(21);
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn streams_shaped_as_libcxx_lays_them_out_run() {
     // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
     // stream deriving from it with a buffer member, `iostream` joining

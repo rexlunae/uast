@@ -224,6 +224,10 @@ impl Body<'_, '_> {
         // first unless a constructor written provides the default one.
         let mut value_init =
             matches!(&init, Init::Parenthesized(items) | Init::Braced(items) if items.is_empty());
+        // Made as a base by the constructor of a class deriving from it,
+        // as its own tag says: its virtual bases are left to that class.
+        // (A delegating constructor's tag is known only as it runs.)
+        let subobject = matches!(&self.subobject_tag, Some(e) if !matches!(e.kind, K::Load { .. }));
         if virtual_bases {
             let tag = match self.subobject_tag.take() {
                 Some(tag) => tag,
@@ -258,16 +262,55 @@ impl Body<'_, '_> {
                 }
             }
         }
+        // A subobject whose inherited constructor would make a virtual
+        // base the complete object makes: neither that constructor nor
+        // its arguments run, only what its default constructor does.
+        let omissible = subobject
+            && inherited
+                .clone()
+                .into_iter()
+                .any(|(f, _)| self.inherited_through_virtual_base(def, f));
+        let mut lowered = vec![];
+        let mark = self.temporaries.len();
         let args = match init {
             Init::Default => vec![],
             // A class with virtual bases is no aggregate.
             Init::Braced(items) if candidates.is_empty() && !virtual_bases => {
                 return self.aggregate(target, def, &items, at, out);
             }
-            Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
-            Init::Expression(r) => vec![self.operand_in(r, out)?],
+            Init::Parenthesized(items) | Init::Braced(items) => {
+                self.arguments(&items, &mut lowered)?
+            }
+            Init::Expression(r) => vec![self.operand_in(r, &mut lowered)?],
             Init::Operand(op, _) => vec![op],
         };
+        if omissible && !args.is_empty() {
+            let mut typed = vec![];
+            for a in &args {
+                typed.push(self.typed(a, at)?);
+            }
+            if let Ok((f, _, _)) = self.p.sema.choose_with_env(&candidates, None, &typed)
+                && inherited.iter().any(|(g, _)| *g == f)
+                && self.inherited_through_virtual_base(def, f)
+            {
+                self.temporaries.truncate(mark);
+                let function = self
+                    .p
+                    .implicit(def, super::PendingKind::BaseDefaultConstructor);
+                let address = self.address(target);
+                out.push(Statement::Evaluate {
+                    value: Expression::new(
+                        K::Call {
+                            function,
+                            arguments: vec![address],
+                        },
+                        self.span(at),
+                    ),
+                });
+                return Ok(());
+            }
+        }
+        out.append(&mut lowered);
         let address = self.address(target);
         if let [single] = args.as_slice()
             && self.elide(single, &address, t, out)
@@ -328,10 +371,7 @@ impl Body<'_, '_> {
         if args.len() == 1 {
             let excluded: Vec<EntityId> = inherited
                 .iter()
-                .filter(|(f, via)| {
-                    let owner = self.p.sema.entity(*f).parent.unwrap_or(*via);
-                    self.copies_or_moves(*f, owner)
-                })
+                .filter(|(f, _)| self.p.sema.inherited_copies(*f))
                 .map(|(f, _)| *f)
                 .collect();
             candidates.retain(|c| !excluded.contains(c));
@@ -858,7 +898,7 @@ impl Body<'_, '_> {
         self.enter_context(def, at, out)?;
         // A complete object's virtual bases first, each once, where its
         // layout puts them.
-        if !layout.virtual_bases.is_empty() {
+        if !layout.virtual_bases.is_empty() && !self.leave_virtual_bases {
             let mut made = vec![];
             for v in self.virtual_base_order(def) {
                 let offset = self.virtual_base_offset(def, v, at)?;

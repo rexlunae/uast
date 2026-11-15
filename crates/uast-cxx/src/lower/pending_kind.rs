@@ -7,6 +7,9 @@ pub(crate) enum PendingKind {
     /// written: its bases and members initialized as their declarations
     /// say.
     DefaultConstructor,
+    /// The same, run only to make the class as a base of one that makes
+    /// its virtual bases itself: those it leaves alone.
+    BaseDefaultConstructor,
     /// The destructor a class has without one written, when its bases or
     /// members must be destroyed: they are, in reverse order.
     DefaultDestructor,
