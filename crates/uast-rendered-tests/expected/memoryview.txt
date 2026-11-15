@@ -210,6 +210,13 @@ set by index b'A\xfe'
 set no whole TypeError memoryview: invalid type for format 'B'
 set float TypeError memoryview: invalid type for format 'B'
 set big ValueError memoryview: invalid value for format 'B'
+index kept (98, 98, 98, b'a')
+index kept out IndexError index out of bounds on dimension 1
+slice whole (b'a', b'ba', (0, 2, 1))
+slice text TypeError slice indices must be integers or None or have an __index__ method
+slice no whole TypeError __index__ returned non-int (type str)
+set kept b'aC\xff'
+set kept big ValueError memoryview: invalid value for format 'B'
 BufferError ('said', 2) ('said', 2) BufferError('said', 2) ['BufferError', 'Exception', 'BaseException'] builtins BufferError
 True False  BufferError() ('p',) ('c',)
 Mine True

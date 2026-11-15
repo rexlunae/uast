@@ -134,6 +134,22 @@ pub(crate) fn identifier(name: &str) -> bool {
         && chars.all(unicode_ident::is_xid_continue)
 }
 
+/// A bound of a slice given as an argument: none for `None`, and
+/// otherwise the whole number it is as an index (an int, an object of a
+/// class deriving from int, or what its `__index__` gives).
+pub(crate) fn slice_bound(i: &mut Interpreter, v: &Value) -> Result<Option<i128>, Exception> {
+    if matches!(v, Value::None) {
+        return Ok(None);
+    }
+    let indexes = int_value(i, v).is_some()
+        || (matches!(v, Value::Object(_)) && i.special_member(v, "__index__")?.is_some());
+    if !indexes {
+        let message = "slice indices must be integers or None or have an __index__ method";
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    crate::library::sys_module::index(i, v).map(Some)
+}
+
 /// The whole number `v` is, without asking it to be one: an int, a bool,
 /// or an object of a class deriving from int (the int it keeps).
 pub(crate) fn int_value(i: &mut Interpreter, v: &Value) -> Option<i128> {

@@ -298,6 +298,66 @@ bytes raising TypeError 'generator' object is not iterable
 bytes text (b'h\xc3\xa9', b'hi', b'h')
 bytes encoding alone TypeError encoding without a string argument
 bytes errors alone TypeError errors without a string argument
+str nothing (True, False, False, False, False, True, False)
+str from (True, True, True, True, False, True)
+str to (True, True, True, True, True)
+str whole numbers (True, True, True, True)
+str far (False, True, True)
+str empty tuple (False, False)
+str from text TypeError slice indices must be integers or None or have an __index__ method
+str from text, tuple TypeError slice indices must be integers or None or have an __index__ method
+str from text, empty tuple TypeError slice indices must be integers or None or have an __index__ method
+str to float TypeError slice indices must be integers or None or have an __index__ method
+str to float, empty tuple TypeError slice indices must be integers or None or have an __index__ method
+str from no whole TypeError __index__ returned non-int (type str)
+str where before what TypeError slice indices must be integers or None or have an __index__ method
+str where before what, tuple TypeError slice indices must be integers or None or have an __index__ method
+str named from TypeError str.startswith() takes no keyword arguments
+str named to, tuple TypeError str.endswith() takes no keyword arguments
+str named what TypeError str.startswith() takes no keyword arguments
+str none given TypeError startswith expected at least 1 argument, got 0
+str none given, end TypeError endswith expected at least 1 argument, got 0
+str four given TypeError endswith expected at most 3 arguments, got 4
+bytes nothing (True, False, False, False, False, True, False)
+bytes from (True, True, True, True, False, True)
+bytes to (True, True, True, True, True)
+bytes whole numbers (True, True, True, True)
+bytes far (False, True, True)
+bytes empty tuple (False, False)
+bytes from text TypeError slice indices must be integers or None or have an __index__ method
+bytes from text, tuple TypeError slice indices must be integers or None or have an __index__ method
+bytes from text, empty tuple TypeError slice indices must be integers or None or have an __index__ method
+bytes to float TypeError slice indices must be integers or None or have an __index__ method
+bytes to float, empty tuple TypeError slice indices must be integers or None or have an __index__ method
+bytes from no whole TypeError __index__ returned non-int (type str)
+bytes where before what TypeError slice indices must be integers or None or have an __index__ method
+bytes where before what, tuple TypeError slice indices must be integers or None or have an __index__ method
+bytes named from TypeError bytes.startswith() takes no keyword arguments
+bytes named to, tuple TypeError bytes.endswith() takes no keyword arguments
+bytes named what TypeError bytes.startswith() takes no keyword arguments
+bytes none given TypeError startswith expected at least 1 argument, got 0
+bytes none given, end TypeError endswith expected at least 1 argument, got 0
+bytes four given TypeError endswith expected at most 3 arguments, got 4
+bytearray nothing (True, False, False, False, False, True, False)
+bytearray from (True, True, True, True, False, True)
+bytearray to (True, True, True, True, True)
+bytearray whole numbers (True, True, True, True)
+bytearray far (False, True, True)
+bytearray empty tuple (False, False)
+bytearray from text TypeError slice indices must be integers or None or have an __index__ method
+bytearray from text, tuple TypeError slice indices must be integers or None or have an __index__ method
+bytearray from text, empty tuple TypeError slice indices must be integers or None or have an __index__ method
+bytearray to float TypeError slice indices must be integers or None or have an __index__ method
+bytearray to float, empty tuple TypeError slice indices must be integers or None or have an __index__ method
+bytearray from no whole TypeError __index__ returned non-int (type str)
+bytearray where before what TypeError slice indices must be integers or None or have an __index__ method
+bytearray where before what, tuple TypeError slice indices must be integers or None or have an __index__ method
+bytearray named from TypeError bytearray.startswith() takes no keyword arguments
+bytearray named to, tuple TypeError bytearray.endswith() takes no keyword arguments
+bytearray named what TypeError bytearray.startswith() takes no keyword arguments
+bytearray none given TypeError startswith expected at least 1 argument, got 0
+bytearray none given, end TypeError endswith expected at least 1 argument, got 0
+bytearray four given TypeError endswith expected at most 3 arguments, got 4
 BytesIO bytes b'ab'
 write bytes 2
 BytesIO bytearray b'ab'

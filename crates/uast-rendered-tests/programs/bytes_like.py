@@ -227,6 +227,43 @@ attempt('bytes text', lambda: (bytes('h\xe9', 'utf-8'), bytes('hi', encoding='as
 attempt('bytes encoding alone', lambda: bytes(b'hi', 'ascii'))
 attempt('bytes errors alone', lambda: bytes(b'hi', errors='strict'))
 
+
+# startswith and endswith take what to look for and where by position
+# only, read where before they look, and find nothing, not even nothing,
+# from after where they look to.
+class Kept(int):
+    def __int__(self):
+        return 0
+
+
+for subject, a, x, e in (('abc', 'a', 'x', ''), (b'abc', b'a', b'x', b''), (bytearray(b'abc'), b'a', b'x', b'')):
+    kind = type(subject).__name__
+    whole = bytes(subject) if kind == 'bytearray' else subject
+    b, c, bc, ab = whole[1:2], whole[2:3], whole[1:3], whole[0:2]
+    attempt(kind + ' nothing', lambda: (subject.startswith(e, 3), subject.startswith(e, 4), subject.endswith(e, 5), subject.startswith(e, 2, 1), subject.endswith(e, 2, 1), subject.endswith(e, 2, 2), subject.startswith((e,), 2, 1)))
+    attempt(kind + ' from', lambda: (subject.startswith(b, 1), subject.startswith((x, b), 1), subject.startswith(bc, -2), subject.startswith(a, -9), subject.startswith(ab, 0, 1), subject.startswith(a, None, None)))
+    attempt(kind + ' to', lambda: (subject.endswith(b, 0, 2), subject.endswith((x, ab), None, -1), subject.endswith(c, 0, 9), subject.endswith(e, 0, -9), subject.endswith((x, c), 1)))
+    attempt(kind + ' whole numbers', lambda: (subject.startswith(b, Whole(1)), subject.endswith(b, Whole(0), Whole(2)), subject.startswith(b, Kept(1)), subject.startswith((x, b), True)))
+    attempt(kind + ' far', lambda: (subject.startswith(e, 10 ** 30), subject.endswith(c, 0, 10 ** 30), subject.startswith(a, -10 ** 30)))
+    attempt(kind + ' empty tuple', lambda: (subject.startswith(()), subject.startswith((), 1, 2)))
+    for label, run in (
+        ('from text', lambda: subject.startswith(a, 'x')),
+        ('from text, tuple', lambda: subject.startswith((a,), 'x')),
+        ('from text, empty tuple', lambda: subject.startswith((), 'x')),
+        ('to float', lambda: subject.endswith(a, 0, 1.5)),
+        ('to float, empty tuple', lambda: subject.endswith((), 0, 1.5)),
+        ('from no whole', lambda: subject.startswith(a, NoWhole())),
+        ('where before what', lambda: subject.startswith(5, 'x')),
+        ('where before what, tuple', lambda: subject.startswith((5,), 'x')),
+        ('named from', lambda: subject.startswith(a, start=1)),
+        ('named to, tuple', lambda: subject.endswith((a,), end=1)),
+        ('named what', lambda: subject.startswith(prefix=a)),
+        ('none given', lambda: subject.startswith()),
+        ('none given, end', lambda: subject.endswith()),
+        ('four given', lambda: subject.endswith(a, 0, 1, 2)),
+    ):
+        attempt('%s %s' % (kind, label), run)
+
 # BytesIO holds and is written what a buffer holds.
 for value in (b'ab', bytearray(b'ab'), memoryview(b'ab'), B(b'ab'), array.array('B', [97, 98]), array.array('H', [1, 2]), None, 'ab', 5, [97], Asked(), memoryview(b'abcd')[::2]):
     attempt('BytesIO %s' % type(value).__name__, lambda: io.BytesIO(value).getvalue())

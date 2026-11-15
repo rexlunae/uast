@@ -423,6 +423,35 @@ attempt('set no whole', lambda: memoryview(bytearray(b'a')).__setitem__(0, NoWho
 attempt('set float', lambda: memoryview(bytearray(b'a')).__setitem__(0, 1.5))
 attempt('set big', lambda: memoryview(bytearray(b'a')).__setitem__(0, Whole(256)))
 
+
+# An object of a class deriving from int is the int it keeps, whatever
+# the class makes of int() of it and of its __index__.
+class Kept(int):
+    def __int__(self):
+        return 0
+
+    def __index__(self):
+        return 0
+
+
+attempt('index kept', lambda: (v[Kept(1)], v[(Kept(1),)], v[Kept(-1)], v[Kept(0):Kept(1)].tobytes()))
+attempt('index kept out', lambda: v[Kept(2)])
+attempt('slice whole', lambda: (v[Whole(0):Whole(1)].tobytes(), v[::Whole(-1)].tobytes(), slice(Whole(0), Kept(2), True).indices(5)))
+attempt('slice text', lambda: v['a':])
+attempt('slice no whole', lambda: v[:NoWhole()])
+
+
+def set_kept():
+    b = bytearray(b'abc')
+    w = memoryview(b)
+    w[Kept(1)] = Kept(67)
+    w.cast('b')[Kept(2)] = Kept(-1)
+    return bytes(b)
+
+
+attempt('set kept', set_kept)
+attempt('set kept big', lambda: memoryview(bytearray(b'a')).__setitem__(0, Kept(256)))
+
 # The error a view raises, and the other plain ones of its kind.
 for cls in (BufferError, ReferenceError, SystemError, StopAsyncIteration, EncodingWarning, PythonFinalizationError):
     try:

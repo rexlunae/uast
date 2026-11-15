@@ -1224,25 +1224,14 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
                     ));
                 }
             };
-            // Only `None` is a bound left out; anything else must be an
-            // integer.
+            // Only `None` is a bound left out; anything else must be a
+            // whole number, as an index is one.
             let mut bounds_given = [None; 3];
             for (at, v) in [&bounds.start, &bounds.stop, &bounds.step]
                 .into_iter()
                 .enumerate()
             {
-                bounds_given[at] = match v {
-                    Value::None => None,
-                    Value::Int(n) => Some(*n),
-                    Value::Bool(b) => Some(i128::from(*b)),
-                    _ => {
-                        return Err(crate::library::helpers::fail(
-                            i,
-                            ErrorKind::Type,
-                            "slice indices must be integers or None or have an __index__ method",
-                        ));
-                    }
-                };
+                bounds_given[at] = crate::library::helpers::slice_bound(i, v)?;
             }
             let [start_given, stop_given, step_given] = bounds_given;
             let step = step_given.unwrap_or(1);

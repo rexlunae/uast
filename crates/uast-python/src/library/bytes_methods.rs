@@ -39,6 +39,8 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
     let own: Option<Body> = match name {
         "decode" => Some(decode),
         "hex" => Some(crate::library::bytes_hex::hex),
+        "startswith" => Some(|i, b, a| affix(i, b, a, true)),
+        "endswith" => Some(|i, b, a| affix(i, b, a, false)),
         "strip" => Some(|i, b, a| strip(i, b, a, true, true)),
         "lstrip" => Some(|i, b, a| strip(i, b, a, true, false)),
         "rstrip" => Some(|i, b, a| strip(i, b, a, false, true)),
@@ -79,9 +81,9 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
                 }
             }));
         }
-        "startswith" | "endswith" | "join" | "replace" | "find" | "rfind" | "index" | "rindex"
-        | "count" | "partition" | "rpartition" | "removeprefix" | "removesuffix" | "center"
-        | "ljust" | "rjust" | "zfill" | "expandtabs" => None,
+        "join" | "replace" | "find" | "rfind" | "index" | "rindex" | "count" | "partition"
+        | "rpartition" | "removeprefix" | "removesuffix" | "center" | "ljust" | "rjust"
+        | "zfill" | "expandtabs" => None,
         _ => return None,
     };
     let name: Rc<str> = name.into();
@@ -313,6 +315,45 @@ fn splitlines(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     Ok(Value::list(out))
 }
 
+/// `startswith` and `endswith`: whether the bytes, or those of them
+/// between the bounds given, start or end with what is given, or with
+/// one of a tuple of them. Each of a tuple is tried as it is reached:
+/// what comes after one that matches is not looked at, so it is not
+/// refused.
+fn affix(i: &mut Interpreter, b: &[u8], a: Arguments, prefix: bool) -> Outcome {
+    let name = if prefix { "startswith" } else { "endswith" };
+    let (wanted, bounds) = str_methods::affix_arguments(i, "bytes", name, &a)?;
+    let within = str_methods::affix_places(bounds, b.len()).map(|places| &b[places]);
+    let candidates = match &wanted {
+        Value::Tuple(t) => t.to_vec(),
+        other => vec![other.clone()],
+    };
+    for candidate in candidates {
+        let affix = match &wanted {
+            Value::Tuple(_) => bytes_required(i, &candidate)?,
+            _ => match bytes_like(i, &candidate)? {
+                Some(affix) => affix,
+                None => {
+                    let class = class_name(i, &candidate);
+                    let message =
+                        format!("{name} first arg must be bytes or a tuple of bytes, not {class}");
+                    return Err(fail(i, ErrorKind::Type, message));
+                }
+            },
+        };
+        if within.is_some_and(|within| {
+            if prefix {
+                within.starts_with(&affix)
+            } else {
+                within.ends_with(&affix)
+            }
+        }) {
+            return Ok(Value::Bool(true));
+        }
+    }
+    Ok(Value::Bool(false))
+}
+
 /// `str`'s method `name` on the bytes as text, with bytes arguments as text
 /// and text results as bytes.
 fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
@@ -324,19 +365,6 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
             format!("a bytes has no member {name}"),
         ));
     };
-    // Of a tuple of affixes each is tried as it is reached: what comes
-    // after one that matches is not looked at, so it is not refused.
-    if let ("startswith" | "endswith", Some(Value::Tuple(affixes))) = (name, a.positional.first()) {
-        for affix in affixes.iter() {
-            let mut positional = vec![Value::str(latin1(&bytes_required(i, affix)?))];
-            positional.extend(a.positional[1..].iter().cloned());
-            let matched = i.call(&found, Arguments::new(positional))?;
-            if i.truth(&matched)? {
-                return Ok(Value::Bool(true));
-            }
-        }
-        return Ok(Value::Bool(false));
-    }
     // `join` takes an iterable of bytes-like objects.
     let positional = if name == "join" {
         vec![Value::list(joined(i, &a)?)]
@@ -438,17 +466,6 @@ fn as_text(i: &mut Interpreter, name: &str, at: usize, v: &Value) -> Result<Valu
                 }
             }
         }
-        ("startswith" | "endswith", 0) => match bytes_like(i, v)? {
-            Some(bytes) => Ok(text(&bytes)),
-            None => {
-                let class = class_name(i, v);
-                Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("{name} first arg must be bytes or a tuple of bytes, not {class}"),
-                ))
-            }
-        },
         // What pads is one byte, of bytes or of a bytearray: no other
         // buffer is taken.
         ("center" | "ljust" | "rjust", 1) => {

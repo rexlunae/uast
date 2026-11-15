@@ -23,11 +23,11 @@ def _name(value):
 
 
 def _whole(value):
-    # The whole number a value is (an int, or what its `__index__`
-    # gives), or None for what is none.
-    if isinstance(value, int):
-        return int(value)
-    if hasattr(type(value), '__index__'):
+    # The whole number a value is as an index (an int, the int an object
+    # of a class deriving from int keeps whatever the class makes of
+    # `int()` of it, or what its `__index__` gives), or None for what is
+    # none.
+    if isinstance(value, int) or hasattr(type(value), '__index__'):
         return operator.index(value)
     return None
 
