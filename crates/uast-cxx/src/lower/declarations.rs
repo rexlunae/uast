@@ -868,17 +868,9 @@ impl Body<'_, '_> {
             if from_bare == to_bare {
                 return Ok(self.address(place));
             }
-            if let Some(offset) = self.base_offset(from_bare, to_bare, at)? {
+            if let Some(path) = self.base_path(from_bare, to_bare) {
                 let address = self.address(place);
-                return Ok(if offset == 0 {
-                    address
-                } else {
-                    super::conversions::binary(
-                        uast_semantic::BinaryOp::Add,
-                        address,
-                        constant(offset as i128, super::conversions::offset_integer(), at)?,
-                    )
-                });
+                return self.base_address(address, path, at);
             }
         }
         // A temporary of the class, made from the operand by a converting

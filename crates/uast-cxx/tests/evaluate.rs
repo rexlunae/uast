@@ -2160,6 +2160,271 @@ int main() {
 }
 
 #[test]
+fn a_switch_whose_body_is_one_labeled_statement() {
+    // Chromium's `CHECK_EQ`: `switch (0) case 0: default: if (...) ; else ...`.
+    same(
+        "switch_one_statement",
+        r#"
+int failures = 0;
+struct Message { int code; };
+Message m;
+template <class F> Message* check_eq(int a, int b, F describe) {
+    if (a == b) return nullptr;
+    m.code = describe(a, b);
+    return &m;
+}
+struct Fail { Fail(Message* m) { failures += m->code; } };
+#define CHECK_EQ(a, b) \
+    switch (0) case 0: default: \
+        if (Message* const on_fail = check_eq((a), (b), [](int x, int y) { return x * 10 + y; }); !on_fail) \
+            ; \
+        else \
+            (Fail)(on_fail)
+int main() {
+    int r = 0;
+    CHECK_EQ(3, 3);
+    CHECK_EQ(2, 4);
+    for (int i = 0; i < 4; ++i)
+        switch (i) case 1: case 3: r += i;
+    switch (r) default: r *= 2;
+    switch (r) case 100: r = 0;
+    return r + failures;
+}
+"#,
+    );
+}
+
+#[test]
+fn virtual_bases_are_made_once_and_found_through_the_tag() {
+    // A diamond: the complete object makes its virtual base once, its
+    // bases' constructors run their own virtual functions, and pointers,
+    // references and members reach the shared base.
+    same(
+        "virtual_bases",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 7 + k) % 100003; }
+struct V {
+    int v;
+    V() : v(1) { note(1); }
+    V(int x) : v(x) { note(2); }
+    virtual int get() { return v; }
+    virtual ~V() { note(3); }
+};
+struct A : virtual V {
+    int a = 10;
+    A() : V(50) { note(get()); }
+    int get() override { return v + a; }
+    ~A() { note(4 + get()); }
+};
+struct B : virtual V {
+    int b = 20;
+    B() { note(5 + get()); }
+    int both() { return v * 2 + b; }
+    ~B() { note(6); }
+};
+struct C : A, B {
+    int c = 30;
+    C() : V(7) { note(get()); }
+    ~C() { note(8); }
+};
+int f(V& r) { return r.get(); }
+int g(B& b) { return b.both(); }
+int h(V* p) { return p->v; }
+int main() {
+    int r = 0;
+    {
+        C c;
+        r = f(c) + g(c) * 100 + c.v * 10000;
+        c.v = 9;
+        r += c.A::v + h(&c) + (int)(sizeof(C) / 8);
+        B* b = &c;
+        r += b->v * 3 + b->b;
+    }
+    {
+        A a;
+        r += f(a) * 2 + a.v;
+    }
+    {
+        V* p = new C;
+        r += p->get();
+        delete p;
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn a_base_class_twice_calls_each_instances_own_overrider() {
+    // A class that is a base twice, not virtually: each instance's
+    // virtual functions are those of the bases on its own path, and a
+    // class deriving from both overrides them in both.
+    same(
+        "repeated_bases",
+        r#"
+struct A {
+    int n;
+    A() : n(1) {}
+    virtual int f() { return n; }
+    virtual int g() { return 10 * n; }
+    virtual ~A() {}
+};
+struct L : A { L() { n = 3; } int g() override { return 7 + n; } };
+struct B : A { B() { n = 4; } int f() override { return 2 * n; } };
+struct D : L, B { int d = 5; };
+struct E : D { int f() override { return 100 + d; } };
+int call_f(A* a) { return a->f(); }
+int call_g(A* a) { return a->g(); }
+int main() {
+    D d;
+    L* l = &d;
+    B* b = &d;
+    A* la = l;
+    A* ba = b;
+    int r = call_f(la) + call_g(la) * 3 + call_f(ba) * 5 + call_g(ba) * 7;
+    E e;
+    L* el = &e;
+    B* eb = &e;
+    r += call_f(el) * 11 + call_f(eb) * 13 + call_g(eb);
+    return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn streams_shaped_as_libcxx_lays_them_out_run() {
+    // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
+    // stream deriving from it with a buffer member, `iostream` joining
+    // two streams over one `basic_ios`; and virtual bases with no virtual
+    // functions.
+    same(
+        "stream_virtual_bases",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 11 + k) % 100003; }
+struct Base { int flags = 0; void set(int f) { flags |= f; } };
+struct Ios : Base {
+    int state = 0;
+    Ios() { note(1); }
+    void init(int s) { state = s; note(2 + s); }
+    virtual ~Ios() { note(3); }
+};
+struct Ostream : virtual Ios {
+    explicit Ostream(int sb) { this->init(sb); }
+    virtual int put(int c) { set(c); return c + state; }
+    ~Ostream() override { note(4); }
+};
+struct Istream : virtual Ios {
+    int got = 0;
+    Istream() { got = state * 2; }
+};
+struct Iostream : Istream, Ostream {
+    Iostream() : Ostream(7) { note(got); }
+};
+struct Buf { int n = 3; ~Buf() { note(9); } };
+struct Ostringstream : Ostream {
+    Buf buf;
+    Ostringstream() : Ostream(5) { note(buf.n); }
+    int put(int c) override { return Ostream::put(c) * 10 + buf.n; }
+    ~Ostringstream() { note(6); }
+};
+struct Plain { int x = 4; };
+struct Left : virtual Plain { int l = 1; };
+struct Right : virtual Plain { int r = 2; };
+struct Both : Left, Right { int b = 3; };
+struct Holder { int h = 1; Ostringstream s; };
+int write(Ostream& o, int c) { return o.put(c); }
+int flags(Ios& i) { return i.flags + i.state * 100; }
+int main() {
+    int r = 0;
+    {
+        Ostringstream s;
+        r += write(s, 2) + flags(s);
+    }
+    {
+        Iostream io;
+        r += write(io, 4) * 3 + io.got + flags(io);
+    }
+    {
+        Both b;
+        b.x += 10;
+        Left* l = &b;
+        Right* rr = &b;
+        r += l->x + rr->x * 2 + (int)sizeof(Both);
+    }
+    {
+        Holder h;
+        r += write(h.s, 1) + h.h;
+    }
+    {
+        Ios* p = new Ostringstream;
+        delete p;
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn virtual_bases_in_order_through_delegation_initializers_and_value_initialization() {
+    // A virtual base's own virtual base made first; a delegating
+    // constructor of a subobject; the final overrider across a diamond; a
+    // virtual base's member read in a base's initializer; value- and
+    // brace-initialization; a base both virtual and not; an anonymous
+    // union's member through a virtual base.
+    same(
+        "virtual_bases_review",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 13 + k) % 100003; }
+struct V0 { int v = 1; V0() { note(1); } ~V0() { note(2); } };
+struct A0 : virtual V0 { A0() { note(3 + v); } ~A0() { note(4); } };
+struct D1 : virtual A0 { D1() { note(5); } ~D1() { note(6); } };
+struct VD { int n; VD() : n(2) { note(7); } };
+struct AD : virtual VD { int k; AD() : AD(3) {} AD(int x) : k(x) { note(8 + n); } };
+struct DD : AD { DD() {} };
+struct VF { virtual int f() { return 1; } virtual ~VF() {} };
+struct AF : virtual VF {};
+struct BF : virtual VF { int f() override { return 2; } };
+struct DF : AF, BF {};
+struct VI { int x = 9; };
+struct BI { int y; BI(int y) : y(y) {} };
+struct DI : virtual VI, BI { DI() : BI(x + 1) {} };
+struct P { virtual int p() { return 1; } };
+struct DP : P, virtual VI, BI { DP() : P(), BI(x * 2) {} };
+struct VV { int a; };
+struct DV : virtual VV { int b; };
+struct VE { int x = 4; };
+struct DE : virtual VE {};
+struct HE { DE d{}; int h = 1; };
+int made = 0;
+struct VN { int n; VN() : n(++made) {} };
+struct AN : virtual VN { AN() {} };
+struct DN : VN, AN { DN() {} };
+struct VU { union { int x; float f; }; VU() : x(6) {} };
+struct DU : virtual VU {};
+int main() {
+    int r = 0;
+    { D1 d; r += d.v; }
+    { DD d; r += d.k * 10 + d.n; }
+    { DF d; VF* p = &d; r += p->f() * 100; }
+    { DI d; r += d.y + d.x; }
+    { DP d; r += d.y * 3 + d.p(); }
+    { DV d{}; r += d.a + d.b; DV e = DV(); r += e.a; }
+    { DE d{}; r += d.x; HE h; r += h.d.x + h.h; r += DE{}.x; }
+    { DN d; AN& a = d; r += a.n * 7 + (int)sizeof(DN) / 4; }
+    { DU d; r += d.x; }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

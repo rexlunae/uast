@@ -21,11 +21,25 @@ use crate::syntax::TypeName;
 impl ProgramLowering<'_> {
     /// The tag the part at `offset` of a complete `def` holds.
     pub(crate) fn tag(&mut self, def: EntityId, offset: u64) -> u64 {
-        let key = (self.unit, def, offset);
-        match self.tags.iter().position(|t| *t == key) {
+        let unit = self.unit;
+        match self.tags.iter().position(|t| {
+            t.unit == unit
+                && t.complete == def
+                && t.offset == offset
+                && t.behaving == def
+                && t.behaving_offset == 0
+        }) {
             Some(i) => i as u64 + 1,
             None => {
-                self.tags.push(key);
+                self.tags.push(super::tag::Tag {
+                    unit,
+                    complete: def,
+                    offset,
+                    behaving: def,
+                    behaving_offset: 0,
+                    virtual_bases: vec![],
+                    subobjects: vec![],
+                });
                 self.tags.len() as u64
             }
         }
@@ -141,23 +155,97 @@ impl Body<'_, '_> {
         Some(types)
     }
 
-    /// The function a complete `def` runs for a call of virtual function
-    /// `f`: its own, or the one of the nearest class it derives from.
-    fn final_overrider(&mut self, def: EntityId, f: EntityId) -> Option<EntityId> {
+    /// The final overriders of virtual function `f` for the subobject
+    /// `target` (its class and offset in the complete `complete`), as
+    /// seen from the subobject of class `def` at `def_offset`: each with
+    /// where its class's subobject is. `None` when the `def` there does
+    /// not hold that subobject.
+    fn overriders_of(
+        &mut self,
+        complete: EntityId,
+        def: EntityId,
+        def_offset: u64,
+        target: (EntityId, u64),
+        f: EntityId,
+        at: usize,
+    ) -> Result<Option<Vec<(EntityId, u64)>>> {
+        let mut holds = def == target.0 && def_offset == target.1;
+        let mut found: Vec<(EntityId, u64)> = vec![];
+        let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
+        let flags = self.p.sema.virtual_flags(def);
+        let direct = self.nonvirtual_bases(def);
+        for (i, b) in bases.into_iter().enumerate() {
+            let Some(bdef) = self.class_definition(b) else {
+                continue;
+            };
+            // A base not virtual is where its layout puts it in `def`; a
+            // virtual one, the one instance the complete object has.
+            let offset = if flags.get(i).copied().unwrap_or(false) {
+                self.virtual_base_offset(complete, bdef, at)?
+            } else {
+                match direct.iter().find(|(d, _)| *d == bdef) {
+                    Some((_, o)) => def_offset + o,
+                    None => continue,
+                }
+            };
+            if let Some(more) = self.overriders_of(complete, bdef, offset, target, f, at)? {
+                holds = true;
+                for g in more {
+                    if !found.contains(&g) {
+                        found.push(g);
+                    }
+                }
+            }
+        }
+        if !holds {
+            return Ok(None);
+        }
         let children = self.p.sema.entity(def).children.clone();
         for g in children {
             if g == f || self.overrides(f, g) {
-                return Some(g);
+                return Ok(Some(vec![(g, def_offset)]));
             }
         }
-        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
-            if let Some(bdef) = self.class_definition(b)
-                && let Some(g) = self.final_overrider(bdef, f)
-            {
-                return Some(g);
+        Ok(Some(found))
+    }
+
+    /// The function a `behaving` at `behaving_offset` of a complete
+    /// `complete` runs for a call of virtual function `f` on its
+    /// subobject `target`, and where that function's class's subobject
+    /// is: the overrider nearest the subobject on the bases between
+    /// them; of overriders on several paths to a virtual base, the one
+    /// whose class derives from the others'.
+    fn final_overrider(
+        &mut self,
+        complete: EntityId,
+        behaving: EntityId,
+        behaving_offset: u64,
+        target: (EntityId, u64),
+        f: EntityId,
+        at: usize,
+    ) -> Result<Option<(EntityId, u64)>> {
+        let Some(found) = self.overriders_of(complete, behaving, behaving_offset, target, f, at)?
+        else {
+            return Ok(None);
+        };
+        let owner = |this: &mut Self, g: EntityId| {
+            let o = this.p.sema.entity(g).parent.unwrap_or(behaving);
+            this.p.sema.type_of_entity(o)
+        };
+        for &(g, offset) in &found {
+            let og = owner(self, g);
+            let mut dominates = true;
+            for &(h, _) in &found {
+                let oh = owner(self, h);
+                if h != g && self.base_path(og, oh).is_none() {
+                    dominates = false;
+                }
+            }
+            if dominates {
+                return Ok(Some((g, offset)));
             }
         }
-        None
+        Ok(found.first().copied())
     }
 
     /// The parts of a `def` at `offset` that hold a tag: itself and the
@@ -194,6 +282,9 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
+        if self.has_virtual_bases(def) {
+            return self.set_context_tags(def, address, at, out);
+        }
         for offset in self.tagged_parts(def, 0, at)? {
             let tag = self.p.tag(def, offset);
             out.push(Statement::Store {
@@ -280,8 +371,10 @@ impl Body<'_, '_> {
             return Ok(false);
         };
         let owner_type = self.p.sema.type_of_entity(owner);
-        let offset = self.base_offset(t, owner_type, at)?.unwrap_or(0);
-        let this = self.at_offset(address, offset, at)?;
+        let this = match self.base_path(t, owner_type) {
+            Some(path) => self.base_address(address, path, at)?,
+            None => address,
+        };
         let function = self.p.dispatcher(destructor, deleting);
         out.push(Statement::Evaluate {
             value: Expression::new(
@@ -372,9 +465,10 @@ impl Body<'_, '_> {
             span: Span::EMPTY,
         });
         let linkage = self.p.function_linkage(f);
-        for (i, (unit, complete, offset)) in self.p.tags.clone().into_iter().enumerate() {
+        for (i, t) in self.p.tags.clone().into_iter().enumerate() {
+            let (unit, offset) = (t.unit, t.offset);
             let case = if unit == self.p.unit {
-                self.tag_case(f, class, complete, offset, destructor, at)?
+                self.tag_case(f, class, &t, destructor, at)?
             } else {
                 // A class of another unit: the same function there, if
                 // that unit declares it.
@@ -395,7 +489,7 @@ impl Body<'_, '_> {
                     let ctx = p.sema.context_of(g);
                     let mut body = Body::new(p, ctx, None, Returns::Nothing);
                     let class = body.p.sema.type_of_entity(owner);
-                    body.tag_case(g, class, complete, offset, destructor, at)
+                    body.tag_case(g, class, &t, destructor, at)
                 })?
             };
             let Some((function, target)) = case else {
@@ -421,7 +515,26 @@ impl Body<'_, '_> {
                 Span::EMPTY,
             );
             let then_body = if return_type == ValueType::Unit {
-                let mut then_body = vec![Statement::Evaluate { value: call }];
+                let mut then_body = vec![];
+                // A complete object with virtual bases is destroyed as one
+                // when its tag is zero.
+                if destructor && !t.virtual_bases.is_empty() {
+                    let top = if offset == 0 {
+                        name(THIS)
+                    } else {
+                        binary(
+                            BinaryOp::Subtract,
+                            name(THIS),
+                            constant(i128::from(offset), offset_integer(), at)?,
+                        )
+                    };
+                    then_body.push(Statement::Store {
+                        address: top,
+                        value: constant(0, address_integer(), at)?,
+                        order: Some(ByteOrder::Little),
+                    });
+                }
+                then_body.push(Statement::Evaluate { value: call });
                 if deleting {
                     let top = if offset == 0 {
                         name(THIS)
@@ -484,26 +597,37 @@ impl Body<'_, '_> {
         &mut self,
         f: EntityId,
         class: TypeId,
-        complete: EntityId,
-        offset: u64,
+        tag: &super::tag::Tag,
         destructor: bool,
         at: usize,
     ) -> Result<Option<(String, u64)>> {
-        let complete_type = self.p.sema.type_of_entity(complete);
-        if self.base_offset(complete_type, class, at)? != Some(offset) {
-            return Ok(None);
-        }
-        if destructor {
-            return Ok(Some((self.destructor(complete, at)?, 0)));
-        }
-        let Some(g) = self.final_overrider(complete, f) else {
+        let (complete, offset) = (tag.complete, tag.offset);
+        let (behaving, behaving_offset) = (tag.behaving, tag.behaving_offset);
+        let Some(class_def) = self.class_definition(class) else {
             return Ok(None);
         };
-        let owner = self.p.sema.entity(g).parent.unwrap_or(complete);
-        let owner_type = self.p.sema.type_of_entity(owner);
-        let target = self
-            .base_offset(complete_type, owner_type, at)?
-            .unwrap_or(0);
+        let target = (class_def, offset);
+        if destructor {
+            if self
+                .overriders_of(complete, behaving, behaving_offset, target, f, at)?
+                .is_none()
+            {
+                return Ok(None);
+            }
+            // Destroyed through a base while a subobject is made or
+            // destroyed: not a complete object to destroy.
+            if behaving != complete {
+                return Ok(None);
+            }
+            return Ok(Some((self.destructor(complete, at)?, 0)));
+        }
+        // The part at `offset` is the `class` called on, and which of
+        // its instances, when the class is a base more than once.
+        let Some((g, target)) =
+            self.final_overrider(complete, behaving, behaving_offset, target, f, at)?
+        else {
+            return Ok(None);
+        };
         self.covariant(f, g, at)?;
         let function = match self.p.sema.with_body(g) {
             Some(body_def) => {

@@ -211,14 +211,28 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "an object of a class with virtual bases"));
-        }
+        // Its constructor learns from its tag whether it makes a complete
+        // object (zero) or, as a subobject, which.
+        let virtual_bases = !layout.virtual_bases.is_empty();
         let ctors = self.constructors(def);
         // `T()` and `T{}`: value-initialization, which zeroes the object
         // first unless a constructor written provides the default one.
-        let value_init =
+        let mut value_init =
             matches!(&init, Init::Parenthesized(items) | Init::Braced(items) if items.is_empty());
+        if virtual_bases {
+            let tag = match self.subobject_tag.take() {
+                Some(tag) => tag,
+                None => constant(0, super::conversions::address_integer(), at)?,
+            };
+            let address = self.address(target);
+            // Zeroed first, when value-initialized, so the tag stays.
+            if value_init {
+                self.zero_object(address.clone(), t, at, out)?;
+                value_init = false;
+            }
+            let store = self.store_tag(address, tag);
+            out.push(store);
+        }
         // A list initializes through an initializer-list constructor
         // first, when one takes it.
         if let Init::Braced(items) = &init
@@ -241,7 +255,8 @@ impl Body<'_, '_> {
         }
         let args = match init {
             Init::Default => vec![],
-            Init::Braced(items) if ctors.is_empty() => {
+            // A class with virtual bases is no aggregate.
+            Init::Braced(items) if ctors.is_empty() && !virtual_bases => {
                 return self.aggregate(target, def, &items, at, out);
             }
             Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
@@ -257,7 +272,7 @@ impl Body<'_, '_> {
         // A copy from an object of the class, when no constructor written
         // takes it.
         let copy_from = match args.as_slice() {
-            [Operand::Object(place, from, _)] if self.base_offset(*from, t, at)?.is_some() => {
+            [Operand::Object(place, from, _)] if self.base_path(*from, t).is_some() => {
                 Some((place.clone(), *from))
             }
             _ => None,
@@ -423,8 +438,10 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let source = self.address(&place);
-        let offset = self.base_offset(from, t, at)?.unwrap_or(0);
-        let source = plus(source, offset, at)?;
+        let source = match self.base_path(from, t) {
+            Some(path) => self.base_address(source, path, at)?,
+            None => source,
+        };
         self.copy_trivially(address, source, t, false, at, out)
     }
 
@@ -641,13 +658,7 @@ impl Body<'_, '_> {
                 let identifier = name.identifier().unwrap_or("").to_string();
                 let mut target = None;
                 if !name.is_qualified() {
-                    for m in self.p.sema.lookup_member(def, &identifier) {
-                        if matches!(self.p.sema.entity(m).kind, EntityKind::Field(_))
-                            && self.p.sema.entity(m).parent == Some(def)
-                        {
-                            target = Some(m);
-                        }
-                    }
+                    target = self.own_member(def, &identifier);
                 }
                 if target.is_none()
                     && let Some(t) = self.name_type(&name)
@@ -664,6 +675,18 @@ impl Body<'_, '_> {
                         }
                         let open = self.pos;
                         let place = Lvalue::Memory(super::conversions::name(THIS));
+                        // The constructor delegated to makes what this one
+                        // would: a complete object or the same subobject.
+                        if self.has_virtual_bases(def) {
+                            self.subobject_tag = Some(Expression::new(
+                                K::Load {
+                                    value_type: super::conversions::address_integer(),
+                                    address: Box::new(super::conversions::name(THIS)),
+                                    order: Some(uast_core::ByteOrder::Little),
+                                },
+                                Span::EMPTY,
+                            ));
+                        }
                         self.initialize(&place, class, init, at, out)?;
                         return Ok(open);
                     }
@@ -686,6 +709,92 @@ impl Body<'_, '_> {
         Ok(open)
     }
 
+    /// The field of `def` named `identifier`: its own, or one of an
+    /// anonymous union or struct in it, which is its member too.
+    fn own_member(&mut self, def: EntityId, identifier: &str) -> Option<EntityId> {
+        for m in self.p.sema.lookup_member(def, identifier) {
+            if matches!(self.p.sema.entity(m).kind, EntityKind::Field(_))
+                && self.p.sema.entity(m).parent == Some(def)
+            {
+                return Some(m);
+            }
+        }
+        for c in self.p.sema.entity(def).children.clone() {
+            if let Some(inner) = self.anonymous_member_class(c)
+                && let Some(m) = self.own_member(inner, identifier)
+            {
+                return Some(m);
+            }
+        }
+        None
+    }
+
+    /// The class of field `c`, when it is an anonymous union or struct.
+    fn anonymous_member_class(&mut self, c: EntityId) -> Option<EntityId> {
+        if !matches!(self.p.sema.entity(c).kind, EntityKind::Field(_))
+            || !self.p.sema.entity(c).name.is_empty()
+        {
+            return None;
+        }
+        let t = self.p.sema.declared_type(c);
+        let inner = self.class_definition(t)?;
+        self.p.sema.entity(inner).name.is_empty().then_some(inner)
+    }
+
+    /// Whether a member initializer in `given` is for a member of the
+    /// anonymous union or struct `inner`.
+    fn initializes_within(
+        &mut self,
+        inner: EntityId,
+        given: &HashMap<EntityId, (Init, usize)>,
+    ) -> bool {
+        given.keys().any(|k| {
+            let mut p = self.p.sema.entity(*k).parent;
+            while let Some(e) = p {
+                if e == inner {
+                    return true;
+                }
+                p = self.p.sema.entity(e).parent;
+            }
+            false
+        })
+    }
+
+    /// Initializes the members of anonymous union or struct `inner` in an
+    /// object of `def`: those `given`, and for a struct the rest by their
+    /// defaults.
+    fn initialize_anonymous(
+        &mut self,
+        def: EntityId,
+        inner: EntityId,
+        given: &HashMap<EntityId, (Init, usize)>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let union = self
+            .p
+            .sema
+            .record(inner)
+            .is_some_and(|r| r.kind == crate::syntax::RecordKind::Union);
+        for c in self.p.sema.entity(inner).children.clone() {
+            if !matches!(self.p.sema.entity(c).kind, EntityKind::Field(_)) {
+                continue;
+            }
+            if let Some(nested) = self.anonymous_member_class(c) {
+                if self.initializes_within(nested, given) {
+                    self.initialize_anonymous(def, nested, given, at, out)?;
+                }
+                continue;
+            }
+            match given.get(&c) {
+                Some(init) => self.initialize_member(def, c, Some(init.clone()), at, out)?,
+                None if !union => self.initialize_member(def, c, None, at, out)?,
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Initializes the bases and fields of the object `this` points to,
     /// a `def`, in declaration order.
     pub(crate) fn member_initializations(
@@ -700,11 +809,37 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        self.enter_context(def, at, out)?;
+        // A complete object's virtual bases first, each once, where its
+        // layout puts them.
         if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "a class with virtual bases"));
+            let mut made = vec![];
+            for v in self.virtual_base_order(def) {
+                let offset = self.virtual_base_offset(def, v, at)?;
+                let place = Lvalue::Memory(plus(name(THIS), offset, at)?);
+                let (init, init_at) = match given.get(&v) {
+                    Some((init, a)) => (init.clone(), *a),
+                    None => (Init::Default, at),
+                };
+                if self.has_virtual_bases(v) {
+                    self.subobject_tag = Some(self.subobject_tag(def, v, at)?);
+                }
+                let vt = self.p.sema.type_of_entity(v);
+                self.initialize(&place, vt, init, init_at, &mut made)?;
+            }
+            let complete = self.as_complete_object(at)?;
+            out.push(Statement::If {
+                condition: complete,
+                then_body: made,
+                else_body: vec![],
+            });
         }
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
-        for b in bases {
+        let flags = self.p.sema.virtual_flags(def);
+        for (i, b) in bases.into_iter().enumerate() {
+            if flags.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let bdef = self
                 .class_definition(b)
                 .ok_or_else(|| LowerError::at(at, "a base that is not defined"))?;
@@ -719,6 +854,12 @@ impl Body<'_, '_> {
                 Some((init, a)) => (init.clone(), *a),
                 None => (Init::Default, at),
             };
+            // A base made where the object's tag is overwrites it: what
+            // the next base's initializer finds through it comes back.
+            self.restore_own_tag(out);
+            if self.has_virtual_bases(bdef) {
+                self.subobject_tag = Some(self.subobject_tag(def, bdef, at)?);
+            }
             self.initialize(&place, b, init, init_at, out)?;
         }
         // Once its bases are made, the object is a `def`: its virtual
@@ -731,6 +872,14 @@ impl Body<'_, '_> {
             };
             // An unnamed bit-field is padding, never initialized.
             if f.bit_width.is_some() && self.p.sema.entity(c).name.is_empty() {
+                continue;
+            }
+            // An anonymous union or struct a member initializer names a
+            // member of: that member made.
+            if let Some(inner) = self.anonymous_member_class(c)
+                && self.initializes_within(inner, given)
+            {
+                self.initialize_anonymous(def, inner, given, at, out)?;
                 continue;
             }
             self.initialize_member(def, c, given.get(&c).cloned(), at, out)?;

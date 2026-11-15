@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use uast_core::Span;
-use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
+use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::Result;
-use super::conversions::{address_of_binding, binary, constant, name, offset_integer};
+use super::conversions::{address_of_binding, name};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{Category, Context, EntityId, EntityKind, Env, FunctionKind, Type, TypeId};
 use crate::syntax::TypeName;
@@ -136,16 +136,10 @@ impl Body<'_, '_> {
             return Ok(address);
         };
         let owner_type = self.p.sema.type_of_entity(owner);
-        let offset = self.base_offset(class, owner_type, at)?.unwrap_or(0);
-        Ok(if offset == 0 {
-            address
-        } else {
-            binary(
-                BinaryOp::Add,
-                address,
-                constant(offset as i128, offset_integer(), at)?,
-            )
-        })
+        match self.base_path(class, owner_type) {
+            Some(path) => self.base_address(address, path, at),
+            None => Ok(address),
+        }
     }
 
     /// A call of `f` chosen for `env`, on the object at `this`; when

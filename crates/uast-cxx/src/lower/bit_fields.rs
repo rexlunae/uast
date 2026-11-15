@@ -81,10 +81,8 @@ impl Body<'_, '_> {
                 });
             }
         }
-        if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "a class with virtual bases"));
-        }
-        for (bdef, offset) in layout.bases.clone() {
+        // Not through a virtual base, which only the object's tag finds.
+        for (bdef, offset) in self.nonvirtual_bases(def) {
             if let Ok(p) = self.field_place(bdef, field, at) {
                 return Ok(FieldPlace {
                     bits: offset * 8 + p.bits,
@@ -107,7 +105,34 @@ impl Body<'_, '_> {
         object: Expression,
         at: usize,
     ) -> Result<(Lvalue, crate::sema::TypeId)> {
-        let p = self.field_place(def, field, at)?;
+        let p = match self.field_place(def, field, at) {
+            Ok(p) => p,
+            Err(e) => {
+                // A member of a virtual base: found through the tag.
+                // The class declaring it, past anonymous unions and
+                // structs, whose members are their enclosing class's.
+                let derived = self.p.sema.type_of_entity(def);
+                let mut owner = self.p.sema.entity(field).parent;
+                while let Some(o) = owner
+                    && self.p.sema.record(o).is_some()
+                    && self.p.sema.entity(o).name.is_empty()
+                {
+                    owner = self.p.sema.entity(o).parent;
+                }
+                let Some(owner) = owner else {
+                    return Err(e);
+                };
+                let owner_type = self.p.sema.type_of_entity(owner);
+                return match self.base_path(derived, owner_type) {
+                    Some(path) if path.virtual_base.is_some() => {
+                        let object = self.base_address(object, path, at)?;
+                        let odef = self.class_definition(owner_type).unwrap_or(owner);
+                        self.field_lvalue(odef, field, object, at)
+                    }
+                    _ => Err(e),
+                };
+            }
+        };
         let byte = p.bits / 8;
         let address = self.at_offset(object, byte, at)?;
         Ok(match p.width {

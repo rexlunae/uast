@@ -45,6 +45,15 @@ pub(crate) struct Body<'p, 's> {
     /// The token being read, and the end of the range being read.
     pub(crate) pos: usize,
     pub(crate) end: usize,
+    /// In a constructor or destructor of a class with virtual bases: the
+    /// bindings holding the tag it was given (zero for a complete object)
+    /// and the first tag of the object's parts, its own as a
+    /// complete object or the one given it as a subobject.
+    pub(crate) context: Option<(String, String)>,
+    /// The tag the next object constructed takes before its constructor
+    /// runs: a subobject's first, where it has virtual bases; otherwise
+    /// zero, which makes it a complete object.
+    pub(crate) subobject_tag: Option<Expression>,
 }
 
 /// The binding of the address a class result is built at.
@@ -74,6 +83,8 @@ impl<'p, 's> Body<'p, 's> {
             counter: 0,
             pos: 0,
             end: 0,
+            context: None,
+            subobject_tag: None,
         }
     }
 
@@ -216,6 +227,7 @@ impl<'p, 's> Body<'p, 's> {
                 .this
                 .and_then(|c| body.class_definition(c))
                 .ok_or_else(|| LowerError::at(at, "a destructor of no class"))?;
+            body.enter_context(own, at, &mut statements)?;
             body.set_tags(own, super::conversions::name(THIS), at, &mut statements)?;
             let mut inner = vec![];
             body.block(open, close, &mut inner)?;
@@ -380,6 +392,11 @@ impl<'p, 's> Body<'p, 's> {
             Returns::Nothing,
         );
         let mut statements = vec![];
+        if body.has_virtual_bases(def) {
+            let at = body.p.sema.entity(def).at.unwrap_or(0);
+            body.enter_context(def, at, &mut statements)?;
+            body.set_tags(def, super::conversions::name(THIS), at, &mut statements)?;
+        }
         body.destroy_members(def, &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
