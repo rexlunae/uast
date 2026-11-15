@@ -47,9 +47,17 @@ pub(crate) struct ProgramLowering<'s> {
     initializers: Vec<(bool, usize, usize, String)>,
     /// Every name given to a function or global.
     names: HashSet<String>,
-    /// The parts of complete objects that hold a tag, by tag less one:
-    /// the unit and the complete object's class, and the part's offset.
-    pub(crate) tags: Vec<(usize, EntityId, u64)>,
+    /// What each tag an object holds says of its part, by tag less one.
+    pub(crate) tags: Vec<super::tag::Tag>,
+    /// The first tag of the parts of each class with virtual bases as a
+    /// subobject of a complete object, by unit, the complete object's
+    /// class, the subobject's offset and its class.
+    pub(crate) contexts: HashMap<(usize, EntityId, u64, EntityId), u64>,
+    /// The functions finding a virtual base from an object's tag, by the
+    /// spelling of the base's type.
+    pub(crate) virtual_base_functions: Vec<(String, String)>,
+    /// The function giving the first tag of a subobject's parts.
+    pub(crate) subobject_function: Option<String>,
     /// The virtual functions called, by unit, whether the call deletes,
     /// and the name of each one's dispatcher.
     pub(crate) dispatchers: Vec<(usize, EntityId, bool, String)>,
@@ -89,6 +97,9 @@ impl<'s> ProgramLowering<'s> {
             initializers: vec![],
             names: HashSet::new(),
             tags: vec![],
+            contexts: HashMap::new(),
+            virtual_base_functions: vec![],
+            subobject_function: None,
             dispatchers: vec![],
             deducing: vec![],
             deduced: None,
@@ -142,6 +153,8 @@ impl<'s> ProgramLowering<'s> {
             let made = Body::dispatchers(&mut self)?;
             if self.queue.is_empty() && known == (self.tags.len(), self.dispatchers.len()) {
                 self.program.functions.extend(made);
+                let found = Body::virtual_base_functions(&mut self)?;
+                self.program.functions.extend(found);
                 break;
             }
         }

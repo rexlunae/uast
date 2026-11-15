@@ -211,8 +211,16 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        // Its constructor learns from its tag whether it makes a complete
+        // object (zero) or, as a subobject, which.
         if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "an object of a class with virtual bases"));
+            let tag = match self.subobject_tag.take() {
+                Some(tag) => tag,
+                None => constant(0, super::conversions::address_integer(), at)?,
+            };
+            let address = self.address(target);
+            let store = self.store_tag(address, tag);
+            out.push(store);
         }
         let ctors = self.constructors(def);
         // `T()` and `T{}`: value-initialization, which zeroes the object
@@ -257,7 +265,7 @@ impl Body<'_, '_> {
         // A copy from an object of the class, when no constructor written
         // takes it.
         let copy_from = match args.as_slice() {
-            [Operand::Object(place, from, _)] if self.base_offset(*from, t, at)?.is_some() => {
+            [Operand::Object(place, from, _)] if self.base_path(*from, t).is_some() => {
                 Some((place.clone(), *from))
             }
             _ => None,
@@ -423,8 +431,10 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let source = self.address(&place);
-        let offset = self.base_offset(from, t, at)?.unwrap_or(0);
-        let source = plus(source, offset, at)?;
+        let source = match self.base_path(from, t) {
+            Some(path) => self.base_address(source, path, at)?,
+            None => source,
+        };
         self.copy_trivially(address, source, t, false, at, out)
     }
 
@@ -700,11 +710,42 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        self.enter_context(def, at, out)?;
+        // A complete object's virtual bases first, each once, where its
+        // layout puts them.
         if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "a class with virtual bases"));
+            let mut made = vec![];
+            for v in layout.virtual_bases.clone() {
+                let offset = layout
+                    .bases
+                    .iter()
+                    .find(|(d, _)| *d == v)
+                    .map(|(_, o)| *o)
+                    .unwrap_or(0);
+                let place = Lvalue::Memory(plus(name(THIS), offset, at)?);
+                let (init, init_at) = match given.get(&v) {
+                    Some((init, a)) => (init.clone(), *a),
+                    None => (Init::Default, at),
+                };
+                if self.has_virtual_bases(v) {
+                    self.subobject_tag = Some(self.subobject_tag(def, v, at)?);
+                }
+                let vt = self.p.sema.type_of_entity(v);
+                self.initialize(&place, vt, init, init_at, &mut made)?;
+            }
+            let complete = self.as_complete_object(at)?;
+            out.push(Statement::If {
+                condition: complete,
+                then_body: made,
+                else_body: vec![],
+            });
         }
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
-        for b in bases {
+        let flags = self.p.sema.virtual_flags(def);
+        for (i, b) in bases.into_iter().enumerate() {
+            if flags.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let bdef = self
                 .class_definition(b)
                 .ok_or_else(|| LowerError::at(at, "a base that is not defined"))?;
@@ -719,6 +760,9 @@ impl Body<'_, '_> {
                 Some((init, a)) => (init.clone(), *a),
                 None => (Init::Default, at),
             };
+            if self.has_virtual_bases(bdef) {
+                self.subobject_tag = Some(self.subobject_tag(def, bdef, at)?);
+            }
             self.initialize(&place, b, init, init_at, out)?;
         }
         // Once its bases are made, the object is a `def`: its virtual

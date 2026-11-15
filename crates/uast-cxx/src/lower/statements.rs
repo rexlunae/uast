@@ -486,14 +486,7 @@ impl Body<'_, '_> {
             next: None,
             depth,
         });
-        let r = self.switch_sections(
-            body_open,
-            body_close,
-            !braced,
-            &subject,
-            &matched,
-            promoted,
-        );
+        let r = self.switch_sections(body_open, body_close, !braced, &subject, &matched, promoted);
         self.jumps.pop();
         let mut sections = r?;
         self.close_scope(&mut sections)?;

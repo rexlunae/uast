@@ -20,6 +20,7 @@
 //! A construct without an exact lowering is a [`LowerError`] naming the
 //! token it starts at; nothing is approximated.
 
+mod base_path;
 mod bit_fields;
 mod body;
 mod body_declarations;
@@ -60,6 +61,8 @@ mod returns;
 mod scope;
 mod statements;
 mod storage;
+mod tag;
+mod virtual_bases;
 mod virtuals;
 
 pub use lower_error::LowerError;

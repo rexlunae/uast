@@ -21,11 +21,25 @@ use crate::syntax::TypeName;
 impl ProgramLowering<'_> {
     /// The tag the part at `offset` of a complete `def` holds.
     pub(crate) fn tag(&mut self, def: EntityId, offset: u64) -> u64 {
-        let key = (self.unit, def, offset);
-        match self.tags.iter().position(|t| *t == key) {
+        let unit = self.unit;
+        match self.tags.iter().position(|t| {
+            t.unit == unit
+                && t.complete == def
+                && t.offset == offset
+                && t.behaving == def
+                && t.behaving_offset == 0
+        }) {
             Some(i) => i as u64 + 1,
             None => {
-                self.tags.push(key);
+                self.tags.push(super::tag::Tag {
+                    unit,
+                    complete: def,
+                    offset,
+                    behaving: def,
+                    behaving_offset: 0,
+                    virtual_bases: vec![],
+                    subobjects: vec![],
+                });
                 self.tags.len() as u64
             }
         }
@@ -194,6 +208,9 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
+        if self.has_virtual_bases(def) {
+            return self.set_context_tags(def, address, at, out);
+        }
         for offset in self.tagged_parts(def, 0, at)? {
             let tag = self.p.tag(def, offset);
             out.push(Statement::Store {
@@ -280,8 +297,10 @@ impl Body<'_, '_> {
             return Ok(false);
         };
         let owner_type = self.p.sema.type_of_entity(owner);
-        let offset = self.base_offset(t, owner_type, at)?.unwrap_or(0);
-        let this = self.at_offset(address, offset, at)?;
+        let this = match self.base_path(t, owner_type) {
+            Some(path) => self.base_address(address, path, at)?,
+            None => address,
+        };
         let function = self.p.dispatcher(destructor, deleting);
         out.push(Statement::Evaluate {
             value: Expression::new(
@@ -372,9 +391,10 @@ impl Body<'_, '_> {
             span: Span::EMPTY,
         });
         let linkage = self.p.function_linkage(f);
-        for (i, (unit, complete, offset)) in self.p.tags.clone().into_iter().enumerate() {
+        for (i, t) in self.p.tags.clone().into_iter().enumerate() {
+            let (unit, offset) = (t.unit, t.offset);
             let case = if unit == self.p.unit {
-                self.tag_case(f, class, complete, offset, destructor, at)?
+                self.tag_case(f, class, &t, destructor, at)?
             } else {
                 // A class of another unit: the same function there, if
                 // that unit declares it.
@@ -395,7 +415,7 @@ impl Body<'_, '_> {
                     let ctx = p.sema.context_of(g);
                     let mut body = Body::new(p, ctx, None, Returns::Nothing);
                     let class = body.p.sema.type_of_entity(owner);
-                    body.tag_case(g, class, complete, offset, destructor, at)
+                    body.tag_case(g, class, &t, destructor, at)
                 })?
             };
             let Some((function, target)) = case else {
@@ -421,7 +441,26 @@ impl Body<'_, '_> {
                 Span::EMPTY,
             );
             let then_body = if return_type == ValueType::Unit {
-                let mut then_body = vec![Statement::Evaluate { value: call }];
+                let mut then_body = vec![];
+                // A complete object with virtual bases is destroyed as one
+                // when its tag is zero.
+                if destructor && !t.virtual_bases.is_empty() {
+                    let top = if offset == 0 {
+                        name(THIS)
+                    } else {
+                        binary(
+                            BinaryOp::Subtract,
+                            name(THIS),
+                            constant(i128::from(offset), offset_integer(), at)?,
+                        )
+                    };
+                    then_body.push(Statement::Store {
+                        address: top,
+                        value: constant(0, address_integer(), at)?,
+                        order: Some(ByteOrder::Little),
+                    });
+                }
+                then_body.push(Statement::Evaluate { value: call });
                 if deleting {
                     let top = if offset == 0 {
                         name(THIS)
@@ -484,26 +523,34 @@ impl Body<'_, '_> {
         &mut self,
         f: EntityId,
         class: TypeId,
-        complete: EntityId,
-        offset: u64,
+        tag: &super::tag::Tag,
         destructor: bool,
         at: usize,
     ) -> Result<Option<(String, u64)>> {
-        let complete_type = self.p.sema.type_of_entity(complete);
-        if self.base_offset(complete_type, class, at)? != Some(offset) {
+        let (complete, offset) = (tag.complete, tag.offset);
+        let (behaving, behaving_offset) = (tag.behaving, tag.behaving_offset);
+        let Some(class_def) = self.class_definition(class) else {
+            return Ok(None);
+        };
+        if self.context_offset(complete, behaving_offset, behaving, class_def, at)? != Some(offset)
+        {
             return Ok(None);
         }
         if destructor {
+            // Destroyed through a base while a subobject is made or
+            // destroyed: not a complete object to destroy.
+            if behaving != complete {
+                return Ok(None);
+            }
             return Ok(Some((self.destructor(complete, at)?, 0)));
         }
-        let Some(g) = self.final_overrider(complete, f) else {
+        let Some(g) = self.final_overrider(behaving, f) else {
             return Ok(None);
         };
-        let owner = self.p.sema.entity(g).parent.unwrap_or(complete);
-        let owner_type = self.p.sema.type_of_entity(owner);
+        let owner = self.p.sema.entity(g).parent.unwrap_or(behaving);
         let target = self
-            .base_offset(complete_type, owner_type, at)?
-            .unwrap_or(0);
+            .context_offset(complete, behaving_offset, behaving, owner, at)?
+            .unwrap_or(behaving_offset);
         self.covariant(f, g, at)?;
         let function = match self.p.sema.with_body(g) {
             Some(body_def) => {

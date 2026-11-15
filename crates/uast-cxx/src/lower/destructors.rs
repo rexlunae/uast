@@ -83,6 +83,17 @@ impl Body<'_, '_> {
             .class_definition(b)
             .ok_or_else(|| LowerError::at(at, "destroying an object of no class"))?;
         let function = self.destructor(def, at)?;
+        // Its destructor learns from a zero tag that it destroys a
+        // complete object.
+        let address = if self.has_virtual_bases(def) {
+            let address = self.kept(address, uast_semantic::ValueType::Pointer, out);
+            let zero = constant(0, super::conversions::address_integer(), at)?;
+            let store = self.store_tag(address.clone(), zero);
+            out.push(store);
+            address
+        } else {
+            address
+        };
         out.push(Statement::Evaluate {
             value: Expression::new(
                 K::Call {
@@ -125,8 +136,9 @@ impl Body<'_, '_> {
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
-        for b in bases.into_iter().rev() {
-            if !self.needs_cleanup(b) {
+        let flags = self.p.sema.virtual_flags(def);
+        for (i, b) in bases.into_iter().enumerate().rev() {
+            if !self.needs_cleanup(b) || flags.get(i).copied().unwrap_or(false) {
                 continue;
             }
             let bdef = self
@@ -139,8 +151,63 @@ impl Body<'_, '_> {
                 .map(|(_, o)| *o)
                 .unwrap_or(0);
             let address = self.at_offset(name(THIS), offset, at)?;
-            self.destroy(address, b, at, out)?;
+            self.destroy_subobject(def, bdef, address, at, out)?;
         }
+        // A complete object's virtual bases last, each once.
+        if !layout.virtual_bases.is_empty() {
+            let mut destroyed = vec![];
+            for v in layout.virtual_bases.iter().rev().copied() {
+                let vt = self.p.sema.type_of_entity(v);
+                if !self.needs_cleanup(vt) {
+                    continue;
+                }
+                let offset = layout
+                    .bases
+                    .iter()
+                    .find(|(d, _)| *d == v)
+                    .map(|(_, o)| *o)
+                    .unwrap_or(0);
+                let address = self.at_offset(name(THIS), offset, at)?;
+                self.destroy_subobject(def, v, address, at, &mut destroyed)?;
+            }
+            let complete = self.as_complete_object(at)?;
+            out.push(Statement::If {
+                condition: complete,
+                then_body: destroyed,
+                else_body: vec![],
+            });
+        }
+        Ok(())
+    }
+
+    /// Destroys the subobject of class `x` at `address` of the object a
+    /// destructor of `def` runs on: one with virtual bases of its own
+    /// told which subobject it is.
+    fn destroy_subobject(
+        &mut self,
+        def: EntityId,
+        x: EntityId,
+        address: Expression,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if !self.has_virtual_bases(x) {
+            let t = self.p.sema.type_of_entity(x);
+            return self.destroy(address, t, at, out);
+        }
+        let tag = self.subobject_tag(def, x, at)?;
+        let store = self.store_tag(address.clone(), tag);
+        out.push(store);
+        let function = self.destructor(x, at)?;
+        out.push(Statement::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function,
+                    arguments: vec![address],
+                },
+                self.span(at),
+            ),
+        });
         Ok(())
     }
 

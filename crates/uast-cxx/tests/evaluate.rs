@@ -2195,6 +2195,143 @@ int main() {
 }
 
 #[test]
+fn virtual_bases_are_made_once_and_found_through_the_tag() {
+    // A diamond: the complete object makes its virtual base once, its
+    // bases' constructors run their own virtual functions, and pointers,
+    // references and members reach the shared base.
+    same(
+        "virtual_bases",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 7 + k) % 100003; }
+struct V {
+    int v;
+    V() : v(1) { note(1); }
+    V(int x) : v(x) { note(2); }
+    virtual int get() { return v; }
+    virtual ~V() { note(3); }
+};
+struct A : virtual V {
+    int a = 10;
+    A() : V(50) { note(get()); }
+    int get() override { return v + a; }
+    ~A() { note(4 + get()); }
+};
+struct B : virtual V {
+    int b = 20;
+    B() { note(5 + get()); }
+    int both() { return v * 2 + b; }
+    ~B() { note(6); }
+};
+struct C : A, B {
+    int c = 30;
+    C() : V(7) { note(get()); }
+    ~C() { note(8); }
+};
+int f(V& r) { return r.get(); }
+int g(B& b) { return b.both(); }
+int h(V* p) { return p->v; }
+int main() {
+    int r = 0;
+    {
+        C c;
+        r = f(c) + g(c) * 100 + c.v * 10000;
+        c.v = 9;
+        r += c.A::v + h(&c) + (int)(sizeof(C) / 8);
+        B* b = &c;
+        r += b->v * 3 + b->b;
+    }
+    {
+        A a;
+        r += f(a) * 2 + a.v;
+    }
+    {
+        V* p = new C;
+        r += p->get();
+        delete p;
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn streams_shaped_as_libcxx_lays_them_out_run() {
+    // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
+    // stream deriving from it with a buffer member, `iostream` joining
+    // two streams over one `basic_ios`; and virtual bases with no virtual
+    // functions.
+    same(
+        "stream_virtual_bases",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 11 + k) % 100003; }
+struct Base { int flags = 0; void set(int f) { flags |= f; } };
+struct Ios : Base {
+    int state = 0;
+    Ios() { note(1); }
+    void init(int s) { state = s; note(2 + s); }
+    virtual ~Ios() { note(3); }
+};
+struct Ostream : virtual Ios {
+    explicit Ostream(int sb) { this->init(sb); }
+    virtual int put(int c) { set(c); return c + state; }
+    ~Ostream() override { note(4); }
+};
+struct Istream : virtual Ios {
+    int got = 0;
+    Istream() { got = state * 2; }
+};
+struct Iostream : Istream, Ostream {
+    Iostream() : Ostream(7) { note(got); }
+};
+struct Buf { int n = 3; ~Buf() { note(9); } };
+struct Ostringstream : Ostream {
+    Buf buf;
+    Ostringstream() : Ostream(5) { note(buf.n); }
+    int put(int c) override { return Ostream::put(c) * 10 + buf.n; }
+    ~Ostringstream() { note(6); }
+};
+struct Plain { int x = 4; };
+struct Left : virtual Plain { int l = 1; };
+struct Right : virtual Plain { int r = 2; };
+struct Both : Left, Right { int b = 3; };
+struct Holder { int h = 1; Ostringstream s; };
+int write(Ostream& o, int c) { return o.put(c); }
+int flags(Ios& i) { return i.flags + i.state * 100; }
+int main() {
+    int r = 0;
+    {
+        Ostringstream s;
+        r += write(s, 2) + flags(s);
+    }
+    {
+        Iostream io;
+        r += write(io, 4) * 3 + io.got + flags(io);
+    }
+    {
+        Both b;
+        b.x += 10;
+        Left* l = &b;
+        Right* rr = &b;
+        r += l->x + rr->x * 2 + (int)sizeof(Both);
+    }
+    {
+        Holder h;
+        r += write(h.s, 1) + h.h;
+    }
+    {
+        Ios* p = new Ostringstream;
+        delete p;
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

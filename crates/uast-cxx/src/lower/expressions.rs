@@ -1596,11 +1596,11 @@ impl Body<'_, '_> {
                 return Err(self.unsupported(start, "this kind of member name"));
             }
             let scope = self.type_in(start..i - 1)?;
-            let offset = self
-                .base_offset(class, scope, at)?
+            let path = self
+                .base_path(class, scope)
                 .ok_or_else(|| LowerError::at(start, "a member of a class the object is not of"))?;
             let address = self.address(&place);
-            place = Lvalue::Memory(self.at_offset(address, offset, at)?);
+            place = Lvalue::Memory(self.base_address(address, path, at)?);
             class = scope;
             self.pos = i;
         }

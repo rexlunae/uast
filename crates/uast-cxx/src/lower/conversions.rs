@@ -316,12 +316,26 @@ impl Body<'_, '_> {
         if let (Type::Pointer(p), Type::Pointer(q)) = (
             self.p.sema.ty(from_bare).clone(),
             self.p.sema.ty(to_bare).clone(),
-        ) && let Some(offset) = self.base_offset(p, q, at)?
-            && offset != 0
+        ) && let Some(path) = self.base_path(p, q)
+            && (path.offset != 0 || path.virtual_base.is_some())
         {
             // A derived class's address as its base's: the base's
             // offset added, a null pointer kept null.
-            return self.moved_pointer(e, offset, BinaryOp::Add, at);
+            let e = match path.virtual_base {
+                Some(v) => self.base_address(
+                    e,
+                    super::base_path::BasePath {
+                        virtual_base: Some(v),
+                        offset: 0,
+                    },
+                    at,
+                )?,
+                None => e,
+            };
+            if path.offset == 0 {
+                return Ok(e);
+            }
+            return self.moved_pointer(e, path.offset, BinaryOp::Add, at);
         }
         Ok(match (a, b) {
             (a, b) if a == b => e,
@@ -400,7 +414,8 @@ impl Body<'_, '_> {
     }
 
     /// The offset of class `base` in class `derived`, when `base` is a
-    /// base of it (possibly indirect, never virtual); none when the types
+    /// base of it (possibly indirect, not through a virtual base, which
+    /// [`base_path`](Self::base_path) reaches); none when the types
     /// are not both classes or are not so related.
     pub(crate) fn base_offset(
         &mut self,
@@ -412,22 +427,11 @@ impl Body<'_, '_> {
         else {
             return Ok(None);
         };
-        if d == b {
-            return Ok(Some(0));
+        if let Some(offset) = self.static_offset(d, b) {
+            return Ok(Some(offset));
         }
-        let layout = self
-            .p
-            .sema
-            .layout(d)
-            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "a class with virtual bases"));
-        }
-        for (bdef, offset) in layout.bases.clone() {
-            let bt = self.p.sema.type_of_entity(bdef);
-            if let Some(inner) = self.base_offset(bt, base, at)? {
-                return Ok(Some(offset + inner));
-            }
+        if self.base_path(derived, base).is_some() {
+            return Err(self.unsupported(at, "this conversion to a virtual base"));
         }
         Ok(None)
     }

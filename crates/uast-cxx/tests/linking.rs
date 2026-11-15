@@ -324,3 +324,55 @@ fn an_undefined_call_names_what_a_unit_must_define() {
             .any(|d| d.name == "c_square")
     );
 }
+
+#[test]
+fn virtual_bases_are_found_across_units() {
+    // The stream is made in one unit and written to through its base in
+    // another, as Chromium's logging makes its `ostringstream`.
+    let header = r#"
+#pragma once
+int note(int k);
+struct Ios {
+    int state = 0;
+    void init(int s) { state = s; }
+    virtual ~Ios() { note(3); }
+};
+struct Ostream : virtual Ios {
+    explicit Ostream(int sb) { this->init(sb); }
+    virtual int put(int c) { return c + state; }
+    ~Ostream() override { note(4); }
+};
+struct Buf { int n = 3; };
+struct Ostringstream : Ostream {
+    Buf buf;
+    Ostringstream();
+    int put(int c) override;
+    ~Ostringstream();
+};
+Ostream* make();
+"#;
+    let made = r#"
+#include "streams.h"
+int trace = 0;
+int note(int k) { trace = trace * 7 + k; return trace; }
+Ostringstream::Ostringstream() : Ostream(5) { note(buf.n); }
+int Ostringstream::put(int c) { return Ostream::put(c) * 10 + buf.n; }
+Ostringstream::~Ostringstream() { note(6); }
+Ostream* make() { return new Ostringstream; }
+"#;
+    let used = r#"
+#include "streams.h"
+extern int trace;
+int state_of(Ios& i) { return i.state; }
+int main() {
+    Ostream* o = make();
+    int r = o->put(2) + state_of(*o) * 100;
+    delete o;
+    return (r + trace) % 251;
+}
+"#;
+    same(
+        "virtual_bases_across_units",
+        &[("streams.h", header), ("made.cc", made), ("main.cc", used)],
+    );
+}
