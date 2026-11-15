@@ -5057,6 +5057,57 @@ try:
     f(**M(), x=1)
 except TypeError:
     print("TypeError duplicate")
+
+class IterOnly(dict):
+    def __iter__(self):
+        return iter(['a'])
+print(f(**IterOnly(a=1, b=2)))
+
+class StaticIter(dict):
+    @staticmethod
+    def __iter__():
+        return iter([])
+    def keys(self):
+        return ['k']
+    def __getitem__(self, k):
+        return 'ks'
+print(f(**StaticIter(z=1)))
+
+class NoneIter(dict):
+    __iter__ = None
+    def keys(self):
+        return ['n']
+    def __getitem__(self, k):
+        return 'ns'
+print(f(**NoneIter(z=1)))
+
+class Prop:
+    @property
+    def keys(self):
+        return lambda: ['p']
+    def __getitem__(self, k):
+        return 'pv'
+print(f(**Prop()))
+
+class Inst:
+    def __init__(self):
+        self.keys = lambda: ['i']
+    def __getitem__(self, k):
+        return 'iv'
+print(f(**Inst()))
+
+class Base:
+    def keys(self):
+        return ['b']
+    def __getitem__(self, k):
+        return 'bv'
+class Derived(Base):
+    pass
+print(f(**Derived()))
+try:
+    f(**object())
+except TypeError:
+    print("TypeError object")
 "##,
     )
     .unwrap();
@@ -5070,6 +5121,6 @@ except TypeError:
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "[('a', 1), ('b', 2)] SetLikeDict [('a', 1), ('b', 2), ('c', 3)]\n[('x', 'xx'), ('y', 'yy')]\n[('p', 'from-getitem')]\n[('a', 1)]\n[('m', 1)]\nTypeError int\nTypeError key\nTypeError duplicate\n"
+        "[('a', 1), ('b', 2)] SetLikeDict [('a', 1), ('b', 2), ('c', 3)]\n[('x', 'xx'), ('y', 'yy')]\n[('p', 'from-getitem')]\n[('a', 1)]\n[('m', 1)]\nTypeError int\nTypeError key\nTypeError duplicate\n[('a', 1), ('b', 2)]\n[('k', 'ks')]\n[('n', 'ns')]\n[('p', 'pv')]\n[('i', 'iv')]\n[('b', 'bv')]\nTypeError object\n"
     );
 }
