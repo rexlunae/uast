@@ -834,8 +834,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // function, the lowering gives its own names instead).
             if a.positional.is_empty() && a.keywords.is_empty() {
                 let mut names: Vec<String> = i
-                    .current_scope()
-                    .map(|scope| scope.locals())
+                    .in_current_scope(|_, scope| scope.locals())
                     .unwrap_or_default()
                     .into_iter()
                     .map(|(name, _)| name.to_string())
@@ -902,18 +901,19 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if !a.positional.is_empty() || !a.keywords.is_empty() {
                 return Err(fail(i, ErrorKind::Type, "locals() takes no arguments"));
             }
-            let scope = i.current_scope();
             let mut out = Map::data();
-            for (name, value) in scope.as_ref().map(|s| s.locals()).unwrap_or_default() {
-                if !name.starts_with('$') {
-                    out.insert_str(&name, value);
+            i.in_current_scope(|_, scope| {
+                for (name, value) in scope.locals() {
+                    if !name.starts_with('$') {
+                        out.insert_str(&name, value);
+                    }
                 }
-            }
-            // At module level it is the module's namespace: what is set in
-            // it the module binds.
-            if let Some(module) = scope.as_ref().and_then(|s| s.module_level()) {
-                out.link(&module);
-            }
+                // At module level it is the module's namespace: what is
+                // set in it the module binds.
+                if let Some(module) = scope.module_level() {
+                    out.link(&module);
+                }
+            });
             Ok(Value::map(out))
         }),
     );
@@ -974,7 +974,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
-                native("staticmethod", move |i, a| i.call(&f, a)),
+                Native::holding("staticmethod", f, |i, f, a| i.call(f, a)),
                 "staticmethod",
             ))
         }),
@@ -984,7 +984,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
-                Native::class_method("classmethod", move |i, a| i.call(&f, a)),
+                Native::class_method_holding("classmethod", f, |i, f, a| i.call(f, a)),
                 "classmethod",
             ))
         }),
@@ -1040,7 +1040,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "$declare_missing",
         native("$declare_missing", |i, a| {
-            if let Some(scope) = i.current_scope() {
+            i.in_current_scope(|_, scope| {
                 for name in &a.positional {
                     if let Value::Str(name) = name
                         && !scope.holds(name)
@@ -1049,7 +1049,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                         scope.unbind(name);
                     }
                 }
-            }
+            });
             Ok(Value::None)
         }),
     );
@@ -1072,8 +1072,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "$unbind_outside",
         native("$unbind_outside", |i, a| {
-            if let (Some(Value::Str(name)), Some(scope)) = (a.positional.first(), i.current_scope())
-                && !scope.unbind_outside_members(name)
+            if let Some(Value::Str(name)) = a.positional.first()
+                && i.in_current_scope(|_, scope| scope.unbind_outside_members(name)) == Some(false)
             {
                 return Err(fail(i, ErrorKind::Name, format!("{name} is not defined")));
             }

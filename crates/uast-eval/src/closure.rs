@@ -28,6 +28,7 @@ impl Closure {
     /// The scope the function was made in, which its body's scope nests
     /// in: where the names it reads are found.
     pub fn scope(&self) -> &Rc<Scope> {
+        self.scope.lend();
         &self.scope
     }
 

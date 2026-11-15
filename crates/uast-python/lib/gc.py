@@ -1,5 +1,6 @@
 """gc: the interpreter's cycle collector, which runs on its own as the
-program goes, in the young generation and then in all values."""
+program goes: in the young generation, then in the values made since it
+last looked at them all, and then in all values."""
 
 import _gc
 
@@ -33,6 +34,13 @@ def get_threshold():
 
 def set_threshold(threshold0, threshold1=None, threshold2=None):
     _gc.set_threshold(threshold0)
+
+
+def get_stats():
+    return [
+        {"collections": runs, "collected": freed, "uncollectable": 0}
+        for runs, freed in _gc.stats()
+    ]
 
 
 def get_objects(generation=None):

@@ -1,0 +1,87 @@
+//! Cycles the collector frees, whatever kind of value they run through.
+
+mod common;
+use common::{run, watched_after};
+
+/// A tree of objects that refer to each other, and the ways a program
+/// ties one more value into it (`t_<name>(root)`).
+const SHAPES: &str = include_str!("cycles/shapes.py");
+
+/// How many values are still watched after `count` trees were made, each
+/// tied up by `shape` and let go.
+fn watched(shape: &str, count: usize) -> usize {
+    let class = if shape == "super" { "Sub" } else { "Node" };
+    watched_after(&format!(
+        "{SHAPES}\nfor _ in range({count}):\n    t_{shape}(tree({class}))\n"
+    ))
+}
+
+/// The shapes whose trees are not freed yet. An abstract base keeps every
+/// class derived from it (`abc`), and with it the tree a derived class's
+/// method closes over. A generator stopped part way keeps what its body
+/// is in the middle of on a stack of its own, where the collector cannot
+/// count it: the exception whose handler it stopped in (`gen_handling`)
+/// and the elements a loop it stopped in has yet to go through
+/// (`gen_deep`), each of which reaches the tree here.
+const KEPT: &[&str] = &["abc", "gen_handling", "gen_deep"];
+
+/// Every tree is freed once it is let go: what is watched after many of
+/// them is what is watched after a few.
+#[test]
+fn a_tree_let_go_is_freed_whatever_it_was_tied_up_with() {
+    let shapes: Vec<&str> = SHAPES
+        .lines()
+        .filter_map(|line| line.strip_prefix("def t_")?.split('(').next())
+        .collect();
+    assert!(shapes.len() > 50, "{shapes:?}");
+    let mut kept = vec![];
+    for shape in shapes {
+        if watched(shape, 60) > watched(shape, 3) {
+            kept.push(shape);
+        }
+    }
+    assert_eq!(kept, KEPT);
+}
+
+/// A tree the program still holds is whole after collections, whatever it
+/// was tied up with: the collector frees only what nothing reaches.
+#[test]
+fn a_tree_still_held_is_left_whole() {
+    let out = run(&format!(
+        r#"{SHAPES}
+held = []
+for name, shape in sorted(globals().items()):
+    if name.startswith("t_"):
+        root = tree(Sub if name == "t_super" else Node)
+        size = sum(1 for _ in root.walk())
+        shape(root)
+        held.append((root, size))
+        for _ in range(20):
+            shape(tree(Sub if name == "t_super" else Node))
+gc.collect()
+gc.collect()
+print(len(held), all(sum(1 for _ in root.walk()) == size for root, size in held))
+print(all(n.outer is c and c.outer is root for root, _ in held for c in root.inner for n in c.inner))
+"#
+    ));
+    assert_eq!(out, "63 True\nTrue\n");
+}
+
+/// Generators stopped part way (in a loop, giving another's values, in a
+/// handler, not yet started) go on where they stopped after collections,
+/// and a closure made in one that was itself let go still reads what the
+/// generator's body held.
+#[test]
+fn a_stopped_generator_goes_on_after_collections() {
+    let out = run(include_str!("cycles/stopped.py"));
+    assert_eq!(out, "120\n780 40\n780\n780\n120\n40 ['end', 'end']\n");
+}
+
+/// A program that keeps a lot and then builds one piece after another,
+/// letting each go, has the pieces freed by collections of what it made
+/// lately, which run more often than those of everything it keeps.
+#[test]
+fn what_was_made_lately_is_collected_more_often_than_everything() {
+    let out = run(include_str!("cycles/steady.py"));
+    assert_eq!(out, "131160 True True\n");
+}

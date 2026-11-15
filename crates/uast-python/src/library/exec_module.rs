@@ -228,57 +228,72 @@ fn evaluate_in(
     // Without globals the program runs where it was called: at a module's
     // top level it reads and sets that module's names; in a function it
     // reads the function's names too, and what it sets there is not kept.
+    let mut program = Some(program);
     let Some(globals) = globals else {
         // Locals without globals: the caller's names are read through a
         // scope of the locals, and what the code binds goes to them.
-        if let (Some(locals), Some(current)) = (&locals, i.current_scope()) {
-            let scope = Scope::child(&current);
-            for (k, v) in locals.borrow().iter() {
-                if let Value::Str(k) = k {
-                    scope.define(k, v.clone());
+        if let Some(locals) = &locals
+            && let Some(result) = i.in_current_scope(|i, current| {
+                let scope = Scope::child(current);
+                for (k, v) in locals.borrow().iter() {
+                    if let Value::Str(k) = k {
+                        scope.define(k, v.clone());
+                    }
                 }
-            }
-            let given: Vec<Value> = locals.borrow().keys();
-            let ran = i.run_in(program, &scope);
-            let mut result = Value::None;
-            let bound = scope.bindings();
-            for (k, v) in bound.iter().cloned() {
-                if expression && &*k == RESULT {
-                    result = v;
-                } else {
-                    locals.borrow_mut().insert_str(&k, v);
+                let given: Vec<Value> = locals.borrow().keys();
+                let ran = i.run_in(program.take().unwrap_or_default(), &scope);
+                let mut result = Value::None;
+                let bound = scope.bindings();
+                for (k, v) in bound.iter().cloned() {
+                    if expression && &*k == RESULT {
+                        result = v;
+                    } else {
+                        locals.borrow_mut().insert_str(&k, v);
+                    }
                 }
-            }
-            // What it deleted is gone from the locals too.
-            for key in given {
-                if let Value::Str(name) = &key
-                    && !bound.iter().any(|(k, _)| k == name)
-                {
-                    let _ = locals.borrow_mut().remove(&key);
+                // What it deleted is gone from the locals too.
+                for key in given {
+                    if let Value::Str(name) = &key
+                        && !bound.iter().any(|(k, _)| k == name)
+                    {
+                        let _ = locals.borrow_mut().remove(&key);
+                    }
                 }
-            }
-            ran?;
-            return Ok(result);
+                ran.map(|()| result)
+            })
+        {
+            return result;
         }
         // An expression's value is held in a scope of its own, which the
         // caller's names are seen through.
-        let scope = match (i.current_scope(), i.global_scope()) {
+        let global = i.global_scope();
+        let ran = i.in_current_scope(|i, current| {
             // In a class body what it binds becomes the class's, as Python's
             // `exec` there sets class attributes.
-            (Some(current), Some(global))
-                if expression || !(Rc::ptr_eq(&current, &global) || current.is_members()) =>
-            {
-                Scope::child(&current)
-            }
-            (Some(current), _) => current,
-            _ => Scope::root(),
-        };
-        i.run_in(program, &scope)?;
-        return Ok(if expression {
-            scope.lookup(RESULT).unwrap_or(Value::None)
-        } else {
-            Value::None
+            let apart = global.as_ref().is_some_and(|global| {
+                expression || !(Rc::ptr_eq(current, global) || current.is_members())
+            });
+            let scope = if apart {
+                Scope::child(current)
+            } else {
+                current.clone()
+            };
+            let program = program.take().unwrap_or_default();
+            i.run_in(program, &scope)?;
+            Ok(result_in(&scope, expression))
         });
+        return match (ran, program.take()) {
+            (Some(result), _) => result,
+            (None, Some(program)) => {
+                let scope = Scope::root();
+                i.run_in(program, &scope)?;
+                Ok(result_in(&scope, expression))
+            }
+            (None, None) => Ok(Value::None),
+        };
+    };
+    let Some(program) = program else {
+        return Ok(Value::None);
     };
     let target = locals.clone().unwrap_or_else(|| globals.clone());
     let apart = !Rc::ptr_eq(&target, &globals);
@@ -431,6 +446,16 @@ const LITERAL: &[&str] = &[
 ];
 
 /// `ast.literal_eval(text)`: the value of a literal, refusing anything
+/// What code run in `scope` comes to: an expression's value, which it
+/// left there, and nothing for statements.
+fn result_in(scope: &Scope, expression: bool) -> Value {
+    if expression {
+        scope.lookup(RESULT).unwrap_or(Value::None)
+    } else {
+        Value::None
+    }
+}
+
 /// that would run code.
 fn literal_eval(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     let source = arg(i, &a, 0, "node_or_string")?;

@@ -21,6 +21,9 @@ pub struct Interpreter {
     pub(crate) handling: Vec<Exception>,
     /// The values the program made that can hold references, for
     /// [`collect`](Self::collect).
+    /// The host function being called, for one that holds a value
+    /// ([`Native::holding`](crate::Native::holding)) to take as it begins.
+    pub(crate) called: Option<Rc<crate::Native>>,
     pub(crate) tracked: Vec<crate::tracked::Tracked>,
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
@@ -51,6 +54,7 @@ impl Interpreter {
             modules: HashMap::new(),
             loading: HashMap::new(),
             handling: vec![],
+            called: None,
             tracked: vec![],
             swept_at: 64,
             tracked_at: Default::default(),
@@ -80,8 +84,36 @@ impl Interpreter {
     }
 
     /// The scope of the code running now.
+    ///
+    /// The reference is the caller's to keep, and the collector takes it
+    /// that the caller may have: a host function that only reads or
+    /// changes the scope and lets go of it uses
+    /// [`in_current_scope`](Self::in_current_scope).
     pub fn current_scope(&self) -> Option<Rc<Scope>> {
-        self.calls.last().cloned()
+        let scope = self.calls.last()?;
+        scope.lend();
+        Some(scope.clone())
+    }
+
+    /// Runs `with` on the scope of the code running now, for a host
+    /// function that reads or changes it and keeps no reference to it
+    /// after. `None` when no code is running.
+    ///
+    /// Should a reference be left behind all the same (a function the
+    /// host made there, a scope nested in it that something holds), the
+    /// scope is taken for one the host may hold, as with
+    /// [`current_scope`](Self::current_scope).
+    pub fn in_current_scope<T>(
+        &mut self,
+        with: impl FnOnce(&mut Interpreter, &Rc<Scope>) -> T,
+    ) -> Option<T> {
+        let scope = self.calls.last()?.clone();
+        let before = Rc::strong_count(&scope);
+        let result = with(self, &scope);
+        if Rc::strong_count(&scope) > before {
+            scope.lend();
+        }
+        Some(result)
     }
 
     /// The top-level scope of the module whose code is running now: its
@@ -318,6 +350,11 @@ impl Interpreter {
             Value::Function(closure) => self.call_closure(closure, arguments),
             Value::Native(native) => {
                 let native = native.clone();
+                // One that holds a value is told which function it is,
+                // to read the value from.
+                if native.held.is_some() {
+                    self.called = Some(native.clone());
+                }
                 (native.body)(self, arguments)
             }
             Value::Method(method) => {

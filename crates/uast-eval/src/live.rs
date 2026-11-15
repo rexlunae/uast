@@ -1,4 +1,7 @@
-use crate::{BoundMethod, Class, Closure, Map, Native, Object, Scope, Value};
+use crate::edge::Edge;
+use crate::{
+    Accessor, BoundMethod, Class, Closure, Generator, Host, Map, Native, Object, Scope, Value,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -34,66 +37,106 @@ impl Live {
         count - 1
     }
 
-    /// The identities of what it refers to, once per reference; `held` is
-    /// what a host value holds, pushed onto `out`. `None` when its
+    /// What it refers to, each reference given to `out` once; what a host
+    /// value holds is asked of `host`. `out` answers whether what is
+    /// referred to is a value the collector watches: a map of fields that
+    /// is not has its entries given as its owner's. `None` when its
     /// contents are borrowed for changing now, so that they cannot be read.
     pub fn edges(
         &self,
-        held: &mut dyn FnMut(&Value) -> Vec<Value>,
-        out: &mut Vec<usize>,
+        host: &mut dyn Host,
+        out: &mut dyn FnMut(&mut dyn Host, Edge) -> bool,
     ) -> Option<()> {
-        let mut value = |v: &Value| {
-            if let Some(a) = address(v) {
-                out.push(a);
-            }
-        };
         match self {
-            Live::List(l) => l.try_borrow().ok()?.iter().for_each(&mut value),
-            Live::Map(m) => m.try_borrow().ok()?.iter().for_each(|(k, v)| {
-                value(k);
-                value(v);
-            }),
-            Live::Tuple(t) => t.iter().for_each(&mut value),
+            Live::List(l) => {
+                for v in l.try_borrow().ok()?.iter() {
+                    out(host, Edge::Value(v));
+                }
+            }
+            Live::Map(m) => {
+                for (k, v) in m.try_borrow().ok()?.iter() {
+                    out(host, Edge::Value(k));
+                    out(host, Edge::Value(v));
+                }
+            }
+            Live::Tuple(t) => {
+                for v in t.iter() {
+                    out(host, Edge::Value(v));
+                }
+            }
             Live::Object(o) => {
-                o.fields.try_borrow().ok()?.iter().for_each(|(k, v)| {
-                    value(k);
-                    value(v);
-                });
-                out.push(Rc::as_ptr(&o.class) as *const () as usize);
+                if !out(host, Edge::Fields(&o.fields)) {
+                    for (k, v) in o.fields.try_borrow().ok()?.iter() {
+                        out(host, Edge::Value(k));
+                        out(host, Edge::Value(v));
+                    }
+                }
+                out(host, Edge::Class(&o.class));
             }
             Live::Class(c) => {
-                c.members.try_borrow().ok()?.iter().for_each(|(k, v)| {
-                    value(k);
-                    value(v);
-                });
+                for (k, v) in c.members.try_borrow().ok()?.iter() {
+                    out(host, Edge::Value(k));
+                    out(host, Edge::Value(v));
+                }
                 for base in &c.bases {
-                    out.push(Rc::as_ptr(base) as *const () as usize);
+                    out(host, Edge::Class(base));
                 }
             }
             Live::Closure(c) => {
-                let fields = c.fields.try_borrow().ok()?;
-                let kept = c.kept.try_borrow().ok()?;
-                fields.iter().chain(kept.iter()).for_each(|(k, v)| {
-                    value(k);
-                    value(v);
-                });
-                out.push(Rc::as_ptr(&c.scope) as *const () as usize);
+                if !out(host, Edge::Fields(&c.fields)) {
+                    for (k, v) in c.fields.try_borrow().ok()?.iter() {
+                        out(host, Edge::Value(k));
+                        out(host, Edge::Value(v));
+                    }
+                }
+                for (k, v) in c.kept.try_borrow().ok()?.iter() {
+                    out(host, Edge::Value(k));
+                    out(host, Edge::Value(v));
+                }
+                out(host, Edge::Scope(&c.scope));
             }
             Live::Scope(s) => {
-                s.vars.try_borrow().ok()?.values().for_each(&mut value);
+                for v in s.vars.try_borrow().ok()?.values() {
+                    out(host, Edge::Value(v));
+                }
                 if let Some(parent) = &s.parent {
-                    out.push(Rc::as_ptr(parent) as *const () as usize);
+                    out(host, Edge::Scope(parent));
                 }
             }
             Live::Method(m) => {
-                value(&m.receiver);
-                value(&m.function);
+                out(host, Edge::Value(&m.receiver));
+                out(host, Edge::Value(&m.function));
             }
-            Live::Native(n) => n.fields.try_borrow().ok()?.iter().for_each(|(k, v)| {
-                value(k);
-                value(v);
-            }),
-            Live::Opaque(o) => held(&Value::Opaque(o.clone())).iter().for_each(&mut value),
+            Live::Native(n) => {
+                for (k, v) in n.fields.try_borrow().ok()?.iter() {
+                    out(host, Edge::Value(k));
+                    out(host, Edge::Value(v));
+                }
+                if let Some(held) = &n.held {
+                    out(host, Edge::Value(held));
+                }
+            }
+            Live::Opaque(o) => {
+                if let Some(accessor) = o.downcast_ref::<Accessor>() {
+                    for v in [&accessor.get, &accessor.set, &accessor.delete]
+                        .into_iter()
+                        .flatten()
+                    {
+                        out(host, Edge::Value(v));
+                    }
+                    out(host, Edge::Value(&accessor.doc));
+                    return Some(());
+                }
+                if let Some(generator) = o.downcast_ref::<Generator>() {
+                    return generator.edges(&mut |edge| {
+                        out(host, edge);
+                    });
+                }
+                let held = host.held(&Value::Opaque(o.clone())).unwrap_or_default();
+                for v in &held {
+                    out(host, Edge::Value(v));
+                }
+            }
         }
         Some(())
     }
@@ -135,19 +178,4 @@ impl Live {
             Live::Tuple(_) | Live::Method(_) | Live::Opaque(_) => {}
         }
     }
-}
-
-fn address(v: &Value) -> Option<usize> {
-    Some(match v {
-        Value::List(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Map(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Tuple(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Object(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Class(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Function(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Method(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Native(r) => Rc::as_ptr(r) as *const () as usize,
-        Value::Opaque(r) => Rc::as_ptr(r) as *const () as usize,
-        _ => return None,
-    })
 }

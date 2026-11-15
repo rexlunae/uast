@@ -662,6 +662,17 @@ impl Host for PythonHost {
         if let Some(object) = value.opaque::<Value>() {
             return Some(vec![object.clone()]);
         }
+        // An iterator keeps the elements it has given as well as those
+        // it has yet to give.
+        if let Some(iterator) = value.opaque::<crate::library::py_iter::PyIter>() {
+            return Some(iterator.elements.clone());
+        }
+        if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
+            return Some(vec![
+                proxy.object.clone(),
+                Value::Class(proxy.class.clone()),
+            ]);
+        }
         let set = value.opaque::<crate::library::py_set::PySet>()?;
         Some(if set.view {
             // The dict's map itself.
@@ -681,6 +692,10 @@ impl Host for PythonHost {
                 .opaque::<crate::library::ffi_callback::FfiCallback>()
                 .is_some()
             || value.opaque::<Value>().is_some()
+            || value.opaque::<crate::library::py_iter::PyIter>().is_some()
+            || value
+                .opaque::<crate::library::super_proxy::SuperProxy>()
+                .is_some()
     }
 
     fn key_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {
