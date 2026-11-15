@@ -1807,6 +1807,51 @@ int main() { Reader r; r.e.c = 7; return r.get(); }
 }
 
 #[test]
+fn braced_lists_pass_as_arguments() {
+    same(
+        "braced_list_arguments",
+        r#"
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E> class initializer_list {
+    const E* b;
+    size_t n;
+    constexpr initializer_list(const E* b, size_t n) : b(b), n(n) {}
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+    constexpr size_t size() const { return n; }
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return b + n; }
+};
+}
+template <unsigned long... I> struct seq {};
+template <unsigned long N> struct counted { int items[N]; };
+template <unsigned long... I> using indices = seq<I...>;
+template <class T, unsigned long N, unsigned long... I>
+counted<N> collect(T (&&a)[N], indices<I...>) { return {{(int)a[I]...}}; }
+template <class T, unsigned long N> int count(T (&&a)[N]) {
+    return (int)N * 10 + collect(static_cast<T(&&)[N]>(a), seq<0, 1>()).items[1];
+}
+struct P { int a, b; };
+struct Q { int v; Q(int x, int y) : v(x * y) {} };
+struct L {
+    int v;
+    L(int x, int y) : v(x + y) {}
+    L(std::initializer_list<int> l) : v((int)l.size() * 100) {}
+};
+int sum(std::initializer_list<int> l) { int s = 0; for (int x : l) s += x; return s; }
+int pa(P p) { return p.a * 10 + p.b; }
+int qa(const Q& q) { return q.v; }
+int la(L l) { return l.v; }
+int main() {
+    return (count<int>({4, 5, 6}) + count({7, 8}) * 3 + sum({1, 2, 3}) + sum({}) * 5
+            + pa({1, 2}) * 7 + qa({2, 3}) * 11 + la({1, 2}) + la(L(1, 2)) * 13) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

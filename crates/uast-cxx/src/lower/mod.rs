@@ -23,6 +23,7 @@
 mod bit_fields;
 mod body;
 mod body_declarations;
+mod braced_arguments;
 mod builtins;
 mod calls;
 mod capture;

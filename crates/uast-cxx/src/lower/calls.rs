@@ -22,6 +22,7 @@ impl Body<'_, '_> {
                 Err(self.unsupported(at, "a function passed as an argument"))
             }
             Operand::Type(_) => Err(LowerError::at(at, "a type where a value is expected")),
+            Operand::Braced(_, t) => Ok((*t, Category::PRValue)),
         }
     }
 
@@ -547,6 +548,10 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Expression> {
+        let a = match a {
+            Operand::Braced(items, _) => self.list_argument(items, pt, at, out)?,
+            a => a,
+        };
         let c = self.p.sema.canonical(pt);
         match self.p.sema.ty(c).clone() {
             Type::LValueReference(r) | Type::RValueReference(r) => {

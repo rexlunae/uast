@@ -876,6 +876,12 @@ impl Body<'_, '_> {
 
     /// The type of the expression `r`, which is not evaluated.
     fn unevaluated_type(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+        if self.text(r.start) == "{" {
+            return match self.braced_operand(r)? {
+                Operand::Braced(_, t) => Ok(t),
+                _ => unreachable!("a braced operand"),
+            };
+        }
         match self.unevaluated(r.clone())? {
             Operand::Object(_, t, _) | Operand::Value(_, t) => Ok(t),
             _ => Err(self.unsupported(r.start, "the type of a function or type")),
@@ -1120,6 +1126,24 @@ impl Body<'_, '_> {
         }
     }
 
+    /// A braced list as an argument: its items, typed without being
+    /// lowered.
+    fn braced_operand(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
+        let close = self.matching(r.start)?;
+        let items = self.items(r.start + 1, close);
+        self.list_operand(items)
+    }
+
+    /// The braced list of `items`, typed without being lowered.
+    pub(crate) fn list_operand(&mut self, items: Vec<crate::syntax::Tokens>) -> Result<Operand> {
+        let mut types = vec![];
+        for item in &items {
+            types.push(self.unevaluated_type(item.clone())?);
+        }
+        let t = self.p.sema.intern(Type::InitList(Rc::from(types)));
+        Ok(Operand::Braced(items, t))
+    }
+
     /// A temporary object of class type `t`, initialized.
     pub(crate) fn temporary_object(
         &mut self,
@@ -1358,7 +1382,9 @@ impl Body<'_, '_> {
         let mut args: Vec<Operand> = vec![];
         for r in items {
             if self.text(r.start) == "{" {
-                return Err(self.unsupported(r.start, "a braced list as an argument"));
+                let a = self.braced_operand(r.clone())?;
+                args.push(a);
+                continue;
             }
             if self.is_expansion(r) {
                 let pattern = r.start..r.end - 1;

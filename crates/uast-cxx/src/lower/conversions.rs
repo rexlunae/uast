@@ -252,6 +252,7 @@ impl Body<'_, '_> {
             }
             Operand::Overload { .. } => Err(self.unsupported(at, "a function used as a value")),
             Operand::Type(_) => Err(LowerError::at(at, "a type where a value is expected")),
+            Operand::Braced(..) => Err(self.unsupported(at, "a braced list as a value")),
         }
     }
 

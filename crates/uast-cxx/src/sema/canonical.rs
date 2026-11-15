@@ -17,7 +17,8 @@ impl Sema {
             | Type::Enum(_)
             | Type::Parameter(_)
             | Type::Unknown(_)
-            | Type::Decltype(_) => t,
+            | Type::Decltype(_)
+            | Type::InitList(_) => t,
             Type::Qualified {
                 inner,
                 constant,

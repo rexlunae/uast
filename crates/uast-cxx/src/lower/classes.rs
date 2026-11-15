@@ -219,6 +219,26 @@ impl Body<'_, '_> {
         // first unless a constructor written provides the default one.
         let value_init =
             matches!(&init, Init::Parenthesized(items) | Init::Braced(items) if items.is_empty());
+        // A list initializes through an initializer-list constructor
+        // first, when one takes it.
+        if let Init::Braced(items) = &init
+            && !items.is_empty()
+        {
+            let list_ctors: Vec<EntityId> = ctors
+                .iter()
+                .copied()
+                .filter(|c| self.takes_initializer_list(*c))
+                .collect();
+            if !list_ctors.is_empty() {
+                let list = self.list_operand(items.clone())?;
+                let typed = vec![self.typed(&list, at)?];
+                if let Ok((f, _, env)) = self.p.sema.choose_with_env(&list_ctors, None, &typed) {
+                    let address = self.address(target);
+                    self.invoke(f, env, Some(address), vec![list], false, at, out)?;
+                    return Ok(());
+                }
+            }
+        }
         let args = match init {
             Init::Default => vec![],
             Init::Braced(items) if ctors.is_empty() => {
@@ -516,7 +536,7 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        let mut items = items.iter();
+        let mut items = self.expanded_items(items, out)?.into_iter();
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         for b in bases {
             let bdef = self
@@ -529,7 +549,7 @@ impl Body<'_, '_> {
                 .map(|(_, o)| *o)
                 .unwrap_or(0);
             let place = Lvalue::Memory(plus(address.clone(), offset, at)?);
-            let init = self.item_init(items.next());
+            let init = items.next().unwrap_or(Init::Braced(vec![]));
             self.initialize(&place, b, init, at, out)?;
         }
         let children = self.p.sema.entity(def).children.clone();
@@ -550,7 +570,7 @@ impl Body<'_, '_> {
             }
             let (place, ty) = self.field_lvalue(def, c, address.clone(), at)?;
             let init = match items.next() {
-                Some(r) => self.item_init(Some(r)),
+                Some(init) => init,
                 // Its default member initializer runs as it would in a
                 // constructor, with `this` the aggregate.
                 None if f.default.is_some() => {
@@ -585,16 +605,32 @@ impl Body<'_, '_> {
         Ok(())
     }
 
-    /// How a braced list's item initializes the member it is for.
-    fn item_init(&mut self, item: Option<&Tokens>) -> Init {
-        match item {
-            None => Init::Braced(vec![]),
-            Some(r) if self.text(r.start) == "{" => match self.matching(r.start) {
-                Ok(close) => Init::Braced(self.items(r.start + 1, close)),
-                Err(_) => Init::Expression(r.clone()),
-            },
-            Some(r) => Init::Expression(r.clone()),
+    /// Whether constructor `c` is an initializer-list constructor: its
+    /// first parameter is `std::initializer_list<E>`, or a reference to
+    /// one, and any others have defaults.
+    fn takes_initializer_list(&mut self, c: EntityId) -> bool {
+        let EntityKind::Function(f) = self.p.sema.entity(c).kind.clone() else {
+            return false;
+        };
+        let crate::syntax::TypeName::Function(ft) = &*f.ty else {
+            return false;
+        };
+        let Some((first, rest)) = ft.parameters.split_first() else {
+            return false;
+        };
+        if rest.iter().any(|p| p.default.is_none()) {
+            return false;
         }
+        let ctx = crate::sema::Context::new(c, self.p.sema.env_of(c));
+        let t = self.p.sema.resolve_type(&first.ty, &ctx);
+        let t = self.p.sema.canonical(t);
+        let t = match *self.p.sema.ty(t) {
+            crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => r,
+            _ => t,
+        };
+        let t = self.bare(t);
+        let t = self.p.sema.canonical(t);
+        self.p.sema.initializer_list_element(t).is_some()
     }
 
     /// Reads a constructor's member initializers, from `start` (its `:`
