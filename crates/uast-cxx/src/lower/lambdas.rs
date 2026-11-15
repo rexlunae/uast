@@ -118,6 +118,9 @@ impl Body<'_, '_> {
                 .iter()
                 .filter_map(|p| p.name.clone())
                 .collect();
+            // Names the body declares itself are its own after their
+            // declarations.
+            let declared = self.p.sema.declarations_in(lambda.body.clone());
             for i in lambda.body.clone() {
                 let t = &self.p.sema.tokens[i];
                 if t.is("this") {
@@ -130,7 +133,10 @@ impl Body<'_, '_> {
                     continue;
                 }
                 let n = t.text.clone();
-                if parameters.contains(&n) || captures.iter().any(|c| c.name == n) {
+                if parameters.contains(&n)
+                    || captures.iter().any(|c| c.name == n)
+                    || declared.iter().any(|(d, at)| *d == n && *at <= i)
+                {
                     continue;
                 }
                 if self.packs.iter().any(|(p, _)| *p == n) {
@@ -152,6 +158,9 @@ impl Body<'_, '_> {
             .cloned()
             .ok_or_else(|| LowerError::at(at, format!("`{n}` captured is not a local")))?;
         let op = self.local_operand(&local);
+        // A static local is not copied: the closure names the one object,
+        // as its body would.
+        let by_reference = by_reference || local.storage == super::Storage::Global;
         let ty = if by_reference {
             self.p.sema.intern(Type::LValueReference(local.ty))
         } else {

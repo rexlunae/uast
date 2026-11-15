@@ -654,8 +654,13 @@ impl Body<'_, '_> {
             )
         {
             let mut converted = vec![];
-            for o in &operands {
-                let o = o.clone();
+            for (i, o) in operands.iter().enumerate() {
+                // A scalar operand read before the others' effects is
+                // used as read.
+                let o = match read.get(i) {
+                    Some(Some(r)) => r.clone(),
+                    _ => o.clone(),
+                };
                 let to = match &o {
                     Operand::Object(_, t, category) if self.p.is_class(*t) => {
                         match self.p.sema.sole_conversion(*t, *category) {

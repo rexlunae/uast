@@ -164,7 +164,7 @@ impl Sema {
         let mut t = self.resolve_type(&ty, &ctx);
         // `T x[] = {...}`: the bound is the initializer's count.
         if let Some(init) = init
-            && let Some(bounded) = self.bounded_by_initializer(t, init)
+            && let Some(bounded) = self.bounded_by_initializer(t, init, ctx.scope)
         {
             t = bounded;
         }
@@ -185,7 +185,12 @@ impl Sema {
     /// An array of unknown bound given its bound by an initializer: the
     /// count of a braced list's items, or a string's characters and its
     /// terminator.
-    fn bounded_by_initializer(&mut self, t: TypeId, init: Tokens) -> Option<TypeId> {
+    fn bounded_by_initializer(
+        &mut self,
+        t: TypeId,
+        init: Tokens,
+        scope: EntityId,
+    ) -> Option<TypeId> {
         let c = self.canonical(t);
         let (u, constant, volatile) = match *self.ty(c) {
             Type::Qualified {
@@ -216,7 +221,7 @@ impl Sema {
             // Its items, around template argument lists; a trailing `,`
             // ends the last.
             Some(r) => self
-                .split_top(r, ",")
+                .split_items(r, scope)
                 .into_iter()
                 .filter(|item| !item.is_empty())
                 .count() as u64,

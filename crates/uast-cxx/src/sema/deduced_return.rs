@@ -156,7 +156,18 @@ impl Sema {
         &self,
         tokens: crate::syntax::Tokens,
     ) -> std::collections::HashSet<std::rc::Rc<str>> {
-        let mut out = std::collections::HashSet::new();
+        self.declarations_in(tokens)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// The names a body declares, each with the token that names it.
+    pub(crate) fn declarations_in(
+        &self,
+        tokens: crate::syntax::Tokens,
+    ) -> Vec<(std::rc::Rc<str>, usize)> {
+        let mut out = vec![];
         for i in tokens.start + 1..tokens.end.saturating_sub(1) {
             let t = &self.tokens[i];
             if t.kind != crate::TokenKind::Identifier {
@@ -171,7 +182,7 @@ impl Sema {
                 )
                 || crate::is_keyword(&before.text) && before.text.as_ref() != "return";
             if typed && matches!(after, "=" | "{" | "(" | ";" | "," | ":" | "[" | ")") {
-                out.insert(t.text.clone());
+                out.push((t.text.clone(), i));
             }
         }
         out

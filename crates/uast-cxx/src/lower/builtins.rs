@@ -181,7 +181,15 @@ impl Body<'_, '_> {
                     // top; a difference with the subtrahend larger, past 0.
                     Signedness::Unsigned if add => (
                         binary(BinaryOp::Less, result.clone(), x.clone()),
-                        c(((1u128 << bits) - 1) as i128)?,
+                        // The top, every bit set, as wide as 128 bits.
+                        Expression::new(
+                            K::Literal(Literal::Fixed {
+                                value: (u128::MAX >> (128 - u32::from(bits))).to_string(),
+                                bits,
+                                signedness,
+                            }),
+                            Span::EMPTY,
+                        ),
                     ),
                     Signedness::Unsigned => (binary(BinaryOp::Less, x.clone(), y.clone()), c(0)?),
                     // Signed: the result's sign differs from what both
@@ -197,7 +205,7 @@ impl Body<'_, '_> {
                         };
                         let overflow =
                             binary(BinaryOp::Less, binary(BinaryOp::BitAnd, xr, other), c(0)?);
-                        let max = (1i128 << (bits - 1)) - 1;
+                        let max = ((1u128 << (bits - 1)) - 1) as i128;
                         // MIN is MAX + 1 wrapped, and MAX + (x < 0) picks it.
                         let negative = Expression::new(
                             K::Convert {

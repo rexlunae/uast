@@ -1559,13 +1559,16 @@ template <class T> T add(T x, T y) { return __builtin_elementwise_add_sat(x, y);
 template <class T> T sub(T x, T y) { return __builtin_elementwise_sub_sat(x, y); }
 int main() {
     const int max = 2147483647, min = -2147483647 - 1;
+    const __int128 top = (__int128)(((unsigned __int128)1 << 127) - 1);
     return (add(max, 1) == max) + 2 * (add(min, -1) == min) + 4 * (sub(min, 1) == min)
         + 8 * (sub(max, -1) == max) + 16 * (add(4294967295u, 1u) == 4294967295u)
         + 32 * (sub(5u, 10u) == 0u) + 64 * (add(3, 4) == 7) + 128 * (sub(-3, 4) == -7)
-        + 256 * (add(max, min) == -1) + 512 * (sub(-1, max) == min);
+        + 256 * (add(max, min) == -1) + 512 * (sub(-1, max) == min)
+        + 1024 * (add((unsigned __int128)-1, (unsigned __int128)1) == (unsigned __int128)-1)
+        + 2048 * (add(top, (__int128)1) == top);
 }
 "#;
-    assert_eq!(evaluated(source), Ok(1023));
+    assert_eq!(evaluated(source), Ok(4095));
 }
 
 #[test]
@@ -1605,6 +1608,33 @@ int main() {
     Counted d = c;
     r += take(5) + d.v;
     return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn lambdas_as_distinct_types_and_their_captures() {
+    same(
+        "lambda_kinds",
+        r#"
+template <class F> int run(F f) { return f(); }
+int copies = 0;
+struct C { C() {} C(const C&) { ++copies; } int v = 4; };
+int counter() { static int s = 3; auto g = [=] { return ++s; }; g(); return s; }
+struct W { operator int() const { return 3; } };
+int main() {
+    int r = run([] { return 1; }) + 10 * run([] { return 2; });
+    C c;
+    int x = 5;
+    r += [=] { C c; int x = 2; return x + c.v; }() * 100;
+    r += copies * 1000 + counter() * 7;
+    W w;
+    int n = 4;
+    r += n << (n = 1, w);
+    int a[] = {n < 2, 3 > 2};
+    r += (int)(sizeof(a) / sizeof(int)) * 3;
+    return (r + x) % 251;
 }
 "#,
     );

@@ -52,7 +52,11 @@ impl Sema {
             children: vec![],
             pattern: None,
         });
-        self.unnamed.insert(record, Rc::from("(lambda)"));
+        // Each closure is a type of its own, and its name says which, so
+        // that what is made for it (a template's specialization, a
+        // deduced result) is not taken for another lambda's.
+        self.unnamed
+            .insert(record, Rc::from(format!("(lambda {})", record.0).as_str()));
         let mut table = ScopeTable::default();
         let mut children = vec![];
         for (name, t) in captures {
