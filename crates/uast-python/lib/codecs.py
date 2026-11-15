@@ -147,18 +147,53 @@ def _whole_characters(encoding, data):
             if 0xd800 <= unit <= 0xdbff:
                 cut -= 2
     elif name in ('utf-8', 'utf8', 'u8', 'utf-8-sig', 'utf8-sig'):
-        cut = len(data)
-        follow = 0
-        while follow < 3 and cut - follow > 0 and data[cut - follow - 1] & 0xc0 == 0x80:
-            follow += 1
-        if cut - follow > 0:
-            lead = data[cut - follow - 1]
-            need = 2 if lead >> 5 == 6 else 3 if lead >> 4 == 14 else 4 if lead >> 3 == 30 else 1
-            if need > follow + 1:
-                cut -= follow + 1
+        cut = len(data) - _utf8_unfinished(data)
     else:
         cut = len(data)
     return data[:cut], data[cut:]
+
+
+def _utf8_unfinished(data):
+    """How many bytes at the end of `data` begin a UTF-8 character that
+    more bytes could still finish: 0 to 3. Bytes no continuation could
+    make valid (a lead byte that begins nothing, an overlong or
+    out-of-range start) do not wait: they are an error already."""
+    size = len(data)
+    for back in (1, 2, 3):
+        if back > size:
+            break
+        lead = data[size - back]
+        if lead & 0xc0 == 0x80:
+            continue
+        if lead < 0xc2 or lead > 0xf4:
+            return 0
+        need = 2 if lead < 0xe0 else 3 if lead < 0xf0 else 4
+        if back >= need:
+            return 0
+        if back >= 2:
+            # The second byte's range is narrower after some leads. A cut
+            # surrogate (0xed, then 0xa0 to 0xbf) waits, as CPython's does.
+            low, high = 0x80, 0xbf
+            if lead == 0xe0:
+                low = 0xa0
+            elif lead == 0xf0:
+                low = 0x90
+            elif lead == 0xf4:
+                high = 0x8f
+            if not low <= data[size - back + 1] <= high:
+                return 0
+        return back
+    return 0
+
+
+def _buffer(data):
+    """The bytes of `data`, an object that holds bytes; anything else is
+    refused as CPython's decode functions refuse it."""
+    if isinstance(data, bytes):
+        return data
+    if isinstance(data, bytearray) or type(data).__name__ in ('memoryview', 'array'):
+        return bytes(data)
+    raise TypeError("a bytes-like object is required, not '%s'" % type(data).__name__)
 
 
 def _after_mark(encoding, first):
@@ -180,7 +215,7 @@ def _decoder(encoding):
     to come (`final` false) a character cut off at the end waits and is
     not counted; at the end it is an error."""
     def decode(data, errors='strict', final=False):
-        data = bytes(data)
+        data = _buffer(data)
         if not final:
             data, _ = _whole_characters(encoding, data)
         return data.decode(encoding, errors), len(data)
@@ -191,6 +226,9 @@ def _encoder(encoding):
     """CPython's `<encoding>_encode(text, errors='strict')`: the bytes of
     `text` and how many characters they were made of."""
     def encode(text, errors='strict'):
+        if not isinstance(text, str):
+            raise TypeError("%s_encode() argument 1 must be str, not %s"
+                            % (encoding.replace('-', '_'), type(text).__name__))
         return text.encode(encoding, errors), len(text)
     return encode
 

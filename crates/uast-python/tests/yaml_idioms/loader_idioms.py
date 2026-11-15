@@ -71,6 +71,13 @@ t('utf8 cut', lambda: (codecs.utf_8_decode(b'caf\xc3', 'strict', False), codecs.
 t('utf8 replace', lambda: codecs.utf_8_decode(b'ab\xffcd', 'replace', True))
 
 
+def raised_type(f):
+    try:
+        return f()
+    except TypeError:
+        return 'TypeError'
+
+
 def raised(f):
     try:
         return f()
@@ -90,6 +97,27 @@ t('ascii', lambda: (codecs.ascii_decode(b'abc'), codecs.latin_1_decode(b'caf\xe9
 t('encode', lambda: (codecs.utf_8_encode('caf\xe9'), codecs.utf_16_le_encode('ab'), codecs.utf_16_be_encode('ab'),
                      codecs.ascii_encode('abc'), codecs.latin_1_encode('caf\xe9'), codecs.utf_32_le_encode('a')))
 t('bytearray', lambda: codecs.utf_8_decode(bytearray(b'abc')))
+
+# Only an object that holds bytes is decoded.
+for value in (3, [97, 98], 'abc', None, (97,)):
+    t('not bytes %s' % type(value).__name__, lambda: codecs.utf_8_decode(value))
+t('not bytes, utf16', lambda: codecs.utf_16_le_decode([97, 0]))
+t('not text', lambda: raised_type(lambda: codecs.utf_8_encode(b'abc')))
+
+# While more is to come, only bytes that more bytes could finish wait:
+# a lead byte that begins nothing, an overlong or out-of-range start and
+# a broken continuation are errors at once.
+for data in (b'\xc0', b'\xc1', b'\xf5', b'\xff', b'\x80', b'a\x80\x80\x80', b'\xe0\x80', b'\xe0\xa0', b'\xed\xa0',
+             b'\xed\x9f', b'\xf0\x80', b'\xf0\x90', b'\xf0\x90\x80', b'\xf4\x90', b'\xf4\x8f\xbf', b'\xc3',
+             b'\xc3(', b'\xe2\x82', b'\xe2(', b'ok\xe2\x82\xac', b'\xf0\x9f\x98\x80', b'\xf0\x9f(\x80'):
+    shown = []
+    for errors in ('strict', 'replace', 'ignore'):
+        for final in (False, True):
+            try:
+                shown.append(codecs.utf_8_decode(data, errors, final))
+            except UnicodeDecodeError:
+                shown.append('error')
+    print(data, shown)
 
 
 # A reader that works out the encoding of what it is given and decodes it
