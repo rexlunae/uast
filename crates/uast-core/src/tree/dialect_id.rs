@@ -110,6 +110,10 @@ impl DialectId {
     /// reference each other by number, and IGES files read by their sections.
     pub const CAD: Self = Self(33);
 
+    /// Pickle, registry id 34: Python's object serialization, read as the
+    /// object graph its opcodes build.
+    pub const PICKLE: Self = Self(34);
+
     /// The dialect of a raw registry id.
     ///
     /// Only the id is carried, not the name: the registry is the authority,
@@ -165,6 +169,7 @@ impl DialectId {
             31 => "object",
             32 => "model",
             33 => "cad",
+            34 => "pickle",
             _ => return None,
         })
     }
