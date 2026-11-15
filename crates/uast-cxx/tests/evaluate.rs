@@ -3059,3 +3059,31 @@ int main() { return f<int>(0) + p<int>(0) + r<int>(0) + c<int>(0); }
 "#,
     );
 }
+
+#[test]
+fn specializations_from_outside_read_arguments_where_written_and_initializers_in_their_namespace() {
+    // A variable template's specialization declared from outside its
+    // namespace: its arguments name what is seen where it is written
+    // (`::X`), its initializer what the namespace has (`n::k`, `only`),
+    // for explicit and partial specializations alike.
+    same(
+        "specialization_scopes",
+        r#"
+constexpr int k = 3;
+struct X {};
+template <class A, class B> struct P {};
+namespace n {
+constexpr int k = 7;
+constexpr int only = 5;
+struct X {};
+template <class T> inline constexpr int v = 0;
+template <class T> inline constexpr int w = 1;
+}
+template <> inline constexpr int n::v<int> = k;
+template <> inline constexpr int n::v<long> = only;
+template <> inline constexpr int n::v<X> = 11;
+template <class T> inline constexpr int n::w<P<T, X>> = k * 10;
+int main() { return n::v<int> + n::v<long> * 2 + n::v<X> + n::v<n::X> * 100 + n::w<P<int, X>> + n::w<P<int, n::X>> * 1000; }
+"#,
+    );
+}

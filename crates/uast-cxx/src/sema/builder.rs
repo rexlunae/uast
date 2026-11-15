@@ -384,9 +384,11 @@ impl Builder {
                         && !matches!(d.ty, TypeName::Function(_)))
                     .then(|| variable_template_scope(sema, name, parent))
                     .flatten();
-                    // Found through the template's scope; its arguments
-                    // and initializer are still read where it is written.
-                    let scope = elsewhere.unwrap_or(scope);
+                    // It is a member of the template's scope, where its
+                    // initializer is read; its arguments are read where
+                    // it is written, `written_in`.
+                    let written_in = parent;
+                    let (parent, scope) = elsewhere.unwrap_or((parent, scope));
                     if name.is_qualified() && !specifiers.friend && elsewhere.is_none() {
                         // A member defined out of its class, or a
                         // redeclaration: the entity is its first
@@ -490,6 +492,9 @@ impl Builder {
                         }))
                     };
                     let id = new(sema, kind, spelled.clone(), parent, Some(name_at), attrs);
+                    if elsewhere.is_some() {
+                        sema.written_in.insert(id, written_in);
+                    }
                     if let Some(params) = &parameters {
                         for p in params {
                             sema.entity_mut(*p).parent = Some(id);
@@ -978,8 +983,13 @@ impl Builder {
 /// (`int A::n = 1;`): the declaration gets its initializer, and an array
 /// declared without a bound its bound.
 /// The scope of the variable template whose specialization the
-/// qualified `name` declares: the template's namespace or class.
-fn variable_template_scope(sema: &mut Sema, name: &Name, written_in: EntityId) -> Option<EntityId> {
+/// qualified `name` declares, and the entity it is: the template's
+/// namespace or class, as `(parent, scope)`.
+fn variable_template_scope(
+    sema: &mut Sema,
+    name: &Name,
+    written_in: EntityId,
+) -> Option<(EntityId, EntityId)> {
     let prefix = Name {
         global: name.global,
         parts: name.parts[..name.parts.len() - 1].to_vec(),
@@ -1001,7 +1011,7 @@ fn variable_template_scope(sema: &mut Sema, name: &Name, written_in: EntityId) -
             matches!(&sema.entity(*i).kind,
             EntityKind::Variable(v) if v.parameters.is_some() && v.written_arguments.is_none())
         });
-    primary.then_some(scope)
+    primary.then_some((p, scope))
 }
 
 fn out_of_class_variable(

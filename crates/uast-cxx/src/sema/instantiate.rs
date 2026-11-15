@@ -339,6 +339,7 @@ impl Sema {
                 continue;
             };
             let parent = self.entity(e).parent.unwrap_or(EntityId::UNIT);
+            let parent = self.written_in.get(&e).copied().unwrap_or(parent);
             let ctx = Context::new(parent, self.env_of(parent));
             let args = self.resolve_arguments(&written, &ctx);
             if args.iter().any(|a| self.arg_is_dependent(a)) {
@@ -374,16 +375,19 @@ impl Sema {
         let params = self.parameters_of(partial)?.to_vec();
         let outer = self.env_of(partial);
         let ctx = Context::new(partial, outer.clone());
-        let mut patterns: Vec<(Arg, bool)> = vec![];
-        for w in written.iter() {
-            let expansion = matches!(
-                w,
-                TemplateArgument::Pack(_)
-                    | TemplateArgument::Type(crate::syntax::TypeName::Pack(_))
-            );
-            let a = self.resolve_argument(w, &ctx);
-            patterns.push((a, expansion));
-        }
+        let patterns: Vec<(Arg, bool)> = self.as_written(partial, |sema| {
+            written
+                .iter()
+                .map(|w| {
+                    let expansion = matches!(
+                        w,
+                        TemplateArgument::Pack(_)
+                            | TemplateArgument::Type(crate::syntax::TypeName::Pack(_))
+                    );
+                    (sema.resolve_argument(w, &ctx), expansion)
+                })
+                .collect()
+        });
         let concrete = self.flatten_known(args);
         let mut bindings: HashMap<EntityId, Arg> = HashMap::new();
         if !self.unify_list(&patterns, &concrete, &params, &mut bindings) {
@@ -410,8 +414,9 @@ impl Sema {
             }
         }
         let env = Rc::new(env);
+        let ctx = Context::new(partial, Some(env.clone()));
         let substituted =
-            flatten(&self.resolve_arguments(&written, &Context::new(partial, Some(env.clone()))));
+            flatten(&self.as_written(partial, |sema| sema.resolve_arguments(&written, &ctx)));
         for (s, c) in substituted.iter().zip(concrete.iter()) {
             if self.arg_is_dependent(c) {
                 continue;
@@ -831,8 +836,21 @@ impl Sema {
     fn partial_arguments(&mut self, p: EntityId) -> Option<Vec<Arg>> {
         let written = self.written_arguments(p)?;
         let ctx = Context::new(p, self.env_of(p));
-        let args = self.resolve_arguments(&written, &ctx);
+        let args = self.as_written(p, |sema| sema.resolve_arguments(&written, &ctx));
         Some(args.iter().map(|a| self.canonical_arg(a)).collect())
+    }
+
+    /// Runs `f` with the specialization `e` seen from where it was
+    /// written, for reading its arguments: a parent other than its own
+    /// when it was declared from outside its template's scope.
+    fn as_written<R>(&mut self, e: EntityId, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(written) = self.written_in.get(&e).copied() else {
+            return f(self);
+        };
+        let own = self.entity_mut(e).parent.replace(written);
+        let r = f(self);
+        self.entity_mut(e).parent = own;
+        r
     }
 
     /// Makes the members of a specialization made from a template, or of a
