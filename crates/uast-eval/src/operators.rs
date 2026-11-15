@@ -285,10 +285,18 @@ impl Interpreter {
             let Some(name) = self.host().operator_method(B::In, false) else {
                 return Ok(None);
             };
-            let Some(found) = self.operate(right, name, left)? else {
-                return Ok(None);
+            let found = match self.operate(right, name, left)? {
+                Some(found) => self.truth(&found)?,
+                // Without a membership member of its own, an object that
+                // iterates (or is indexed from 0) is searched element by
+                // element, stopping at the first equal one, as Python's
+                // `in` does (Blink's web_idl OverloadGroup).
+                None => match self.search_elements(right, left)? {
+                    Some(found) => found,
+                    None => return Ok(None),
+                },
             };
-            return Ok(Some(Value::Bool(self.truth(&found)? == (op == B::In))));
+            return Ok(Some(Value::Bool(found == (op == B::In))));
         }
         if let Some(name) = self.host().operator_method(op, false)
             && let Some(result) = self.operate(left, name, right)?
@@ -307,6 +315,83 @@ impl Interpreter {
             return Ok(Some(Value::Bool(!self.truth(&equal)?)));
         }
         Ok(None)
+    }
+
+    /// Whether `container`, an object whose class iterates it or indexes
+    /// it, has an element that is or equals `element`, looked for in turn
+    /// and no further than the first one found; `None` when its class does
+    /// neither, or when it extends a host value, whose own membership
+    /// answers (a dict subclass iterating otherwise still has its keys:
+    /// Devin on #272).
+    fn search_elements(
+        &mut self,
+        container: &Value,
+        element: &Value,
+    ) -> Result<Option<bool>, Exception> {
+        let Value::Object(object) = container else {
+            return Ok(None);
+        };
+        // Only a host value with membership of its own: an int subclass
+        // that iterates is searched (Devin on #272).
+        if let Some(inner) = self.host().unwrap(container) {
+            let has_membership = match &inner {
+                Value::List(_)
+                | Value::Tuple(_)
+                | Value::Str(_)
+                | Value::Bytes(_)
+                | Value::Map(_) => true,
+                Value::Opaque(_) => self.host().key_map(&inner).is_some(),
+                _ => false,
+            };
+            if has_membership {
+                return Ok(None);
+            }
+        }
+        let iterates = self
+            .host()
+            .protocol_method(crate::Protocol::Iterate)
+            .is_some_and(|name| object.class.member(name).is_some());
+        let mut steps = if iterates {
+            let Some(iterator) = self.protocol(container, crate::Protocol::Iterate, vec![])? else {
+                return Ok(None);
+            };
+            // An iterator the host keeps is advanced one element at a time,
+            // so that what follows a match is left in it for whoever else
+            // holds it (Devin on #272).
+            if let Value::Opaque(_) = &iterator
+                && let Some(next) = self
+                    .host()
+                    .protocol_method(crate::Protocol::Next)
+                    .and_then(|name| self.host().member(&iterator, name))
+            {
+                loop {
+                    match self.call(&next, crate::Arguments::new(vec![])) {
+                        Ok(candidate) => {
+                            if self.element_equal(&candidate, element)? {
+                                return Ok(Some(true));
+                            }
+                        }
+                        Err(e) if self.host().exhausted(&e.value) => return Ok(Some(false)),
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            match &iterator {
+                Value::Object(_) => crate::Steps::Iterator(iterator),
+                _ => self.steps(&iterator)?,
+            }
+        } else {
+            match self.sequence_steps(container) {
+                Some(steps) => steps,
+                None => return Ok(None),
+            }
+        };
+        while let Some(candidate) = self.step(&mut steps)? {
+            if self.element_equal(&candidate, element)? {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
     }
 
     /// What the class of `left` makes of `left op= right`: what the member

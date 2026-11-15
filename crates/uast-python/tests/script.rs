@@ -4598,3 +4598,93 @@ print(m.x)
          TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n[5]\n1\n1\n"
     );
 }
+
+/// `in` on an object whose class has no `__contains__` searches what it
+/// iterates (or indexes from 0), stopping at the first equal element, as
+/// Blink's web_idl does with its OverloadGroup.
+#[test]
+fn membership_searches_objects_that_iterate_or_index() {
+    let root = directory("membership-by-iteration");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Base(object):
+    pass
+
+
+class G(Base):
+    def __init__(self, items):
+        self._items = tuple(items)
+
+    def __getitem__(self, index):
+        return self._items[index]
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+
+class OnlyGetitem:
+    def __getitem__(self, index):
+        if index >= 3:
+            raise IndexError(index)
+        return index * 2
+
+
+class Counted:
+    def __init__(self):
+        self.calls = 0
+
+    def __iter__(self):
+        self.calls += 1
+        return iter([1, 2])
+
+
+g = G([1, "a"])
+print(1 in g, "a" in g, 3 in g, 3 not in g)
+print(4 in OnlyGetitem(), 5 in OnlyGetitem())
+c = Counted()
+print(2 in c, c.calls)
+try:
+    print(1 in Base())
+except TypeError as e:
+    print("TypeError", e)
+class D(dict):
+    def __iter__(self):
+        return iter(["z"])
+class S(str):
+    def __iter__(self):
+        return iter(["q"])
+class L(list):
+    def __iter__(self):
+        return iter([9])
+print('a' in D(a=1), 'z' in D(a=1), 'b' in S('abc'), 'q' in S('abc'), 1 in L([1]), 9 in L([1]))
+class G:
+    def __init__(self):
+        self.it = iter([1, 2, 3])
+    def __iter__(self):
+        return self.it
+g = G()
+print(1 in g, list(g.it))
+class N(int):
+    def __iter__(self):
+        return iter([1])
+print(1 in N(0), 0 in N(0))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True True False True\nTrue False\nTrue 1\nTypeError argument of type 'Base' is not iterable\n\
+         True False True False True False\nTrue [2, 3]\nTrue False\n"
+    );
+}
