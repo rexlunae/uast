@@ -4792,3 +4792,57 @@ print(before == hash((p,)), hash((p,)) == hash((Pair((Item(),)),)))
         "True True\nTrue\nTrue\nTrue\nTrue True\nfound True\n3\nTrue True True\nTrue True\n"
     );
 }
+
+/// `importlib.metadata` finds the distributions on sys.path by their
+/// `*.dist-info` directories, with their metadata and entry points, as
+/// Mako's `from importlib import metadata` and plugin lookup use it.
+#[test]
+fn importlib_metadata_finds_distributions_on_the_path() {
+    let root = directory("importlib-metadata");
+    let info = root.join("site").join("Demo_Pkg-1.2.dist-info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(
+        info.join("METADATA"),
+        "Metadata-Version: 2.1\nName: Demo-Pkg\nVersion: 1.2\nRequires-Dist: six\n\nLong text.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        info.join("entry_points.txt"),
+        "[mako.cache]\nbeaker = os.path:join\n\n[console_scripts]\ndemo = os:getcwd\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "site"))
+from importlib import metadata as importlib_metadata
+ep = importlib_metadata.entry_points()
+print(hasattr(ep, "select"))
+sel = ep.select(group="mako.cache")
+print([(e.name, e.value, e.group) for e in sel], sel["beaker"].load().__name__)
+print(importlib_metadata.version("demo_pkg"), importlib_metadata.metadata("Demo-Pkg")["Name"],
+      importlib_metadata.requires("demo-pkg"))
+print(len(importlib_metadata.entry_points(group="nothing")),
+      importlib_metadata.entry_points(group="console_scripts")["demo"].module)
+try:
+    importlib_metadata.version("not-installed")
+except importlib_metadata.PackageNotFoundError as e:
+    print("PackageNotFoundError", e, isinstance(e, ImportError))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True\n[('beaker', 'os.path:join', 'mako.cache')] join\n1.2 Demo-Pkg ['six']\n0 os\n\
+         PackageNotFoundError No package metadata was found for not-installed True\n"
+    );
+}
