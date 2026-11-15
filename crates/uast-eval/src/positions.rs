@@ -52,9 +52,10 @@ impl Positions {
     /// Notes the entry just set at `at` (the last), with key `key`.
     pub(crate) fn added(&mut self, entries: &impl Keyed, at: usize, key: &Key) {
         if self.indexed {
-            self.table.insert_unique(Self::hash_of(&key.view()), at, |&p| {
-                Self::hash_of(&entries.key_at(p).expect("an entry is indexed").view())
-            });
+            self.table
+                .insert_unique(Self::hash_of(&key.view()), at, |&p| {
+                    Self::hash_of(&entries.key_at(p).expect("an entry is indexed").view())
+                });
         } else if entries.count() > Self::SMALL {
             self.rebuild(entries);
         }
@@ -65,7 +66,10 @@ impl Positions {
         if !self.indexed {
             return;
         }
-        if let Ok(found) = self.table.find_entry(Self::hash_of(&key.view()), |&p| p == at) {
+        if let Ok(found) = self
+            .table
+            .find_entry(Self::hash_of(&key.view()), |&p| p == at)
+        {
             found.remove();
         }
     }
