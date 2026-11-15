@@ -1402,3 +1402,38 @@ except ValueError as error:
         "k v\nValueError: not enough values to unpack (expected 2, got 1)\nValueError: too many values to unpack (expected 2)\nTypeError: exceptions must derive from BaseException\nValueError: int() base must be >= 2 and <= 36, or 0\n"
     );
 }
+
+#[test]
+fn a_first_write_at_the_end_keeps_what_another_handle_added() {
+    // An environment with no write at a place of its own: the write goes
+    // through reading the file and writing it back. The expected output
+    // is CPython 3's.
+    let source = r#"
+with open("/work/data.bin", "wb") as f:
+    f.write(b"abc")
+f = open("/work/data.bin", "r+b")
+f.seek(0, 2)
+with open("/work/data.bin", "ab") as g:
+    g.write(b"def")
+f.write(b"")
+f.flush()
+print(open("/work/data.bin", "rb").read())
+f.write(b"X")
+f.close()
+print(open("/work/data.bin", "rb").read())
+
+with open("/work/data.txt", "w") as f:
+    f.write("abc")
+f = open("/work/data.txt", "r+")
+f.seek(0, 2)
+with open("/work/data.txt", "a") as g:
+    g.write("def")
+f.write("")
+f.flush()
+print(repr(open("/work/data.txt").read()))
+f.write("X")
+f.close()
+print(repr(open("/work/data.txt").read()))
+"#;
+    assert_eq!(run(source), "b'abcdef'\nb'abcXef'\n'abcdef'\n'abcXef'\n");
+}

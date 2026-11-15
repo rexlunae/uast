@@ -99,6 +99,18 @@ impl Environment for ScriptEnvironment {
     ) -> io::Result<()> {
         RealEnvironment.write_own(&self.at(path), contents, append, made)
     }
+    fn write_at(&mut self, path: &str, at: u64, contents: &[u8]) -> io::Result<()> {
+        RealEnvironment.write_at(&self.at(path), at, contents)
+    }
+    fn write_own_at(
+        &mut self,
+        path: &str,
+        at: u64,
+        contents: &[u8],
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        RealEnvironment.write_own_at(&self.at(path), at, contents, made)
+    }
     fn create_new(&mut self, path: &str) -> io::Result<Option<(u64, u64)>> {
         RealEnvironment.create_new(&self.at(path))
     }

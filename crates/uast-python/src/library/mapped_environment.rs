@@ -323,6 +323,22 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         let path = self.changed(path, Through::Follow)?;
         self.inner.write_own(&path, contents, append, made)
     }
+    fn write_at(&mut self, path: &str, at: u64, contents: &[u8]) -> io::Result<()> {
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.changed(path, Through::Follow)?;
+        self.inner.write_at(&path, at, contents)
+    }
+    fn write_own_at(
+        &mut self,
+        path: &str,
+        at: u64,
+        contents: &[u8],
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.changed(path, Through::Follow)?;
+        self.inner.write_own_at(&path, at, contents, made)
+    }
     fn is_dir(&mut self, path: &str) -> bool {
         self.above(path)
             || self
