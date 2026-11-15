@@ -535,6 +535,7 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
             f.marked.set(starts_marked(f, &bytes));
             let exact = whole_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
             f.exact.set(exact);
+            f.end.set(exact.then_some(bytes.len() as u64));
             f.whole.replace(Some(Rc::new(text.clone())));
             f.buffer.replace(text);
             f.undecodable.replace(None);
@@ -1115,8 +1116,8 @@ fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(
 }
 
 /// A write of `text`, whose bytes are `bytes`, at the end of a file open
-/// to update that this handle wrote: the bytes go into the file where
-/// the handle's last write ended and the text onto what the handle holds
+/// to update, as this handle knows it: the bytes go into the file where
+/// the handle read or wrote its end and the text onto what the handle holds
 /// of it, where each is, so that writing a file out piece by piece takes
 /// time by what is written and not by what the file already holds.
 /// Whether it was such a write; any other (one in the middle, one whose
@@ -1129,9 +1130,8 @@ fn added_at_end(
     bytes: &[u8],
 ) -> Result<bool, Exception> {
     use crate::library::encoding::Encoding;
-    // The handle holds the text it wrote, and its place is at its end.
-    let at_end = f.contents.borrow().is_none()
-        && f.undecodable.borrow().is_none()
+    // The handle holds the file's text, and its place is at its end.
+    let at_end = f.undecodable.borrow().is_none()
         && f.exact.get()
         && f.origin.get() == 0
         && f.beyond.get() == 0
@@ -1158,6 +1158,9 @@ fn added_at_end(
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
+    // The contents read at open are no longer the file's: a reconfigure
+    // does not go back to them.
+    f.contents.replace(None);
     held.push_str(text);
     f.end.set(Some(at + bytes.len() as u64));
     f.past_mark.set(true);

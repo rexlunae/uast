@@ -60,9 +60,11 @@ pub(crate) struct PyFile {
     /// mark since it was opened or sought to its start: its place is then
     /// after the mark, even with no text before it.
     pub past_mark: Cell<bool>,
-    /// How many bytes this handle put in the file when it last wrote all
-    /// of it, with what it has added at its end since: where its next
-    /// write at the end goes. None until it writes, and once its text is
-    /// read again from the file or in another encoding.
+    /// How many bytes the file held as this handle last knew all of it:
+    /// when it was opened and read, or when the handle last wrote all of
+    /// it, with what it has added at its end since. It is where a write
+    /// at the end goes. None when the handle's text is not the file's
+    /// bytes from its start: text that did not decode exactly, or that
+    /// was read again in another encoding.
     pub end: Cell<Option<u64>>,
 }

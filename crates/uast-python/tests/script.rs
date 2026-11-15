@@ -5427,3 +5427,48 @@ with open("enc.txt", "w+", encoding="latin-1") as f:
         "10125\n10128 ''\n'0x00,0x01,'\n10136 '0x00,0x01,0x' 'f,\\né\\nend\\r\\nlast'\n'one\\n'\n'one\\ntwo\\nthree\\n'\n'one\\ntwo\\nthree\\n'\n300\nb'\\xfa\\xfb\\xfc\\xfd\\xfe\\xff\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&\\'()*+'\n302 b'+\\xff\\x00'\nb'abcX'\nb'abcXYZ'\nb'abcXYZ'\n'AC' 2\n8\n'one\\ntwo\\n'\n'one\\ntwo\\nthree\\n'\nTrue\n"
     );
 }
+
+#[test]
+fn a_first_write_at_the_end_keeps_what_another_handle_added() {
+    let root = directory("update-first-write");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+with open("data.bin", "wb") as f:
+    f.write(b"abc")
+f = open("data.bin", "r+b")
+f.seek(0, 2)
+with open("data.bin", "ab") as g:
+    g.write(b"def")
+f.write(b"")
+f.flush()
+print(open("data.bin", "rb").read())
+f.write(b"X")
+f.close()
+print(open("data.bin", "rb").read())
+
+with open("data.txt", "w") as f:
+    f.write("abc")
+f = open("data.txt", "r+")
+f.seek(0, 2)
+with open("data.txt", "a") as g:
+    g.write("def")
+f.write("")
+f.flush()
+print(repr(open("data.txt").read()))
+f.write("X")
+f.close()
+print(repr(open("data.txt").read()))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "b'abcdef'\nb'abcXef'\n'abcdef'\n'abcXef'\n");
+}
