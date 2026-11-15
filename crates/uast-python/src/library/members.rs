@@ -637,12 +637,87 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
         }
         let receiver = a.positional.remove(0);
         let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
+        if name == "__init__" {
+            return init_builtin(i, &kind, &inner, a);
+        }
         let function = match value_dunder(&inner, &name) {
             Some(function) => function,
             None => i.member(&inner, &name)?,
         };
         i.call(&function, a)
     })
+}
+
+/// `list.__init__(self, ...)` and the like, called by a subclass's own
+/// `__init__`: a mutable value is filled again as its constructor would
+/// fill it (a list or set emptied first, a dict updated), while an
+/// immutable one (str, int, tuple...) was made whole by `__new__`, so its
+/// `__init__` is `object.__init__`, which does nothing.
+fn init_builtin(
+    i: &mut uast_eval::Interpreter,
+    kind: &uast_eval::Native,
+    inner: &Value,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let kind_name = &*kind.name;
+    let (clear, fill) = match kind_name {
+        "list" => (true, "extend"),
+        "dict" => (false, "update"),
+        "set" => (true, "update"),
+        _ => return Ok(Value::None),
+    };
+    let fits = match kind_name {
+        "list" => matches!(inner, Value::List(_)),
+        // A module and its `__dict__` are one namespace map here, and a
+        // script updating `vars(module)` this way is far likelier than one
+        // passing the module itself (Devin on #265).
+        "dict" => matches!(inner, Value::Map(_)),
+        _ => inner
+            .opaque::<PySet>()
+            .is_some_and(|s| !s.frozen && !s.view),
+    };
+    // Checked before anything changes, so a refused call leaves the value
+    // as it was (Devin on #265).
+    let refusal = if !fits {
+        Some(format!(
+            "descriptor '__init__' requires a '{kind_name}' object"
+        ))
+    } else if a.positional.len() > 1 {
+        Some(format!(
+            "{kind_name} expected at most 1 argument, got {}",
+            a.positional.len()
+        ))
+    } else if kind_name != "dict" && !a.keywords.is_empty() {
+        Some(format!("{kind_name}() takes no keyword arguments"))
+    } else {
+        None
+    };
+    if let Some(message) = refusal {
+        return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
+    }
+    // The builtin methods themselves, not a module attribute that happens
+    // to be named `update` in a namespace map (Devin on #265).
+    let builtin = |i: &mut uast_eval::Interpreter, name: &str| match inner {
+        Value::List(l) => list_member(l, name).ok_or(()),
+        Value::Map(m) => map_member(m, name).ok_or(()),
+        _ => i.member(inner, name).map_err(|_| ()),
+    };
+    let missing = |i: &mut uast_eval::Interpreter, name: &str| {
+        crate::library::helpers::fail(i, ErrorKind::Type, format!("{kind_name} has no {name}"))
+    };
+    if clear {
+        let Ok(clear) = builtin(i, "clear") else {
+            return Err(missing(i, "clear"));
+        };
+        i.call(&clear, uast_eval::Arguments::new(vec![]))?;
+    }
+    if !a.positional.is_empty() || !a.keywords.is_empty() {
+        let Ok(fill) = builtin(i, fill) else {
+            return Err(missing(i, fill));
+        };
+        i.call(&fill, a)?;
+    }
+    Ok(Value::None)
 }
 
 /// The operator member `name` of a value of one of Python's own types,
