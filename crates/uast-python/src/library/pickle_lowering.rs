@@ -1,0 +1,375 @@
+//! Python values to a pickle graph, for `_pickle.dumps`.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use uast_core::PickleNode;
+use uast_eval::{Arguments, Exception, Interpreter, Value};
+use uast_pickle::{PickleGraph, VertexId};
+
+use crate::library::builtins::WRAPPED;
+use crate::library::bytes_methods::is_bytearray;
+use crate::library::dump_hooks::DumpHooks;
+use crate::library::exception_family::ExceptionFamily;
+use crate::library::not_implemented::NotImplemented;
+use crate::library::py_set::PySet;
+
+/// Python values lowered into the graph a pickle tree is made from: each
+/// object one vertex, met again by its identity; strings and bytes one
+/// vertex per value, as CPython's interned names are one object.
+pub(crate) struct PickleLowering {
+    pub(crate) graph: PickleGraph,
+    hooks: DumpHooks,
+    protocol: i64,
+    objects: HashMap<i128, VertexId>,
+    texts: HashMap<Rc<str>, VertexId>,
+    bytes: HashMap<Rc<[u8]>, VertexId>,
+    /// Every value met, alive until the graph is done, so no identity is
+    /// reused by a value made while pickling.
+    kept: Vec<Value>,
+}
+
+impl PickleLowering {
+    pub(crate) fn new(hooks: DumpHooks, protocol: i64) -> Self {
+        Self {
+            graph: PickleGraph::new(),
+            hooks,
+            protocol,
+            objects: HashMap::new(),
+            texts: HashMap::new(),
+            bytes: HashMap::new(),
+            kept: Vec::new(),
+        }
+    }
+
+    /// The vertex of `value`.
+    pub(crate) fn lower(
+        &mut self,
+        i: &mut Interpreter,
+        value: &Value,
+    ) -> Result<VertexId, Exception> {
+        stacker::maybe_grow(64 * 1024, 1024 * 1024, || self.lower_value(i, value))
+    }
+
+    fn lower_value(&mut self, i: &mut Interpreter, value: &Value) -> Result<VertexId, Exception> {
+        if let Some(hook) = self.hooks.persistent_id.clone() {
+            let pid = i.call(&hook, Arguments::new(vec![value.clone()]))?;
+            if !matches!(pid, Value::None) {
+                let pid = self.lower_plain(i, &pid)?;
+                return Ok(self.graph.holding(PickleNode::Persistent, vec![pid]));
+            }
+        }
+        self.lower_plain(i, value)
+    }
+
+    /// `value`, not asking for a persistent id (a persistent id itself).
+    fn lower_plain(&mut self, i: &mut Interpreter, value: &Value) -> Result<VertexId, Exception> {
+        match value {
+            Value::None => return Ok(self.graph.none()),
+            Value::Bool(b) => return Ok(self.graph.boolean(*b)),
+            Value::Int(n) => {
+                return Ok(match i64::try_from(*n) {
+                    Ok(n) => self.graph.int(n),
+                    Err(_) => self
+                        .graph
+                        .int_digits(&n.to_string())
+                        .expect("an integer's digits"),
+                });
+            }
+            Value::Float(f) => return Ok(self.graph.float(*f)),
+            Value::Str(s) => {
+                if let Some(&v) = self.texts.get(s) {
+                    return Ok(v);
+                }
+                let v = self.graph.str(s);
+                self.texts.insert(s.clone(), v);
+                return Ok(v);
+            }
+            Value::Bytes(b) => {
+                if let Some(&v) = self.bytes.get(b) {
+                    return Ok(v);
+                }
+                let v = self.graph.bytes(b);
+                self.bytes.insert(b.clone(), v);
+                return Ok(v);
+            }
+            _ => {}
+        }
+        let identity = value.identity();
+        if let Some(&v) = self.objects.get(&identity) {
+            return Ok(v);
+        }
+        self.kept.push(value.clone());
+        match value {
+            Value::Tuple(items) => {
+                if items.is_empty() {
+                    return Ok(self.graph.holding(PickleNode::Tuple, Vec::new()));
+                }
+                let v = self.object(identity, PickleNode::Tuple);
+                for item in items.iter() {
+                    let item = self.lower(i, item)?;
+                    self.graph.push_child(v, item);
+                }
+                Ok(v)
+            }
+            Value::List(list) => {
+                let v = self.object(identity, PickleNode::List);
+                // An item may change the list as it is pickled (a hook):
+                // the items are read one at a time, as CPython does.
+                let mut at = 0;
+                loop {
+                    let item = list.borrow().get(at).cloned();
+                    let Some(item) = item else { break };
+                    let item = self.lower(i, &item)?;
+                    self.graph.push_child(v, item);
+                    at += 1;
+                }
+                Ok(v)
+            }
+            Value::Map(map) => {
+                let v = self.object(identity, PickleNode::Dict);
+                let entries: Vec<(Value, Value)> = map
+                    .borrow()
+                    .iter()
+                    .map(|(k, x)| (k.clone(), x.clone()))
+                    .collect();
+                for (key, item) in entries {
+                    let key = self.lower(i, &key)?;
+                    let item = self.lower(i, &item)?;
+                    let entry = self.graph.holding(PickleNode::Entry, vec![key, item]);
+                    self.graph.push_child(v, entry);
+                }
+                Ok(v)
+            }
+            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| !s.view) => {
+                let set = value.opaque::<PySet>().expect("a set");
+                let kind = if set.frozen {
+                    PickleNode::FrozenSet
+                } else {
+                    PickleNode::Set
+                };
+                let elements = set.elements.borrow().keys();
+                let v = self.object(identity, kind);
+                for element in elements {
+                    let element = self.lower(i, &element)?;
+                    self.graph.push_child(v, element);
+                }
+                Ok(v)
+            }
+            _ => self.reduced(i, identity, value),
+        }
+    }
+
+    /// A vertex of `kind` for the object of `identity`, before its parts.
+    fn object(&mut self, identity: i128, kind: PickleNode) -> VertexId {
+        let v = self.graph.holding(kind, Vec::new());
+        self.objects.insert(identity, v);
+        v
+    }
+
+    /// A value no opcode holds: made again as its class says.
+    fn reduced(
+        &mut self,
+        i: &mut Interpreter,
+        identity: i128,
+        value: &Value,
+    ) -> Result<VertexId, Exception> {
+        if let Some(hook) = self.hooks.reducer_override.clone() {
+            let reduced = i.call(&hook, Arguments::new(vec![value.clone()]))?;
+            if reduced.opaque::<NotImplemented>().is_none() {
+                return self.apply(i, identity, value, &reduced);
+            }
+        }
+        if self.protocol >= 2
+            && let Some(class) = plain_object(value)
+        {
+            return self.plain(i, identity, value, class);
+        }
+        let reduction = self.hooks.reduction.clone();
+        let reduced = i.call(
+            &reduction,
+            Arguments::new(vec![value.clone(), Value::Int(i128::from(self.protocol))]),
+        )?;
+        self.apply(i, identity, value, &reduced)
+    }
+
+    /// An object of a class of the program that says nothing of how it is
+    /// pickled: `copyreg.__newobj__(cls)`, then its `__getstate__()` or its
+    /// attributes, as `object.__reduce_ex__` gives it.
+    fn plain(
+        &mut self,
+        i: &mut Interpreter,
+        identity: i128,
+        value: &Value,
+        class: Value,
+    ) -> Result<VertexId, Exception> {
+        let v = self.object(identity, PickleNode::New);
+        let class = self.lower(i, &class)?;
+        let args = self.graph.holding(PickleNode::Tuple, Vec::new());
+        self.graph.push_child(v, class);
+        self.graph.push_child(v, args);
+        let Value::Object(object) = value else {
+            unreachable!("a plain object is an object")
+        };
+        let state = if object.class.member("__getstate__").is_some() {
+            let getstate = i.member(value, "__getstate__")?;
+            i.call(&getstate, Arguments::default())?
+        } else if object.fields.borrow().is_empty() {
+            Value::None
+        } else {
+            Value::Map(object.fields.clone())
+        };
+        if !matches!(state, Value::None) {
+            let state = self.lower(i, &state)?;
+            self.graph.fill(v, PickleNode::Build, vec![state]);
+        }
+        Ok(v)
+    }
+
+    /// The vertex of `value` from what `__reduce_ex__` gave for it: a global
+    /// name, or `(callable, args[, state[, items[, pairs[, setter]]]])`.
+    fn apply(
+        &mut self,
+        i: &mut Interpreter,
+        identity: i128,
+        value: &Value,
+        reduced: &Value,
+    ) -> Result<VertexId, Exception> {
+        let parts = match reduced {
+            Value::Str(name) => {
+                let module_of = self.hooks.module_of.clone();
+                let module = i.call(&module_of, Arguments::new(vec![value.clone()]))?;
+                let Value::Str(module) = module else {
+                    return Err(pickling_error(i, "a global's module is not a string"));
+                };
+                let v = self.graph.global(&module, name);
+                self.objects.insert(identity, v);
+                return Ok(v);
+            }
+            Value::Tuple(parts) if (2..=6).contains(&parts.len()) => parts.clone(),
+            _ => {
+                return Err(pickling_error(
+                    i,
+                    "__reduce__ must return a string or tuple of 2 to 6 items",
+                ));
+            }
+        };
+        let part = |n: usize| parts.get(n).filter(|p| !matches!(p, Value::None)).cloned();
+        let (callable, args) = (&parts[0], &parts[1]);
+        let Value::Tuple(arguments) = args else {
+            return Err(pickling_error(
+                i,
+                "the second item of __reduce__ must be a tuple",
+            ));
+        };
+        let name = match i.member(callable, "__name__") {
+            Ok(Value::Str(name)) => Some(name),
+            _ => None,
+        };
+        let v = match name.as_deref() {
+            Some("__newobj__") if !arguments.is_empty() => {
+                let v = self.object(identity, PickleNode::New);
+                let class = self.lower(i, &arguments[0])?;
+                let rest = Value::tuple(arguments[1..].to_vec());
+                let rest = self.lower(i, &rest)?;
+                self.graph.push_child(v, class);
+                self.graph.push_child(v, rest);
+                v
+            }
+            Some("__newobj_ex__") if arguments.len() == 3 => {
+                let v = self.object(identity, PickleNode::New);
+                let class = self.lower(i, &arguments[0])?;
+                let positional = Value::tuple(i.elements(&arguments[1])?);
+                let positional = self.lower(i, &positional)?;
+                let keywords = self.lower(i, &arguments[2])?;
+                let keywords = self.graph.holding(PickleNode::Keywords, vec![keywords]);
+                self.graph.push_child(v, class);
+                self.graph.push_child(v, positional);
+                self.graph.push_child(v, keywords);
+                v
+            }
+            _ => {
+                let v = self.object(identity, PickleNode::Call);
+                let callable = self.lower(i, callable)?;
+                let args = self.lower(i, args)?;
+                self.graph.push_child(v, callable);
+                self.graph.push_child(v, args);
+                v
+            }
+        };
+        if let Some(items) = part(3) {
+            let mut lowered = Vec::new();
+            for item in i.elements(&items)? {
+                lowered.push(self.lower(i, &item)?);
+            }
+            self.graph.fill(v, PickleNode::Extend, lowered);
+        }
+        if let Some(pairs) = part(4) {
+            let mut entries = Vec::new();
+            for pair in i.elements(&pairs)? {
+                let pair = i.elements(&pair)?;
+                let [key, item] = pair.as_slice() else {
+                    return Err(pickling_error(
+                        i,
+                        "dict items iterator must return 2-tuples",
+                    ));
+                };
+                let key = self.lower(i, key)?;
+                let item = self.lower(i, item)?;
+                entries.push(self.graph.holding(PickleNode::Entry, vec![key, item]));
+            }
+            self.graph.fill(v, PickleNode::Update, entries);
+        }
+        if let Some(state) = part(2) {
+            match part(5) {
+                Some(setter) => {
+                    let setter = self.lower(i, &setter)?;
+                    let state = self.lower(i, &state)?;
+                    let args = self.graph.holding(PickleNode::Tuple, vec![v, state]);
+                    self.graph.fill(v, PickleNode::Effect, vec![setter, args]);
+                }
+                None => {
+                    let state = self.lower(i, &state)?;
+                    self.graph.fill(v, PickleNode::Build, vec![state]);
+                }
+            }
+        }
+        Ok(v)
+    }
+}
+
+/// The class of `value` when it is an object of a class of the program
+/// that pickles as `object` does: no `__reduce_ex__` or `__reduce__` of its
+/// own, not deriving from a built-in type, not an exception.
+fn plain_object(value: &Value) -> Option<Value> {
+    let Value::Object(object) = value else {
+        return None;
+    };
+    let class = &object.class;
+    if class.member("__reduce_ex__").is_some()
+        || class.member("__reduce__").is_some()
+        || object.fields.borrow().get_str(WRAPPED).is_some()
+        || ExceptionFamily::of(class).is_some()
+        || is_bytearray(value)
+    {
+        return None;
+    }
+    Some(Value::Class(class.clone()))
+}
+
+/// A `pickle.PicklingError` saying `message`.
+pub(crate) fn pickling_error(i: &mut Interpreter, message: &str) -> Exception {
+    pickle_error(i, "PicklingError", message)
+}
+
+/// The exception `pickle.<class>` saying `message`.
+pub(crate) fn pickle_error(i: &mut Interpreter, class: &str, message: &str) -> Exception {
+    let class = i.import("pickle").and_then(|m| i.member(&m, class));
+    match class {
+        Ok(class) => match i.call(&class, Arguments::new(vec![Value::str(message)])) {
+            Ok(error) => Exception::raised(error),
+            Err(e) => e,
+        },
+        Err(e) => e,
+    }
+}

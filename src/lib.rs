@@ -12,13 +12,13 @@ pub use uast_core::{
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
     MappingError, MarkupNode, MbrNode, MeshNode, Mgrs, Morpheme, MorphemeKind, MultiwordToken,
     NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode, Ordinate, Ownership,
-    PermissionBits, Permissions, PlusCode, Position, Prefix, Qcow2Node, Quantity, Rational,
-    RelationSubtype, RingOrientation, S2CellId, SafetensorsNode, Script, ScriptCode, ScriptKind,
-    SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream,
-    StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast,
-    Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation, UnixPermissions, Utm,
-    VdiNode, VhdNode, VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, XmlNode, group,
-    is_leaf_only, leaf, literal, name, structural, token,
+    PermissionBits, Permissions, PickleNode, PlusCode, Position, Prefix, Qcow2Node, Quantity,
+    Rational, RelationSubtype, RingOrientation, S2CellId, SafetensorsNode, Script, ScriptCode,
+    ScriptKind, SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken,
+    SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder,
+    TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation,
+    UnixPermissions, Utm, VdiNode, VhdNode, VmdkNode, VocabularyCensus, WordOccurrence,
+    WritingSystem, XmlNode, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 
 #[cfg(feature = "asm")]
@@ -100,6 +100,8 @@ pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLangu
 pub use uast_net as net;
 #[cfg(feature = "object")]
 pub use uast_object::{ObjectError, ObjectReader};
+#[cfg(feature = "pickle")]
+pub use uast_pickle::{ParsedPickle, PickleError, PickleGraph, PickleParser, PickleWriter};
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "safetensors")]

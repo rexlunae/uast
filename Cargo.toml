@@ -34,6 +34,7 @@ members = [
     "crates/uast-text",
     "crates/uast-rust",
     "crates/uast-safetensors",
+    "crates/uast-pickle",
     "crates/uast-javascript",
     "crates/uast-typescript",
     "crates/uast-natural-language",
@@ -124,6 +125,7 @@ uast-object = { path = "crates/uast-object" }
 uast-math = { path = "crates/uast-math" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
+uast-pickle = { path = "crates/uast-pickle" }
 uast-natural-language = { path = "crates/uast-natural-language" }
 uast-net = { path = "crates/uast-net" }
 uast-text = { path = "crates/uast-text" }
@@ -176,6 +178,7 @@ default = [
     "json",
     "math",
     "safetensors",
+    "pickle",
     "tokenizer",
     "net",
     "xml",
@@ -197,6 +200,7 @@ natural-language = ["dep:uast-natural-language"]
 net = ["dep:uast-net"]
 rust = ["dep:uast-rust"]
 safetensors = ["dep:uast-safetensors"]
+pickle = ["dep:uast-pickle"]
 tokenizer = ["dep:uast-tokenizer"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
@@ -234,6 +238,7 @@ uast-natural-language = { workspace = true, optional = true }
 uast-net = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
 uast-safetensors = { workspace = true, optional = true }
+uast-pickle = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }
 uast-tokenizer = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }

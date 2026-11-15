@@ -38,6 +38,24 @@ fn the_json_dialect_is_available_as_one_tree() {
     assert_eq!(tree.node(object).node_type, NodeType::OBJECT);
 }
 
+#[cfg(feature = "pickle")]
+#[test]
+fn the_pickle_dialect_is_available_beside_its_reader_and_writer() {
+    use uast::{PickleNode, PickleParser, PickleWriter, Uast};
+
+    // pickle.dumps([1, 'a'], 2) in CPython.
+    let data = b"\x80\x02]q\x00(K\x01X\x01\x00\x00\x00aq\x01e.";
+    let Ok(Uast::Tree(tree)) = PickleParser::parse(data) else {
+        panic!("the pickle reads");
+    };
+    let pickle = tree.body().expect("a body");
+    assert_eq!(
+        PickleNode::from_type(tree.node(pickle).node_type),
+        Some(PickleNode::Pickle)
+    );
+    assert_eq!(PickleWriter::write(&tree, None).expect("it writes"), data);
+}
+
 #[cfg(feature = "safetensors")]
 #[test]
 fn the_safetensors_dialect_is_available_beside_its_parser() {

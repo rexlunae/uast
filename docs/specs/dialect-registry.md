@@ -45,6 +45,7 @@ the dialect's types specialize).
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
 | 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0, Modelica 3.x source) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`ModelicaParser`](../crates/uast-model/src/modelica_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`, `Module`, `Group`, `Block`, `Decorator`, `Assignment`, `ExpressionStatement`, `Loop`; `xml` |
 | 33 | cad | exact CAD and BIM exchange: STEP (ISO 10303-21, as AP203, AP214, AP242 and IFC files are written) and IGES | [`uast_core::CadNode`](../crates/uast-core/src/tree/cad_node.rs), read by [`uast_cad::StepParser`](../crates/uast-cad/src/step_parser.rs) and [`IgesParser`](../crates/uast-cad/src/iges_parser.rs) | core `Root`, `Token` |
+| 34 | pickle | Python's object serialization, protocols 0 to 5, read as the object graph its opcodes build | [`uast_core::PickleNode`](../crates/uast-core/src/tree/pickle_node.rs), read by [`uast_pickle::PickleParser`](../crates/uast-pickle/src/pickle_parser.rs) and written by [`PickleWriter`](../crates/uast-pickle/src/pickle_writer.rs) | core `Root` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -356,6 +357,30 @@ parameters, not evaluated. An IGES file is read by its fixed 80-column lines: ea
 two directory lines are an `Entry` carrying `entity_type`, `form` and `pointer_ok`, and
 the global section's parameters (delimiters, names, unit, version) are read beside the
 tree. The root names `code:iges@5.3`, the version the global section states.
+
+`34` is pickle, Python's object serialization. A pickle is a program for a stack
+machine, and what it means is the object graph its opcodes build, so the tree is that
+graph and not the opcodes. The root names `code:pickle` and holds one `Pickle`, which
+carries the `protocol` its `PROTO` opcode names, over the value. Plain values are
+`None`, `Bool`, `Int` (`value`, or `digits` past 64 bits), `Float` (`bits`), `Str`
+(`value`), `Bytes` and `ByteArray` (`latin1`, the bytes as the code points U+0000 to
+U+00FF). Containers hold their elements as children: `Tuple`, `List`, `Set`,
+`FrozenSet`, and `Dict` of `Entry` key and value pairs. A class or function is a
+`Global` carrying `module` and `name`. An object is the node that makes it — a `Call`
+(`REDUCE`: callable and argument tuple), a `New` (`NEWOBJ`, `NEWOBJ_EX`: class, argument
+tuple and optional `Keywords`) or an `Instance` (`INST`, `OBJ`) — followed by its fills,
+in the order the pickle applies them: `Extend` (items appended), `Update` (entries set),
+`Build` (the state) and `Effect` (a call for its effect that takes the object, as a
+reduce's state setter is). The second use of a shared or recursive object is a `Ref`
+whose `target` is the node that defines it; a definition comes before its references in
+pre-order, except that a reference may name an ancestor still being made (a tuple that
+holds a list that holds the tuple). The memo, the marks and the framing are how the
+opcodes say this, not what they say, so they are not in the tree: `uast_pickle`
+reads them and writes them again as CPython does. Plain values are not shared, as
+CPython never memoizes them. A persistent id is a `Persistent` over its value, a
+registered extension an `Extension` carrying `code`, and an out-of-band buffer a
+`Buffer` carrying `index` and `readonly`. A pickle is binary, so every node's span is
+empty and every fact is an attribute.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

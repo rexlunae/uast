@@ -1968,6 +1968,7 @@ dependencies = [
  "uast-natural-language",
  "uast-net",
  "uast-object",
+ "uast-pickle",
  "uast-preprocessor",
  "uast-rust",
  "uast-rustgen",
@@ -2242,6 +2243,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-pickle"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "stacker",
+ "uast-core",
+]
+
+[[package]]
 name = "uast-preprocessor"
 version = "0.1.0"
 dependencies = [
@@ -2271,6 +2281,7 @@ dependencies = [
  "uast-core",
  "uast-cxx",
  "uast-eval",
+ "uast-pickle",
  "uast-preprocessor",
  "uast-semantic",
  "uast-treesitter",
