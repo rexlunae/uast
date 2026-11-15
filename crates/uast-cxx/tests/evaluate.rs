@@ -1671,6 +1671,8 @@ int main() {
     int before2 = copies;
     r += [=] { using T = int; return [=] { T c = 1; return c; }(); }() * 29;
     r += (copies - before2) * 23;
+    // A nested lambda's init-capture is a variable, not the enclosing alias.
+    r += [=] { using T = int; return [=, T = 2] { T * xs; return T + xs; }(); }() * 31;
     return (r + x) % 251;
 }
 "#,

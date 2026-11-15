@@ -59,11 +59,34 @@ impl Body<'_, '_> {
                         out.0.push((n.clone(), l.body.clone()));
                     }
                 }
+                // Its init-captures are variables in its body too.
+                for n in self.init_capture_names(l.captures.clone()) {
+                    out.0.push((n, l.body.clone()));
+                }
                 self.block_declarations(l.body.start, out)?;
             }
             i += 1;
         }
         Ok(())
+    }
+
+    /// The names a lambda's init-captures (`x = e`, `&x = e`, `x(e)`,
+    /// `x{e}`) declare, among the capture brackets' tokens `captures`.
+    pub(crate) fn init_capture_names(&mut self, captures: Tokens) -> Vec<Rc<str>> {
+        let mut names = vec![];
+        for item in self.items(captures.start, captures.end) {
+            let mut i = item.start;
+            if self.text(i) == "&" {
+                i += 1;
+            }
+            if i + 1 < item.end
+                && self.p.sema.tokens[i].kind == TokenKind::Identifier
+                && matches!(self.text(i + 1), "=" | "(" | "{")
+            {
+                names.push(self.p.sema.tokens[i].text.clone());
+            }
+        }
+        names
     }
 
     /// The declarations in the block opening at `open`.

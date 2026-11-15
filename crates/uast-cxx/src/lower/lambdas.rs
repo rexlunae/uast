@@ -116,12 +116,14 @@ impl Body<'_, '_> {
             }
         }
         if let Some(by_reference) = default {
-            let parameters: Vec<Rc<str>> = lambda
+            // Its parameters and init-captures are variables in its body.
+            let mut parameters: Vec<Rc<str>> = lambda
                 .ty
                 .parameters
                 .iter()
                 .filter_map(|p| p.name.clone())
                 .collect();
+            parameters.extend(self.init_capture_names(lambda.captures.clone()));
             // Names the body declares itself are its own after their
             // declarations.
             let declared = self.body_declarations(lambda.body.clone(), &parameters)?;
