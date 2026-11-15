@@ -9,7 +9,8 @@ pub(crate) enum Edge<'a> {
     Scope(&'a Rc<Scope>),
     /// The scope of a call a stopped generator is in the middle of. The
     /// generator's own stack refers to it too, and nothing else does that
-    /// is not a watched value, so it is kept only by what reaches it.
+    /// is not a watched value, so it is kept only by what reaches it;
+    /// unless a reference to it was handed to the host, which may hold it.
     Frame(&'a Rc<Scope>),
     Class(&'a Rc<Class>),
     /// The map an object or a function keeps its fields in. The program

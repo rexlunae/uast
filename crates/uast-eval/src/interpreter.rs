@@ -85,7 +85,9 @@ impl Interpreter {
 
     /// The scope of the code running now.
     pub fn current_scope(&self) -> Option<Rc<Scope>> {
-        self.calls.last().cloned()
+        let scope = self.calls.last()?;
+        scope.lend();
+        Some(scope.clone())
     }
 
     /// The top-level scope of the module whose code is running now: its

@@ -2,7 +2,7 @@ use crate::interned::interned;
 use crate::vars::Vars;
 use crate::{Binding, Map, Value};
 use rustc_hash::FxHashSet as HashSet;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 /// The variables of one block, and the scope it is nested in.
@@ -21,6 +21,9 @@ pub struct Scope {
     /// The map standing for this scope's variables (a module's `globals()`),
     /// while one is held: kept in step with them, as they are with it.
     namespace: RefCell<Option<Weak<RefCell<Map>>>>,
+    /// Whether a reference to it was handed out of the evaluator, to a
+    /// host that may have kept it where the collector does not look.
+    lent: Cell<bool>,
 }
 
 impl Scope {
@@ -36,7 +39,18 @@ impl Scope {
             members: false,
             call: false,
             namespace: RefCell::default(),
+            lent: Cell::new(false),
         })
+    }
+
+    /// Notes that a reference to it is handed out of the evaluator.
+    pub(crate) fn lend(&self) {
+        self.lent.set(true);
+    }
+
+    /// Whether a reference to it was ever handed out of the evaluator.
+    pub(crate) fn lent(&self) -> bool {
+        self.lent.get()
     }
 
     /// A scope nested in `parent` for one turn of a loop, holding the
@@ -76,6 +90,7 @@ impl Scope {
             members: false,
             call: true,
             namespace: RefCell::default(),
+            lent: Cell::new(false),
         })
     }
 
@@ -88,6 +103,7 @@ impl Scope {
             members: true,
             call: false,
             namespace: RefCell::default(),
+            lent: Cell::new(false),
         })
     }
 

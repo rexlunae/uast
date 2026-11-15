@@ -31,7 +31,7 @@ impl Interpreter {
     /// [`collect`](Self::collect), since a module that stores it in one of
     /// its own variables makes it hold itself.
     pub fn module_namespace(&mut self) -> Option<Value> {
-        let scope = self.current_scope()?.module_scope();
+        let scope = self.calls.last()?.module_scope();
         let map = Value::Map(scope.namespace());
         self.track(&map);
         Some(map)
@@ -98,7 +98,9 @@ impl Interpreter {
     /// or, when enough of those have outlived young collections, the
     /// values watched since the last full collection, which is where
     /// what a program builds and lets go of a piece at a time is; or
-    /// every watched value, when enough outlived that too.
+    /// every watched value, when enough outlived that too, or as many
+    /// outlived young collections as the last full one kept (so that a
+    /// cycle among the old values is not kept for good).
     fn collect_due(&mut self) {
         if !self.schedule.recent_due() {
             let young = self.schedule.young;
@@ -106,7 +108,8 @@ impl Interpreter {
             self.schedule.collected(0, freed);
             let kept = self.tracked.len() - young;
             self.schedule.promoted += kept;
-        } else if self.schedule.recent_pays {
+            self.schedule.outlived += kept;
+        } else if self.schedule.recent_pays && !self.schedule.full_overdue() {
             let recent = self.schedule.recent.min(self.tracked.len());
             let looked = self.tracked.len() - recent;
             let freed = self.collect_from(recent);
@@ -137,6 +140,7 @@ impl Interpreter {
         self.schedule.collected(2, freed);
         self.schedule.looked_at_recent(looked, freed);
         self.schedule.promoted = 0;
+        self.schedule.outlived = 0;
         self.schedule.long_lived = self.tracked.len();
         self.schedule.recent = self.tracked.len();
         // A field name no object keys a field by any more is held no more.
@@ -189,7 +193,7 @@ impl Interpreter {
                     let Some(address) = edge.address() else {
                         return false;
                     };
-                    let frame = matches!(edge, Edge::Frame(_));
+                    let frame = matches!(&edge, Edge::Frame(scope) if !scope.lent());
                     match tracked_at.get(&address) {
                         // An older value is no node of this collection.
                         Some(&at) if at < from => {
@@ -338,6 +342,44 @@ impl Interpreter {
 #[cfg(test)]
 mod tests {
     use crate::{BareHost, Interpreter};
+
+    /// A generator stopped in a call whose scope the host took a reference
+    /// to, then let go in a cycle: the host's scope keeps its variables.
+    #[test]
+    fn a_stopped_generators_scope_the_host_holds_keeps_its_variables() {
+        use crate::{Native, Resume, Scope, Value};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let mut i = Interpreter::new(BareHost);
+        let taken: Rc<RefCell<Option<Rc<Scope>>>> = Rc::default();
+        let host = taken.clone();
+        let body = Native::value("body", move |i, _| {
+            // The call's scope, as calling a function of the program's
+            // makes it.
+            let scope = Scope::call(&Scope::root());
+            scope.define("held", Value::Int(7));
+            i.calls.push(scope);
+            *host.borrow_mut() = i.current_scope();
+            i.suspend(Value::None)
+        });
+        let generator = i.generator(body, "body").unwrap();
+        let Value::Opaque(any) = &generator else {
+            panic!("a generator is a host value");
+        };
+        let stopped = any.clone().downcast::<crate::Generator>().unwrap();
+        assert!(i.resume(&stopped, Resume::Send(Value::None)).is_ok());
+        drop(stopped);
+        // The generator is held only by a list that holds itself.
+        let ring = Rc::new(RefCell::new(vec![generator]));
+        let value = Value::List(ring.clone());
+        ring.borrow_mut().push(value.clone());
+        i.track(&value);
+        drop((value, ring));
+        assert!(i.collect() > 0);
+        let scope = taken.borrow().clone().unwrap();
+        assert!(matches!(scope.lookup("held"), Some(Value::Int(7))));
+    }
 
     #[test]
     fn collecting_forgets_field_names_no_object_keys_by() {
