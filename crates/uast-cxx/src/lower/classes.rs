@@ -371,7 +371,7 @@ impl Body<'_, '_> {
         if args.len() == 1 {
             let excluded: Vec<EntityId> = inherited
                 .iter()
-                .filter(|(f, _)| self.p.sema.inherited_copies(*f))
+                .filter(|(f, _)| self.p.sema.inherited_copies(*f, def))
                 .map(|(f, _)| *f)
                 .collect();
             candidates.retain(|c| !excluded.contains(c));

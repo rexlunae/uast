@@ -2427,6 +2427,11 @@ struct VB2 : virtual V { using V::V; int k = 6; };
 struct VD : VB2 { VD() : V(1), VB2(tick()) { note(ticks); } };
 struct Wide { int w; Wide(int x) : w(x * 2) {} explicit Wide(char* p) : w(*p) {} };
 struct Converted : Wide { using Wide::Wide; };
+struct Lower;
+struct Upper { int u; Upper(int x) : u(x) {} Upper(const Lower& l); };
+struct Lower : Upper { Lower(int x) : Upper(x * 4) {} };
+Upper::Upper(const Lower& l) : u(l.u + 1) {}
+struct Taker : Upper { using Upper::Upper; };
 int consume(Converted c) { return c.w; }
 int main() {
     int r = 0;
@@ -2445,6 +2450,9 @@ int main() {
     VD vd;
     r += vd.w * 11 + vd.k + ticks * 13;
     r += consume(21);
+    Lower low(3);
+    Taker taker(low);
+    r += taker.u;
     return (r + trace) % 251;
 }
 "#,

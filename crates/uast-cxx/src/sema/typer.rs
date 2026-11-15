@@ -1440,7 +1440,7 @@ impl Sema {
             // taking an object of a base, which are no conversion.
             let mut constructors = self.entity(def).children.clone();
             for (f, _) in self.inherited_constructors(def) {
-                if !self.inherited_copies(f) {
+                if !self.inherited_copies(f, def) {
                     constructors.push(f);
                 }
             }

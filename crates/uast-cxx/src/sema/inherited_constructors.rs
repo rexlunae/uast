@@ -91,11 +91,12 @@ impl Sema {
         (template, Some(types))
     }
 
-    /// Whether inherited constructor `f` takes one argument that is a
-    /// reference to a class it is a constructor of or derives from: not
-    /// a candidate for one argument, which the class's own copy or move
-    /// constructor takes.
-    pub(crate) fn inherited_copies(&mut self, f: EntityId) -> bool {
+    /// Whether constructor `f`, inherited by class `class`, takes one
+    /// argument that is a reference to a class `P` that is or derives
+    /// from `f`'s own and that `class` is or derives from: not a
+    /// candidate for one argument, as the class's own copy or move
+    /// constructor takes it.
+    pub(crate) fn inherited_copies(&mut self, f: EntityId, class: EntityId) -> bool {
         let Some(owner) = self.entity(f).parent else {
             return false;
         };
@@ -116,10 +117,10 @@ impl Sema {
             Type::LValueReference(r) | Type::RValueReference(r) => r,
             _ => return false,
         };
-        let Some(class) = self.defined_class(referee) else {
+        let Some(p) = self.defined_class(referee) else {
             return false;
         };
-        self.derives_from(class, owner)
+        self.derives_from(p, owner) && self.derives_from(class, p)
     }
 
     /// The direct base of `bases` that `using Base::Base;` declaration `u`
