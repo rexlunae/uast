@@ -22,6 +22,11 @@ pub(crate) struct PickleRaising<'t> {
     /// still being made makes it again inside itself, as a pickle that
     /// holds it would, and a third time is a cycle nothing can make.
     active: HashMap<NodeId, u8>,
+    /// How many items the pickle appends or sets at once: one at a time in
+    /// protocol 0, a batch of a thousand from protocol 1 on. Each batch is
+    /// made, then added, so what an item's hooks see of its container is
+    /// what they would see in CPython.
+    batch: usize,
 }
 
 impl<'t> PickleRaising<'t> {
@@ -31,6 +36,7 @@ impl<'t> PickleRaising<'t> {
             hooks,
             made: HashMap::new(),
             active: HashMap::new(),
+            batch: 1000,
         }
     }
 
@@ -40,6 +46,9 @@ impl<'t> PickleRaising<'t> {
             .tree
             .body()
             .ok_or_else(|| unpickling(i, "an empty pickle"))?;
+        if let Some(AttributeValue::Integer(0)) = self.tree.node(body).attribute("protocol") {
+            self.batch = 1;
+        }
         let value = *self
             .tree
             .node(body)
@@ -153,12 +162,15 @@ impl<'t> PickleRaising<'t> {
                 self.keep(id, value)
             }
             P::List => {
-                // Made empty, then given its items once they are all made
-                // (and built), as `APPENDS` gives them.
+                // Made empty, then given its items a batch at a time, each
+                // batch once its items are made (and built), as `APPEND`
+                // and `APPENDS` give them.
                 let list = self.keep(id, Value::list(Vec::new()));
-                let items = self.values(i, &node.children)?;
-                for item in items {
-                    i.push(&list, item)?;
+                for batch in node.children.chunks(self.batch) {
+                    let items = self.values(i, batch)?;
+                    for item in items {
+                        i.push(&list, item)?;
+                    }
                 }
                 list
             }
@@ -324,18 +336,25 @@ impl<'t> PickleRaising<'t> {
         target: &Value,
         entries: &[NodeId],
     ) -> Result<(), Exception> {
-        for &entry in entries {
-            let node = self.tree.node(entry);
-            let [key, item] = node.children.as_slice() else {
-                return Err(unpickling(i, "an Entry without its key and value"));
-            };
-            let key = self.value(i, *key)?;
-            let item = self.value(i, *item)?;
-            match target {
-                Value::Map(_) => i.set_index(target, &key, item)?,
-                _ => {
-                    let set = i.member(target, "__setitem__")?;
-                    i.call(&set, Arguments::new(vec![key, item]))?;
+        // A batch is made, then set, as `SETITEM` and `SETITEMS` set them.
+        for batch in entries.chunks(self.batch) {
+            let mut pairs = Vec::with_capacity(batch.len());
+            for &entry in batch {
+                let node = self.tree.node(entry);
+                let [key, item] = node.children.as_slice() else {
+                    return Err(unpickling(i, "an Entry without its key and value"));
+                };
+                let key = self.value(i, *key)?;
+                let item = self.value(i, *item)?;
+                pairs.push((key, item));
+            }
+            for (key, item) in pairs {
+                match target {
+                    Value::Map(_) => i.set_index(target, &key, item)?,
+                    _ => {
+                        let set = i.member(target, "__setitem__")?;
+                        i.call(&set, Arguments::new(vec![key, item]))?;
+                    }
                 }
             }
         }
@@ -353,17 +372,21 @@ impl<'t> PickleRaising<'t> {
             let node = self.tree.node(fill);
             match kind(i, node)? {
                 PickleNode::Extend => {
-                    let items = self.values(i, &node.children)?;
-                    if let Value::List(_) = object {
-                        for item in items {
-                            i.push(object, item)?;
-                        }
-                    } else if let Ok(extend) = i.member(object, "extend") {
-                        i.call(&extend, Arguments::new(vec![Value::list(items)]))?;
-                    } else {
-                        let append = i.member(object, "append")?;
-                        for item in items {
-                            i.call(&append, Arguments::new(vec![item]))?;
+                    for batch in node.children.chunks(self.batch) {
+                        let items = self.values(i, batch)?;
+                        if let Value::List(_) = object {
+                            for item in items {
+                                i.push(object, item)?;
+                            }
+                        } else if items.len() > 1
+                            && let Ok(extend) = i.member(object, "extend")
+                        {
+                            i.call(&extend, Arguments::new(vec![Value::list(items)]))?;
+                        } else {
+                            let append = i.member(object, "append")?;
+                            for item in items {
+                                i.call(&append, Arguments::new(vec![item]))?;
+                            }
                         }
                     }
                 }

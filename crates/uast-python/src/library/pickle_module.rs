@@ -110,6 +110,7 @@ fn dumps(
         reducer_override,
         reduction: pickle_member(i, "_reduction")?,
         module_of: pickle_member(i, "_module_of")?,
+        bytearray: builtin(i, "bytearray")?,
         iter: builtin(i, "iter")?,
         batch: pickle_member(i, "_batch")?,
     };

@@ -68,3 +68,32 @@ bytearray 2 8002635f5f6275696c74696e5f5f0a6279746561727261790a7100635f636f646563
 bytearray 3 8003636275696c74696e730a6279746561727261790a7100430361626371018571025271032e
 bytearray 4 80049524000000000000008c086275696c74696e73948c09627974656172726179949394430361626394859452942e
 bytearray 5 8005950e00000000000000960300000000000000616263942e
+own bytearray 0 bytearray b'ab' mine
+own bytearray 1 bytearray b'ab' mine
+own bytearray 2 bytearray b'ab' mine
+own bytearray 3 bytearray b'ab' mine
+own bytearray 4 bytearray b'ab' mine
+own bytearray 5 bytearray b'ab' mine
+method 0 256
+method 1 256
+method 2 256
+method 3 256
+method 4 256
+method 5 256
+owner has 1 items while built
+owner has 0 items while built
+owner has 0 items while built
+owner has 0 items while built
+owner has 0 items while built
+owner has 0 items while built
+asked for __builtin__ len
+len 0 loaded
+asked for __builtin__ len
+len 2 loaded
+asked for builtins len
+len 3 loaded
+asked for builtins len
+len 4 loaded
+copy_reg  copyreg._reconstructor
+copy_reg 8002 copyreg._reconstructor
+copy_reg 8003 ModuleNotFoundError

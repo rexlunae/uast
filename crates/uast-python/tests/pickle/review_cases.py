@@ -101,3 +101,54 @@ for data in (b'V\\\\u0041\np0\n.', b'V\\\\\\u0041\np0\n.', b'V\\\\u00\np0\n.', b
 # A bytearray, as each protocol spells it.
 for protocol in range(6):
     print('bytearray', protocol, pickle.dumps(bytearray(b'abc'), protocol).hex())
+
+# A class of the program named bytearray, extending it, keeps its state.
+class bytearray(bytearray):
+    pass
+
+for protocol in range(6):
+    mine = bytearray(b'ab')
+    mine.tag = 'mine'
+    back = pickle.loads(pickle.dumps(mine, protocol))
+    print('own bytearray', protocol, type(back).__name__, bytes(back), back.tag)
+del bytearray
+
+# A builtin's method, a nested name in builtins, as CPython writes it (the
+# interpreter's builtin methods do not say what they are bound to).
+METHOD = {0: '635f5f6275696c74696e5f5f0a676574617474720a70300a28635f5f6275696c74696e5f5f0a6c6f6e670a70310a5666726f6d5f62797465730a70320a7470330a5270340a2e', 1: '635f5f6275696c74696e5f5f0a676574617474720a710028635f5f6275696c74696e5f5f0a6c6f6e670a7101580a00000066726f6d5f627974657371027471035271042e', 2: '8002635f5f6275696c74696e5f5f0a676574617474720a7100635f5f6275696c74696e5f5f0a6c6f6e670a7101580a00000066726f6d5f627974657371028671035271042e', 3: '8003636275696c74696e730a676574617474720a7100636275696c74696e730a696e740a7101580a00000066726f6d5f627974657371028671035271042e', 4: '8004953c000000000000008c086275696c74696e73948c07676574617474729493948c086275696c74696e73948c03696e749493948c0a66726f6d5f627974657394869452942e', 5: '8005953c000000000000008c086275696c74696e73948c07676574617474729493948c086275696c74696e73948c03696e749493948c0a66726f6d5f627974657394869452942e'}
+for protocol in range(6):
+    back = pickle.loads(bytes.fromhex(METHOD[protocol]))
+    print('method', protocol, back(b'\x01\x00', 'big'))
+
+# A later item's hooks see the items before it, at protocol 0 one at a time.
+for protocol in range(6):
+    owner = [1]
+    owner.append(SeesOwner(owner))
+    pickle.loads(pickle.dumps(owner, protocol))
+
+# Python 2 names are mapped only for a pickle of protocol 0 to 2.
+class Seen(pickle.Unpickler):
+    def find_class(self, module, name):
+        print('asked for', module, name)
+        return super().find_class(module, name)
+
+for protocol in (0, 2, 3, 4):
+    try:
+        Seen(io.BytesIO(pickle.dumps(len, protocol))).load()
+        print('len', protocol, 'loaded')
+    except Exception as error:
+        print('len', protocol, type(error).__name__)
+
+class Named(pickle.Unpickler):
+    def find_class(self, module, name):
+        try:
+            found = super().find_class(module, name)
+            return '%s.%s' % (found.__module__ if hasattr(found, '__module__') else '?', name)
+        except Exception as error:
+            return type(error).__name__
+
+# GLOBAL 'copy_reg _reconstructor': Python 2's copyreg below protocol 3, a
+# module of that name (here none) from protocol 3 on.
+for header in (b'', b'\x80\x02', b'\x80\x03'):
+    data = header + b'ccopy_reg\n_reconstructor\n.'
+    print('copy_reg', header.hex(), Named(io.BytesIO(data)).load())

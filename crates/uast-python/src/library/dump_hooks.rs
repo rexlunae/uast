@@ -11,6 +11,8 @@ pub(crate) struct DumpHooks {
     pub(crate) reduction: Value,
     /// `pickle._module_of(obj)`: the module a global is found in.
     pub(crate) module_of: Value,
+    /// The built-in `bytearray`.
+    pub(crate) bytearray: Value,
     /// The built-in `iter`.
     pub(crate) iter: Value,
     /// `pickle._batch(iterator)`: its next items, as many as one batch of

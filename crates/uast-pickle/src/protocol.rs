@@ -4,14 +4,14 @@ use crate::PickleError;
 
 /// A pickle protocol, 0 to 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "i64", into = "u8")]
+#[serde(try_from = "u8", into = "u8")]
 pub struct Protocol(u8);
 
-impl TryFrom<i64> for Protocol {
+impl TryFrom<u8> for Protocol {
     type Error = PickleError;
 
-    fn try_from(number: i64) -> Result<Self, PickleError> {
-        Self::new(number)
+    fn try_from(number: u8) -> Result<Self, PickleError> {
+        Self::new(i64::from(number))
     }
 }
 
@@ -51,15 +51,24 @@ impl std::fmt::Display for Protocol {
 mod tests {
     use serde::Deserialize;
     use serde::de::IntoDeserializer;
-    use serde::de::value::{Error, I64Deserializer};
+    use serde::de::value::{Error, U8Deserializer};
 
     use super::Protocol;
 
     #[test]
-    fn a_protocol_past_5_is_not_deserialized() {
-        let five: I64Deserializer<Error> = 5i64.into_deserializer();
-        assert_eq!(Protocol::deserialize(five).ok(), Some(Protocol::HIGHEST));
-        let six: I64Deserializer<Error> = 6i64.into_deserializer();
-        assert!(Protocol::deserialize(six).is_err());
+    fn a_protocol_is_one_byte_both_ways_and_past_5_is_refused() {
+        // Serialized as the `u8` it converts into, and read from a `u8`,
+        // as a fixed-width binary format writes and reads it.
+        for number in 0..=5u8 {
+            let protocol = Protocol::new(i64::from(number)).unwrap();
+            let byte = u8::from(protocol);
+            assert_eq!(byte, number);
+            let back: U8Deserializer<Error> = byte.into_deserializer();
+            assert_eq!(Protocol::deserialize(back).unwrap(), protocol);
+        }
+        for number in [6u8, 255] {
+            let d: U8Deserializer<Error> = number.into_deserializer();
+            assert!(Protocol::deserialize(d).is_err());
+        }
     }
 }

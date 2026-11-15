@@ -183,8 +183,7 @@ impl PickleLowering {
         // A bytearray itself, not of a class deriving from it: a value the
         // writer spells as each protocol has it (`bytearray(...)` before 5).
         if let Value::Object(object) = value
-            && is_bytearray(value)
-            && &*object.class.name == "bytearray"
+            && Value::Class(object.class.clone()).same(&self.hooks.bytearray)
             && let Some(bytes) = buffer_bytes(i, value)?
         {
             let v = self.graph.byte_array(&bytes);

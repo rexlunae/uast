@@ -229,8 +229,10 @@ class Unpickler:
         self._file = file
 
     def find_class(self, module, name):
-        # A Python 2 name, as a pickle of protocol 0 to 2 has it.
-        module, name = _pickle.python3_global(module, name)
+        # A Python 2 name, as a pickle of protocol 0 to 2 has it (CPython's
+        # fix_imports); a later protocol's names are Python 3's already.
+        if self.proto < 3:
+            module, name = _pickle.python3_global(module, name)
         if module == 'copyreg' and name == '_reconstructor':
             return _reconstructor
         if module == '_codecs' and name == 'encode':
@@ -246,6 +248,9 @@ class Unpickler:
         # An unpickler with its own find_class sees each global as written,
         # even one that only spells a set or bytes for an older protocol.
         own_find_class = type(self).find_class is not Unpickler.find_class
+        # The protocol the pickle names, as CPython's unpickler has it when
+        # find_class is called (0 for one that names none).
+        self.proto = data[1] if data[:1] == b'\x80' and len(data) > 1 else 0
         value, end = _pickle.loads(data, self.find_class,
                                    getattr(self, 'persistent_load', None), own_find_class)
         self._give_back(len(data) - end)
@@ -316,8 +321,12 @@ def _codecs_encode(text, encoding):
 
 
 def _builtins_lookup(name):
+    # A nested name (`int.from_bytes`) is looked up a part at a time.
     import builtins
-    return getattr(builtins, name)
+    found = builtins
+    for part in name.split('.'):
+        found = getattr(found, part)
+    return found
 
 
 def dump(obj, file, protocol=None, *, fix_imports=True, buffer_callback=None):
