@@ -1,8 +1,8 @@
 //! Evaluating expressions.
 
 use crate::{
-    Arguments, Binding, Class, Code, ErrorKind, Exception, Fault, Flow, Interpreter, Map, Scope,
-    Traced, Value,
+    Arguments, Binding, Class, Code, ErrorKind, Exception, Fault, Flow, Interpreter, Map, Protocol,
+    Scope, Traced, Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -356,21 +356,22 @@ impl Interpreter {
         Ok(out)
     }
 
-    /// Adds the entries of the map `value` to `arguments` as keyword
-    /// arguments.
+    /// Adds the entries of the mapping `value` to `arguments` as keyword
+    /// arguments: a map's own entries; an object extending the host's map
+    /// (a Python dict subclass), whose map's, unless its class says how it
+    /// is iterated; otherwise each of the keys its class gives, with the
+    /// value indexing gives for it.
     pub fn spread_keywords(
         &mut self,
         arguments: &mut Arguments,
         value: &Value,
     ) -> Result<(), Exception> {
-        let Value::Map(map) = value else {
-            return Err(self.error(
-                ErrorKind::Type,
-                &format!(
-                    "keyword arguments come from a map, not a {}",
-                    value.kind_name()
-                ),
-            ));
+        let map = match value {
+            Value::Map(map) => map.clone(),
+            _ => match self.extended_map(value) {
+                Some(map) => map,
+                None => return self.spread_mapping(arguments, value),
+            },
         };
         let entries: Vec<_> = map
             .borrow()
@@ -382,6 +383,50 @@ impl Interpreter {
                 return Err(self.error(ErrorKind::Type, "keyword names are strings"));
             };
             arguments.keywords.push((name, value));
+        }
+        Ok(())
+    }
+
+    /// The host's map an object extends, when its class does not say how
+    /// it is iterated (which would make its entries the class's to give).
+    fn extended_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {
+        let Value::Object(object) = value else {
+            return None;
+        };
+        let iterated = self.host().protocol_method(Protocol::Iterate);
+        if iterated
+            .is_some_and(|name| matches!(object.class.member(name), Some(Value::Function(_))))
+        {
+            return None;
+        }
+        match self.host().unwrap(value) {
+            Some(Value::Map(map)) => Some(map),
+            _ => None,
+        }
+    }
+
+    /// Spreads a mapping its class defines: its keys, each with the value
+    /// indexing the mapping by it gives.
+    fn spread_mapping(
+        &mut self,
+        arguments: &mut Arguments,
+        value: &Value,
+    ) -> Result<(), Exception> {
+        let Some(keys) = self.protocol(value, Protocol::Keys, vec![])? else {
+            return Err(self.error(
+                ErrorKind::Type,
+                &format!(
+                    "keyword arguments come from a mapping, not a {}",
+                    value.kind_name()
+                ),
+            ));
+        };
+        for key in self.elements(&keys)? {
+            let Value::Str(name) = &key else {
+                return Err(self.error(ErrorKind::Type, "keyword names are strings"));
+            };
+            let item = self.index(value, &key)?;
+            arguments.keywords.push((name.clone(), item));
         }
         Ok(())
     }

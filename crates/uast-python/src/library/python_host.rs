@@ -562,6 +562,7 @@ impl Host for PythonHost {
             Protocol::MissingMember => "__getattr__",
             Protocol::Member => "__getattribute__",
             Protocol::Hash => "__hash__",
+            Protocol::Keys => "keys",
             Protocol::Iterate => "__iter__",
             Protocol::New => "__new__",
             Protocol::Get => "__get__",

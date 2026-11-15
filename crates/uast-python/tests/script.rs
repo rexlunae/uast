@@ -5001,3 +5001,75 @@ print([str(f) for f in zf], repr(zf[0].read_text()), zf[0].read_binary(), repr(z
         "['demo/__init__.py', 'demo/a,b.txt', 'Demo_Pkg-1.2.dist-info/RECORD'] sha256 abc 12 None None\nx = 1\n True\n2.0 ['z']\n3.0 Flat\n['six', 'cython; extra == \"fast\"', 'old; (python_version < \"3\") and extra == \"web\"', 'pywin32; sys_platform == \"win32\"']\n['old_egg/__init__.py']\n['six'] ['a', 'b'] Demo-Pkg\n[('demo', ['Demo-Pkg']), ('old_egg', ['Old-Egg'])]\n['zipped/__init__.py', 'Zipped-2.0.dist-info/RECORD'] 'z = 2\\ny = 3\\nx = 4\\n' b'z = 2\\r\\ny = 3\\rx = 4\\n' 'z = 2\\ny = 3\\nx = 4\\n'\n"
     );
 }
+
+#[test]
+fn keyword_arguments_spread_from_any_mapping() {
+    // As mako's SetLikeDict(**parent.topleveldefs) does: ** takes a dict
+    // subclass's entries, or a mapping's keys() and indexing, as CPython
+    // does.
+    let root = directory("mapping-spread");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class SetLikeDict(dict):
+    def union(self, other):
+        x = SetLikeDict(**self)
+        x.update(other)
+        return x
+
+def f(**kw):
+    return sorted(kw.items())
+
+d = SetLikeDict(a=1, b=2)
+print(f(**d), type(SetLikeDict(**d)).__name__, sorted(d.union({'c': 3}).items()))
+
+class M:
+    def keys(self):
+        return ['x', 'y']
+    def __getitem__(self, k):
+        return k * 2
+print(f(**M()))
+
+class Iterated(dict):
+    def __iter__(self):
+        return iter(['p'])
+    def keys(self):
+        return ['p']
+    def __getitem__(self, k):
+        return 'from-getitem'
+print(f(**Iterated(p=1, q=2)))
+
+class KeysOnly(dict):
+    def keys(self):
+        return ['zz']
+print(f(**KeysOnly(a=1)))
+
+from collections import OrderedDict
+print(f(**OrderedDict(m=1)))
+try:
+    f(**3)
+except TypeError:
+    print("TypeError int")
+try:
+    f(**{1: 2})
+except TypeError:
+    print("TypeError key")
+try:
+    f(**M(), x=1)
+except TypeError:
+    print("TypeError duplicate")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[('a', 1), ('b', 2)] SetLikeDict [('a', 1), ('b', 2), ('c', 3)]\n[('x', 'xx'), ('y', 'yy')]\n[('p', 'from-getitem')]\n[('a', 1)]\n[('m', 1)]\nTypeError int\nTypeError key\nTypeError duplicate\n"
+    );
+}
