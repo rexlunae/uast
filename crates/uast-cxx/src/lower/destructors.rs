@@ -156,17 +156,12 @@ impl Body<'_, '_> {
         // A complete object's virtual bases last, each once.
         if !layout.virtual_bases.is_empty() {
             let mut destroyed = vec![];
-            for v in layout.virtual_bases.iter().rev().copied() {
+            for v in self.virtual_base_order(def).into_iter().rev() {
                 let vt = self.p.sema.type_of_entity(v);
                 if !self.needs_cleanup(vt) {
                     continue;
                 }
-                let offset = layout
-                    .bases
-                    .iter()
-                    .find(|(d, _)| *d == v)
-                    .map(|(_, o)| *o)
-                    .unwrap_or(0);
+                let offset = self.virtual_base_offset(def, v, at)?;
                 let address = self.at_offset(name(THIS), offset, at)?;
                 self.destroy_subobject(def, v, address, at, &mut destroyed)?;
             }

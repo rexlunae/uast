@@ -301,6 +301,7 @@ impl Sema {
         // Without its virtual bases: what it takes as another's base.
         layout.nv_data_bits = data_bits;
         layout.nv_align = align;
+        layout.nonvirtual_bases = layout.bases.len();
         // Virtual bases, after everything else, each once.
         if !union {
             for v in &virtual_bases {

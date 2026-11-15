@@ -39,12 +39,7 @@ impl Body<'_, '_> {
         let Some(layout) = self.p.sema.layout(def) else {
             return vec![];
         };
-        layout
-            .bases
-            .iter()
-            .filter(|(b, _)| !layout.virtual_bases.contains(b))
-            .copied()
-            .collect()
+        layout.bases[..layout.nonvirtual_bases.min(layout.bases.len())].to_vec()
     }
 
     /// The offset of class `base` in class `derived` through bases that
@@ -62,16 +57,21 @@ impl Body<'_, '_> {
     }
 
     /// Where a complete `complete` puts its virtual base `v`.
-    fn virtual_base_offset(&mut self, complete: EntityId, v: EntityId, at: usize) -> Result<u64> {
+    pub(crate) fn virtual_base_offset(
+        &mut self,
+        complete: EntityId,
+        v: EntityId,
+        at: usize,
+    ) -> Result<u64> {
         let layout = self
             .p
             .sema
             .layout(complete)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        layout
-            .bases
+        let n = layout.nonvirtual_bases.min(layout.bases.len());
+        layout.bases[n..]
             .iter()
-            .find(|(b, _)| *b == v && layout.virtual_bases.contains(b))
+            .find(|(b, _)| *b == v)
             .map(|(_, o)| *o)
             .ok_or_else(|| LowerError::at(at, "a virtual base the complete class does not have"))
     }
@@ -371,8 +371,44 @@ impl Body<'_, '_> {
             }],
             else_body: vec![],
         });
+        // The object's own tag at once, through which its virtual bases'
+        // members are found while its bases' initializers run.
+        let own = self.store_tag(name(THIS), name(&first));
+        out.push(own);
         self.context = Some((given, first));
         Ok(())
+    }
+
+    /// Writes the first tag of the object's parts back where its own tag
+    /// is, which a base made there overwrote.
+    pub(crate) fn restore_own_tag(&mut self, out: &mut Vec<Statement>) {
+        if let Some((_, first)) = self.context.clone() {
+            let own = self.store_tag(name(THIS), name(&first));
+            out.push(own);
+        }
+    }
+
+    /// A `def`'s virtual bases in the order a complete object makes them:
+    /// as a depth-first, left-to-right walk of its bases meets them, each
+    /// after its own bases.
+    pub(crate) fn virtual_base_order(&mut self, def: EntityId) -> Vec<EntityId> {
+        let mut order = vec![];
+        self.visit_virtual_bases(def, &mut order);
+        order
+    }
+
+    fn visit_virtual_bases(&mut self, def: EntityId, order: &mut Vec<EntityId>) {
+        let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
+        let flags = self.p.sema.virtual_flags(def);
+        for (i, b) in bases.into_iter().enumerate() {
+            let Some(bdef) = self.class_definition(b) else {
+                continue;
+            };
+            self.visit_virtual_bases(bdef, order);
+            if flags.get(i).copied().unwrap_or(false) && !order.contains(&bdef) {
+                order.push(bdef);
+            }
+        }
     }
 
     /// Whether the constructor or destructor running makes or destroys a

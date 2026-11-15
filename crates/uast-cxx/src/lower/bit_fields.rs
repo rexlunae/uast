@@ -109,8 +109,16 @@ impl Body<'_, '_> {
             Ok(p) => p,
             Err(e) => {
                 // A member of a virtual base: found through the tag.
-                let owner = self.p.sema.entity(field).parent;
+                // The class declaring it, past anonymous unions and
+                // structs, whose members are their enclosing class's.
                 let derived = self.p.sema.type_of_entity(def);
+                let mut owner = self.p.sema.entity(field).parent;
+                while let Some(o) = owner
+                    && self.p.sema.record(o).is_some()
+                    && self.p.sema.entity(o).name.is_empty()
+                {
+                    owner = self.p.sema.entity(o).parent;
+                }
                 let Some(owner) = owner else {
                     return Err(e);
                 };

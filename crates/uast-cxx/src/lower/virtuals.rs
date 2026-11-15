@@ -164,14 +164,36 @@ impl Body<'_, '_> {
                 return Some(g);
             }
         }
+        // Of the bases' final overriders, the one whose class derives
+        // from the others' (a virtual base's function overridden on
+        // another path of a diamond).
+        let mut found: Vec<EntityId> = vec![];
         for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
             if let Some(bdef) = self.class_definition(b)
                 && let Some(g) = self.final_overrider(bdef, f)
+                && !found.contains(&g)
             {
+                found.push(g);
+            }
+        }
+        let owner = |this: &mut Self, g: EntityId| {
+            let o = this.p.sema.entity(g).parent.unwrap_or(def);
+            this.p.sema.type_of_entity(o)
+        };
+        for &g in &found {
+            let og = owner(self, g);
+            let mut dominates = true;
+            for &h in &found {
+                let oh = owner(self, h);
+                if h != g && self.base_path(og, oh).is_none() {
+                    dominates = false;
+                }
+            }
+            if dominates {
                 return Some(g);
             }
         }
-        None
+        found.first().copied()
     }
 
     /// The parts of a `def` at `offset` that hold a tag: itself and the

@@ -29,4 +29,7 @@ pub struct Layout {
     /// Its virtual bases, direct and inherited, by definition, in the
     /// order the most derived class places them.
     pub virtual_bases: Vec<EntityId>,
+    /// How many of `bases`, first, are not virtual: the rest are its
+    /// virtual bases, where the complete object puts them.
+    pub nonvirtual_bases: usize,
 }

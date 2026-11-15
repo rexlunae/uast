@@ -2332,6 +2332,61 @@ int main() {
 }
 
 #[test]
+fn virtual_bases_in_order_through_delegation_initializers_and_value_initialization() {
+    // A virtual base's own virtual base made first; a delegating
+    // constructor of a subobject; the final overrider across a diamond; a
+    // virtual base's member read in a base's initializer; value- and
+    // brace-initialization; a base both virtual and not; an anonymous
+    // union's member through a virtual base.
+    same(
+        "virtual_bases_review",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 13 + k) % 100003; }
+struct V0 { int v = 1; V0() { note(1); } ~V0() { note(2); } };
+struct A0 : virtual V0 { A0() { note(3 + v); } ~A0() { note(4); } };
+struct D1 : virtual A0 { D1() { note(5); } ~D1() { note(6); } };
+struct VD { int n; VD() : n(2) { note(7); } };
+struct AD : virtual VD { int k; AD() : AD(3) {} AD(int x) : k(x) { note(8 + n); } };
+struct DD : AD { DD() {} };
+struct VF { virtual int f() { return 1; } virtual ~VF() {} };
+struct AF : virtual VF {};
+struct BF : virtual VF { int f() override { return 2; } };
+struct DF : AF, BF {};
+struct VI { int x = 9; };
+struct BI { int y; BI(int y) : y(y) {} };
+struct DI : virtual VI, BI { DI() : BI(x + 1) {} };
+struct P { virtual int p() { return 1; } };
+struct DP : P, virtual VI, BI { DP() : P(), BI(x * 2) {} };
+struct VV { int a; };
+struct DV : virtual VV { int b; };
+struct VE { int x = 4; };
+struct DE : virtual VE {};
+struct HE { DE d{}; int h = 1; };
+int made = 0;
+struct VN { int n; VN() : n(++made) {} };
+struct AN : virtual VN { AN() {} };
+struct DN : VN, AN { DN() {} };
+struct VU { union { int x; float f; }; VU() : x(6) {} };
+struct DU : virtual VU {};
+int main() {
+    int r = 0;
+    { D1 d; r += d.v; }
+    { DD d; r += d.k * 10 + d.n; }
+    { DF d; VF* p = &d; r += p->f() * 100; }
+    { DI d; r += d.y + d.x; }
+    { DP d; r += d.y * 3 + d.p(); }
+    { DV d{}; r += d.a + d.b; DV e = DV(); r += e.a; }
+    { DE d{}; r += d.x; HE h; r += h.d.x + h.h; r += DE{}.x; }
+    { DN d; AN& a = d; r += a.n * 7 + (int)sizeof(DN) / 4; }
+    { DU d; r += d.x; }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.
