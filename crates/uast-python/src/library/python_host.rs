@@ -656,7 +656,8 @@ impl Host for PythonHost {
             // The dict's map itself.
             vec![Value::Map(set.elements.clone())]
         } else {
-            set.elements.borrow().keys()
+            // Elements being changed now are read by the next collection.
+            set.elements.try_borrow().ok()?.keys()
         })
     }
 

@@ -17,22 +17,6 @@ pub(crate) enum Live {
 }
 
 impl Live {
-    /// The value's identity.
-    pub fn address(&self) -> usize {
-        match self {
-            Live::List(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Map(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Tuple(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Object(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Class(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Closure(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Scope(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Method(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Native(r) => Rc::as_ptr(r) as *const () as usize,
-            Live::Opaque(r) => Rc::as_ptr(r) as *const () as usize,
-        }
-    }
-
     /// How many references to it there are, besides the collector's own.
     pub fn references(&self) -> usize {
         let count = match self {
@@ -51,30 +35,34 @@ impl Live {
     }
 
     /// The identities of what it refers to, once per reference; `held` is
-    /// what a host value holds.
-    pub fn edges(&self, held: &mut dyn FnMut(&Value) -> Vec<Value>) -> Vec<usize> {
-        let mut out = vec![];
+    /// what a host value holds, pushed onto `out`. `None` when its
+    /// contents are borrowed for changing now, so that they cannot be read.
+    pub fn edges(
+        &self,
+        held: &mut dyn FnMut(&Value) -> Vec<Value>,
+        out: &mut Vec<usize>,
+    ) -> Option<()> {
         let mut value = |v: &Value| {
             if let Some(a) = address(v) {
                 out.push(a);
             }
         };
         match self {
-            Live::List(l) => l.borrow().iter().for_each(&mut value),
-            Live::Map(m) => m.borrow().iter().for_each(|(k, v)| {
+            Live::List(l) => l.try_borrow().ok()?.iter().for_each(&mut value),
+            Live::Map(m) => m.try_borrow().ok()?.iter().for_each(|(k, v)| {
                 value(k);
                 value(v);
             }),
             Live::Tuple(t) => t.iter().for_each(&mut value),
             Live::Object(o) => {
-                o.fields.borrow().iter().for_each(|(k, v)| {
+                o.fields.try_borrow().ok()?.iter().for_each(|(k, v)| {
                     value(k);
                     value(v);
                 });
                 out.push(Rc::as_ptr(&o.class) as *const () as usize);
             }
             Live::Class(c) => {
-                c.members.borrow().iter().for_each(|(k, v)| {
+                c.members.try_borrow().ok()?.iter().for_each(|(k, v)| {
                     value(k);
                     value(v);
                 });
@@ -83,18 +71,16 @@ impl Live {
                 }
             }
             Live::Closure(c) => {
-                c.fields.borrow().iter().for_each(|(k, v)| {
-                    value(k);
-                    value(v);
-                });
-                c.kept.borrow().iter().for_each(|(k, v)| {
+                let fields = c.fields.try_borrow().ok()?;
+                let kept = c.kept.try_borrow().ok()?;
+                fields.iter().chain(kept.iter()).for_each(|(k, v)| {
                     value(k);
                     value(v);
                 });
                 out.push(Rc::as_ptr(&c.scope) as *const () as usize);
             }
             Live::Scope(s) => {
-                s.vars.borrow().values().for_each(&mut value);
+                s.vars.try_borrow().ok()?.values().for_each(&mut value);
                 if let Some(parent) = &s.parent {
                     out.push(Rc::as_ptr(parent) as *const () as usize);
                 }
@@ -103,27 +89,44 @@ impl Live {
                 value(&m.receiver);
                 value(&m.function);
             }
-            Live::Native(n) => n.fields.borrow().iter().for_each(|(k, v)| {
+            Live::Native(n) => n.fields.try_borrow().ok()?.iter().for_each(|(k, v)| {
                 value(k);
                 value(v);
             }),
             Live::Opaque(o) => held(&Value::Opaque(o.clone())).iter().for_each(&mut value),
         }
-        out
+        Some(())
     }
 
-    /// Empties it, dropping its references.
+    /// Empties it, dropping its references; one whose contents are
+    /// borrowed now is left as it is.
     pub fn clear(&self) {
         match self {
-            Live::List(l) => drop(std::mem::take(&mut *l.borrow_mut())),
-            Live::Map(m) => drop(std::mem::take(&mut *m.borrow_mut())),
-            Live::Object(o) => drop(std::mem::take(&mut *o.fields.borrow_mut())),
-            Live::Class(c) => drop(std::mem::take(&mut *c.members.borrow_mut())),
+            Live::List(l) => drop(l.try_borrow_mut().map(|mut l| std::mem::take(&mut *l))),
+            Live::Map(m) => drop(m.try_borrow_mut().map(|mut m| std::mem::take(&mut *m))),
+            Live::Object(o) => drop(
+                o.fields
+                    .try_borrow_mut()
+                    .map(|mut f| std::mem::take(&mut *f)),
+            ),
+            Live::Class(c) => drop(
+                c.members
+                    .try_borrow_mut()
+                    .map(|mut m| std::mem::take(&mut *m)),
+            ),
             Live::Scope(s) => s.clear(),
-            Live::Native(n) => drop(std::mem::take(&mut *n.fields.borrow_mut())),
+            Live::Native(n) => drop(
+                n.fields
+                    .try_borrow_mut()
+                    .map(|mut f| std::mem::take(&mut *f)),
+            ),
             Live::Closure(c) => {
-                drop(std::mem::take(&mut *c.fields.borrow_mut()));
-                drop(std::mem::take(&mut *c.kept.borrow_mut()));
+                drop(
+                    c.fields
+                        .try_borrow_mut()
+                        .map(|mut f| std::mem::take(&mut *f)),
+                );
+                drop(c.kept.try_borrow_mut().map(|mut k| std::mem::take(&mut *k)));
             }
             // Immutable; a cycle through one also runs through something
             // that is cleared.

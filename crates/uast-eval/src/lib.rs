@@ -45,6 +45,7 @@ mod positions;
 mod protocol;
 mod resume;
 mod resumed;
+mod schedule;
 mod scope;
 mod set;
 mod slice_value;

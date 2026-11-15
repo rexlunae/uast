@@ -28,6 +28,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "time" => small_modules::time(),
         "_collections" => small_modules::collections(&host.builtins),
         "_operator" => small_modules::operator(),
+        "_gc" => small_modules::gc(),
         "platform" => small_modules::platform(),
         "errno" => small_modules::errno(),
         "importlib" => small_modules::importlib(),
