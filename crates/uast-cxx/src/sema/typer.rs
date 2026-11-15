@@ -875,6 +875,13 @@ impl Sema {
                 (pattern, d)
             }
         };
+        // A parameter whose type has the parameters only in non-deduced
+        // contexts (`FormatSpec<Args...>`, an alias of
+        // `Spec<ArgumentToConv<Args>()...>`) deduces nothing; the argument
+        // converts to it once the others have deduced them.
+        if !self.deducible_in(pattern, params) {
+            return true;
+        }
         let saved = b.clone();
         if self.unify_type(pattern, given, params, b) {
             return true;
@@ -933,6 +940,93 @@ impl Sema {
             }
         }
         false
+    }
+
+    /// Whether any of `params` is in a deduced context of the type `p`:
+    /// the type itself, what it is built from, or a template argument
+    /// naming one; not an expression built from one.
+    fn deducible_in(&mut self, p: TypeId, params: &[EntityId]) -> bool {
+        match self.ty(p).clone() {
+            Type::Parameter(e) => params.contains(&e),
+            Type::Elaborated { named: t, .. }
+            | Type::Qualified { inner: t, .. }
+            | Type::Pointer(t)
+            | Type::LValueReference(t)
+            | Type::RValueReference(t)
+            | Type::IncompleteArray(t)
+            | Type::ConstantArray { element: t, .. }
+            | Type::Atomic(t)
+            | Type::Vector { element: t, .. }
+            | Type::Typedef { underlying: t, .. }
+            | Type::Substituted { replacement: t, .. } => self.deducible_in(t, params),
+            Type::DependentArray { element, size } => {
+                size.len() == 1
+                    && params
+                        .iter()
+                        .any(|e| self.entity(*e).name == self.tokens[size.start].text)
+                    || self.deducible_in(element, params)
+            }
+            Type::MemberPointer { class, pointee } => {
+                self.deducible_in(class, params) || self.deducible_in(pointee, params)
+            }
+            Type::Function {
+                result, parameters, ..
+            } => {
+                self.deducible_in(result, params)
+                    || parameters.iter().any(|t| self.deducible_in(*t, params))
+            }
+            Type::Specialization {
+                template,
+                arguments,
+                ..
+            } => {
+                if params.contains(&template) {
+                    return true;
+                }
+                let EntityKind::Alias(alias) = self.entity(template).kind.clone() else {
+                    return arguments.iter().any(|a| self.deducible_arg(a, params));
+                };
+                let Some(own) = alias.parameters else {
+                    return true;
+                };
+                // An alias template: the arguments for its parameters that
+                // its type has in deduced contexts.
+                let ctx = Context::new(template, self.env_of(template));
+                let aliased = self.resolve_type(&alias.ty, &ctx);
+                own.iter().enumerate().any(|(k, o)| {
+                    arguments
+                        .get(k)
+                        .is_some_and(|a| self.deducible_arg(a, params))
+                        && self.deducible_in(aliased, &[*o])
+                })
+            }
+            // `typename T::type` and `decltype(e)` are not deduced from.
+            Type::DependentName { .. } | Type::Decltype(_) => false,
+            // Not worked out: left to deduction to tell.
+            Type::Unknown(_) => true,
+            Type::Builtin(_)
+            | Type::Record(_)
+            | Type::Enum(_)
+            | Type::InitList(_)
+            | Type::Overloaded(_) => false,
+        }
+    }
+
+    /// Whether any of `params` is in a deduced context of the template
+    /// argument `a`.
+    fn deducible_arg(&mut self, a: &Arg, params: &[EntityId]) -> bool {
+        match a {
+            Arg::Type(t) => self.deducible_in(*t, params),
+            Arg::Template(e) => params.contains(e),
+            Arg::Pack(items) => items.iter().any(|i| self.deducible_arg(i, params)),
+            Arg::Dependent(tokens, _) => {
+                tokens.len() == 1
+                    && params
+                        .iter()
+                        .any(|e| self.entity(*e).name == self.tokens[tokens.start].text)
+            }
+            Arg::Value(_) | Arg::Written(..) => false,
+        }
     }
 
     /// Deduces template parameters from a braced list's items, of types

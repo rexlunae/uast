@@ -582,6 +582,32 @@ impl Evaluator<'_> {
                 let t = self.sema.intern(Type::Builtin(Builtin::Char));
                 return Ok(Value::Integer(v, t));
             }
+            // A narrow string literal's character: `"c"[0]`, as a
+            // stringized macro argument is indexed.
+            TokenKind::String if token.text.starts_with('"') || token.text.starts_with("u8") => {
+                let mut bytes = vec![];
+                while self.pos < self.end && self.sema.tokens[self.pos].kind == TokenKind::String {
+                    bytes.extend(crate::string_literal::string_bytes(
+                        &self.sema.tokens[self.pos].text,
+                    ));
+                    self.pos += 1;
+                }
+                if !self.at("[") || self.dry {
+                    return Err(EvalError::Unknown);
+                }
+                let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+                let index = self.sub(self.pos + 1..close)?;
+                self.pos = close + 1;
+                // The terminating NUL is the last element.
+                bytes.push(0);
+                let i = index.integer().ok_or(EvalError::Unknown)?;
+                let b = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| bytes.get(i))
+                    .ok_or(EvalError::Unknown)?;
+                let t = self.sema.intern(Type::Builtin(Builtin::Char));
+                return Ok(Value::Integer(i128::from(*b as i8), t));
+            }
             _ => {}
         }
         match &*token.text {
@@ -616,6 +642,35 @@ impl Evaluator<'_> {
             "[" => self.lambda_call(),
             "requires" => self.requires_expression(),
             "__builtin_offsetof" => self.offsetof(),
+            // `decltype(e){}`, `decltype(e)(x)`: a value of the type.
+            "decltype" if self.text(1) == "(" => {
+                let close = self.matching(self.pos + 1).ok_or(EvalError::Unknown)?;
+                if !matches!(
+                    self.sema.tokens.get(close + 1).map(|t| &*t.text),
+                    Some("(" | "{")
+                ) {
+                    return Err(EvalError::Unknown);
+                }
+                let t = Parser::type_in(&self.sema.tokens, self.pos..close + 1)
+                    .ok_or(EvalError::Unknown)?;
+                let ty = self.sema.resolve_type(&t, &self.ctx.clone());
+                if self.sema.is_dependent(ty) {
+                    return Err(EvalError::Dependent);
+                }
+                self.pos = close + 1;
+                let values = self.list()?;
+                if self.sema.record_of(ty).is_some() {
+                    return self.sema.construct(ty, &values);
+                }
+                match values.as_slice() {
+                    [] => {
+                        let int = self.int();
+                        self.cast(Value::Integer(0, int), ty)
+                    }
+                    [v] => self.cast(*v, ty),
+                    _ => Err(EvalError::Unknown),
+                }
+            }
             // A functional cast to a built-in type: `bool(x)`, `int{}`.
             "bool" | "char" | "char8_t" | "char16_t" | "char32_t" | "wchar_t" | "short" | "int"
             | "long" | "signed" | "unsigned" | "float" | "double" | "__int128"
@@ -932,7 +987,18 @@ impl Evaluator<'_> {
             return Ok(Value::Integer(0, int));
         }
         let ctx = self.ctx.clone();
-        let found = self.sema.resolve_name(&name, &ctx);
+        let mut found = self.sema.resolve_name(&name, &ctx);
+        // An enumeration or class named by its declaration is a type:
+        // `E(1)` is a functional cast.
+        if let Some((Found::Entity(e), q)) = found.clone()
+            && matches!(
+                self.sema.entity(e).kind,
+                EntityKind::Enumeration(_) | EntityKind::Record(_)
+            )
+        {
+            let t = self.sema.type_of_found(Found::Entity(e), q.clone());
+            found = Some((Found::Type(t), q));
+        }
         match found {
             Some((Found::Entity(e), _)) => {
                 if let Some(args) = &name.last().arguments
@@ -1021,12 +1087,7 @@ impl Evaluator<'_> {
     /// A call of a constant function: `f()`, `T::max()`, `bit_ceil(n)`.
     fn call(&mut self, name: &Name, f: super::EntityId) -> Result<Value> {
         let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
-        let mut values = vec![];
-        if close > self.pos + 1 {
-            for r in self.split(self.pos + 1, close) {
-                values.push(self.sub(r)?);
-            }
-        }
+        let values = self.items(self.pos + 1, close)?;
         self.pos = close + 1;
         let ctx = self.ctx.clone();
         let explicit = name
@@ -1098,13 +1159,60 @@ impl Evaluator<'_> {
     /// opening bracket at `self.pos`, which is left after its closing one.
     fn list(&mut self) -> Result<Vec<Value>> {
         let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+        let values = self.items(self.pos + 1, close)?;
+        self.pos = close + 1;
+        Ok(values)
+    }
+
+    /// The values of the comma-separated items in `start..end`, an item
+    /// `pattern...` expanded once for each element of the function
+    /// parameter packs it names (`rest...`, `f(rest)...`).
+    fn items(&mut self, start: usize, end: usize) -> Result<Vec<Value>> {
         let mut values = vec![];
-        if close > self.pos + 1 {
-            for r in self.split(self.pos + 1, close) {
+        if end <= start {
+            return Ok(values);
+        }
+        for r in self.split(start, end) {
+            if r.len() < 2 || !self.sema.tokens[r.end - 1].is("...") {
                 values.push(self.sub(r)?);
+                continue;
+            }
+            let pattern = r.start..r.end - 1;
+            // The packs it names, by their element counts.
+            let mut packs: Vec<(Rc<str>, usize)> = vec![];
+            for i in pattern.clone() {
+                let t = &self.sema.tokens[i];
+                if t.kind != TokenKind::Identifier || packs.iter().any(|(n, _)| *n == t.text) {
+                    continue;
+                }
+                let marker = super::pack_local(&t.text);
+                if let Some((_, v)) = self.locals.iter().rev().find(|(n, _)| *n == marker) {
+                    let n = v.integer().ok_or(EvalError::Unknown)? as usize;
+                    packs.push((t.text.clone(), n));
+                }
+            }
+            let Some(&(_, n)) = packs.first() else {
+                return Err(EvalError::Unknown);
+            };
+            let outer = self.locals.clone();
+            for k in 0..n {
+                let mut locals = (*outer).clone();
+                for (name, _) in &packs {
+                    let element = super::pack_element(name, k);
+                    let v = outer
+                        .iter()
+                        .rev()
+                        .find(|(e, _)| *e == element)
+                        .map(|(_, v)| *v)
+                        .ok_or(EvalError::Unknown)?;
+                    locals.push((name.clone(), v));
+                }
+                self.locals = Rc::new(locals);
+                let v = self.sub(pattern.clone());
+                self.locals = outer.clone();
+                values.push(v?);
             }
         }
-        self.pos = close + 1;
         Ok(values)
     }
 

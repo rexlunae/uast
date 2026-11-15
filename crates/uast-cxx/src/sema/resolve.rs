@@ -357,7 +357,7 @@ impl Sema {
     }
 
     /// The type found for a name, with the qualifier it was written with.
-    fn type_of_found(&mut self, found: Found, qualifier: Rc<str>) -> TypeId {
+    pub(crate) fn type_of_found(&mut self, found: Found, qualifier: Rc<str>) -> TypeId {
         let named = match found {
             Found::Type(t) => t,
             Found::Entity(e) => self.type_of_entity(e),
@@ -872,7 +872,7 @@ impl Sema {
                 .collect(),
             TemplateArgument::Type(t) => {
                 let mut names = vec![];
-                type_identifiers(t, &mut names);
+                type_identifiers(&self.tokens, t, &mut names);
                 names
             }
             TemplateArgument::Pack(inner) => return self.packs_in_argument(inner, ctx),
@@ -942,7 +942,7 @@ impl Sema {
                 .collect(),
             TemplateArgument::Type(t) => {
                 let mut names = vec![];
-                type_identifiers(t, &mut names);
+                type_identifiers(&self.tokens, t, &mut names);
                 names
             }
             TemplateArgument::Pack(inner) => return self.names_unbound_pack(inner, ctx),
@@ -1183,30 +1183,68 @@ fn inner_of(tokens: &[crate::Token], range: Tokens) -> Tokens {
     }
 }
 
-/// The identifiers a type as written uses.
-fn type_identifiers(t: &TypeName, out: &mut Vec<Rc<str>>) {
+/// The identifiers a type as written names, in its names, its template
+/// arguments, and the expressions in it (`decltype(C)`).
+fn type_identifiers(tokens: &[crate::Token], t: &TypeName, out: &mut Vec<Rc<str>>) {
+    let words = |range: &Tokens, out: &mut Vec<Rc<str>>| {
+        out.extend(
+            tokens[range.clone()]
+                .iter()
+                .filter(|t| t.kind == TokenKind::Identifier)
+                .map(|t| t.text.clone()),
+        )
+    };
     match t {
-        TypeName::Named(n) | TypeName::Elaborated(_, n) => {
-            for p in &n.parts {
-                if let UnqualifiedName::Identifier(i) = &p.name {
-                    out.push(i.clone());
-                }
-                if let Some(args) = &p.arguments {
-                    for a in args {
-                        if let TemplateArgument::Type(t) = a {
-                            type_identifiers(t, out);
-                        }
-                    }
-                }
-            }
-        }
+        TypeName::Named(n) | TypeName::Elaborated(_, n) => name_identifiers(tokens, n, out),
         TypeName::Qualified(_, i)
         | TypeName::Pointer(i)
         | TypeName::LvalueReference(i)
         | TypeName::RvalueReference(i)
-        | TypeName::Pack(i)
-        | TypeName::Array(i, _) => type_identifiers(i, out),
+        | TypeName::Pack(i) => type_identifiers(tokens, i, out),
+        TypeName::Array(i, size) => {
+            type_identifiers(tokens, i, out);
+            if let Some(size) = size {
+                words(size, out);
+            }
+        }
+        TypeName::MemberPointer(n, i) => {
+            name_identifiers(tokens, n, out);
+            type_identifiers(tokens, i, out);
+        }
+        TypeName::Function(f) => {
+            type_identifiers(tokens, &f.result, out);
+            for p in &f.parameters {
+                type_identifiers(tokens, &p.ty, out);
+            }
+        }
+        TypeName::Decltype(range) | TypeName::Transform(_, range) => words(range, out),
         _ => {}
+    }
+}
+
+/// The identifiers a name names, with those of its template arguments.
+fn name_identifiers(tokens: &[crate::Token], n: &Name, out: &mut Vec<Rc<str>>) {
+    for p in &n.parts {
+        if let UnqualifiedName::Identifier(i) = &p.name {
+            out.push(i.clone());
+        }
+        for a in p.arguments.iter().flatten() {
+            argument_identifiers(tokens, a, out);
+        }
+    }
+}
+
+fn argument_identifiers(tokens: &[crate::Token], a: &TemplateArgument, out: &mut Vec<Rc<str>>) {
+    match a {
+        TemplateArgument::Type(t) => type_identifiers(tokens, t, out),
+        TemplateArgument::Expression(range) => out.extend(
+            tokens[range.clone()]
+                .iter()
+                .filter(|t| t.kind == TokenKind::Identifier)
+                .map(|t| t.text.clone()),
+        ),
+        // An expansion inside is expanded by its own `...`.
+        TemplateArgument::Pack(_) => {}
     }
 }
 

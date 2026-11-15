@@ -3129,3 +3129,60 @@ int main() { return n::v<1> + n::v<0> * 2; }
 "#,
     );
 }
+
+#[test]
+fn format_specs_deduce_from_the_other_arguments_and_work_out_their_conversions() {
+    // absl's `FormatSpec<Args...>`: an alias whose arguments are calls
+    // (`ToConv<Args>()...`) deduces nothing, so `Args` comes from the
+    // other arguments and the string converts to it. Working the
+    // conversions out takes a string literal's character (`"c"[0]`), a
+    // variadic constexpr function calling itself with `rest...`,
+    // `decltype(call){}`, an enumeration's functional cast as a template
+    // argument, and a base class named through `decltype(C)...`.
+    same(
+        "format_specs",
+        r#"
+typedef unsigned long uint64_t;
+typedef unsigned char uint8_t;
+enum class Conv : uint64_t;
+enum class Char : uint8_t { c, s, d };
+struct CharInternal { static constexpr Char c = Char::c, s = Char::s, d = Char::d; };
+constexpr uint64_t ToInt(Char c) { return uint64_t{1} << (1 + static_cast<uint8_t>(c)); }
+constexpr uint64_t ToInt(char conv) {
+    return conv == "c"[0] ? ToInt(CharInternal::c)
+         : conv == "s"[0] ? ToInt(CharInternal::s)
+         : conv == "d"[0] ? ToInt(CharInternal::d) : conv == '*' ? 1 : 0;
+}
+enum class Conv : uint64_t { c = ToInt('c'), s = ToInt('s'), d = ToInt('d') };
+constexpr Conv Union(Conv a) { return a; }
+template <typename... Rest> constexpr Conv Union(Conv a, Rest... rest) {
+    return static_cast<Conv>(static_cast<uint64_t>(a) | static_cast<uint64_t>(Union(rest...)));
+}
+template <Conv C> struct Result { bool value; };
+template <Conv C> constexpr Conv Extract(Result<C>) { return C; }
+Result<Union(Conv::c, Conv::d)> Impl(int);
+Result<Conv::s> Impl(const char*);
+template <typename T> T&& declval();
+template <typename Arg> constexpr Conv ToConv() { return Extract(decltype(Impl(declval<const Arg&>())){}); }
+struct Untyped { explicit Untyped(const char* s) : s_(s) {} const char* s_; };
+template <typename T, typename...> struct MakeDependent { using type = T; };
+template <Conv... C>
+class Spec : public MakeDependent<Untyped, decltype(C)...>::type {
+    using Base = typename MakeDependent<Untyped, decltype(C)...>::type;
+  public:
+    Spec(const char* s) : Base(s) {}
+    static constexpr uint64_t all = (0 | ... | static_cast<uint64_t>(C));
+};
+template <typename... Args> using FormatSpec = Spec<ToConv<Args>()...>;
+template <typename... Args>
+int Print(const FormatSpec<Args...>& format, const Args&...) {
+    return *format.s_ + static_cast<int>(FormatSpec<Args...>::all) * 2 + sizeof...(Args);
+}
+template <Conv C> struct Q { static constexpr Conv v = C; };
+int main() {
+    int k = 3;
+    return Print("x%d", k) + Print("y%s %d", "s", k) * 3 + static_cast<int>(Q<Conv(4)>::v) * 7;
+}
+"#,
+    );
+}
