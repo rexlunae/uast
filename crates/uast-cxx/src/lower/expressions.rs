@@ -13,7 +13,7 @@ use uast_semantic::{
     BinaryOp, Expression, ExpressionKind as K, Literal, Statement, UnaryOp, ValueType,
 };
 
-use super::body::{Result, THIS};
+use super::body::Result;
 use super::conversions::{address_of_binding, binary, constant, name, offset_integer};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::Parser;
@@ -1616,7 +1616,7 @@ impl Body<'_, '_> {
     /// The field `field` of the `def` at `object`, of the object's
     /// value category: a reference member's referee, a bit-field, or the
     /// member object.
-    fn field_operand(
+    pub(crate) fn field_operand(
         &mut self,
         def: crate::sema::EntityId,
         field: crate::sema::EntityId,
@@ -1687,11 +1687,9 @@ impl Body<'_, '_> {
             }
             "this" => {
                 self.pos += 1;
-                let class = self
-                    .this
-                    .ok_or_else(|| LowerError::at(at, "`this` outside a member function"))?;
+                let (address, class) = self.enclosing_object(at)?;
                 let p = self.p.sema.intern(Type::Pointer(class));
-                Ok(Operand::Value(name(THIS), p))
+                Ok(Operand::Value(address, p))
             }
             "(" => {
                 let close = self.matching(at)?;
@@ -1906,13 +1904,11 @@ impl Body<'_, '_> {
                         })
                     }
                     EntityKind::Field(_) => {
-                        let class = self.this.ok_or_else(|| {
-                            self.unsupported(at, "a member named outside a member function")
-                        })?;
+                        let (object, class) = self.implicit_object(e, at)?;
                         let def = self
                             .class_definition(class)
                             .ok_or_else(|| LowerError::at(at, "a member function of no class"))?;
-                        self.field_operand(def, e, name_expression(THIS), Category::LValue, at)
+                        self.field_operand(def, e, object, Category::LValue, at)
                     }
                     // A variable template's specialization, a constant.
                     EntityKind::Variable(v)
@@ -2021,10 +2017,6 @@ impl Body<'_, '_> {
             _ => Err(self.unsupported(at, "a constant that is an address or object")),
         }
     }
-}
-
-fn name_expression(binding: &str) -> Expression {
-    name(binding)
 }
 
 fn comparison(op: &str) -> BinaryOp {

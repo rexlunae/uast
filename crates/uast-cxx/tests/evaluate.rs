@@ -1852,6 +1852,30 @@ int main() {
 }
 
 #[test]
+fn lambdas_capture_this() {
+    same(
+        "lambdas_capture_this",
+        r#"
+struct C {
+    int v = 3;
+    int add(int x) { return v + x; }
+    int run() {
+        auto f = [this](int k) { return v * k + add(1) + this->v; };
+        auto g = [=, this]() { return v + 100; };
+        auto h = [&]() { return add(v) * 1000; };
+        auto n = [this]() { return [this]() { return v * 10000; }(); };
+        int local = 5;
+        auto m = [this, local]() { v += local; };
+        m();
+        return f(2) + g() + h() + n() + v;
+    }
+};
+int main() { C c; return c.run() % 251; }
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

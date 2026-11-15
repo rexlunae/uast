@@ -6,7 +6,7 @@ use std::rc::Rc;
 use uast_core::Span;
 use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
 
-use super::body::{Result, THIS};
+use super::body::Result;
 use super::conversions::{address_of_binding, binary, constant, name, offset_integer};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{Category, Context, EntityId, EntityKind, Env, FunctionKind, Type, TypeId};
@@ -106,12 +106,7 @@ impl Body<'_, '_> {
         let this = if func.kind == FunctionKind::Method && !func.is_static {
             let (address, class) = match object {
                 Some((place, class)) => (self.address(&place), class),
-                None => {
-                    let class = self.this.ok_or_else(|| {
-                        LowerError::at(at, "a member function called with no object")
-                    })?;
-                    (name(THIS), class)
-                }
+                None => self.implicit_object(f, at)?,
             };
             Some(self.adjusted_this(address, class, f, at)?)
         } else {

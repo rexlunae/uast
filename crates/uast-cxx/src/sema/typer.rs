@@ -2088,7 +2088,8 @@ impl Typer<'_> {
                 let s = self.sema();
                 let mut current = Some(scope);
                 while let Some(c) = current {
-                    if s.record(c).is_some() {
+                    // In a lambda's body, `this` is the enclosing object.
+                    if s.record(c).is_some() && !s.is_closure(c) {
                         let t = s.type_of_entity(c);
                         let p = s.intern(Type::Pointer(t));
                         return Ok(Operand::Value(p, Category::PRValue));
