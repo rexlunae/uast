@@ -873,7 +873,12 @@ impl<'t> Parser<'t> {
         let constrained = !type_parameter && self.is_identifier(0) && self.at_concept_name();
         if type_parameter || constrained {
             let constraint = if constrained {
-                Some(self.name()?)
+                let start = self.pos;
+                self.name()?;
+                // `template <C<int>>`: the `>>` whose first half closes the
+                // constraint's arguments is part of it.
+                let end = if self.half { self.pos + 1 } else { self.pos };
+                Some(start..end)
             } else {
                 self.bump();
                 None

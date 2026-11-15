@@ -187,7 +187,7 @@ impl Sema {
                         Category::XValue => self.intern(Type::RValueReference(t)),
                         Category::PRValue => t,
                     };
-                    return self.type_constraint(at + 1..r.end, t, ctx);
+                    return self.type_constraint(at + 1..r.end, Arg::Type(t), ctx);
                 }
                 Met::Yes
             }
@@ -213,13 +213,42 @@ impl Sema {
         None
     }
 
+    /// Whether the type-constraint `C<A...>` a template parameter was
+    /// declared with holds for its argument `t`: whether `C<t, A...>` is
+    /// satisfied, or `t` is not known yet.
+    ///
+    /// The concept is named where the template is declared, `outer`, as
+    /// the parameter's own name is in scope in the template (`template
+    /// <C C>`); its arguments are read in the template, `ctx`.
+    pub(crate) fn type_constraint_holds(
+        &mut self,
+        tokens: Tokens,
+        t: Arg,
+        ctx: &Context,
+        outer: &Context,
+    ) -> bool {
+        !matches!(self.type_constraint_in(tokens, t, ctx, outer), Met::No)
+    }
+
     /// `C<A...>` after `->`: whether `C<t, A...>` is satisfied.
-    fn type_constraint(&mut self, tokens: Tokens, t: TypeId, ctx: &Context) -> Met {
+    fn type_constraint(&mut self, tokens: Tokens, t: Arg, ctx: &Context) -> Met {
+        self.type_constraint_in(tokens, t, ctx, ctx)
+    }
+
+    /// [`type_constraint`](Self::type_constraint), with the concept named
+    /// in `outer` and its arguments read in `ctx`.
+    fn type_constraint_in(
+        &mut self,
+        tokens: Tokens,
+        t: Arg,
+        ctx: &Context,
+        outer: &Context,
+    ) -> Met {
         let mut ev = Evaluator {
             sema: self,
             pos: tokens.start,
             end: tokens.end,
-            ctx: ctx.clone(),
+            ctx: outer.clone(),
             locals: Rc::default(),
             dry: false,
             this: None,
@@ -230,14 +259,33 @@ impl Sema {
         if ev.pos != tokens.end {
             return Met::No;
         }
-        let written = name.parts.last_mut().and_then(|p| p.arguments.take());
-        let Some((Found::Entity(concept), _)) = self.resolve_name(&name, ctx) else {
+        let mut written = name.parts.last_mut().and_then(|p| p.arguments.take());
+        // Its arguments are read where the template's parameters are seen
+        // (`C<U*>`, `U` an earlier parameter), as types or expressions.
+        if written.is_some() && ctx.scope != outer.scope {
+            let mut inner = Evaluator {
+                sema: self,
+                pos: tokens.start,
+                end: tokens.end,
+                ctx: ctx.clone(),
+                locals: Rc::default(),
+                dry: false,
+                this: None,
+            };
+            if let Ok(mut n) = inner.read_name()
+                && inner.pos == tokens.end
+                && let Some(w) = n.parts.last_mut().and_then(|p| p.arguments.take())
+            {
+                written = Some(w);
+            }
+        }
+        let Some((Found::Entity(concept), _)) = self.resolve_name(&name, outer) else {
             return Met::No;
         };
         if !matches!(self.entity(concept).kind, EntityKind::Concept) {
             return Met::No;
         }
-        let mut args = vec![Arg::Type(t)];
+        let mut args = vec![t];
         if let Some(w) = written {
             args.extend(self.resolve_arguments(&w, ctx));
         }

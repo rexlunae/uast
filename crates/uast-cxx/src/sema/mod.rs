@@ -34,6 +34,7 @@ mod interpreter;
 mod layout;
 mod local_constant;
 mod lookup;
+mod normal;
 mod object;
 mod object_id;
 mod objects;
@@ -51,6 +52,7 @@ mod scope_table;
 #[allow(clippy::module_inception)]
 mod sema;
 mod specializations;
+mod subsumption;
 mod template_parameter;
 mod traits;
 mod type_;

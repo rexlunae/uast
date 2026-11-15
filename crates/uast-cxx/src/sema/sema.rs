@@ -78,6 +78,15 @@ pub struct Sema {
     /// The `requires` clause each template was declared with, by the
     /// template (a partial specialization, a function, a class).
     pub(crate) constraints: HashMap<EntityId, crate::syntax::Tokens>,
+    /// The type-constraint each constrained template parameter was
+    /// declared with (`C` or `C<U>` of `template <C<U> T>`).
+    pub(crate) type_constraints: HashMap<EntityId, crate::syntax::Tokens>,
+    /// For each variable template specialization declared from outside
+    /// its template's scope (`template <> int n::v<A> = 1;`), a stand-in
+    /// with its parameters whose parent is where it was written: its
+    /// header and arguments are read there, its initializer in the
+    /// template's scope, its own parent.
+    pub(crate) header_scopes: HashMap<EntityId, EntityId>,
     /// Each concept's parameters and the constraint defining it.
     pub(crate) concepts: HashMap<EntityId, (Rc<[EntityId]>, crate::syntax::Tokens)>,
     /// Names an expression can use that no declaration here shows, the
@@ -157,6 +166,8 @@ impl Sema {
             deducing_returns: vec![],
             deduced_results: HashMap::new(),
             constraints: HashMap::new(),
+            type_constraints: HashMap::new(),
+            header_scopes: HashMap::new(),
             concepts: HashMap::new(),
             named_types: vec![],
             hidden_friends: std::collections::HashSet::new(),
