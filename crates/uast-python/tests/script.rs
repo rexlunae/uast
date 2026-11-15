@@ -4667,6 +4667,10 @@ class G:
         return self.it
 g = G()
 print(1 in g, list(g.it))
+class N(int):
+    def __iter__(self):
+        return iter([1])
+print(1 in N(0), 0 in N(0))
 "##,
     )
     .unwrap();
@@ -4681,6 +4685,6 @@ print(1 in g, list(g.it))
     assert_eq!(
         run.stdout,
         "True True False True\nTrue False\nTrue 1\nTypeError argument of type 'Base' is not iterable\n\
-         True False True False True False\nTrue [2, 3]\n"
+         True False True False True False\nTrue [2, 3]\nTrue False\n"
     );
 }

@@ -331,8 +331,21 @@ impl Interpreter {
         let Value::Object(object) = container else {
             return Ok(None);
         };
-        if self.host().unwrap(container).is_some() {
-            return Ok(None);
+        // Only a host value with membership of its own: an int subclass
+        // that iterates is searched (Devin on #272).
+        if let Some(inner) = self.host().unwrap(container) {
+            let has_membership = match &inner {
+                Value::List(_)
+                | Value::Tuple(_)
+                | Value::Str(_)
+                | Value::Bytes(_)
+                | Value::Map(_) => true,
+                Value::Opaque(_) => self.host().key_map(&inner).is_some(),
+                _ => false,
+            };
+            if has_membership {
+                return Ok(None);
+            }
         }
         let iterates = self
             .host()
