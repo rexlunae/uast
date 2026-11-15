@@ -69,10 +69,11 @@ pub(crate) struct PyFile {
     /// bytes from its start: text that did not decode exactly, or that
     /// was read again in another encoding.
     pub end: Cell<Option<u64>>,
-    /// Which file it is, for telling when the program writes it some
-    /// other way than through this handle: its absolute path as it was
-    /// when opened. None for a stream or a pipe, which is no file.
-    pub place: Option<String>,
+    /// Where the file is: the path it is read and written by, and what it
+    /// is known by for telling when the program writes it some other way
+    /// than through this handle. None for a stream or a pipe, which is no
+    /// file.
+    pub place: Option<crate::library::file_place::FilePlace>,
     /// How often the file had been written
     /// ([`FileChanges::of`](crate::library::file_changes::FileChanges::of))
     /// when this handle last held what the file holds.

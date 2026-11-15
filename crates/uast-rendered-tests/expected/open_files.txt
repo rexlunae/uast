@@ -109,5 +109,19 @@ aXcdef
 aX
 aXdef
 aXYef
-2
+first 'one\n'
+left 'two\nthree\nfour\n'
+True 'one\n'
+['two\n', 'three\n'] ''
+closed I/O operation on closed file.
+'A first\n'
+b'A+' data.bin
+'A second\nA third\n' text.txt
+b'A+' 'A first\n'
+'one\ntwo\n'
+['data.bin', 'log.txt', 'out.txt', 'text.txt'] ['data.bin', 'text.txt']
+x b'A+2' b'B'
+'through the link\nmore\n'
+2 1
+kept: ['kept.txt']
 left behind: []

@@ -9,9 +9,23 @@ import os
 unclosed = []
 atexit.register(lambda: print('left behind:', [name for name in unclosed if os.path.exists(name)]))
 
+# And a directory put where an unclosed temporary file was is not the
+# temporary file's to delete.
+replaced = []
+
+
+def taken_over():
+    for name in replaced:
+        print('kept:', os.listdir(name))
+        shutil.rmtree(name)
+
+
+atexit.register(taken_over)
+
 import gzip
 import io
 import shutil
+import subprocess
 import tempfile
 
 # As pak_util.py compresses a pack: a temporary file is written by name,
@@ -295,6 +309,101 @@ print(open(p).read())
 shutil.rmtree(d)
 
 
+class Wrapped:
+    def __init__(self, file):
+        self.file = file
+
+    def __iter__(self):
+        return self.file
+
+
+# An object whose __iter__ gives a file is gone through a line at a time
+# too: what the loop leaves is still there to read.
+d = tempfile.mkdtemp()
+p = os.path.join(d, 'lines.txt')
+with open(p, 'w') as f:
+    f.write('one\ntwo\nthree\nfour\n')
+f = open(p)
+for line in Wrapped(f):
+    print('first', repr(line))
+    break
+print('left', repr(f.read()))
+f.seek(0)
+it = iter(Wrapped(f))
+print(it is f, repr(next(it)))
+print([line for line in Wrapped(f) if 't' in line], repr(f.read()))
+f.close()
+try:
+    for line in Wrapped(f):
+        print('unreachable')
+except ValueError as e:
+    print('closed', e)
+shutil.rmtree(d)
+
+# A file opened by a relative path is the file it was opened as, wherever
+# the program goes afterwards: it is read again there, and written there.
+d = tempfile.mkdtemp()
+before = os.getcwd()
+os.makedirs(d + '/a')
+os.makedirs(d + '/b')
+for name, held in (('a', 'A'), ('b', 'B')):
+    with open(d + '/' + name + '/data.bin', 'wb') as f:
+        f.write(held.encode())
+    with open(d + '/' + name + '/text.txt', 'w') as f:
+        f.write(held + ' first\n' + held + ' second\n')
+os.chdir(d + '/a')
+f = open('data.bin', 'rb')
+t = open('text.txt')
+print(repr(t.readline()))
+os.chdir(d + '/b')
+with open(d + '/a/data.bin', 'ab') as other:
+    other.write(b'+')
+with open(d + '/a/text.txt', 'a') as other:
+    other.write('A third\n')
+print(f.read(), f.name)
+print(repr(t.read()), t.name)
+# After a program is run, which may have written any file.
+f.seek(0)
+t.seek(0)
+subprocess.run(['true'])
+print(f.read(), repr(t.readline()))
+f.close()
+t.close()
+os.chdir(d + '/a')
+g = open('out.txt', 'w')
+u = open('data.bin', 'r+b')
+h = open('log.txt', 'a+')
+os.chdir(d + '/b')
+g.write('x')
+g.close()
+u.seek(0, 2)
+u.write(b'2')
+u.close()
+with open(d + '/a/log.txt', 'w') as other:
+    other.write('one\n')
+h.write('two\n')
+h.seek(0)
+print(repr(h.read()))
+h.close()
+print(sorted(os.listdir(d + '/a')), sorted(os.listdir(d + '/b')))
+print(open(d + '/a/out.txt').read(), open(d + '/a/data.bin', 'rb').read(), open(d + '/b/data.bin', 'rb').read())
+# By a path with `..` after a link, which the system follows before it
+# goes up.
+os.makedirs(d + '/real/inner')
+os.symlink(d + '/real/inner', d + '/link')
+with open(d + '/real/through.txt', 'w') as f:
+    f.write('through the link\n')
+os.chdir(d)
+k = open('link/../through.txt')
+os.chdir(d + '/b')
+with open(d + '/link/../through.txt', 'a') as other:
+    other.write('more\n')
+print(repr(k.read()))
+k.close()
+os.chdir(before)
+shutil.rmtree(d)
+
+
 def left_open():
     t = tempfile.NamedTemporaryFile()
     t.write(b'never closed')
@@ -305,6 +414,16 @@ def left_alone():
     return tempfile.TemporaryDirectory().name
 
 
+def put_in_its_place():
+    t = tempfile.NamedTemporaryFile()
+    os.unlink(t.name)
+    os.mkdir(t.name)
+    with open(os.path.join(t.name, 'kept.txt'), 'w') as f:
+        f.write('kept')
+    return t.name
+
+
 unclosed.append(left_open())
 unclosed.append(left_alone())
-print(len(unclosed))
+replaced.append(put_in_its_place())
+print(len(unclosed), len(replaced))

@@ -245,6 +245,9 @@ impl Interpreter {
             return match &iterator {
                 Value::Object(_) => Ok(Steps::Iterator(iterator)),
                 Value::Opaque(any) if any.is::<Generator>() => self.steps(&iterator),
+                Value::Opaque(_) if self.host().steps_itself(&iterator) => {
+                    Ok(Steps::Iterator(iterator))
+                }
                 _ => Ok(Steps::Elements(self.elements(&iterator)?.into_iter())),
             };
         }

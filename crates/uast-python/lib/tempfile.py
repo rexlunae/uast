@@ -9,23 +9,31 @@ tempdir = None
 template = "tmp"
 _count = [0]
 
-# The temporary files and directories that are deleted when they are closed
-# or cleaned up, and have not been yet, by name. CPython deletes one when
-# nothing refers to it any more, which for a program that never closes it
-# is when the program ends at the latest; here it is when the program ends.
-_undeleted = set()
+# The temporary files, and the temporary directories, that are deleted
+# when they are closed or cleaned up, and have not been yet, by name.
+# CPython deletes one when nothing refers to it any more, which for a
+# program that never closes it is when the program ends at the latest;
+# here it is when the program ends. Each is deleted as what it was made
+# as: a directory put where a temporary file was is not the file, and is
+# left alone, as is anything put where a temporary directory was.
+_undeleted_files = set()
+_undeleted_directories = set()
 
 
 def _delete_undeleted():
-    for name in sorted(_undeleted):
+    for name in sorted(_undeleted_files):
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+    _undeleted_files.clear()
+    for name in sorted(_undeleted_directories):
         try:
             if os.path.isdir(name) and not os.path.islink(name):
                 shutil.rmtree(name)
-            else:
-                os.unlink(name)
         except OSError:
             pass
-    _undeleted.clear()
+    _undeleted_directories.clear()
 
 
 atexit.register(_delete_undeleted)
@@ -97,7 +105,7 @@ class _TemporaryFile:
         self.delete = delete
         self.closed = False
         if delete:
-            _undeleted.add(name)
+            _undeleted_files.add(name)
 
     def write(self, data):
         return self.file.write(data)
@@ -135,7 +143,7 @@ class _TemporaryFile:
             self.closed = True
             self.file.close()
             if self.delete:
-                _undeleted.discard(self.name)
+                _undeleted_files.discard(self.name)
                 if os.path.exists(self.name):
                     os.unlink(self.name)
 
@@ -171,10 +179,10 @@ class TemporaryDirectory:
         self.name = mkdtemp(suffix, prefix, dir)
         self.delete = delete
         if delete:
-            _undeleted.add(self.name)
+            _undeleted_directories.add(self.name)
 
     def cleanup(self):
-        _undeleted.discard(self.name)
+        _undeleted_directories.discard(self.name)
         if os.path.exists(self.name):
             shutil.rmtree(self.name)
 

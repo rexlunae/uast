@@ -287,6 +287,14 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
 }
 
 impl PyFile {
+    /// The path the file is read and written by: where it was opened,
+    /// wherever the program has gone since.
+    fn reach(&self) -> &str {
+        self.place
+            .as_ref()
+            .map_or(&self.path, |place| place.reach())
+    }
+
     /// The binary stream under standard stream `n`, made the first time.
     fn under_stream(&self, n: u8) -> Value {
         self.under
@@ -470,14 +478,14 @@ impl PyFile {
         let Some(place) = &self.place else {
             return;
         };
-        let now = changes.of(place);
+        let now = changes.of(place.known());
         if self.seen.replace(now) == now || !self.mode.readable() || *self.closed.borrow() {
             return;
         }
         let Some(at) = self.reached() else {
             return;
         };
-        let Ok(bytes) = environment.read(&self.path) else {
+        let Ok(bytes) = environment.read(place.reach()) else {
             return;
         };
         let size = bytes.len();
@@ -949,8 +957,8 @@ fn unsupported(i: &mut Interpreter, words: &str) -> Exception {
 /// on it; this one holds what it wrote.
 fn wrote(i: &mut Interpreter, f: &PyFile) {
     if let (Some(place), Some(host)) = (&f.place, i.host_as::<PythonHost>()) {
-        host.changes.wrote(place);
-        f.seen.set(host.changes.of(place));
+        host.changes.wrote(place.known());
+        f.seen.set(host.changes.of(place.known()));
     }
 }
 
@@ -1014,7 +1022,7 @@ fn written_text(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exc
     if !mark.is_empty() && bytes.starts_with(mark) {
         let started = match (f.stream, i.host_as::<PythonHost>()) {
             (Some(_), _) | (None, None) => true,
-            (None, Some(host)) => host.environment.status(&f.path).is_ok_and(|s| s.size > 0),
+            (None, Some(host)) => host.environment.status(f.reach()).is_ok_and(|s| s.size > 0),
         };
         if started {
             bytes.drain(..mark.len());
@@ -1049,7 +1057,7 @@ pub(crate) fn to_end(i: &mut Interpreter, f: &PyFile) {
 fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
     f.end.set(None);
     let read = match i.host_as::<PythonHost>() {
-        Some(host) => host.environment.read(&f.path),
+        Some(host) => host.environment.read(f.reach()),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     let bytes = read.map_err(|e| os_error(i, &e, &f.path))?;
@@ -1122,9 +1130,9 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
         // A file this open made (`x+`) is written only while it is that
         // file, never through a link or another file put in its place.
         Some(host) if f.mode.opening == FileOpening::Create => {
-            host.environment.write_own(&f.path, bytes, false, f.made)
+            host.environment.write_own(f.reach(), bytes, false, f.made)
         }
-        Some(host) => host.environment.write(&f.path, bytes, false),
+        Some(host) => host.environment.write(f.reach(), bytes, false),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
@@ -1307,9 +1315,9 @@ fn added_at_end(
     // in the file since, as the system writes it.
     let written = match i.host_as::<PythonHost>() {
         Some(host) if f.mode.opening == FileOpening::Create => {
-            host.environment.write_own_at(&f.path, at, bytes, f.made)
+            host.environment.write_own_at(f.reach(), at, bytes, f.made)
         }
-        Some(host) => host.environment.write_at(&f.path, at, bytes),
+        Some(host) => host.environment.write_at(f.reach(), at, bytes),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
@@ -1344,9 +1352,9 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
         None => {
             let written = match i.host_as::<PythonHost>() {
                 Some(host) if f.mode.opening == FileOpening::Create => {
-                    host.environment.write_own(&f.path, s, true, f.made)
+                    host.environment.write_own(f.reach(), s, true, f.made)
                 }
-                Some(host) => host.environment.write(&f.path, s, true),
+                Some(host) => host.environment.write(f.reach(), s, true),
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };
             written.map_err(|e| os_error(i, &e, &f.path))?;

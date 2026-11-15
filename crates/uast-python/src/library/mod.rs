@@ -34,6 +34,7 @@ mod file_form;
 mod file_methods;
 mod file_mode;
 mod file_opening;
+mod file_place;
 pub(crate) mod format;
 mod formatted;
 mod found;
