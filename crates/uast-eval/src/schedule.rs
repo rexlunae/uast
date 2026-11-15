@@ -106,3 +106,59 @@ impl Schedule {
         kept > self.long_lived / 4
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Schedule;
+
+    /// A schedule that has watched `allocated` values since the last
+    /// collection, the last full one having kept `long_lived`.
+    fn schedule(threshold: i32, long_lived: usize, allocated: usize) -> Schedule {
+        Schedule {
+            threshold,
+            long_lived,
+            allocated,
+            ..Schedule::default()
+        }
+    }
+
+    #[test]
+    fn a_young_collection_is_due_at_the_threshold_when_little_is_kept() {
+        assert!(!schedule(2000, 0, 1999).young_due());
+        assert!(schedule(2000, 0, 2000).young_due());
+        // A quarter of what is kept is no more than the threshold.
+        assert!(!schedule(2000, 8000, 1999).young_due());
+        assert!(schedule(2000, 8000, 2000).young_due());
+    }
+
+    #[test]
+    fn a_young_collection_waits_for_a_quarter_of_what_is_kept() {
+        assert!(!schedule(2000, 12_000, 2000).young_due());
+        assert!(!schedule(2000, 12_000, 2999).young_due());
+        assert!(schedule(2000, 12_000, 3000).young_due());
+        assert!(schedule(2000, 12_000, 3001).young_due());
+    }
+
+    #[test]
+    fn a_threshold_of_zero_never_collects_however_much_is_watched() {
+        assert!(!schedule(0, 0, 1_000_000).young_due());
+        assert!(!schedule(0, 12_000, 1_000_000).young_due());
+    }
+
+    #[test]
+    fn a_threshold_below_zero_collects_on_every_value_whatever_is_kept() {
+        assert!(schedule(-1, 0, 1).young_due());
+        assert!(schedule(-1, 12_000, 1).young_due());
+        assert!(schedule(-1, 12_000_000, 1).young_due());
+    }
+
+    #[test]
+    fn a_collector_turned_off_is_never_due() {
+        let mut off = schedule(2000, 12_000, 1_000_000);
+        off.enabled = false;
+        assert!(!off.young_due());
+        let mut off = schedule(-1, 0, 1);
+        off.enabled = false;
+        assert!(!off.young_due());
+    }
+}
