@@ -1,4 +1,6 @@
+use crate::key_ref::KeyRef;
 use crate::key_view::KeyView;
+use crate::positions::{Keyed, Positions};
 use crate::{ErrorKind, Key, Object, Scope, Value, value::equal};
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::{Rc, Weak};
@@ -11,7 +13,10 @@ type Entry = (Key, Value, Value);
 #[derive(Default)]
 pub struct Map {
     entries: Vec<Option<Entry>>,
-    index: HashMap<Key, usize>,
+    /// Where each key's entry is.
+    positions: Positions,
+    /// How many entries are set (not removed).
+    live: usize,
     /// The entries whose keys hold objects hashed by their class (see
     /// [`Key::Hashed`]), by each such hash: the keys a new one is compared
     /// with when it hashes alike.
@@ -37,7 +42,8 @@ impl Clone for Map {
     fn clone(&self) -> Self {
         Self {
             entries: self.entries.clone(),
-            index: self.index.clone(),
+            positions: self.positions.clone(),
+            live: self.live,
             hashed: self.hashed.clone(),
             plain: self.plain,
             namespace: false,
@@ -125,10 +131,11 @@ impl Map {
 
     /// Gives the entry set with key `old` the key `new`, keeping its place.
     pub fn rekey(&mut self, old: &Key, new: Key) {
-        if self.index.contains_key(&new) {
+        if self.contains_key(&new) {
             return;
         }
-        if let Some(at) = self.index.remove(old) {
+        if let Some(at) = self.positions.find(&self.entries, old.view()) {
+            self.positions.removed(at, old);
             if let Some(entry) = &mut self.entries[at] {
                 entry.0 = new.clone();
             }
@@ -154,7 +161,7 @@ impl Map {
                     same.push(at);
                 }
             }
-            self.index.insert(new, at);
+            self.positions.added(&self.entries, at, &new);
         }
     }
 
@@ -188,11 +195,11 @@ impl Map {
     }
 
     pub fn len(&self) -> usize {
-        self.index.len()
+        self.live
     }
 
     pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.live == 0
     }
 
     /// The value of `key`; a type error when `key` cannot be a key.
@@ -202,13 +209,13 @@ impl Map {
     }
 
     pub fn get_key(&self, key: &Key) -> Option<Value> {
-        let at = *self.index.get(key)?;
+        let at = self.positions.find(&self.entries, key.view())?;
         self.entries[at].as_ref().map(|(_, _, v)| v.clone())
     }
 
     /// The value of the string key `name`.
     pub fn get_str(&self, name: &str) -> Option<Value> {
-        let at = *self.index.get(&name as &dyn KeyView)?;
+        let at = self.positions.find(&self.entries, KeyRef::Str(name))?;
         self.entries[at].as_ref().map(|(_, _, v)| v.clone())
     }
 
@@ -226,8 +233,8 @@ impl Map {
         if let (Some(scope), Value::Str(name)) = (self.linked_scope(), &key) {
             scope.define(name, value.clone());
         }
-        match self.index.get(&k) {
-            Some(&at) => {
+        match self.positions.find(&self.entries, k.view()) {
+            Some(at) => {
                 if let Some(entry) = &mut self.entries[at] {
                     entry.2 = value;
                 }
@@ -243,10 +250,30 @@ impl Map {
                     }
                 }
                 self.plain += usize::from(k.is_plain());
-                self.index.insert(k.clone(), at);
+                self.live += 1;
                 self.entries.push(Some((k, key, value)));
+                let Some((k, _, _)) = &self.entries[at] else {
+                    unreachable!("the entry was just set")
+                };
+                let k = k.clone();
+                self.positions.added(&self.entries, at, &k);
             }
         }
+    }
+
+    /// Sets the string key `name` to `value` when it is set already, with
+    /// no string made for it; gives `value` back when it is not.
+    pub fn set_existing_str(&mut self, name: &str, value: Value) -> Result<(), Value> {
+        let Some(at) = self.positions.find(&self.entries, KeyRef::Str(name)) else {
+            return Err(value);
+        };
+        if let Some(scope) = self.linked_scope() {
+            scope.define(name, value.clone());
+        }
+        if let Some(entry) = &mut self.entries[at] {
+            entry.2 = value;
+        }
+        Ok(())
     }
 
     pub fn insert_str(&mut self, name: &str, value: Value) {
@@ -262,7 +289,9 @@ impl Map {
     /// Removes the entry whose key is `k`, worked out before this map was
     /// borrowed, giving its value.
     pub fn remove_keyed(&mut self, k: &Key) -> Option<Value> {
-        let at = self.index.remove(k)?;
+        let at = self.positions.find(&self.entries, k.view())?;
+        self.positions.removed(at, k);
+        self.live -= 1;
         self.plain -= usize::from(k.is_plain());
         let mut hashes = vec![];
         hashes_of(k, &mut hashes);
@@ -281,7 +310,7 @@ impl Map {
             }
             v
         });
-        if self.entries.len() > 32 && self.index.len() * 2 < self.entries.len() {
+        if self.entries.len() > 32 && self.live * 2 < self.entries.len() {
             self.compact();
         }
         removed
@@ -297,14 +326,22 @@ impl Map {
             kept += usize::from(entry.is_some());
         }
         self.entries.retain(Option::is_some);
-        for at in self.index.values_mut() {
-            *at = moved[*at];
-        }
+        self.positions.rebuild(&self.entries);
         for same in self.hashed.values_mut() {
             for at in same.iter_mut() {
                 *at = moved[*at];
             }
         }
+    }
+
+    /// Gives back the room kept for entries not set: for an object's
+    /// fields once its constructor has set them, which most objects keep.
+    pub fn shrink_to_fit(&mut self) {
+        if self.entries.len() > self.live {
+            self.compact();
+        }
+        self.entries.shrink_to_fit();
+        self.positions.shrink_to_fit(&self.entries);
     }
 
     pub fn clear(&mut self) {
@@ -316,7 +353,8 @@ impl Map {
             }
         }
         self.entries.clear();
-        self.index.clear();
+        self.positions.clear();
+        self.live = 0;
         self.hashed.clear();
         self.plain = 0;
     }
@@ -405,7 +443,7 @@ impl Map {
 
     /// Whether the key `k` is set.
     pub fn contains_key(&self, k: &Key) -> bool {
-        self.index.contains_key(k)
+        self.positions.find(&self.entries, k.view()).is_some()
     }
 
     /// The scope of the module this map is the namespace of, while it runs.
@@ -490,5 +528,15 @@ fn objects_hashed(k: &Key, key: &Value, hash: i128, out: &mut Vec<(Rc<Object>, u
 impl std::fmt::Debug for Map {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+impl Keyed for Vec<Option<Entry>> {
+    fn key_at(&self, at: usize) -> Option<&Key> {
+        self[at].as_ref().map(|(k, _, _)| k)
+    }
+
+    fn count(&self) -> usize {
+        self.len()
     }
 }

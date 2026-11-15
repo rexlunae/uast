@@ -35,6 +35,7 @@ mod key_view;
 mod live;
 mod machine;
 mod map;
+mod positions;
 mod members;
 mod module_source;
 mod native;
