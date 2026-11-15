@@ -775,3 +775,33 @@ print(beside.NAME, helper.NAME, helper.__file__, pack.part.NAME)
         ]
     );
 }
+
+/// A script that puts another program in its place, on the machine: the
+/// program is told the name it was given, not the path it was found at,
+/// reads the script's input (none, for a script run as a step), and its
+/// status ends the script, which runs no `finally` body or exit function
+/// of its own after it.
+#[cfg(unix)]
+#[test]
+fn exec_on_the_machine_ends_the_script_with_the_programs_status() {
+    let root = directory("exec");
+    std::fs::write(
+        root.join("step.py"),
+        r#"
+import atexit, os
+atexit.register(lambda: print("exit function"))
+print("before")
+try:
+    os.execv("/bin/sh", ["another name", "-c", 'echo "$0"; cat; exit 3'])
+finally:
+    print("finally")
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::with(ScriptEnvironment::new(&text(&root)), "step.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str(), run.status),
+        ("before\nanother name\n", "", 3)
+    );
+}

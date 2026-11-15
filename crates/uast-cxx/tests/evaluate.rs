@@ -2919,3 +2919,213 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn the_more_constrained_overload_wins_and_type_constraints_are_checked() {
+    // Of two templates alike but for their constraints, the one whose
+    // constraints subsume the other's: concept-ids are expanded to their
+    // definitions, so the same concept used by both gives the same atoms.
+    // A parameter's type-constraint is part of what has to hold. A
+    // variable template's specialization may be declared from another
+    // namespace.
+    same(
+        "constraint_subsumption",
+        r#"
+namespace lib {
+namespace r { template <class T> inline constexpr bool borrowed = false; }
+template <class C, class D> struct view { C c; D d; };
+template <class C, class D> inline constexpr bool r::borrowed<view<C, D> > = true;
+}
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T&> { using type = T; };
+template <class T> struct remove_ref<const T&> { using type = T; };
+template <typename T> concept Small = sizeof(typename remove_ref<T>::type) <= 16;
+template <typename T> concept Borrowed = lib::r::borrowed<T>;
+template <class T> struct is_int { static constexpr bool v = false; };
+template <> struct is_int<int> { static constexpr bool v = true; };
+template <typename T> concept Integral = is_int<T>::v;
+template <int&... Barrier, typename T> requires(Small<const T&>) int f(const T&) { return 1; }
+template <int&... Barrier, typename T>
+    requires(Small<const T&> && Borrowed<T>) int f(const T&) { return 3; }
+template <typename T> concept Sized = sizeof(T) > 0;
+template <typename T> concept SizedIntegral = Sized<T> && Integral<T>;
+template <Sized T> int g(T) { return 10; }
+template <SizedIntegral T> int g(T) { return 20; }
+template <typename T> concept Either = Integral<T> || Small<T>;
+template <Either T> int h(T) { return 100; }
+template <Integral T> int h(T) { return 200; }
+template <class T> struct K { static constexpr int v = 1; };
+template <Sized T> struct K<T*> { static constexpr int v = 2; };
+template <SizedIntegral T> struct K<T*> { static constexpr int v = 3; };
+int main() {
+    lib::view<char, int> s{'a', 1};
+    int x = 5;
+    return f(s) + f(x) * 4 + g(x) + g(1.5) + h(x) + h(2.5) + K<int*>::v * 7 + K<double*>::v;
+}
+"#,
+    );
+}
+
+#[test]
+fn concepts_with_defaults_packs_and_forwarded_arguments_are_compared_whole() {
+    // A concept's defaulted or pack parameter, an argument passed on from
+    // one concept to another, an unnamed parameter whose type-constraint
+    // ends in `>>`, and a parameter named as its own concept.
+    same(
+        "constraint_mappings",
+        r#"
+template <class T, class U = T&> concept C = sizeof(T) > 0;
+template <C T> int f(T) { return 1; }
+template <class T> requires(C<T> && sizeof(T) > 0) int f(T) { return 2; }
+template <class T, class... U> concept P = sizeof(T) > 0;
+template <P T> int g(T) { return 1; }
+template <class T> requires(P<T> && sizeof(T) > 0) int g(T) { return 4; }
+template <class T> concept Base = sizeof(T) > 0;
+template <class T> concept Weak = Base<const T&>;
+template <class T> concept Wrap = Base<T>;
+template <Weak T> int h(T) { return 1; }
+template <class T> requires(Wrap<const T&> && sizeof(T) > 0) int h(T) { return 8; }
+template <class T, class U> concept SameSize = sizeof(T) == sizeof(U);
+template <SameSize<int>> int k() { return 16; }
+template <Base Base> int m(Base) { return 32; }
+int main() { return f(1) + g(1) + h(1) + k<unsigned>() + m(1); }
+"#,
+    );
+}
+
+#[test]
+fn equal_mappings_match_however_reached_and_repeats_are_checked_once() {
+    // A mapping reached through another concept spells as one written
+    // directly; a defaulted argument given explicitly is the default; a
+    // specialization declared from outside its namespace reads its
+    // arguments where it is written; thirty repeats of a disjunction are
+    // checked once.
+    same(
+        "constraint_mappings_reached",
+        r#"
+template <class T, class U = int> concept A = sizeof(T) > 0;
+template <class T> requires A<T> int f(T) { return 1; }
+template <class T> requires(A<T, int> && sizeof(T) > 1) int f(T) { return 2; }
+template <class T> concept P = sizeof(T) > 0;
+template <class T> concept Q = P<T*>;
+template <class T> requires P<T**> int g(T) { return 1; }
+template <class T> requires(Q<T*> && sizeof(T) > 1) int g(T) { return 4; }
+template <int N> concept Even = N % 2 == 0;
+template <int N> concept Next = Even<(N + 1) * 2>;
+template <int N> requires Even<(N + 1) * 2> int e() { return 1; }
+template <int N> requires(Next<N> && N > 0) int e() { return 8; }
+struct X {};
+namespace n { struct X {}; template <class T> inline constexpr int v = 0; }
+template <> inline constexpr int n::v<X> = 16;
+template <class T> concept L = sizeof(T) > 1;
+template <class T> concept R = sizeof(T) > 2;
+template <class T> concept LR = L<T> || R<T>;
+template <class T> requires(LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T>
+  && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T>
+  && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T> && LR<T>
+  && sizeof(T) > 3) int h(T) { return 32; }
+template <class T> requires LR<T> int h(T) { return 64; }
+int main() { return f(1) + g(1) + e<3>() + n::v<n::X> + n::v<X> + h(1); }
+"#,
+    );
+}
+
+#[test]
+fn type_constraint_arguments_see_earlier_parameters() {
+    // `C<U*> T`: the concept's arguments are read in the template, where
+    // `U` is seen, as pointers, references and qualified types.
+    same(
+        "type_constraint_arguments",
+        r#"
+template <class T, class V> concept Z = sizeof(V) == 0;
+template <class V> struct is_ptr { static constexpr bool v = false; };
+template <class V> struct is_ptr<V*> { static constexpr bool v = true; };
+template <class V> struct is_ref { static constexpr bool v = false; };
+template <class V> struct is_ref<V&> { static constexpr bool v = true; };
+template <class V> struct is_cst { static constexpr bool v = false; };
+template <class V> struct is_cst<const V> { static constexpr bool v = true; };
+template <class T, class V> concept Ptr = is_ptr<V>::v;
+template <class T, class V> concept Ref = is_ref<V>::v;
+template <class T, class V> concept Cst = is_cst<V>::v;
+template <class U, class T> int f(T) { return 2; }
+template <class U, Z<U*> T> int f(T) { return 1; }
+template <class U, class T> int p(T) { return 0; }
+template <class U, Ptr<U*> T> int p(T) { return 4; }
+template <class U, class T> int r(T) { return 0; }
+template <class U, Ref<U&> T> int r(T) { return 8; }
+template <class U, class T> int c(T) { return 0; }
+template <class U, Cst<const U> T> int c(T) { return 16; }
+int main() { return f<int>(0) + p<int>(0) + r<int>(0) + c<int>(0); }
+"#,
+    );
+}
+
+#[test]
+fn specializations_from_outside_read_arguments_where_written_and_initializers_in_their_namespace() {
+    // A variable template's specialization declared from outside its
+    // namespace: its arguments name what is seen where it is written
+    // (`::X`), its initializer what the namespace has (`n::k`, `only`),
+    // for explicit and partial specializations alike.
+    same(
+        "specialization_scopes",
+        r#"
+constexpr int k = 3;
+struct X {};
+template <class A, class B> struct P {};
+namespace n {
+constexpr int k = 7;
+constexpr int only = 5;
+struct X {};
+template <class T> inline constexpr int v = 0;
+template <class T> inline constexpr int w = 1;
+}
+template <> inline constexpr int n::v<int> = k;
+template <> inline constexpr int n::v<long> = only;
+template <> inline constexpr int n::v<X> = 11;
+template <class T> inline constexpr int n::w<P<T, X>> = k * 10;
+int main() { return n::v<int> + n::v<long> * 2 + n::v<X> + n::v<n::X> * 100 + n::w<P<int, X>> + n::w<P<int, n::X>> * 1000; }
+"#,
+    );
+}
+
+#[test]
+fn a_specialization_from_outside_reads_its_header_where_written() {
+    // The type-constraints and requires clause of a partial specialization
+    // declared from outside its namespace name what is seen where it is
+    // written, for satisfaction and for subsumption alike.
+    same(
+        "specialization_headers",
+        r#"
+template <class T> concept C = true;
+namespace n {
+template <class T> concept C = false;
+template <class T> inline constexpr int v = 0;
+template <class T> inline constexpr int w = 0;
+template <class T> inline constexpr int u = 0;
+}
+template <C T> inline constexpr int n::v<T*> = 1;
+template <class T> requires C<T> inline constexpr int n::w<T*> = 2;
+template <class T> concept D = sizeof(T) > 1;
+template <class T> requires C<T> inline constexpr int n::u<T*> = 4;
+template <class T> requires(C<T> && D<T>) inline constexpr int n::u<T*> = 8;
+int main() { return n::v<int*> + n::w<int*> + n::u<int*> + n::u<char*> * 2; }
+"#,
+    );
+}
+
+#[test]
+fn a_constraint_reentering_its_specialization_reads_the_initializer_in_the_namespace() {
+    // The header of `n::v<N>` is read where it is written while its
+    // constraint evaluates `n::v<N - 1>`, whose initializer is still read
+    // in `n`.
+    same(
+        "specialization_reentered",
+        r#"
+constexpr int flag = 0;
+namespace n { constexpr int flag = 1; template <int N> inline constexpr int v = 0; }
+template <int N> concept C = N == 0 || n::v<N - 1> == 1;
+template <int N> requires C<N> inline constexpr int n::v<N> = flag;
+int main() { return n::v<1> + n::v<0> * 2; }
+"#,
+    );
+}

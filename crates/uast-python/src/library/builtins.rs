@@ -642,6 +642,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if v.opaque::<PyIter>().is_some() || v.opaque::<StructIter>().is_some() {
                 return Ok(v);
             }
+            // An open file is its own iterator, over the lines it has left.
+            if v.opaque::<PyFile>().is_some() {
+                let own = i.member(&v, "__iter__")?;
+                return i.call(&own, Arguments::default());
+            }
             if let Some(lazy) = crate::library::generators::lazy_iterator(i, &v)? {
                 return Ok(lazy);
             }
@@ -675,6 +680,14 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
                     (None, None) => Err(raise(i, "StopIteration", vec![])),
+                };
+            }
+            // A file's next line, as its `__next__` gives it.
+            if v.opaque::<PyFile>().is_some() {
+                let next = i.member(&v, "__next__")?;
+                return match (i.call(&next, Arguments::default()), a.positional.get(1)) {
+                    (Err(e), Some(default)) if i.host().exhausted(&e.value) => Ok(default.clone()),
+                    (line, _) => line,
                 };
             }
             let Some(it) = v.opaque::<PyIter>() else {
@@ -2546,6 +2559,16 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         Some(name) => Some(text(i, &name)?),
     };
+    // No file has an empty name. The system says it is not there; taken
+    // from the directory the program is in, it would be that directory.
+    if path.is_empty() {
+        let none = std::io::Error::from(std::io::ErrorKind::NotFound);
+        return Err(os_error(i, &none, &path));
+    }
+    // Where the file is, for the handle to go on reaching it wherever the
+    // program goes, and for the handles on it to tell when it is written.
+    let directory = crate::library::modules::with_environment(i, |e| e.current_dir())?;
+    let place = crate::library::file_place::FilePlace::opened(&directory, &path);
     // Opening to write creates the file now: `w` empties it, `a` keeps what
     // is there, and `x` only creates it when nothing is there.
     let mut made = None;
@@ -2554,25 +2577,32 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         let created = if mode.opening == FileOpening::Create {
-            host.environment.create_new(&path)
+            host.environment.create_new(place.reach())
         } else {
-            host.environment.write(&path, b"", append).map(|()| None)
+            host.environment
+                .write(place.reach(), b"", append)
+                .map(|()| None)
         };
         match created {
             Ok(identity) => made = identity,
             Err(e) => return Err(os_error(i, &e, &path)),
         }
+        host.changes.wrote(place.known());
     }
     let mut buffer = String::new();
     let mut contents = None;
     let mut whole = None;
     // How many bytes a binary file held when it was opened.
     let mut end = None;
+    let mut seen = 0;
+    if let Some(host) = i.host_as::<PythonHost>() {
+        seen = host.changes.of(place.known());
+    }
     if mode.readable() {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
-        match host.environment.read(&path) {
+        match host.environment.read(place.reach()) {
             Ok(bytes) if binary => {
                 end = Some(bytes.len() as u64);
                 buffer = bytes.iter().map(|&b| char::from(b)).collect();
@@ -2585,7 +2615,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let file = Value::Opaque(Rc::new(PyFile {
         mode,
         path,
-        buffer: RefCell::new(buffer),
+        buffer: RefCell::new(crate::library::unread::Unread::new(buffer)),
         closed: RefCell::new(false),
         stream: None,
         made,
@@ -2602,6 +2632,8 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         end: std::cell::Cell::new(end),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
+        place: Some(place),
+        seen: std::cell::Cell::new(seen),
     }));
     if let Some(file) = file.opaque::<PyFile>() {
         crate::library::file_methods::decode_contents(i, file);

@@ -396,6 +396,9 @@ base on sub | Sub | s | ('t',) | 's' 'n' None None '-' '-' '-' '-' '-' '-'
 sub base keyword | TypeError: Sub() takes no keyword arguments
 sub keyword | TypeError: ImportError() got an unexpected keyword argument 'k'
 exception takes | TypeError: descriptor '__init__' requires a 'Exception' object but received a 'int'
+exception needs | TypeError: descriptor '__init__' of 'Exception' object needs an argument
+import needs | TypeError: descriptor '__init__' of 'ImportError' object needs an argument
+sub needs | TypeError: descriptor '__init__' of 'ImportError' object needs an argument
 import takes | TypeError: descriptor '__init__' requires a 'ImportError' object but received a 'ValueError'
 False False
 False False

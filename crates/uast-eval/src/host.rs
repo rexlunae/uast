@@ -126,6 +126,16 @@ pub trait Host: Any {
         None
     }
 
+    /// Whether `value`, one the host keeps, is gone through a step at a
+    /// time by the member the host gives it for [`Protocol::Next`]: one
+    /// whose next element is not settled when a loop over it begins
+    /// (Python's open file, whose next line is read when it is asked for,
+    /// and which says then that it cannot be read).
+    fn steps_itself(&mut self, value: &Value) -> bool {
+        let _ = value;
+        false
+    }
+
     /// Whether `exception`, raised for the next element of an iterator,
     /// means it has no more.
     fn exhausted(&mut self, exception: &Value) -> bool {

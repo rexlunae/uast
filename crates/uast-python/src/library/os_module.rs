@@ -1,12 +1,13 @@
 //! The `os` module.
 
 use crate::library::environment::FileStatus;
-use crate::library::helpers::{Outcome, arg, native, opt, path_text, text};
+use crate::library::helpers::{Outcome, arg, fail, integer, native, opt, path_text, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::named_tuples::{self, Shape};
 use crate::library::path_module::{self, join};
 use crate::library::python_host::PythonHost;
-use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
+use crate::library::{RunInput, RunRequest};
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 pub(crate) fn module(host: &mut PythonHost) -> Map {
     let mut environ = Map::data();
@@ -143,9 +144,17 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             // descriptors; this is what pathlib's `touch` does with
             // `os.open`.
             ("_create", native("_create", create)),
-            // Leaving at once: the run ends with the status, as SystemExit
-            // ends it.
-            ("_exit", native("_exit", crate::library::builtins::exit)),
+            // Leaving at once: the run ends with the status, and nothing
+            // the program kept for its end runs.
+            ("_exit", native("_exit", leave)),
+            // A program taking this one's place: `execv(path, argv)`, with
+            // the environment given last for the `e` ones. The `p` ones
+            // name a program to be found on the path, which whatever runs
+            // it does.
+            ("execv", native("execv", |i, a| exec(i, &a, false))),
+            ("execvp", native("execvp", |i, a| exec(i, &a, false))),
+            ("execve", native("execve", |i, a| exec(i, &a, true))),
+            ("execvpe", native("execvpe", |i, a| exec(i, &a, true))),
             (
                 "fspath",
                 native("fspath", |i, a| {
@@ -173,6 +182,88 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ),
         ],
     )
+}
+
+/// `os.execv(path, argv)` and its kin: the program at `path` takes this
+/// one's place. Nothing here can be replaced by another program, so it is
+/// run as a program this one starts is: told the name `argv` gives it,
+/// with the environment as the program has left it (or the one given,
+/// when `given`), reading on from this program's standard input. What it
+/// writes goes where this program's output goes, and this program then
+/// ends with its status, running nothing more of its own.
+fn exec(i: &mut Interpreter, a: &Arguments, given: bool) -> Outcome {
+    let path = arg(i, a, 0, "path")?;
+    let path = path_text(i, &path)?.to_string();
+    let args = arg(i, a, 1, "argv")?;
+    let mut argv = vec![];
+    for v in i.elements(&args)? {
+        argv.push(path_text(i, &v)?.to_string());
+    }
+    if argv.is_empty() {
+        return Err(fail(i, ErrorKind::Value, "execv() arg 2 must not be empty"));
+    }
+    let variables = if given {
+        let env = arg(i, a, 2, "env")?;
+        let entries: Vec<(Value, Value)> = match &env {
+            Value::Map(m) => m
+                .borrow()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            other => {
+                let items = i.member(other, "items")?;
+                let items = i.call(&items, Arguments::default())?;
+                let mut out = vec![];
+                for item in i.elements(&items)? {
+                    let pair = i.elements(&item)?;
+                    if let [k, v] = pair.as_slice() {
+                        out.push((k.clone(), v.clone()));
+                    }
+                }
+                out
+            }
+        };
+        let mut out = vec![];
+        for (k, v) in entries {
+            out.push((text(i, &k)?.to_string(), text(i, &v)?.to_string()));
+        }
+        out
+    } else {
+        variables(i)?
+    };
+    // The program run is the one at `path`, told the name `argv` gives
+    // it, and it reads on from this program's input.
+    let request = RunRequest {
+        argv,
+        program: Some(path.clone()),
+        cwd: None,
+        input: RunInput::Inherited,
+        variables: Some(variables),
+    };
+    let ran = match with_environment(i, |e| e.run(&request))? {
+        Ok(ran) => ran,
+        Err(e) => return Err(os_error(i, &e, &path)),
+    };
+    with_environment(i, |e| {
+        e.output_bytes(false, &ran.stdout);
+        e.output_bytes(true, &ran.stderr);
+    })?;
+    // A program a signal ended leaves the status a shell gives for it.
+    let status = if ran.status < 0 {
+        128 - ran.status
+    } else {
+        ran.status
+    };
+    // The program that took this one's place has ended, and nothing of
+    // this one is left to run: no handler, `finally` or exit function.
+    Err(Exception::ended(status.into()))
+}
+
+/// `os._exit`: the program ends where it is with the status given, with
+/// none of what it left to run on its way out.
+fn leave(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let status = arg(i, &a, 0, "status")?;
+    Err(Exception::ended(integer(i, &status)?))
 }
 
 /// The variable `name`, as `os.environ` has it now.

@@ -246,11 +246,16 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     };
     let request = RunRequest {
         argv,
+        program: None,
         cwd,
-        input,
+        input: input.into(),
         variables,
     };
     let result = with_environment(i, |e| e.run(&request))?;
+    // The program may have written any file an open handle holds.
+    if let Some(host) = i.host_as::<crate::library::python_host::PythonHost>() {
+        host.changes.ran();
+    }
     let RunResult {
         status,
         stdout: out,
@@ -323,7 +328,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
         Value::Opaque(Rc::new(PyFile {
             path: "<pipe>".into(),
             mode: FileMode::stream(FileOpening::Read, binary),
-            buffer: RefCell::new(buffer),
+            buffer: RefCell::new(crate::library::unread::Unread::new(buffer)),
             closed: RefCell::new(false),
             stream: None,
             made: None,
@@ -340,6 +345,8 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             end: std::cell::Cell::new(None),
             exact: std::cell::Cell::new(true),
             origin: std::cell::Cell::new(0),
+            place: None,
+            seen: std::cell::Cell::new(0),
         }))
     };
     let reader = |v: &Value| match v {

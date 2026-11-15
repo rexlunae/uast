@@ -23,6 +23,8 @@ pub struct PythonHost {
     pub(crate) ffi_allocations: crate::library::ffi_allocations::FfiAllocations,
     pub(crate) ffi_finalizers: crate::library::ffi_finalizers::FfiFinalizers,
     pub(crate) environment: Box<dyn Environment>,
+    /// Which files the program has written, for the handles open on them.
+    pub(crate) changes: crate::library::file_changes::FileChanges,
     pub(crate) exceptions: Rc<Exceptions>,
     pub(crate) builtins: Map,
     /// `sys.path`, shared with the `sys` module.
@@ -76,6 +78,7 @@ impl PythonHost {
             ffi_allocations: Default::default(),
             ffi_finalizers: Default::default(),
             environment: Box::new(environment),
+            changes: Default::default(),
             exceptions,
             builtins,
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
@@ -588,6 +591,14 @@ impl Host for PythonHost {
             Value::Object(o) => o.fields.borrow().get_str(builtins::WRAPPED),
             _ => None,
         }
+    }
+
+    fn steps_itself(&mut self, value: &Value) -> bool {
+        // A file on disk gives its next line when asked: what has been
+        // added to it since the loop began, or that it cannot be read.
+        value
+            .opaque::<crate::library::py_file::PyFile>()
+            .is_some_and(|file| file.place.is_some())
     }
 
     fn exhausted(&mut self, exception: &Value) -> bool {

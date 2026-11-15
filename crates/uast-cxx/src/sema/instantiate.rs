@@ -303,12 +303,9 @@ impl Sema {
             let mut best = 0;
             for k in 1..matches.len() {
                 let (a, b) = (matches[k].0, matches[best].0);
-                // Of two that match alike, a constrained one is more
-                // specialized than one without a constraint.
+                // Of two that match alike, the more constrained one.
                 let alike = !self.more_specialized(b, a);
-                if self.more_specialized(a, b)
-                    || alike && self.is_constrained(a) && !self.is_constrained(b)
-                {
+                if self.more_specialized(a, b) || alike && self.more_constrained(a, b) {
                     best = k;
                 }
             }
@@ -342,6 +339,7 @@ impl Sema {
                 continue;
             };
             let parent = self.entity(e).parent.unwrap_or(EntityId::UNIT);
+            let parent = self.header_scopes.get(&e).copied().unwrap_or(parent);
             let ctx = Context::new(parent, self.env_of(parent));
             let args = self.resolve_arguments(&written, &ctx);
             if args.iter().any(|a| self.arg_is_dependent(a)) {
@@ -376,7 +374,8 @@ impl Sema {
         let written = self.written_arguments(partial)?;
         let params = self.parameters_of(partial)?.to_vec();
         let outer = self.env_of(partial);
-        let ctx = Context::new(partial, outer.clone());
+        let header = self.header_scope(partial);
+        let ctx = Context::new(header, outer.clone());
         let mut patterns: Vec<(Arg, bool)> = vec![];
         for w in written.iter() {
             let expansion = matches!(
@@ -414,7 +413,7 @@ impl Sema {
         }
         let env = Rc::new(env);
         let substituted =
-            flatten(&self.resolve_arguments(&written, &Context::new(partial, Some(env.clone()))));
+            flatten(&self.resolve_arguments(&written, &Context::new(header, Some(env.clone()))));
         for (s, c) in substituted.iter().zip(concrete.iter()) {
             if self.arg_is_dependent(c) {
                 continue;
@@ -833,9 +832,17 @@ impl Sema {
 
     fn partial_arguments(&mut self, p: EntityId) -> Option<Vec<Arg>> {
         let written = self.written_arguments(p)?;
-        let ctx = Context::new(p, self.env_of(p));
+        let ctx = Context::new(self.header_scope(p), self.env_of(p));
         let args = self.resolve_arguments(&written, &ctx);
         Some(args.iter().map(|a| self.canonical_arg(a)).collect())
+    }
+
+    /// Where the template header and arguments of the specialization
+    /// `e` are read: `e` itself, or the stand-in that sees its parameters
+    /// from where it was written when it was declared from outside its
+    /// template's scope.
+    pub(crate) fn header_scope(&self, e: EntityId) -> EntityId {
+        self.header_scopes.get(&e).copied().unwrap_or(e)
     }
 
     /// Makes the members of a specialization made from a template, or of a

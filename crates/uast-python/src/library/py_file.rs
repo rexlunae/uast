@@ -1,17 +1,19 @@
 use crate::library::file_mode::FileMode;
+use crate::library::unread::Unread;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// An open file. A file read whole when opened; what is written to one goes
-/// to the environment as it is written, so nothing is lost if the program
-/// never closes it.
+/// An open file. A file read whole when opened, and again when the program
+/// has written it some other way since; what is written to one goes to the
+/// environment as it is written, so nothing is lost if the program never
+/// closes it.
 pub(crate) struct PyFile {
     pub path: String,
     /// The mode it was opened in. A binary file's text left to read holds
     /// one character per byte.
     pub mode: FileMode,
     /// What is left to read.
-    pub buffer: RefCell<String>,
+    pub buffer: RefCell<Unread>,
     pub closed: RefCell<bool>,
     /// Standard output (1) or error (2), which write straight through.
     pub stream: Option<u8>,
@@ -67,4 +69,13 @@ pub(crate) struct PyFile {
     /// bytes from its start: text that did not decode exactly, or that
     /// was read again in another encoding.
     pub end: Cell<Option<u64>>,
+    /// Where the file is: the path it is read and written by, and what it
+    /// is known by for telling when the program writes it some other way
+    /// than through this handle. None for a stream or a pipe, which is no
+    /// file.
+    pub place: Option<crate::library::file_place::FilePlace>,
+    /// How often the file had been written
+    /// ([`FileChanges::of`](crate::library::file_changes::FileChanges::of))
+    /// when this handle last held what the file holds.
+    pub seen: Cell<u64>,
 }

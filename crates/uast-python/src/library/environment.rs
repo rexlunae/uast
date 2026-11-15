@@ -272,8 +272,9 @@ pub trait Environment {
     /// Seconds since the Unix epoch.
     fn now(&mut self) -> f64;
     fn cpu_count(&mut self) -> usize;
-    /// Runs a program to completion: `argv[0]` with the rest as arguments,
-    /// in `cwd`, with `input` on its standard input and `variables` (when
+    /// Runs a program to completion: the request's file (`argv[0]`, or
+    /// the `program` named apart from it) with `argv` as its arguments, in
+    /// `cwd`, with `input` on its standard input and `variables` (when
     /// given) as its whole environment. Gives its exit status, standard
     /// output and standard error.
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult>;

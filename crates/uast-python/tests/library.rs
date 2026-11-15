@@ -1437,3 +1437,275 @@ print(repr(open("/work/data.txt").read()))
 "#;
     assert_eq!(run(source), "b'abcdef'\nb'abcXef'\n'abcdef'\n'abcXef'\n");
 }
+
+/// `struct.Struct` reads a format once and packs and unpacks by it, and
+/// `pack_into` writes into a buffer: the output is CPython's.
+#[test]
+fn a_struct_packs_and_unpacks_by_its_format() {
+    let out = run(r#"import struct
+
+s = struct.Struct(">B")
+int2byte = s.pack
+print(int2byte(65), s.size, s.format, repr(s))
+t = struct.Struct(b"<hI")
+print(t.format, t.size, t.pack(-2, 7), t.unpack(t.pack(-2, 7)))
+print(t.unpack_from(b"\x00" + t.pack(5, 6), 1), list(t.iter_unpack(t.pack(1, 2) + t.pack(3, 4))))
+buffer = bytearray(10)
+t.pack_into(buffer, 2, 258, 3)
+print(bytes(buffer))
+struct.pack_into(">H", buffer, -2, 0xABCD)
+print(bytes(buffer))
+for bad in [lambda: struct.pack_into(">I", buffer, 8, 1),
+            lambda: struct.pack_into(">I", buffer, -2, 1),
+            lambda: struct.pack_into(">I", buffer, -20, 1),
+            lambda: struct.Struct("<z"),
+            lambda: s.pack(1, 2)]:
+    try:
+        bad()
+    except struct.error as e:
+        print("error:", e)
+try:
+    struct.Struct(3)
+except TypeError as e:
+    print("TypeError:", e)
+print(struct.calcsize("@ih"), struct.pack("<2s", b"abc"), struct.unpack("!H", b"\x01\x02"))
+print(sorted(n for n in struct.__all__))
+"#);
+    assert_eq!(
+        out,
+        "b'A' 1 >B Struct('>B')\n<hI 6 b'\\xfe\\xff\\x07\\x00\\x00\\x00' (-2, 7)\n(5, 6) [(1, 2), (3, 4)]\nb'\\x00\\x00\\x02\\x01\\x03\\x00\\x00\\x00\\x00\\x00'\nb'\\x00\\x00\\x02\\x01\\x03\\x00\\x00\\x00\\xab\\xcd'\nerror: pack_into requires a buffer of at least 12 bytes for packing 4 bytes at offset 8 (actual buffer size is 10)\nerror: no space to pack 4 bytes at offset -2\nerror: offset -20 out of range for 10-byte buffer\nerror: bad char in struct format\nerror: pack expected 1 items for packing (got 2)\nTypeError: Struct() argument 1 must be a str or bytes object, not int\n6 b'ab' (258,)\n['Struct', 'calcsize', 'error', 'iter_unpack', 'pack', 'pack_into', 'unpack', 'unpack_from']\n"
+    );
+}
+
+/// `struct` reads bytearrays and arrays as the bytes they hold, `pack_into`
+/// writes at a byte offset whatever a buffer's items are, and a `Struct`
+/// does what the functions do: the output is CPython's.
+#[test]
+fn struct_reads_and_writes_buffers_as_their_bytes() {
+    let out = run(r#"import array
+import struct
+
+# Buffers that are not bytes: a bytearray and arrays are read as their bytes.
+b = bytearray(b"\x01\x00\x02\x00\x03\x00\x04\x00")
+print(struct.unpack("<4H", b))
+print(struct.unpack_from("<H", b, 2))
+print(list(struct.iter_unpack("<H", b)))
+a = array.array("H", [1, 2, 3, 4])
+print(struct.unpack("=4H", a))
+print(struct.unpack_from("=H", a, 4))
+print(list(struct.iter_unpack("=HH", a)))
+
+# pack_into writes bytes at a byte offset, whatever the items are.
+struct.pack_into("<H", b, 2, 0x0a0b)
+print(b)
+struct.pack_into("<H", b, -2, 0x0c0d)
+print(b)
+a = array.array("I", [0, 0, 0])
+print(len(a), a.itemsize)
+struct.pack_into("=H", a, 2, 0xffff)
+print(a.tolist())
+struct.pack_into("=I", a, 6, 0x11223344)
+print([hex(v) for v in a.tolist()])
+struct.pack_into("=B", a, -1, 0x7f)
+print([hex(v) for v in a.tolist()])
+d = array.array("d", [1.5, 2.5])
+struct.pack_into("=d", d, 8, 4.25)
+print(d.tolist())
+for bad in [
+    lambda: struct.pack_into("=I", a, 10, 1),
+    lambda: struct.pack_into("=I", a, -13, 1),
+    lambda: struct.pack_into("=I", a, -2, 1),
+    lambda: struct.pack_into("=I", b"abcdefgh", 0, 1),
+    lambda: struct.pack_into("=I", [0, 0, 0, 0], 0, 1),
+    lambda: struct.unpack("=I", "abcd"),
+]:
+    try:
+        bad()
+    except (struct.error, TypeError) as e:
+        print(type(e).__name__, e)
+
+# A Struct reads its format once and does what the functions do.
+s = struct.Struct("<HI")
+print(s.format, s.size)
+packed = s.pack(7, 9)
+print(packed, s.unpack(packed), s.unpack(bytearray(packed)))
+room = bytearray(8)
+s.pack_into(room, 2, 1, 2)
+print(room, s.unpack_from(room, 2))
+print(list(s.iter_unpack(packed + packed)))
+print(struct.Struct(b">h").format, struct.calcsize(s.format))
+try:
+    struct.Struct("<z")
+except struct.error as e:
+    print("error", e)
+
+# Arrays of bytes are arrays: the bytes go into their items.
+for code in "Bb":
+    small = array.array(code, [0] * 6)
+    struct.pack_into("<H", small, 1, 0x0102)
+    struct.pack_into("<b", small, -1, -3)
+    print(code, small.tolist(), struct.unpack_from("<H", small, 1))
+"#);
+    assert_eq!(
+        out,
+        r#"(1, 2, 3, 4)
+(2,)
+[(1,), (2,), (3,), (4,)]
+(1, 2, 3, 4)
+(3,)
+[(1, 2), (3, 4)]
+bytearray(b'\x01\x00\x0b\n\x03\x00\x04\x00')
+bytearray(b'\x01\x00\x0b\n\x03\x00\r\x0c')
+3 4
+[4294901760, 0, 0]
+['0xffff0000', '0x33440000', '0x1122']
+['0xffff0000', '0x33440000', '0x7f001122']
+[1.5, 4.25]
+error pack_into requires a buffer of at least 14 bytes for packing 4 bytes at offset 10 (actual buffer size is 12)
+error offset -13 out of range for 12-byte buffer
+error no space to pack 4 bytes at offset -2
+TypeError argument must be read-write bytes-like object, not bytes
+TypeError argument must be read-write bytes-like object, not list
+TypeError a bytes-like object is required, not 'str'
+<HI 6
+b'\x07\x00\t\x00\x00\x00' (7, 9) (7, 9)
+bytearray(b'\x00\x00\x01\x00\x02\x00\x00\x00') (1, 2)
+[(7, 9), (7, 9)]
+>h 6
+error bad char in struct format
+B [0, 2, 1, 0, 0, 253] (258,)
+b [0, 2, 1, 0, 0, -3] (258,)
+"#
+    );
+}
+
+/// `os.execv` runs a program in this one's place: with the environment as
+/// the program has left it (or the one given), its output where this
+/// program's goes, and nothing of this program after it but its status.
+#[test]
+fn exec_runs_a_program_in_this_ones_place() {
+    let err = run_with(
+        r#"
+import os
+os.environ["GREETING"] = "hello"
+print("before")
+os.execv("printenv", ["the name it is given", "GREETING"])
+print("never")
+"#,
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(err, "before\nhello\n: ended with status 0");
+    let err = run_with(
+        "import os\nos.execve('printenv', ['printenv', 'X'], {'X': 'given'})\n",
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(err, "given\n: ended with status 0");
+    // The status the program ends with is this one's.
+    let err = run_with("import os\nos.execvp('false', ['false'])\n", &[], &[]).unwrap_err();
+    assert_eq!(err, ": ended with status 1");
+    // A program that cannot be run is an error, and this one goes on.
+    let out = run(r#"
+import os
+try:
+    os.execv("nowhere", ["nowhere"])
+except FileNotFoundError:
+    print("not found")
+try:
+    os.execv("echo", [])
+except ValueError as e:
+    print(e)
+"#);
+    assert_eq!(out, "not found\nexecv() arg 2 must not be empty\n");
+}
+
+/// The program `exec` runs is the file at the path, told the name its
+/// arguments give it, which need not be the path.
+#[test]
+fn exec_tells_the_program_the_name_it_is_given() {
+    let err = run_with(
+        "import os\nos.execv('name', ['another name', 'x'])\n",
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(err, "another name\n: ended with status 0");
+    let err = run_with("import os\nos.execvpe('name', ['a third'], {})\n", &[], &[]).unwrap_err();
+    assert_eq!(err, "a third\n: ended with status 0");
+}
+
+/// The program `exec` runs reads on from this one's standard input: what
+/// this one has not read is there for it.
+#[test]
+fn exec_hands_on_standard_input() {
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"first\nsecond\nthird\n");
+    let err = run_in(
+        memory,
+        r#"
+import os, sys
+print("read", sys.stdin.readline(), end="")
+os.execv("cat", ["cat"])
+"#,
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(err, "read first\nsecond\nthird\n: ended with status 0");
+}
+
+/// Once another program has taken its place, nothing of this one runs:
+/// no handler takes its end, however wide, and no `finally` body or
+/// context manager sees it. `os._exit` leaves the same way.
+#[test]
+fn nothing_runs_after_exec_or_exit_in_place() {
+    for (leave, shown, status) in [
+        ("os.execv('echo', ['echo', 'ran'])", "ran\n", 0),
+        ("os._exit(3)", "", 3),
+    ] {
+        let err = run_with(
+            &format!(
+                r#"
+import os
+
+class Held:
+    def __enter__(self):
+        return self
+    def __exit__(self, *raised):
+        print("left")
+        return True
+
+def leave():
+    try:
+        with Held():
+            try:
+                {leave}
+            except BaseException:
+                print("handled")
+            finally:
+                print("finally")
+    except SystemExit:
+        print("exit handled")
+    finally:
+        print("outer finally")
+
+try:
+    leave()
+except:
+    print("handled outside")
+print("after")
+"#
+            ),
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(err, format!("{shown}: ended with status {status}"));
+    }
+}
