@@ -208,7 +208,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         extra: vec![],
     });
     // The function knows itself weakly, to give its tuples (which hold it).
-    let itself: Rc<RefCell<Weak<Native>>> = Rc::default();
+    let itself: Rc<RefCell<Option<Weak<Native>>>> = Rc::default();
     let known = itself.clone();
     let factory = native(&typename, move |i, a| {
         let count = shape.fields.len();
@@ -262,11 +262,11 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                 }
             }
         }
-        let factory = known.borrow().upgrade();
+        let factory = known.borrow().as_ref().and_then(Weak::upgrade);
         make(i, out, shape.clone(), factory)
     });
     if let Value::Native(n) = &factory {
-        itself.replace(Rc::downgrade(n));
+        itself.replace(Some(Rc::downgrade(n)));
         let made = Rc::downgrade(n);
         let mut members = n.fields.borrow_mut();
         members.insert_str("_fields", field_values.clone());

@@ -1,5 +1,6 @@
 //! Evaluating expressions.
 
+use crate::callee::Callee;
 use crate::{
     Arguments, Binding, Class, Code, ErrorKind, Exception, Fault, Flow, Interpreter, Map, Protocol,
     Scope, Traced, Value,
@@ -33,7 +34,17 @@ impl Interpreter {
         scope: &Rc<Scope>,
     ) -> Result<Value, Exception> {
         Ok(match &expression.kind {
-            K::Literal(literal) => self.literal(literal)?,
+            // A string or a number is made from its text once for the
+            // program: the same one each time the literal is evaluated.
+            K::Literal(literal @ (Literal::Unit | Literal::Boolean(_))) => self.literal(literal)?,
+            K::Literal(literal) => match code.literal_value(literal) {
+                Some(value) => value,
+                None => {
+                    let value = self.literal(literal)?;
+                    code.keep_literal(literal, &value);
+                    value
+                }
+            },
             K::Name(name) => self.lookup(name, scope)?,
             K::Binary { op, left, right } => {
                 let left = self.expression(code, left, scope)?;
@@ -146,14 +157,40 @@ impl Interpreter {
                     .cloned()
                     .map(uast_semantic::Argument::Positional)
                     .collect();
-                let arguments = self.arguments(code, &arguments, scope)?;
+                let arguments = self.arguments(code, None, &arguments, scope)?;
                 self.call(&callee, arguments)?
             }
-            K::Invoke { callee, arguments } => {
-                let callee = self.expression(code, callee, scope)?;
-                let arguments = self.arguments(code, arguments, scope)?;
-                self.call(&callee, arguments)?
-            }
+            // A member called where it is read: a method is called with
+            // its object, without the two being bound into a value first.
+            K::Invoke { callee, arguments } => match &callee.kind {
+                K::Field { value, field } => {
+                    let found = match self.expression(code, value, scope) {
+                        Ok(value) => self.callee_member(&value, field),
+                        Err(e) => Err(e),
+                    };
+                    let found = if callee.span.end > 0 {
+                        found.at(scope, callee.span.start)?
+                    } else {
+                        found?
+                    };
+                    match found {
+                        Callee::Method { receiver, function } => {
+                            let arguments =
+                                self.arguments(code, Some(receiver), arguments, scope)?;
+                            self.call(&function, arguments)?
+                        }
+                        Callee::Read(callee) => {
+                            let arguments = self.arguments(code, None, arguments, scope)?;
+                            self.call(&callee, arguments)?
+                        }
+                    }
+                }
+                _ => {
+                    let callee = self.expression(code, callee, scope)?;
+                    let arguments = self.arguments(code, None, arguments, scope)?;
+                    self.call(&callee, arguments)?
+                }
+            },
             K::Conditional {
                 condition,
                 then_value,
@@ -304,6 +341,7 @@ impl Interpreter {
             bases,
             members: RefCell::new(members),
             constructor: Rc::from(constructor),
+            resolution: Default::default(),
         };
         if class.linearize().is_none() {
             let bases: Vec<&str> = class.bases.iter().map(|b| &*b.name).collect();
@@ -344,19 +382,25 @@ impl Interpreter {
         Ok(values)
     }
 
+    /// The values of a call's `arguments`, after `first` when the callee
+    /// receives one before them (a method, its object).
     fn arguments(
         &mut self,
         code: &Rc<Code>,
+        first: Option<Value>,
         arguments: &[Argument],
         scope: &Rc<Scope>,
     ) -> Result<Arguments, Exception> {
         let mut out = Arguments::default();
+        out.positional
+            .reserve_exact(arguments.len() + usize::from(first.is_some()));
+        out.positional.extend(first);
         for argument in arguments {
             match argument {
                 Argument::Positional(e) => out.positional.push(self.expression(code, e, scope)?),
                 Argument::Keyword(name, e) => {
                     let value = self.expression(code, e, scope)?;
-                    out.keywords.push((Rc::from(name.as_str()), value));
+                    out.keywords.push((crate::interned::interned(name), value));
                 }
                 Argument::Spread(e) => {
                     let value = self.expression(code, e, scope)?;

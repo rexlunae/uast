@@ -5548,3 +5548,156 @@ print(repr(open("data.txt").read()))
     assert_eq!(run.stderr, "");
     assert_eq!(run.stdout, "b'abcdef'\nb'abcXef'\n'abcdef'\n'abcXef'\n");
 }
+
+/// A class keeps where its members are found, and what it keeps gives way
+/// when a name is added to or removed from a class it is searched
+/// through: the output is CPython's.
+#[test]
+fn a_class_finds_its_members_as_they_are_now() {
+    let root = std::env::temp_dir().join(format!("uast-python-resolution-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"class A:
+    def who(self):
+        return "A"
+    kind = "a"
+
+class B(A):
+    pass
+
+class C(A):
+    def who(self):
+        return "C"
+
+class D(B, C):
+    pass
+
+d = D()
+print(d.who(), d.kind, isinstance(d, A), isinstance(d, C), issubclass(D, B))
+print(hasattr(d, "extra"), getattr(d, "extra", None))
+
+# A name added to a class in between is found before the one kept.
+B.who = lambda self: "B"
+print(d.who())
+# One added to a class after it is not.
+A.extra = 1
+print(d.extra, hasattr(d, "extra"))
+C.extra = 2
+print(d.extra)
+# One removed gives way to the next again.
+del B.who
+print(d.who())
+del C.who
+print(d.who())
+del C.extra
+print(d.extra)
+del A.extra
+print(hasattr(d, "extra"))
+# A value set under a name already there is read where it was.
+A.kind = "aa"
+print(d.kind)
+D.kind = "d"
+print(d.kind, B().kind)
+setattr(C, "kind", "c")
+print(d.kind, D.__mro__[2].kind, B().kind)
+
+# A class made later reads its own bases.
+class E(D):
+    kind = "e"
+e = E()
+print(e.kind, e.who(), isinstance(e, B), isinstance(d, E))
+
+# A property of a base found through two others.
+class Named:
+    def __init__(self, name):
+        self._name = name
+    @property
+    def name(self):
+        return self._name
+
+class Tagged:
+    tag = "t"
+
+class Both(Named, Tagged):
+    pass
+
+b = Both("x")
+print(b.name, b.tag)
+Tagged.name = "shadowed?"
+print(b.name)
+Named.tag = "n"
+print(b.tag)
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "C a True True True\nFalse None\nB\n1 True\n2\nC\nA\n1\nFalse\naa\nd aa\nd c aa\ne A True False\nx t\nx\nn\n"
+    );
+}
+
+/// A loop's turns share a scope only when nothing made in a turn kept
+/// it: functions made in a loop see what CPython's see.
+#[test]
+fn each_turn_of_a_loop_keeps_what_was_made_in_it() {
+    let root = std::env::temp_dir().join(format!("uast-python-turns-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"# The turns of a loop: what a turn made keeps what it saw.
+made = []
+for n in range(3):
+    def f(n=n):
+        return n
+    made.append(f)
+    made.append(lambda: n)
+print([f() for f in made])
+
+def loops():
+    out = []
+    for a in range(3):
+        k = a * 2
+        out.append(lambda: (a, k))
+    total = 0
+    i = 0
+    while i < 4:
+        j = i
+        total += j
+        i += 1
+    return [f() for f in out], total, j
+
+print(loops())
+
+def gen():
+    for x in range(3):
+        y = x + 1
+        yield lambda: (x, y)
+
+print([g() for g in list(gen())])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[0, 2, 1, 2, 2, 2]\n([(2, 4), (2, 4), (2, 4)], 6, 3)\n[(2, 3), (2, 3), (2, 3)]\n"
+    );
+}

@@ -75,18 +75,28 @@ impl Interpreter {
                 condition,
                 body,
                 label,
-            } => loop {
-                let holds = self.expression(code, condition, scope)?;
-                if !self.truth(&holds)? {
-                    break;
+            } => {
+                // The scope of a turn that nothing kept is the next turn's.
+                let mut spare = None;
+                loop {
+                    let holds = self.expression(code, condition, scope)?;
+                    if !self.truth(&holds)? {
+                        break;
+                    }
+                    if body.is_empty() {
+                        continue;
+                    }
+                    let inner = Scope::turn(scope, spare.take(), None);
+                    let flow = self.block(code, body, &inner)?;
+                    spare = Scope::spent(inner);
+                    match flow {
+                        Flow::Normal => {}
+                        flow if flow.breaks(label.as_deref()) => break,
+                        flow if flow.continues(label.as_deref()) => {}
+                        other => return Ok(other),
+                    }
                 }
-                match self.nested(code, body, scope)? {
-                    Flow::Normal => {}
-                    flow if flow.breaks(label.as_deref()) => break,
-                    flow if flow.continues(label.as_deref()) => {}
-                    other => return Ok(other),
-                }
-            },
+            }
             Statement::ForEach {
                 name,
                 iterable,
@@ -95,10 +105,13 @@ impl Interpreter {
             } => {
                 let iterable = self.expression(code, iterable, scope)?;
                 let mut steps = self.steps(&iterable)?;
+                // The scope of a turn that nothing kept is the next turn's.
+                let mut spare = None;
                 while let Some(element) = self.step(&mut steps)? {
-                    let inner = Scope::child(scope);
-                    inner.define(name, element);
-                    match self.block(code, body, &inner)? {
+                    let inner = Scope::turn(scope, spare.take(), Some((name, element)));
+                    let flow = self.block(code, body, &inner)?;
+                    spare = Scope::spent(inner);
+                    match flow {
                         Flow::Normal => {}
                         flow if flow.breaks(label.as_deref()) => break,
                         flow if flow.continues(label.as_deref()) => {}

@@ -134,6 +134,7 @@ impl Exceptions {
                     bases,
                     members: RefCell::new(members),
                     constructor: Rc::from("__init__"),
+                    resolution: Default::default(),
                 }),
             );
         }

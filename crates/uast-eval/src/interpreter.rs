@@ -317,8 +317,8 @@ impl Interpreter {
         match callee {
             Value::Function(closure) => self.call_closure(closure, arguments),
             Value::Native(native) => {
-                let body = native.body.clone();
-                body(self, arguments)
+                let native = native.clone();
+                (native.body)(self, arguments)
             }
             Value::Method(method) => {
                 let mut arguments = arguments;

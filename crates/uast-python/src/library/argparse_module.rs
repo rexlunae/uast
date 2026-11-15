@@ -24,6 +24,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         bases: vec![exceptions.classes["Exception"].clone()],
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
+        resolution: Default::default(),
     });
     let mut entries: Vec<(&str, Value)> = vec![
         ("ArgumentParser", native("ArgumentParser", parser)),
