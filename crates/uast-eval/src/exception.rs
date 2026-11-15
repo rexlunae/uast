@@ -33,6 +33,25 @@ impl Exception {
         }
     }
 
+    /// The program ending where it is with `status`
+    /// ([`ErrorKind::Ended`]): it passes every handler and `finally` body
+    /// on its way out.
+    pub fn ended(status: i128) -> Self {
+        Self {
+            value: Value::Int(status),
+            kind: Some(ErrorKind::Ended),
+            message: format!("ended with status {status}"),
+            trace: vec![],
+            open: true,
+        }
+    }
+
+    /// Whether this is the program ending where it is, which nothing
+    /// handles.
+    pub fn ends(&self) -> bool {
+        self.kind == Some(ErrorKind::Ended)
+    }
+
     /// Notes byte `at` of the file of the module `scope` is in as the next
     /// place it came up through.
     pub(crate) fn note(&mut self, scope: &Scope, at: u64) {

@@ -1,4 +1,4 @@
-use crate::library::{Environment, FileStatus, InputWanted, RunRequest, RunResult};
+use crate::library::{Environment, FileStatus, InputWanted, RunInput, RunRequest, RunResult};
 use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -276,7 +276,8 @@ impl Environment for RealEnvironment {
     }
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
         use std::process::{Command, Stdio};
-        let Some((program, arguments)) = request.argv.split_first() else {
+        let (Some(file), Some((name, arguments))) = (request.file(), request.argv.split_first())
+        else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "no program to run",
@@ -289,20 +290,24 @@ impl Environment for RealEnvironment {
         // (glibc holds every malloc arena across fork; the page tables are
         // copied and every page made copy-on-write): with sixteen platforms'
         // builds evaluating at once, each pkg-config call held them all.
-        let found = find_program(
-            program,
-            request.variables.as_deref(),
-            request.cwd.as_deref(),
-        )?;
+        let found = find_program(file, request.variables.as_deref(), request.cwd.as_deref())?;
         let mut command = Command::new(&found);
+        // The program is told the name it was given, whatever file it is.
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            command.arg0(program);
+            command.arg0(name);
         }
+        // Input that is inherited is this process's own, read on from
+        // where it is; any other is written to a pipe.
+        let (stdin, input) = match &request.input {
+            RunInput::Nothing => (Stdio::piped(), Vec::new()),
+            RunInput::Given(input) => (Stdio::piped(), input.clone()),
+            RunInput::Inherited => (Stdio::inherit(), Vec::new()),
+        };
         command
             .args(arguments)
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(cwd) = &request.cwd {
@@ -317,7 +322,6 @@ impl Environment for RealEnvironment {
         // Input is written from another thread, so that a program writing
         // much output before reading all its input cannot block on us.
         let stdin = child.stdin.take();
-        let input = request.input.clone().unwrap_or_default();
         let writer = std::thread::spawn(move || match stdin {
             Some(mut stdin) => stdin.write_all(&input),
             None => Ok(()),
@@ -523,12 +527,32 @@ fn may_run(path: &std::path::Path) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{RealEnvironment, find_program};
-    use crate::library::{Environment, RunRequest};
+    use crate::library::{Environment, RunInput, RunRequest};
     use std::os::unix::fs::PermissionsExt;
 
     fn script(path: &std::path::Path, mode: u32) {
         std::fs::write(path, "#!/bin/sh\necho \"ran in $(pwd)\"\n").unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The file run and the name it is told are two things, and the
+    /// input given is what it reads.
+    #[test]
+    fn a_program_is_told_the_name_it_is_given_and_reads_its_input() {
+        let run = RealEnvironment
+            .run(&RunRequest {
+                argv: vec![
+                    "another name".into(),
+                    "-c".into(),
+                    "echo \"$0\"; cat".into(),
+                ],
+                program: Some("/bin/sh".into()),
+                input: RunInput::Given(b"read\n".to_vec()),
+                ..RunRequest::default()
+            })
+            .unwrap();
+        assert_eq!(run.status, 0, "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "another name\nread\n");
     }
 
     #[test]
@@ -550,8 +574,8 @@ mod tests {
             .run(&RunRequest {
                 argv: vec!["tool".into()],
                 cwd: Some(cwd.clone()),
-                input: None,
                 variables: Some(variables.clone()),
+                ..RunRequest::default()
             })
             .unwrap();
         assert_eq!(run.status, 0, "{}", String::from_utf8_lossy(&run.stderr));
@@ -578,8 +602,8 @@ mod tests {
             .run(&RunRequest {
                 argv: vec!["tool".into()],
                 cwd: Some(cwd.clone()),
-                input: None,
                 variables: Some(blocked),
+                ..RunRequest::default()
             })
             .unwrap_err();
         assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);

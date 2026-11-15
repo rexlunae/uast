@@ -564,7 +564,7 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
     }
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
         if self.map.is_confined() {
-            let program = request.argv.first().cloned().unwrap_or_default();
+            let program = request.file().unwrap_or_default().to_string();
             self.escaped.borrow_mut().insert(program.clone());
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -573,13 +573,16 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         }
         let mut request = request.clone();
         let cwd = self.virtual_path(request.cwd.as_deref().unwrap_or("."));
-        for (index, argument) in request.argv.iter_mut().enumerate() {
-            if index == 0 && argument.contains('/') {
-                // The program, found from the directory it runs in; one
-                // the machine has outside the tree is run as it is.
-                let program = normpath(&join(&[cwd.clone(), argument.clone()]));
-                *argument = self.map.real(&program);
-            } else if argument.starts_with('/')
+        // The program, found from the directory it runs in; one the
+        // machine has outside the tree is run as it is.
+        if let Some(file) = request.file_mut()
+            && file.contains('/')
+        {
+            let program = normpath(&join(&[cwd.clone(), file.clone()]));
+            *file = self.map.real(&program);
+        }
+        for argument in request.argv.iter_mut().skip(1) {
+            if argument.starts_with('/')
                 && let Some(real) = self.map.lookup(argument)
             {
                 *argument = real;
