@@ -69,6 +69,15 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
                 collect(argument, false, out);
             }
         }
+        ExpressionKind::FunctionAddress { .. } => {}
+        ExpressionKind::CallAddress {
+            address, arguments, ..
+        } => {
+            collect(address, false, out);
+            for argument in arguments {
+                collect(argument, false, out);
+            }
+        }
         ExpressionKind::Convert { value, .. } => collect(value, false, out),
         ExpressionKind::Load { address, .. } => collect(address, false, out),
         ExpressionKind::Field { .. }
@@ -382,7 +391,17 @@ impl Retyper {
                     }
                 }
             }
-            ExpressionKind::Literal(_) | ExpressionKind::Name(_) => {}
+            ExpressionKind::Literal(_)
+            | ExpressionKind::Name(_)
+            | ExpressionKind::FunctionAddress { .. } => {}
+            ExpressionKind::CallAddress {
+                address, arguments, ..
+            } => {
+                Self::calls(address, parameters);
+                for argument in arguments.iter_mut() {
+                    Self::calls(argument, parameters);
+                }
+            }
             ExpressionKind::Binary { left, right, .. } => {
                 Self::calls(left, parameters);
                 Self::calls(right, parameters);

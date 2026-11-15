@@ -1,0 +1,119 @@
+//! A function named where a pointer to a function or a reference to one
+//! is initialized: the one of those the name finds whose type is the
+//! target's, a template's arguments deduced from it.
+
+use std::rc::Rc;
+
+use super::{Category, Context, EntityId, EntityKind, Env, Sema, Type, TypeId};
+
+impl Sema {
+    /// The function type a pointer or reference of type `target`, or
+    /// `target` itself, is or points or refers to.
+    pub(crate) fn function_target(&mut self, target: TypeId) -> Option<TypeId> {
+        let c = self.canonical(target);
+        let c = self.unqualified(c);
+        let inner = match self.ty(c).clone() {
+            Type::Pointer(i) | Type::LValueReference(i) | Type::RValueReference(i) => i,
+            Type::Function { .. } => c,
+            _ => return None,
+        };
+        let i = self.canonical(inner);
+        let i = self.unqualified(i);
+        matches!(self.ty(i), Type::Function { .. }).then_some(i)
+    }
+
+    /// Whether two function types are the same: their results, their
+    /// parameters without top-level qualifiers, and whether they take
+    /// more.
+    fn same_function_type(&mut self, a: TypeId, b: TypeId) -> bool {
+        let shape = |s: &mut Sema, t: TypeId| {
+            let c = s.canonical(t);
+            let Type::Function {
+                result,
+                parameters,
+                variadic,
+            } = s.ty(c).clone()
+            else {
+                return None;
+            };
+            let parameters: Vec<TypeId> = parameters
+                .iter()
+                .map(|p| {
+                    let c = s.canonical(*p);
+                    s.unqualified(c)
+                })
+                .collect();
+            Some((s.canonical(result), parameters, variadic))
+        };
+        let (x, y) = (shape(self, a), shape(self, b));
+        x.is_some() && x == y
+    }
+
+    /// The type of function `f`.
+    pub(crate) fn function_type(&mut self, f: EntityId) -> Option<TypeId> {
+        self.function_type_of(f, None)
+    }
+
+    /// The type of function `f` with template arguments `env`.
+    fn function_type_of(&mut self, f: EntityId, env: Option<Rc<Env>>) -> Option<TypeId> {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return None;
+        };
+        let ctx = Context::new(f, env.or_else(|| self.env_of(f)));
+        Some(self.resolve_type(&func.ty, &ctx))
+    }
+
+    /// The function of `candidates` that a pointer or reference of type
+    /// `target` takes when initialized from their name, with its template
+    /// arguments: one of the type the target points or refers to, a
+    /// function that is not a template before one that is.
+    pub(crate) fn resolve_overloaded(
+        &mut self,
+        candidates: &[EntityId],
+        target: TypeId,
+    ) -> Option<(EntityId, Option<Rc<Env>>)> {
+        let want = self.function_target(target)?;
+        let Type::Function { parameters, .. } = self.ty(want).clone() else {
+            return None;
+        };
+        let template = |s: &Sema, f: EntityId| s.parameters_of(f).is_some_and(|p| !p.is_empty());
+        for &f in candidates {
+            if template(self, f) {
+                continue;
+            }
+            let env = self.env_of(f);
+            if let Some(t) = self.function_type_of(f, env.clone())
+                && self.same_function_type(t, want)
+            {
+                return Some((f, env));
+            }
+        }
+        // A template's arguments deduced as from a call with arguments of
+        // the target's parameter types.
+        let args: Vec<(TypeId, Category)> = parameters
+            .iter()
+            .map(|p| {
+                let c = self.canonical(*p);
+                match *self.ty(c) {
+                    Type::LValueReference(r) => (r, Category::LValue),
+                    Type::RValueReference(r) => (r, Category::XValue),
+                    _ => (*p, Category::PRValue),
+                }
+            })
+            .collect();
+        for &f in candidates {
+            if !template(self, f) {
+                continue;
+            }
+            let Some((_, _, env)) = self.viable(f, None, &args) else {
+                continue;
+            };
+            if let Some(t) = self.function_type_of(f, env.clone())
+                && self.same_function_type(t, want)
+            {
+                return Some((f, env));
+            }
+        }
+        None
+    }
+}

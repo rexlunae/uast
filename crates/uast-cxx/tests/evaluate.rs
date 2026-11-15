@@ -2546,6 +2546,57 @@ int main() {
 }
 
 #[test]
+fn functions_as_values_and_calls_through_pointers() {
+    // A function's name where a pointer or reference to a function is
+    // initialized; a template deduced from the pointer's type, as
+    // `stream << std::endl` deduces `endl`; calls through pointers kept
+    // in variables, members and arrays; results of class type.
+    same(
+        "function_pointers",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 23 + k) % 100003; }
+template <class C> struct Stream {
+    int written = 0;
+    Stream& operator<<(int v) { written = written * 10 + v; return *this; }
+    Stream& operator<<(Stream& (*manipulator)(Stream&)) { return manipulator(*this); }
+};
+template <class C> Stream<C>& endl(Stream<C>& s) { s.written = s.written * 10 + 9; note(1); return s; }
+int twice(int x) { return x * 2; }
+int square(int x) { return x * x; }
+int apply(int (*f)(int), int v) { return f(v) + 1; }
+int apply_ref(int (&f)(int), int v) { return f(v) + 2; }
+struct Pair { int a, b; };
+Pair make(int x) { Pair p{x, x + 1}; return p; }
+struct Table { int (*op)(int); int bias; };
+void hello() { note(7); }
+int main() {
+    int r = 0;
+    Stream<char> s;
+    s << 3 << endl << 4;
+    r += s.written;
+    r += apply(twice, 5) + apply(&square, 4) + apply_ref(square, 3);
+    int (*f)(int) = twice;
+    r += f(10) + (*f)(1);
+    f = &square;
+    r += f(6);
+    Table t[2] = {{twice, 1}, {square, 2}};
+    for (int i = 0; i < 2; i++) r += t[i].op(i + 3) + t[i].bias;
+    Pair (*m)(int) = make;
+    Pair p = m(8);
+    r += p.a + p.b;
+    void (*h)() = hello;
+    if (h != nullptr) h();
+    int (*none)(int) = nullptr;
+    if (!none) r += 1;
+    r += (f == &square) + (f != twice) * 2;
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn streams_shaped_as_libcxx_lays_them_out_run() {
     // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
     // stream deriving from it with a buffer member, `iostream` joining

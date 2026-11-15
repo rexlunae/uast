@@ -18,6 +18,20 @@ impl Body<'_, '_> {
         match op {
             Operand::Value(_, t) => Ok((*t, Category::PRValue)),
             Operand::Object(_, t, c) => Ok((*t, *c)),
+            // A function's name: the candidates, which the parameter's
+            // type chooses among.
+            Operand::Overload {
+                candidates,
+                explicit: None,
+                object: None,
+                ..
+            } => {
+                let t = self
+                    .p
+                    .sema
+                    .intern(Type::Overloaded(Rc::from(candidates.as_slice())));
+                Ok((t, Category::PRValue))
+            }
             Operand::Overload { .. } => {
                 Err(self.unsupported(at, "a function passed as an argument"))
             }
@@ -41,6 +55,10 @@ impl Body<'_, '_> {
             object,
         } = callee
         else {
+            // A pointer to a function, or a function it points to.
+            if let Some((address, function)) = self.called_address(callee, at)? {
+                return self.call_address(address, function, args, at, out);
+            }
             return Err(LowerError::at(
                 at,
                 "a call of something that is not a function",
@@ -538,7 +556,7 @@ impl Body<'_, '_> {
     /// The type an argument of type `a` to a C function's `...` is passed
     /// as: an array as a pointer to its first element, `float` as
     /// `double`, a small integer or enumeration promoted.
-    fn vararg_type(&mut self, a: &Operand, at: usize) -> Result<TypeId> {
+    pub(crate) fn vararg_type(&mut self, a: &Operand, at: usize) -> Result<TypeId> {
         let t = match a {
             Operand::Value(_, t) | Operand::Object(_, t, _) => *t,
             _ => return Err(self.unsupported(at, "a function or type passed to `...`")),
@@ -572,7 +590,7 @@ impl Body<'_, '_> {
     }
 
     /// An argument as a parameter of type `pt` takes it.
-    fn argument(
+    pub(crate) fn argument(
         &mut self,
         a: Operand,
         pt: TypeId,
@@ -581,6 +599,18 @@ impl Body<'_, '_> {
     ) -> Result<Expression> {
         let a = match a {
             Operand::Braced(items, _) => self.list_argument(items, pt, at, out)?,
+            // A function's name, for a pointer or reference to a function:
+            // the address of the one of its type.
+            Operand::Overload {
+                candidates,
+                object: None,
+                ..
+            } if self.p.sema.function_target(pt).is_some() => {
+                let (address, _) = self
+                    .overload_for(&candidates, pt, at)?
+                    .expect("a function target");
+                return Ok(address);
+            }
             a => a,
         };
         let c = self.p.sema.canonical(pt);

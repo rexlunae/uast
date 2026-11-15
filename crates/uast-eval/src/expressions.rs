@@ -133,7 +133,22 @@ impl Interpreter {
                 }
                 Value::map(map)
             }
-            K::Function { name } => self.closure(code, name, scope)?,
+            K::Function { name } | K::FunctionAddress { name } => {
+                self.closure(code, name, scope)?
+            }
+            // Outside memory, a function's address is the function.
+            K::CallAddress {
+                address, arguments, ..
+            } => {
+                let callee = self.expression(code, address, scope)?;
+                let arguments: Vec<uast_semantic::Argument> = arguments
+                    .iter()
+                    .cloned()
+                    .map(uast_semantic::Argument::Positional)
+                    .collect();
+                let arguments = self.arguments(code, &arguments, scope)?;
+                self.call(&callee, arguments)?
+            }
             K::Invoke { callee, arguments } => {
                 let callee = self.expression(code, callee, scope)?;
                 let arguments = self.arguments(code, arguments, scope)?;

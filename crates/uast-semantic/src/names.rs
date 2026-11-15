@@ -19,6 +19,15 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
                 each(argument, visit);
             }
         }
+        ExpressionKind::FunctionAddress { .. } => {}
+        ExpressionKind::CallAddress {
+            address, arguments, ..
+        } => {
+            each(address, visit);
+            for argument in arguments {
+                each(argument, visit);
+            }
+        }
         ExpressionKind::Convert { value, .. } => each(value, visit),
         ExpressionKind::Load { address, .. } => each(address, visit),
         ExpressionKind::Field { value, .. } => each(value, visit),
@@ -243,6 +252,15 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
         }
         ExpressionKind::Unary { operand, .. } => substitute(operand, name, value),
         ExpressionKind::Call { arguments, .. } => {
+            for argument in arguments {
+                substitute(argument, name, value);
+            }
+        }
+        ExpressionKind::FunctionAddress { .. } => {}
+        ExpressionKind::CallAddress {
+            address, arguments, ..
+        } => {
+            substitute(address, name, value);
             for argument in arguments {
                 substitute(argument, name, value);
             }

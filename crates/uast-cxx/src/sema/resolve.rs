@@ -1072,6 +1072,7 @@ impl Sema {
             | Type::Decltype(_) => true,
             Type::Builtin(_) | Type::Record(_) | Type::Enum(_) | Type::Unknown(_) => false,
             Type::InitList(items) => items.iter().any(|(i, _)| self.is_dependent(*i)),
+            Type::Overloaded(_) => false,
             Type::Qualified { inner, .. }
             | Type::Pointer(inner)
             | Type::LValueReference(inner)

@@ -652,3 +652,73 @@ fn a_parameter_s_cell_ends_with_its_call() {
         error.value
     );
 }
+
+#[test]
+fn functions_are_called_through_their_addresses() {
+    let parameter = |n: &str, value_type| Parameter {
+        name: n.into(),
+        value_type,
+        span: Span::EMPTY,
+        default: None,
+        kind: Default::default(),
+    };
+    let twice = function(
+        "twice",
+        vec![parameter("x", int32())],
+        int32(),
+        vec![Statement::Return {
+            value: e(K::Binary {
+                op: BinaryOp::Multiply,
+                left: Box::new(name("x")),
+                right: Box::new(fixed(2, 32, Signedness::Signed)),
+            }),
+        }],
+    );
+    let store = function(
+        "store",
+        vec![parameter("p", ValueType::Pointer), parameter("v", int32())],
+        ValueType::Unit,
+        vec![Statement::Store {
+            address: name("p"),
+            value: name("v"),
+            order: None,
+        }],
+    );
+    let address = |f: &str| e(K::FunctionAddress { name: f.into() });
+    let program = Program {
+        functions: vec![twice, store],
+        body: vec![
+            let_("slot", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            let_("f", Some(ValueType::Pointer), address("twice")),
+            Statement::Evaluate {
+                value: e(K::CallAddress {
+                    address: Box::new(address("store")),
+                    arguments: vec![
+                        e(K::Address(Place {
+                            root: "slot".into(),
+                            path: vec![],
+                        })),
+                        fixed(5, 32, Signedness::Signed),
+                    ],
+                    return_type: ValueType::Unit,
+                }),
+            },
+            let_(
+                "result",
+                None,
+                e(K::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(e(K::CallAddress {
+                        address: Box::new(name("f")),
+                        arguments: vec![fixed(21, 32, Signedness::Signed)],
+                        return_type: int32(),
+                    })),
+                    right: Box::new(name("slot")),
+                }),
+            ),
+        ],
+        ..Program::default()
+    };
+    assert!(needs(&program));
+    assert!(matches!(run(program).unwrap(), Value::Int(47)));
+}

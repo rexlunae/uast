@@ -293,7 +293,20 @@ impl Inference {
                 self.expression(value);
                 Some(self.var(Some(*value_type)))
             }
-            ExpressionKind::Address(_) => Some(self.var(Some(ValueType::Pointer))),
+            ExpressionKind::Address(_) | ExpressionKind::FunctionAddress { .. } => {
+                Some(self.var(Some(ValueType::Pointer)))
+            }
+            ExpressionKind::CallAddress {
+                address,
+                arguments,
+                return_type,
+            } => {
+                self.expression(address);
+                for argument in arguments {
+                    self.expression(argument);
+                }
+                Some(self.var(Some(*return_type)))
+            }
             // Dynamic expressions have no static type to infer.
             ExpressionKind::Map { .. }
             | ExpressionKind::Tuple { .. }

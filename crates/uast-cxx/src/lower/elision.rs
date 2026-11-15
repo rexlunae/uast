@@ -62,6 +62,14 @@ fn replace(e: &mut Expression, binding: &str, target: &Expression) {
                 replace(a, binding, target);
             }
         }
+        K::CallAddress {
+            address, arguments, ..
+        } => {
+            replace(address, binding, target);
+            for a in arguments {
+                replace(a, binding, target);
+            }
+        }
         K::Convert { value, .. } => replace(value, binding, target),
         K::Load { address, .. } => replace(address, binding, target),
         _ => {}

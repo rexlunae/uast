@@ -613,7 +613,7 @@ impl Sema {
     /// Whether a function can be called with arguments: how well each
     /// argument converts (0 exact, 1 promotion, 2 conversion, 3
     /// user-defined, 4 ellipsis), and its result type.
-    fn viable(
+    pub(crate) fn viable(
         &mut self,
         f: EntityId,
         explicit: Option<&[Arg]>,
@@ -807,6 +807,11 @@ impl Sema {
         let (at, category) = a;
         if let Type::InitList(items) = self.ty(at).clone() {
             return self.deduce_list(p, &items, params, b);
+        }
+        // A function's name deduces nothing: its parameter is deduced from
+        // the other arguments, and then chooses the function.
+        if let Type::Overloaded(_) = self.ty(at) {
+            return true;
         }
         let pc = match *self.ty(p) {
             Type::Elaborated { named, .. } => named,
@@ -1039,6 +1044,11 @@ impl Sema {
     /// how a reference binding or pointer conversion qualifies: see
     /// [`qualification`](Self::qualification).
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
+        // A function's name, for a pointer or reference to a function of
+        // its type: an exact match.
+        if let Type::Overloaded(candidates) = self.ty(a.0).clone() {
+            return self.resolve_overloaded(&candidates, p).map(|_| 0);
+        }
         if let Type::InitList(items) = self.ty(a.0).clone() {
             let r = self.list_rank(p, &items)?;
             let target = self.list_target(p);

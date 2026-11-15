@@ -102,9 +102,16 @@ fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Zero(_)
         | K::Address(_)
         | K::Function { .. }
+        | K::FunctionAddress { .. }
         | K::Import { .. }
         | K::Namespace { .. }
         | K::Bound { .. } => {}
+        K::CallAddress {
+            address, arguments, ..
+        } => {
+            visit(address);
+            arguments.iter().for_each(visit);
+        }
         K::Binary { left, right, .. } => {
             visit(left);
             visit(right);

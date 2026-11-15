@@ -245,7 +245,9 @@ pub(crate) fn label(name: &str) -> S {
 fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> bool {
     fn expression(e: &Expression, u: &HashSet<String>) -> bool {
         match &e.kind {
-            K::Load { .. } => true,
+            // A call through an address may reach any function.
+            K::Load { .. } | K::CallAddress { .. } => true,
+            K::FunctionAddress { .. } => false,
             K::Call {
                 function,
                 arguments,

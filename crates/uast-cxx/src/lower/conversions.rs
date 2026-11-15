@@ -243,6 +243,11 @@ impl Body<'_, '_> {
                         let p = self.p.sema.intern(Type::Pointer(element));
                         Ok((self.address(&place), p))
                     }
+                    // A function is its address.
+                    Type::Function { .. } => {
+                        let p = self.p.sema.intern(Type::Pointer(u));
+                        Ok((self.address(&place), p))
+                    }
                     _ => {
                         let e = self.load(&place, t, at)?;
                         let t = self.p.sema.unqualified(c);
@@ -250,7 +255,14 @@ impl Body<'_, '_> {
                     }
                 }
             }
-            Operand::Overload { .. } => Err(self.unsupported(at, "a function used as a value")),
+            Operand::Overload {
+                candidates,
+                object: None,
+                ..
+            } => self.sole_function(&candidates, at),
+            Operand::Overload { .. } => {
+                Err(self.unsupported(at, "a member function used as a value"))
+            }
             Operand::Type(_) => Err(LowerError::at(at, "a type where a value is expected")),
             Operand::Braced(..) => Err(self.unsupported(at, "a braced list as a value")),
         }
@@ -279,6 +291,17 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        // A function's name, for a pointer to a function: the address of
+        // the one of its type.
+        if let Operand::Overload {
+            candidates,
+            object: None,
+            ..
+        } = &op
+            && let Some((address, pointer)) = self.overload_for(candidates, to, at)?
+        {
+            return Ok(Operand::Value(address, pointer));
+        }
         let Operand::Object(place, t, category) = &op else {
             return Ok(op);
         };
