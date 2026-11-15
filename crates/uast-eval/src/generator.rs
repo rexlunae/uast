@@ -7,6 +7,7 @@
 //! anywhere, however deep in the evaluator, so nothing about the
 //! evaluator has to be written to be resumable.
 
+use crate::edge::Edge;
 use crate::stack;
 use crate::{Arguments, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
 use crate::{Resume, Resumed, Steps};
@@ -66,6 +67,14 @@ pub struct Generator {
     calls: RefCell<Vec<Rc<crate::Scope>>>,
     /// Its stack's limit while it is stopped.
     limit: Cell<Option<usize>>,
+    /// What its body set aside to go on with when it is resumed (the
+    /// generator a `yield from` gives the values of), innermost last. It
+    /// is kept here and not on the body's stack, so that the collector
+    /// sees it.
+    aside: RefCell<Vec<Value>>,
+    /// The function its body runs, until it has finished. It is kept
+    /// here and not on the body's stack, so that the collector sees it.
+    function: RefCell<Option<Value>>,
     /// The function it runs, for messages.
     pub name: String,
 }
@@ -84,6 +93,40 @@ impl Generator {
     /// Whether it has been resumed at all.
     pub fn started(&self) -> bool {
         self.started.get()
+    }
+
+    /// What it holds that the collector can follow, each given to `out`:
+    /// the function it runs and, while it is stopped, the scopes of its
+    /// body's calls and the exceptions being handled there. `None` while
+    /// its body is running, when what it holds is on the running stack.
+    pub(crate) fn edges(&self, out: &mut dyn FnMut(Edge)) -> Option<()> {
+        if self.running() {
+            return None;
+        }
+        if let Some(function) = &*self.function.try_borrow().ok()? {
+            out(Edge::Value(function));
+        }
+        for value in self.aside.try_borrow().ok()?.iter() {
+            out(Edge::Value(value));
+        }
+        for scope in self.calls.try_borrow().ok()?.iter() {
+            out(Edge::Frame(scope));
+        }
+        for exception in self.handling.try_borrow().ok()?.iter() {
+            out(Edge::Value(&exception.value));
+        }
+        Some(())
+    }
+
+    /// Lets go of the function, once the body has finished or will never
+    /// run.
+    fn finish(&self) {
+        if let Ok(mut function) = self.function.try_borrow_mut() {
+            function.take();
+        }
+        if let Ok(mut aside) = self.aside.try_borrow_mut() {
+            aside.clear();
+        }
     }
 }
 
@@ -114,12 +157,23 @@ impl Interpreter {
             // SAFETY: the interpreter resuming the body is borrowed for as
             // long as the body runs, and the body runs only inside resume.
             let interpreter = unsafe { &mut *interpreter };
-            if let Some(generator) = interpreter.running.last() {
-                generator.yielder.set(yielder);
-            }
-            match first {
-                Resume::Throw(e) => Err(e),
-                Resume::Send(_) => interpreter.call(&function, Arguments::new(vec![])),
+            let Some(generator) = interpreter.running.last() else {
+                return Err(interpreter.error(
+                    ErrorKind::Runtime,
+                    "a generator's body was run by nothing resuming it",
+                ));
+            };
+            generator.yielder.set(yielder);
+            // SAFETY: the generator is held by whoever resumes it for as
+            // long as its body runs, and the function is taken out of it
+            // only once the body has finished or before it starts.
+            let function = unsafe { &*generator.function.as_ptr() };
+            match (first, function) {
+                (Resume::Throw(e), _) => Err(e),
+                (Resume::Send(_), Some(function)) => {
+                    interpreter.call(function, Arguments::new(vec![]))
+                }
+                (Resume::Send(_), None) => Ok(Value::None),
             }
         });
         Ok(Value::Opaque(Rc::new(Generator {
@@ -129,6 +183,8 @@ impl Interpreter {
             handling: RefCell::new(vec![]),
             calls: RefCell::new(vec![]),
             limit: Cell::new(Some(limit)),
+            aside: RefCell::new(vec![]),
+            function: RefCell::new(Some(function)),
             name: name.to_string(),
         })))
     }
@@ -180,6 +236,7 @@ impl Interpreter {
                 if let Some(finished) = body.take() {
                     give_back(finished.into_stack());
                 }
+                generator.finish();
                 match result {
                     // The body's own "no more elements" is a failure, not
                     // its end: callers would take it for the end.
@@ -211,6 +268,30 @@ impl Interpreter {
         }
     }
 
+    /// Sets `value` aside in the generator running now, for its body to go
+    /// on with after it is resumed ([`aside`](Self::aside)) without keeping
+    /// it on its stack, where the collector cannot see it. Gives the value
+    /// back when no generator is running.
+    pub fn set_aside(&mut self, value: Value) -> Result<(), Value> {
+        match self.running.last() {
+            Some(generator) => {
+                generator.aside.borrow_mut().push(value);
+                Ok(())
+            }
+            None => Err(value),
+        }
+    }
+
+    /// What the generator running now last set aside.
+    pub fn aside(&self) -> Option<Value> {
+        self.running.last()?.aside.borrow().last().cloned()
+    }
+
+    /// Lets go of what the generator running now last set aside.
+    pub fn take_aside(&mut self) -> Option<Value> {
+        self.running.last()?.aside.borrow_mut().pop()
+    }
+
     /// Finishes `generator` without its body running further when it has not
     /// started, and otherwise raises `exit` where it stopped: what the body
     /// raises comes back (the caller decides which mean it closed), and a
@@ -221,6 +302,7 @@ impl Interpreter {
                 let outer = stack::replace_limit(generator.limit.get());
                 body.take();
                 stack::replace_limit(outer);
+                generator.finish();
             }
             return Ok(());
         }

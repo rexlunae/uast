@@ -31,7 +31,9 @@ pub(crate) fn natives(m: &mut Map) {
     m.insert_str(
         "$yield",
         native("$yield", |i, a| {
-            let value = a.positional.first().cloned().unwrap_or(Value::None);
+            // Nothing of the value stays on this stack while it is
+            // stopped, where the collector cannot see it.
+            let value = a.positional.into_iter().next().unwrap_or(Value::None);
             i.suspend(value)
         }),
     );
@@ -52,22 +54,49 @@ fn is(i: &mut Interpreter, value: &Value, class: &str) -> bool {
 /// it returns.
 fn yield_from(i: &mut Interpreter, a: Arguments) -> Outcome {
     let iterable = arg(i, &a, 0, "iterable")?;
-    let Some(inner) = generator_of(&iterable) else {
+    drop(a);
+    if generator_of(&iterable).is_none() {
         let mut steps = i.steps(&iterable)?;
+        drop(iterable);
         while let Some(value) = i.step(&mut steps)? {
             i.suspend(value)?;
         }
         return Ok(Value::None);
+    }
+    // The generator is kept by the one running, not here: this one's
+    // stack is not seen by the collector while it is stopped.
+    if let Err(iterable) = i.set_aside(iterable) {
+        // No generator is running: giving the first value says so.
+        let inner = generator_of(&iterable);
+        return delegate(i, &mut || inner.clone());
+    }
+    let result = delegate(i, &mut || None);
+    i.take_aside();
+    result
+}
+
+/// Gives each value the generator set aside gives (or the one `outside`
+/// names, when none is running to set it aside in).
+fn delegate(i: &mut Interpreter, outside: &mut dyn FnMut() -> Option<Rc<Generator>>) -> Outcome {
+    let inner = |i: &mut Interpreter, outside: &mut dyn FnMut() -> Option<Rc<Generator>>| {
+        outside().or_else(|| i.aside().as_ref().and_then(generator_of))
     };
     let mut input = Resume::Send(Value::None);
     loop {
-        match i.resume(&inner, input)? {
+        let Some(generator) = inner(i, outside) else {
+            return Ok(Value::None);
+        };
+        let resumed = i.resume(&generator, input)?;
+        drop(generator);
+        match resumed {
             Resumed::Returned(value) => return Ok(value),
             Resumed::Yielded(value) => {
                 input = match i.suspend(value) {
                     Ok(sent) => Resume::Send(sent),
                     Err(e) if is(i, &e.value, "GeneratorExit") => {
-                        close(i, &inner)?;
+                        if let Some(generator) = inner(i, outside) {
+                            close(i, &generator)?;
+                        }
                         return Err(e);
                     }
                     Err(e) => Resume::Throw(e),

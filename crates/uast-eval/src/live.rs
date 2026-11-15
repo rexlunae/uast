@@ -1,5 +1,7 @@
 use crate::edge::Edge;
-use crate::{Accessor, BoundMethod, Class, Closure, Host, Map, Native, Object, Scope, Value};
+use crate::{
+    Accessor, BoundMethod, Class, Closure, Generator, Host, Map, Native, Object, Scope, Value,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -36,12 +38,14 @@ impl Live {
     }
 
     /// What it refers to, each reference given to `out` once; what a host
-    /// value holds is asked of `host`. `None` when its contents are
-    /// borrowed for changing now, so that they cannot be read.
+    /// value holds is asked of `host`. `out` answers whether what is
+    /// referred to is a value the collector watches: a map of fields that
+    /// is not has its entries given as its owner's. `None` when its
+    /// contents are borrowed for changing now, so that they cannot be read.
     pub fn edges(
         &self,
         host: &mut dyn Host,
-        out: &mut dyn FnMut(&mut dyn Host, Edge),
+        out: &mut dyn FnMut(&mut dyn Host, Edge) -> bool,
     ) -> Option<()> {
         match self {
             Live::List(l) => {
@@ -61,9 +65,11 @@ impl Live {
                 }
             }
             Live::Object(o) => {
-                for (k, v) in o.fields.try_borrow().ok()?.iter() {
-                    out(host, Edge::Value(k));
-                    out(host, Edge::Value(v));
+                if !out(host, Edge::Fields(&o.fields)) {
+                    for (k, v) in o.fields.try_borrow().ok()?.iter() {
+                        out(host, Edge::Value(k));
+                        out(host, Edge::Value(v));
+                    }
                 }
                 out(host, Edge::Class(&o.class));
             }
@@ -77,9 +83,13 @@ impl Live {
                 }
             }
             Live::Closure(c) => {
-                let fields = c.fields.try_borrow().ok()?;
-                let kept = c.kept.try_borrow().ok()?;
-                for (k, v) in fields.iter().chain(kept.iter()) {
+                if !out(host, Edge::Fields(&c.fields)) {
+                    for (k, v) in c.fields.try_borrow().ok()?.iter() {
+                        out(host, Edge::Value(k));
+                        out(host, Edge::Value(v));
+                    }
+                }
+                for (k, v) in c.kept.try_borrow().ok()?.iter() {
                     out(host, Edge::Value(k));
                     out(host, Edge::Value(v));
                 }
@@ -116,6 +126,11 @@ impl Live {
                     }
                     out(host, Edge::Value(&accessor.doc));
                     return Some(());
+                }
+                if let Some(generator) = o.downcast_ref::<Generator>() {
+                    return generator.edges(&mut |edge| {
+                        out(host, edge);
+                    });
                 }
                 let held = host.held(&Value::Opaque(o.clone())).unwrap_or_default();
                 for v in &held {

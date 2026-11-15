@@ -300,4 +300,51 @@ def t_abc(root):
             return root
     root.extra = B()
 
+def t_dict_held(root):
+    root.extra = (root.__dict__,)
+
+def t_function_dict(root):
+    def f():
+        return root
+    f.tag = root
+    root.extra = [f.__dict__]
+
+def t_iter_used(root):
+    it = iter([root, root.inner])
+    next(it)
+    root.extra = it
+
+def t_gen_in_loop(root):
+    def g():
+        for n in (1, 2, 3):
+            yield root
+    it = g()
+    next(it)
+    root.extra = it
+
+def t_gen_delegating(root):
+    def inner():
+        yield root
+        yield root
+    def outer():
+        yield from inner()
+    it = outer()
+    next(it)
+    root.extra = it
+
+def t_gen_handling(root):
+    def g():
+        try:
+            raise KeyError(root)
+        except KeyError as e:
+            yield e
+    it = g()
+    root.extra = [it, next(it)]
+
+def t_gen_deep(root):
+    g = root.walk()
+    next(g)
+    next(g)
+    next(g)
+    root.extra = g
 

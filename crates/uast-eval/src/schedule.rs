@@ -1,10 +1,14 @@
 //! When the cycle collector runs on its own.
 
-/// When the cycle collector runs while the program goes, in two
+/// When the cycle collector runs while the program goes, in three
 /// generations as Python's own collector does: the values watched since
-/// the last collection are looked at once there are `threshold` of them,
-/// and every watched value once those a young collection kept since the
-/// last full one are a quarter of what that full one kept.
+/// the last collection are looked at once there are `threshold` of them;
+/// those watched since the last full collection once the young
+/// collections kept a quarter of what that full one kept; and every
+/// watched value once a quarter as many again outlived that. A program
+/// that only builds up gains nothing from the middle one, so it is run
+/// while the last collection to look at those values freed a good part
+/// of them, and the full one is run in its place while not.
 pub(crate) struct Schedule {
     /// Whether it runs on its own at all (Python's `gc.enable`).
     pub enabled: bool,
@@ -17,8 +21,19 @@ pub(crate) struct Schedule {
     /// Where in the watched values those watched since the last
     /// collection start.
     pub young: usize,
-    /// How many values young collections kept since the last full one.
+    /// How many values young collections kept since the recent values
+    /// were last collected.
     pub promoted: usize,
+    /// Where in the watched values those watched since the last full
+    /// collection start.
+    pub recent: usize,
+    /// Whether the last collection that looked at the values watched
+    /// since a full one freed at least a quarter of them.
+    pub recent_pays: bool,
+    /// How often each generation was collected, and how many values
+    /// those collections freed: the young one, the one of the values
+    /// watched since a full collection, and the full one.
+    pub collections: [(usize, usize); 3],
     /// How many the last full collection kept.
     pub long_lived: usize,
 }
@@ -31,6 +46,9 @@ impl Default for Schedule {
             allocated: 0,
             young: 0,
             promoted: 0,
+            recent: 0,
+            recent_pays: false,
+            collections: [(0, 0); 3],
             long_lived: 0,
         }
     }
@@ -44,8 +62,30 @@ impl Schedule {
             && i64::try_from(self.allocated).unwrap_or(i64::MAX) >= i64::from(self.threshold)
     }
 
-    /// Whether the collection due should look at every watched value.
-    pub fn full_due(&self) -> bool {
+    /// Whether the collection due should look at every value watched
+    /// since the last full collection, not only the young ones.
+    pub fn recent_due(&self) -> bool {
         self.promoted > self.long_lived / 4
+    }
+
+    /// Notes a collection of `generation` (0 the young one, 2 the full
+    /// one) that freed `freed` values.
+    pub fn collected(&mut self, generation: usize, freed: usize) {
+        if let Some((runs, all)) = self.collections.get_mut(generation) {
+            *runs += 1;
+            *all += freed;
+        }
+    }
+
+    /// Notes that a collection looking at `looked` values watched since
+    /// the last full one freed `freed` values.
+    pub fn looked_at_recent(&mut self, looked: usize, freed: usize) {
+        self.recent_pays = freed.saturating_mul(4) >= looked && freed > 0;
+    }
+
+    /// Whether every watched value should be looked at, `kept` values
+    /// having outlived a collection of those watched since the last time.
+    pub fn full_due(&self, kept: usize) -> bool {
+        kept > self.long_lived / 4
     }
 }

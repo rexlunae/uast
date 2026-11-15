@@ -662,10 +662,10 @@ impl Host for PythonHost {
         if let Some(object) = value.opaque::<Value>() {
             return Some(vec![object.clone()]);
         }
-        // What an iterator has yet to give.
+        // An iterator keeps the elements it has given as well as those
+        // it has yet to give.
         if let Some(iterator) = value.opaque::<crate::library::py_iter::PyIter>() {
-            let next = *iterator.next.try_borrow().ok()?;
-            return Some(iterator.elements.get(next..).unwrap_or_default().to_vec());
+            return Some(iterator.elements.clone());
         }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![

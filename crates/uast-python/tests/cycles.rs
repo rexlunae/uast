@@ -16,11 +16,14 @@ fn watched(shape: &str, count: usize) -> usize {
     ))
 }
 
-/// The shapes whose trees are not freed yet. A generator that has not
-/// finished keeps what its body holds on a stack of its own, where the
-/// collector cannot count it (`chain` is one); an abstract class made for
-/// each tree is kept by its abstract methods.
-const KEPT: &[&str] = &["gen_stored", "chain", "try_finally_gen", "abc"];
+/// The shapes whose trees are not freed yet. An abstract base keeps every
+/// class derived from it (`abc`), and with it the tree a derived class's
+/// method closes over. A generator stopped part way keeps what its body
+/// is in the middle of on a stack of its own, where the collector cannot
+/// count it: the exception whose handler it stopped in (`gen_handling`)
+/// and the elements a loop it stopped in has yet to go through
+/// (`gen_deep`), each of which reaches the tree here.
+const KEPT: &[&str] = &["abc", "gen_handling", "gen_deep"];
 
 /// Every tree is freed once it is let go: what is watched after many of
 /// them is what is watched after a few.
@@ -61,5 +64,24 @@ print(len(held), all(sum(1 for _ in root.walk()) == size for root, size in held)
 print(all(n.outer is c and c.outer is root for root, _ in held for c in root.inner for n in c.inner))
 "#
     ));
-    assert_eq!(out, "54 True\nTrue\n");
+    assert_eq!(out, "61 True\nTrue\n");
+}
+
+/// Generators stopped part way (in a loop, giving another's values, in a
+/// handler, not yet started) go on where they stopped after collections,
+/// and a closure made in one that was itself let go still reads what the
+/// generator's body held.
+#[test]
+fn a_stopped_generator_goes_on_after_collections() {
+    let out = run(include_str!("cycles/stopped.py"));
+    assert_eq!(out, "120\n780 40\n780\n780\n120\n40 ['end', 'end']\n");
+}
+
+/// A program that keeps a lot and then builds one piece after another,
+/// letting each go, has the pieces freed by collections of what it made
+/// lately, which run more often than those of everything it keeps.
+#[test]
+fn what_was_made_lately_is_collected_more_often_than_everything() {
+    let out = run(include_str!("cycles/steady.py"));
+    assert_eq!(out, "131160 True True\n");
 }

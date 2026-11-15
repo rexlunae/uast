@@ -598,6 +598,15 @@ pub(crate) fn gc() -> Map {
                 native("isenabled", |i, _| Ok(Value::Bool(i.collecting()))),
             ),
             (
+                "stats",
+                native("stats", |i, _| {
+                    let stats = i.collections().map(|(runs, freed)| {
+                        Value::tuple(vec![Value::Int(runs as i128), Value::Int(freed as i128)])
+                    });
+                    Ok(Value::tuple(stats.to_vec()))
+                }),
+            ),
+            (
                 "threshold",
                 native("threshold", |i, _| {
                     Ok(Value::Int(i.collect_threshold().0 as i128))
