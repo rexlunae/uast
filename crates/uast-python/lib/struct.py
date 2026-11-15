@@ -37,10 +37,11 @@ def pack_into(format, buffer, offset, *values):
             "pack_into requires a buffer of at least %d bytes for packing %d "
             "bytes at offset %d (actual buffer size is %d)"
             % (at + size, size, at, room))
-    if width == 1:
+    if isinstance(buffer, bytearray):
         buffer[at:at + size] = data
         return
-    # The items the bytes fall in are read as bytes, changed and put back.
+    # An array's slice takes only an array, of bytes as of anything else:
+    # the items the bytes fall in are read as bytes, changed and put back.
     first = at // width
     last = (at + size + width - 1) // width
     held = bytearray(buffer[first:last].tobytes())

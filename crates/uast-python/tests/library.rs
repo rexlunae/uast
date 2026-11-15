@@ -1538,6 +1538,13 @@ try:
     struct.Struct("<z")
 except struct.error as e:
     print("error", e)
+
+# Arrays of bytes are arrays: the bytes go into their items.
+for code in "Bb":
+    small = array.array(code, [0] * 6)
+    struct.pack_into("<H", small, 1, 0x0102)
+    struct.pack_into("<b", small, -1, -3)
+    print(code, small.tolist(), struct.unpack_from("<H", small, 1))
 "#);
     assert_eq!(
         out,
@@ -1566,6 +1573,8 @@ bytearray(b'\x00\x00\x01\x00\x02\x00\x00\x00') (1, 2)
 [(7, 9), (7, 9)]
 >h 6
 error bad char in struct format
+B [0, 2, 1, 0, 0, 253] (258,)
+b [0, 2, 1, 0, 0, -3] (258,)
 "#
     );
 }
