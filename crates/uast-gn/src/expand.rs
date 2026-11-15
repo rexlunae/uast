@@ -101,9 +101,10 @@ impl Loader<'_> {
         let expression = expression.trim();
         let name_end = expression.find(['.', '[']).unwrap_or(expression.len());
         let name = &expression[..name_end];
-        let mut value = self
-            .lookup(frame, scope, name)
-            .ok_or_else(|| self.error_at(frame, id, format!("{name} is not defined")))?;
+        let mut value = match self.lookup(frame, scope, name) {
+            Some(value) => value,
+            None => self.undefined_read(frame, id, name)?,
+        };
         let mut rest = &expression[name_end..];
         while !rest.is_empty() {
             if let Some(after) = rest.strip_prefix('.') {

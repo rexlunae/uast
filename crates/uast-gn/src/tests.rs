@@ -1474,6 +1474,41 @@ source_set("marl") {
 
 /// The root of the build is never left out for another platform: without
 /// it the platform would have nothing, so an assert there (or in a file it
+/// For another platform, a name its build files never define for it reads
+/// as unknown, with a note, and the target is kept (Chromium's
+/// chrome_bundle_tmpl.gni reads `chrome_32_version_code` on Android
+/// riscv64); on this machine it is still an error.
+#[test]
+fn another_platforms_undefined_name_is_unknown() {
+    let hosted = || {
+        let mut host = default_only();
+        host.0.insert(
+            PathBuf::from("/src/BUILD.gn"),
+            "executable(\"app\") {\n  deps = [ \"//chrome:bundle\" ]\n}\n".to_string(),
+        );
+        host.0.insert(
+            PathBuf::from("/src/chrome/BUILD.gn"),
+            "group(\"bundle\") {\n  offset = chrome_32_version_code\n}\n".to_string(),
+        );
+        host
+    };
+    let mut settings = linux();
+    settings.elsewhere = true;
+    let graph = evaluate(settings, &mut hosted()).unwrap();
+    assert_eq!(graph.targets["//:app"].deps, ["//chrome:bundle"]);
+    assert!(graph.targets.contains_key("//chrome:bundle"));
+    let unknown = graph.unknown.join("\n");
+    assert!(
+        unknown.contains("//chrome/BUILD.gn:2:12: chrome_32_version_code is not defined for this platform: going on without it"),
+        "{unknown}"
+    );
+    let error = evaluate(linux(), &mut hosted()).unwrap_err().to_string();
+    assert!(
+        error.contains("chrome_32_version_code is not defined"),
+        "{error}"
+    );
+}
+
 /// imports) fails the platform as on this machine.
 #[test]
 fn another_platforms_root_is_not_left_out() {
