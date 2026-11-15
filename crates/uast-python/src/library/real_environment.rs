@@ -277,7 +277,24 @@ impl Environment for RealEnvironment {
                 "no program to run",
             ));
         };
-        let mut command = Command::new(program);
+        // A program named without a directory is found here, on the PATH
+        // it is given. Rust's standard library runs a program looked up on
+        // a PATH it was handed by fork() rather than posix_spawn(), and
+        // forking a large process that runs many threads stops them all
+        // (glibc holds every malloc arena across fork; the page tables are
+        // copied and every page made copy-on-write): with sixteen platforms'
+        // builds evaluating at once, each pkg-config call held them all.
+        let found = find_program(
+            program,
+            request.variables.as_deref(),
+            request.cwd.as_deref(),
+        )?;
+        let mut command = Command::new(&found);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.arg0(program);
+        }
         command
             .args(arguments)
             .stdin(Stdio::piped())
@@ -427,4 +444,147 @@ fn may_access(path: &str, mode: u32, follow: bool, effective: bool) -> bool {
 fn may_access(path: &str, mode: u32, _follow: bool, _effective: bool) -> bool {
     let p = std::path::Path::new(path);
     p.exists() && (mode & 2 == 0 || std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly()))
+}
+
+/// Where `program` is, as an absolute path: itself when it names a
+/// directory (`./x`, `/bin/sh`), otherwise the first file of that name on
+/// the `PATH` among `variables` (the process's own when there are none)
+/// that may be run. A relative entry, and an empty one, is taken from the
+/// directory the program runs in, `cwd`, as the program's own lookup would
+/// (Devin on #268). A file found but not runnable is passed over, as the
+/// lookup does, and is the error when nothing later runs.
+fn find_program(
+    program: &str,
+    variables: Option<&[(String, String)]>,
+    cwd: Option<&str>,
+) -> io::Result<std::path::PathBuf> {
+    if program.contains('/') || cfg!(not(unix)) {
+        return Ok(program.into());
+    }
+    let base = match cwd {
+        Some(cwd) => std::path::absolute(cwd)?,
+        None => std::env::current_dir()?,
+    };
+    // As the bytes the system holds, which need not be UTF-8 (Codex on
+    // #268).
+    let path: std::ffi::OsString = match variables {
+        Some(variables) => variables
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.into()),
+        None => std::env::var_os("PATH"),
+    }
+    .unwrap_or_else(|| "/bin:/usr/bin".into());
+    let mut denied = false;
+    for dir in std::env::split_paths(&path) {
+        let candidate = base.join(dir).join(program);
+        if !candidate.is_file() {
+            continue;
+        }
+        if may_run(&candidate) {
+            return Ok(candidate);
+        }
+        denied = true;
+    }
+    Err(if denied {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{program}: permission denied"),
+        )
+    } else {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{program}: not found on PATH"),
+        )
+    })
+}
+
+/// Whether this process may run `path`.
+#[cfg(unix)]
+fn may_run(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `name` is a valid NUL-terminated string for the call.
+    unsafe { libc::access(name.as_ptr(), libc::X_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn may_run(path: &std::path::Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{RealEnvironment, find_program};
+    use crate::library::{Environment, RunRequest};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(path: &std::path::Path, mode: u32) {
+        std::fs::write(path, "#!/bin/sh\necho \"ran in $(pwd)\"\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn programs_are_found_on_the_path_they_are_given_from_their_own_directory() {
+        let dir = std::env::temp_dir().join(format!("find-program-{}", std::process::id()));
+        let project = dir.join("project");
+        std::fs::create_dir_all(project.join("tools")).unwrap();
+        std::fs::create_dir_all(dir.join("blocked")).unwrap();
+        script(&project.join("tools/tool"), 0o755);
+        // Found first but not runnable: passed over.
+        script(&dir.join("blocked/tool"), 0o644);
+        let path = format!("/nonexistent:{}:tools", dir.join("blocked").display());
+        let variables = vec![("PATH".to_string(), path)];
+        let cwd = project.to_string_lossy().into_owned();
+
+        // Run as Python's subprocess runs it: the relative entry is taken
+        // from the program's own directory.
+        let run = RealEnvironment
+            .run(&RunRequest {
+                argv: vec!["tool".into()],
+                cwd: Some(cwd.clone()),
+                input: None,
+                variables: Some(variables.clone()),
+            })
+            .unwrap();
+        assert_eq!(run.status, 0, "{}", String::from_utf8_lossy(&run.stderr));
+        let real = project.canonicalize().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            format!("ran in {}\n", real.display())
+        );
+        // An empty entry is that directory too.
+        let here = vec![("PATH".to_string(), ":/nonexistent".to_string())];
+        let tools = project.join("tools").to_string_lossy().into_owned();
+        assert_eq!(
+            find_program("tool", Some(&here), Some(&tools)).unwrap(),
+            project.join("tools/tool")
+        );
+
+        // Only a file that cannot be run: permission denied, as running it
+        // would say; nothing at all: not found.
+        let blocked = vec![(
+            "PATH".to_string(),
+            dir.join("blocked").to_string_lossy().into_owned(),
+        )];
+        let denied = RealEnvironment
+            .run(&RunRequest {
+                argv: vec!["tool".into()],
+                cwd: Some(cwd.clone()),
+                input: None,
+                variables: Some(blocked),
+            })
+            .unwrap_err();
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+        let missing = find_program("absent", Some(&variables), Some(&cwd)).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+        // A program with a directory is run as named.
+        assert_eq!(
+            find_program("./tool", Some(&variables), None).unwrap(),
+            std::path::PathBuf::from("./tool")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
