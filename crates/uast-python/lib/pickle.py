@@ -57,7 +57,9 @@ def _own_hook(cls, obj, name):
     for base in (str, bytes, int, float, tuple, frozenset, set):
         if isinstance(obj, base) and hook is getattr(base, name, None):
             return None
-    return hook(obj)
+    # Read through the object, so that a static or class method binds as
+    # it should.
+    return getattr(obj, name)()
 
 
 def _find(module, name):

@@ -4846,12 +4846,19 @@ class Point(namedtuple("PointBase", "x y")):
     pass
 
 
+class Fixed(tuple):
+    @staticmethod
+    def __getnewargs__():
+        return ((7, 8),)
+
+
 items = []
 pair = Pair((items,))
 items.append(pair)
 v = pickle.loads(pickle.dumps([pair, "after", "after", [], Label("stored"), Point(1, 2)]))
 print(type(v[0]).__name__, v[0][0][0] is v[0], v[1:4], type(v[4]).__name__, v[4] == "stored",
       type(v[5]).__name__, v[5].x, v[5].y)
+print(pickle.loads(pickle.dumps(Fixed((1, 2)))))
 "##,
     )
     .unwrap();
@@ -4869,6 +4876,6 @@ print(type(v[0]).__name__, v[0][0][0] is v[0], v[1:4], type(v[4]).__name__, v[4]
          True (1, 2) [1, 2] t frozenset({'a'}) {3} b'zz'\n\
          n39 Identifier\n\
          True 1 1\n\
-         Pair True ['after', 'after', []] Label True Point 1 2\n"
+         Pair True ['after', 'after', []] Label True Point 1 2\n(7, 8)\n"
     );
 }
