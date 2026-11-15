@@ -2728,6 +2728,18 @@ impl<'t> Parser<'t> {
                 if self.is_identifier(1) && !self.name_at_is_type(1) && !is_keyword(self.text(1)) {
                     return matches!(self.text(2), ")" | "[");
                 }
+                // `(::ns::f)(...)`: a qualified name that is not a type, as
+                // a friend function is named.
+                let mut n = 1 + usize::from(self.text(1) == "::");
+                while self.is_identifier(n) && !is_keyword(self.text(n)) {
+                    if self.text(n + 1) != "::" {
+                        return n > 1
+                            && self.text(n + 1) == ")"
+                            && matches!(self.text(n + 2), "(" | "[")
+                            && !self.name_at_is_type(1);
+                    }
+                    n += 2;
+                }
                 false
             }
             _ => false,

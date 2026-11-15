@@ -202,8 +202,30 @@ impl Sema {
     ) -> Result<Vec<(Rc<str>, Value)>> {
         let mut locals = vec![];
         for (i, p) in ft.parameters.iter().enumerate() {
-            if matches!(p.ty, TypeName::Pack(_)) {
-                return Err(EvalError::Unknown);
+            // A function parameter pack, last: the rest of the values, as
+            // its elements and their count, which `rest...` expands.
+            if let TypeName::Pack(inner) = &p.ty {
+                if i + 1 != ft.parameters.len() {
+                    return Err(EvalError::Unknown);
+                }
+                let rest = values.get(i..).unwrap_or(&[]);
+                // Each element converted to its own parameter's type.
+                let types = self.pack_element_types(inner, ctx);
+                if types.len() != rest.len() {
+                    return Err(EvalError::Unknown);
+                }
+                if let Some(n) = &p.name {
+                    for (k, (v, t)) in rest.iter().zip(types).enumerate() {
+                        let v = self.convert_to(*v, t)?;
+                        locals.push((super::pack_element(n, k), v));
+                    }
+                    let size_t = self.intern(Type::Builtin(super::Builtin::UnsignedLong));
+                    locals.push((
+                        super::pack_local(n),
+                        Value::Integer(rest.len() as i128, size_t),
+                    ));
+                }
+                return Ok(locals);
             }
             let pt = self.resolve_type(&p.ty, ctx);
             let v = match values.get(i) {

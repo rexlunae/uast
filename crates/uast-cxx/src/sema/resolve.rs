@@ -357,7 +357,7 @@ impl Sema {
     }
 
     /// The type found for a name, with the qualifier it was written with.
-    fn type_of_found(&mut self, found: Found, qualifier: Rc<str>) -> TypeId {
+    pub(crate) fn type_of_found(&mut self, found: Found, qualifier: Rc<str>) -> TypeId {
         let named = match found {
             Found::Type(t) => t,
             Found::Entity(e) => self.type_of_entity(e),
@@ -872,7 +872,7 @@ impl Sema {
                 .collect(),
             TemplateArgument::Type(t) => {
                 let mut names = vec![];
-                type_identifiers(t, &mut names);
+                type_identifiers(&self.tokens, t, &mut names);
                 names
             }
             TemplateArgument::Pack(inner) => return self.packs_in_argument(inner, ctx),
@@ -942,7 +942,7 @@ impl Sema {
                 .collect(),
             TemplateArgument::Type(t) => {
                 let mut names = vec![];
-                type_identifiers(t, &mut names);
+                type_identifiers(&self.tokens, t, &mut names);
                 names
             }
             TemplateArgument::Pack(inner) => return self.names_unbound_pack(inner, ctx),
@@ -1183,31 +1183,149 @@ fn inner_of(tokens: &[crate::Token], range: Tokens) -> Tokens {
     }
 }
 
-/// The identifiers a type as written uses.
-fn type_identifiers(t: &TypeName, out: &mut Vec<Rc<str>>) {
+/// The identifiers a type as written names, in its names, its template
+/// arguments, and the expressions in it (`decltype(C)`).
+fn type_identifiers(tokens: &[crate::Token], t: &TypeName, out: &mut Vec<Rc<str>>) {
+    let words = |range: &Tokens, out: &mut Vec<Rc<str>>| {
+        expression_identifiers(&tokens[range.clone()], out)
+    };
     match t {
-        TypeName::Named(n) | TypeName::Elaborated(_, n) => {
-            for p in &n.parts {
-                if let UnqualifiedName::Identifier(i) = &p.name {
-                    out.push(i.clone());
-                }
-                if let Some(args) = &p.arguments {
-                    for a in args {
-                        if let TemplateArgument::Type(t) = a {
-                            type_identifiers(t, out);
-                        }
-                    }
-                }
-            }
-        }
+        TypeName::Named(n) | TypeName::Elaborated(_, n) => name_identifiers(tokens, n, out),
         TypeName::Qualified(_, i)
         | TypeName::Pointer(i)
         | TypeName::LvalueReference(i)
         | TypeName::RvalueReference(i)
-        | TypeName::Pack(i)
-        | TypeName::Array(i, _) => type_identifiers(i, out),
+        | TypeName::Pack(i) => type_identifiers(tokens, i, out),
+        TypeName::Array(i, size) => {
+            type_identifiers(tokens, i, out);
+            if let Some(size) = size {
+                words(size, out);
+            }
+        }
+        TypeName::MemberPointer(n, i) => {
+            name_identifiers(tokens, n, out);
+            type_identifiers(tokens, i, out);
+        }
+        TypeName::Function(f) => {
+            type_identifiers(tokens, &f.result, out);
+            for p in &f.parameters {
+                type_identifiers(tokens, &p.ty, out);
+            }
+        }
+        TypeName::Decltype(range) | TypeName::Transform(_, range) => words(range, out),
         _ => {}
     }
+}
+
+/// The identifiers a name names, with those of its template arguments.
+fn name_identifiers(tokens: &[crate::Token], n: &Name, out: &mut Vec<Rc<str>>) {
+    for p in &n.parts {
+        if let UnqualifiedName::Identifier(i) = &p.name {
+            out.push(i.clone());
+        }
+        for a in p.arguments.iter().flatten() {
+            argument_identifiers(tokens, a, out);
+        }
+    }
+}
+
+fn argument_identifiers(tokens: &[crate::Token], a: &TemplateArgument, out: &mut Vec<Rc<str>>) {
+    match a {
+        TemplateArgument::Type(t) => type_identifiers(tokens, t, out),
+        TemplateArgument::Expression(range) => expression_identifiers(&tokens[range.clone()], out),
+        // An expansion inside is expanded by its own `...`.
+        TemplateArgument::Pack(_) => {}
+    }
+}
+
+/// The identifiers an expression's tokens name, leaving out those an
+/// expansion inside it consumes: an item followed by its own `...` (or a
+/// fold), and the operand of `sizeof...`. Those packs are expanded there,
+/// not by a `...` around the expression.
+fn expression_identifiers(tokens: &[crate::Token], out: &mut Vec<Rc<str>>) {
+    let mut start = 0;
+    while start < tokens.len() {
+        // One comma-separated item at this level.
+        let mut end = start;
+        let mut expansion = false;
+        while end < tokens.len() && tokens[end].text.as_ref() != "," {
+            match tokens[end].text.as_ref() {
+                "..." if end == 0 || tokens[end - 1].text.as_ref() != "sizeof" => {
+                    expansion = true;
+                    end += 1;
+                }
+                _ => end = group_end(tokens, end).unwrap_or(end) + 1,
+            }
+        }
+        if !expansion {
+            let mut i = start;
+            while i < end {
+                let t = &tokens[i];
+                if t.text.as_ref() == "sizeof"
+                    && tokens.get(i + 1).is_some_and(|t| t.text.as_ref() == "...")
+                {
+                    // `sizeof...(X)` or `sizeof...X`: the count of X.
+                    i = match tokens.get(i + 2) {
+                        Some(t) if t.text.as_ref() == "(" => {
+                            group_end(tokens, i + 2).unwrap_or(i + 2) + 1
+                        }
+                        _ => i + 3,
+                    };
+                    continue;
+                }
+                if t.kind == TokenKind::Identifier {
+                    out.push(t.text.clone());
+                }
+                match group_end(tokens, i) {
+                    Some(close) if close > i => {
+                        expression_identifiers(&tokens[i + 1..close], out);
+                        i = close + 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+        }
+        start = end + 1;
+    }
+}
+
+/// Where a bracketed group opening at `open` closes: `(`, `[` and `{`, and
+/// a `<` after a name when a `>` closes it before its enclosing group does.
+fn group_end(tokens: &[crate::Token], open: usize) -> Option<usize> {
+    let opener = tokens.get(open)?.text.as_ref();
+    let angle = opener == "<" && open > 0 && tokens[open - 1].kind == TokenKind::Identifier;
+    if !matches!(opener, "(" | "[" | "{") && !angle {
+        return None;
+    }
+    let mut stack: Vec<&str> = vec![];
+    let mut i = open;
+    while i < tokens.len() {
+        let text = tokens[i].text.as_ref();
+        match text {
+            "(" | "[" | "{" => stack.push(text),
+            "<" if i > 0 && tokens[i - 1].kind == TokenKind::Identifier => stack.push("<"),
+            ")" | "]" | "}" => {
+                // Unclosed angles inside were comparisons.
+                while stack.last() == Some(&"<") {
+                    stack.pop();
+                }
+                stack.pop()?;
+            }
+            ">" | ">>" => {
+                for _ in 0..text.len() {
+                    if stack.last() == Some(&"<") {
+                        stack.pop();
+                    }
+                }
+            }
+            _ => {}
+        }
+        if stack.is_empty() {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Whether clang's printer puts a space between two tokens.
