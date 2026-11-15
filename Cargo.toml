@@ -93,6 +93,7 @@ serde = { version = "1.0", features = ["derive"] }
 stacker = "0.1"
 # A fast hash for the names and keys the evaluator looks up.
 rustc-hash = "2"
+hashbrown = { version = "0.15", default-features = false }
 corosensei = "0.2"
 psm = "0.1"
 sha2 = "0.10"

@@ -37,6 +37,9 @@ pub struct Interpreter {
     pub(crate) memory: crate::machine::Memory,
     /// Where the characters of long strings indexed lately start.
     pub(crate) text_indexes: crate::text_indexes::TextIndexes,
+    /// The names objects' fields are set by, each held once: every object
+    /// with a field `name` keys it by the same string.
+    pub(crate) names: rustc_hash::FxHashSet<Rc<str>>,
 }
 
 impl Interpreter {
@@ -54,7 +57,18 @@ impl Interpreter {
             calls: vec![],
             memory: Default::default(),
             text_indexes: Default::default(),
+            names: Default::default(),
         }
+    }
+
+    /// The one string held for the field name `name`.
+    pub(crate) fn field_name(&mut self, name: &str) -> Rc<str> {
+        if let Some(held) = self.names.get(name) {
+            return held.clone();
+        }
+        let held: Rc<str> = Rc::from(name);
+        self.names.insert(held.clone());
+        held
     }
 
     /// The exception whose handler is running now, innermost, if any.
@@ -390,6 +404,13 @@ impl Interpreter {
             return Err(self.fault(Fault::NoArguments {
                 class: class.clone(),
             }));
+        }
+        // Its constructor has set the fields most objects keep: the room
+        // kept for more goes.
+        if let Value::Object(o) = &object
+            && let Ok(mut fields) = o.fields.try_borrow_mut()
+        {
+            fields.shrink_to_fit();
         }
         self.host.constructed(&object);
         Ok(object)

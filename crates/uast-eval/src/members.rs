@@ -266,7 +266,19 @@ impl Interpreter {
             return Ok(());
         }
         match target {
-            Value::Object(object) => object.fields.borrow_mut().insert_str(name, value),
+            Value::Object(object) => {
+                // A field already set is set again in place; a new one is
+                // keyed by the name every object shares.
+                let set = object.fields.borrow_mut().set_existing_str(name, value);
+                if let Err(value) = set {
+                    let held = self.field_name(name);
+                    object.fields.borrow_mut().insert_keyed(
+                        crate::Key::Str(held.clone()),
+                        Value::Str(held),
+                        value,
+                    );
+                }
+            }
             Value::Class(class) => class.members.borrow_mut().insert_str(name, value),
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),

@@ -41,6 +41,7 @@ mod native;
 mod number;
 mod object;
 mod operators;
+mod positions;
 mod protocol;
 mod resume;
 mod resumed;

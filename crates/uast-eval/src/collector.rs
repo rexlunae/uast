@@ -134,5 +134,23 @@ impl Interpreter {
         self.tracked = tracked;
         drop(nodes);
         self.sweep();
+        // A field name no object keys a field by any more is held no more.
+        self.names.retain(|name| Rc::strong_count(name) > 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BareHost, Interpreter};
+
+    #[test]
+    fn collecting_forgets_field_names_no_object_keys_by() {
+        let mut i = Interpreter::new(BareHost);
+        let kept = i.field_name("kept");
+        drop(i.field_name("gone"));
+        assert_eq!(i.names.len(), 2);
+        i.collect();
+        assert_eq!(i.names.len(), 1);
+        assert!(std::rc::Rc::ptr_eq(&kept, &i.field_name("kept")));
     }
 }
