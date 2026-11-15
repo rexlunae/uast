@@ -566,9 +566,8 @@ impl Sema {
             (true, true) => {
                 let ab = self.function_more_specialized(a.0, b.0);
                 let ba = self.function_more_specialized(b.0, a.0);
-                // Of two that are alike, a constrained one is more
-                // specialized than one without a constraint.
-                ab && !ba || ab && ba && self.is_constrained(a.0) && !self.is_constrained(b.0)
+                // Of two that are alike, the more constrained one.
+                ab && !ba || ab && ba && self.more_constrained(a.0, b.0)
             }
             _ => false,
         }

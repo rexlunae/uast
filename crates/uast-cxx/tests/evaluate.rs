@@ -2919,3 +2919,49 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn the_more_constrained_overload_wins_and_type_constraints_are_checked() {
+    // Of two templates alike but for their constraints, the one whose
+    // constraints subsume the other's: concept-ids are expanded to their
+    // definitions, so the same concept used by both gives the same atoms.
+    // A parameter's type-constraint is part of what has to hold. A
+    // variable template's specialization may be declared from another
+    // namespace.
+    same(
+        "constraint_subsumption",
+        r#"
+namespace lib {
+namespace r { template <class T> inline constexpr bool borrowed = false; }
+template <class C, class D> struct view { C c; D d; };
+template <class C, class D> inline constexpr bool r::borrowed<view<C, D> > = true;
+}
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T&> { using type = T; };
+template <class T> struct remove_ref<const T&> { using type = T; };
+template <typename T> concept Small = sizeof(typename remove_ref<T>::type) <= 16;
+template <typename T> concept Borrowed = lib::r::borrowed<T>;
+template <class T> struct is_int { static constexpr bool v = false; };
+template <> struct is_int<int> { static constexpr bool v = true; };
+template <typename T> concept Integral = is_int<T>::v;
+template <int&... Barrier, typename T> requires(Small<const T&>) int f(const T&) { return 1; }
+template <int&... Barrier, typename T>
+    requires(Small<const T&> && Borrowed<T>) int f(const T&) { return 3; }
+template <typename T> concept Sized = sizeof(T) > 0;
+template <typename T> concept SizedIntegral = Sized<T> && Integral<T>;
+template <Sized T> int g(T) { return 10; }
+template <SizedIntegral T> int g(T) { return 20; }
+template <typename T> concept Either = Integral<T> || Small<T>;
+template <Either T> int h(T) { return 100; }
+template <Integral T> int h(T) { return 200; }
+template <class T> struct K { static constexpr int v = 1; };
+template <Sized T> struct K<T*> { static constexpr int v = 2; };
+template <SizedIntegral T> struct K<T*> { static constexpr int v = 3; };
+int main() {
+    lib::view<char, int> s{'a', 1};
+    int x = 5;
+    return f(s) + f(x) * 4 + g(x) + g(1.5) + h(x) + h(2.5) + K<int*>::v * 7 + K<double*>::v;
+}
+"#,
+    );
+}

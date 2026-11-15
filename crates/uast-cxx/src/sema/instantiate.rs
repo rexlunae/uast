@@ -303,12 +303,9 @@ impl Sema {
             let mut best = 0;
             for k in 1..matches.len() {
                 let (a, b) = (matches[k].0, matches[best].0);
-                // Of two that match alike, a constrained one is more
-                // specialized than one without a constraint.
+                // Of two that match alike, the more constrained one.
                 let alike = !self.more_specialized(b, a);
-                if self.more_specialized(a, b)
-                    || alike && self.is_constrained(a) && !self.is_constrained(b)
-                {
+                if self.more_specialized(a, b) || alike && self.more_constrained(a, b) {
                     best = k;
                 }
             }

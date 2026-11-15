@@ -78,6 +78,9 @@ pub struct Sema {
     /// The `requires` clause each template was declared with, by the
     /// template (a partial specialization, a function, a class).
     pub(crate) constraints: HashMap<EntityId, crate::syntax::Tokens>,
+    /// The type-constraint each constrained template parameter was
+    /// declared with (`C` or `C<U>` of `template <C<U> T>`).
+    pub(crate) type_constraints: HashMap<EntityId, crate::syntax::Tokens>,
     /// Each concept's parameters and the constraint defining it.
     pub(crate) concepts: HashMap<EntityId, (Rc<[EntityId]>, crate::syntax::Tokens)>,
     /// Names an expression can use that no declaration here shows, the
@@ -157,6 +160,7 @@ impl Sema {
             deducing_returns: vec![],
             deduced_results: HashMap::new(),
             constraints: HashMap::new(),
+            type_constraints: HashMap::new(),
             concepts: HashMap::new(),
             named_types: vec![],
             hidden_friends: std::collections::HashSet::new(),

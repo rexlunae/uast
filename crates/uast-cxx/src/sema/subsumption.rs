@@ -1,0 +1,239 @@
+//! Which of two templates is more constrained: one whose associated
+//! constraints subsume the other's, and not the other way round
+//! ([temp.constr.order]).
+//!
+//! A template's associated constraints are normalized: its parameters'
+//! type-constraints and its `requires` clause, split at their top-level
+//! `&&` and `||`, and each concept-id replaced by the concept's
+//! definition with the concept's parameters mapped to the arguments. An
+//! atom is known by where it was written and its mapping, spelled with
+//! the template's own parameters as their positions, so the same
+//! concept used by two templates gives the same atoms.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::evaluator::Evaluator;
+use super::normal::Normal;
+use super::{Context, EntityId, EntityKind, Found, Sema};
+use crate::TokenKind;
+use crate::syntax::Tokens;
+
+/// What each parameter in scope stands for, spelled.
+type Mapping = HashMap<Rc<str>, Rc<str>>;
+
+impl Sema {
+    /// Whether the template `a`'s associated constraints subsume `b`'s
+    /// and not the other way round. One without constraints is less
+    /// constrained than one with them.
+    pub(crate) fn more_constrained(&mut self, a: EntityId, b: EntityId) -> bool {
+        let na = self.normal_form(a);
+        let nb = self.normal_form(b);
+        entails(vec![&na], vec![&nb]) && !entails(vec![&nb], vec![&na])
+    }
+
+    /// The template `e`'s associated constraints in normal form.
+    fn normal_form(&mut self, e: EntityId) -> Normal {
+        let parameters = self
+            .parameters_of(e)
+            .map(|p| p.to_vec())
+            .unwrap_or_default();
+        let mut mapping = Mapping::new();
+        for (index, p) in parameters.iter().enumerate() {
+            let name = self.entity(*p).name.clone();
+            if !name.is_empty() {
+                mapping.insert(name, format!("${index}").into());
+            }
+        }
+        let mut parts = vec![];
+        for (index, p) in parameters.iter().enumerate() {
+            let Some(tokens) = self.type_constraints.get(p).cloned() else {
+                continue;
+            };
+            let pack = matches!(&self.entity(*p).kind, EntityKind::TemplateParameter(t) if t.pack);
+            let first: Rc<str> = format!("${index}").into();
+            // A pack's constraint is a fold over its elements: one atom.
+            let expanded = if pack {
+                None
+            } else {
+                self.expand_concept_id(tokens.clone(), Some(first.clone()), &mapping, e)
+            };
+            parts.push(expanded.unwrap_or_else(|| {
+                let spelled = self.spell(tokens.clone(), &mapping);
+                Normal::Atom(format!("{}#{first}:{spelled}", tokens.start).into())
+            }));
+        }
+        if let Some(tokens) = self.constraint_of(e) {
+            parts.push(self.normalize(tokens, &mapping, e));
+        }
+        Normal::And(parts)
+    }
+
+    /// The constraint `tokens`, written in `scope` with its parameters
+    /// standing for `mapping`, in normal form.
+    fn normalize(&mut self, tokens: Tokens, mapping: &Mapping, scope: EntityId) -> Normal {
+        let disjuncts = self.split_top(tokens.clone(), "||");
+        if disjuncts.len() > 1 {
+            let parts = disjuncts
+                .into_iter()
+                .map(|d| self.normalize(d, mapping, scope))
+                .collect();
+            return Normal::Or(parts);
+        }
+        let conjuncts = self.split_top(tokens.clone(), "&&");
+        if conjuncts.len() > 1 {
+            let parts = conjuncts
+                .into_iter()
+                .map(|c| self.normalize(c, mapping, scope))
+                .collect();
+            return Normal::And(parts);
+        }
+        if tokens.is_empty() {
+            return Normal::And(vec![]);
+        }
+        if self.tokens[tokens.start].is("(")
+            && self.closing(tokens.start, tokens.end) == Some(tokens.end - 1)
+        {
+            return self.normalize(tokens.start + 1..tokens.end - 1, mapping, scope);
+        }
+        if let Some(n) = self.expand_concept_id(tokens.clone(), None, mapping, scope) {
+            return n;
+        }
+        let spelled = self.spell(tokens.clone(), mapping);
+        Normal::Atom(format!("{}:{spelled}", tokens.start).into())
+    }
+
+    /// The concept-id `tokens` (`C<A...>`, or a type-constraint's `C` or
+    /// `C<A...>` with `first` before its arguments) as the concept's
+    /// definition in normal form; `None` when it is no concept-id.
+    fn expand_concept_id(
+        &mut self,
+        tokens: Tokens,
+        first: Option<Rc<str>>,
+        mapping: &Mapping,
+        scope: EntityId,
+    ) -> Option<Normal> {
+        if tokens.is_empty()
+            || !matches!(self.tokens[tokens.start].kind, TokenKind::Identifier)
+                && !self.tokens[tokens.start].is("::")
+        {
+            return None;
+        }
+        let ctx = Context::new(scope, None);
+        let mut ev = Evaluator {
+            sema: self,
+            pos: tokens.start,
+            end: tokens.end,
+            ctx: ctx.clone(),
+            locals: Rc::default(),
+            dry: false,
+            this: None,
+        };
+        let mut name = ev.read_name().ok()?;
+        if ev.pos != tokens.end {
+            return None;
+        }
+        let last = name.parts.last_mut()?;
+        let pieces = match last.arguments.take() {
+            Some(_) => {
+                let (close, _) = ev.closing_angle(last.at + 2)?;
+                ev.split(last.at + 2, close)
+            }
+            None if first.is_some() => vec![],
+            None => return None,
+        };
+        let Some((Found::Entity(concept), _)) = self.resolve_name(&name, &ctx) else {
+            return None;
+        };
+        if !matches!(self.entity(concept).kind, EntityKind::Concept) {
+            return None;
+        }
+        let (parameters, definition) = self.concepts.get(&concept).cloned()?;
+        let mut args: Vec<Rc<str>> = first.into_iter().collect();
+        for p in pieces.into_iter().filter(|p| !p.is_empty()) {
+            args.push(self.spell(p, mapping).into());
+        }
+        let packs = parameters
+            .iter()
+            .any(|p| matches!(&self.entity(*p).kind, EntityKind::TemplateParameter(t) if t.pack));
+        if args.len() != parameters.len() || packs {
+            return None;
+        }
+        let inner: Mapping = parameters
+            .iter()
+            .map(|p| self.entity(*p).name.clone())
+            .zip(args)
+            .collect();
+        Some(self.normalize(definition, &inner, concept))
+    }
+
+    /// `tokens` spelled with the parameters in `mapping` replaced by what
+    /// they stand for.
+    fn spell(&self, tokens: Tokens, mapping: &Mapping) -> String {
+        let mut out = String::new();
+        for i in tokens.clone() {
+            let t = &self.tokens[i];
+            let member = i > tokens.start && matches!(&*self.tokens[i - 1].text, "::" | "." | "->");
+            let text = match mapping.get(&t.text) {
+                Some(m) if t.kind == TokenKind::Identifier && !member => &**m,
+                _ => &*t.text,
+            };
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            if text.contains(' ') {
+                out.push('(');
+                out.push_str(text);
+                out.push(')');
+            } else {
+                out.push_str(text);
+            }
+        }
+        out
+    }
+}
+
+/// Whether the conjunction of `left` implies the disjunction of `right`:
+/// the sequent `left ⊢ right`, decomposed until only atoms are left on
+/// both sides, which holds where an atom is on both.
+fn entails(mut left: Vec<&Normal>, mut right: Vec<&Normal>) -> bool {
+    // A conjunction on the left and a disjunction on the right give their
+    // parts to the same sequent.
+    if let Some(i) = left.iter().position(|n| matches!(n, Normal::And(_))) {
+        let Normal::And(parts) = left.swap_remove(i) else {
+            unreachable!()
+        };
+        left.extend(parts.iter());
+        return entails(left, right);
+    }
+    if let Some(i) = right.iter().position(|n| matches!(n, Normal::Or(_))) {
+        let Normal::Or(parts) = right.swap_remove(i) else {
+            unreachable!()
+        };
+        right.extend(parts.iter());
+        return entails(left, right);
+    }
+    // A disjunction on the left and a conjunction on the right: each part
+    // its own sequent, all of which must hold.
+    if let Some(i) = left.iter().position(|n| matches!(n, Normal::Or(_))) {
+        let Normal::Or(parts) = left.swap_remove(i) else {
+            unreachable!()
+        };
+        return parts.iter().all(|p| {
+            let mut l = left.clone();
+            l.push(p);
+            entails(l, right.clone())
+        });
+    }
+    if let Some(i) = right.iter().position(|n| matches!(n, Normal::And(_))) {
+        let Normal::And(parts) = right.swap_remove(i) else {
+            unreachable!()
+        };
+        return parts.iter().all(|p| {
+            let mut r = right.clone();
+            r.push(p);
+            entails(left.clone(), r)
+        });
+    }
+    left.iter().any(|l| right.contains(l))
+}

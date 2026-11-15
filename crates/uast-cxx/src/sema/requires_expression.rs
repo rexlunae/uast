@@ -187,7 +187,7 @@ impl Sema {
                         Category::XValue => self.intern(Type::RValueReference(t)),
                         Category::PRValue => t,
                     };
-                    return self.type_constraint(at + 1..r.end, t, ctx);
+                    return self.type_constraint(at + 1..r.end, Arg::Type(t), ctx);
                 }
                 Met::Yes
             }
@@ -213,8 +213,15 @@ impl Sema {
         None
     }
 
+    /// Whether the type-constraint `C<A...>` a template parameter was
+    /// declared with holds for its argument `t`: whether `C<t, A...>` is
+    /// satisfied, or `t` is not known yet.
+    pub(crate) fn type_constraint_holds(&mut self, tokens: Tokens, t: Arg, ctx: &Context) -> bool {
+        !matches!(self.type_constraint(tokens, t, ctx), Met::No)
+    }
+
     /// `C<A...>` after `->`: whether `C<t, A...>` is satisfied.
-    fn type_constraint(&mut self, tokens: Tokens, t: TypeId, ctx: &Context) -> Met {
+    fn type_constraint(&mut self, tokens: Tokens, t: Arg, ctx: &Context) -> Met {
         let mut ev = Evaluator {
             sema: self,
             pos: tokens.start,
@@ -237,7 +244,7 @@ impl Sema {
         if !matches!(self.entity(concept).kind, EntityKind::Concept) {
             return Met::No;
         }
-        let mut args = vec![Arg::Type(t)];
+        let mut args = vec![t];
         if let Some(w) = written {
             args.extend(self.resolve_arguments(&w, ctx));
         }

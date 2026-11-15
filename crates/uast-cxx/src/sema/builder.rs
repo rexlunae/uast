@@ -374,7 +374,18 @@ impl Builder {
                         }
                         continue;
                     };
-                    if name.is_qualified() && !specifiers.friend {
+                    // `template <...> constexpr bool ranges::v<A<T>> = ...;`:
+                    // a variable template's specialization declared outside
+                    // the template's namespace, declared in it.
+                    let elsewhere = (name.is_qualified()
+                        && !specifiers.friend
+                        && !specifiers.typedef
+                        && name.last().arguments.is_some()
+                        && !matches!(d.ty, TypeName::Function(_)))
+                    .then(|| variable_template_scope(sema, name, parent))
+                    .flatten();
+                    let (parent, scope) = elsewhere.unwrap_or((parent, scope));
+                    if name.is_qualified() && !specifiers.friend && elsewhere.is_none() {
                         // A member defined out of its class, or a
                         // redeclaration: the entity is its first
                         // declaration's, which a definition gives its body
@@ -630,6 +641,10 @@ impl Builder {
         for (index, p) in written.into_iter().enumerate() {
             let name = p.name().cloned().unwrap_or_else(|| Rc::from(""));
             let at = p.at();
+            let constraint = match &p {
+                TemplateParameter::Type { constraint, .. } => constraint.clone(),
+                _ => None,
+            };
             let param = match p {
                 TemplateParameter::Type { pack, default, .. } => Parameter {
                     kind: ParameterKind::Type,
@@ -661,14 +676,18 @@ impl Builder {
                     default_template: default.map(Rc::new),
                 },
             };
-            out.push(new(
+            let id = new(
                 sema,
                 EntityKind::TemplateParameter(Box::new(param)),
                 name,
                 parent,
                 Some(at),
                 Rc::from(Vec::<Attribute>::new()),
-            ));
+            );
+            if let Some(c) = constraint {
+                sema.type_constraints.insert(id, c);
+            }
+            out.push(id);
         }
         out
     }
@@ -956,6 +975,38 @@ impl Builder {
 /// A variable defined outside the class or namespace that declares it
 /// (`int A::n = 1;`): the declaration gets its initializer, and an array
 /// declared without a bound its bound.
+/// The scope of the variable template whose specialization the
+/// qualified `name` declares, and the entity it is: the template's
+/// namespace or class, as `(parent, scope)`.
+fn variable_template_scope(
+    sema: &mut Sema,
+    name: &Name,
+    written_in: EntityId,
+) -> Option<(EntityId, EntityId)> {
+    let prefix = Name {
+        global: name.global,
+        parts: name.parts[..name.parts.len() - 1].to_vec(),
+    };
+    if prefix.parts.iter().any(|p| p.arguments.is_some()) {
+        return None;
+    }
+    let p = sema.find_scope_entity(&prefix, written_in)?;
+    let p = sema.definition(p).unwrap_or(p);
+    let scope = sema.scope_key(p);
+    let spelled = spelling(name);
+    let primary = sema
+        .scopes
+        .get(&scope)?
+        .names
+        .get(&spelled)?
+        .iter()
+        .any(|i| {
+            matches!(&sema.entity(*i).kind,
+            EntityKind::Variable(v) if v.parameters.is_some() && v.written_arguments.is_none())
+        });
+    primary.then_some((p, scope))
+}
+
 fn out_of_class_variable(
     sema: &mut Sema,
     name: &Name,

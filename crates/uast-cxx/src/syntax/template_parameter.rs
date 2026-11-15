@@ -10,7 +10,8 @@ pub enum TemplateParameter {
         at: usize,
         pack: bool,
         default: Option<TypeName>,
-        constraint: Option<Name>,
+        /// Its type-constraint's tokens: `C` or `C<U>`.
+        constraint: Option<Tokens>,
     },
     /// `int N = 3`, `auto V`.
     Value {
