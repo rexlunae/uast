@@ -1,5 +1,6 @@
-//! The `struct` module: values packed into bytes and back, by format
-//! string (`<L`, `>2hq`, `@ix?`).
+//! `_struct`, what the `struct` module (lib/struct.py) does its work
+//! with: values packed into bytes and back, by format string (`<L`,
+//! `>2hq`, `@ix?`).
 
 use crate::library::exceptions::Exceptions;
 use crate::library::helpers::{Outcome, arg, fail, float, int_value, integer, native, text};
@@ -27,7 +28,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         error.clone(),
     );
     module_of(
-        "struct",
+        "_struct",
         vec![
             ("error", Value::Class(error)),
             (
@@ -163,7 +164,7 @@ fn parse(format: &str, error: &Rc<Class>) -> Result<StructFormat, Exception> {
             (1, c)
         };
         let Some((code, size)) = StructCode::of(c, native) else {
-            return Err(raise(error, format!("bad char in struct format: {c}")));
+            return Err(raise(error, "bad char in struct format"));
         };
         if native && size > 1 {
             offset = offset

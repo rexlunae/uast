@@ -22,7 +22,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "argparse" => argparse_module::module(&host.exceptions),
         "_json" => json_module::module(),
         "_pickle" => crate::library::pickle_module::module(),
-        "struct" => struct_module::module(&host.exceptions),
+        "_struct" => struct_module::module(&host.exceptions),
         "hashlib" => hashlib_module::module(),
         "shutil" => shutil_module::module(),
         "time" => small_modules::time(),

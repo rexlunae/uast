@@ -1437,3 +1437,87 @@ print(repr(open("/work/data.txt").read()))
 "#;
     assert_eq!(run(source), "b'abcdef'\nb'abcXef'\n'abcdef'\n'abcXef'\n");
 }
+
+/// `struct.Struct` reads a format once and packs and unpacks by it, and
+/// `pack_into` writes into a buffer: the output is CPython's.
+#[test]
+fn a_struct_packs_and_unpacks_by_its_format() {
+    let out = run(r#"import struct
+
+s = struct.Struct(">B")
+int2byte = s.pack
+print(int2byte(65), s.size, s.format, repr(s))
+t = struct.Struct(b"<hI")
+print(t.format, t.size, t.pack(-2, 7), t.unpack(t.pack(-2, 7)))
+print(t.unpack_from(b"\x00" + t.pack(5, 6), 1), list(t.iter_unpack(t.pack(1, 2) + t.pack(3, 4))))
+buffer = bytearray(10)
+t.pack_into(buffer, 2, 258, 3)
+print(bytes(buffer))
+struct.pack_into(">H", buffer, -2, 0xABCD)
+print(bytes(buffer))
+for bad in [lambda: struct.pack_into(">I", buffer, 8, 1),
+            lambda: struct.pack_into(">I", buffer, -2, 1),
+            lambda: struct.pack_into(">I", buffer, -20, 1),
+            lambda: struct.Struct("<z"),
+            lambda: s.pack(1, 2)]:
+    try:
+        bad()
+    except struct.error as e:
+        print("error:", e)
+try:
+    struct.Struct(3)
+except TypeError as e:
+    print("TypeError:", e)
+print(struct.calcsize("@ih"), struct.pack("<2s", b"abc"), struct.unpack("!H", b"\x01\x02"))
+print(sorted(n for n in struct.__all__))
+"#);
+    assert_eq!(
+        out,
+        "b'A' 1 >B Struct('>B')\n<hI 6 b'\\xfe\\xff\\x07\\x00\\x00\\x00' (-2, 7)\n(5, 6) [(1, 2), (3, 4)]\nb'\\x00\\x00\\x02\\x01\\x03\\x00\\x00\\x00\\x00\\x00'\nb'\\x00\\x00\\x02\\x01\\x03\\x00\\x00\\x00\\xab\\xcd'\nerror: pack_into requires a buffer of at least 12 bytes for packing 4 bytes at offset 8 (actual buffer size is 10)\nerror: no space to pack 4 bytes at offset -2\nerror: offset -20 out of range for 10-byte buffer\nerror: bad char in struct format\nerror: pack expected 1 items for packing (got 2)\nTypeError: Struct() argument 1 must be a str or bytes object, not int\n6 b'ab' (258,)\n['Struct', 'calcsize', 'error', 'iter_unpack', 'pack', 'pack_into', 'unpack', 'unpack_from']\n"
+    );
+}
+
+/// `os.execv` runs a program in this one's place: with the environment as
+/// the program has left it (or the one given), its output where this
+/// program's goes, and nothing of this program after it but its status.
+#[test]
+fn exec_runs_a_program_in_this_ones_place() {
+    let err = run_with(
+        r#"
+import os
+os.environ["GREETING"] = "hello"
+print("before")
+os.execv("printenv", ["the name it is given", "GREETING"])
+print("never")
+"#,
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert!(err.starts_with("before\nhello\nSystemExit"), "{err}");
+    let err = run_with(
+        "import os\nos.execve('printenv', ['printenv', 'X'], {'X': 'given'})\n",
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert!(err.starts_with("given\nSystemExit"), "{err}");
+    // The status the program ends with is this one's.
+    let out = run(r#"
+import os
+for program in ("false", "echo"):
+    try:
+        os.execvp(program, [program])
+    except SystemExit as e:
+        print(e.code)
+try:
+    os.execv("nowhere", ["nowhere"])
+except FileNotFoundError:
+    print("not found")
+try:
+    os.execv("echo", [])
+except ValueError as e:
+    print(e)
+"#);
+    assert_eq!(out, "1\n\n0\nnot found\nexecv() arg 2 must not be empty\n");
+}
