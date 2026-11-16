@@ -74,8 +74,9 @@ print(isinstance(p.handlers, Mapping), type(Phase.__dict__['handlers']).__name__
 f = Phase.start_a
 bound = f.__get__(p)
 print(bound('t5'), bound.__self__ is p, bound.__func__ is f)
-print(f.__get__(None, Phase) is f, f.__get__(p, Phase)('t6'))
-for call in (lambda: f.__get__(instance=p), lambda: f.__get__()):
+print(f.__get__(None, Phase) is f, f.__get__(None, object) is f, f.__get__(p, Phase)('t6'))
+for call in (lambda: f.__get__(instance=p), lambda: f.__get__(), lambda: f.__get__(None),
+             lambda: f.__get__(None, None), lambda: f.__get__(p, Phase, 3)):
     try:
         call()
     except TypeError as e:

@@ -347,6 +347,14 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // that object's method, and through nothing it is itself.
             "__get__" => Some(method(name, value, |i, function, arguments| {
                 let instance = match (&arguments.positional[..], &arguments.keywords[..]) {
+                    // Through nothing it needs a class to be read from.
+                    ([Value::None] | [Value::None, Value::None], []) => {
+                        return Err(crate::library::helpers::fail(
+                            i,
+                            ErrorKind::Type,
+                            "__get__(None, None) is invalid",
+                        ));
+                    }
                     ([instance] | [instance, _], []) => instance.clone(),
                     (_, [_, ..]) => {
                         return Err(crate::library::helpers::fail(
@@ -361,7 +369,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                             ErrorKind::Type,
                             match given.len() {
                                 0 => " expected at least 1 argument, got 0".to_string(),
-                                n => format!("expected at most 2 arguments, got {n}"),
+                                n => format!(" expected at most 2 arguments, got {n}"),
                             },
                         ));
                     }
