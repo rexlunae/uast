@@ -2,7 +2,7 @@
 //! answers their names and methods, and [`run`], which runs a program's
 //! `main`.
 
-mod cfg;
+pub(crate) mod cfg;
 mod collections;
 mod compare;
 mod format;

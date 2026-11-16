@@ -52,30 +52,53 @@ pub fn parse(preprocessed: &uast_preprocessor::Preprocessed) -> Unit {
 /// Reads the declarations of a preprocessed translation unit whose
 /// includes of cxx bridges' headers ([`uast_preprocessor::Preprocessed::bridged`])
 /// stand for `bridges`: each Rust file's `#[cxx::bridge]` modules, by its
-/// path as the preprocessor found it.
+/// path as the preprocessor found it. The unit is read for no platform, so
+/// a bridge's item under a `cfg` condition is an error and is not
+/// declared ([`parse_bridged_for`] decides them).
 pub fn parse_bridged(
     preprocessed: &uast_preprocessor::Preprocessed,
     bridges: &HashMap<PathBuf, Rc<[uast_semantic::bridge::Bridge]>>,
 ) -> Unit {
-    let by_text = bridges
+    parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), None)
+}
+
+/// Reads a unit as [`parse_bridged`] does, for the platform it was
+/// preprocessed for: `cfg` says whether a Rust `cfg` condition (as
+/// written in `#[cfg(...)]`) holds there, and a bridge's item, field or
+/// variant is declared when its condition does.
+pub fn parse_bridged_for(
+    preprocessed: &uast_preprocessor::Preprocessed,
+    bridges: &HashMap<PathBuf, Rc<[uast_semantic::bridge::Bridge]>>,
+    cfg: &dyn Fn(&str) -> bool,
+) -> Unit {
+    parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), Some(cfg))
+}
+
+/// `bridges` by the text of their paths, as `#pragma uast_bridge` names
+/// them.
+fn by_text(
+    bridges: &HashMap<PathBuf, Rc<[uast_semantic::bridge::Bridge]>>,
+) -> HashMap<String, Rc<[uast_semantic::bridge::Bridge]>> {
+    bridges
         .iter()
         .map(|(path, b)| (path.display().to_string(), b.clone()))
-        .collect();
-    parse_tokens_with(tokens(&preprocessed.tree), by_text)
+        .collect()
 }
 
 /// Reads the declarations of a unit's tokens.
 pub fn parse_tokens(tokens: Vec<Token>) -> Unit {
-    parse_tokens_with(tokens, HashMap::new())
+    parse_tokens_with(tokens, HashMap::new(), None)
 }
 
 fn parse_tokens_with(
     mut tokens: Vec<Token>,
     bridges: HashMap<String, Rc<[uast_semantic::bridge::Bridge]>>,
+    cfg: Option<&dyn Fn(&str) -> bool>,
 ) -> Unit {
     let (declarations, errors, synthetic) = {
         let mut p = Parser::new(&tokens);
         p.bridges = bridges;
+        p.cfg = cfg;
         let declarations = p.unit();
         (declarations, p.errors, p.synthetic)
     };

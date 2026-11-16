@@ -42,8 +42,17 @@ impl Files for Tree {
     }
 }
 
-/// `main.cc` among `files`, read with its bridges.
+/// `main.cc` among `files`, read with its bridges, for no platform.
 fn parse(files: &[(&str, &str)]) -> Result<uast_cxx::Unit, String> {
+    parse_for(files, None)
+}
+
+/// `main.cc` among `files`, read with its bridges, for the platform whose
+/// Rust `cfg` settings are `cfg` when given.
+fn parse_for(
+    files: &[(&str, &str)],
+    cfg: Option<&[(String, Option<String>)]>,
+) -> Result<uast_cxx::Unit, String> {
     let mut tree = Tree {
         files: files
             .iter()
@@ -58,12 +67,26 @@ fn parse(files: &[(&str, &str)]) -> Result<uast_cxx::Unit, String> {
     };
     let preprocessed =
         preprocess(Path::new("main.cc"), &config, &mut tree).map_err(|e| e.to_string())?;
-    Ok(uast_cxx::parse_bridged(&preprocessed, &tree.bridges))
+    Ok(match cfg {
+        Some(cfg) => uast_cxx::parse_bridged_for(&preprocessed, &tree.bridges, &|c| {
+            uast_rust::cfg_holds(c, cfg)
+        }),
+        None => uast_cxx::parse_bridged(&preprocessed, &tree.bridges),
+    })
 }
 
 /// What `main` of `main.cc` among `files` gives.
 fn run(files: &[(&str, &str)]) -> Result<i128, String> {
-    let unit = parse(files)?;
+    run_for(files, None)
+}
+
+/// What `main` of `main.cc` among `files` gives, read for the platform
+/// whose `cfg` settings are `cfg` when given.
+fn run_for(
+    files: &[(&str, &str)],
+    cfg: Option<&[(String, Option<String>)]>,
+) -> Result<i128, String> {
+    let unit = parse_for(files, cfg)?;
     if !unit.errors.is_empty() {
         return Err(format!("{:?}", unit.errors));
     }
@@ -237,6 +260,19 @@ mod ffi {
     struct Plain {
         x: i32,
     }
+    enum Shade {
+        Light = 1,
+        #[cfg(target_os = "linux")]
+        Penguin = 7,
+        Dark = 9,
+    }
+    extern "Rust" {
+        type Engine;
+        #[cfg(target_os = "linux")]
+        fn on_linux(self: &Engine) -> u8;
+        #[cfg(not(target_os = "linux"))]
+        fn elsewhere(self: &Engine) -> u16;
+    }
 }
 
 #[cfg(windows)]
@@ -248,9 +284,9 @@ mod windows {
 }
 "#;
 
-/// What Rust declares under a condition is not declared at all, in any
-/// configuration: each such item, and each bridge under one, is an error,
-/// and what is unconditional is still declared.
+/// Read for no platform, what Rust declares under a condition is not
+/// declared at all: each such item, and each bridge under one, is an
+/// error, and what is unconditional is still declared.
 #[test]
 fn a_bridge_item_under_a_condition_is_an_error_not_a_declaration() {
     let main = r#"
@@ -267,12 +303,59 @@ int main() { return Plain{5}.x; }
     assert_eq!(
         messages,
         [
-            "Pair in the cxx bridge ffi is declared under cfg(target_os = \"linux\"), which C++ has no declaration for yet",
-            "Pair in the cxx bridge ffi is declared under cfg(not(target_os = \"linux\")), which C++ has no declaration for yet",
-            "Fields in the cxx bridge ffi is declared under cfg(any()), which C++ has no declaration for yet",
-            "the cxx bridge windows is declared under cfg(windows), which C++ has no declaration for yet",
+            "Pair in the cxx bridge ffi is declared under cfg(target_os = \"linux\"), and the unit is read for no platform",
+            "Pair in the cxx bridge ffi is declared under cfg(not(target_os = \"linux\")), and the unit is read for no platform",
+            "Fields in the cxx bridge ffi is declared under cfg(any()), and the unit is read for no platform",
+            "Shade in the cxx bridge ffi is declared under cfg(target_os = \"linux\"), and the unit is read for no platform",
+            "on_linux in the cxx bridge ffi is declared under cfg(target_os = \"linux\"), and the unit is read for no platform",
+            "elsewhere in the cxx bridge ffi is declared under cfg(not(target_os = \"linux\")), and the unit is read for no platform",
+            "the cxx bridge windows is declared under cfg(windows), and the unit is read for no platform",
         ]
     );
     let mut sema = uast_cxx::sema::Sema::new(unit);
     assert!(uast_cxx::lower::lower(&mut sema, "main").is_ok());
+}
+
+/// Read for a platform, a bridge declares what Rust declares there: the
+/// item, field, variant, method and bridge whose condition holds, and
+/// nothing whose condition does not.
+#[test]
+fn a_bridge_read_for_a_platform_declares_what_its_conditions_keep() {
+    let setting = |pairs: &[(&str, Option<&str>)]| -> Vec<(String, Option<String>)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .collect()
+    };
+    let linux = setting(&[("target_os", Some("linux")), ("unix", None)]);
+    let windows = setting(&[("target_os", Some("windows")), ("windows", None)]);
+    let on_linux = r#"
+#include "gated.rs.h"
+int main() {
+    using On = decltype(((const Engine *)nullptr)->on_linux());
+    return sizeof(Pair) * 1000 + sizeof(Fields) * 100 + static_cast<int>(Shade::Penguin) * 10 + sizeof(On);
+}
+"#;
+    let on_windows = r#"
+#include "gated.rs.h"
+int main() {
+    using Else = decltype(((const Engine *)nullptr)->elsewhere());
+    return Only{3}.x * 10000 + sizeof(Pair) * 1000 + sizeof(Fields) * 100 + static_cast<int>(Shade::Dark) * 10 + sizeof(Else);
+}
+"#;
+    let files = |main| {
+        [
+            ("main.cc", main),
+            ("gated.rs", GATED),
+            ("rust/cxx.h", CXX_H),
+        ]
+    };
+    // Pair's i32, Fields without `never`, Penguin, a u8.
+    assert_eq!(run_for(&files(on_linux), Some(&linux)), Ok(4171));
+    // The windows bridge's Only, Pair's i64, Dark, a u16.
+    assert_eq!(run_for(&files(on_windows), Some(&windows)), Ok(38192));
+    // What another platform declares is not there.
+    let unit = parse_for(&files(on_windows), Some(&linux)).unwrap();
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    assert!(uast_cxx::lower::lower(&mut sema, "main").is_err());
 }

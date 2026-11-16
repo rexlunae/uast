@@ -29,6 +29,13 @@ pub use rust_parser::RustParser;
 pub use source_file::SourceFile;
 pub use syntax::{LANGUAGE, parse};
 
+/// Whether the `cfg` predicate `predicate`, as written in `#[cfg(...)]`
+/// (`unix`, `target_os = "linux"`, `all(...)`, `any(...)`, `not(...)`),
+/// holds for the settings `cfg` ([`default_cfg`], [`rustc::target_cfg`]).
+pub fn cfg_holds(predicate: &str, cfg: &[(String, Option<String>)]) -> bool {
+    library::cfg::holds(predicate, cfg)
+}
+
 #[doc(hidden)]
 pub fn dump(source: &str) -> String {
     let tree = parse(source).expect("parses");
