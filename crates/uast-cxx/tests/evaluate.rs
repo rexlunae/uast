@@ -3602,3 +3602,56 @@ int main() { return caller() + __builtin_LINE() + len(__builtin_FUNCTION()); }
 "#,
     );
 }
+
+#[test]
+fn a_parenthesized_throw_operand_gives_the_other_operand() {
+    same(
+        "parenthesized_throw",
+        r#"
+int pick(bool ok) { return ok ? 7 : (throw 1); }
+int pick2(bool ok) { return ok ? ((throw 1)) : 8; }
+int main() { return pick(true) + pick2(false) * 10; }
+"#,
+    );
+}
+
+#[test]
+fn a_thrown_local_is_moved_from() {
+    same(
+        "thrown_local_moved",
+        r#"
+struct E { E() {} E(E&&) {} E(const E&) = delete; };
+int f(bool fail) { E e; if (fail) throw e; return 7; }
+int g(bool fail, E e) { if (fail) throw e; return 5; }
+int main() { return f(false) + g(false, E()) * 10; }
+"#,
+    );
+}
+
+/// The columns clang gives: the call's first token, also for a call
+/// using a default argument (`__builtin_COLUMN` is clang's alone).
+#[test]
+fn source_location_columns_are_where_the_call_begins() {
+    let source = "unsigned col(unsigned c = __builtin_COLUMN()) { return c; }
+int main() {
+  unsigned a =    col();
+  unsigned b = __builtin_COLUMN();
+  return a * 100 + b;
+}
+";
+    assert_eq!(evaluated(source), Ok(19 * 100 + 16));
+}
+
+#[test]
+fn source_location_builtins_in_constant_expressions() {
+    same(
+        "source_location_constants",
+        r#"
+template <int N> struct Tag { static constexpr int v = N; };
+int main() {
+  return Tag<__builtin_LINE()>::v * 3 + static_cast<int>(sizeof(__builtin_LINE()))
+      + static_cast<int>(sizeof(__builtin_FILE()));
+}
+"#,
+    );
+}

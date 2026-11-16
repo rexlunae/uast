@@ -8,7 +8,7 @@ use uast_semantic::{Literal, ValueType};
 use super::body::Result;
 use super::conversions::{address_integer, binary, constant, name, offset_integer};
 use super::{Body, Init, LowerError, Lvalue, Operand};
-use crate::sema::{Builtin, Type};
+use crate::sema::{Builtin, Category, Type};
 
 /// The bytes before an array `new[]` makes that hold its length, when its
 /// elements must be destroyed: what `delete[]` reads to destroy them.
@@ -96,7 +96,16 @@ impl Body<'_, '_> {
             // storage, so that a class prvalue built in it (the copy
             // elided) is built after the storage is there.
             let mut made = vec![];
+            let movable = self.implicitly_movable(self.pos);
             let op = self.assignment(&mut made)?;
+            // An automatic local or parameter thrown is moved from, as an
+            // rvalue would be ([class.copy.elision]/3).
+            let op = match op {
+                Operand::Object(place, t, Category::LValue) if movable => {
+                    Operand::Object(place, t, Category::XValue)
+                }
+                op => op,
+            };
             let t = match &op {
                 Operand::Value(_, t) | Operand::Object(_, t, _) => *t,
                 _ => return Err(self.unsupported(at, "`throw` of this operand")),
@@ -124,6 +133,38 @@ impl Body<'_, '_> {
             Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
             void,
         ))
+    }
+
+    /// Whether the operand at `pos` is a (possibly parenthesized) name of
+    /// an implicitly movable entity: a local or parameter of automatic
+    /// storage that is an object or an rvalue reference to one.
+    fn implicitly_movable(&mut self, pos: usize) -> bool {
+        let mut p = pos;
+        while self.text(p) == "(" {
+            p += 1;
+        }
+        let mut close = p + 1;
+        for _ in pos..p {
+            if self.text(close) != ")" {
+                return false;
+            }
+            close += 1;
+        }
+        if !matches!(self.text(close), ")" | "," | ":" | ";" | "]" | "}" | "")
+            || !self.p.sema.tokens[p].is_identifier()
+        {
+            return false;
+        }
+        let name = self.text(p).to_string();
+        let Some(local) = self.local(&name) else {
+            return false;
+        };
+        if matches!(local.storage, super::Storage::Global) {
+            return false;
+        }
+        let declared = local.declared;
+        let c = self.p.sema.canonical(declared);
+        !matches!(self.p.sema.ty(c), Type::LValueReference(_))
     }
 
     /// `new T`, `new T(args)`, `new T{args}`, `new T[n]` and placement

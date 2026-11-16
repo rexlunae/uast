@@ -117,12 +117,12 @@ impl Body<'_, '_> {
         let condition = self.truth(condition, at, out)?;
         let mark = self.temporaries.len();
         let mut then_out = vec![];
-        let a_throws = self.at("throw");
+        let a_throws = self.throw_operand(self.pos);
         let a = self.expression(&mut then_out)?;
         let middle = self.temporaries.len();
         self.expect(":")?;
         let mut else_out = vec![];
-        let b_throws = self.at("throw");
+        let b_throws = self.throw_operand(self.pos);
         let b = self.assignment(&mut else_out)?;
         let end = self.temporaries.len();
         self.guard_branch(mark..middle, &mut then_out, at, out)?;
@@ -802,7 +802,7 @@ impl Body<'_, '_> {
             }
             _ => {
                 let operand = self.primary(out)?;
-                self.postfix(operand, out)
+                self.postfix(operand, at, out)
             }
         }
     }
@@ -1305,9 +1305,33 @@ impl Body<'_, '_> {
         Ok(Operand::Object(place, t, Category::PRValue))
     }
 
+    /// Whether the operand at `pos` is a throw-expression, possibly
+    /// parenthesized: `throw x`, `(throw x)`, `((throw x))`.
+    fn throw_operand(&mut self, pos: usize) -> bool {
+        let mut p = pos;
+        while self.text(p) == "(" {
+            p += 1;
+        }
+        if self.text(p) != "throw" {
+            return false;
+        }
+        // The parentheses close around the throw alone.
+        p == pos
+            || self.matching(pos).is_ok_and(|close| {
+                matches!(self.text(close + 1), ")" | "," | ":" | ";" | "]" | "}" | "")
+            })
+    }
+
     /// Calls, subscripts, member accesses and postfix `++` after an
     /// operand.
-    fn postfix(&mut self, mut operand: Operand, out: &mut Vec<Statement>) -> Result<Operand> {
+    /// `start` is where the postfix expression begins, the place a call's
+    /// source-location builtins name.
+    fn postfix(
+        &mut self,
+        mut operand: Operand,
+        start: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
         loop {
             let at = self.pos;
             match self.peek() {
@@ -1359,7 +1383,10 @@ impl Body<'_, '_> {
                         }
                         Operand::Overload { .. } => {
                             let args = self.arguments(&items, out)?;
-                            self.call(operand, args, at, out)?
+                            let outer = self.call_begin.replace(start);
+                            let called = self.call(operand, args, at, out);
+                            self.call_begin = outer;
+                            called?
                         }
                         other if self.is_class_operand(&other) => {
                             let mut args = vec![other];

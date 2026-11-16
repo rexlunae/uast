@@ -2447,6 +2447,21 @@ impl Typer<'_> {
                 self.ev.pos = close + 1;
                 Ok(Operand::Value(v.0, v.1))
             }
+            "__builtin_LINE" | "__builtin_COLUMN" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::UnsignedInt),
+                    Category::PRValue,
+                ))
+            }
+            "__builtin_FILE" | "__builtin_FILE_NAME" | "__builtin_FUNCTION" => {
+                self.skip_call();
+                let s = self.sema();
+                let char_ = s.builtin(Builtin::Char);
+                let const_char = s.qualify(char_, true, false);
+                let t = s.intern(Type::Pointer(const_char));
+                Ok(Operand::Value(t, Category::PRValue))
+            }
             "__builtin_offsetof" | "__builtin_object_size" | "__builtin_strlen" => {
                 self.skip_call();
                 Ok(Operand::Value(

@@ -277,7 +277,9 @@ impl Body<'_, '_> {
         {
             return Ok(None);
         }
-        let (site, scope) = self.call_site.unwrap_or((at, self.ctx.scope));
+        // Written here: where the call begins, the builtin's name.
+        let begin = self.call_begin.filter(|b| *b <= at).unwrap_or(at);
+        let (site, scope) = self.call_site.unwrap_or((begin, self.ctx.scope));
         let text = |s: &str| s.as_bytes().to_vec();
         let bytes = match name {
             "__builtin_FUNCTION" => {

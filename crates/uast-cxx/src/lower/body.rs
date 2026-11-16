@@ -65,6 +65,9 @@ pub(crate) struct Body<'p, 's> {
     /// scope that call is in, where `__builtin_LINE()` and the like in it
     /// are read for.
     pub(crate) call_site: Option<(usize, crate::sema::EntityId)>,
+    /// Where the call being lowered begins (its callee's first token),
+    /// which `__builtin_COLUMN()` and the like name.
+    pub(crate) call_begin: Option<usize>,
 }
 
 /// The binding of the address a class result is built at.
@@ -99,6 +102,7 @@ impl<'p, 's> Body<'p, 's> {
             forwarded: vec![],
             leave_virtual_bases: false,
             call_site: None,
+            call_begin: None,
         }
     }
 

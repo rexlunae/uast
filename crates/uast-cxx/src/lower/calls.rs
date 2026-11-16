@@ -639,7 +639,9 @@ impl Body<'_, '_> {
     ) -> Result<Operand> {
         let saved_site = self.call_site;
         if self.call_site.is_none() {
-            self.call_site = Some((at, self.ctx.scope));
+            // Where the call's expression begins, its callee's first token.
+            let begin = self.call_begin.filter(|b| *b <= at).unwrap_or(at);
+            self.call_site = Some((begin, self.ctx.scope));
         }
         let saved_ctx = std::mem::replace(&mut self.ctx, ctx);
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![super::Scope::default()]);
