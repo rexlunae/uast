@@ -8,6 +8,7 @@ may also be an iterable of whole numbers.
 """
 
 import operator
+import sys
 from _zlib import held as _held
 
 _UNSET = object()
@@ -100,6 +101,16 @@ _PLAIN = (str, bytes, int, bool, float, complex, list, tuple, dict, set, frozens
           type(None))
 
 
+def _library(method, name):
+    # Whether `method` is what one of the library's own buffers (a view,
+    # an array) has under `name`. Those are there so that bytes take such
+    # a buffer after `+`; CPython's have no side of their own to ask.
+    if method is getattr(memoryview, name, None):
+        return True
+    array = sys.modules.get('array')
+    return array is not None and method is getattr(array.array, name, None)
+
+
 def _reflected(other, name, value):
     # What `other` says, from its own side, an operator with `value`
     # before it gives: asked before a bytearray says what it makes of
@@ -108,15 +119,20 @@ def _reflected(other, name, value):
     kind = type(other)
     if kind in _PLAIN or kind is bytearray:
         return NotImplemented
-    if _buffer(other) is not None and not isinstance(other, (bytes, bytearray)):
-        # A buffer of the library's (a view, an array) has no side of its
-        # own to ask.
-        return NotImplemented
     try:
         method = getattr(kind, name, None)
     except Exception:
         return NotImplemented
     if method is None:
+        if name == '__rmul__' and getattr(kind, '__mul__', None) is not None:
+            # A class deriving from a sequence that says what it is
+            # multiplied by is asked first all the same, and what it
+            # derives from repeats it by the number `value` is.
+            for base in (str, bytes, list, tuple):
+                if isinstance(other, base):
+                    return base.__mul__(other, _index(value))
+        return NotImplemented
+    if _library(method, name):
         return NotImplemented
     if method is getattr(bytearray, name):
         # A class deriving from bytearray that says nothing of its own
@@ -127,6 +143,12 @@ def _reflected(other, name, value):
             return _of(other._b * _index(value))
         return NotImplemented
     return method(other, value)
+
+
+def _says(kind, name):
+    # Whether a class deriving from a plain sequence says the method
+    # `name` itself.
+    return kind not in _PLAIN and getattr(kind, name, None) is not None
 
 
 def _own(kind, *names):
@@ -352,14 +374,21 @@ class bytearray:
         return _of(self._times(count))
 
     def __rmul__(self, count):
+        kind = type(count)
+        if kind is type(self):
+            # Two of one class: its own `*` has answered, and nothing is
+            # asked from this side.
+            return NotImplemented
         if type(self).__mul__ is not bytearray.__mul__:
             # A class that says what it is multiplied by is asked from
             # this side before what stands in front, and what it derives
             # from takes only a count there.
             return _of(self._b * _index(count))
-        if isinstance(count, (str, bytes, list, tuple)):
+        if isinstance(count, (str, bytes, list, tuple)) and not _says(kind, '__mul__'):
             # A sequence in front was asked first: it is repeated by the
             # number this is, and cannot be multiplied by what is none.
+            # One of a class that says what it is multiplied by has
+            # answered already, and is a count here or nothing.
             whole = _whole(self)
             if whole is None:
                 raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(self))
@@ -373,9 +402,18 @@ class bytearray:
         kind = type(self)
         if _own(kind, '__mul__', '__rmul__'):
             # A class that says something of `*` itself is not repeated
-            # in place: `*=` gives what its `*` gives.
-            return kind.__mul__(self, count)
-        result = _reflected(count, '__rmul__', self)
+            # in place: `*=` gives what its `*` gives. Only when that
+            # declines, and what is multiplied by does too, is it repeated
+            # in place after all.
+            result = NotImplemented
+            if kind.__mul__ is not bytearray.__mul__:
+                result = _prior(self, count, '__rmul__')
+            if result is NotImplemented:
+                result = kind.__mul__(self, count)
+            if result is NotImplemented and type(count) is not kind:
+                result = _reflected(count, '__rmul__', self)
+        else:
+            result = _reflected(count, '__rmul__', self)
         if result is not NotImplemented:
             return result
         # The same list, for what is going through it.

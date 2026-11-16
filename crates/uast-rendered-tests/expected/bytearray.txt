@@ -822,3 +822,44 @@ compiled flags ('a', 'xbx', 'a')
 compiled flags given ValueError cannot process flags argument with a compiled pattern
 compiled flags sub ValueError cannot process flags argument with a compiled pattern
 compiled flags search ValueError cannot process flags argument with a compiled pattern
+array own ('array rmul', (False, 'array rmul', bytearray(b'x')), 'array twice rmul', (False, 'array twice rmul', bytearray(b'x')), 'array radd', (False, 'array radd', bytearray(b'x')))
+array own bytes ('array radd', 'array rmul', b'xA', b'xA', b'xy')
+array plain (bytearray(b'xA'), (True, bytearray(b'xA'), bytearray(b'xA')), bytearray(b'xx'), bytearray(b'xA'), (True, bytearray(b'xA'), bytearray(b'xA')), (True, Sub(b'xA'), Sub(b'xA')))
+array plain times TypeError can't multiply sequence by non-int of type 'ArrayPlain'
+array shy times TypeError can't multiply sequence by non-int of type 'ArrayShy'
+declined imul ((True, Declining(b'xx'), Declining(b'xx')), ['declining mul'])
+declined imul more (((True, Declining(b'xxx'), Declining(b'xxx')), ['declining mul']), ((True, Declining(b'x'), Declining(b'x')), ['declining mul']), ((True, DecliningBoth(b'xx'), DecliningBoth(b'xx')), ['both mul']), ((True, Declining(b'xx'), Declining(b'xx')), ['declining mul']), ((True, Declining(b'xx'), Declining(b'xx')), ['declining mul', 'quiet twice rmul']))
+declined mul TypeError unsupported operand type(s) for *: 'Declining' and 'int'
+declined rmul ((bytearray(b'xx'), []), (bytearray(b'yzyz'), []), (bytearray(b'yyy'), []))
+declined both mul TypeError unsupported operand type(s) for *: 'DecliningBoth' and 'int'
+declined both rmul TypeError unsupported operand type(s) for *: 'int' and 'DecliningBoth'
+declined both same TypeError unsupported operand type(s) for *: 'DecliningBoth' and 'DecliningBoth'
+declined asked (((False, 'asked rmul', Declining(b'x')), ['declining mul', 'asked rmul']), ('asked rmul', ['declining mul', 'asked rmul']))
+declined imul text TypeError can't multiply sequence by non-int of type 'str'
+declined mul text TypeError can't multiply sequence by non-int of type 'Declining'
+declined mul same TypeError unsupported operand type(s) for *: 'Declining' and 'Declining'
+declined imul same TypeError can't multiply sequence by non-int of type 'Declining'
+declined imul float TypeError can't multiply sequence by non-int of type 'float'
+declined imul quiet TypeError can't multiply sequence by non-int of type 'Quiet'
+declined imul plain TypeError can't multiply sequence by non-int of type 'Sub'
+declined imul answers TypeError 'Declining' object cannot be interpreted as an integer
+declined mul count TypeError can't multiply sequence by non-int of type 'Declining'
+declined deeper ((False, 'deep rmul', Declining(b'x')), ['deep rmul'])
+declined deeper shy TypeError can't multiply sequence by non-int of type 'DecliningDeepShy'
+declined after TypeError 'bytearray' object cannot be interpreted as an integer
+declined after bytes TypeError 'bytes' object cannot be interpreted as an integer
+declined add TypeError unsupported operand type(s) for +: 'DecliningAdd' and 'bytes'
+declined add same TypeError unsupported operand type(s) for +: 'DecliningAdd' and 'DecliningAdd'
+declined iadd (((True, DecliningAdd(b'xy'), DecliningAdd(b'xy')), []), ('asked radd', ['declining add', 'asked radd']))
+answers imul (((False, 'answers mul', Answers(b'x')), ['answers mul']), ((False, 'answers mul', Answers(b'x')), ['answers mul']))
+quiet imul TypeError can't multiply sequence by non-int of type 'Quiet'
+quiet count imul ((True, bytearray(b'xx'), bytearray(b'xx')), ['quiet twice rmul'])
+text declined TypeError can't multiply sequence by non-int of type 'TextMul'
+text declined plain TypeError can't multiply sequence by non-int of type 'TextMul'
+text answers (('intercepted', ['text mul']), ('abab', []), ('abab', []), ('abab', []), (bytearray(b'xxx'), ['text count mul']))
+list declined TypeError can't multiply sequence by non-int of type 'ListMul'
+bytes declined TypeError can't multiply sequence by non-int of type 'BytesMul'
+text after TypeError 'bytearray' object cannot be interpreted as an integer
+text after imul TypeError 'bytearray' object cannot be interpreted as an integer
+text count after TypeError 'bytearray' object cannot be interpreted as an integer
+int declined ((bytearray(b'xx'), []), ((True, bytearray(b'xx'), bytearray(b'xx')), []), (bytearray(b'xx'), ['int mul']), ('int own mul', ['int own mul']), (bytearray(b'xx'), []))

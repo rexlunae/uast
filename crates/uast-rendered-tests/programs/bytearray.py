@@ -1181,3 +1181,206 @@ attempt('compiled flags', lambda: (re.compile(re.compile('a')).pattern, re.sub(r
 attempt('compiled flags given', lambda: re.compile(re.compile('a'), re.I))
 attempt('compiled flags sub', lambda: re.sub(re.compile('a'), 'x', 'aba', flags=re.I))
 attempt('compiled flags search', lambda: re.search(re.compile(b'a'), b'aba', re.M))
+
+
+# An array of a class that says something of `*` or `+` itself is asked
+# first, like any other class of the program's; a class whose own `*`
+# declines is repeated in place by `*=` after all, with each method asked
+# once; and a sequence of a class whose `*` declined is not asked again.
+calls = []
+
+
+def counted(f):
+    del calls[:]
+    result = f()
+    return result, list(calls)
+
+
+class ArrayOwn(array.array):
+    def __rmul__(self, other):
+        return 'array rmul'
+
+    def __radd__(self, other):
+        return 'array radd'
+
+
+class ArrayOwnTwice(array.array):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        return 'array twice rmul'
+
+
+class ArrayPlain(array.array):
+    pass
+
+
+class ArrayPlainTwice(array.array):
+    def __index__(self):
+        return 2
+
+
+class ArrayShy(array.array):
+    def __rmul__(self, other):
+        return NotImplemented
+
+    def __radd__(self, other):
+        return NotImplemented
+
+
+class Declining(bytearray):
+    def __mul__(self, other):
+        calls.append('declining mul')
+        return NotImplemented
+
+
+class DecliningBoth(bytearray):
+    def __mul__(self, other):
+        calls.append('both mul')
+        return NotImplemented
+
+    def __rmul__(self, other):
+        calls.append('both rmul')
+        return NotImplemented
+
+
+class DecliningAdd(bytearray):
+    def __add__(self, other):
+        calls.append('declining add')
+        return NotImplemented
+
+
+class DecliningDeep(Declining):
+    def __rmul__(self, other):
+        calls.append('deep rmul')
+        return 'deep rmul'
+
+
+class DecliningDeepShy(Declining):
+    def __rmul__(self, other):
+        calls.append('deep shy rmul')
+        return NotImplemented
+
+
+class Answers(bytearray):
+    def __mul__(self, other):
+        calls.append('answers mul')
+        return 'answers mul'
+
+
+class Asked:
+    def __rmul__(self, other):
+        calls.append('asked rmul')
+        return 'asked rmul'
+
+    def __radd__(self, other):
+        calls.append('asked radd')
+        return 'asked radd'
+
+
+class Quiet:
+    def __rmul__(self, other):
+        calls.append('quiet rmul')
+        return NotImplemented
+
+
+class QuietTwice:
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('quiet twice rmul')
+        return NotImplemented
+
+
+class TextMul(str):
+    def __mul__(self, other):
+        calls.append('text mul')
+        if isinstance(other, int):
+            return 'intercepted'
+        return NotImplemented
+
+
+class TextRight(str):
+    def __rmul__(self, other):
+        calls.append('text rmul')
+        return NotImplemented
+
+
+class TextCount(str):
+    def __index__(self):
+        return 3
+
+    def __mul__(self, other):
+        calls.append('text count mul')
+        return NotImplemented
+
+
+class ListMul(list):
+    def __mul__(self, other):
+        calls.append('list mul')
+        return NotImplemented
+
+
+class BytesMul(bytes):
+    def __mul__(self, other):
+        calls.append('bytes mul')
+        if isinstance(other, int):
+            return 'bytes intercepted'
+        return NotImplemented
+
+
+class IntMul(int):
+    def __mul__(self, other):
+        calls.append('int mul')
+        return NotImplemented
+
+
+class IntMulOwn(int):
+    def __mul__(self, other):
+        calls.append('int own mul')
+        return 'int own mul'
+
+
+attempt('array own', lambda: (bytearray(b'x') * ArrayOwn('B', [65]), times_kept(bytearray(b'x'), ArrayOwn('B', [65])), bytearray(b'x') * ArrayOwnTwice('B', [65]), times_kept(bytearray(b'x'), ArrayOwnTwice('B', [65])), bytearray(b'x') + ArrayOwn('B', [65]), plus_kept(bytearray(b'x'), ArrayOwn('B', [65]))))
+attempt('array own bytes', lambda: (b'x' + ArrayOwn('B', [65]), b'x' * ArrayOwn('B', [65]), b'x' + ArrayPlain('B', [65]), b'x' + array.array('B', [65]), b'x' + memoryview(b'y')))
+attempt('array plain', lambda: (bytearray(b'x') + ArrayPlain('B', [65]), plus_kept(bytearray(b'x'), ArrayPlain('B', [65])), bytearray(b'x') * ArrayPlainTwice('B', [65]), bytearray(b'x') + ArrayShy('B', [65]), plus_kept(bytearray(b'x'), ArrayShy('B', [65])), plus_kept(Sub(b'x'), ArrayOwn('B', [65]))))
+attempt('array plain times', lambda: bytearray(b'x') * ArrayPlain('B', [65]))
+attempt('array shy times', lambda: bytearray(b'x') * ArrayShy('B', [65]))
+attempt('declined imul', lambda: counted(lambda: times_kept(Declining(b'x'), 2)))
+attempt('declined imul more', lambda: (counted(lambda: times_kept(Declining(b'x'), 3)), counted(lambda: times_kept(Declining(b'x'), True)), counted(lambda: times_kept(DecliningBoth(b'x'), 2)), counted(lambda: times_kept(Declining(b'x'), Twice(b'y'))), counted(lambda: times_kept(Declining(b'x'), QuietTwice()))))
+attempt('declined mul', lambda: counted(lambda: Declining(b'x') * 2))
+attempt('declined rmul', lambda: (counted(lambda: 2 * Declining(b'x')), counted(lambda: Twice(b'x') * Declining(b'yz')), counted(lambda: 3 * Declining(b'y'))))
+attempt('declined both mul', lambda: counted(lambda: DecliningBoth(b'x') * 2))
+attempt('declined both rmul', lambda: counted(lambda: 2 * DecliningBoth(b'x')))
+attempt('declined both same', lambda: counted(lambda: DecliningBoth(b'x') * DecliningBoth(b'y')))
+attempt('declined asked', lambda: (counted(lambda: times_kept(Declining(b'x'), Asked())), counted(lambda: Declining(b'x') * Asked())))
+attempt('declined imul text', lambda: counted(lambda: times_kept(Declining(b'x'), 'a')))
+attempt('declined mul text', lambda: counted(lambda: Declining(b'x') * 'a'))
+attempt('declined mul same', lambda: counted(lambda: Declining(b'x') * Declining(b'y')))
+attempt('declined imul same', lambda: counted(lambda: times_kept(Declining(b'x'), Declining(b'y'))))
+attempt('declined imul float', lambda: counted(lambda: times_kept(Declining(b'x'), 1.5)))
+attempt('declined imul quiet', lambda: counted(lambda: times_kept(Declining(b'x'), Quiet())))
+attempt('declined imul plain', lambda: counted(lambda: times_kept(Declining(b'x'), Sub(b'y'))))
+attempt('declined imul answers', lambda: counted(lambda: times_kept(Declining(b'x'), Answers(b'y'))))
+attempt('declined mul count', lambda: counted(lambda: Declining(b'x') * Twice(b'y')))
+attempt('declined deeper', lambda: counted(lambda: times_kept(Declining(b'x'), DecliningDeep(b'y'))))
+attempt('declined deeper shy', lambda: counted(lambda: times_kept(Declining(b'x'), DecliningDeepShy(b'y'))))
+attempt('declined after', lambda: (counted(lambda: bytearray(b'x') * Declining(b'y')), counted(lambda: times_kept(Sub(b'x'), Declining(b'y')))))
+attempt('declined after bytes', lambda: counted(lambda: b'x' * Declining(b'y')))
+attempt('declined add', lambda: counted(lambda: DecliningAdd(b'x') + b'y'))
+attempt('declined add same', lambda: counted(lambda: DecliningAdd(b'x') + DecliningAdd(b'y')))
+attempt('declined iadd', lambda: (counted(lambda: plus_kept(DecliningAdd(b'x'), b'y')), counted(lambda: DecliningAdd(b'x') + Asked())))
+attempt('answers imul', lambda: (counted(lambda: times_kept(Answers(b'x'), 2)), counted(lambda: times_kept(Answers(b'x'), Asked()))))
+attempt('quiet imul', lambda: counted(lambda: times_kept(bytearray(b'x'), Quiet())))
+attempt('quiet count imul', lambda: counted(lambda: times_kept(bytearray(b'x'), QuietTwice())))
+attempt('text declined', lambda: counted(lambda: TextMul('ab') * Twice(b'x')))
+attempt('text declined plain', lambda: counted(lambda: TextMul('ab') * bytearray(b'x')))
+attempt('text answers', lambda: (counted(lambda: TextMul('ab') * 2), counted(lambda: TextRight('ab') * Twice(b'x')), counted(lambda: 'ab' * Twice(b'x')), counted(lambda: Twice(b'x') * TextMul('ab')), counted(lambda: TextCount('ab') * bytearray(b'x'))))
+attempt('list declined', lambda: counted(lambda: ListMul([1]) * Twice(b'x')))
+attempt('bytes declined', lambda: counted(lambda: BytesMul(b'ab') * Twice(b'x')))
+attempt('text after', lambda: counted(lambda: bytearray(b'x') * TextMul('ab')))
+attempt('text after imul', lambda: counted(lambda: times_kept(bytearray(b'x'), TextMul('ab'))))
+attempt('text count after', lambda: counted(lambda: bytearray(b'x') * TextCount('ab')))
+attempt('int declined', lambda: (counted(lambda: bytearray(b'x') * IntMul(2)), counted(lambda: times_kept(bytearray(b'x'), IntMul(2))), counted(lambda: IntMul(2) * bytearray(b'x')), counted(lambda: IntMulOwn(2) * bytearray(b'x')), counted(lambda: bytearray(b'x') * IntMulOwn(2))))
