@@ -21,8 +21,9 @@ fn watched(shape: &str, count: usize) -> usize {
 /// method closes over. A generator stopped part way keeps what its body
 /// is in the middle of on a stack of its own, where the collector cannot
 /// count it: the exception whose handler it stopped in (`gen_handling`)
-/// and the elements a loop it stopped in has yet to go through
-/// (`gen_deep`), each of which reaches the tree here.
+/// and the variable of the turn of a loop it stopped in (`gen_deep`),
+/// each of which reaches the tree here. What a loop it stopped in has
+/// yet to go through is kept by the generator itself and is counted.
 const KEPT: &[&str] = &["abc", "gen_handling", "gen_deep"];
 
 /// Every tree is freed once it is let go: what is watched after many of
@@ -64,7 +65,7 @@ print(len(held), all(sum(1 for _ in root.walk()) == size for root, size in held)
 print(all(n.outer is c and c.outer is root for root, _ in held for c in root.inner for n in c.inner))
 "#
     ));
-    assert_eq!(out, "63 True\nTrue\n");
+    assert_eq!(out, "70 True\nTrue\n");
 }
 
 /// Generators stopped part way (in a loop, giving another's values, in a

@@ -3305,3 +3305,20 @@ int main() { return Value<A::braced()>::v + Value<A::parens()>::v * 2 + Value<A:
 "#,
     );
 }
+
+/// A hex escape with more digits than any byte holds keeps the value's
+/// last byte, as g++ does, in a string and in a character.
+#[test]
+fn long_hex_escapes_keep_their_last_byte() {
+    same(
+        "long_hex_escapes",
+        r##"
+template<int N> struct Value { static constexpr int v = N; };
+const char kLong[] = "\x100000043z";
+int main() {
+    char local[] = "\x123456789abcdef41";
+    return kLong[0] + kLong[1] + local[0] + (int)sizeof(kLong) * 3 + (int)sizeof(local) + Value<sizeof("\x1000000000043")>::v;
+}
+"##,
+    );
+}

@@ -216,7 +216,7 @@ impl Sema {
                         parts.push(entity.name.to_string());
                     }
                 }
-                EntityKind::Linkage => {}
+                EntityKind::Linkage(_) => {}
                 EntityKind::Record(r) => {
                     let name = if entity.name.is_empty() {
                         self.unnamed

@@ -9,7 +9,6 @@ use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, t
 use crate::library::line_endings::LineEndings;
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
-use crate::library::py_iter::PyIter;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
 use crate::library::struct_iter::StructIter;
@@ -17,7 +16,7 @@ use crate::library::super_proxy::SuperProxy;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{
-    Arguments, Class, ErrorKind, Exception, Fault, Interpreter, Map, Native, Steps, Value,
+    Arguments, Class, Cursor, ErrorKind, Exception, Fault, Interpreter, Map, Native, Steps, Value,
 };
 use uast_semantic::BinaryOp;
 
@@ -619,7 +618,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let class = i.member(&module, "CallableIterator")?;
                 return i.call(&class, Arguments::new(vec![v, sentinel]));
             }
-            if v.opaque::<PyIter>().is_some() || v.opaque::<StructIter>().is_some() {
+            if v.opaque::<Cursor>().is_some() || v.opaque::<StructIter>().is_some() {
                 return Ok(v);
             }
             // An open file is its own iterator, over the lines it has left.
@@ -627,13 +626,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let own = i.member(&v, "__iter__")?;
                 return i.call(&own, Arguments::default());
             }
-            if let Some(lazy) = crate::library::generators::lazy_iterator(i, &v)? {
-                return Ok(lazy);
-            }
-            Ok(Value::Opaque(Rc::new(PyIter {
-                elements: i.elements(&v)?,
-                next: RefCell::new(0),
-            })))
+            crate::library::generators::iterator_of(i, &v)
         }),
     );
     m.insert_str(
@@ -670,18 +663,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     (line, _) => line,
                 };
             }
-            let Some(it) = v.opaque::<PyIter>() else {
+            let Some(cursor) = v.opaque::<Cursor>() else {
                 return Err(i.fault(Fault::Next { value: v }));
             };
-            let mut at = it.next.borrow_mut();
-            if let Some(value) = it.elements.get(*at) {
-                *at += 1;
-                return Ok(value.clone());
-            }
-            drop(at);
-            match a.positional.get(1) {
-                Some(default) => Ok(default.clone()),
-                None => Err(raise(i, "StopIteration", vec![])),
+            match (cursor.step(), a.positional.get(1)) {
+                (Some(value), _) => Ok(value),
+                (None, Some(default)) => Ok(default.clone()),
+                (None, None) => Err(raise(i, "StopIteration", vec![])),
             }
         }),
     );

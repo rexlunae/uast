@@ -12,3 +12,4 @@ uast-semantic.workspace = true
 
 [dev-dependencies]
 uast-eval.workspace = true
+uast-rust.workspace = true

@@ -296,8 +296,8 @@ fn add(i: &mut Interpreter, _code: &Rc<Code>, scope: &Rc<Scope>) -> Ran {
 fn scan(i: &mut Interpreter, code: &Rc<Code>, scope: &Rc<Scope>) -> Ran {
     scope.define("total", Value::Int(0));
     let iterable = i.lookup("items", scope)?;
-    let mut steps = i.steps(&iterable)?;
-    while let Some(element) = i.step(&mut steps)? {
+    let mut turns = i.turns(iterable)?;
+    while let Some(element) = i.turn(&mut turns)? {
         let scope = &Scope::child(scope);
         scope.define("x", element);
         // Nothing handles what the body raises, and nothing follows it

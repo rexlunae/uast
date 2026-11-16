@@ -771,11 +771,6 @@ impl Host for PythonHost {
         if let Some(object) = value.opaque::<Value>() {
             return Some(vec![object.clone()]);
         }
-        // An iterator keeps the elements it has given as well as those
-        // it has yet to give.
-        if let Some(iterator) = value.opaque::<crate::library::py_iter::PyIter>() {
-            return Some(iterator.elements.clone());
-        }
         // A match keeps what was searched, which may be an object.
         if let Some(found) = value.opaque::<crate::library::py_match::PyMatch>() {
             return Some(vec![found.subject.clone()]);
@@ -805,7 +800,6 @@ impl Host for PythonHost {
                 .opaque::<crate::library::ffi_callback::FfiCallback>()
                 .is_some()
             || value.opaque::<Value>().is_some()
-            || value.opaque::<crate::library::py_iter::PyIter>().is_some()
             || value
                 .opaque::<crate::library::py_match::PyMatch>()
                 .is_some_and(|found| matches!(found.subject, Value::Object(_)))

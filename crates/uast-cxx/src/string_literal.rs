@@ -38,13 +38,16 @@ pub(crate) fn string_bytes(text: &str) -> Vec<u8> {
             b'b' => 8,
             b'f' => 12,
             b'v' => 11,
+            // As many digits as are written; the byte is the value's
+            // last, as g++ keeps it ("hex escape sequence out of range").
             b'x' => {
-                let mut v: u32 = 0;
+                let mut v: u8 = 0;
                 while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
-                    v = v * 16 + (bytes[i] as char).to_digit(16).unwrap_or(0);
+                    let digit = (bytes[i] as char).to_digit(16).unwrap_or(0) as u8;
+                    v = v.wrapping_mul(16).wrapping_add(digit);
                     i += 1;
                 }
-                v as u8
+                v
             }
             b'0'..=b'7' => {
                 let mut v: u32 = u32::from(e - b'0');

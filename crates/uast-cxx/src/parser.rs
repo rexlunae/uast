@@ -8,7 +8,10 @@ use crate::lookup::{Meaning, ScopeId, ScopeKind, Scopes, TemplateKind};
 use crate::syntax::*;
 use crate::{FunctionSuffix, ParseError, Suffix};
 use crate::{Token, TokenKind};
+use std::collections::HashMap;
 use std::rc::Rc;
+
+mod bridge;
 
 pub type Result<T> = std::result::Result<T, ParseError>;
 
@@ -130,6 +133,17 @@ pub struct Parser<'t> {
     /// Reading a type alone (`type_in`), with no declarations seen: a
     /// template argument that is a name not known is tried as a type.
     alone: bool,
+    /// The cxx bridges of the Rust files the unit's `#pragma uast_bridge`
+    /// lines name, by the path written there.
+    pub bridges: HashMap<String, Rc<[uast_semantic::bridge::Bridge]>>,
+    /// Tokens no file holds, made for what the bridges declare (an
+    /// enumerator's value): they follow the unit's own, so ranges past
+    /// [`Parser::tokens`] are into these.
+    pub synthetic: Vec<Token>,
+    /// Whether a Rust `cfg` condition (`cfg(...)`'s argument) holds for
+    /// the platform the unit is read for; none when it is read for no
+    /// platform, and a bridge's conditions cannot be decided.
+    pub cfg: Option<&'t dyn Fn(&str) -> bool>,
 }
 
 impl<'t> Parser<'t> {
@@ -149,6 +163,9 @@ impl<'t> Parser<'t> {
             type_context: false,
             declarator_attributes: vec![],
             alone: false,
+            bridges: HashMap::new(),
+            synthetic: vec![],
+            cfg: None,
         }
     }
 
@@ -637,7 +654,12 @@ impl<'t> Parser<'t> {
             }
             "extern" if self.token(1).is_some_and(|t| t.kind == TokenKind::String) => {
                 self.bump();
-                let language: Rc<str> = self.tokens[self.pos].text.clone();
+                let Some(language) = LinkageLanguage::from_literal(&self.tokens[self.pos].text)
+                else {
+                    return Err(
+                        self.error("expected a linkage language C++ knows, \"C\" or \"C++\"")
+                    );
+                };
                 self.bump();
                 let body = if self.eat("{") {
                     self.declarations_until_close()?
@@ -717,8 +739,23 @@ impl<'t> Parser<'t> {
     }
 
     fn pragma(&mut self) -> Result<DeclarationKind> {
+        let at = self.pos;
         self.bump();
         self.bump();
+        // Where a cxx bridge's header was included: its items.
+        if self.eat("uast_bridge") {
+            let path = self.peek().to_string();
+            self.bump();
+            let path = path.trim_matches('"').replace("\\\\", "\\");
+            let Some(bridges) = self.bridges.get(&path).cloned() else {
+                return Err(self.error(&format!("no cxx bridge was read from {path}")));
+            };
+            let body = self.bridge_declarations(&bridges, at);
+            return Ok(DeclarationKind::Linkage {
+                language: LinkageLanguage::Cxx,
+                body,
+            });
+        }
         if !self.eat("pack") {
             return Err(self.error("expected a pragma the parser knows"));
         }
