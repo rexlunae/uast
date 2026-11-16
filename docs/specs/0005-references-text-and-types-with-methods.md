@@ -467,6 +467,8 @@ field by field at run time stays a record of addresses.
 | `Borrow` of what an owner reaches | `&*p`, `&mut *p`, `&mut p.field` |
 | `Evaluate { Move { p } }` | `drop(p);` |
 | `Move { p }` elsewhere | `p` |
+| `Move` of a part that may hold nothing | `place.take()`; evaluated for nothing: `drop(place.take())` |
+| a record that holds an owner | no `#[derive(Clone, Copy)]`; its zero is written out, `None` for each owner |
 | `Pointer` | `*mut u8`, as before |
 
 A function that only takes and uses references is not `unsafe fn`.

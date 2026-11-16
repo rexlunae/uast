@@ -1462,3 +1462,188 @@ fn a_role_names_its_arguments_by_index() {
     // An index the call has no argument at says nothing.
     assert!(!owned([16, 1], MemoryRole::Allocates { size: 2 }));
 }
+
+/// A record whose field owns a value, as a frontend whose language states
+/// ownership builds it (a Rust `Option<Box<T>>` field, a C++
+/// `std::unique_ptr` member, a Swift optional of a class with one
+/// holder): the field is given a new value, reached, tested and emptied
+/// through a reference to the record, which is moved and never copied.
+/// `run` gives 27.
+#[test]
+fn a_record_holds_an_owner_that_may_hold_nothing() {
+    let owner = ValueType::Reference(TypeId(1));
+    let holder = ValueType::Aggregate(TypeId(2));
+    let lent = ValueType::Reference(TypeId(3));
+    let inner = || Place {
+        root: "h".into(),
+        path: vec![Projection::Target, Projection::Field("inner".into())],
+    };
+    let held = || {
+        e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name("h")),
+            })),
+            field: "inner".into(),
+        })
+    };
+    let fill = function(
+        "fill",
+        &[("h", lent), ("k", I64)],
+        ValueType::Unit,
+        vec![Statement::Set {
+            place: inner(),
+            value: e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Record {
+                    value_type: PAIR,
+                    fields: vec![("a".into(), int(0, 16)), ("b".into(), name("k"))],
+                })),
+                value_type: owner,
+            }),
+            span: Span::EMPTY,
+        }],
+    );
+    let total = function(
+        "total",
+        &[("h", lent)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, held(), e(ExpressionKind::Zero(owner))),
+                then_body: vec![ret(int(5, 32))],
+                else_body: vec![],
+            },
+            ret(convert(
+                I32,
+                e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(held()),
+                    })),
+                    field: "b".into(),
+                }),
+            )),
+        ],
+    );
+    let empty = function(
+        "empty",
+        &[("h", lent)],
+        ValueType::Unit,
+        vec![Statement::Evaluate {
+            value: e(ExpressionKind::Move { place: inner() }),
+        }],
+    );
+    let lend = || {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: "h".into(),
+                path: vec![],
+            },
+            value_type: lent,
+        })
+    };
+    let run = |last: Statement| {
+        function(
+            "run",
+            &[],
+            I32,
+            vec![
+                bind("h", holder, e(ExpressionKind::Zero(holder))),
+                bind("first", I32, call("total", vec![lend()])),
+                Statement::Evaluate {
+                    value: call("fill", vec![lend(), int(22, 64)]),
+                },
+                bind("second", I32, call("total", vec![lend()])),
+                Statement::Evaluate {
+                    value: call("empty", vec![lend()]),
+                },
+                bind("third", I32, call("total", vec![lend()])),
+                last,
+            ],
+        )
+    };
+    let sum = || {
+        binary(
+            BinaryOp::Subtract,
+            add(add(name("first"), name("second")), name("third")),
+            int(5, 32),
+        )
+    };
+    let program = |last: Statement| Program {
+        functions: vec![fill.clone(), total.clone(), empty.clone(), run(last)],
+        types: vec![
+            pair(),
+            TypeDefinition::Access {
+                target: PAIR,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            TypeDefinition::Record {
+                name: "holder".into(),
+                fields: vec![
+                    Field {
+                        name: "inner".into(),
+                        value_type: owner,
+                    },
+                    Field {
+                        name: "tag".into(),
+                        value_type: I32,
+                    },
+                ],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: holder,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    let built = program(ret(sum()));
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 27);
+    let (status, main) = compiled(&built, "held");
+    assert_eq!(status, 27);
+    for expected in [
+        "# [ repr ( C ) ] pub struct holder { pub inner : Option < Box < pair > > , pub tag : i32 }",
+        "h . inner = Some ( Box :: new ( pair { a : 0i16 , b : k } ) ) ;",
+        "if h . inner . is_none ( ) { return 5i32 ; }",
+        "drop ( h . inner . take ( ) ) ;",
+        "let mut h : holder = holder { inner : None , tag : 0i32 } ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("zeroed"), "{main}");
+
+    // The record is not copied whole, nor is what its field holds.
+    for copied in [name("h"), held_in("h")] {
+        let errors = program(Statement::If {
+            condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+            then_body: vec![
+                Statement::Let {
+                    name: "copy".into(),
+                    value_type: None,
+                    value: copied,
+                    span: Span::EMPTY,
+                },
+                ret(sum()),
+            ],
+            else_body: vec![ret(sum())],
+        })
+        .check()
+        .expect_err("a copy of an owner");
+        assert!(
+            errors.iter().any(|d| d.message.contains("not copied")),
+            "{errors:?}"
+        );
+    }
+}
+
+/// The field `inner` of the record variable `root`, read whole.
+fn held_in(root: &str) -> Expression {
+    e(ExpressionKind::Field {
+        value: Box::new(name(root)),
+        field: "inner".into(),
+    })
+}

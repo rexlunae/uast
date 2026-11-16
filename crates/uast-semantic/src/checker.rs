@@ -396,6 +396,16 @@ impl<'a> Checker<'a> {
             );
         }
     }
+    /// Reports a read of a whole value of type `ty` that holds an owner,
+    /// unless it is only reached through (`reaching`).
+    fn uncopied(&mut self, ty: ValueType, reaching: bool, span: Span) {
+        if !reaching && self.program.holds_owner(ty) {
+            self.error(
+                span,
+                "an owner is not copied: it is reached, or what it reaches is borrowed",
+            );
+        }
+    }
     /// Whether `ty` is a reference that owns what it reaches.
     fn owned(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
@@ -706,7 +716,7 @@ impl<'a> Checker<'a> {
             ExpressionKind::Name(name) => {
                 let reaching = std::mem::take(&mut self.reaching);
                 let ty = self.lookup(name, expression.span)?;
-                if !reaching && self.owned(ty) {
+                if !reaching && self.program.holds_owner(ty) {
                     self.error(
                         expression.span,
                         "an owner is not copied: it is reached, or what it reaches is borrowed",
@@ -821,13 +831,23 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            // A part of a variable is reached through it, which copies
+            // nothing; the part itself, read whole, is copied.
             ExpressionKind::Field { value, field } => {
+                let reaching = std::mem::take(&mut self.reaching);
+                self.reaching = placed(value);
                 let ty = self.expression(value)?;
-                self.field(ty, field, expression.span)
+                let part = self.field(ty, field, expression.span)?;
+                self.uncopied(part, reaching, expression.span);
+                Some(part)
             }
             ExpressionKind::Index { value, index } => {
+                let reaching = std::mem::take(&mut self.reaching);
+                self.reaching = placed(value);
                 let ty = self.expression(value)?;
-                self.element(ty, index, expression.span)
+                let part = self.element(ty, index, expression.span)?;
+                self.uncopied(part, reaching, expression.span);
+                Some(part)
             }
             ExpressionKind::Record { value_type, fields } => {
                 self.check_type(*value_type, expression.span);
@@ -881,16 +901,23 @@ impl<'a> Checker<'a> {
                 Some(*value_type)
             }
             ExpressionKind::Target { reference } => {
-                self.reaching = matches!(reference.kind, ExpressionKind::Name(_));
+                let reaching = std::mem::take(&mut self.reaching);
+                self.reaching = placed(reference);
                 let ty = self.expression(reference)?;
-                Some(self.access(ty, expression.span)?.0)
+                let target = self.access(ty, expression.span)?.0;
+                self.uncopied(target, reaching, expression.span);
+                Some(target)
             }
             ExpressionKind::Move { place } => {
                 let ty = self.place(place, expression.span)?;
-                if !self.owned(ty) || !place.path.is_empty() {
+                // A part of a variable is left holding nothing, which only
+                // an owner that may hold nothing can be.
+                let left = place.path.is_empty()
+                    || matches!(self.access(ty, expression.span), Some((_, _, true)));
+                if !self.owned(ty) || !left {
                     self.error(
                         expression.span,
-                        "only a variable that owns its value is moved out of",
+                        "only a variable that owns its value, or a part that may hold nothing, is moved out of",
                     );
                 }
                 Some(ty)
@@ -1069,10 +1096,9 @@ impl<'a> Checker<'a> {
             ExpressionKind::Binary { op, left, right } => {
                 let test = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
                 let zero = |e: &Expression| matches!(e.kind, ExpressionKind::Zero(_));
-                let named = |e: &Expression| matches!(e.kind, ExpressionKind::Name(_));
-                self.reaching = test && named(left) && zero(right);
+                self.reaching = test && placed(left) && zero(right);
                 let a = self.expression(left);
-                self.reaching = test && named(right) && zero(left);
+                self.reaching = test && placed(right) && zero(left);
                 let b = self.expression(right);
                 self.reaching = false;
                 let (Some(a), Some(b)) = (a, b) else {
@@ -1210,6 +1236,17 @@ impl Checker<'_> {
             ValueType::Aggregate(_) => self.program.layout(ty).is_some(),
             _ => false,
         }
+    }
+}
+
+/// Whether `e` names a variable or a part of one, which reading a part of
+/// reaches through without copying it.
+fn placed(e: &Expression) -> bool {
+    match &e.kind {
+        ExpressionKind::Name(_) => true,
+        ExpressionKind::Field { value, .. } | ExpressionKind::Index { value, .. } => placed(value),
+        ExpressionKind::Target { reference } => placed(reference),
+        _ => false,
     }
 }
 

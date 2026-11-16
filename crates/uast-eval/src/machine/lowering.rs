@@ -361,6 +361,12 @@ impl Lowering {
             S::Set { place, value, span } => {
                 let (value, _, _) = self.expression(&value);
                 match self.place(&place, span) {
+                    // What a part of a value owns lives until it is
+                    // released, whichever frame made it.
+                    Some((address, ty)) if self.owns(ty) => {
+                        let kept = call(O::Persist, vec![value], span);
+                        self.write(address, ty, kept, None, span)
+                    }
                     Some((address, ty)) => self.write(address, ty, value, None, span),
                     None => S::Set {
                         place: self.dynamic_place(place),
@@ -504,6 +510,19 @@ impl Lowering {
             },
             // A move evaluated for nothing ends the life of the owner, so
             // its block goes with it, there and not when its frame ends.
+            // Moved out of a part of a value for nothing: its block ends,
+            // and the part holds nothing after.
+            S::Evaluate { value } if self.taken(&value).is_some() => {
+                let span = value.span;
+                let (address, ty) = self.taken(&value).expect("just checked for it");
+                let held = self.read(address.clone(), ty, None, span);
+                return vec![
+                    S::Evaluate {
+                        value: call(O::Free, vec![held], span),
+                    },
+                    self.write(address, ty, int(0), None, span),
+                ];
+            }
             S::Evaluate { value } if is_release(&value) => {
                 let (address, _, _) = self.released(&value).expect("just checked for it");
                 S::Evaluate {
@@ -586,6 +605,15 @@ impl Lowering {
         }
     }
 
+    /// Where the part of a value a move takes its owner out of is, when
+    /// `e` is such a move.
+    fn taken(&mut self, e: &Expression) -> Option<(Expression, ValueType)> {
+        match &e.kind {
+            K::Move { place } if !place.path.is_empty() => self.place(place, e.span),
+            _ => None,
+        }
+    }
+
     /// A record or array `value` as a block of its own: itself when it is
     /// new, a copy of it otherwise.
     fn owned(&self, value: Expression, ty: ValueType, fresh: bool, span: Span) -> Expression {
@@ -605,7 +633,7 @@ impl Lowering {
         order: Option<ByteOrder>,
         span: Span,
     ) -> Statement {
-        let value = match Scalar::of(ty) {
+        let value = match self.scalar(ty) {
             Some(kind) => {
                 let op = if order == Some(ByteOrder::Big) {
                     O::StoreBig
@@ -664,6 +692,12 @@ impl Lowering {
             TypeDefinition::Access { target, .. } => Some(*target),
             _ => None,
         }
+    }
+
+    /// How a value of `ty` lies in memory, when it is one scalar: a
+    /// reference to an access is the address of what it reaches.
+    fn scalar(&self, ty: ValueType) -> Option<Scalar> {
+        Scalar::of(ty).or_else(|| self.access_target(ty).map(|_| Scalar::Pointer))
     }
 
     /// Whether `ty` is a reference that owns what it reaches.
@@ -726,7 +760,7 @@ impl Lowering {
         order: Option<ByteOrder>,
         span: Span,
     ) -> Expression {
-        match Scalar::of(ty) {
+        match self.scalar(ty) {
             Some(kind) => {
                 let op = if order == Some(ByteOrder::Big) {
                     O::LoadBig
@@ -1296,7 +1330,7 @@ impl Lowering {
         let (size, align) = self.layout(ty);
         let mut arguments = vec![int(size), int(align)];
         for (offset, part_ty, value) in parts {
-            let kind = match Scalar::of(part_ty) {
+            let kind = match self.scalar(part_ty) {
                 Some(kind) => kind.name(),
                 None => format!("c{}", self.layout(part_ty).0),
             };
