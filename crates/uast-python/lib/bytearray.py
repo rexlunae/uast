@@ -161,14 +161,27 @@ def _own(kind, *names):
         getattr(kind, name) is not getattr(bytearray, name) for name in names)
 
 
-def _prior(value, other, name):
-    # What `other`, of a class deriving from `value`'s that says the
-    # method `name` anew, says before `value` is asked.
+def _deeper(value, other, name):
+    # The method `name` of `other`'s class, when that derives from
+    # `value`'s and says it anew: it is asked before `value` is. None for
+    # any other.
     kind = type(other)
     mine = type(value)
-    if kind is not mine and isinstance(other, mine) and getattr(kind, name) is not getattr(mine, name):
-        return getattr(kind, name)(other, value)
-    return NotImplemented
+    if kind is not mine and isinstance(other, mine):
+        method = getattr(kind, name)
+        if method is not getattr(mine, name):
+            return method
+    return None
+
+
+# The pairs `*=` is working out, each as (what is multiplied, what by): for
+# these, what stands after was asked already, and the class's own `*`,
+# coming to the one below, does not ask it a second time.
+_asked = []
+
+
+def _was_asked(value, other):
+    return any(a is value and b is other for a, b in _asked)
 
 
 def _number(value):
@@ -326,7 +339,8 @@ class bytearray:
         # What is added says first what the sum is, if its class says:
         # even a buffer.
         if _own(type(self), '__add__', '__radd__'):
-            result = _prior(self, other, '__radd__')
+            method = _deeper(self, other, '__radd__')
+            result = NotImplemented if method is None else method(other, self)
         else:
             result = _reflected(other, '__radd__', self)
         if result is not NotImplemented:
@@ -362,9 +376,11 @@ class bytearray:
         if _own(type(self), '__mul__', '__rmul__'):
             # This is what the class's own `*` comes to, and takes only
             # a count.
-            result = _prior(self, count, '__rmul__')
-            if result is not NotImplemented:
-                return result
+            method = None if _was_asked(self, count) else _deeper(self, count, '__rmul__')
+            if method is not None:
+                result = method(count, self)
+                if result is not NotImplemented:
+                    return result
             return _of(self._b * _index(count))
         # What is multiplied by says first what the product is, if its
         # class says: even a count.
@@ -404,13 +420,18 @@ class bytearray:
             # A class that says something of `*` itself is not repeated
             # in place: `*=` gives what its `*` gives. Only when that
             # declines, and what is multiplied by does too, is it repeated
-            # in place after all.
-            result = NotImplemented
-            if kind.__mul__ is not bytearray.__mul__:
-                result = _prior(self, count, '__rmul__')
+            # in place after all. What is multiplied by is asked once:
+            # before the class's own `*` when its class derives from this
+            # one and says otherwise, and after it if not.
+            method = _deeper(self, count, '__rmul__')
+            result = NotImplemented if method is None else method(count, self)
             if result is NotImplemented:
-                result = kind.__mul__(self, count)
-            if result is NotImplemented and type(count) is not kind:
+                _asked.append((self, count))
+                try:
+                    result = kind.__mul__(self, count)
+                finally:
+                    _asked.pop()
+            if result is NotImplemented and method is None and type(count) is not kind:
                 result = _reflected(count, '__rmul__', self)
         else:
             result = _reflected(count, '__rmul__', self)

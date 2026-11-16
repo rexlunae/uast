@@ -1384,3 +1384,245 @@ attempt('text after', lambda: counted(lambda: bytearray(b'x') * TextMul('ab')))
 attempt('text after imul', lambda: counted(lambda: times_kept(bytearray(b'x'), TextMul('ab'))))
 attempt('text count after', lambda: counted(lambda: bytearray(b'x') * TextCount('ab')))
 attempt('int declined', lambda: (counted(lambda: bytearray(b'x') * IntMul(2)), counted(lambda: times_kept(bytearray(b'x'), IntMul(2))), counted(lambda: IntMul(2) * bytearray(b'x')), counted(lambda: IntMulOwn(2) * bytearray(b'x')), counted(lambda: bytearray(b'x') * IntMulOwn(2))))
+
+
+# `*=` of a class that says something of `*` itself asks what is multiplied
+# by once, whatever the class's own `*` does then: passes it on to what it
+# derives from, declines, or raises.
+def tally(name, f):
+    del calls[:]
+    try:
+        print(name, repr(f()), calls)
+    except Exception as e:
+        print(name, type(e).__name__, e, calls)
+
+
+class Passes(bytearray):
+    def __mul__(self, other):
+        calls.append('passes mul')
+        return super().__mul__(other)
+
+
+class PassesDeep(Passes):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('passes deep rmul')
+        return NotImplemented
+
+
+class PassesDeeper(PassesDeep):
+    pass
+
+
+class PassesAnswers(PassesDeep):
+    def __rmul__(self, other):
+        calls.append('passes answers rmul')
+        return 'passes answers'
+
+
+class PassesBack(PassesDeep):
+    def __rmul__(self, other):
+        calls.append('passes back rmul')
+        return super().__rmul__(other)
+
+
+class PassesPlain(Passes):
+    def __index__(self):
+        return 2
+
+
+class PassesBoth(bytearray):
+    def __mul__(self, other):
+        calls.append('both passes mul')
+        return bytearray.__mul__(self, other)
+
+    def __rmul__(self, other):
+        calls.append('both passes rmul')
+        return bytearray.__rmul__(self, other)
+
+
+class PassesBothDeep(PassesBoth):
+    def __index__(self):
+        return 3
+
+    def __rmul__(self, other):
+        calls.append('both passes deep rmul')
+        return NotImplemented
+
+
+class PassesTwice(bytearray):
+    def __mul__(self, other):
+        calls.append('passes twice mul')
+        super().__mul__(other)
+        return super().__mul__(other)
+
+
+class PassesTwiceDeep(PassesTwice):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('passes twice deep rmul')
+        return NotImplemented
+
+
+class Catches(bytearray):
+    def __mul__(self, other):
+        calls.append('catches mul')
+        try:
+            return super().__mul__(other)
+        except TypeError:
+            return NotImplemented
+
+
+class CatchesDeep(Catches):
+    def __rmul__(self, other):
+        calls.append('catches deep rmul')
+        return NotImplemented
+
+
+class CatchesCount(Catches):
+    def __index__(self):
+        return 3
+
+    def __rmul__(self, other):
+        calls.append('catches count rmul')
+        return NotImplemented
+
+
+class After(bytearray):
+    def __rmul__(self, other):
+        calls.append('after rmul')
+        return NotImplemented
+
+
+class AfterDeep(After):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('after deep rmul')
+        return NotImplemented
+
+
+class AfterPlain(After):
+    def __index__(self):
+        return 2
+
+
+class Throws(bytearray):
+    def __mul__(self, other):
+        calls.append('throws mul')
+        raise ValueError('no')
+
+
+class ThrowsDeep(Throws):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('throws deep rmul')
+        return NotImplemented
+
+
+class Thrice(bytearray):
+    def __mul__(self, other):
+        calls.append('thrice mul')
+        return bytearray.__mul__(self, 3)
+
+
+class ThriceDeep(Thrice):
+    def __rmul__(self, other):
+        calls.append('thrice deep rmul')
+        return NotImplemented
+
+
+class Anew(bytearray):
+    def __mul__(self, other):
+        calls.append('anew mul')
+        return bytearray(self) * other
+
+
+class AnewDeep(Anew):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('anew deep rmul')
+        return NotImplemented
+
+
+class PassesAdd(bytearray):
+    def __add__(self, other):
+        calls.append('passes add')
+        return super().__add__(other)
+
+
+class PassesAddDeep(PassesAdd):
+    def __radd__(self, other):
+        calls.append('passes add deep radd')
+        return NotImplemented
+
+
+def times_going(make, count):
+    b = make(b'ab')
+    going = iter(b)
+    next(going)
+    c = b
+    b *= count
+    return c is b, bytes(c), list(going)
+
+
+tally('passes imul deep', lambda: times_kept(Passes(b'x'), PassesDeep(b'y')))
+tally('passes imul deeper', lambda: times_kept(Passes(b'x'), PassesDeeper(b'y')))
+tally('passes imul answers', lambda: times_kept(Passes(b'x'), PassesAnswers(b'y')))
+tally('passes imul back', lambda: times_kept(Passes(b'x'), PassesBack(b'y')))
+tally('passes imul plain', lambda: times_kept(Passes(b'x'), PassesPlain(b'y')))
+tally('passes imul count', lambda: times_kept(Passes(b'x'), 2))
+tally('passes imul same', lambda: times_kept(Passes(b'x'), Passes(b'y')))
+tally('passes imul asked', lambda: times_kept(Passes(b'x'), Asked()))
+tally('passes imul quiet', lambda: times_kept(Passes(b'x'), QuietTwice()))
+tally('passes mul', lambda: (Passes(b'x') * 2, 2 * Passes(b'x'), Passes(b'x') * PassesPlain(b'y'), Passes(b'x') * QuietTwice()))
+tally('passes deep imul', lambda: times_kept(PassesDeep(b'x'), PassesDeeper(b'y')))
+tally('passes deep imul answers', lambda: times_kept(PassesDeep(b'x'), PassesAnswers(b'y')))
+tally('passes deep imul above', lambda: times_kept(PassesDeep(b'x'), Passes(b'y')))
+tally('passes deeper imul', lambda: times_kept(PassesDeeper(b'x'), PassesDeep(b'y')))
+tally('passes deep imul same', lambda: times_kept(PassesDeep(b'x'), PassesDeep(b'y')))
+tally('passes deep imul count', lambda: times_kept(PassesDeep(b'x'), 3))
+tally('both passes imul deep', lambda: times_kept(PassesBoth(b'x'), PassesBothDeep(b'y')))
+tally('both passes imul count', lambda: times_kept(PassesBoth(b'x'), 2))
+tally('both passes rmul', lambda: (2 * PassesBoth(b'x'), bytearray(b'x') * PassesBoth(b'y')))
+tally('both passes after imul', lambda: times_kept(bytearray(b'x'), PassesBothDeep(b'y')))
+tally('passes twice imul deep', lambda: times_kept(PassesTwice(b'x'), PassesTwiceDeep(b'y')))
+tally('passes twice imul count', lambda: times_kept(PassesTwice(b'x'), 2))
+tally('catches imul deep', lambda: times_kept(Catches(b'x'), CatchesDeep(b'y')))
+tally('catches imul count', lambda: times_kept(Catches(b'x'), CatchesCount(b'y')))
+tally('catches imul quiet', lambda: times_kept(Catches(b'x'), Quiet()))
+tally('catches imul quiet count', lambda: times_kept(Catches(b'x'), QuietTwice()))
+tally('catches imul float', lambda: times_kept(Catches(b'x'), 1.5))
+tally('catches imul same', lambda: times_kept(Catches(b'x'), Catches(b'y')))
+tally('declining imul deep shy', lambda: times_kept(Declining(b'x'), DecliningDeepShy(b'y')))
+tally('after imul deep', lambda: times_kept(After(b'x'), AfterDeep(b'y')))
+tally('after imul plain', lambda: times_kept(After(b'x'), AfterPlain(b'y')))
+tally('after imul quiet count', lambda: times_kept(After(b'x'), QuietTwice()))
+tally('after imul quiet', lambda: times_kept(After(b'x'), Quiet()))
+tally('after imul same', lambda: times_kept(After(b'x'), After(b'y')))
+tally('after imul count', lambda: times_kept(After(b'x'), 2))
+tally('after deep imul above', lambda: times_kept(AfterDeep(b'x'), After(b'y')))
+tally('after deep imul same', lambda: times_kept(AfterDeep(b'x'), AfterDeep(b'y')))
+tally('after mul deep', lambda: After(b'x') * AfterDeep(b'y'))
+tally('throws imul deep', lambda: times_kept(Throws(b'x'), ThrowsDeep(b'y')))
+tally('after mul deep again', lambda: After(b'x') * AfterDeep(b'y'))
+tally('thrice imul deep', lambda: times_kept(Thrice(b'x'), ThriceDeep(b'y')))
+tally('thrice imul count', lambda: times_kept(Thrice(b'x'), 2))
+tally('anew imul deep', lambda: times_kept(Anew(b'x'), AnewDeep(b'y')))
+tally('plain imul deeper', lambda: times_kept(bytearray(b'x'), PassesDeeper(b'y')))
+tally('plain imul answers', lambda: times_kept(bytearray(b'x'), PassesAnswers(b'y')))
+tally('plain imul catches deep', lambda: times_kept(bytearray(b'x'), CatchesDeep(b'y')))
+tally('plain imul after plain', lambda: times_kept(bytearray(b'x'), AfterPlain(b'y')))
+tally('passes add', lambda: (PassesAdd(b'x') + b'y', PassesAdd(b'x') + PassesAdd(b'y'), plus_kept(PassesAdd(b'x'), PassesAddDeep(b'y'))))
+tally('going catches', lambda: times_going(Catches, CatchesCount(b'y')))
+tally('going passes', lambda: times_going(Passes, PassesDeep(b'y')))
+tally('going after', lambda: times_going(After, AfterDeep(b'y')))
