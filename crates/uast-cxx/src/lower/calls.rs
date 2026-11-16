@@ -315,7 +315,7 @@ impl Body<'_, '_> {
                     let default = parameter.default.clone().ok_or_else(|| {
                         LowerError::at(at, "fewer arguments than the function has parameters")
                     })?;
-                    self.default_argument(default, callee.clone(), out)?
+                    self.default_argument(default, callee.clone(), at, out)?
                 }
             };
             let e = self.argument(a, pt, at, out)?;
@@ -626,13 +626,23 @@ impl Body<'_, '_> {
         }
     }
 
-    /// A default argument, read where the function is declared.
+    /// A default argument, read where the function is declared, for the
+    /// call at `at`: the call is where a source-location builtin in it
+    /// (`__builtin_LINE()`) is read for, the outermost call where a
+    /// default argument uses another.
     fn default_argument(
         &mut self,
         tokens: crate::syntax::Tokens,
         ctx: Context,
+        at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        let saved_site = self.call_site;
+        if self.call_site.is_none() {
+            // Where the call's expression begins, its callee's first token.
+            let begin = self.call_begin.filter(|b| *b <= at).unwrap_or(at);
+            self.call_site = Some((begin, self.ctx.scope));
+        }
         let saved_ctx = std::mem::replace(&mut self.ctx, ctx);
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![super::Scope::default()]);
         let saved_this = self.this.take();
@@ -640,6 +650,7 @@ impl Body<'_, '_> {
         self.ctx = saved_ctx;
         self.scopes = saved_scopes;
         self.this = saved_this;
+        self.call_site = saved_site;
         r
     }
 

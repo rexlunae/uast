@@ -34,6 +34,9 @@ impl Body<'_, '_> {
             let new = name == "__builtin_operator_new";
             return self.allocation_call(new, args, at, out).map(Some);
         }
+        if let Some(op) = self.source_location(name, args.len(), at)? {
+            return Ok(Some(op));
+        }
         let op = match (name, args.len()) {
             // What runs is not a constant evaluation.
             ("__builtin_is_constant_evaluated", 0) => {
@@ -257,6 +260,61 @@ impl Body<'_, '_> {
 
     /// Evaluates `operands` in order for their side effects only, such
     /// as an atomic operation's memory orders.
+    /// Clang's source-location builtins: the file, line, column and
+    /// function of where they are read for, which in a default argument
+    /// is the call using it ([support.srcloc.cons]), else where they are
+    /// written. A token a macro made is where the macro was used.
+    fn source_location(&mut self, name: &str, args: usize, at: usize) -> Result<Option<Operand>> {
+        if args != 0
+            || !matches!(
+                name,
+                "__builtin_FILE"
+                    | "__builtin_FILE_NAME"
+                    | "__builtin_LINE"
+                    | "__builtin_COLUMN"
+                    | "__builtin_FUNCTION"
+            )
+        {
+            return Ok(None);
+        }
+        // Written here: where the call begins, the builtin's name.
+        let begin = self.call_begin.filter(|b| *b <= at).unwrap_or(at);
+        let (site, scope) = self.call_site.unwrap_or((begin, self.ctx.scope));
+        let text = |s: &str| s.as_bytes().to_vec();
+        let bytes = match name {
+            "__builtin_FUNCTION" => {
+                // The function the expression is in; nothing outside one.
+                let f = self.p.sema.past_local_aliases(scope);
+                match self.p.sema.entity(f).kind {
+                    crate::sema::EntityKind::Function(_) => text(&self.p.sema.entity(f).name),
+                    _ => vec![],
+                }
+            }
+            _ => {
+                let (path, line, column) = self.p.sema.source_position(site).ok_or_else(|| {
+                    self.unsupported(at, &format!("`{name}` without the unit's files"))
+                })?;
+                match name {
+                    "__builtin_LINE" | "__builtin_COLUMN" => {
+                        let n = if name == "__builtin_LINE" {
+                            line
+                        } else {
+                            column
+                        };
+                        let t = self.builtin(Builtin::UnsignedInt);
+                        let vt = self.scalar_of(t, at)?;
+                        return Ok(Some(Operand::Value(constant(n as i128, vt, at)?, t)));
+                    }
+                    "__builtin_FILE_NAME" => text(path.rsplit(['/', '\\']).next().unwrap_or(&path)),
+                    _ => text(&path),
+                }
+            }
+        };
+        let string = self.string_object(bytes, at)?;
+        let (address, t) = self.value(string, at)?;
+        Ok(Some(Operand::Value(address, t)))
+    }
+
     fn for_effects(
         &mut self,
         operands: impl IntoIterator<Item = Operand>,

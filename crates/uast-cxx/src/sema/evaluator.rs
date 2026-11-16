@@ -1267,6 +1267,31 @@ impl Evaluator<'_> {
     /// A compiler built-in on integers: `__builtin_clzg(x, 64)`,
     /// `__builtin_popcount(x)`, `__builtin_expect(x, 1)`.
     fn builtin_call(&mut self, name: &str) -> Result<Value> {
+        // `__builtin_LINE()` and `__builtin_COLUMN()`: where they are
+        // written. In a default argument they name the call using it,
+        // which this evaluation does not know, so it gives no value; nor
+        // do the builtins naming text, which constants do not hold here.
+        if matches!(name, "__builtin_LINE" | "__builtin_COLUMN") && self.text(2) == ")" {
+            let at = self.pos;
+            self.pos += 3;
+            if self.sema.reading_default {
+                return Err(EvalError::Unknown);
+            }
+            let (_, line, column) = self.sema.source_position(at).ok_or(EvalError::Unknown)?;
+            let n = if name == "__builtin_LINE" {
+                line
+            } else {
+                column
+            };
+            let t = self.sema.intern(Type::Builtin(super::Builtin::UnsignedInt));
+            return Ok(Value::Integer(n as i128, t));
+        }
+        if matches!(
+            name,
+            "__builtin_FILE" | "__builtin_FILE_NAME" | "__builtin_FUNCTION"
+        ) {
+            return Err(EvalError::Unknown);
+        }
         self.pos += 1;
         let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
         if self.dry {

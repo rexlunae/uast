@@ -57,7 +57,7 @@ impl Body<'_, '_> {
     pub(crate) fn assignment(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
         let at = self.pos;
         if self.at("throw") {
-            return Err(self.unsupported(at, "`throw`"));
+            return self.throw_expression(at, out);
         }
         let left = self.binary(1, out)?;
         if self.at("?") {
@@ -117,14 +117,41 @@ impl Body<'_, '_> {
         let condition = self.truth(condition, at, out)?;
         let mark = self.temporaries.len();
         let mut then_out = vec![];
+        let a_start = self.pos;
         let a = self.expression(&mut then_out)?;
+        let a_throws = self.throw_operand(a_start, self.pos);
         let middle = self.temporaries.len();
         self.expect(":")?;
         let mut else_out = vec![];
+        let b_start = self.pos;
         let b = self.assignment(&mut else_out)?;
+        let b_throws = self.throw_operand(b_start, self.pos);
         let end = self.temporaries.len();
         self.guard_branch(mark..middle, &mut then_out, at, out)?;
         self.guard_branch(middle..end, &mut else_out, at, out)?;
+        // One operand a throw-expression: the result is the other's, which
+        // is what the conditional gives whenever it gives anything.
+        if a_throws != b_throws {
+            let (condition, throwing, other, op) = if a_throws {
+                (condition, then_out, else_out, b)
+            } else {
+                let not = Expression::new(
+                    K::Unary {
+                        op: UnaryOp::Not,
+                        operand: Box::new(condition),
+                    },
+                    Span::EMPTY,
+                );
+                (not, else_out, then_out, a)
+            };
+            out.push(Statement::If {
+                condition,
+                then_body: throwing,
+                else_body: vec![],
+            });
+            out.extend(other);
+            return Ok(op);
+        }
         // Both lvalues of one type: the object one of them is.
         if let (
             Operand::Object(pa, ta, Category::LValue),
@@ -777,7 +804,7 @@ impl Body<'_, '_> {
             }
             _ => {
                 let operand = self.primary(out)?;
-                self.postfix(operand, out)
+                self.postfix(operand, at, out)
             }
         }
     }
@@ -1280,9 +1307,33 @@ impl Body<'_, '_> {
         Ok(Operand::Object(place, t, Category::PRValue))
     }
 
+    /// Whether the operand just lowered from the tokens `start..end` is
+    /// a throw-expression, possibly parenthesized: `throw x`, `(throw x)`,
+    /// `((throw x))`, but not `(throw x, y)` or `(throw x), y`, comma
+    /// expressions of `y`'s type. Decided from what was lowered: the
+    /// tokens, their enclosing parentheses taken off, are the last
+    /// throw-expression's.
+    fn throw_operand(&self, mut start: usize, mut end: usize) -> bool {
+        while start + 1 < end
+            && self.text(start) == "("
+            && self.matching(start).is_ok_and(|close| close + 1 == end)
+        {
+            start += 1;
+            end -= 1;
+        }
+        self.last_throw == Some((start, end))
+    }
+
     /// Calls, subscripts, member accesses and postfix `++` after an
     /// operand.
-    fn postfix(&mut self, mut operand: Operand, out: &mut Vec<Statement>) -> Result<Operand> {
+    /// `start` is where the postfix expression begins, the place a call's
+    /// source-location builtins name.
+    fn postfix(
+        &mut self,
+        mut operand: Operand,
+        start: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
         loop {
             let at = self.pos;
             match self.peek() {
@@ -1334,7 +1385,10 @@ impl Body<'_, '_> {
                         }
                         Operand::Overload { .. } => {
                             let args = self.arguments(&items, out)?;
-                            self.call(operand, args, at, out)?
+                            let outer = self.call_begin.replace(start);
+                            let called = self.call(operand, args, at, out);
+                            self.call_begin = outer;
+                            called?
                         }
                         other if self.is_class_operand(&other) => {
                             let mut args = vec![other];
@@ -1881,6 +1935,12 @@ impl Body<'_, '_> {
             bytes.extend(string_bytes(&text));
             self.pos += 1;
         }
+        self.string_object(bytes, at)
+    }
+
+    /// A string literal's array of `const char` holding `bytes` and the
+    /// null after them.
+    pub(crate) fn string_object(&mut self, mut bytes: Vec<u8>, at: usize) -> Result<Operand> {
         bytes.push(0);
         let char_ = self.builtin(Builtin::Char);
         let const_char = self.p.sema.qualify(char_, true, false);

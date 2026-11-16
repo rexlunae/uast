@@ -860,6 +860,14 @@ impl<'a> Lowerer<'a> {
                     (ValueType::Fixed { .. }, ValueType::Pointer) => {
                         cast(cast(x, S::leaf("primitive_type", "usize")), rust_type(*to)?)
                     }
+                    // `as` rounds an integer to the nearest float and
+                    // truncates a float, saturating where C leaves it
+                    // undefined.
+                    (ValueType::Fixed { .. }, ValueType::Float) => cast(x, rust_type(*to)?),
+                    (ValueType::Boolean, ValueType::Float) => {
+                        cast(cast(x, S::leaf("primitive_type", "u8")), rust_type(*to)?)
+                    }
+                    (ValueType::Float, ValueType::Fixed { .. }) => cast(x, rust_type(*to)?),
                     (a, b) => bail!("no Rust conversion from {a:?} to {b:?} in this lowering"),
                 }
             }

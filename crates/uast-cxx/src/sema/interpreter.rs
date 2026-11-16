@@ -231,7 +231,12 @@ impl Sema {
             let v = match values.get(i) {
                 Some(v) => *v,
                 None => match &p.default {
-                    Some(d) => self.evaluate(d.clone(), ctx)?,
+                    Some(d) => {
+                        let outer = std::mem::replace(&mut self.reading_default, true);
+                        let v = self.evaluate(d.clone(), ctx);
+                        self.reading_default = outer;
+                        v?
+                    }
                     None => return Err(EvalError::Unknown),
                 },
             };

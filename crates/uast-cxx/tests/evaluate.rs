@@ -3550,3 +3550,179 @@ int main() {
 "##,
     );
 }
+
+#[test]
+fn a_throw_not_reached_lowers_and_the_rest_runs() {
+    same(
+        "throw_not_reached",
+        r#"
+struct failure { const char* what; int code; failure(const char* w) : what(w), code(7) {} };
+int checked(int x) { if (x < 0) throw failure("negative"); return x * 2; }
+int pick(int x) { return x > 0 ? x : throw x; }
+int pick2(int x) { return x <= 0 ? throw failure("no") : x; }
+[[noreturn]] void fail(const char* m) { throw failure(m); }
+int halved(int x) { if (x % 2) fail("odd"); return x / 2; }
+int main() { return checked(5) + pick(3) + pick2(4) * 10 + halved(8); }
+"#,
+    );
+}
+
+#[test]
+fn an_uncaught_throw_ends_the_program() {
+    let source = r#"
+struct failure { int code; };
+int stop(int x) { if (x > 0) throw failure{x}; return 0; }
+int main() { return stop(4); }
+"#;
+    assert!(
+        evaluated(source).is_err(),
+        "an uncaught `throw` ends the run"
+    );
+}
+
+#[test]
+fn source_location_builtins_name_the_call_using_the_default() {
+    same(
+        "source_location_builtins",
+        r#"
+#define HERE here()
+struct Loc { const char* f; const char* fn; unsigned line; };
+Loc here(const char* fn = __builtin_FUNCTION(), const char* f = __builtin_FILE(),
+         unsigned line = __builtin_LINE()) {
+  return Loc{f, fn, line};
+}
+int len(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+int caller() {
+  Loc a = here();
+  Loc b =
+      HERE;
+  return a.line * 3 + b.line * 5 + len(a.fn) * 7 + len(a.f) * 11 + (b.fn[0] == 'c');
+}
+int main() { return caller() + __builtin_LINE() + len(__builtin_FUNCTION()); }
+"#,
+    );
+}
+
+#[test]
+fn a_parenthesized_throw_operand_gives_the_other_operand() {
+    same(
+        "parenthesized_throw",
+        r#"
+int pick(bool ok) { return ok ? 7 : (throw 1); }
+int pick2(bool ok) { return ok ? ((throw 1)) : 8; }
+struct E { int code; };
+int pick3(bool fail) { return fail ? (throw E{2}) : 9; }
+int main() { return pick(true) + pick2(false) * 10 + pick3(false) * 3; }
+"#,
+    );
+}
+
+/// A comma expression starting with a throw is not a throw-expression:
+/// it has the type of its right side, and the conditional converts to it.
+#[test]
+fn a_comma_expression_starting_with_a_throw_keeps_its_type() {
+    same(
+        "comma_after_throw",
+        r#"
+int a() { return int(((true ? 3 : (throw 1, 2.5)) / 2) * 10); }
+int b() { return int(((false ? (throw 1, 2.5) : 3) / 2) * 10); }
+int c() { return int(((false ? throw 1, 2.5 : 3) / 2) * 10); }
+int d() { return int(((false ? (throw 1), 2.5 : 3) / 2) * 10); }
+int e() { return int(((true ? 3 : ((throw 1), 2.5)) / 2) * 10); }
+int f() { return int(((true ? 3 : ((throw 1))) / 2) * 10); }
+int main() { return a() + b() + c() + d() + e() + f() * 3; }
+"#,
+    );
+}
+
+#[test]
+fn integers_and_doubles_convert_both_ways() {
+    same(
+        "int_double_conversions",
+        r#"
+int main() {
+  double d = 7u;
+  int i = -2.7;
+  bool b = 0.5;
+  unsigned u = 3.9;
+  double t = true;
+  long long big = 1e15;
+  return int(d * 2) + i * 10 + b * 100 + int(u + t) * 1000 + int(big / 1000000000000);
+}
+"#,
+    );
+}
+
+/// An unsigned 128-bit integer above the signed range is positive as a
+/// double, and a double that large converts back.
+#[test]
+fn wide_unsigned_integers_and_doubles_convert_both_ways() {
+    same(
+        "wide_unsigned_double",
+        r#"
+int main() {
+  unsigned __int128 top = (unsigned __int128)1 << 127;
+  unsigned __int128 below = top - 1;
+  double d = top;
+  double e = below;
+  unsigned __int128 back = d;
+  return (d > 0.0) + (e > 0.0) * 2 + (back == top) * 4 + (d == e) * 8;
+}
+"#,
+    );
+}
+
+#[test]
+fn a_thrown_local_is_moved_from() {
+    same(
+        "thrown_local_moved",
+        r#"
+struct E { E() {} E(E&&) {} E(const E&) = delete; };
+int f(bool fail) { E e; if (fail) throw e; return 7; }
+int g(bool fail, E e) { if (fail) throw e; return 5; }
+int main() { return f(false) + g(false, E()) * 10; }
+"#,
+    );
+}
+
+/// The columns clang gives: the call's first token, also for a call
+/// using a default argument (`__builtin_COLUMN` is clang's alone).
+#[test]
+fn source_location_columns_are_where_the_call_begins() {
+    let source = "unsigned col(unsigned c = __builtin_COLUMN()) { return c; }
+int main() {
+  unsigned a =    col();
+  unsigned b = __builtin_COLUMN();
+  return a * 100 + b;
+}
+";
+    assert_eq!(evaluated(source), Ok(19 * 100 + 16));
+}
+
+#[test]
+fn source_location_builtins_in_constant_expressions() {
+    same(
+        "source_location_constants",
+        r#"
+template <int N> struct Tag { static constexpr int v = N; };
+int main() {
+  return Tag<__builtin_LINE()>::v * 3 + static_cast<int>(sizeof(__builtin_LINE()))
+      + static_cast<int>(sizeof(__builtin_FILE()));
+}
+"#,
+    );
+}
+
+/// The line clang gives a call whose name and `(` are on different lines:
+/// the name's (g++ gives the parenthesis's).
+#[test]
+fn source_location_lines_are_where_the_call_begins() {
+    let source = "unsigned ln(unsigned l = __builtin_LINE()) { return l; }
+int main() {
+  unsigned a = ln
+    ();
+  return a;
+}
+";
+    assert_eq!(evaluated(source), Ok(3));
+}
