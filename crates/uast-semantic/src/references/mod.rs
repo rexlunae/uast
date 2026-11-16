@@ -194,11 +194,13 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                 function,
                 arguments,
             } => {
+                // The role names which argument is the owner; the rest
+                // are not it.
                 matches!(
                     claims.roles.get(function),
-                    Some(crate::MemoryRole::Releases { pointer: 0 })
-                ) && arguments.len() == 1
-                    && origin(&arguments[0]) == Some((number, 0))
+                    Some(crate::MemoryRole::Releases { pointer })
+                        if arguments.get(*pointer).and_then(origin) == Some((number, 0))
+                )
             }
             _ => false,
         };

@@ -219,13 +219,10 @@ impl Rewriter<'_> {
         else {
             return None;
         };
-        let Some(crate::MemoryRole::Releases { pointer: 0 }) = self.roles.get(function) else {
+        let Some(crate::MemoryRole::Releases { pointer }) = self.roles.get(function) else {
             return None;
         };
-        if arguments.len() != 1 {
-            return None;
-        }
-        let (candidate, offset) = self.live_origin(&arguments[0])?;
+        let (candidate, offset) = self.live_origin(arguments.get(*pointer)?)?;
         let candidate = &self.candidates[candidate];
         (offset == 0 && candidate.owns()).then(|| candidate.name.clone())
     }

@@ -420,6 +420,13 @@ impl Scanner<'_> {
             }
             MemoryRole::Releases { .. } => return None,
         };
+        // The rewrite replaces the call with a new value written field by
+        // field, so no argument is evaluated at all: an argument that
+        // does something would lose its effect. Only a literal may be
+        // dropped.
+        if !arguments.iter().all(literal) {
+            return None;
+        }
         let target = declared()?;
         (self.program.layout(target)?.size == bytes && bytes > 0).then_some((target, None))
     }
@@ -434,13 +441,13 @@ impl Scanner<'_> {
         else {
             return None;
         };
-        if self.defined.contains(function.as_str()) || arguments.len() != 1 {
+        if self.defined.contains(function.as_str()) {
             return None;
         }
-        let Some(MemoryRole::Releases { pointer: 0 }) = self.claims.roles.get(function) else {
+        let Some(MemoryRole::Releases { pointer }) = self.claims.roles.get(function) else {
             return None;
         };
-        let (candidate, offset) = self.facts.origin(&arguments[0])?;
+        let (candidate, offset) = self.facts.origin(arguments.get(*pointer)?)?;
         let local = matches!(self.candidates[candidate].kind, CandidateKind::Local { .. });
         (offset == 0 && !local).then_some(candidate)
     }
@@ -542,5 +549,15 @@ impl Scanner<'_> {
                 }
             }
         }
+    }
+}
+
+/// Whether `e` is a literal, or a literal converted to another type, so
+/// that evaluating it does nothing but make a value.
+fn literal(e: &Expression) -> bool {
+    match &e.kind {
+        K::Literal(_) => true,
+        K::Convert { value, .. } => literal(value),
+        _ => false,
     }
 }

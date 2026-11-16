@@ -846,6 +846,104 @@ fn with_an_allocation(bytes: i64, last: Statement) -> (Program, Claims) {
     (program, claims)
 }
 
+/// An allocator called with an argument that does something is not an
+/// owner: the rewrite replaces the call with a new value written field by
+/// field, so that argument would never be evaluated and its effect would
+/// be lost. The variable stays an address.
+#[test]
+fn an_allocation_with_a_side_effecting_argument_is_not_an_owner() {
+    let (mut program, mut claims) = with_an_allocation(
+        16,
+        Statement::Evaluate {
+            value: call("dispose", vec![name("p")]),
+        },
+    );
+    // `obtain2` takes the size and a second allocation, whose evaluation
+    // does something the rewrite cannot drop.
+    program.declarations.push(declared(
+        "obtain2",
+        &[("size", U64), ("tail", POINTER)],
+        POINTER,
+    ));
+    claims
+        .roles
+        .insert("obtain2".into(), MemoryRole::Allocates { size: 0 });
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    let Statement::Let { value, .. } = &mut run.body[0] else {
+        panic!("p is bound");
+    };
+    let ExpressionKind::Call {
+        function,
+        arguments,
+    } = &mut value.kind
+    else {
+        panic!("p is obtained by a call");
+    };
+    *function = "obtain2".into();
+    arguments.push(call(
+        "obtain",
+        vec![e(ExpressionKind::Literal(Literal::Fixed {
+            value: "8".to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))],
+    ));
+    run.body.push(ret(name("result")));
+    program.check().expect("checks");
+    program.infer_references(&claims);
+    assert!(
+        matches!(bound_type(&program, "run", "p"), Some(ValueType::Pointer)),
+        "p stays an address when its allocation has a side effect"
+    );
+}
+
+/// A release function that takes the owner somewhere other than its first
+/// argument still releases it: the role says which argument, and the rest
+/// are not the owner.
+#[test]
+fn a_release_taking_the_owner_not_first_still_releases_it() {
+    let (mut program, mut claims) = with_an_allocation(
+        16,
+        Statement::Evaluate {
+            value: call("release", vec![int(1, 32), name("p")]),
+        },
+    );
+    program.declarations.push(declared(
+        "release",
+        &[("why", I32), ("p", POINTER)],
+        ValueType::Unit,
+    ));
+    // The owner is the second argument, as a `release(ctx, p)` is.
+    claims
+        .roles
+        .insert("release".into(), MemoryRole::Releases { pointer: 1 });
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.push(ret(name("result")));
+    program.check().expect("checks");
+    program.infer_references(&claims);
+    let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
+        panic!("p is still an address: the release was not seen");
+    };
+    assert!(
+        matches!(
+            program.definition(id),
+            Some(TypeDefinition::Access {
+                hold: crate::Hold::Owned,
+                ..
+            })
+        ),
+        "the owner is found through the role's own argument index"
+    );
+}
+
 /// The type of the variable `variable` that `function` binds.
 fn bound_type(program: &Program, function: &str, variable: &str) -> Option<ValueType> {
     let f = program.functions.iter().find(|f| f.name == function)?;

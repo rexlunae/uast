@@ -491,6 +491,15 @@ impl Lowering {
             S::Assert { condition } => S::Assert {
                 condition: self.expression(&condition).0,
             },
+            // A move evaluated for nothing ends the life of the owner, so
+            // its block goes with it: `Own` persisted that block, which no
+            // frame ends, so nothing else would free it.
+            S::Evaluate { value } if is_release(&value) => {
+                let (address, _, _) = self.released(&value).expect("just checked for it");
+                S::Evaluate {
+                    value: call(O::Free, vec![address], value.span),
+                }
+            }
             S::Evaluate { value } => S::Evaluate {
                 value: self.expression(&value).0,
             },
@@ -552,6 +561,18 @@ impl Lowering {
                 call(O::Persist, vec![self.owned(value, ty, fresh, span)], span)
             }
             _ => value,
+        }
+    }
+
+    /// The address of the owner a release moves out of, when `e` is one:
+    /// a move evaluated for nothing ends the life of the value there, so
+    /// its block is the one to free.
+    fn released(&mut self, e: &Expression) -> Option<Lowered> {
+        match &e.kind {
+            K::Move { place } if place.path.is_empty() => {
+                Some(self.expression(&name(&place.root, e.span)))
+            }
+            _ => None,
         }
     }
 
@@ -1514,6 +1535,11 @@ fn leave(frame: &str, kept: Option<Expression>, span: Span) -> Statement {
             span,
         ),
     }
+}
+
+/// Whether `e` is an owner moved out for nothing, which ends its life.
+fn is_release(e: &Expression) -> bool {
+    matches!(&e.kind, K::Move { place } if place.path.is_empty())
 }
 
 fn unsupported(what: &str, span: Span) -> Expression {

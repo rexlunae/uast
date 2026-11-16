@@ -33,6 +33,14 @@ impl LifeWalk<'_> {
             if life == Life::Left {
                 break;
             }
+            // A `Let` of the owner's name here binds a new variable: the
+            // rest of this block names that one, not the owner, so the
+            // owner can neither be moved nor used in it.
+            if let Statement::Let { name, .. } = statement
+                && (self.named)(name)
+            {
+                break;
+            }
             let (mut moved, mut used) = (0, 0);
             for expression in crate::names::expressions(statement) {
                 self.count(expression, &mut moved, &mut used);
@@ -122,5 +130,74 @@ impl LifeWalk<'_> {
             }
         }
         Some(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExpressionKind, Literal, Place};
+    use uast_core::Span;
+
+    fn bind(name: &str) -> Statement {
+        Statement::Let {
+            name: name.into(),
+            value_type: None,
+            value: Expression::new(
+                ExpressionKind::Literal(Literal::Integer("0".into())),
+                Span::EMPTY,
+            ),
+            span: Span::EMPTY,
+        }
+    }
+
+    fn move_out(name: &str) -> Expression {
+        Expression::new(
+            ExpressionKind::Move {
+                place: Place {
+                    root: name.into(),
+                    path: vec![],
+                },
+            },
+            Span::EMPTY,
+        )
+    }
+
+    /// A `Let` of the owner's name in a nested block binds another variable:
+    /// what follows in that block names that one, so the owner itself is
+    /// neither moved nor used there.
+    #[test]
+    fn a_shadowing_binding_in_a_nested_block_is_not_the_owner() {
+        let named = "p";
+        let walk = LifeWalk {
+            moves: &|e| matches!(&e.kind, ExpressionKind::Move { place } if place.root == named),
+            uses: &|e| matches!(&e.kind, ExpressionKind::Name(n) if n == named),
+            named: &|n| n == named,
+            jumps: false,
+            absent: &|_| None,
+        };
+        // The inner block redeclares `p`, then moves `p` and uses it: both
+        // are the inner binding, so the outer owner is left held.
+        let inner = vec![
+            bind("p"),
+            Statement::Evaluate {
+                value: move_out("p"),
+            },
+            Statement::Print {
+                values: vec![Expression::new(
+                    ExpressionKind::Name("p".into()),
+                    Span::EMPTY,
+                )],
+            },
+        ];
+        let body = vec![Statement::If {
+            condition: Expression::new(
+                ExpressionKind::Literal(Literal::Boolean(true)),
+                Span::EMPTY,
+            ),
+            then_body: inner,
+            else_body: vec![],
+        }];
+        assert_eq!(walk.block(&body, Life::Held, false), Some(Life::Held));
     }
 }
