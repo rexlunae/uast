@@ -2,8 +2,9 @@
 //! references; the rest stay addresses. Either way the translation runs as
 //! the C compiler's build of the same source does.
 use std::{fs, path::Path, path::PathBuf, process::Command};
-use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
+use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Span, Tree, structural};
 use uast_rustgen::CSource;
+use uast_semantic::{Expression, ExpressionKind, Statement};
 use uast_treesitter::{KindMapper, group, parse_with};
 
 /// Keeps every grammar kind, as the C frontend expects.
@@ -18,21 +19,65 @@ impl KindMapper for Lossless {
     }
 }
 
-fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
+// A function the source calls and does not declare is the system's, as
+// the C library's are when its headers are left out.
+const OPTIONS: uast_rustgen::COptions = uast_rustgen::COptions {
+    externs_from_use: true,
+};
+
+fn parsed(source: &str) -> Tree {
     let dialect: SourceLanguage = "code:c".parse().expect("dialect");
-    let tree: Tree =
-        parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses");
+    parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses")
+}
+
+/// What `main` returns when the evaluator runs the program `source`
+/// lowers to, its references and owners inferred: the program the Rust
+/// is rendered from.
+fn evaluated(path: &str, source: &str) -> i128 {
+    let tree = parsed(source);
     let mut files = [CSource {
         path,
         source,
         tree: &tree,
         constants: &[],
     }];
-    // A function the source calls and does not declare is the system's, as
-    // the C library's are when its headers are left out.
-    let options = uast_rustgen::COptions {
-        externs_from_use: true,
+    let (mut program, entry) =
+        uast_rustgen::lower_c_set_with(files.as_mut_slice(), &OPTIONS).expect("lowers");
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: entry.expect("defines main"),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .unwrap_or_else(|e| panic!("{path} runs: {:?}", e.value));
+    let uast_eval::Value::Map(map) = module else {
+        panic!("a module");
     };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => n,
+        other => panic!("main gave {other:?}"),
+    }
+}
+
+fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
+    let tree = parsed(source);
+    let mut files = [CSource {
+        path,
+        source,
+        tree: &tree,
+        constants: &[],
+    }];
+    let options = OPTIONS;
     uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
         .and_then(|krate| krate.tree())
         .and_then(|tree| uast_rustgen::render_crate(&tree))
@@ -76,8 +121,9 @@ fn rendered(files: &[(String, String)], path: &str) -> String {
     contents.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Compiles a C program and its translation, compares their exit statuses,
-/// and gives the translation's `main.rs`.
+/// Compiles a C program and its translation, compares their exit statuses
+/// with each other and with what the evaluator's run of the inferred
+/// program gives, and gives the translation's `main.rs`.
 fn same_exit_status(name: &str, source: &str) -> String {
     let dir = scratch(name);
     let files = compile(&format!("{name}.c"), source, name);
@@ -104,6 +150,12 @@ fn same_exit_status(name: &str, source: &str) -> String {
         Some(expected),
         "exit status differs for {name}: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    // An exit status keeps the low eight bits of what `main` returns.
+    assert_eq!(
+        evaluated(&format!("{name}.c"), source).rem_euclid(256),
+        i128::from(expected),
+        "the evaluator differs for {name}"
     );
     rendered(&files, "src/main.rs")
 }
@@ -381,4 +433,40 @@ fn an_allocation_of_one_value_is_owned() {
     assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");
+}
+
+/// A field that is given memory for one value or an owner, reached
+/// through, lent and released holds an owner or nothing: `Option<Box<T>>`
+/// in a record that is no longer `Copy`, emptied with `take`. A record
+/// the program copies whole keeps its field an address, and so does one
+/// reached only through addresses.
+#[test]
+fn a_field_that_holds_one_allocation_owns_it() {
+    let main = same_exit_status("owner_fields", include_str!("c/owner_fields.c"));
+    for expected in [
+        "# [ repr ( C ) ] pub struct holder { pub inner : Option < Box < point > > , pub tag : i32 }",
+        // Given a new value of its own, and written through.
+        "fn fill ( mut h : & mut holder , mut x : i32 ) { h . inner = Some ( Box :: new ( point { x : 0i32 , y : 0i64 } ) ) ;",
+        "owner_fields.c:19:5: a null pointer is used to reach a value\" ) . x = x ;",
+        // An owner moved in.
+        "p . y = 3i64 ; h . inner = Some ( p ) ; }",
+        // Tested, lent as a reference that may be null, and read.
+        "fn total ( mut h : & holder ) -> i64 { if h . inner . is_none ( ) { return - 1i64 ; } return area ( h . inner . as_deref ( ) )",
+        "fn area ( mut p : Option < & point > ) -> i64",
+        // Released: taken out and ended, which leaves it holding nothing.
+        "fn empty ( mut h : & mut holder ) { drop ( h . inner . take ( ) ) ; h . inner = None ; }",
+        "let mut h : holder = holder { inner : None ,",
+        "drop ( h . inner . take ( ) ) ; return",
+        // Copied whole: the field is an address and the record is `Copy`.
+        "# [ derive ( Clone , Copy ) ] pub struct kept { pub inner : * mut u8 }",
+        "let mut b : kept = a ;",
+        "sys :: free ( a . inner )",
+        // Reached only through addresses: as it was.
+        "pub struct node { pub value : i32 , pub next : * mut u8 }",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in ["fill", "adopt", "total", "empty", "area"] {
+        assert!(!main.contains(&format!("unsafe fn {safe}")), "{main}");
+    }
 }

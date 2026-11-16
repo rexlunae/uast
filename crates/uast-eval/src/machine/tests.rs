@@ -790,3 +790,171 @@ fn functions_are_called_through_their_addresses() {
     assert!(needs(&program));
     assert!(matches!(run(program).unwrap(), Value::Int(47)));
 }
+
+/// `point` and the owner of one, with functions that make an owner and
+/// give it (`make`), take one and hold it to their end (`hold`), make one
+/// and never release it (`scoped`), and pass on what they were given
+/// (`pass`), then `body` at the top level.
+fn owners(body: Vec<Statement>) -> Program {
+    let p = ValueType::Aggregate(TypeId(0));
+    let owned = ValueType::Reference(TypeId(1));
+    let new = |x: i64| {
+        e(K::Own {
+            value: Box::new(e(K::Record {
+                value_type: p,
+                fields: vec![
+                    ("x".into(), fixed(x, 32, Signedness::Signed)),
+                    ("y".into(), fixed(0, 32, Signedness::Signed)),
+                ],
+            })),
+            value_type: owned,
+        })
+    };
+    let moved = |n: &str| {
+        e(K::Move {
+            place: Place {
+                root: n.into(),
+                path: vec![],
+            },
+        })
+    };
+    let x_of = |n: &str| {
+        e(K::Field {
+            value: Box::new(e(K::Target {
+                reference: Box::new(name(n)),
+            })),
+            field: "x".into(),
+        })
+    };
+    let make = function(
+        "make",
+        vec![],
+        owned,
+        vec![
+            let_("p", Some(owned), new(7)),
+            Statement::Return { value: moved("p") },
+        ],
+    );
+    let hold = function(
+        "hold",
+        vec![Parameter::new("q", owned, Span::EMPTY)],
+        int32(),
+        vec![Statement::Return { value: x_of("q") }],
+    );
+    let scoped = function(
+        "scoped",
+        vec![],
+        int32(),
+        vec![
+            let_("p", Some(owned), new(1)),
+            Statement::Return { value: x_of("p") },
+        ],
+    );
+    let pass = function(
+        "pass",
+        vec![],
+        int32(),
+        vec![
+            let_("p", Some(owned), call_("make")),
+            Statement::Return {
+                value: e(K::Call {
+                    function: "hold".into(),
+                    arguments: vec![moved("p")],
+                }),
+            },
+        ],
+    );
+    Program {
+        types: vec![
+            point(),
+            TypeDefinition::Access {
+                target: p,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        functions: vec![make, hold, scoped, pass],
+        body,
+        ..Program::default()
+    }
+}
+
+/// How many blocks live once `program` has run, and what it bound `r` to.
+fn live_after(program: Program) -> (usize, Option<i128>) {
+    let mut interpreter = Interpreter::new(BareHost);
+    let module = interpreter.run(program).unwrap();
+    let Value::Map(map) = module else {
+        panic!("a module")
+    };
+    let r = match map.borrow().get_str("r") {
+        Some(Value::Int(r)) => Some(r),
+        _ => None,
+    };
+    (interpreter.memory.live(), r)
+}
+
+#[test]
+fn an_owner_s_block_ends_with_its_scope_unless_it_is_moved_out() {
+    let owned = ValueType::Reference(TypeId(1));
+    let (none, _) = live_after(owners(vec![]));
+
+    // Held to the end of its function and never released: the block ends
+    // with the function.
+    let (live, r) = live_after(owners(vec![let_("r", None, call_("scoped"))]));
+    assert_eq!((live, r), (none, Some(1)));
+
+    // Given by one function, moved into another that holds it to its
+    // end: it lived through both moves, and ends with the last holder.
+    let (live, r) = live_after(owners(vec![let_("r", None, call_("pass"))]));
+    assert_eq!((live, r), (none, Some(7)));
+
+    // Given to the top level, whose scope does not end: the block is kept,
+    // and still holds its value.
+    let (live, r) = live_after(owners(vec![
+        let_("k", Some(owned), call_("make")),
+        let_(
+            "r",
+            None,
+            e(K::Field {
+                value: Box::new(e(K::Target {
+                    reference: Box::new(name("k")),
+                })),
+                field: "x".into(),
+            }),
+        ),
+    ]));
+    assert_eq!((live, r), (none + 1, Some(7)));
+}
+
+/// The evaluator holds an owner to its life whatever the checker said:
+/// what a released owner reached is gone, and reading it is an error.
+#[test]
+fn a_released_owner_reaches_nothing() {
+    let owned = ValueType::Reference(TypeId(1));
+    let program = owners(vec![
+        let_("k", Some(owned), call_("make")),
+        Statement::Evaluate {
+            value: e(K::Move {
+                place: Place {
+                    root: "k".into(),
+                    path: vec![],
+                },
+            }),
+        },
+        let_(
+            "r",
+            None,
+            e(K::Field {
+                value: Box::new(e(K::Target {
+                    reference: Box::new(name("k")),
+                })),
+                field: "x".into(),
+            }),
+        ),
+    ]);
+    let error = Interpreter::new(BareHost).run(program).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("outside every live block"),
+        "{error:?}"
+    );
+}

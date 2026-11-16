@@ -250,7 +250,14 @@ impl Lowerer<'_> {
             }
             body.push(tok("}"));
             items.push(attribute_item("repr", &["C"]));
-            items.push(attribute_item("derive", &["Clone", "Copy"]));
+            // A record that holds an owner has one holder, as the owner
+            // has: it is moved, not copied.
+            if !self
+                .program
+                .holds_owner(ValueType::Aggregate(TypeId(index as u32)))
+            {
+                items.push(attribute_item("derive", &["Clone", "Copy"]));
+            }
             let keyword = if *overlapping { "union" } else { "struct" };
             items.push(S::node(
                 &format!("{keyword}_item"),
@@ -564,9 +571,12 @@ impl Lowerer<'_> {
             ),
             ValueType::Float => S::leaf("float_literal", "0.0f64"),
             ValueType::Vector { .. } => self.vector_zero(ty)?,
-            ValueType::Aggregate(_) => {
-                unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?))
-            }
+            ValueType::Aggregate(_) => match self.plain_zero(ty)? {
+                // What holds an owner is written out, each owner holding
+                // nothing.
+                Some(zero) if self.program.holds_owner(ty) => zero,
+                _ => unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?)),
+            },
             other => bail!("{other:?} has no zero value"),
         })
     }
@@ -582,6 +592,9 @@ impl Lowerer<'_> {
                 | ValueType::Boolean
                 | ValueType::Float
                 | ValueType::Pointer => Some(self.zero(ty)?),
+                ValueType::Reference(_) if matches!(self.access(ty)?, Some((_, _, true))) => {
+                    Some(self.zero(ty)?)
+                }
                 _ => None,
             });
         };
@@ -616,6 +629,25 @@ impl Lowerer<'_> {
                         S::node("field_initializer_list", body).at("body"),
                     ],
                 ))
+            }
+            // An element that holds an owner is made anew for each place.
+            TypeDefinition::Array { element, .. } if self.program.holds_owner(*element) => {
+                self.plain_zero(*element)?.map(|zero| {
+                    call(
+                        scoped(&["core", "array", "from_fn"]),
+                        vec![S::node(
+                            "closure_expression",
+                            vec![
+                                S::node(
+                                    "closure_parameters",
+                                    vec![tok("|"), S::leaf("identifier", "_"), tok("|")],
+                                )
+                                .at("parameters"),
+                                zero.at("body"),
+                            ],
+                        )],
+                    )
+                })
             }
             TypeDefinition::Array { element, length } => self.plain_zero(*element)?.map(|zero| {
                 S::node(
@@ -821,7 +853,9 @@ impl Lowerer<'_> {
                 }
             }
             // The owner itself, by name: Rust moves it.
-            K::Move { place } => self.place(place, e.span)?.0,
+            K::Move { place } if place.path.is_empty() => self.place(place, e.span)?.0,
+            // Out of a part of a value, which holds nothing after.
+            K::Move { place } => method(self.place(place, e.span)?.0, "take", vec![]),
             K::Borrow { place, value_type } => {
                 let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
                 else {
@@ -830,12 +864,15 @@ impl Lowerer<'_> {
                 // The target of a reference that may be null, lent as one
                 // that may be null: null where the reference is.
                 if nullable
-                    && place.path == [Projection::Target]
+                    && let Some((Projection::Target, before)) = place.path.split_last()
                     && self.global(&place.root).is_none()
-                    && let root = Expression::new(K::Name(place.root.clone()), e.span)
-                    && let Some((_, held, true)) = self.access(self.type_of(&root)?)?
+                    && let holder = (Place {
+                        root: place.root.clone(),
+                        path: before.to_vec(),
+                    })
+                    && let (from, false, held_as) = self.place(&holder, e.span)?
+                    && let Some((_, held, true)) = self.access(held_as)?
                 {
-                    let from = ident(&place.root)?;
                     return Ok(match (held, mutable) {
                         (Hold::Borrowed { mutable: false }, _) => from,
                         (_, false) => method(from, "as_deref", vec![]),

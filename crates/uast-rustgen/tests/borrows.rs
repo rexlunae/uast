@@ -10,6 +10,12 @@ use std::{fs, path::Path, process::Command};
 use uast_core::{ByteOrder, Span};
 use uast_semantic::*;
 
+/// Makes the references of `program` that `claims` and its uses allow.
+fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    program.claims = claims.clone();
+    program.infer_references()
+}
+
 fn e(kind: ExpressionKind) -> Expression {
     Expression::new(kind, Span::EMPTY)
 }
@@ -294,7 +300,7 @@ fn addresses_of_variables_become_references() {
     program.check().expect("checks");
     assert_eq!(evaluated(&program), 27);
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![], "every pointer is a reference");
     program.check().expect("still checks");
     let access = |function: &str, index: usize| {
@@ -568,7 +574,7 @@ fn bytes_in_another_order_stay_behind_an_address() {
     program.check().expect("checks");
     assert_eq!(evaluated(&program), 3);
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     for function in ["read", "write"] {
         assert!(
@@ -652,7 +658,7 @@ fn a_part_of_overlapping_fields_stays_behind_an_address() {
     program.check().expect("checks");
     assert_eq!(evaluated(&program), 16);
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     assert!(
         fallbacks
@@ -894,7 +900,7 @@ fn an_allocation_with_a_side_effecting_argument_is_not_an_owner() {
     ));
     run.body.push(ret(name("result")));
     program.check().expect("checks");
-    program.infer_references(&claims);
+    infer(&mut program, &claims);
     assert!(
         matches!(bound_type(&program, "run", "p"), Some(ValueType::Pointer)),
         "p stays an address when its allocation has a side effect"
@@ -928,7 +934,7 @@ fn a_release_taking_the_owner_not_first_still_releases_it() {
         .unwrap();
     run.body.push(ret(name("result")));
     program.check().expect("checks");
-    program.infer_references(&claims);
+    infer(&mut program, &claims);
     let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
         panic!("p is still an address: the release was not seen");
     };
@@ -968,7 +974,7 @@ fn what_one_allocation_returned_is_owned() {
     program.functions[1].body.push(ret(name("result")));
     program.check().expect("checks");
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
@@ -1008,8 +1014,9 @@ fn an_allocation_without_the_evidence_stays_an_address() {
         value: call("dispose", vec![name("p")]),
     };
     let inferred = |mut program: Program, claims: &Claims| {
+        let claims = claims.clone();
         program.check().expect("checks");
-        let fallbacks = program.infer_references(claims);
+        let fallbacks = infer(&mut program, &claims);
         program.check().expect("still checks");
         (program, fallbacks)
     };
@@ -1188,7 +1195,7 @@ fn a_function_that_returns_its_owner_gives_it() {
         ],
     ));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     assert_eq!(evaluated(&program), 27);
@@ -1222,7 +1229,7 @@ fn a_function_that_returns_its_owner_gives_it() {
         vec![bind("q", POINTER, call("make", vec![])), ret(name("q"))],
     ));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     assert_eq!(bound_type(&program, "make", "p"), Some(POINTER));
     assert!(
@@ -1257,7 +1264,7 @@ fn a_function_that_releases_what_it_is_passed_takes_it() {
         ret(name("r")),
     ]));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     assert_eq!(evaluated(&program), 27);
@@ -1283,7 +1290,7 @@ fn a_function_that_releases_what_it_is_passed_takes_it() {
         ret(read()),
     ]));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
     assert!(
@@ -1383,7 +1390,7 @@ fn an_owner_that_may_hold_nothing_is_given_and_taken() {
         .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
 
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     assert_eq!(evaluated(&program), 27);
@@ -1397,6 +1404,554 @@ fn an_owner_that_may_hold_nothing_is_given_and_taken() {
         "drop ( f ) ;",
         "let mut q : Option < Box < pair > > = make ( - 1i64 ) ;",
         "finish ( q )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// A role names the arguments it speaks of by where they are: the size
+/// need not come first, nor the count before the size.
+#[test]
+fn a_role_names_its_arguments_by_index() {
+    let owned = |arguments: [i64; 2], role: MemoryRole| {
+        let (mut program, mut claims) = with_an_allocation(
+            16,
+            Statement::Evaluate {
+                value: call("dispose", vec![name("p")]),
+            },
+        );
+        program.functions[1].body.push(ret(name("result")));
+        program.declarations[0] = declared("obtain", &[("a", U64), ("b", U64)], POINTER);
+        let Statement::Let { value, .. } = &mut program.functions[1].body[0] else {
+            panic!("`run` binds `p` first");
+        };
+        *value = call(
+            "obtain",
+            arguments
+                .iter()
+                .map(|n| {
+                    e(ExpressionKind::Literal(Literal::Fixed {
+                        value: n.to_string(),
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    }))
+                })
+                .collect(),
+        );
+        claims.roles.insert("obtain".into(), role);
+        program.check().expect("checks");
+        infer(&mut program, &claims);
+        program.check().expect("still checks");
+        bound_type(&program, "run", "p") != Some(POINTER)
+    };
+    assert!(owned([0, 16], MemoryRole::Allocates { size: 1 }));
+    assert!(!owned([16, 0], MemoryRole::Allocates { size: 1 }));
+    assert!(owned(
+        [16, 1],
+        MemoryRole::AllocatesZeroed { count: 1, size: 0 }
+    ));
+    assert!(owned(
+        [2, 8],
+        MemoryRole::AllocatesZeroed { count: 0, size: 1 }
+    ));
+    assert!(!owned(
+        [2, 16],
+        MemoryRole::AllocatesZeroed { count: 0, size: 1 }
+    ));
+    // An index the call has no argument at says nothing.
+    assert!(!owned([16, 1], MemoryRole::Allocates { size: 2 }));
+}
+
+/// A record whose field owns a value, as a frontend whose language states
+/// ownership builds it (a Rust `Option<Box<T>>` field, a C++
+/// `std::unique_ptr` member, a Swift optional of a class with one
+/// holder): the field is given a new value, reached, tested and emptied
+/// through a reference to the record, which is moved and never copied.
+/// `run` gives 27.
+#[test]
+fn a_record_holds_an_owner_that_may_hold_nothing() {
+    let owner = ValueType::Reference(TypeId(1));
+    let holder = ValueType::Aggregate(TypeId(2));
+    let lent = ValueType::Reference(TypeId(3));
+    let inner = || Place {
+        root: "h".into(),
+        path: vec![Projection::Target, Projection::Field("inner".into())],
+    };
+    let held = || {
+        e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name("h")),
+            })),
+            field: "inner".into(),
+        })
+    };
+    let fill = function(
+        "fill",
+        &[("h", lent), ("k", I64)],
+        ValueType::Unit,
+        vec![Statement::Set {
+            place: inner(),
+            value: e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Record {
+                    value_type: PAIR,
+                    fields: vec![("a".into(), int(0, 16)), ("b".into(), name("k"))],
+                })),
+                value_type: owner,
+            }),
+            span: Span::EMPTY,
+        }],
+    );
+    let total = function(
+        "total",
+        &[("h", lent)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, held(), e(ExpressionKind::Zero(owner))),
+                then_body: vec![ret(int(5, 32))],
+                else_body: vec![],
+            },
+            ret(convert(
+                I32,
+                e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(held()),
+                    })),
+                    field: "b".into(),
+                }),
+            )),
+        ],
+    );
+    let empty = function(
+        "empty",
+        &[("h", lent)],
+        ValueType::Unit,
+        vec![Statement::Evaluate {
+            value: e(ExpressionKind::Move { place: inner() }),
+        }],
+    );
+    let lend = || {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: "h".into(),
+                path: vec![],
+            },
+            value_type: lent,
+        })
+    };
+    let run = |last: Statement| {
+        function(
+            "run",
+            &[],
+            I32,
+            vec![
+                bind("h", holder, e(ExpressionKind::Zero(holder))),
+                bind("first", I32, call("total", vec![lend()])),
+                Statement::Evaluate {
+                    value: call("fill", vec![lend(), int(22, 64)]),
+                },
+                bind("second", I32, call("total", vec![lend()])),
+                Statement::Evaluate {
+                    value: call("empty", vec![lend()]),
+                },
+                bind("third", I32, call("total", vec![lend()])),
+                last,
+            ],
+        )
+    };
+    let sum = || {
+        binary(
+            BinaryOp::Subtract,
+            add(add(name("first"), name("second")), name("third")),
+            int(5, 32),
+        )
+    };
+    let program = |last: Statement| Program {
+        functions: vec![fill.clone(), total.clone(), empty.clone(), run(last)],
+        types: vec![
+            pair(),
+            TypeDefinition::Access {
+                target: PAIR,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            TypeDefinition::Record {
+                name: "holder".into(),
+                fields: vec![
+                    Field {
+                        name: "inner".into(),
+                        value_type: owner,
+                    },
+                    Field {
+                        name: "tag".into(),
+                        value_type: I32,
+                    },
+                ],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: holder,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    let built = program(ret(sum()));
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 27);
+    let (status, main) = compiled(&built, "held");
+    assert_eq!(status, 27);
+    for expected in [
+        "# [ repr ( C ) ] pub struct holder { pub inner : Option < Box < pair > > , pub tag : i32 }",
+        "h . inner = Some ( Box :: new ( pair { a : 0i16 , b : k } ) ) ;",
+        "if h . inner . is_none ( ) { return 5i32 ; }",
+        "drop ( h . inner . take ( ) ) ;",
+        "let mut h : holder = holder { inner : None , tag : 0i32 } ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("zeroed"), "{main}");
+
+    // The record is not copied whole, nor is what its field holds.
+    for copied in [name("h"), held_in("h")] {
+        let errors = program(Statement::If {
+            condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+            then_body: vec![
+                Statement::Let {
+                    name: "copy".into(),
+                    value_type: None,
+                    value: copied,
+                    span: Span::EMPTY,
+                },
+                ret(sum()),
+            ],
+            else_body: vec![ret(sum())],
+        })
+        .check()
+        .expect_err("a copy of an owner");
+        assert!(
+            errors.iter().any(|d| d.message.contains("not copied")),
+            "{errors:?}"
+        );
+    }
+}
+
+/// The field `inner` of the record variable `root`, read whole.
+fn held_in(root: &str) -> Expression {
+    e(ExpressionKind::Field {
+        value: Box::new(name(root)),
+        field: "inner".into(),
+    })
+}
+
+/// A program whose records hold owners, for
+/// [`what_a_record_owns_lives_and_ends_with_it`]: each function of
+/// [`HELD_CASES`] gives an `i32`.
+fn with_held_owners() -> Program {
+    let owner = ValueType::Reference(TypeId(1));
+    let holder = ValueType::Aggregate(TypeId(2));
+    let lent = ValueType::Reference(TypeId(3));
+    let own = |b: Expression| {
+        e(ExpressionKind::Own {
+            value: Box::new(e(ExpressionKind::Record {
+                value_type: PAIR,
+                fields: vec![("a".into(), int(0, 16)), ("b".into(), b)],
+            })),
+            value_type: owner,
+        })
+    };
+    let inner = |root: &str, through: bool| Place {
+        root: root.into(),
+        path: through
+            .then_some(Projection::Target)
+            .into_iter()
+            .chain([Projection::Field("inner".into())])
+            .collect(),
+    };
+    let set = |place: Place, value: Expression| Statement::Set {
+        place,
+        value,
+        span: Span::EMPTY,
+    };
+    // The `b` of what `reference` reaches.
+    let b_of = |reference: Expression| {
+        e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(reference),
+            })),
+            field: "b".into(),
+        })
+    };
+    let b_in = |root: &str, through: bool| {
+        let mut place = inner(root, through);
+        place
+            .path
+            .extend([Projection::Target, Projection::Field("b".into())]);
+        place
+    };
+    let lend = |root: &str| {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: root.into(),
+                path: vec![],
+            },
+            value_type: lent,
+        })
+    };
+    let make = function(
+        "make",
+        &[("k", I64)],
+        holder,
+        vec![ret(e(ExpressionKind::Record {
+            value_type: holder,
+            fields: vec![("inner".into(), own(name("k"))), ("tag".into(), int(1, 32))],
+        }))],
+    );
+    // Gives the field a new value, over whatever it held.
+    let refill = function(
+        "refill",
+        &[("h", lent), ("k", I64)],
+        ValueType::Unit,
+        vec![set(inner("h", true), own(name("k")))],
+    );
+    // Writes through the field's owner, reached through a reference.
+    let poke = function(
+        "poke",
+        &[("h", lent), ("k", I64)],
+        ValueType::Unit,
+        vec![set(
+            b_in("h", true),
+            add(
+                b_of(e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(name("h")),
+                    })),
+                    field: "inner".into(),
+                })),
+                name("k"),
+            ),
+        )],
+    );
+    let scoped = function(
+        "scoped",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, e(ExpressionKind::Zero(holder))),
+            set(inner("h", false), own(int(7, 64))),
+            ret(convert(I32, b_of(held_in("h")))),
+        ],
+    );
+    let overwritten = function(
+        "overwritten",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, e(ExpressionKind::Zero(holder))),
+            Statement::Evaluate {
+                value: call("refill", vec![lend("h"), int(2, 64)]),
+            },
+            Statement::Evaluate {
+                value: call("refill", vec![lend("h"), int(3, 64)]),
+            },
+            ret(convert(I32, b_of(held_in("h")))),
+        ],
+    );
+    let returned = function(
+        "returned",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, call("make", vec![int(9, 64)])),
+            ret(add(
+                convert(I32, b_of(held_in("h"))),
+                e(ExpressionKind::Field {
+                    value: Box::new(name("h")),
+                    field: "tag".into(),
+                }),
+            )),
+        ],
+    );
+    let taken = function(
+        "taken",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, call("make", vec![int(5, 64)])),
+            bind(
+                "p",
+                owner,
+                e(ExpressionKind::Move {
+                    place: inner("h", false),
+                }),
+            ),
+            Statement::If {
+                condition: binary(
+                    BinaryOp::Equal,
+                    held_in("h"),
+                    e(ExpressionKind::Zero(owner)),
+                ),
+                then_body: vec![ret(add(convert(I32, b_of(name("p"))), int(100, 32)))],
+                else_body: vec![],
+            },
+            ret(int(0, 32)),
+        ],
+    );
+    let written = function(
+        "written",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, call("make", vec![int(1, 64)])),
+            set(b_in("h", false), int(4, 64)),
+            Statement::Evaluate {
+                value: call("poke", vec![lend("h"), int(10, 64)]),
+            },
+            ret(convert(I32, b_of(held_in("h")))),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![ret(HELD_CASES
+            .iter()
+            .map(|(case, _)| call(case, vec![]))
+            .reduce(add)
+            .expect("cases"))],
+    );
+    Program {
+        functions: vec![
+            make,
+            refill,
+            poke,
+            scoped,
+            overwritten,
+            returned,
+            taken,
+            written,
+            run,
+        ],
+        types: vec![
+            pair(),
+            TypeDefinition::Access {
+                target: PAIR,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            TypeDefinition::Record {
+                name: "holder".into(),
+                fields: vec![
+                    Field {
+                        name: "inner".into(),
+                        value_type: owner,
+                    },
+                    Field {
+                        name: "tag".into(),
+                        value_type: I32,
+                    },
+                ],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: holder,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    }
+}
+
+/// The functions of [`with_held_owners`], with what each gives and how
+/// many blocks it leaves live that were not before it ran.
+const HELD_CASES: [(&str, (i128, usize)); 5] = [
+    // A record's scope ends: so does what its field owns.
+    ("scoped", (7, 0)),
+    // A field written twice holds the second value.
+    ("overwritten", (3, 0)),
+    // A record returned takes what it owns to the caller, where it ends.
+    ("returned", (10, 0)),
+    // An owner taken out of a field is the variable's, and the field
+    // holds nothing.
+    ("taken", (105, 0)),
+    // What a field owns is written through the field, directly and
+    // through a reference to the record.
+    ("written", (14, 0)),
+];
+
+/// The evaluator holds what a record's field owns for as long as the
+/// record lives and no longer, as the Rust the program compiles to does:
+/// each case gives the same value under both, and under the evaluator
+/// leaves live only the blocks a top-level variable still holds.
+#[test]
+fn what_a_record_owns_lives_and_ends_with_it() {
+    let program = with_held_owners();
+    program.check().expect("checks");
+    let live = |body: Vec<Statement>| {
+        let mut program = program.clone();
+        program.body = body;
+        let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+        let module = interpreter
+            .run(program)
+            .unwrap_or_else(|e| panic!("runs: {:?}", e.value));
+        let uast_eval::Value::Map(map) = module else {
+            panic!("a module");
+        };
+        let result = match map.borrow().get_str("result") {
+            Some(uast_eval::Value::Int(n)) => n,
+            _ => 0,
+        };
+        (result, interpreter.live_blocks())
+    };
+    let (_, before) = live(vec![]);
+    for (case, (gives, leaves)) in HELD_CASES {
+        let (result, after) = live(vec![Statement::Let {
+            name: "result".into(),
+            value_type: None,
+            value: call(case, vec![]),
+            span: Span::EMPTY,
+        }]);
+        assert_eq!((result, after - before), (gives, leaves), "{case}");
+    }
+    // A record at the top level, whose scope does not end, written twice:
+    // the record and the second value stay, and the first ended when it
+    // was written over.
+    let kept = ValueType::Aggregate(TypeId(2));
+    let refill = |k| Statement::Evaluate {
+        value: call(
+            "refill",
+            vec![
+                e(ExpressionKind::Borrow {
+                    place: Place {
+                        root: "kept".into(),
+                        path: vec![],
+                    },
+                    value_type: ValueType::Reference(TypeId(3)),
+                }),
+                int(k, 64),
+            ],
+        ),
+    };
+    let (_, after) = live(vec![
+        bind("kept", kept, e(ExpressionKind::Zero(kept))),
+        refill(2),
+        refill(3),
+    ]);
+    assert_eq!(after - before, 2);
+    let total: i128 = HELD_CASES.iter().map(|(_, (gives, _))| gives).sum();
+    assert_eq!(evaluated(&program), total);
+    let (status, main) = compiled(&program, "held_owners");
+    assert_eq!(i128::from(status), total, "{main}");
+    for expected in [
+        "h . inner . as_deref_mut ( )",
+        "h . inner . take ( )",
+        "return holder { inner : Some ( Box :: new ( pair { a : 0i16 , b : k } ) ) , tag : 1i32 } ;",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }

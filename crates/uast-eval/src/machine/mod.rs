@@ -17,6 +17,7 @@ mod format;
 mod format_argument;
 mod format_error;
 mod format_spec;
+mod holder;
 mod intrinsics;
 mod lowering;
 mod memory;

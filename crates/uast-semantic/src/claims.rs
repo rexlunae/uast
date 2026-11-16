@@ -1,9 +1,10 @@
-use crate::{MemoryRole, ValueType};
+use crate::{MemoryRole, TypeId, ValueType};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a frontend states about a program's addresses that a
-/// [`Pointer`](ValueType::Pointer) does not say. Nothing here is trusted:
+/// [`Pointer`](ValueType::Pointer) does not say, kept with the program
+/// ([`Program::claims`](crate::Program::claims)). Nothing here is trusted:
 /// [`Program::infer_references`](crate::Program::infer_references) checks
 /// every claim against the program before acting on it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +20,10 @@ pub struct Claims {
     /// For each function named, what each pointer variable it declares, by
     /// name, is declared to point at.
     pub locals: BTreeMap<String, BTreeMap<String, ValueType>>,
+    /// For each record named, what each of its fields that hold a
+    /// pointer, by name, is declared to point at.
+    #[serde(default)]
+    pub fields: BTreeMap<TypeId, BTreeMap<String, ValueType>>,
     /// What the functions the program calls but does not define do with
     /// memory, by name.
     pub roles: BTreeMap<String, MemoryRole>,

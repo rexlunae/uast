@@ -106,6 +106,13 @@ impl FunctionFacts {
                     }),
             },
             K::Convert { to, .. } => Some(*to),
+            K::Target { reference } => match self.type_of(program, reference)? {
+                ValueType::Reference(id) => match program.definition(id)? {
+                    crate::TypeDefinition::Access { target, .. } => Some(*target),
+                    _ => None,
+                },
+                _ => None,
+            },
             K::Load { value_type, .. }
             | K::Record { value_type, .. }
             | K::Array { value_type, .. }

@@ -700,6 +700,13 @@ impl Default for Interpreter {
 }
 
 impl Interpreter {
+    /// How many blocks of the memory a program with machine types reads
+    /// and writes are live: its variables in memory, what its owners
+    /// hold, and what it allocated and has not freed.
+    pub fn live_blocks(&self) -> usize {
+        self.memory.live()
+    }
+
     /// Ends the program for good, for a host that keeps nothing of it
     /// (a script run whose output is all it gives back): everything the
     /// collector watches is emptied, whatever still refers to it, so that

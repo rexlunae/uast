@@ -1,3 +1,4 @@
+use super::slots::{Owning, allocated_bytes, slot_at, slot_read, stored};
 use super::{
     ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, ReturnSource,
     children, is_null, offset_of, overlaps, place_type, reordered, within,
@@ -26,6 +27,8 @@ pub(crate) struct Scanner<'a> {
     pub(crate) claims: &'a Claims,
     /// Whether the function has a place a jump may come to.
     pub(crate) labels: bool,
+    /// The fields taken to own what they hold.
+    pub(crate) owning: &'a Owning,
 }
 
 impl Scanner<'_> {
@@ -87,6 +90,19 @@ impl Scanner<'_> {
                 });
             }
         });
+        // A name the function binds that a variable outside it has too
+        // stands for either, by where it is read: it is not one variable.
+        let outside = self
+            .program
+            .globals
+            .iter()
+            .map(|g| &g.name)
+            .chain(self.program.declarations.iter().map(|d| &d.name));
+        for name in outside {
+            if let Some(count) = self.facts.bound.get_mut(name) {
+                *count += 1;
+            }
+        }
         let claimed = claims.targets.get(&function.name);
         for (index, parameter) in function.parameters.iter().enumerate() {
             if parameter.value_type != ValueType::Pointer {
@@ -188,7 +204,9 @@ impl Scanner<'_> {
                 }
                 Statement::Set { place, value, .. } => {
                     self.place(place);
-                    self.expression(value);
+                    if !self.keeps(statement) {
+                        self.expression(value);
+                    }
                 }
                 Statement::Store {
                     address,
@@ -203,9 +221,14 @@ impl Scanner<'_> {
                             let value_type = self.facts.type_of(self.program, value);
                             self.note(candidate, PointerUse::Write { offset, value_type });
                         }
-                        None => self.expression(address),
+                        None => {
+                            self.through(address);
+                            self.expression(address)
+                        }
                     }
-                    self.expression(value);
+                    if !self.keeps(statement) {
+                        self.expression(value);
+                    }
                 }
                 Statement::If {
                     condition,
@@ -403,30 +426,7 @@ impl Scanner<'_> {
             self.program.layout(target)?;
             return Some((target, Some(function.clone())));
         }
-        let constant = |index: usize| -> Option<u64> {
-            let mut argument = arguments.get(index)?;
-            while let K::Convert { value, .. } = &argument.kind {
-                argument = value;
-            }
-            match &argument.kind {
-                K::Literal(Literal::Fixed { value, .. }) => value.parse().ok(),
-                _ => None,
-            }
-        };
-        let bytes = match self.claims.roles.get(function)? {
-            MemoryRole::Allocates { size } => constant(*size)?,
-            MemoryRole::AllocatesZeroed { count, size } => {
-                constant(*count)?.checked_mul(constant(*size)?)?
-            }
-            MemoryRole::Releases { .. } => return None,
-        };
-        // The rewrite replaces the call with a new value written field by
-        // field, so no argument is evaluated at all: an argument that
-        // does something would lose its effect. Only a literal may be
-        // dropped.
-        if !arguments.iter().all(literal) {
-            return None;
-        }
+        let bytes = allocated_bytes(&self.claims.roles, function, arguments)?;
         let target = declared()?;
         (self.program.layout(target)?.size == bytes && bytes > 0).then_some((target, None))
     }
@@ -450,6 +450,71 @@ impl Scanner<'_> {
         let (candidate, offset) = self.facts.origin(arguments.get(*pointer)?)?;
         let local = matches!(self.candidates[candidate].kind, CandidateKind::Local { .. });
         (offset == 0 && !local).then_some(candidate)
+    }
+
+    /// Whether `statement` moves an owner into a field that owns what it
+    /// holds, which is then noted of the owner.
+    fn keeps(&mut self, statement: &Statement) -> bool {
+        let kept = stored(
+            self.program,
+            self.candidates,
+            &self.facts,
+            self.owning,
+            statement,
+        );
+        match kept {
+            Some((candidate, (record, field), through)) => {
+                self.note(
+                    candidate,
+                    PointerUse::Kept {
+                        record,
+                        field,
+                        through,
+                    },
+                );
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Notes of the candidate a field is reached through that what the
+    /// field owns is written, or ended, at `address`, a constant number of
+    /// bytes on from what the field holds: only what may write the record
+    /// may write what the record owns.
+    fn through(&mut self, address: &Expression) {
+        let mut held = address;
+        while let K::Binary {
+            op: crate::BinaryOp::Add,
+            left,
+            right,
+        } = &held.kind
+        {
+            if !matches!(right.kind, K::Literal(Literal::Fixed { .. })) {
+                return;
+            }
+            held = left;
+        }
+        let K::Load {
+            value_type: ValueType::Pointer,
+            address: field,
+            ..
+        } = &held.kind
+        else {
+            return;
+        };
+        if let Some((candidate, offset, part)) =
+            slot_at(self.program, self.candidates, &self.facts, field)
+            && self.owning.contains_key(&part)
+        {
+            self.note(
+                candidate,
+                PointerUse::Write {
+                    offset,
+                    value_type: Some(ValueType::Pointer),
+                },
+            );
+        }
     }
 
     /// A place written or borrowed: its root is used, and its indices read.
@@ -522,7 +587,38 @@ impl Scanner<'_> {
                         _ if is_null(argument) => sources.push(ArgumentSource::Null),
                         _ => {
                             self.expression(argument);
-                            sources.push(ArgumentSource::Other);
+                            let kept =
+                                slot_read(self.program, self.candidates, &self.facts, argument)
+                                    .filter(|(_, part)| self.owning.contains_key(part));
+                            let target = kept.as_ref().and_then(|(_, (record, field))| {
+                                self.claims.fields.get(record)?.get(field).copied()
+                            });
+                            match (kept, target) {
+                                (Some((base, _)), Some(target)) if defined => {
+                                    if let Some((candidate, _)) = base {
+                                        self.note(
+                                            candidate,
+                                            PointerUse::Lend {
+                                                callee: function.clone(),
+                                                index,
+                                            },
+                                        );
+                                    }
+                                    sources.push(ArgumentSource::Kept { target });
+                                }
+                                // A release of what the field holds
+                                // empties the field.
+                                (Some((Some(_), _)), _)
+                                    if matches!(
+                                        self.claims.roles.get(function),
+                                        Some(MemoryRole::Releases { pointer }) if *pointer == index
+                                    ) =>
+                                {
+                                    self.through(argument);
+                                    sources.push(ArgumentSource::Other);
+                                }
+                                _ => sources.push(ArgumentSource::Other),
+                            }
                         }
                     }
                 }
@@ -549,15 +645,5 @@ impl Scanner<'_> {
                 }
             }
         }
-    }
-}
-
-/// Whether `e` is a literal, or a literal converted to another type, so
-/// that evaluating it does nothing but make a value.
-fn literal(e: &Expression) -> bool {
-    match &e.kind {
-        K::Literal(_) => true,
-        K::Convert { value, .. } => literal(value),
-        _ => false,
     }
 }

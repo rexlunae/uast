@@ -20,9 +20,45 @@ pub struct Program {
     /// Variables that exist for the whole run.
     #[serde(default)]
     pub globals: Vec<Global>,
+    /// What the source declares of the program's addresses that a
+    /// [`Pointer`](ValueType::Pointer) does not say, for
+    /// [`infer_references`](Self::infer_references) to check.
+    #[serde(default)]
+    pub claims: crate::Claims,
 }
 
 impl Program {
+    /// Whether a value of type `ty` is, or has as a part, a reference
+    /// that owns what it reaches: such a value has one holder and is
+    /// moved, never copied.
+    pub fn holds_owner(&self, ty: ValueType) -> bool {
+        fn holds(program: &Program, ty: ValueType, depth: usize) -> bool {
+            let Some(depth) = depth.checked_sub(1) else {
+                return false;
+            };
+            let (ValueType::Aggregate(id) | ValueType::Reference(id)) = ty else {
+                return false;
+            };
+            match (ty, program.definition(id)) {
+                (
+                    ValueType::Reference(_),
+                    Some(TypeDefinition::Access {
+                        hold: crate::Hold::Owned,
+                        ..
+                    }),
+                ) => true,
+                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => fields
+                    .iter()
+                    .any(|field| holds(program, field.value_type, depth)),
+                (ValueType::Aggregate(_), Some(TypeDefinition::Array { element, .. })) => {
+                    holds(program, *element, depth)
+                }
+                _ => false,
+            }
+        }
+        holds(self, ty, 64)
+    }
+
     /// The definition of a type this program defines.
     pub fn definition(&self, id: TypeId) -> Option<&TypeDefinition> {
         self.types.get(id.0 as usize)
@@ -90,11 +126,16 @@ impl Program {
             },
             ValueType::Boolean => scalar(1),
             ValueType::Pointer | ValueType::Float => scalar(8),
+            // A reference to an access is held as the address of what it
+            // reaches.
+            ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Access { .. } => scalar(8),
+                _ => None,
+            },
             ValueType::Unit
             | ValueType::Integer
             | ValueType::String
             | ValueType::Bytes
-            | ValueType::Reference(_)
             | ValueType::Dynamic => None,
             ValueType::Aggregate(id) => {
                 let depth = depth.checked_sub(1)?;
@@ -220,8 +261,9 @@ impl Program {
     ///
     /// The program must pass [`check`](Self::check) before, and passes it
     /// after: were the result not to, nothing is changed.
-    pub fn infer_references(&mut self, claims: &crate::Claims) -> Vec<crate::Fallback> {
-        crate::references::infer(self, claims)
+    pub fn infer_references(&mut self) -> Vec<crate::Fallback> {
+        let claims = self.claims.clone();
+        crate::references::infer(self, &claims)
     }
 
     fn simplify_bodies(&mut self) {

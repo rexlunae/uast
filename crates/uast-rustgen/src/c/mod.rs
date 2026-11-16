@@ -214,7 +214,8 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             kind: DeclarationKind::Constant,
         });
     }
-    let program = Program {
+    let mut program = Program {
+        claims: uast_semantic::Claims::default(),
         functions: unit.functions,
         body: vec![],
         declarations,
@@ -268,6 +269,17 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             claims.locals.insert(function.name.clone(), locals.clone());
         }
     }
+    for (record, of) in &unit.records {
+        let targets: std::collections::BTreeMap<String, ValueType> = of
+            .members
+            .iter()
+            .flatten()
+            .filter_map(|(member, ty)| Some((member.clone(), pointee(ty)?)))
+            .collect();
+        if !targets.is_empty() {
+            claims.fields.insert(*record, targets);
+        }
+    }
     // The C library's functions that give and take back memory, where the
     // input calls them and does not define them.
     use uast_semantic::MemoryRole;
@@ -284,11 +296,13 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
     if unit.entry.is_none() {
         claims.exported = unit.exported.iter().cloned().collect();
     }
+    // What the C declarations say of the program's pointers, for
+    // `Program::infer_references` to check.
+    program.claims = claims;
     Ok(Lowered {
         program,
         exported: unit.exported,
         entry: unit.entry,
-        claims,
         positions,
     })
 }
