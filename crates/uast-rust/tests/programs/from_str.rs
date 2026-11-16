@@ -46,6 +46,57 @@ mod sizes {
     }
 }
 
+/// A type of the program's own with a standard type's name.
+mod shadow {
+    use std::str::FromStr;
+
+    pub struct String(pub usize);
+
+    impl FromStr for String {
+        type Err = ();
+        fn from_str(s: &str) -> Result<Self, ()> {
+            Ok(String(s.len()))
+        }
+    }
+
+    pub fn length(text: &str) -> usize {
+        let parsed: String = text.parse().unwrap();
+        let again: Result<String, ()> = text.parse();
+        parsed.0 + again.map(|s| s.0).unwrap_or(0)
+    }
+}
+
+/// A unit struct: its name stands for its one value.
+#[derive(Debug, PartialEq)]
+struct Marker;
+
+impl FromStr for Marker {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        if s == "marker" { Ok(Marker) } else { Err(format!("not a marker: {s}")) }
+    }
+}
+
+/// An impl for every type that parses: `Self` is the receiver's type.
+trait Read: Sized {
+    fn read(&self, s: &str) -> Self;
+}
+
+impl<T: FromStr> Read for T {
+    fn read(&self, s: &str) -> Self {
+        s.parse::<Self>().ok().unwrap()
+    }
+}
+
+/// A type that parses nothing, wanted around a parse.
+struct Count(u32);
+
+impl From<u32> for Count {
+    fn from(n: u32) -> Self {
+        Count(n)
+    }
+}
+
 use sizes::Size;
 use sizes::Size as Tiny;
 
@@ -92,6 +143,12 @@ fn main() {
     println!("{:?}", number);
     let maybe: Option<Size> = "2x3".parse().ok();
     println!("{:?} {:?}", maybe, first_size("4x5 6x7"));
+    println!("{:?} {:?}", "marker".parse::<Marker>(), "other".parse::<Marker>());
+    let marker: Marker = "marker".parse().unwrap();
+    println!("{:?} {}", marker, shadow::length("four"));
+    println!("{} {}", 0u32.read("82"), 1.5f64.read("2.5"));
+    let count: Count = "41".parse::<u32>().unwrap().into();
+    println!("{}", count.0 + 1);
     let minor: Minor = "82".parse().unwrap();
     let wrapped: Option<Minor> = "83".parse().ok();
     println!("{} {:?} {:?}", minor + 1, wrapped, "x".parse::<Minor>().is_err());

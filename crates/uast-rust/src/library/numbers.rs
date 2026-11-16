@@ -99,6 +99,13 @@ pub(crate) fn parse(
     class: Option<&Value>,
 ) -> Outcome {
     let target = wanted.map(crate::held_type::held_type);
+    // A type of the program's own comes first: it may have the name of a
+    // standard one.
+    if let Some(class) = class.and_then(program_type)
+        && let Some(parsed) = parsed_by_program(i, s, &class)?
+    {
+        return Ok(parsed);
+    }
     let mut kind = target.and_then(scalar_named);
     if kind.is_none()
         && let Some(named) = class.and_then(|c| c.opaque::<TypeName>())
@@ -107,7 +114,12 @@ pub(crate) fn parse(
         kind = scalar_named(&named.0);
     }
     if kind.is_none() {
-        if let Some(parsed) = parsed_by_program(i, s, target, class)? {
+        // A type the lowering did not resolve, by its name where the
+        // call runs.
+        if class.is_none()
+            && let Some(class) = named_here(i, target)
+            && let Some(parsed) = parsed_by_program(i, s, &class)?
+        {
             return Ok(parsed);
         }
         // A type wanted of something around the call (`Vec<u32>` of a
@@ -166,30 +178,38 @@ pub(crate) fn parse(
     })
 }
 
-/// What the `FromStr` of the program's own type gives for `s`: the type
-/// is `class`, when that is a type of the program's, or the one `target`
-/// names where the call runs.
+/// The program's own type `value` is, as its class: a struct or an enum,
+/// or a unit struct, whose name stands for its one value.
+fn program_type(value: &Value) -> Option<std::rc::Rc<uast_eval::Class>> {
+    match value {
+        Value::Class(class) => Some(class.clone()),
+        Value::Object(object) => Some(object.class.clone()),
+        _ => None,
+    }
+}
+
+/// The program's own type the type written `target` names where the call
+/// runs, when it is written as one name.
+fn named_here(i: &mut Interpreter, target: Option<&str>) -> Option<std::rc::Rc<uast_eval::Class>> {
+    let path = target.map(crate::held_type::type_path)?;
+    let [named] = path.as_slice() else {
+        return None;
+    };
+    let scope = i.current_scope()?;
+    let found = scope.lookup(named).or_else(|| i.host().global(named))?;
+    program_type(&found)
+}
+
+/// What the `FromStr` of the program's own type `class` gives for `s`,
+/// when the type has one.
 fn parsed_by_program(
     i: &mut Interpreter,
     s: &str,
-    target: Option<&str>,
-    class: Option<&Value>,
+    class: &std::rc::Rc<uast_eval::Class>,
 ) -> Result<Option<Value>, Exception> {
-    let class = match class {
-        Some(class @ Value::Class(_)) => class.clone(),
-        _ => {
-            let path = target.map(crate::held_type::type_path).unwrap_or_default();
-            let ([named], Some(scope)) = (path.as_slice(), i.current_scope()) else {
-                return Ok(None);
-            };
-            let found = scope.lookup(named).or_else(|| i.host().global(named));
-            let Some(class @ Value::Class(_)) = found else {
-                return Ok(None);
-            };
-            class
-        }
+    let Some(from_str) = class.member("from_str") else {
+        return Ok(None);
     };
-    let from_str = i.member(&class, "from_str")?;
     i.call(&from_str, Arguments::new(vec![string(s)])).map(Some)
 }
 

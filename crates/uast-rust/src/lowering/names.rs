@@ -88,14 +88,20 @@ impl Lowering<'_> {
 
     /// The expression a path stands for when its first segment is one the
     /// lowering knows (a name bound where it is written, an alias, a
-    /// module, or `crate`, `self`, `super` and `Self`), and `None` for any
-    /// other: a name that may be bound nowhere when the program runs (a
-    /// type parameter, a type of the standard library's).
+    /// module, `crate`, `self` and `super`, or `Self` in an impl of one
+    /// type), and `None` for any other: a name that may be bound nowhere
+    /// when the program runs (a type parameter, `Self` in an impl for
+    /// every type, a type of the standard library's).
     pub fn known_path(&self, segments: &[String], span: Span) -> Option<Expression> {
         let first = segments.first()?;
-        let known = matches!(first.as_str(), "crate" | "self" | "super" | "Self")
-            || self.binding(first).is_some()
-            || self.names_module(first);
+        let known = match first.as_str() {
+            // `Self` names a type only in an impl of one: in an impl for
+            // every type it is whatever type the call is on, and nothing
+            // is bound to it.
+            "Self" => matches!(self.s.self_type.last(), Some(Some(_))),
+            "crate" | "self" | "super" => true,
+            other => self.binding(other).is_some() || self.names_module(other),
+        };
         known.then(|| self.path(segments, span))
     }
 

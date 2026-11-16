@@ -21,4 +21,8 @@ Ok(Size(1, 2))
 Ok("12")
 Ok(12)
 Some(Size(2, 3)) Some(Size(4, 5))
+Ok(Marker) Err("not a marker: other")
+Marker 8
+82 2.5
+42
 83 Some(83) true
