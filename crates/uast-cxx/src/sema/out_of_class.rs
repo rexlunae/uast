@@ -179,6 +179,54 @@ impl Sema {
         id
     }
 
+    /// Whether `typedef` from token `start` declares one name, the token
+    /// `named`, of the type the tokens between spell: no declarator other
+    /// than the name (an array's, a function's, a second one), while a
+    /// `decltype(...)`'s parentheses and a template's arguments are the
+    /// type's own.
+    pub(crate) fn simple_typedef(&self, start: usize, named: usize) -> bool {
+        if named <= start + 1 || !self.tokens[named].is_identifier() {
+            return false;
+        }
+        let mut angles = 0usize;
+        let mut i = start + 1;
+        while i < named {
+            match &*self.tokens[i].text {
+                "decltype" | "__typeof__" | "typeof"
+                    if self.tokens.get(i + 1).is_some_and(|t| t.is("(")) =>
+                {
+                    let mut depth = 0usize;
+                    let mut j = i + 1;
+                    loop {
+                        match &*self.tokens[j].text {
+                            "(" => depth += 1,
+                            ")" => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                        if j >= named {
+                            return false;
+                        }
+                    }
+                    i = j;
+                }
+                "<" => angles += 1,
+                ">" => angles = angles.saturating_sub(1),
+                ">>" => angles = angles.saturating_sub(2),
+                "," if angles > 0 => {}
+                "(" | "[" | "," => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        true
+    }
+
     /// Whether `e` is an alias or constant a function body declares: a
     /// scope that holds itself.
     pub(crate) fn is_local_alias(&self, e: EntityId) -> bool {

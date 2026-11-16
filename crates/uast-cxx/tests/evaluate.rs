@@ -3322,3 +3322,231 @@ int main() {
 "##,
     );
 }
+
+/// A constant function's body may name a type through an alias it
+/// declares, as absl's `ArgumentToConv<Arg>()` does with `using
+/// ConvResult = decltype(...)`, and its value is a template argument.
+#[test]
+fn constant_functions_declare_type_aliases() {
+    same(
+        "constant_function_aliases",
+        r##"
+struct R1 { static constexpr int v = 7; };
+struct R2 { static constexpr int v = 9; };
+R1 Conv(int);
+R2 Conv(unsigned);
+template <class R> constexpr int Extract(R) { return R::v; }
+template <typename Arg> constexpr int ToConv() {
+  using C = decltype(Conv(Arg{}));
+  return Extract(C{});
+}
+template <typename Arg> constexpr int Typedefed() {
+  typedef decltype(Conv(Arg{})) C;
+  { using C = R1; if (C::v != 7) return 0; }
+  return C::v * 2;
+}
+template <int N> struct Value { static constexpr int v = N; };
+template <int... X> struct T { int v = sizeof...(X) * 100; };
+constexpr auto k = ToConv<unsigned>();
+int main() {
+  T<k> t;
+  return t.v + Value<ToConv<int>()>::v + Value<k>::v * 2 + Value<Typedefed<unsigned>()>::v;
+}
+"##,
+    );
+}
+
+/// `T()` of a class with no definition is no valid expression, so a
+/// requirement naming it is not met: base::span's `kComputedExtent`
+/// tells `std::tuple_size<T>()` apart this way.
+#[test]
+fn constructing_an_incomplete_class_fails_a_requirement() {
+    same(
+        "incomplete_class_requirement",
+        r##"
+template <typename T> struct Size;
+template <> struct Size<int> { static constexpr int v = 3; };
+template <typename T> concept Sized = requires { Size<T>(); };
+template <typename T> concept Braced = requires { Size<T>{}; };
+template <typename T> inline constexpr unsigned long K = 9;
+template <typename T>
+  requires requires { Size<T>(); }
+inline constexpr unsigned long K<T> = Size<T>::v;
+template <unsigned long N> struct Value { static constexpr unsigned long v = N; };
+int main() {
+  return (Sized<char> ? 1 : 2) + (Sized<int> ? 10 : 20) + (Braced<char> ? 100 : 0)
+      + static_cast<int>(Value<K<char>>::v + Value<K<int>>::v * 2);
+}
+"##,
+    );
+}
+
+/// A `constexpr` local is `const`, so a constant expression after it
+/// reads its value, a template argument among them.
+#[test]
+fn constexpr_locals_are_template_arguments() {
+    same(
+        "constexpr_local_arguments",
+        r##"
+template <class T, unsigned long N> struct S { S(int a, int b) : v(a + b + N) {} unsigned long v; };
+template <class T, unsigned long E> auto f(T x) {
+  constexpr unsigned long k = E == 0 ? 0 : sizeof(T) * E;
+  return S<T, k>(x, 1);
+}
+int main() {
+  constexpr unsigned long n = 8;
+  S<int, n> s(1, 2);
+  return (int)f<int, 2>(3).v + (int)f<int, 0>(3).v * 10 + (int)s.v * 3;
+}
+"##,
+    );
+}
+
+/// What an unbraced branch or loop body declares ends with it, as a
+/// braced one's does; a body's aliases leave its parameters in sight; and
+/// a `constexpr auto` local is a constant too.
+#[test]
+fn constant_function_aliases_keep_their_scopes() {
+    same(
+        "constant_function_alias_scopes",
+        r##"
+using T = char;
+constexpr int f() { if (true) using T = long; return sizeof(T); }
+constexpr int f2() { for (int i = 0; i < 1; ++i) typedef long T; return sizeof(T); }
+constexpr int g(long x) { using A = int; using B = decltype(x); return sizeof(B) + sizeof(A) * 0; }
+constexpr int g2(long x) { typedef int A; typedef decltype(x) B; return sizeof(B) + sizeof(A); }
+template <int N> struct W { char a[N]; };
+template <int N> struct S { static constexpr int v = N; };
+constexpr int h() { constexpr auto n = 8; return S<n>::v; }
+int main() {
+  constexpr auto m = 5;
+  return S<f()>::v + S<f2()>::v * 2 + static_cast<int>(sizeof(W<g(0)>)) * 3 + S<g2(0)>::v * 5
+      + S<h()>::v * 7 + S<m>::v * 11;
+}
+"##,
+    );
+}
+
+#[test]
+fn constant_function_locals_and_parameters_keep_their_types() {
+    same(
+        "constant_function_local_types",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+using T = char;
+constexpr int n = 7;
+constexpr int f1() { const int n = 3; return sizeof(n); }
+constexpr int f2(T x) { using T = long; return sizeof(x); }
+constexpr int f2b(T x) { using T = long; using U = decltype(x); return sizeof(U) + sizeof(T); }
+constexpr int f3() { for (const int n = 0; n < 1;) break; return S<n>::v; }
+constexpr int f4(long x) { { using A = int; int x = 0; return sizeof(x); } }
+constexpr int f5(long x) { { using A = int; int x = 0; using B = decltype(x); return sizeof(B); } }
+int main() {
+  return S<f1()>::v + S<f2(0)>::v * 10 + S<f2b(0)>::v * 100 + S<f3()>::v * 1000
+      + S<f4(0)>::v * 10000 + S<f5(0)>::v * 100000;
+}
+"##,
+    );
+}
+
+#[test]
+fn constant_function_locals_are_typed_as_declared_where_declared() {
+    same(
+        "constant_function_locals_declared",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+char g(const int&);
+long g(int&);
+long x;
+using T = decltype(x);
+constexpr int f1(const int p) { return sizeof(g(p)); }
+constexpr int f2() { int x = 0; return sizeof(T) + x; }
+constexpr int f3(long x) { using U = decltype(x); { int x = 0; return sizeof(U) + x; } }
+constexpr int f4() { const int y = 0; int z = 0; return sizeof(g(y)) * 10 + sizeof(g(z)); }
+constexpr int f5() { int a[2] = {1, 2}; const int b[2] = {3, 4}; return sizeof(g(a[0])) * 10 + sizeof(g(b[0])); }
+int main() {
+  return S<f1(0)>::v + S<f2()>::v * 10 + S<f3(0)>::v * 100 + S<f4()>::v * 1000
+      + S<f5()>::v * 100000;
+}
+"##,
+    );
+}
+
+#[test]
+fn constant_function_template_locals_and_written_const() {
+    same(
+        "constant_function_template_locals",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+template <class T> constexpr int f() { T x{}; return sizeof(x); }
+template <class T> struct Box {};
+char g(const Box<const int>&);
+long g(Box<const int>&);
+char h(const int* const&);
+long h(const int*&);
+constexpr int b1() { Box<const int> x{}; return sizeof(g(x)); }
+constexpr int b2() { Box<const int> a[2]{}; return sizeof(g(a[0])); }
+constexpr int b3() { const int* p = 0; return 1; }
+constexpr int b4() { const int* const p = nullptr; return sizeof(h(p)); }
+int main() {
+  int r = S<f<char>()>::v + S<f<long>()>::v * 10;
+  r += S<f<long>()>::v * 100 + S<f<char>()>::v * 1000;
+  return (r + S<b1()>::v + S<b2()>::v * 2 + S<b3()>::v * 3 + S<b4()>::v * 5) % 256;
+}
+"##,
+    );
+}
+
+#[test]
+fn constexpr_after_the_type_and_references_to_constants() {
+    same(
+        "constexpr_after_type_and_const_references",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+constexpr int k = 4;
+constexpr int f() { int constexpr n = 5; return S<n>::v; }
+constexpr int g() { const int& n = k; return S<n>::v; }
+constexpr int h() { int const constexpr m = 6; long constexpr inline_ = 1; return S<m>::v + S<inline_>::v * 0; }
+int main() { return S<f()>::v + S<g()>::v * 10 + S<h()>::v * 30 + sizeof(decltype(k)); }
+"##,
+    );
+}
+
+#[test]
+fn constexpr_and_const_inside_a_written_type_are_not_the_declarations() {
+    same(
+        "nested_constexpr_and_const",
+        r##"
+template <class T> struct IsConst { static constexpr int value = 0; };
+template <class T> struct IsConst<const T> { static constexpr int value = 1; };
+template <int N> struct S { static constexpr int value = N; };
+constexpr int f() { decltype(sizeof([]() constexpr {})) n = 1; return IsConst<decltype(n)>::value; }
+constexpr int g1() { decltype(1 < 2) constexpr n = true; return S<n>::value; }
+constexpr int g2() { decltype(2 > 1) constexpr n = true; return S<n>::value; }
+constexpr int g3() { decltype(1 >> 0) constexpr n = 3; return S<n>::value; }
+template <bool B> struct Box { static constexpr int value = B ? 5 : 6; };
+constexpr int g4() { Box<(1 < 2)> b{}; return 4; }
+int main() {
+  return S<f()>::value + 2 + S<g1()>::value * 3 + S<g2()>::value * 5 + S<g3()>::value * 7
+      + S<g4()>::value * 11;
+}
+"##,
+    );
+}
+
+#[test]
+fn braced_and_static_constant_locals_are_template_arguments() {
+    same(
+        "constant_locals_braced_static",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+constexpr int h() { constexpr int k{3}; constexpr int m(4); return S<k>::v + S<m>::v; }
+int r() { static constexpr int k = 5; return S<k>::v; }
+int q() { static const int k{6}; const int m(7); return S<k>::v * S<m>::v; }
+int main() {
+  constexpr int b{2};
+  return S<h()>::v + r() * 3 + q() + S<b>::v * 100;
+}
+"##,
+    );
+}

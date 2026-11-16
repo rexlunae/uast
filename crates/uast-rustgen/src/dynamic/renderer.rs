@@ -594,15 +594,14 @@ impl<'p> Renderer<'p> {
                 self.enclosing.pop();
                 rendered?;
                 out.push(statement(block(vec![
+                    // Moved into the loop's turns: a generator stopped
+                    // in the body keeps nothing of it on its stack.
                     let_("iterable", iterable),
-                    let_mut(
-                        "steps",
-                        fallible(i("steps", vec![reference(id("iterable"))]), None),
-                    ),
+                    let_mut("turns", fallible(i("turns", vec![id("iterable")]), None)),
                     statement(while_some(
                         &rust,
                         "element",
-                        fallible(i("step", vec![reference_mut(id("steps"))]), None),
+                        fallible(i("turn", vec![reference_mut(id("turns"))]), None),
                         block(round),
                     )),
                 ])));

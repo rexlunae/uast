@@ -29,6 +29,13 @@ pub(crate) enum ExceptionFamily {
     Name,
     /// AttributeError, whose objects carry the name and the object.
     Attribute,
+    /// UnicodeEncodeError, whose objects carry the encoding, the text,
+    /// where the characters it could not encode start and end, and why.
+    UnicodeEncode,
+    /// UnicodeDecodeError, the same of bytes it could not decode.
+    UnicodeDecode,
+    /// UnicodeTranslateError, the same with no encoding.
+    UnicodeTranslate,
 }
 
 impl ExceptionFamily {
@@ -48,6 +55,9 @@ impl ExceptionFamily {
             "ImportError" => Some(Self::Import),
             "NameError" => Some(Self::Name),
             "AttributeError" => Some(Self::Attribute),
+            "UnicodeEncodeError" => Some(Self::UnicodeEncode),
+            "UnicodeDecodeError" => Some(Self::UnicodeDecode),
+            "UnicodeTranslateError" => Some(Self::UnicodeTranslate),
             _ => None,
         }
     }
@@ -82,7 +92,7 @@ impl ExceptionFamily {
             Self::Import => &["name", "path", "name_from"],
             Self::Name => &["name"],
             Self::Attribute => &["name", "obj"],
-            Self::Plain | Self::Stop | Self::Exit | Self::Os | Self::Blocking | Self::Key => &[],
+            _ => &[],
         }
     }
 
@@ -93,7 +103,19 @@ impl ExceptionFamily {
             Self::Import => Some("ImportError"),
             Self::Name => Some("NameError"),
             Self::Attribute => Some("AttributeError"),
-            Self::Plain | Self::Stop | Self::Exit | Self::Os | Self::Blocking | Self::Key => None,
+            _ => None,
+        }
+    }
+
+    /// What a Unicode error of this family is given, in order, by name:
+    /// empty for any other family.
+    pub(crate) fn unicode_fields(self) -> &'static [&'static str] {
+        match self {
+            Self::UnicodeEncode | Self::UnicodeDecode => {
+                &["encoding", "object", "start", "end", "reason"]
+            }
+            Self::UnicodeTranslate => &["object", "start", "end", "reason"],
+            _ => &[],
         }
     }
 }

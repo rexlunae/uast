@@ -350,9 +350,117 @@ def register(search_function):
     pass
 
 
+def _refused(exc):
+    return TypeError("don't know how to handle %s in error callback" % type(exc).__name__)
+
+
+def _bounds(exc):
+    # What a handler takes of the object: its start and end moved into the
+    # object, as CPython moves them (the attributes keep what was given).
+    # The object's own length, whatever a subclass says its length is.
+    size = (str if isinstance(exc.object, str) else bytes).__len__(exc.object)
+    start, end = exc.start, exc.end
+    if start < 0:
+        start = 0
+    if start >= size:
+        start = size - 1 if size else 0
+    if end < 1:
+        end = 1
+    if end > size:
+        end = size
+    return start, end
+
+
+def _part(exc, start, end):
+    # The object's own characters or bytes, whatever a subclass says its
+    # items are.
+    kind = str if isinstance(exc.object, str) else bytes
+    return kind.__getitem__(exc.object, slice(start, end))
+
+
+def strict_errors(exc):
+    if isinstance(exc, BaseException):
+        raise exc
+    raise TypeError('codec must pass exception instance')
+
+
+def ignore_errors(exc):
+    if isinstance(exc, (UnicodeEncodeError, UnicodeDecodeError, UnicodeTranslateError)):
+        return ('', _bounds(exc)[1])
+    raise _refused(exc)
+
+
+def replace_errors(exc):
+    if isinstance(exc, (UnicodeEncodeError, UnicodeTranslateError)):
+        start, end = _bounds(exc)
+        mark = '?' if isinstance(exc, UnicodeEncodeError) else '\ufffd'
+        return (mark * max(end - start, 0), end)
+    if isinstance(exc, UnicodeDecodeError):
+        return ('\ufffd', _bounds(exc)[1])
+    raise _refused(exc)
+
+
+def xmlcharrefreplace_errors(exc):
+    if isinstance(exc, UnicodeEncodeError):
+        start, end = _bounds(exc)
+        return (''.join('&#%d;' % ord(c) for c in _part(exc, start, end)), end)
+    raise _refused(exc)
+
+
+def _escaped(c):
+    n = ord(c)
+    if n <= 0xff:
+        return '\\x%02x' % n
+    if n <= 0xffff:
+        return '\\u%04x' % n
+    return '\\U%08x' % n
+
+
+def backslashreplace_errors(exc):
+    if isinstance(exc, UnicodeDecodeError):
+        start, end = _bounds(exc)
+        return (''.join('\\x%02x' % b for b in _part(exc, start, end)), end)
+    if isinstance(exc, (UnicodeEncodeError, UnicodeTranslateError)):
+        start, end = _bounds(exc)
+        return (''.join(_escaped(c) for c in _part(exc, start, end)), end)
+    raise _refused(exc)
+
+
+def namereplace_errors(exc):
+    if isinstance(exc, UnicodeEncodeError):
+        import unicodedata
+        out = []
+        start, end = _bounds(exc)
+        for c in _part(exc, start, end):
+            name = unicodedata.name(c, None)
+            out.append('\\N{%s}' % name if name is not None else _escaped(c))
+        return (''.join(out), end)
+    raise _refused(exc)
+
+
+# The handlers by name: those every codec knows, and those registered.
+_error_handlers = {
+    'strict': strict_errors,
+    'ignore': ignore_errors,
+    'replace': replace_errors,
+    'xmlcharrefreplace': xmlcharrefreplace_errors,
+    'backslashreplace': backslashreplace_errors,
+    'namereplace': namereplace_errors,
+}
+
+
 def register_error(name, handler):
-    pass
+    if not isinstance(name, str):
+        raise TypeError('register_error() argument 1 must be str, not %s' % type(name).__name__)
+    if not callable(handler):
+        raise TypeError('handler must be callable')
+    _error_handlers[name] = handler
 
 
 def lookup_error(name):
-    raise LookupError('unknown error handler name ' + name)
+    if not isinstance(name, str):
+        raise TypeError('lookup_error() argument must be str, not %s' % type(name).__name__)
+    try:
+        return _error_handlers[name]
+    except KeyError:
+        raise LookupError("unknown error handler name '%s'" % name) from None

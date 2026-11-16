@@ -29,10 +29,7 @@ impl Body<'_, '_> {
     pub(crate) fn local_typedef(&mut self, at: usize) -> Result<()> {
         let semi = self.find_from(";", at, self.end)?;
         let named = semi - 1;
-        let simple = named > at + 1
-            && self.p.sema.tokens[named].is_identifier()
-            && (at + 1..named).all(|i| !matches!(self.text(i), "(" | "[" | ","));
-        if !simple {
+        if !self.p.sema.simple_typedef(at, named) {
             return Err(self.unsupported(at, "a `typedef` with this declarator in a function"));
         }
         let name = self.text(named).into();

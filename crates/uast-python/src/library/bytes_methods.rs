@@ -10,7 +10,6 @@ use crate::library::builtins::raise;
 use crate::library::bytes_case;
 use crate::library::encoding::Encoding;
 use crate::library::error_mode::ErrorMode;
-use crate::library::file_methods::undecodable;
 use crate::library::helpers::{Outcome, arg, fail, indexes, integer, method, opt, text};
 use crate::library::str_methods;
 use crate::library::sys_module::{class_name, index};
@@ -586,6 +585,30 @@ fn on_error(i: &mut Interpreter, handler: &Handler) -> Result<ErrorMode, Excepti
     })
 }
 
+/// A Unicode error of `class` made as CPython makes one: the codec, the
+/// text or bytes, where what it could not take starts and ends, and why.
+pub(crate) fn unicode_error(
+    i: &mut Interpreter,
+    class: &str,
+    codec: &str,
+    object: Value,
+    (start, end): (usize, usize),
+    reason: &str,
+) -> Exception {
+    let position = |at: usize| Value::Int(at as i128);
+    raise(
+        i,
+        class,
+        vec![
+            Value::str(codec),
+            object,
+            position(start),
+            position(end),
+            Value::str(reason),
+        ],
+    )
+}
+
 /// `str.encode(encoding="utf-8", errors="strict")`.
 pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     let encoding = encoding(i, &a)?;
@@ -630,24 +653,26 @@ pub(crate) fn encode_with(
                 ErrorMode::XmlCharRefReplace => {
                     out.extend(format!("&#{};", c as u32).bytes());
                 }
-                ErrorMode::Strict if encoding == Encoding::Cp1252 => {
-                    return Err(raise(
-                        i,
-                        "UnicodeEncodeError",
-                        vec![Value::str(format!(
-                            "'charmap' codec can't encode character '{}' in position {at}: \
-                             character maps to <undefined>",
-                            crate::library::encoding::escaped(c)
-                        ))],
-                    ));
-                }
                 ErrorMode::Strict => {
-                    return Err(raise(
+                    // CPython names the run of characters the encoding
+                    // cannot hold, from this one to the next it can.
+                    let end = s
+                        .chars()
+                        .skip(at + 1)
+                        .position(|c| byte(c).is_some())
+                        .map_or(s.chars().count(), |n| at + 1 + n);
+                    let (codec, reason) = match encoding {
+                        Encoding::Ascii => ("ascii", "ordinal not in range(128)"),
+                        Encoding::Latin1 => ("latin-1", "ordinal not in range(256)"),
+                        _ => ("charmap", "character maps to <undefined>"),
+                    };
+                    return Err(unicode_error(
                         i,
                         "UnicodeEncodeError",
-                        vec![Value::str(format!(
-                            "can't encode character {c:?} in position {at}"
-                        ))],
+                        codec,
+                        Value::str(s),
+                        (at, end),
+                        reason,
                     ));
                 }
             },
@@ -735,18 +760,13 @@ pub(crate) fn decode_with(
                             }
                         }
                         ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
-                            let place = if e.end - e.start == 1 {
-                                format!("byte 0x{:02x} in position {}", b[e.start], e.start)
-                            } else {
-                                format!("bytes in position {}-{}", e.start, e.end - 1)
-                            };
-                            return Err(raise(
+                            return Err(unicode_error(
                                 i,
                                 "UnicodeDecodeError",
-                                vec![Value::str(format!(
-                                    "'{codec}' codec can't decode {place}: {}",
-                                    e.reason
-                                ))],
+                                codec,
+                                Value::bytes(b),
+                                (e.start, e.end),
+                                e.reason,
                             ));
                         }
                     },
@@ -764,13 +784,13 @@ pub(crate) fn decode_with(
                         ErrorMode::Replace => out.push('\u{fffd}'),
                         ErrorMode::BackslashReplace => out.push_str(&format!("\\x{c:02x}")),
                         ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
-                            return Err(raise(
+                            return Err(unicode_error(
                                 i,
                                 "UnicodeDecodeError",
-                                vec![Value::str(format!(
-                                    "'charmap' codec can't decode byte 0x{c:02x} in position \
-                                     {at}: character maps to <undefined>"
-                                ))],
+                                "charmap",
+                                Value::bytes(b),
+                                (at, at + 1),
+                                "character maps to <undefined>",
                             ));
                         }
                     },
@@ -794,10 +814,14 @@ pub(crate) fn decode_with(
             Ok(s) => s,
             Err((at, length)) => {
                 on_error(i, errors)?;
-                return Err(raise(
+                let (end, reason) = crate::library::file_methods::undecodable_run(b, at, length);
+                return Err(unicode_error(
                     i,
                     "UnicodeDecodeError",
-                    vec![Value::str(undecodable(b, at, length))],
+                    "utf-8",
+                    Value::bytes(b),
+                    (at, end),
+                    reason,
                 ));
             }
         },
@@ -812,13 +836,13 @@ pub(crate) fn decode_with(
                         ErrorMode::Replace => out.push('\u{fffd}'),
                         ErrorMode::BackslashReplace => out.push_str(&format!("\\x{c:02x}")),
                         ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
-                            return Err(raise(
+                            return Err(unicode_error(
                                 i,
                                 "UnicodeDecodeError",
-                                vec![Value::str(format!(
-                                    "'ascii' codec can't decode byte 0x{c:02x} in position \
-                                     {at}: ordinal not in range(128)"
-                                ))],
+                                "ascii",
+                                Value::bytes(b),
+                                (at, at + 1),
+                                "ordinal not in range(128)",
                             ));
                         }
                     }
