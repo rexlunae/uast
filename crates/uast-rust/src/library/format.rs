@@ -564,6 +564,8 @@ pub(crate) fn debug(
                 }
             } else if let Some(p) = o.downcast_ref::<PathValue>() {
                 format!("{:?}", p.0.borrow())
+            } else if let Some(s) = o.downcast_ref::<CStrValue>() {
+                crate::library::c_strings::debug(s)
             } else if let Some(e) = o.downcast_ref::<IoError>() {
                 match e.code {
                     Some(code) => format!(

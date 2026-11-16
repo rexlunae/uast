@@ -179,6 +179,8 @@ impl Lowering<'_> {
         // before anything binds their names: a `use` or macro of theirs
         // never shadows an active one.
         ordered.retain(|(_, _, attributes)| !self.configured_out(&attributes.cfg));
+        // The names the statics of a function are kept under, by item.
+        let mut static_names = HashMap::new();
         // Names first, so items lowered later resolve them.
         for (_, item, attributes) in &ordered {
             if attributes.test {
@@ -194,6 +196,16 @@ impl Lowering<'_> {
                         self.bind_alias(&name, segments);
                     }
                 }
+                "static_item" if !self.s.returns.is_empty() => {
+                    // A static in a function is one object for every call,
+                    // kept by the module under a name of its own, which
+                    // its name stands for from here on: in the function's
+                    // other items too.
+                    let name = raw(t.text(t.required(*item, "name")?));
+                    let unique = self.fresh(&format!("{name}$static$"));
+                    static_names.insert(*item, unique.clone());
+                    self.bind_alias(&name, vec![unique]);
+                }
                 _ => {
                     if let Some(name) = t.field(*item, "name") {
                         self.bind_item(&raw(t.text(name)));
@@ -207,6 +219,7 @@ impl Lowering<'_> {
                 continue;
             }
             let mut statements = vec![];
+            self.s.static_name = static_names.get(&item).cloned();
             self.item(item, files, &mut statements)?;
             if attributes.cfg.is_empty() {
                 body.extend(statements);
@@ -257,12 +270,30 @@ impl Lowering<'_> {
             }
             "function_signature_item" | "foreign_mod_item" | "extern_crate_declaration" => {}
             "const_item" | "static_item" => {
+                // Taken before the value is lowered, which may hold statics
+                // of its own.
+                let kept = self.s.static_name.take();
                 let name = raw(t.text(t.required(item, "name")?));
                 let hint = t.field(item, "type").map(|ty| t.text(ty).to_string());
                 if let Some(value) = t.field(item, "value") {
                     let (pre, value) = self.isolated(|l| l.expr_hinted(value, hint.as_deref()))?;
-                    body.extend(pre);
-                    body.push(let_(&name, value, span));
+                    if t.kind(item) == "static_item"
+                        && let Some(unique) = kept
+                    {
+                        // The module binds it, unmade; the function makes
+                        // it the first time it runs, where the function's
+                        // own items are bound for its value to name.
+                        let made = format!("{unique}made");
+                        self.s.statics.push(let_(&unique, none(span), span));
+                        self.s.statics.push(let_(&made, bool_(false, span), span));
+                        let mut make = pre;
+                        make.push(assign(&unique, value, span));
+                        make.push(assign(&made, bool_(true, span), span));
+                        body.push(if_(not(crate::ir::name(&made, span), span), make, vec![]));
+                    } else {
+                        body.extend(pre);
+                        body.push(let_(&name, value, span));
+                    }
                 }
             }
             "struct_item" | "union_item" => {

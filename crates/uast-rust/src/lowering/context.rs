@@ -89,7 +89,12 @@ impl Lowering<'_> {
     ) -> R<()> {
         self.s.scopes.push(HashMap::new());
         self.s.types.push(HashMap::new());
+        let outer = std::mem::take(&mut self.s.statics);
         let result = self.items(n, Some(files), body);
+        // The names a function's statics are kept under are the module's,
+        // bound before anything of the module runs.
+        let statics = std::mem::replace(&mut self.s.statics, outer);
+        body.splice(0..0, statics);
         self.s.scopes.pop();
         self.s.types.pop();
         result

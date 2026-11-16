@@ -11,6 +11,15 @@ pub(crate) struct State {
     /// The return type written on each function being lowered, innermost
     /// last, as text.
     pub returns: Vec<Option<String>>,
+    /// The statics declared in the bodies of the module's functions,
+    /// bound once with the module's items, each under a name of its own.
+    pub statics: Vec<Statement>,
+    /// The type wanted of the value a block assigns to a name, by name,
+    /// when the block's value is wanted as one.
+    pub wanted: HashMap<String, String>,
+    /// The name of the module's that the static in a function about to
+    /// be lowered is kept under, given by the pass that bound its name.
+    pub static_name: Option<String>,
     /// The loops being lowered, innermost last: their labels and the name
     /// a `break` with a value assigns.
     pub loops: Vec<(Option<String>, Option<String>)>,

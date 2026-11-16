@@ -97,7 +97,7 @@ impl Lowering<'_> {
                         )
                     }
                 };
-                call("$panic", vec![message], span)
+                call("$panic", vec![message, string(&self.place(n), span)], span)
             }
             "assert" | "debug_assert" => {
                 let Some((condition, rest)) = arguments.split_first() else {
@@ -115,7 +115,7 @@ impl Lowering<'_> {
                 self.s.pre.push(if_(
                     not(test, span),
                     vec![Statement::Evaluate {
-                        value: call("$panic", vec![message], span),
+                        value: call("$panic", vec![message, string(&self.place(n), span)], span),
                     }],
                     vec![],
                 ));

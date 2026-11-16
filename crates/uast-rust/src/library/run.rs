@@ -5,6 +5,7 @@ use crate::library::values::{Exit, Panic};
 use crate::library::{RustHost, format};
 use crate::{Error, SourceFile, lower_crate, lower_crate_for};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use uast_eval::{Arguments, Interpreter, Value};
 
 /// The parts of `core` written in Rust.
@@ -94,8 +95,41 @@ pub fn run_source(file: SourceFile, host: RustHost) -> Result<Finished, Error> {
         Err(e) => {
             let value = deref(&e.value);
             if let Some(p) = value.opaque::<Panic>() {
-                let message = format!("thread 'main' panicked at {}:\n{}\n", file.path, p.0);
-                rust_host(&mut i).out(true, message.as_bytes());
+                // A hook the program set runs in place of the message.
+                // Nothing runs while a panic unwinds here (no `Drop`, no
+                // `catch_unwind`), so it runs as the panic leaves `main`.
+                match rust_host(&mut i).panic_hook.clone() {
+                    Some(hook) => {
+                        let (path, line, col) = panic_place(p, &e.trace, &file);
+                        let made = rust_host(&mut i).prelude_value("__panic_hook_info");
+                        let Some(made) = made else {
+                            return Err(Error::new("the prelude has no panic hook information"));
+                        };
+                        let ran = i
+                            .call(
+                                &made,
+                                Arguments::new(vec![
+                                    Value::str(&p.0),
+                                    Value::str(&path),
+                                    Value::Int(line),
+                                    Value::Int(col),
+                                ]),
+                            )
+                            .and_then(|info| i.call(&hook, Arguments::new(vec![info])));
+                        if let Err(e) = ran {
+                            let shown = shown(&mut i, &e.value);
+                            return Err(Error::new(format!(
+                                "{}: the panic hook, for the panic `{}`: {shown}",
+                                file.path, p.0
+                            )));
+                        }
+                    }
+                    None => {
+                        let place = p.1.as_deref().unwrap_or(&file.path);
+                        let message = format!("thread 'main' panicked at {place}:\n{}\n", p.0);
+                        rust_host(&mut i).out(true, message.as_bytes());
+                    }
+                }
                 101
             } else if let Some(x) = value.opaque::<Exit>() {
                 x.0
@@ -122,6 +156,28 @@ pub fn run_source(file: SourceFile, host: RustHost) -> Result<Finished, Error> {
         stdout: std::mem::take(&mut h.stdout),
         stderr: std::mem::take(&mut h.stderr),
     })
+}
+
+/// Where a panic was raised: the file, line and column its `panic!`
+/// names, or else the place in the crate's root file the trace reaches.
+fn panic_place(
+    p: &Panic,
+    trace: &[(Option<Rc<str>>, u64)],
+    root: &SourceFile,
+) -> (String, i128, i128) {
+    if let Some(place) = &p.1 {
+        let mut parts = place.rsplitn(3, ':');
+        let column = parts.next().and_then(|c| c.parse().ok());
+        let line = parts.next().and_then(|l| l.parse().ok());
+        if let (Some(line), Some(column), Some(path)) = (line, column, parts.next()) {
+            return (path.to_string(), line, column);
+        }
+    }
+    let at = trace.first().map_or(0, |(_, at)| *at as usize);
+    let before = &root.text[..at.min(root.text.len())];
+    let line = before.matches('\n').count() + 1;
+    let column = before.len() - before.rfind('\n').map_or(0, |n| n + 1) + 1;
+    (root.path.clone(), line as i128, column as i128)
 }
 
 fn rust_host(i: &mut Interpreter) -> &mut RustHost {

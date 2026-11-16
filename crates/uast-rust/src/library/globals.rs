@@ -162,6 +162,7 @@ const MODULES: &[&str] = &[
     "path",
     "io",
     "mem",
+    "panic",
     "cmp",
     "iter",
     "str",
@@ -232,6 +233,7 @@ pub(crate) fn module_member(h: &mut RustHost, path: &str, name: &str) -> Option<
         "fs" => os::fs(name),
         "io" => os::io(name),
         "mem" => mem(name),
+        "panic" => panic_function(name),
         "cmp" => match name {
             "Ordering" => h.prelude_value("Ordering"),
             "max" | "min" => Some(Native::value(name, {
@@ -297,6 +299,8 @@ pub(crate) fn module_member(h: &mut RustHost, path: &str, name: &str) -> Option<
     if name == "Ordering"
         || (name == "VarError" && last == "env")
         || (name == "Duration" && last == "time")
+        || (name == "Once" && last == "sync")
+        || (matches!(name, "PanicHookInfo" | "PanicInfo" | "Location") && last == "panic")
     {
         return h.prelude_value(name);
     }
@@ -351,6 +355,7 @@ fn mem(name: &str) -> Option<Value> {
             Ok(Value::None)
         }),
         "drop" | "forget" => Native::value(name, |_, _| Ok(Value::None)),
+        "transmute" => Native::value(name, transmute),
         "size_of" | "align_of" => Native::value(name, |i, a| {
             let ty = wanted(&a).unwrap_or_default();
             match size_of(&ty) {
@@ -359,6 +364,86 @@ fn mem(name: &str) -> Option<Value> {
             }
         }),
         _ => return None,
+    })
+}
+
+/// `mem::transmute::<_, T>(v)`: `v`'s bits read as a `T`, for the values
+/// whose bits the evaluator knows: an integer as another integer type,
+/// as a float of its width, or as the variant of a fieldless enum of the
+/// program's with that discriminant; a float as an integer of its width.
+fn transmute(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let v = deref(&arg(&a, 0));
+    let ty = wanted(&a).unwrap_or_default();
+    let ty = ty.trim();
+    match (&v, ty) {
+        (Value::Int(n), _) if numbers::int_type(ty).is_some() => {
+            let (bits, signed) = numbers::int_type(ty).expect("checked");
+            return Ok(Value::Int(numbers::wrap(*n, bits, signed)));
+        }
+        (Value::Int(n), "f64") => return Ok(Value::Float(f64::from_bits(*n as u64))),
+        (Value::Int(n), "f32") => {
+            return Ok(Value::Float(f64::from(f32::from_bits(*n as u32))));
+        }
+        (Value::Float(f), _) if numbers::int_type(ty).is_some_and(|(bits, _)| bits == 64) => {
+            let (bits, signed) = numbers::int_type(ty).expect("checked");
+            return Ok(Value::Int(numbers::wrap(f.to_bits() as i128, bits, signed)));
+        }
+        (Value::Float(f), _) if numbers::int_type(ty).is_some_and(|(bits, _)| bits == 32) => {
+            let (bits, signed) = numbers::int_type(ty).expect("checked");
+            let bits32 = (*f as f32).to_bits();
+            return Ok(Value::Int(numbers::wrap(i128::from(bits32), bits, signed)));
+        }
+        _ => {}
+    }
+    if let (Value::Int(n), Some(Value::Class(e))) = (&v, a.keyword("$class"))
+        && let Some(Value::Tuple(variants)) = e.member("$variants")
+    {
+        for variant in variants.iter() {
+            let Some(name) = text(variant) else { continue };
+            let Some(value) = e.member(&name) else {
+                continue;
+            };
+            let discriminant = match &value {
+                Value::Object(o) => o.class.member("$discriminant"),
+                _ => None,
+            };
+            if matches!(discriminant, Some(Value::Int(d)) if d == *n) {
+                return Ok(value);
+            }
+        }
+        return Err(wrong(i, format!("{n} is no discriminant of {ty}")));
+    }
+    Err(wrong(
+        i,
+        format!("mem::transmute of a {} to {ty}", v.kind_name()),
+    ))
+}
+
+/// `std::panic`'s hooks: what runs when a panic leaves the program, in
+/// place of the message the default hook prints.
+fn panic_function(name: &str) -> Option<Value> {
+    Some(match name {
+        "set_hook" => Native::value(name, |i, a| {
+            host(i).panic_hook = Some(deref(&arg(&a, 0)));
+            Ok(Value::None)
+        }),
+        "take_hook" => Native::value(name, |i, _| {
+            Ok(match host(i).panic_hook.take() {
+                Some(hook) => hook,
+                None => default_panic_hook(),
+            })
+        }),
+        _ => return None,
+    })
+}
+
+/// The hook a program has before it sets one: it writes
+/// `thread 'main' panicked at ...` to the standard error.
+pub(crate) fn default_panic_hook() -> Value {
+    Native::value("default_hook", |i, a| {
+        let info = crate::library::format::display(i, &arg(&a, 0))?;
+        host(i).out(true, format!("thread 'main' {info}\n").as_bytes());
+        Ok(Value::None)
     })
 }
 
@@ -457,8 +542,16 @@ pub(crate) fn type_member(h: &mut RustHost, ty: &str, name: &str) -> Option<Valu
     }
     let ty_owned = ty.to_string();
     let constructor: Option<fn(&mut Interpreter, &str, Arguments) -> Outcome> = match (ty, name) {
-        ("String" | "OsString" | "CString", "new" | "with_capacity" | "default") => {
+        ("String" | "OsString", "new" | "with_capacity" | "default") => {
             Some(|_, _, _| Ok(string("")))
+        }
+        ("CString", "new") => Some(|i, _, a| crate::library::c_strings::new(i, &a)),
+        ("CString", "default") => Some(|_, _, _| Ok(crate::library::c_strings::c_str(&[]))),
+        ("CStr", "from_bytes_with_nul") => {
+            Some(|i, _, a| crate::library::c_strings::from_bytes_with_nul(i, &a))
+        }
+        ("CStr", "from_bytes_until_nul") => {
+            Some(|i, _, a| crate::library::c_strings::from_bytes_until_nul(i, &a))
         }
         ("String" | "OsString", "from") => Some(|i, _, a| {
             let v = arg(&a, 0);

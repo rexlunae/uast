@@ -150,12 +150,15 @@ fn load(
             )));
         };
         let mut inner = path.clone();
-        inner.push(name);
+        inner.push(name.clone());
+        // `name/mod.rs` and a `#[path]` file hold their modules beside
+        // them; `name.rs` holds them in `name/`.
+        let owns_directory = !at.ends_with(&format!("/{name}.rs")) || candidates.len() == 1;
         load(
             SourceFile {
                 path: at,
                 text,
-                owns_directory: true,
+                owns_directory,
             },
             inner,
             files,

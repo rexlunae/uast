@@ -39,7 +39,14 @@ const PASSING: &[&str] = &[
 ];
 
 /// Functions called by path whose result depends on a type argument.
-const TYPED_FUNCTIONS: &[&str] = &["size_of", "align_of", "type_name", "default", "size_of_val"];
+const TYPED_FUNCTIONS: &[&str] = &[
+    "size_of",
+    "align_of",
+    "type_name",
+    "default",
+    "size_of_val",
+    "transmute",
+];
 
 /// `Option` methods that change the place they are called on.
 const PLACE_METHODS: &[&str] = &[
@@ -80,7 +87,34 @@ impl Lowering<'_> {
                         span,
                     )
                 } else if text.starts_with('c') {
-                    return self.unsupported(n, "the C string");
+                    // A `\\x` escape is a byte of its own; the rest is text,
+                    // kept as its UTF-8 bytes.
+                    let inner = &text[2..text.len() - 1];
+                    let mut b = Vec::new();
+                    let mut chunk = String::new();
+                    let mut chars = inner.chars().peekable();
+                    while let Some(c) = chars.next() {
+                        if c != '\\' {
+                            chunk.push(c);
+                            continue;
+                        }
+                        match chars.peek() {
+                            Some('x') => {
+                                chars.next();
+                                b.extend_from_slice(self.unescape(n, &chunk)?.as_bytes());
+                                chunk.clear();
+                                let hex: String = chars.by_ref().take(2).collect();
+                                b.push(u8::from_str_radix(&hex, 16).unwrap_or(0));
+                            }
+                            Some(_) => {
+                                chunk.push(c);
+                                chunk.extend(chars.next());
+                            }
+                            None => chunk.push(c),
+                        }
+                    }
+                    b.extend_from_slice(self.unescape(n, &chunk)?.as_bytes());
+                    call("$cstr", vec![bytes(b, span)], span)
                 } else {
                     let decoded = self.unescape(n, &text[1..text.len() - 1])?;
                     string(&decoded, span)
@@ -226,6 +260,14 @@ impl Lowering<'_> {
             "range_expression" => self.range(n)?,
             "closure_expression" => self.closure(n)?,
             "struct_expression" => self.struct_expression(n)?,
+            // `..=end`, which the grammar reads as `..` assigned `end`.
+            "assignment_expression"
+                if t.field(n, "left")
+                    .is_some_and(|l| t.kind(l) == "range_expression" && t.text(l) == "..") =>
+            {
+                let end = self.expr(t.required(n, "right")?)?;
+                call("$range", vec![none(span), end, bool_(true, span)], span)
+            }
             "block"
             | "if_expression"
             | "match_expression"
@@ -241,7 +283,11 @@ impl Lowering<'_> {
             | "compound_assignment_expr" => {
                 let temp = self.fresh("value");
                 let mut statements = vec![let_(&temp, none(span), span)];
+                if let Some(hint) = hint {
+                    self.s.wanted.insert(temp.clone(), hint.to_string());
+                }
                 self.expr_into(n, Target::Assign(temp.clone()), &mut statements)?;
+                self.s.wanted.remove(&temp);
                 self.s.pre.extend(statements);
                 name(&temp, span)
             }
@@ -424,12 +470,30 @@ impl Lowering<'_> {
             && let Some(last) = segments.last()
             && TYPED_FUNCTIONS.contains(&last.as_str())
         {
+            // `transmute::<A, B>`: what it gives is the last.
+            let turbofish = match turbofish {
+                Some(args) if last == "transmute" => {
+                    args.rsplit(',').next().map(|b| b.trim().to_string())
+                }
+                other => other,
+            };
             let given = turbofish.or_else(|| {
+                if last == "transmute" {
+                    return None;
+                }
                 // `T::default()`: the type is the path before it.
                 (segments.len() > 1).then(|| segments[segments.len() - 2].clone())
             });
             if let Some(given) = given.or(wanted) {
                 arguments.push(Argument::Keyword("$type".into(), string(&given, span)));
+                // What `transmute` is to give, as the value its name stands
+                // for here: an enum of the program's is chosen among.
+                let target = crate::held_type::type_path(crate::held_type::held_type(&given));
+                if last == "transmute"
+                    && let Some((class, _)) = self.known_type(&target, span)
+                {
+                    arguments.push(Argument::Keyword("$class".into(), class));
+                }
             }
         }
         Ok(invoke(callee_value, arguments, span))
