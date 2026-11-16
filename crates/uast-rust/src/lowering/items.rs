@@ -179,6 +179,8 @@ impl Lowering<'_> {
         // before anything binds their names: a `use` or macro of theirs
         // never shadows an active one.
         ordered.retain(|(_, _, attributes)| !self.configured_out(&attributes.cfg));
+        // The names the statics of a function are kept under, by item.
+        let mut static_names = HashMap::new();
         // Names first, so items lowered later resolve them.
         for (_, item, attributes) in &ordered {
             if attributes.test {
@@ -201,9 +203,7 @@ impl Lowering<'_> {
                     // other items too.
                     let name = raw(t.text(t.required(*item, "name")?));
                     let unique = self.fresh(&format!("{name}$static$"));
-                    self.s
-                        .static_names
-                        .insert(self.static_key(*item), unique.clone());
+                    static_names.insert(*item, unique.clone());
                     self.bind_alias(&name, vec![unique]);
                 }
                 _ => {
@@ -219,6 +219,7 @@ impl Lowering<'_> {
                 continue;
             }
             let mut statements = vec![];
+            self.s.static_name = static_names.get(&item).cloned();
             self.item(item, files, &mut statements)?;
             if attributes.cfg.is_empty() {
                 body.extend(statements);
@@ -253,12 +254,6 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// What tells a static in a function apart from every other: its
-    /// file, where it is written, and the macro it came from.
-    fn static_key(&self, item: NodeId) -> super::state::StaticKey {
-        (self.s.file.clone(), self.s.origin, self.t.span(item).start)
-    }
-
     fn item(
         &mut self,
         item: NodeId,
@@ -275,13 +270,15 @@ impl Lowering<'_> {
             }
             "function_signature_item" | "foreign_mod_item" | "extern_crate_declaration" => {}
             "const_item" | "static_item" => {
+                // Taken before the value is lowered, which may hold statics
+                // of its own.
+                let kept = self.s.static_name.take();
                 let name = raw(t.text(t.required(item, "name")?));
                 let hint = t.field(item, "type").map(|ty| t.text(ty).to_string());
                 if let Some(value) = t.field(item, "value") {
                     let (pre, value) = self.isolated(|l| l.expr_hinted(value, hint.as_deref()))?;
                     if t.kind(item) == "static_item"
-                        && let Some(unique) =
-                            self.s.static_names.get(&self.static_key(item)).cloned()
+                        && let Some(unique) = kept
                     {
                         // The module binds it, unmade; the function makes
                         // it the first time it runs, where the function's

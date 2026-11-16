@@ -199,3 +199,21 @@ fn main() {
     assert_eq!(status, 0);
     assert_eq!(out, "true true false true\nSome(1)\n{\"a\", \"b\"}\n");
 }
+
+#[test]
+fn statics_from_nested_macro_expansions_stay_apart() {
+    let (status, out, _) = run(
+        "main.rs",
+        r#"
+macro_rules! inner { () => {{ static Y: usize = 2; Y }}; }
+macro_rules! outer { () => {{ static X: usize = 1; fn nested() -> usize { inner!() } X + 10 * nested() }}; }
+fn main() {
+    println!("{}", outer!());
+    let z = { static A: usize = { static B: usize = 4; B } + 1; A };
+    println!("{}", z);
+}
+"#,
+    );
+    assert_eq!(status, 0);
+    assert_eq!(out, "21\n5\n");
+}

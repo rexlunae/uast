@@ -1,9 +1,5 @@
 use super::*;
 
-/// What tells a static in a function apart from every other: its file,
-/// the macro it came from (where that is), and where it is written.
-pub(crate) type StaticKey = (String, Option<(usize, usize)>, u64);
-
 /// What lowering a crate builds up, carried across the trees of its files
 /// and of the macro arguments it reads again.
 #[derive(Default)]
@@ -21,9 +17,9 @@ pub(crate) struct State {
     /// The type wanted of the value a block assigns to a name, by name,
     /// when the block's value is wanted as one.
     pub wanted: HashMap<String, String>,
-    /// The names of the module's that the statics in functions are kept
-    /// under, by [`Lowering::static_key`].
-    pub static_names: HashMap<StaticKey, String>,
+    /// The name of the module's that the static in a function about to
+    /// be lowered is kept under, given by the pass that bound its name.
+    pub static_name: Option<String>,
     /// The loops being lowered, innermost last: their labels and the name
     /// a `break` with a value assigns.
     pub loops: Vec<(Option<String>, Option<String>)>,
