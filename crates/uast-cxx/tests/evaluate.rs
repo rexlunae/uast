@@ -3513,6 +3513,20 @@ int main() { return S<f()>::v + S<g()>::v * 10 + S<h()>::v * 30 + sizeof(decltyp
 }
 
 #[test]
+fn constexpr_and_const_inside_a_written_type_are_not_the_declarations() {
+    same(
+        "nested_constexpr_and_const",
+        r##"
+template <class T> struct IsConst { static constexpr int value = 0; };
+template <class T> struct IsConst<const T> { static constexpr int value = 1; };
+template <int N> struct S { static constexpr int value = N; };
+constexpr int f() { decltype(sizeof([]() constexpr {})) n = 1; return IsConst<decltype(n)>::value; }
+int main() { return S<f()>::value + 2; }
+"##,
+    );
+}
+
+#[test]
 fn braced_and_static_constant_locals_are_template_arguments() {
     same(
         "constant_locals_braced_static",

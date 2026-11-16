@@ -818,9 +818,10 @@ impl Interpreter<'_> {
         name_at: usize,
         deduced: Option<TypeId>,
     ) -> Result<TypeId> {
-        // `constexpr` among the declaration's specifiers, before the type
-        // or after it (`int constexpr n`), which the type read drops.
-        let constexpr = (start..name_at).any(|i| self.text(i) == "constexpr");
+        // `constexpr` among the declaration's own specifiers, before the
+        // type or after it (`int constexpr n`), which the type read drops;
+        // not one inside the type (a lambda's in `decltype`).
+        let constexpr = self.outermost(start, name_at).contains(&"constexpr");
         let mut p = start;
         loop {
             match self.text(p) {
@@ -831,7 +832,7 @@ impl Interpreter<'_> {
         }
         let t = match deduced {
             Some(t) => {
-                let constant = (p..name_at).any(|i| self.text(i) == "const");
+                let constant = self.outermost(p, name_at).contains(&"const");
                 self.sema.qualify(t, constant, false)
             }
             None => {
@@ -841,6 +842,24 @@ impl Interpreter<'_> {
             }
         };
         Ok(self.sema.qualify(t, constexpr, false))
+    }
+
+    /// The tokens from `start` to `end` outside any brackets: a type's
+    /// own words, without its template arguments, `decltype` operand or
+    /// attributes.
+    fn outermost(&self, start: usize, end: usize) -> Vec<&str> {
+        let mut depth = 0usize;
+        let mut words = vec![];
+        for i in start..end {
+            match self.text(i) {
+                "(" | "[" | "{" | "<" => depth += 1,
+                ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+                ">>" => depth = depth.saturating_sub(2),
+                t if depth == 0 => words.push(t),
+                _ => {}
+            }
+        }
+        words
     }
 
     /// Whether `t` is a reference to something `const`.
