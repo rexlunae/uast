@@ -9,7 +9,10 @@ use std::rc::Rc;
 use uast_core::Span;
 use uast_preprocessor::{Config, Files, preprocess};
 use uast_semantic::bridge::Bridge;
+
 use uast_semantic::{Expression, ExpressionKind, Statement};
+
+mod bridged;
 
 /// Files in memory, whose Rust files' bridges are read with uast-rust.
 struct Tree {
@@ -425,77 +428,24 @@ int main() {
     );
 }
 
-/// A host whose globals are the functions Rust defines for the program's
-/// bridges.
-struct Bridged {
-    globals: HashMap<String, uast_eval::Value>,
-}
-
-impl uast_eval::Host for Bridged {
-    fn global(&mut self, name: &str) -> Option<uast_eval::Value> {
-        self.globals.get(name).cloned()
-    }
-}
-
 /// What `main` of `main.cc` among `files` gives, its calls across bridges
 /// into Rust run in the Rust interpreter: each bridge's file is the root
 /// of its crate.
 fn run_bridged(files: &[(&str, &str)]) -> Result<i128, String> {
+    run_bridged_in(files, &[])
+}
+
+/// As [`run_bridged`], a bridge's file listed in `crates` being the module
+/// of the crate whose root is given (file, root, module path).
+fn run_bridged_in(
+    files: &[(&str, &str)],
+    crates: &[(&str, &str, &[&str])],
+) -> Result<i128, String> {
     let unit = parse(files)?;
     if !unit.errors.is_empty() {
         return Err(format!("{:?}", unit.errors));
     }
-    let mut sema = uast_cxx::sema::Sema::new(unit);
-    let lowered = uast_cxx::lower::lower(&mut sema, "main").map_err(|e| e.to_string())?;
-    let mut program = lowered.program;
-    program
-        .check()
-        .map_err(|e| format!("does not check: {e:?}"))?;
-    let texts: HashMap<String, String> = files
-        .iter()
-        .map(|(p, s)| (p.to_string(), s.to_string()))
-        .collect();
-    let globals = uast_rust::bridged_functions(
-        &program,
-        &mut |file| {
-            texts.get(file).map(|text| uast_rust::BridgeCrate {
-                root: uast_rust::SourceFile {
-                    path: file.to_string(),
-                    text: text.clone(),
-                    owns_directory: true,
-                },
-                module: vec![],
-                dependencies: vec![],
-            })
-        },
-        Rc::new(uast_rust::RustHost::default),
-    )
-    .map_err(|e| e.to_string())?;
-    program.body.push(Statement::Let {
-        name: "result".into(),
-        value_type: None,
-        value: Expression::new(
-            ExpressionKind::Call {
-                function: lowered.entry,
-                arguments: vec![],
-            },
-            Span::EMPTY,
-        ),
-        span: Span::EMPTY,
-    });
-    let mut interpreter = uast_eval::Interpreter::new(Bridged { globals });
-    let module = interpreter.run(program).map_err(|e| match &e.value {
-        uast_eval::Value::Str(s) => format!("runs: {s}"),
-        other => format!("runs: {other:?}"),
-    })?;
-    let uast_eval::Value::Map(map) = module else {
-        return Err("not a module".into());
-    };
-    let result = map.borrow().get_str("result");
-    match result {
-        Some(uast_eval::Value::Int(n)) => Ok(n),
-        other => Err(format!("main gave {other:?}")),
-    }
+    bridged::run(unit, files, crates)
 }
 
 const LOGGER: &str = r#"
@@ -590,4 +540,71 @@ int main() { return check(1) + check(5); }
         error.contains("check panicked (`5 is too many`)") && error.contains("aborts"),
         "{error}"
     );
+}
+
+/// Bridges in two files of one crate call into the one crate: what a
+/// function of one bridge stores, a function of the other reads.
+#[test]
+fn bridges_in_two_files_of_a_crate_share_its_statics() {
+    let lib = r#"
+mod reader;
+mod writer;
+use std::sync::atomic::AtomicI32;
+pub static VALUE: AtomicI32 = AtomicI32::new(0);
+"#;
+    let writer = r#"
+use std::sync::atomic::Ordering;
+#[cxx::bridge]
+mod ffi {
+    extern "Rust" {
+        fn store(v: i32);
+    }
+}
+fn store(v: i32) {
+    crate::VALUE.store(v, Ordering::Relaxed);
+}
+"#;
+    let reader = r#"
+use std::sync::atomic::Ordering;
+#[cxx::bridge]
+mod ffi {
+    extern "Rust" {
+        fn load() -> i32;
+    }
+}
+fn load() -> i32 {
+    crate::VALUE.load(Ordering::Relaxed)
+}
+"#;
+    let main = r#"
+#include "shared/writer.rs.h"
+#include "shared/reader.rs.h"
+int main() { store(7); return load(); }
+"#;
+    // The crate is read from disk, as the Rust interpreter reads a
+    // crate's module files.
+    let dir = std::env::temp_dir().join(format!("uast-cxx-shared-crate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in [
+        ("lib.rs", lib),
+        ("writer.rs", writer),
+        ("reader.rs", reader),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let root = dir.join("lib.rs").to_string_lossy().into_owned();
+    let got = run_bridged_in(
+        &[
+            ("main.cc", main),
+            ("shared/writer.rs", writer),
+            ("shared/reader.rs", reader),
+            ("rust/cxx.h", CXX_H),
+        ],
+        &[
+            ("shared/writer.rs", &root, &["writer"]),
+            ("shared/reader.rs", &root, &["reader"]),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(got, Ok(7));
 }

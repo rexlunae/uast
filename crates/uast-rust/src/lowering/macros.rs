@@ -487,6 +487,28 @@ impl Lowering<'_> {
             let Tree::Literal(literal) = &entry[at] else {
                 continue;
             };
+            // `#[cfg(...)]` before the target: an entry configured out
+            // binds nothing; `pub` makes the name the module's member too.
+            let mut predicates = vec![];
+            let mut public = false;
+            for (k, tree) in entry[..at].iter().enumerate() {
+                match tree {
+                    Tree::Group('[', inner)
+                        if k > 0 && matches!(entry[k - 1], Tree::Punct('#', _)) =>
+                    {
+                        if let [Tree::Ident(cfg), Tree::Group('(', predicate)] = inner.as_slice()
+                            && cfg == "cfg"
+                        {
+                            predicates.push(super::macro_rules::render(predicate));
+                        }
+                    }
+                    Tree::Ident(word) if word == "pub" => public = true,
+                    _ => {}
+                }
+            }
+            if self.configured_out(&predicates) {
+                continue;
+            }
             let label = literal.trim_matches('"').to_string();
             let alias = match &entry[at + 1..] {
                 [Tree::Ident(r#as), Tree::Ident(alias)] if r#as == "as" => alias.clone(),
@@ -497,7 +519,11 @@ impl Lowering<'_> {
                 }
                 _ => return Err(self.error(n, "chromium::import! with an entry it cannot read")),
             };
+            let outer = std::mem::replace(&mut self.s.reexports, public.then(Vec::new));
             self.bind_alias(&alias, vec![label]);
+            if let Some(reexported) = std::mem::replace(&mut self.s.reexports, outer) {
+                self.s.reexported.extend(reexported);
+            }
         }
         Ok(true)
     }
