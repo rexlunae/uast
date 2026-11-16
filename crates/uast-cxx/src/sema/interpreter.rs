@@ -393,6 +393,18 @@ impl Interpreter<'_> {
         Ok(flow)
     }
 
+    /// The statement at `pos` that is a branch's or a loop's body: a
+    /// scope of its own, braced or not, so a name it declares (an alias,
+    /// a local) ends with it.
+    fn substatement(&mut self, pos: usize, end: usize) -> Result<(Flow, usize)> {
+        let mark = self.locals.len();
+        let scope = self.ctx.scope;
+        let r = self.statement(pos, end);
+        self.locals.truncate(mark);
+        self.ctx.scope = scope;
+        r
+    }
+
     /// The index just past the statement at `pos`.
     fn skip(&self, pos: usize, end: usize) -> Result<usize> {
         match self.text(pos) {
@@ -455,7 +467,7 @@ impl Interpreter<'_> {
                     if !self.truth(pos + 2..close)? {
                         break;
                     }
-                    match self.statement(close + 1, after)?.0 {
+                    match self.substatement(close + 1, after)?.0 {
                         Flow::Break => break,
                         Flow::Return(v) => return Ok((Flow::Return(v), after)),
                         Flow::Normal | Flow::Continue => {}
@@ -469,7 +481,7 @@ impl Interpreter<'_> {
                 let open = body_end + 1;
                 let close = self.matching(open)?;
                 loop {
-                    match self.statement(pos + 1, body_end)?.0 {
+                    match self.substatement(pos + 1, body_end)?.0 {
                         Flow::Break => break,
                         Flow::Return(v) => return Ok((Flow::Return(v), close + 2)),
                         Flow::Normal | Flow::Continue => {}
@@ -538,9 +550,9 @@ impl Interpreter<'_> {
         let then_end = self.skip(then_start, end)?;
         let after = self.skip_else(then_end, end)?;
         let flow = if truth {
-            self.statement(then_start, then_end)?.0
+            self.substatement(then_start, then_end)?.0
         } else if after > then_end {
-            self.statement(then_end + 1, after)?.0
+            self.substatement(then_end + 1, after)?.0
         } else {
             Flow::Normal
         };
@@ -570,7 +582,7 @@ impl Interpreter<'_> {
             if second > first + 1 && !self.truth(first + 1..second)? {
                 break;
             }
-            match self.statement(close + 1, after)?.0 {
+            match self.substatement(close + 1, after)?.0 {
                 Flow::Break => break,
                 Flow::Return(v) => {
                     flow = Flow::Return(v);
@@ -755,6 +767,15 @@ impl Interpreter<'_> {
             None => value,
         };
         let name = self.sema.tokens[name_at].text.clone();
+        // A `const` or `constexpr` integer is a constant that a template
+        // argument after it reads (`S<n>`), as the lowering has it.
+        if matches!(value, Value::Integer(..))
+            && (start..name_at).any(|i| matches!(self.text(i), "const" | "constexpr"))
+        {
+            self.ctx.scope = self
+                .sema
+                .local_constant(name_at, name.clone(), value, self.ctx.scope);
+        }
         self.locals.push((name, value));
         Ok(true)
     }

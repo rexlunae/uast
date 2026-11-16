@@ -14,7 +14,9 @@ impl Sema {
         name: &str,
         ctx: &Context,
     ) -> Option<Result<TypeId, EvalError>> {
-        let EntityKind::Function(f) = &self.entity(ctx.scope).kind else {
+        // Past the aliases and constants the body declares before it.
+        let function = self.past_local_aliases(ctx.scope);
+        let EntityKind::Function(f) = &self.entity(function).kind else {
             return None;
         };
         let TypeName::Function(ft) = &*f.ty else {

@@ -322,6 +322,26 @@ impl Body<'_, '_> {
         }
     }
 
+    /// `declared`, a constant of `value`, in the scope constant
+    /// expressions after it read: the value converted to the declared
+    /// type, as the initialization converts it.
+    fn local_constant(
+        &mut self,
+        at: usize,
+        declared: &Rc<str>,
+        ty: TypeId,
+        value: Option<crate::sema::Value>,
+    ) {
+        let Some(crate::sema::Value::Integer(v, _)) = value else {
+            return;
+        };
+        let c = self.p.sema.canonical(ty);
+        let bare = self.p.sema.unqualified(c);
+        let v = crate::sema::Value::Integer(crate::sema::convert_value(self.p.sema, v, bare), bare);
+        let scope = self.ctx.scope;
+        self.ctx.scope = self.p.sema.local_constant(at, declared.clone(), v, scope);
+    }
+
     /// One declarator of a declaration and its initializer, declared.
     fn declarator(
         &mut self,
@@ -402,6 +422,16 @@ impl Body<'_, '_> {
         // Where an object's storage is declared: before what `auto`'s
         // initializer makes, which may build the object in it.
         let storage_at = out.len();
+        // The initializer as written, which a constant's value is read
+        // from even where `auto` takes the type from it first.
+        // `= e`, `{e}` and `(e)` all give a scalar its value.
+        let written_init = match &init {
+            Init::Expression(r) => Some(r.clone()),
+            Init::Parenthesized(items) | Init::Braced(items) if items.len() == 1 => {
+                Some(items[0].clone())
+            }
+            _ => None,
+        };
         let (ty, init) = match base {
             Some(base) => {
                 // `pair p(1, 'c');`: the class template's arguments
@@ -484,33 +514,24 @@ impl Body<'_, '_> {
             return Ok(());
         }
         let ty = self.p.sema.qualify(ty, constexpr, false);
+        // A `const` integer with a constant value, `static` or not, is a
+        // constant that constant expressions after it read.
+        let constant_value = match &written_init {
+            Some(r) if self.p.scalar(ty).is_some() && self.constant_integer_type(ty) => {
+                let ctx = self.ctx.clone();
+                self.p.sema.evaluate(r.clone(), &ctx).ok()
+            }
+            _ => None,
+        };
         if is_static {
-            return self.static_local(declared, ty, init, at);
+            self.static_local(declared.clone(), ty, init, at)?;
+            self.local_constant(at, &declared, ty, constant_value);
+            return Ok(());
         }
         let binding = self.binding(&declared);
         if let Some(vt) = self.p.scalar(ty) {
-            // A `const` integer with a constant value is a constant that
-            // constant expressions after it read.
-            let constant_value = match &init {
-                Init::Expression(r) if self.constant_integer_type(ty) => {
-                    let ctx = self.ctx.clone();
-                    self.p.sema.evaluate(r.clone(), &ctx).ok()
-                }
-                _ => None,
-            };
             let value = self.scalar_initializer(init, ty, vt, at, out)?;
-            if let Some(crate::sema::Value::Integer(v, _)) = constant_value {
-                // The value converted to the declared type, as the
-                // initialization converts it.
-                let c = self.p.sema.canonical(ty);
-                let bare = self.p.sema.unqualified(c);
-                let v = crate::sema::Value::Integer(
-                    crate::sema::convert_value(self.p.sema, v, bare),
-                    bare,
-                );
-                let scope = self.ctx.scope;
-                self.ctx.scope = self.p.sema.local_constant(at, declared.clone(), v, scope);
-            }
+            self.local_constant(at, &declared, ty, constant_value);
             out.push(Statement::Let {
                 name: binding.clone(),
                 value_type: Some(vt),
@@ -885,6 +906,14 @@ impl Body<'_, '_> {
     fn static_local(&mut self, declared: Rc<str>, ty: TypeId, init: Init, at: usize) -> Result<()> {
         let Some(vt) = self.p.scalar(ty) else {
             return Err(self.unsupported(at, "a static local that is not a scalar"));
+        };
+        // `{e}` and `(e)` initialize a scalar as `= e` does; `{}` with zero.
+        let init = match init {
+            Init::Parenthesized(mut items) | Init::Braced(mut items) if items.len() == 1 => {
+                Init::Expression(items.remove(0))
+            }
+            Init::Braced(items) if items.is_empty() => Init::Default,
+            init => init,
         };
         let value = match init {
             Init::Default => Expression::new(K::Zero(vt), Span::EMPTY),

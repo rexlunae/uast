@@ -3401,3 +3401,45 @@ int main() {
 "##,
     );
 }
+
+/// What an unbraced branch or loop body declares ends with it, as a
+/// braced one's does; a body's aliases leave its parameters in sight; and
+/// a `constexpr auto` local is a constant too.
+#[test]
+fn constant_function_aliases_keep_their_scopes() {
+    same(
+        "constant_function_alias_scopes",
+        r##"
+using T = char;
+constexpr int f() { if (true) using T = long; return sizeof(T); }
+constexpr int f2() { for (int i = 0; i < 1; ++i) typedef long T; return sizeof(T); }
+constexpr int g(long x) { using A = int; using B = decltype(x); return sizeof(B) + sizeof(A) * 0; }
+constexpr int g2(long x) { typedef int A; typedef decltype(x) B; return sizeof(B) + sizeof(A); }
+template <int N> struct W { char a[N]; };
+template <int N> struct S { static constexpr int v = N; };
+constexpr int h() { constexpr auto n = 8; return S<n>::v; }
+int main() {
+  constexpr auto m = 5;
+  return S<f()>::v + S<f2()>::v * 2 + static_cast<int>(sizeof(W<g(0)>)) * 3 + S<g2(0)>::v * 5
+      + S<h()>::v * 7 + S<m>::v * 11;
+}
+"##,
+    );
+}
+
+#[test]
+fn braced_and_static_constant_locals_are_template_arguments() {
+    same(
+        "constant_locals_braced_static",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+constexpr int h() { constexpr int k{3}; constexpr int m(4); return S<k>::v + S<m>::v; }
+int r() { static constexpr int k = 5; return S<k>::v; }
+int q() { static const int k{6}; const int m(7); return S<k>::v * S<m>::v; }
+int main() {
+  constexpr int b{2};
+  return S<h()>::v + r() * 3 + q() + S<b>::v * 100;
+}
+"##,
+    );
+}
