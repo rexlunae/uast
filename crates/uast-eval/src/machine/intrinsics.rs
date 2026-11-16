@@ -351,6 +351,25 @@ impl Interpreter {
                 self.memory.adopt(held);
                 Value::Int(i128::from(held))
             }
+            O::Element => {
+                let run = address(self, 0)?;
+                let index = int(self, 1)?;
+                let size = address(self, 2)?;
+                let at = u64::try_from(index)
+                    .ok()
+                    .and_then(|index| index.checked_mul(size))
+                    .and_then(|offset| run.checked_add(offset))
+                    .filter(|at| self.memory.together(run, *at, size));
+                match at {
+                    Some(at) => Value::Int(i128::from(at)),
+                    None => {
+                        return Err(self.error(
+                            ErrorKind::Index,
+                            &format!("index {index} outside the run at {run:#x}"),
+                        ));
+                    }
+                }
+            }
             O::Index => {
                 let index = int(self, 0)?;
                 let length = int(self, 1)?;

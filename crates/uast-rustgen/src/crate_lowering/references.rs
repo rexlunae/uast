@@ -216,7 +216,15 @@ impl Lowerer<'_> {
                         ],
                     )
                 };
-                let owner = generic("Box", self.ty(*target)?);
+                // What owns a run owns as many elements as it was made
+                // with: a `Vec<T>`.
+                let owner = match target {
+                    ValueType::Aggregate(run) => match self.definition(*run)? {
+                        TypeDefinition::Run { element } => generic("Vec", self.ty(*element)?),
+                        _ => generic("Box", self.ty(*target)?),
+                    },
+                    _ => generic("Box", self.ty(*target)?),
+                };
                 if *nullable {
                     generic("Option", owner)
                 } else {

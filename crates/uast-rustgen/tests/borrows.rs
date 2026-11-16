@@ -1957,3 +1957,215 @@ fn what_a_record_owns_lives_and_ends_with_it() {
     }
     assert!(!main.contains("unsafe fn"), "{main}");
 }
+
+/// A program whose functions reach the elements of a run through
+/// references: `run` gives `last`.
+fn with_runs(last: Expression) -> Program {
+    let cells = ValueType::Aggregate(TypeId(0));
+    let run = ValueType::Aggregate(TypeId(1));
+    let read = ValueType::Reference(TypeId(2));
+    let write = ValueType::Reference(TypeId(3));
+    let maybe = ValueType::Reference(TypeId(4));
+    let at = |index: Expression| Place {
+        root: "xs".into(),
+        path: vec![Projection::Target, Projection::Index(index)],
+    };
+    let element = |index: Expression| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name("xs")),
+            })),
+            index: Box::new(index),
+        })
+    };
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    // Runs `body` with `i` from 0 up to `n`.
+    let counted = |body: Vec<Statement>| {
+        let mut body = body;
+        body.push(assign("i", add(name("i"), int(1, 32))));
+        vec![
+            bind("i", I32, int(0, 32)),
+            Statement::While {
+                condition: binary(BinaryOp::Less, name("i"), name("n")),
+                body,
+                label: None,
+            },
+        ]
+    };
+    let mut summing = vec![bind("t", I32, int(0, 32))];
+    summing.extend(counted(vec![assign(
+        "t",
+        add(name("t"), element(name("i"))),
+    )]));
+    summing.push(ret(name("t")));
+    let sum = function("sum", &[("xs", read), ("n", I32)], I32, summing);
+    let scale = function(
+        "scale",
+        &[("xs", write), ("n", I32), ("by", I32)],
+        ValueType::Unit,
+        counted(vec![Statement::Set {
+            place: at(name("i")),
+            value: binary(BinaryOp::Multiply, element(name("i")), name("by")),
+            span: Span::EMPTY,
+        }]),
+    );
+    let first_or = function(
+        "first_or",
+        &[("xs", maybe), ("otherwise", I32)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, name("xs"), e(ExpressionKind::Zero(maybe))),
+                then_body: vec![ret(name("otherwise"))],
+                else_body: vec![],
+            },
+            ret(element(int(0, 32))),
+        ],
+    );
+    let lend = |root: &str, as_: ValueType| {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: root.into(),
+                path: vec![],
+            },
+            value_type: as_,
+        })
+    };
+    let run_ = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind(
+                "a",
+                cells,
+                e(ExpressionKind::Array {
+                    value_type: cells,
+                    elements: (0..4).map(|i| (i, int(i as i64 + 1, 32))).collect(),
+                }),
+            ),
+            bind("one", I32, int(5, 32)),
+            Statement::Evaluate {
+                value: call("scale", vec![lend("a", write), int(4, 32), int(2, 32)]),
+            },
+            Statement::Evaluate {
+                value: call("scale", vec![lend("one", write), int(1, 32), int(3, 32)]),
+            },
+            bind(
+                "whole",
+                I32,
+                add(
+                    call("sum", vec![lend("a", read), int(4, 32)]),
+                    call("sum", vec![lend("one", read), int(1, 32)]),
+                ),
+            ),
+            bind(
+                "firsts",
+                I32,
+                add(
+                    call("first_or", vec![e(ExpressionKind::Zero(maybe)), int(7, 32)]),
+                    call("first_or", vec![lend("a", maybe), int(0, 32)]),
+                ),
+            ),
+            ret(last),
+        ],
+    );
+    let access = |mutable, nullable| TypeDefinition::Access {
+        target: run,
+        hold: Hold::Borrowed { mutable },
+        nullable,
+    };
+    Program {
+        functions: vec![sum, scale, first_or, run_],
+        types: vec![
+            TypeDefinition::Array {
+                element: I32,
+                length: 4,
+            },
+            TypeDefinition::Run { element: I32 },
+            access(false, false),
+            access(true, false),
+            access(false, true),
+        ],
+        ..Program::default()
+    }
+}
+
+/// A reference to a run reaches as many elements as what it was lent has:
+/// those of an array, or one value. The evaluator and the Rust the
+/// program compiles to give the same, and both stop at an index the run
+/// has no element for.
+#[test]
+fn a_run_is_reached_by_its_elements() {
+    let program = with_runs(add(name("whole"), name("firsts")));
+    program.check().expect("checks");
+    // (1+2+3+4)*2 + 5*3 + 7 + 2.
+    assert_eq!(evaluated(&program), 44);
+    let (status, main) = compiled(&program, "runs");
+    assert_eq!(status, 44, "{main}");
+    for expected in [
+        "fn sum ( mut xs : & [ i32 ] , mut n : i32 ) -> i32",
+        "t = t . wrapping_add ( xs [ i as usize ] ) ;",
+        "fn scale ( mut xs : & mut [ i32 ] , mut n : i32 , mut by : i32 )",
+        "xs [ i as usize ] = xs [ i as usize ] . wrapping_mul ( by ) ;",
+        "fn first_or ( mut xs : Option < & [ i32 ] > , mut otherwise : i32 ) -> i32",
+        "scale ( & mut a [ .. ] , 4i32 , 2i32 )",
+        "scale ( core :: slice :: from_mut ( & mut one ) , 1i32 , 3i32 )",
+        "sum ( & a [ .. ] , 4i32 )",
+        "first_or ( Some ( & a [ .. ] ) , 0i32 )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(
+        !main.contains("unsafe fn") && !main.contains("unsafe {"),
+        "{main}"
+    );
+
+    // One value is a run of one: the element after it is not in the run.
+    let lend = e(ExpressionKind::Borrow {
+        place: Place {
+            root: "one".into(),
+            path: vec![],
+        },
+        value_type: ValueType::Reference(TypeId(2)),
+    });
+    let outside = with_runs(call("sum", vec![lend, int(2, 32)]));
+    outside.check().expect("checks");
+    let mut running = outside.clone();
+    running.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: call("run", vec![]),
+        span: Span::EMPTY,
+    });
+    let error = uast_eval::Interpreter::new(uast_eval::BareHost)
+        .run(running)
+        .expect_err("an index outside the run");
+    assert!(
+        format!("{:?}", error.value).contains("outside the run"),
+        "{:?}",
+        error.value
+    );
+    let (status, _) = compiled(&outside, "runs_outside");
+    assert_eq!(status, 101, "a panic");
+
+    // A run is not a value: it is not read or written whole.
+    let whole = with_runs(e(ExpressionKind::Target {
+        reference: Box::new(e(ExpressionKind::Borrow {
+            place: Place {
+                root: "a".into(),
+                path: vec![],
+            },
+            value_type: ValueType::Reference(TypeId(2)),
+        })),
+    }));
+    let errors = whole.check().expect_err("a run read whole");
+    assert!(
+        errors.iter().any(|d| d.message.contains("not read whole")),
+        "{errors:?}"
+    );
+}

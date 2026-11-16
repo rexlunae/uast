@@ -213,6 +213,19 @@ impl<'a> Checker<'a> {
                     self.check_type(*element, Span::EMPTY);
                     continue;
                 }
+                TypeDefinition::Run { element } => {
+                    self.check_type(*element, Span::EMPTY);
+                    if self.program.layout(*element).is_none() {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} is a run of {element:?}, which no variable holds in place"
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                TypeDefinition::Access { target, .. } if self.run(*target).is_some() => continue,
                 TypeDefinition::Access { target, .. } => {
                     self.check_type(*target, Span::EMPTY);
                     if self.program.layout(*target).is_none() {
@@ -295,6 +308,16 @@ impl<'a> Checker<'a> {
             _ => None,
         }
     }
+    /// The element type of `ty`, a run.
+    fn run(&self, ty: ValueType) -> Option<ValueType> {
+        match ty {
+            ValueType::Aggregate(id) => match self.program.definition(id)? {
+                TypeDefinition::Run { element } => Some(*element),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     /// The element type of `ty`, a reference to a list.
     fn list(&self, ty: ValueType) -> Option<ValueType> {
         match ty {
@@ -335,10 +358,10 @@ impl<'a> Checker<'a> {
         {
             self.error(index.span, "an array index is a fixed integer");
         }
-        match self.array(ty) {
-            Some((element, _)) => Some(element),
+        match self.array(ty).map(|(element, _)| element).or(self.run(ty)) {
+            Some(element) => Some(element),
             None => {
-                self.error(span, &format!("{ty:?} is not an array or list"));
+                self.error(span, &format!("{ty:?} is not an array, run or list"));
                 None
             }
         }
@@ -451,7 +474,8 @@ impl<'a> Checker<'a> {
                     .map(|f| f.value_type),
                 (Projection::Index(_), _) => self
                     .list(ty)
-                    .or_else(|| self.array(ty).map(|(element, _)| element)),
+                    .or_else(|| self.array(ty).map(|(element, _)| element))
+                    .or_else(|| self.run(ty)),
                 _ => None,
             };
             match next {
@@ -575,6 +599,9 @@ impl<'a> Checker<'a> {
                         self.error(*span, "writes through a reference that only reads");
                     }
                     if let Some(ty) = self.place(place, *span) {
+                        if self.run(ty).is_some() {
+                            self.error(*span, "a run is not written whole: its elements are");
+                        }
                         self.expect(value, ty);
                     } else {
                         self.expression(value);
@@ -906,6 +933,12 @@ impl<'a> Checker<'a> {
                 let ty = self.expression(reference)?;
                 let target = self.access(ty, expression.span)?.0;
                 self.uncopied(target, reaching, expression.span);
+                if !reaching && self.run(target).is_some() {
+                    self.error(
+                        expression.span,
+                        "a run is not read whole: its elements are, or it is borrowed",
+                    );
+                }
                 Some(target)
             }
             ExpressionKind::Move { place } => {
@@ -960,8 +993,18 @@ impl<'a> Checker<'a> {
                         "borrows to write through a reference that only reads",
                     );
                 }
+                // A run is lent as it is, and so are the elements of an
+                // array, and one value as a run of one.
+                let several = self.run(target).is_some_and(|element| {
+                    ty.is_some_and(|ty| {
+                        ty == element
+                            || (matches!(ty, ValueType::Aggregate(_))
+                                && self.array(ty).is_some_and(|(of, _)| of == element))
+                    })
+                });
                 if let Some(ty) = ty
                     && ty != target
+                    && !several
                 {
                     self.error(
                         expression.span,

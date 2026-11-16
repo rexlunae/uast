@@ -42,7 +42,8 @@ impl Names {
                 }
                 TypeDefinition::Array { .. }
                 | TypeDefinition::List { .. }
-                | TypeDefinition::Access { .. } => None,
+                | TypeDefinition::Access { .. }
+                | TypeDefinition::Run { .. } => None,
             });
         }
         let mut used: HashSet<String> = HashSet::new();
@@ -201,6 +202,11 @@ impl Lowerer<'_> {
                     tok("]"),
                 ],
             ),
+            // `[T]`, which only a reference reaches.
+            TypeDefinition::Run { element } => S::node(
+                "array_type",
+                vec![tok("["), self.ty(*element)?.at("element"), tok("]")],
+            ),
             TypeDefinition::Object { .. }
             | TypeDefinition::List { .. }
             | TypeDefinition::Access { .. } => {
@@ -343,10 +349,13 @@ impl Lowerer<'_> {
         {
             return Ok((ValueType::Fixed { bits, signedness }, u64::from(lanes)));
         }
-        if let ValueType::Aggregate(id) = ty
-            && let TypeDefinition::Array { element, length } = self.definition(id)?
-        {
-            return Ok((*element, *length));
+        if let ValueType::Aggregate(id) = ty {
+            match self.definition(id)? {
+                TypeDefinition::Array { element, length } => return Ok((*element, *length)),
+                // As many as the run has.
+                TypeDefinition::Run { element } => return Ok((*element, u64::MAX)),
+                _ => {}
+            }
         }
         bail!("{ty:?} is not an array")
     }
@@ -488,6 +497,17 @@ impl Lowerer<'_> {
             } = self.definition(id)?
         {
             return Ok(Some((*target, *hold, *nullable)));
+        }
+        Ok(None)
+    }
+
+    /// The element type of the run `ty` reaches, when it is a reference to
+    /// an access whose target is a run.
+    pub(crate) fn run_of(&self, ty: ValueType) -> Result<Option<ValueType>> {
+        if let Some((ValueType::Aggregate(id), _, _)) = self.access(ty)?
+            && let TypeDefinition::Run { element } = self.definition(id)?
+        {
+            return Ok(Some(*element));
         }
         Ok(None)
     }
@@ -879,7 +899,7 @@ impl Lowerer<'_> {
                         (_, true) => method(from, "as_deref_mut", vec![]),
                     });
                 }
-                let (target, unchecked, _) = self.place(place, e.span)?;
+                let (target, unchecked, lent) = self.place(place, e.span)?;
                 if unchecked {
                     bail!(
                         "a reference to `{}`, a global or a part of a union, which Rust does \
@@ -887,12 +907,38 @@ impl Lowerer<'_> {
                         place.root
                     );
                 }
-                let mut children = vec![tok("&")];
-                if mutable {
-                    children.push(S::leaf("mutable_specifier", "mut"));
-                }
-                children.push(target.at("value"));
-                let borrow = S::node("reference_expression", children);
+                let reference = |of: S| {
+                    let mut children = vec![tok("&")];
+                    if mutable {
+                        children.push(S::leaf("mutable_specifier", "mut"));
+                    }
+                    children.push(of.at("value"));
+                    S::node("reference_expression", children)
+                };
+                let borrow = match self.run_of(*value_type)? {
+                    // The elements of an array, as a run: `&a[..]`.
+                    Some(_) if matches!(self.element_type(lent), Ok((_, length)) if length != u64::MAX) => {
+                        reference(S::node(
+                            "index_expression",
+                            vec![
+                                operand(target),
+                                tok("["),
+                                S::node("range_expression", vec![tok("..")]),
+                                tok("]"),
+                            ],
+                        ))
+                    }
+                    // One value, as a run of one.
+                    Some(element) if lent == element => call(
+                        scoped(&[
+                            "core",
+                            "slice",
+                            if mutable { "from_mut" } else { "from_ref" },
+                        ]),
+                        vec![reference(target)],
+                    ),
+                    _ => reference(target),
+                };
                 if nullable {
                     call(S::leaf("identifier", "Some"), vec![borrow])
                 } else {

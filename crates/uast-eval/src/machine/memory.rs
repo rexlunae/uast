@@ -221,6 +221,15 @@ impl Memory {
         true
     }
 
+    /// Whether the `length` bytes at `address` lie in the live block that
+    /// `start` lies in.
+    pub(crate) fn together(&self, start: u64, address: u64, length: u64) -> bool {
+        match (self.locate(start, 0), self.locate(address, length)) {
+            (Some((one, _)), Some((other, _))) => one == other,
+            _ => false,
+        }
+    }
+
     /// The `length` bytes at `address`, when they lie in one live block.
     pub(crate) fn read(&self, address: u64, length: u64) -> Option<&[u8]> {
         let (start, at) = self.locate(address, length)?;

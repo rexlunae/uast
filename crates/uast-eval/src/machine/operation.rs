@@ -55,6 +55,9 @@ pub(crate) enum Operation {
     Compare,
     /// An index checked against an array's length.
     Index,
+    /// The address of the element of a run at an index, checked to lie
+    /// in the block the run starts in.
+    Element,
     /// Opens a frame for the blocks a function or a loop's iteration
     /// makes; gives the depth below it.
     Enter,
@@ -129,7 +132,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 54] = [
+    const ALL: [Self; 55] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -154,6 +157,7 @@ impl Operation {
         Self::Remainder,
         Self::Compare,
         Self::Index,
+        Self::Element,
         Self::Enter,
         Self::Depth,
         Self::Leave,
@@ -213,6 +217,7 @@ impl Operation {
             Self::Remainder => "remainder",
             Self::Compare => "compare",
             Self::Index => "index",
+            Self::Element => "element",
             Self::Enter => "enter",
             Self::Depth => "depth",
             Self::Leave => "leave",

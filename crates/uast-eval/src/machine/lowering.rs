@@ -785,6 +785,16 @@ impl Lowering {
                 let offset = binary(BinaryOp::Multiply, checked, int(size), span);
                 Some((add(address, offset, span), element))
             }
+            // A run starts where its reference says, and has the elements
+            // that lie in the block it starts in.
+            (TypeDefinition::Run { element }, Projection::Index(index)) => {
+                let (index, _, _) = self.expression(index);
+                let (size, _) = self.layout(element);
+                Some((
+                    call(O::Element, vec![address, index, int(size)], span),
+                    element,
+                ))
+            }
             _ => None,
         }
     }
