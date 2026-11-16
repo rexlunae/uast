@@ -275,6 +275,20 @@ impl Sema {
             .unwrap_or(id)
     }
 
+    /// Whether `e` has C language linkage: the innermost linkage
+    /// specification around it is `extern "C"` (an `extern "C++"` inside
+    /// one gives C++'s back).
+    pub(crate) fn c_linkage(&self, e: EntityId) -> bool {
+        let mut current = self.entity(e).parent;
+        while let Some(p) = current {
+            if matches!(self.entity(p).kind, EntityKind::Linkage) {
+                return &*self.entity(p).name != "C++";
+            }
+            current = self.entity(p).parent;
+        }
+        false
+    }
+
     /// The key of the scope an entity's members are declared in: a
     /// namespace's first declaration, a linkage specification's
     /// enclosing scope, a class's definition.

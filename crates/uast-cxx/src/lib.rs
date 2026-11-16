@@ -33,6 +33,7 @@ use suffix::Suffix;
 pub use token::{Token, tokens};
 pub use token_kind::TokenKind;
 
+use std::{collections::HashMap, path::PathBuf, rc::Rc};
 use syntax::Declaration;
 
 /// A translation unit read: its tokens, its declarations, and what could
@@ -48,13 +49,37 @@ pub fn parse(preprocessed: &uast_preprocessor::Preprocessed) -> Unit {
     parse_tokens(tokens(&preprocessed.tree))
 }
 
+/// Reads the declarations of a preprocessed translation unit whose
+/// includes of cxx bridges' headers ([`uast_preprocessor::Preprocessed::bridged`])
+/// stand for `bridges`: each Rust file's `#[cxx::bridge]` modules, by its
+/// path as the preprocessor found it.
+pub fn parse_bridged(
+    preprocessed: &uast_preprocessor::Preprocessed,
+    bridges: &HashMap<PathBuf, Rc<[uast_semantic::bridge::Bridge]>>,
+) -> Unit {
+    let by_text = bridges
+        .iter()
+        .map(|(path, b)| (path.display().to_string(), b.clone()))
+        .collect();
+    parse_tokens_with(tokens(&preprocessed.tree), by_text)
+}
+
 /// Reads the declarations of a unit's tokens.
 pub fn parse_tokens(tokens: Vec<Token>) -> Unit {
-    let (declarations, errors) = {
+    parse_tokens_with(tokens, HashMap::new())
+}
+
+fn parse_tokens_with(
+    mut tokens: Vec<Token>,
+    bridges: HashMap<String, Rc<[uast_semantic::bridge::Bridge]>>,
+) -> Unit {
+    let (declarations, errors, synthetic) = {
         let mut p = Parser::new(&tokens);
+        p.bridges = bridges;
         let declarations = p.unit();
-        (declarations, p.errors)
+        (declarations, p.errors, p.synthetic)
     };
+    tokens.extend(synthetic);
     Unit {
         tokens,
         declarations,

@@ -494,14 +494,7 @@ impl Body<'_, '_> {
 
     /// Whether `f` is declared in an `extern "C"` block or declaration.
     fn c_linkage(&self, f: EntityId) -> bool {
-        let mut current = self.p.sema.entity(f).parent;
-        while let Some(p) = current {
-            if matches!(self.p.sema.entity(p).kind, EntityKind::Linkage) {
-                return true;
-            }
-            current = self.p.sema.entity(p).parent;
-        }
-        false
+        self.p.sema.c_linkage(f)
     }
 
     /// The name a call of the C function `f`, of type `ft`, uses: its own,

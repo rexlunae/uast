@@ -65,14 +65,7 @@ impl ProgramLowering<'_> {
 
     /// Whether `e` is in an `extern "C"` block.
     fn has_c_linkage(&self, e: EntityId) -> bool {
-        let mut current = self.sema.entity(e).parent;
-        while let Some(p) = current {
-            if matches!(self.sema.entity(p).kind, EntityKind::Linkage) {
-                return true;
-            }
-            current = self.sema.entity(p).parent;
-        }
-        false
+        self.sema.c_linkage(e)
     }
 
     /// Whether `e`'s parent is a namespace, the unit, or a linkage block.

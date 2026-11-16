@@ -117,6 +117,11 @@ impl TranslationUnit {
     }
 
     fn entity_spelling(&mut self, e: EntityId) -> String {
+        // A linkage specification has no name; its entity holds its
+        // language.
+        if matches!(self.sema.entity(e).kind, EntityKind::Linkage) {
+            return String::new();
+        }
         let name = self.sema.entity(e).name.clone();
         if let EntityKind::Function(f) = &self.sema.entity(e).kind {
             return self.function_spelling(e, f.kind, &name);
