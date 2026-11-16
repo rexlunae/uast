@@ -3322,3 +3322,82 @@ int main() {
 "##,
     );
 }
+
+/// A constant function's body may name a type through an alias it
+/// declares, as absl's `ArgumentToConv<Arg>()` does with `using
+/// ConvResult = decltype(...)`, and its value is a template argument.
+#[test]
+fn constant_functions_declare_type_aliases() {
+    same(
+        "constant_function_aliases",
+        r##"
+struct R1 { static constexpr int v = 7; };
+struct R2 { static constexpr int v = 9; };
+R1 Conv(int);
+R2 Conv(unsigned);
+template <class R> constexpr int Extract(R) { return R::v; }
+template <typename Arg> constexpr int ToConv() {
+  using C = decltype(Conv(Arg{}));
+  return Extract(C{});
+}
+template <typename Arg> constexpr int Typedefed() {
+  typedef decltype(Conv(Arg{})) C;
+  { using C = R1; if (C::v != 7) return 0; }
+  return C::v * 2;
+}
+template <int N> struct Value { static constexpr int v = N; };
+template <int... X> struct T { int v = sizeof...(X) * 100; };
+constexpr auto k = ToConv<unsigned>();
+int main() {
+  T<k> t;
+  return t.v + Value<ToConv<int>()>::v + Value<k>::v * 2 + Value<Typedefed<unsigned>()>::v;
+}
+"##,
+    );
+}
+
+/// `T()` of a class with no definition is no valid expression, so a
+/// requirement naming it is not met: base::span's `kComputedExtent`
+/// tells `std::tuple_size<T>()` apart this way.
+#[test]
+fn constructing_an_incomplete_class_fails_a_requirement() {
+    same(
+        "incomplete_class_requirement",
+        r##"
+template <typename T> struct Size;
+template <> struct Size<int> { static constexpr int v = 3; };
+template <typename T> concept Sized = requires { Size<T>(); };
+template <typename T> concept Braced = requires { Size<T>{}; };
+template <typename T> inline constexpr unsigned long K = 9;
+template <typename T>
+  requires requires { Size<T>(); }
+inline constexpr unsigned long K<T> = Size<T>::v;
+template <unsigned long N> struct Value { static constexpr unsigned long v = N; };
+int main() {
+  return (Sized<char> ? 1 : 2) + (Sized<int> ? 10 : 20) + (Braced<char> ? 100 : 0)
+      + static_cast<int>(Value<K<char>>::v + Value<K<int>>::v * 2);
+}
+"##,
+    );
+}
+
+/// A `constexpr` local is `const`, so a constant expression after it
+/// reads its value, a template argument among them.
+#[test]
+fn constexpr_locals_are_template_arguments() {
+    same(
+        "constexpr_local_arguments",
+        r##"
+template <class T, unsigned long N> struct S { S(int a, int b) : v(a + b + N) {} unsigned long v; };
+template <class T, unsigned long E> auto f(T x) {
+  constexpr unsigned long k = E == 0 ? 0 : sizeof(T) * E;
+  return S<T, k>(x, 1);
+}
+int main() {
+  constexpr unsigned long n = 8;
+  S<int, n> s(1, 2);
+  return (int)f<int, 2>(3).v + (int)f<int, 0>(3).v * 10 + (int)s.v * 3;
+}
+"##,
+    );
+}

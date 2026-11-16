@@ -376,6 +376,8 @@ impl Interpreter<'_> {
     /// Runs the block whose braces are at `open` and `close`.
     fn block(&mut self, open: usize, close: usize) -> Result<Flow> {
         let mark = self.locals.len();
+        // The aliases the block declares end with it.
+        let scope = self.ctx.scope;
         let mut pos = open + 1;
         let mut flow = Flow::Normal;
         while pos < close {
@@ -387,6 +389,7 @@ impl Interpreter<'_> {
             }
         }
         self.locals.truncate(mark);
+        self.ctx.scope = scope;
         Ok(flow)
     }
 
@@ -481,7 +484,29 @@ impl Interpreter<'_> {
             "break" => Ok((Flow::Break, self.find(";", pos, end)? + 1)),
             "continue" => Ok((Flow::Continue, self.find(";", pos, end)? + 1)),
             "static_assert" => Ok((Flow::Normal, self.find(";", pos, end)? + 1)),
-            "switch" | "goto" | "using" | "typedef" | "try" | "throw" => Err(EvalError::Unknown),
+            // `using A = T;`, `typedef T A;`: `A` names `T` from here
+            // on in the block, as the lowering reads it.
+            "using" if self.text(pos + 2) == "=" => {
+                let semi = self.find(";", pos, end)?;
+                let ty =
+                    Parser::type_in(&self.sema.tokens, pos + 3..semi).ok_or(EvalError::Unknown)?;
+                let name = Rc::from(self.text(pos + 1));
+                self.ctx.scope = self.sema.local_alias(pos + 1, name, ty, self.ctx.scope);
+                Ok((Flow::Normal, semi + 1))
+            }
+            "typedef" => {
+                let semi = self.find(";", pos, end)?;
+                let named = semi - 1;
+                if !self.sema.simple_typedef(pos, named) {
+                    return Err(EvalError::Unknown);
+                }
+                let ty =
+                    Parser::type_in(&self.sema.tokens, pos + 1..named).ok_or(EvalError::Unknown)?;
+                let name = Rc::from(self.text(named));
+                self.ctx.scope = self.sema.local_alias(named, name, ty, self.ctx.scope);
+                Ok((Flow::Normal, semi + 1))
+            }
+            "switch" | "goto" | "using" | "try" | "throw" => Err(EvalError::Unknown),
             _ => {
                 let semi = self.find(";", pos, end)?;
                 self.simple(pos, semi)?;

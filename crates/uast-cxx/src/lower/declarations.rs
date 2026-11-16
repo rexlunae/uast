@@ -224,10 +224,13 @@ impl Body<'_, '_> {
         let at = self.pos;
         let ranged = self.injected.is_some();
         let mut is_static = false;
+        let mut constexpr = false;
         loop {
             match self.peek() {
                 "static" | "thread_local" => is_static = true,
-                "constexpr" | "constinit" | "register" | "inline" => {}
+                // A `constexpr` object is `const`.
+                "constexpr" => constexpr = true,
+                "constinit" | "register" | "inline" => {}
                 "extern" => return Err(self.unsupported(at, "a local `extern` declaration")),
                 "alignas" => {
                     // Every object's storage is aligned to 16 bytes.
@@ -300,7 +303,14 @@ impl Body<'_, '_> {
         };
         let constant_auto = auto && (type_start..type_end).any(|i| self.text(i) == "const");
         loop {
-            self.declarator(base, type_start..type_end, constant_auto, is_static, out)?;
+            self.declarator(
+                base,
+                type_start..type_end,
+                constant_auto,
+                constexpr,
+                is_static,
+                out,
+            )?;
             if self.eat(",") {
                 continue;
             }
@@ -318,6 +328,7 @@ impl Body<'_, '_> {
         base: Option<TypeId>,
         written: std::ops::Range<usize>,
         constant_auto: bool,
+        constexpr: bool,
         is_static: bool,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
@@ -472,6 +483,7 @@ impl Body<'_, '_> {
             });
             return Ok(());
         }
+        let ty = self.p.sema.qualify(ty, constexpr, false);
         if is_static {
             return self.static_local(declared, ty, init, at);
         }

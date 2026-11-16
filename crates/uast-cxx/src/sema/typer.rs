@@ -2109,6 +2109,7 @@ impl Typer<'_> {
                         }
                         Operand::Type(t) => {
                             let t = self.deduced(t, &args)?;
+                            let t = self.constructed(t)?;
                             Operand::Value(t, Category::PRValue)
                         }
                         Operand::Value(t, c) => {
@@ -2151,6 +2152,7 @@ impl Typer<'_> {
                             self.ev.pos = close + 1;
                             t
                         };
+                        let t = self.constructed(t)?;
                         operand = Operand::Value(t, Category::PRValue);
                     }
                     _ => break,
@@ -2208,6 +2210,24 @@ impl Typer<'_> {
     /// `object.name`: a data member's value, or member functions to call.
     /// The type an object of type `t` initialized with `args` has: `t`,
     /// or for a class template's name, the specialization deduced.
+    /// `t`, made by `T(...)` or `T{...}`: a class must be complete to be
+    /// made, so `std::tuple_size<T>()` is no expression where the
+    /// specialization is never defined.
+    fn constructed(&mut self, t: TypeId) -> Result<TypeId> {
+        let s = self.sema();
+        if s.is_dependent(t) {
+            return Err(EvalError::Dependent);
+        }
+        let c = s.canonical(t);
+        let u = s.unqualified(c);
+        if matches!(s.ty(u), Type::Record(_))
+            && s.record_of(u).and_then(|r| s.definition(r)).is_none()
+        {
+            return Err(EvalError::Unknown);
+        }
+        Ok(t)
+    }
+
     fn deduced(&mut self, t: TypeId, args: &[Typed]) -> Result<TypeId> {
         let s = self.sema();
         match s.deducible_template(t) {
