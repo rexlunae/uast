@@ -76,3 +76,39 @@ print(type(spread.__loader__).__name__, spread.__file__, spread.__path__,
       spread.__package__, spec.loader is spread.__loader__)
 plain = module_from_spec(ModuleSpec('plain', None))
 print(plain.__loader__, hasattr(plain, '__file__'), hasattr(plain, '__path__'))
+
+
+# The metaclass's __dir__ is bound as any special method is: a static
+# method gets nothing, a class method the metaclass, a property's value
+# is what is called.
+class StaticListing(type):
+    @staticmethod
+    def __dir__():
+        return ['visible']
+
+
+class ClassListing(type):
+    @classmethod
+    def __dir__(meta):
+        return [meta.__name__]
+
+
+class PropertyListing(type):
+    @property
+    def __dir__(cls):
+        return lambda: ['from', cls.__name__]
+
+
+class ByStatic(metaclass=StaticListing):
+    pass
+
+
+class ByClass(metaclass=ClassListing):
+    pass
+
+
+class ByProperty(metaclass=PropertyListing):
+    pass
+
+
+print(dir(ByStatic), dir(ByClass), dir(ByProperty))

@@ -6,3 +6,4 @@ TypeError: '<' not supported between instances of 'int' and 'str'
 ['Listed', 'alpha', 'zeta'] ['Further', 'alpha', 'zeta']
 NamespaceLoader None ['/somewhere'] spread True
 None False False
+['visible'] ['ClassListing'] ['ByProperty', 'from']

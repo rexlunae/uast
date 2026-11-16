@@ -839,9 +839,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // gives for the class, sorted.
             if let Value::Class(class) = &o
                 && let Some(Value::Class(meta)) = class.member("__metaclass__")
-                && let Some(method) = meta.member("__dir__")
+                && let Some(method) = i.special_member_of(&o, &meta, "__dir__")?
             {
-                let listed = i.call(&method, Arguments::new(vec![o.clone()]))?;
+                let listed = i.call(&method, Arguments::default())?;
                 let listed = i.elements(&listed)?;
                 let listed = sort(i, listed, None, false)?;
                 return Ok(Value::list(listed));
