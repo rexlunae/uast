@@ -77,16 +77,36 @@ fn unescape_in(text: &str, bytes: bool) -> Result<String, String> {
                     'u' => 4,
                     _ => 8,
                 };
-                let digits: String = (0..width).filter_map(|_| chars.next()).collect();
-                match u32::from_str_radix(&digits, 16)
-                    .ok()
-                    .and_then(char::from_u32)
-                {
-                    Some(c) => out.push(c),
-                    None => {
-                        out.push('\\');
-                        out.push(e);
-                        out.push_str(&digits);
+                let digits: String = (0..width)
+                    .map_while(|_| chars.next_if(char::is_ascii_hexdigit))
+                    .collect();
+                let escape = match e {
+                    'x' => "\\xXX",
+                    'u' => "\\uXXXX",
+                    _ => "\\UXXXXXXXX",
+                };
+                if digits.len() < width {
+                    return Err(format!(
+                        "(unicode error) 'unicodeescape' codec can't decode bytes: \
+                         truncated {escape} escape"
+                    ));
+                }
+                match u32::from_str_radix(&digits, 16).map(char::from_u32) {
+                    Ok(Some(c)) => out.push(c),
+                    // A surrogate alone is no character, and this
+                    // interpreter's text is characters only (CPython's
+                    // holds it). Saying so beats keeping the escape as
+                    // written, which is other text.
+                    Ok(None) if digits.len() <= 8 && is_surrogate(&digits) => {
+                        return Err(format!(
+                            "(unicode error) text here cannot hold the lone surrogate \
+                             \\{e}{digits}"
+                        ));
+                    }
+                    _ => {
+                        return Err("(unicode error) 'unicodeescape' codec can't decode bytes: \
+                             illegal Unicode character"
+                            .to_string());
                     }
                 }
             }
@@ -97,6 +117,11 @@ fn unescape_in(text: &str, bytes: bool) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+/// Whether the hexadecimal `digits` name a surrogate (U+D800 to U+DFFF).
+fn is_surrogate(digits: &str) -> bool {
+    u32::from_str_radix(digits, 16).is_ok_and(|value| (0xD800..=0xDFFF).contains(&value))
 }
 
 /// An f-string's literal text: `{{` and `}}` are single braces.

@@ -343,6 +343,45 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             }
             "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
             "__doc__" => Some(docstring(c)),
+            // A function is a descriptor: read through an object it is
+            // that object's method, and through nothing it is itself.
+            "__get__" => Some(method(name, value, |i, function, arguments| {
+                let instance = match (&arguments.positional[..], &arguments.keywords[..]) {
+                    // Through nothing it needs a class to be read from.
+                    ([Value::None] | [Value::None, Value::None], []) => {
+                        return Err(crate::library::helpers::fail(
+                            i,
+                            ErrorKind::Type,
+                            "__get__(None, None) is invalid",
+                        ));
+                    }
+                    ([instance] | [instance, _], []) => instance.clone(),
+                    (_, [_, ..]) => {
+                        return Err(crate::library::helpers::fail(
+                            i,
+                            ErrorKind::Type,
+                            "wrapper __get__() takes no keyword arguments",
+                        ));
+                    }
+                    (given, []) => {
+                        return Err(crate::library::helpers::fail(
+                            i,
+                            ErrorKind::Type,
+                            match given.len() {
+                                0 => " expected at least 1 argument, got 0".to_string(),
+                                n => format!(" expected at most 2 arguments, got {n}"),
+                            },
+                        ));
+                    }
+                };
+                Ok(match instance {
+                    Value::None => function.clone(),
+                    receiver => Value::Method(Rc::new(BoundMethod {
+                        receiver,
+                        function: function.clone(),
+                    })),
+                })
+            })),
             // The function's own members, shared: what is put in it is set.
             "__dict__" => {
                 c.fields.borrow_mut().make_data();
