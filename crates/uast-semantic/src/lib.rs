@@ -10,6 +10,7 @@ pub use parameter_kind::ParameterKind;
 mod checker;
 pub use analysis::Analysis;
 mod binary_op;
+pub mod bridge;
 pub use binary_op::BinaryOp;
 mod declaration;
 pub use declaration::Declaration;
