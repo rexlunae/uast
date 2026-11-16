@@ -376,6 +376,8 @@ impl Interpreter<'_> {
     /// Runs the block whose braces are at `open` and `close`.
     fn block(&mut self, open: usize, close: usize) -> Result<Flow> {
         let mark = self.locals.len();
+        // The aliases the block declares end with it.
+        let scope = self.ctx.scope;
         let mut pos = open + 1;
         let mut flow = Flow::Normal;
         while pos < close {
@@ -387,7 +389,20 @@ impl Interpreter<'_> {
             }
         }
         self.locals.truncate(mark);
+        self.ctx.scope = scope;
         Ok(flow)
+    }
+
+    /// The statement at `pos` that is a branch's or a loop's body: a
+    /// scope of its own, braced or not, so a name it declares (an alias,
+    /// a local) ends with it.
+    fn substatement(&mut self, pos: usize, end: usize) -> Result<(Flow, usize)> {
+        let mark = self.locals.len();
+        let scope = self.ctx.scope;
+        let r = self.statement(pos, end);
+        self.locals.truncate(mark);
+        self.ctx.scope = scope;
+        r
     }
 
     /// The index just past the statement at `pos`.
@@ -452,7 +467,7 @@ impl Interpreter<'_> {
                     if !self.truth(pos + 2..close)? {
                         break;
                     }
-                    match self.statement(close + 1, after)?.0 {
+                    match self.substatement(close + 1, after)?.0 {
                         Flow::Break => break,
                         Flow::Return(v) => return Ok((Flow::Return(v), after)),
                         Flow::Normal | Flow::Continue => {}
@@ -466,7 +481,7 @@ impl Interpreter<'_> {
                 let open = body_end + 1;
                 let close = self.matching(open)?;
                 loop {
-                    match self.statement(pos + 1, body_end)?.0 {
+                    match self.substatement(pos + 1, body_end)?.0 {
                         Flow::Break => break,
                         Flow::Return(v) => return Ok((Flow::Return(v), close + 2)),
                         Flow::Normal | Flow::Continue => {}
@@ -481,7 +496,29 @@ impl Interpreter<'_> {
             "break" => Ok((Flow::Break, self.find(";", pos, end)? + 1)),
             "continue" => Ok((Flow::Continue, self.find(";", pos, end)? + 1)),
             "static_assert" => Ok((Flow::Normal, self.find(";", pos, end)? + 1)),
-            "switch" | "goto" | "using" | "typedef" | "try" | "throw" => Err(EvalError::Unknown),
+            // `using A = T;`, `typedef T A;`: `A` names `T` from here
+            // on in the block, as the lowering reads it.
+            "using" if self.text(pos + 2) == "=" => {
+                let semi = self.find(";", pos, end)?;
+                let ty =
+                    Parser::type_in(&self.sema.tokens, pos + 3..semi).ok_or(EvalError::Unknown)?;
+                let name = Rc::from(self.text(pos + 1));
+                self.ctx.scope = self.sema.local_alias(pos + 1, name, ty, self.ctx.scope);
+                Ok((Flow::Normal, semi + 1))
+            }
+            "typedef" => {
+                let semi = self.find(";", pos, end)?;
+                let named = semi - 1;
+                if !self.sema.simple_typedef(pos, named) {
+                    return Err(EvalError::Unknown);
+                }
+                let ty =
+                    Parser::type_in(&self.sema.tokens, pos + 1..named).ok_or(EvalError::Unknown)?;
+                let name = Rc::from(self.text(named));
+                self.ctx.scope = self.sema.local_alias(named, name, ty, self.ctx.scope);
+                Ok((Flow::Normal, semi + 1))
+            }
+            "switch" | "goto" | "using" | "try" | "throw" => Err(EvalError::Unknown),
             _ => {
                 let semi = self.find(";", pos, end)?;
                 self.simple(pos, semi)?;
@@ -513,9 +550,9 @@ impl Interpreter<'_> {
         let then_end = self.skip(then_start, end)?;
         let after = self.skip_else(then_end, end)?;
         let flow = if truth {
-            self.statement(then_start, then_end)?.0
+            self.substatement(then_start, then_end)?.0
         } else if after > then_end {
-            self.statement(then_end + 1, after)?.0
+            self.substatement(then_end + 1, after)?.0
         } else {
             Flow::Normal
         };
@@ -532,7 +569,26 @@ impl Interpreter<'_> {
             // A range-for.
             return Err(EvalError::Unknown);
         }
+        // What the init-statement declares, a constant's scope among it,
+        // ends with the loop.
         let mark = self.locals.len();
+        let scope = self.ctx.scope;
+        let r = self.for_loop(open, first, second, close, after);
+        self.locals.truncate(mark);
+        self.ctx.scope = scope;
+        Ok((r?, after))
+    }
+
+    /// `for (init; cond; step) body` run, `open`, `first`, `second` and
+    /// `close` its parentheses and semicolons, `after` past its body.
+    fn for_loop(
+        &mut self,
+        open: usize,
+        first: usize,
+        second: usize,
+        close: usize,
+        after: usize,
+    ) -> Result<Flow> {
         if first > open + 1 {
             self.simple(open + 1, first)?;
         }
@@ -545,7 +601,7 @@ impl Interpreter<'_> {
             if second > first + 1 && !self.truth(first + 1..second)? {
                 break;
             }
-            match self.statement(close + 1, after)?.0 {
+            match self.substatement(close + 1, after)?.0 {
                 Flow::Break => break,
                 Flow::Return(v) => {
                     flow = Flow::Return(v);
@@ -557,8 +613,7 @@ impl Interpreter<'_> {
                 self.simple(second + 1, close)?;
             }
         }
-        self.locals.truncate(mark);
-        Ok((flow, after))
+        Ok(flow)
     }
 
     /// The local named by the identifier at `i`, by index.
@@ -672,7 +727,7 @@ impl Interpreter<'_> {
         }
         // An array: `T items[] = {...}`, `T items[N]{}`.
         if self.text(stop - 1) == "]" {
-            return self.array_declaration(p, stop, semi);
+            return self.array_declaration(start, p, stop, semi);
         }
         let name_at = stop - 1;
         if self.sema.tokens[name_at].kind != crate::TokenKind::Identifier {
@@ -706,7 +761,8 @@ impl Interpreter<'_> {
             };
             let value = self.sema.construct(t, &values)?;
             let name = self.sema.tokens[name_at].text.clone();
-            self.locals.push((name, value));
+            let declared = self.written_type(start, name_at, None)?;
+            self.declare_local(name_at, name, declared, value);
             return Ok(true);
         }
         let value = match self.text(stop) {
@@ -730,8 +786,114 @@ impl Interpreter<'_> {
             None => value,
         };
         let name = self.sema.tokens[name_at].text.clone();
-        self.locals.push((name, value));
+        let deduced = match ty {
+            Some(_) => None,
+            None => Some(self.sema.value_type(value)?),
+        };
+        let declared = self.written_type(start, name_at, deduced)?;
+        // A `const` or `constexpr` integer, or a reference to a `const`
+        // one, is a constant that a template argument after it reads
+        // (`S<n>`), as the lowering has it.
+        let reference = self.const_reference(declared);
+        if matches!(value, Value::Integer(..)) && (reference || self.top_const(declared)) {
+            let declared = reference.then_some(declared);
+            self.ctx.scope =
+                self.sema
+                    .local_constant(name_at, name.clone(), value, declared, self.ctx.scope);
+            self.locals.push((name, value));
+            return Ok(true);
+        }
+        self.declare_local(name_at, name, declared, value);
         Ok(true)
+    }
+
+    /// The type the declaration from `start` declares its name at
+    /// `name_at` of: the type written, its `const` where it is written
+    /// (`const int*` points to `const`, `Box<const int>` is not `const`),
+    /// or with `auto` the type `deduced` is with the `const` written by
+    /// it, and `const` again when `constexpr`.
+    fn written_type(
+        &mut self,
+        start: usize,
+        name_at: usize,
+        deduced: Option<TypeId>,
+    ) -> Result<TypeId> {
+        // `constexpr` among the declaration's own specifiers, before the
+        // type or after it (`int constexpr n`), which the type read drops;
+        // not one inside the type (a lambda's in `decltype`).
+        let constexpr = self.outermost(start, name_at).contains(&"constexpr");
+        let mut p = start;
+        loop {
+            match self.text(p) {
+                "constexpr" | "static" | "register" | "inline" => p += 1,
+                "[" if self.text(p + 1) == "[" => p = self.matching(p)? + 1,
+                _ => break,
+            }
+        }
+        let t = match deduced {
+            Some(t) => {
+                let constant = self.outermost(p, name_at).contains(&"const");
+                self.sema.qualify(t, constant, false)
+            }
+            None => {
+                let t = Parser::type_in(&self.sema.tokens, p..name_at).ok_or(EvalError::Unknown)?;
+                let ctx = self.ctx.clone();
+                self.sema.resolve_type(&t, &ctx)
+            }
+        };
+        Ok(self.sema.qualify(t, constexpr, false))
+    }
+
+    /// The tokens from `start` to `end` outside any brackets: a type's
+    /// own words, without its template arguments, `decltype` operand or
+    /// attributes. A `(`, `[` or `{` group is passed over whole, so what
+    /// is in it (`decltype(1 < 2)`) is not read; outside those a `<` can
+    /// only open template arguments, which a `>` or `>>` closes.
+    fn outermost(&self, start: usize, end: usize) -> Vec<&str> {
+        let mut angles = 0usize;
+        let mut words = vec![];
+        let mut i = start;
+        while i < end {
+            match self.text(i) {
+                "(" | "[" | "{" => {
+                    i = self.matching(i).map_or(end, |close| close + 1);
+                    continue;
+                }
+                "<" => angles += 1,
+                ">" => angles = angles.saturating_sub(1),
+                ">>" => angles = angles.saturating_sub(2),
+                t if angles == 0 => words.push(t),
+                _ => {}
+            }
+            i += 1;
+        }
+        words
+    }
+
+    /// Whether `t` is a reference to something `const`.
+    fn const_reference(&mut self, t: TypeId) -> bool {
+        let c = self.sema.canonical(t);
+        match *self.sema.ty(c) {
+            Type::LValueReference(r) | Type::RValueReference(r) => self.top_const(r),
+            _ => false,
+        }
+    }
+
+    /// Whether `t` is itself `const`, not only what it points to.
+    fn top_const(&mut self, t: TypeId) -> bool {
+        let c = self.sema.canonical(t);
+        matches!(self.sema.ty(c), Type::Qualified { constant: true, .. })
+    }
+
+    /// The local `name` the declaration naming it at `name_at` declares,
+    /// of the type `declared`, holding `value`: among the names after it
+    /// in its block, so it hides a parameter of its name and the typer
+    /// reads its type as declared.
+    fn declare_local(&mut self, name_at: usize, name: Rc<str>, declared: TypeId, value: Value) {
+        self.ctx.scope = self
+            .sema
+            .local_variable(name_at, name.clone(), declared, self.ctx.scope);
+        self.locals.push((name, value));
     }
 
     /// The value `old op= rhs` leaves, `op` being `=`, `+=` and the like.
@@ -788,7 +950,13 @@ impl Interpreter<'_> {
 
     /// A local array's declaration, its `[` ... `]` just before `stop`:
     /// its elements from its initializer, the rest zero.
-    fn array_declaration(&mut self, p: usize, stop: usize, semi: usize) -> Result<bool> {
+    fn array_declaration(
+        &mut self,
+        start: usize,
+        p: usize,
+        stop: usize,
+        semi: usize,
+    ) -> Result<bool> {
         let close = stop - 1;
         let mut open = close;
         let mut depth = 0i32;
@@ -843,6 +1011,11 @@ impl Interpreter<'_> {
         for k in 0..n {
             let v = match values.get(k) {
                 Some(v) => self.sema.convert_to(*v, element)?,
+                // An element of class type with no initializer of its own
+                // is value-initialized.
+                None if self.sema.record_of(element).is_some() => {
+                    self.sema.construct(element, &[])?
+                }
                 None => self.sema.convert_to(Value::Integer(0, element), element)?,
             };
             elements.push((EntityId::UNIT, v));
@@ -856,7 +1029,12 @@ impl Interpreter<'_> {
             fields: Rc::from(elements),
         });
         let name = self.sema.tokens[name_at].text.clone();
-        self.locals.push((name, value));
+        let element = self.written_type(start, name_at, None)?;
+        let declared = self.sema.intern(Type::ConstantArray {
+            element,
+            size: n as u64,
+        });
+        self.declare_local(name_at, name, declared, value);
         Ok(true)
     }
 }

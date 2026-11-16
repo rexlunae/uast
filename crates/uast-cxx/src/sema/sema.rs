@@ -66,6 +66,10 @@ pub struct Sema {
     /// in and the token of its name. Each is a scope of its own, inside
     /// that one, so that it is seen only after it in its block.
     pub(crate) local_aliases: HashMap<(EntityId, usize), EntityId>,
+    /// The locals constant evaluation declares, by scope, declaring token
+    /// and declared type: one function template's body run for two
+    /// specializations declares two.
+    pub(crate) local_variables: HashMap<(EntityId, usize, TypeId), EntityId>,
     /// Each class template's guides made from its constructors, for class
     /// template argument deduction.
     pub(crate) implicit_guides: HashMap<EntityId, Rc<[EntityId]>>,
@@ -162,6 +166,7 @@ impl Sema {
             converting: 0,
             out_of_class: vec![],
             local_aliases: HashMap::new(),
+            local_variables: HashMap::new(),
             implicit_guides: HashMap::new(),
             deducing_returns: vec![],
             deduced_results: HashMap::new(),

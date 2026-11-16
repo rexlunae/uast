@@ -14,7 +14,20 @@ impl Sema {
         name: &str,
         ctx: &Context,
     ) -> Option<Result<TypeId, EvalError>> {
-        let EntityKind::Function(f) = &self.entity(ctx.scope).kind else {
+        // Past the aliases, constants and locals the body declares before
+        // it, a local of the name hiding the parameter.
+        let mut function = ctx.scope;
+        while self.is_local_alias(function) {
+            let e = self.entity(function);
+            if matches!(e.kind, EntityKind::Variable(_)) && *e.name == *name {
+                return None;
+            }
+            match e.parent {
+                Some(p) => function = p,
+                None => break,
+            }
+        }
+        let EntityKind::Function(f) = &self.entity(function).kind else {
             return None;
         };
         let TypeName::Function(ft) = &*f.ty else {
@@ -28,7 +41,10 @@ impl Sema {
         if matches!(p.ty, TypeName::Pack(_)) {
             return Some(Err(EvalError::Dependent));
         }
-        Some(Ok(self.resolve_type(&p.ty, ctx)))
+        // The type as the declaration has it, not as an alias the body
+        // declares of the same name would make it.
+        let own = Context::new(function, ctx.env.clone());
+        Some(Ok(self.resolve_type(&p.ty, &own)))
     }
 
     /// The result type `result` of the function `f` names in `ctx`. An
