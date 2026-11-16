@@ -359,3 +359,68 @@ int main() {
     let mut sema = uast_cxx::sema::Sema::new(unit);
     assert!(uast_cxx::lower::lower(&mut sema, "main").is_err());
 }
+
+const EXCLUSIVE: &str = r#"
+#[cxx::bridge]
+mod ffi {
+    #[cfg(unix)]
+    #[cxx_name = "LinuxPair"]
+    struct Pair {
+        x: i32,
+    }
+    #[cfg(windows)]
+    #[namespace = "win"]
+    struct Pair {
+        x: i64,
+    }
+    struct Holder {
+        p: Pair,
+        #[cfg(not(unix,))]
+        extra: u8,
+    }
+    extern "Rust" {
+        fn make() -> Pair;
+        fn take(p: Pair) -> u8;
+    }
+}
+"#;
+
+/// Where two items under exclusive conditions share a Rust name, a type
+/// that names it is the one declared for the platform, in a signature
+/// and in a field alike; and `not(unix,)` is read as rustc reads it.
+#[test]
+fn a_bridge_names_the_item_its_platform_declares() {
+    let setting = |key: &str| vec![(key.to_string(), None)];
+    let on_unix = r#"
+#include "exclusive.rs.h"
+int main() {
+    using Made = decltype(make());
+    using Took = decltype(take(LinuxPair{}));
+    Holder h{};
+    return sizeof(Made) * 1000 + sizeof(Holder) * 10 + sizeof(Took) + h.p.x;
+}
+"#;
+    let on_windows = r#"
+#include "exclusive.rs.h"
+int main() {
+    using Made = decltype(make());
+    using Took = decltype(take(win::Pair{}));
+    Holder h{};
+    return sizeof(Made) * 1000 + sizeof(Holder) * 10 + sizeof(Took) + h.p.x + h.extra;
+}
+"#;
+    let files = |main| {
+        [
+            ("main.cc", main),
+            ("exclusive.rs", EXCLUSIVE),
+            ("rust/cxx.h", CXX_H),
+        ]
+    };
+    // LinuxPair's i32; Holder without `extra`; a u8.
+    assert_eq!(run_for(&files(on_unix), Some(&setting("unix"))), Ok(4041));
+    // win::Pair's i64; Holder with `extra`, padded to 16; a u8.
+    assert_eq!(
+        run_for(&files(on_windows), Some(&setting("windows"))),
+        Ok(8161)
+    );
+}

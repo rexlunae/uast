@@ -410,10 +410,13 @@ impl Parser<'_> {
     /// The type a bridge's item named `declaring` on the Rust side is in
     /// C++: its foreign name in its namespace, from the root.
     fn named(&mut self, bridge: &Bridge, declaring: &str, at: usize) -> TypeName {
-        let item = bridge
-            .items
-            .iter()
-            .find(|i| !matches!(i, BridgeItem::Function(_)) && i.name().declaring == declaring);
+        // The one declared here: of two under exclusive conditions, the
+        // one whose condition holds (the bridge's own is in each item's).
+        let item = bridge.items.iter().find(|i| {
+            !matches!(i, BridgeItem::Function(_))
+                && i.name().declaring == declaring
+                && self.holds(item_condition(i))
+        });
         let (namespace, foreign) = match item {
             Some(i) => (i.name().namespace.clone(), i.name().foreign.clone()),
             None => (bridge.namespace.clone(), declaring.to_string()),
