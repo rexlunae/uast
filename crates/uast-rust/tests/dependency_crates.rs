@@ -22,6 +22,15 @@ fn written(test: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 fn run(dir: &Path, dependencies: &[(&str, &str, &[&str])]) -> (i32, String) {
+    run_featured(dir, dependencies, &[])
+}
+
+/// As [`run`], with the crate itself built with `features`.
+fn run_featured(
+    dir: &Path,
+    dependencies: &[(&str, &str, &[&str])],
+    features: &[&str],
+) -> (i32, String) {
     let dependencies: Vec<(String, PathBuf, Vec<String>)> = dependencies
         .iter()
         .map(|(name, root, features)| {
@@ -32,7 +41,13 @@ fn run(dir: &Path, dependencies: &[(&str, &str, &[&str])]) -> (i32, String) {
             )
         })
         .collect();
-    let finished = run_crates(&dir.join("main.rs"), &dependencies, RustHost::default()).unwrap();
+    let mut host = RustHost::default();
+    host.cfg.extend(
+        features
+            .iter()
+            .map(|f| ("feature".to_string(), Some(f.to_string()))),
+    );
+    let finished = run_crates(&dir.join("main.rs"), &dependencies, host).unwrap();
     (finished.status, String::from_utf8(finished.stdout).unwrap())
 }
 
@@ -169,5 +184,106 @@ fn main() {
         out,
         "[9, 8, 0, 0, 5, 5]\n[5, 2, 3, 4, 1]\n[3, 2, 5, 1, 4]\n"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn each_crate_has_its_own_macros_features_and_paths() {
+    let dir = written(
+        "own",
+        &[
+            (
+                "a/src/lib.rs",
+                r#"
+#[macro_export]
+macro_rules! m { () => { 1 } }
+pub enum E { X, Y }
+pub mod inner {
+    use crate::E::*;
+    pub fn y() -> u32 { match super::pick() { X => 10, Y => 20 } }
+}
+pub fn pick() -> E { E::Y }
+#[cfg(feature = "rootonly")]
+pub fn leaked() -> u32 { 1 }
+#[cfg(not(feature = "rootonly"))]
+pub fn leaked() -> u32 { 0 }
+#[track_caller]
+pub fn loc() -> u32 { std::panic::Location::caller().line() }
+"#,
+            ),
+            (
+                "b/src/lib.rs",
+                "#[macro_export]\nmacro_rules! m { () => { 2 } }\n",
+            ),
+            (
+                "main.rs",
+                r#"use a::loc;
+fn main() {
+    println!("{} {}", a::m!(), b::m!());
+    println!("{} {}", a::inner::y(), a::leaked());
+    println!("{}", loc());
+}
+"#,
+            ),
+        ],
+    );
+    // The crate's own feature is not its dependency's.
+    let (status, out) = run_featured(
+        &dir,
+        &[("a", "a/src/lib.rs", &[]), ("b", "b/src/lib.rs", &[])],
+        &["rootonly"],
+    );
+    assert_eq!(status, 0);
+    assert_eq!(out, "1 2\n20 0\n5\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn macros_fields_and_copies_mean_what_rustc_reads() {
+    let dir = written(
+        "meanings",
+        &[(
+            "main.rs",
+            r#"
+mod api {
+    macro_rules! m { () => { 1 }; }
+    pub(crate) use m;
+}
+mod own {
+    pub struct Location;
+    impl Location {
+        pub fn caller(x: &mut u32) -> u32 { *x += 1; 5 }
+    }
+}
+struct R { level: fn() -> u32 }
+impl R { fn level(&self) -> u32 { 2 } }
+fn one() -> u32 { 1 }
+#[derive(Copy, Debug)]
+struct P(u8);
+impl Clone for P { fn clone(&self) -> P { panic!("cloned") } }
+#[track_caller]
+fn outer() -> (u32, u32) {
+    let f = || std::panic::Location::caller().line();
+    (f(), std::panic::Location::caller().line())
+}
+fn main() {
+    println!("{}", api::m!());
+    let mut n = 0;
+    println!("{} {}", own::Location::caller(&mut n), n);
+    let r = R { level: one };
+    println!("{} {}", r.level(), (r.level)());
+    let mut d = [P(0), P(0)];
+    d.copy_from_slice(&[P(1), P(2)]);
+    println!("{:?}", d);
+    let (inner, at) = outer();
+    println!("{} {}", inner, at);
+}
+"#,
+        )],
+    );
+    let (status, out) = run(&dir, &[]);
+    assert_eq!(status, 0);
+    // A closure's caller is its own place; the function's is main's call.
+    assert_eq!(out, "1\n5 1\n2 1\n[P(1), P(2)]\n20 32\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

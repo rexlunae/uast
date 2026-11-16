@@ -48,6 +48,35 @@ impl Lowering<'_> {
         }
     }
 
+    /// `segments` with the `use`s its first segment stands for followed:
+    /// `loc` for `use log::__private_api::loc` is the path it brings in.
+    pub fn through_uses(&self, segments: &[String]) -> Vec<String> {
+        let mut path = segments.to_vec();
+        for _ in 0..16 {
+            match path.first().and_then(|first| self.binding(first)) {
+                Some(super::Binding::Alias(alias)) if alias.first() != path.first() => {
+                    let mut whole = alias.clone();
+                    whole.extend(path[1..].iter().cloned());
+                    path = whole;
+                }
+                _ => break,
+            }
+        }
+        path
+    }
+
+    /// Whether `segments` name `std::panic::Location::caller`.
+    pub fn names_location_caller(&self, segments: &[String]) -> bool {
+        matches!(
+            self.through_uses(segments)
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice(),
+            ["std" | "core", "panic", "Location", "caller"]
+        )
+    }
+
     /// Whether the function a call names by `segments` is marked
     /// `#[track_caller]`: the path read from the module being lowered, as
     /// a path in Rust is.
@@ -55,6 +84,8 @@ impl Lowering<'_> {
         if self.s.track_caller.is_empty() {
             return false;
         }
+        let segments = self.through_uses(segments);
+        let segments = segments.as_slice();
         let Some(first) = segments.first() else {
             return false;
         };

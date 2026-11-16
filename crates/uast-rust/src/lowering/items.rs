@@ -157,11 +157,19 @@ impl Lowering<'_> {
             match t.kind(item) {
                 "attribute_item" => {
                     let text = t.text(item);
-                    let inner = text.trim_start_matches("#[").trim_end_matches(']').trim();
-                    if let Some(rest) = inner.strip_prefix("cfg")
-                        && rest.trim_start().starts_with('(')
+                    let inner = text
+                        .strip_prefix("#[")
+                        .and_then(|r| r.strip_suffix(']'))
+                        .unwrap_or(text)
+                        .trim();
+                    // `cfg(...)`, its parentheses taken off once: those of
+                    // `not(...)` inside are the predicate's.
+                    if let Some(predicate) = inner
+                        .strip_prefix("cfg")
+                        .map(str::trim)
+                        .and_then(|r| r.strip_prefix('('))
+                        .and_then(|r| r.strip_suffix(')'))
                     {
-                        let predicate = rest.trim().trim_start_matches('(').trim_end_matches(')');
                         if predicate.trim() == "test" {
                             attributes.test = true;
                         }
@@ -267,10 +275,49 @@ impl Lowering<'_> {
         // Re-exports once what they name is bound.
         let span = Span::EMPTY;
         for (name, path) in reexported {
-            let value = self.path(&path, span);
+            let value = self.reexported_value(&path, span);
             body.push(let_(&name, value, span));
         }
         Ok(())
+    }
+
+    /// The value a `pub use` of `path` makes a member of its module: what
+    /// the path names, or nothing when it names no value (a macro, which
+    /// `use` brings in among macros only: `pub(crate) use m;`, or
+    /// `log`'s `pub use std::format_args;`).
+    fn reexported_value(&mut self, path: &[String], span: Span) -> Expression {
+        if matches!(
+            path.first().map(String::as_str),
+            Some("std" | "core" | "alloc")
+        ) {
+            let segments = path[1..].iter().map(|s| string(s, span)).collect();
+            return call("$std_item", vec![tuple(segments, span)], span);
+        }
+        let mut value = self.path(path, span);
+        let mut fields = vec![];
+        let root = loop {
+            match value.kind {
+                uast_semantic::ExpressionKind::Field {
+                    value: inner,
+                    field,
+                } => {
+                    fields.push(string(&field, span));
+                    value = *inner;
+                }
+                uast_semantic::ExpressionKind::Name(root) => break root,
+                _ => return value,
+            }
+        };
+        fields.reverse();
+        let marker = self.scope_marker(span);
+        call(
+            "$members_or_none",
+            vec![
+                call("$previous", vec![string(&root, span), marker], span),
+                tuple(fields, span),
+            ],
+            span,
+        )
     }
 
     /// Binds the module whose items `inner` lowers as `name`.
@@ -835,7 +882,11 @@ impl Lowering<'_> {
         let mut out = vec![];
         let mut rest = path;
         match path.first().map(String::as_str) {
-            Some("crate") => rest = &path[1..],
+            Some("crate") => {
+                // A dependency's items are under its name.
+                out.extend(self.s.krate.iter().cloned());
+                rest = &path[1..];
+            }
             Some("self") => {
                 out = self.s.module.clone();
                 rest = &path[1..];

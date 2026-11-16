@@ -52,7 +52,9 @@ pub(crate) struct State {
     /// macro's arguments read again: the line and column.
     pub origin: Option<(usize, usize)>,
     /// The `macro_rules!` macros declared so far, by name.
-    pub macros: HashMap<String, std::rc::Rc<macro_rules::MacroRules>>,
+    /// Each by the crate that declares it (`None` for the crate itself,
+    /// a dependency's name for its) and its name.
+    pub macros: HashMap<(Option<String>, String), std::rc::Rc<macro_rules::MacroRules>>,
     /// The crates the crate depends on, in the order they are bound, each
     /// with the `cfg` settings it is built with (when they are known).
     pub dependencies: Vec<(String, Option<Cfg>)>,

@@ -29,6 +29,35 @@ pub(crate) fn native(name: &str) -> Option<Value> {
         "length" => |_, a| Ok(Value::Int(collections::length(&arg(&a, 0)) as i128)),
         "index" => collections::index,
         "slice_method" => collections::slice_method,
+        "std_item" => |i, a| {
+            // What a path through the standard library names, or nothing.
+            let Some(mut value) = crate::library::globals::global(host(i), "std") else {
+                return Ok(Value::None);
+            };
+            for segment in elements(&arg(&a, 0)) {
+                let segment = text(&segment).unwrap_or_default();
+                match i.member(&value, &segment) {
+                    Ok(v) => value = v,
+                    Err(_) => return Ok(Value::None),
+                }
+            }
+            Ok(value)
+        },
+        "members_or_none" => |i, a| {
+            // The members of a value, one through another, or nothing.
+            let mut value = arg(&a, 0);
+            for segment in elements(&arg(&a, 1)) {
+                if matches!(value, Value::None) {
+                    break;
+                }
+                let segment = text(&segment).unwrap_or_default();
+                match i.member(&value, &segment) {
+                    Ok(v) => value = v,
+                    Err(_) => return Ok(Value::None),
+                }
+            }
+            Ok(value)
+        },
         "set_index" => collections::set_index,
         "repeat" => collections::repeat,
         "range" => collections::range,

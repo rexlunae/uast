@@ -90,7 +90,12 @@ pub fn lower_crates(
     let mut crates = vec![];
     for dependency in dependencies {
         let own = cfg.map(|cfg| {
-            let mut own = cfg.to_vec();
+            // A crate's features are its own: the root's are not its.
+            let mut own: Vec<_> = cfg
+                .iter()
+                .filter(|(k, _)| k != "feature")
+                .cloned()
+                .collect();
             own.extend(
                 dependency
                     .features

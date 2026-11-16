@@ -495,11 +495,21 @@ impl Lowering<'_> {
                 let wanted = wanted.unwrap_or_default();
                 return Ok(call("$default", vec![string(&wanted, span)], span));
             }
-            if segments.len() >= 2 && segments[segments.len() - 2..] == ["Location", "caller"] {
+            if self.names_location_caller(segments) {
                 return Ok(self.caller_location(n));
             }
         }
         let callee_value = self.expr(callee)?;
+        // `(record.level)()` calls what the field holds, not the method.
+        let callee_value = if t.kind(callee) == "parenthesized_expression"
+            && matches!(callee_value.kind, K::Field { .. })
+        {
+            let temp = self.fresh("callee");
+            self.s.pre.push(let_(&temp, callee_value, span));
+            name(&temp, span)
+        } else {
+            callee_value
+        };
         let mut arguments = self.arguments(arguments_node)?;
         if let Some(segments) = &segments
             && self.calls_tracked(segments)
@@ -667,9 +677,17 @@ impl Lowering<'_> {
     }
 
     fn closure(&mut self, n: NodeId) -> R<Expression> {
+        let unique = self.fresh("closure");
+        // A closure's `Location::caller()` is its own place.
+        let tracking = std::mem::replace(&mut self.s.tracking, false);
+        let made = self.closure_tracked(n, unique);
+        self.s.tracking = tracking;
+        made
+    }
+
+    fn closure_tracked(&mut self, n: NodeId, unique: String) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
-        let unique = self.fresh("closure");
         let parameters_node = t.required(n, "parameters")?;
         let body = t.required(n, "body")?;
         let returns = t.field(n, "return_type").map(|r| t.text(r).to_string());

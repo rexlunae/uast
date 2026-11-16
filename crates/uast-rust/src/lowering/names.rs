@@ -53,7 +53,7 @@ impl Lowering<'_> {
         result
     }
 
-    fn binding(&self, name: &str) -> Option<&Binding> {
+    pub(crate) fn binding(&self, name: &str) -> Option<&Binding> {
         self.s.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 

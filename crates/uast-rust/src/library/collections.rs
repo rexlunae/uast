@@ -592,7 +592,11 @@ pub(crate) fn list_method(
             }
             let mut v = vec![];
             for x in &from {
-                v.push(clone_value(i, x)?);
+                v.push(if name == "copy_from_slice" {
+                    crate::library::compare::copy_value(i, x)?
+                } else {
+                    clone_value(i, x)?
+                });
             }
             *list.borrow_mut() = v;
             Value::None
