@@ -203,6 +203,7 @@ impl<'a> Simplifier<'a> {
             }
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
+            | ExpressionKind::Move { .. }
             | ExpressionKind::Target { .. } => None,
             ExpressionKind::Bound { .. } => Some(ValueType::Boolean),
             ExpressionKind::Assign { value, .. } => self.type_of(value),
@@ -342,6 +343,7 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Address(_)
             | ExpressionKind::Target { .. }
             | ExpressionKind::Own { .. }
+            | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }

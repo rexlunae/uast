@@ -27,6 +27,10 @@ pub enum FallbackReason {
     /// It is the address of a part of a record whose fields overlap, which
     /// another field of the record reaches too.
     Overlapping,
+    /// It holds an allocation whose release is not seen to come at most
+    /// once on every path, with no use of it after: the release is in a
+    /// loop or near a jump, or something names it afterwards.
+    Released,
     /// The function's own address is taken, so calls of it are not all known.
     FunctionAddressed,
     /// A call passes it an address that is not known to be of one variable
@@ -59,6 +63,7 @@ impl fmt::Display for FallbackReason {
                 "it reads or writes bytes in the order a variable does not hold them in"
             }
             Self::Overlapping => "it reaches a part of a record whose fields overlap",
+            Self::Released => "its release is not seen to be its last use on every path",
             Self::FunctionAddressed => "the address of its function is taken",
             Self::CallerAddress => "a call passes an address not known to be of one variable",
             Self::Aliased => "a call uses the variable it reaches twice",

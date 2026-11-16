@@ -571,6 +571,68 @@ impl Lowerer<'_> {
         })
     }
 
+    /// The value of `ty` whose parts are all zero, written field by field
+    /// and element by element, when Rust can write it so: not for a record
+    /// whose fields overlap, which has no one field to give, nor for a
+    /// vector.
+    pub(crate) fn plain_zero(&self, ty: ValueType) -> Result<Option<S>> {
+        let ValueType::Aggregate(id) = ty else {
+            return Ok(match ty {
+                ValueType::Fixed { .. }
+                | ValueType::Boolean
+                | ValueType::Float
+                | ValueType::Pointer => Some(self.zero(ty)?),
+                _ => None,
+            });
+        };
+        Ok(match self.definition(id)? {
+            TypeDefinition::Record {
+                fields,
+                overlapping: false,
+                ..
+            } => {
+                let mut body = vec![tok("{")];
+                for (i, field) in fields.iter().enumerate() {
+                    let Some(zero) = self.plain_zero(field.value_type)? else {
+                        return Ok(None);
+                    };
+                    if i > 0 {
+                        body.push(tok(","));
+                    }
+                    body.push(S::node(
+                        "field_initializer",
+                        vec![
+                            S::leaf("field_identifier", identifier(&field.name)?).at("field"),
+                            tok(":"),
+                            zero.at("value"),
+                        ],
+                    ));
+                }
+                body.push(tok("}"));
+                Some(S::node(
+                    "struct_expression",
+                    vec![
+                        self.ty(ty)?.at("name"),
+                        S::node("field_initializer_list", body).at("body"),
+                    ],
+                ))
+            }
+            TypeDefinition::Array { element, length } => self.plain_zero(*element)?.map(|zero| {
+                S::node(
+                    "array_expression",
+                    vec![
+                        tok("["),
+                        zero,
+                        tok(";"),
+                        S::leaf("integer_literal", length.to_string()).at("length"),
+                        tok("]"),
+                    ],
+                )
+            }),
+            _ => None,
+        })
+    }
+
     /// The new kinds of expression: fields, elements, records, arrays, zero and
     /// addresses.
     pub(crate) fn compound(&self, e: &Expression) -> Result<S> {
@@ -740,13 +802,26 @@ impl Lowerer<'_> {
                 let Some((_, Hold::Owned, nullable)) = self.access(*value_type)? else {
                     bail!("{value_type:?} is not an owned access");
                 };
-                let owner = call(scoped(&["Box", "new"]), vec![self.expression(value)?]);
+                // A new value that is all zero is written out where Rust
+                // can write it without `unsafe`: nothing reaches an owner's
+                // value but through its parts, so the bytes between them
+                // are never read.
+                let made = match &value.kind {
+                    K::Zero(ty) => match self.plain_zero(*ty)? {
+                        Some(zero) => zero,
+                        None => self.expression(value)?,
+                    },
+                    _ => self.expression(value)?,
+                };
+                let owner = call(scoped(&["Box", "new"]), vec![made]);
                 if nullable {
                     call(S::leaf("identifier", "Some"), vec![owner])
                 } else {
                     owner
                 }
             }
+            // The owner itself, by name: Rust moves it.
+            K::Move { place } => self.place(place, e.span)?.0,
             K::Borrow { place, value_type } => {
                 let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
                 else {
@@ -818,7 +893,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Array { elements, .. } => elements.iter().any(|(_, v)| mentions(v, name)),
         K::Target { reference } => mentions(reference, name),
         K::Own { value, .. } => mentions(value, name),
-        K::Address(place) | K::Borrow { place, .. } => {
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {
                     Projection::Index(index) => mentions(index, name),

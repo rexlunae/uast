@@ -324,9 +324,10 @@ fn an_allocation_of_one_value_is_owned() {
     let main = same_exit_status("owners", include_str!("c/owners.c"));
     for expected in [
         "fn boxed ( mut x : i32 ) -> i64",
-        "let mut p : Box < point > = Box :: new ( unsafe { core :: mem :: zeroed :: < point > ( ) } ) ;",
-        // What an owner holds is there: the test for null is settled.
-        "if ! true { return - 1i64 ; }",
+        "let mut p : Box < point > = Box :: new ( point { x : 0i32 , y : 0i64 } ) ;",
+        // The value ends where the source released it.
+        "let mut result : i64 = area ( & * p ) ; drop ( p ) ; return result ;",
+        "let mut early : i32 = ( * n ) . wrapping_add ( 1i32 ) ; drop ( n ) ; return early ;",
         "p . x = x ;",
         "move_by ( & mut * p , 2i32 ) ;",
         "area ( & * p )",
@@ -341,8 +342,12 @@ fn an_allocation_of_one_value_is_owned() {
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
-    // The owners' releases are their scopes' ends.
+    // What an owner holds is there, so the test of it for null is settled
+    // and the branch for a failed allocation is gone.
+    assert!(!main.contains("return - 1i64"), "{main}");
     assert_eq!(main.matches("sys :: free (").count(), 2, "{main}");
+    assert_eq!(main.matches("drop (").count(), 3, "{main}");
+    assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");
 }

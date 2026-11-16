@@ -190,6 +190,13 @@ pub enum ExpressionKind {
         value: Box<Expression>,
         value_type: ValueType,
     },
+    /// The owner the variable `place` holds, taken out of it: the variable
+    /// holds nothing after, and is not used again. Evaluated for nothing
+    /// else, it ends the life of the value there: what a release is in C
+    /// or Pascal, `delete` in C++, `drop` in Rust.
+    Move {
+        place: Place,
+    },
     /// A reference of `value_type` (a `Reference` to a borrowed
     /// [`Access`](crate::TypeDefinition::Access)) that reaches `place`, for
     /// as long as the reference is used. The place's type is the access's

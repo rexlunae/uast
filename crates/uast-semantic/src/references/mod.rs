@@ -123,6 +123,41 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             candidates[*number].kill(FallbackReason::CallerAddress);
         }
     }
+    // An owner's release moves its value out, once at most on any path,
+    // and nothing uses the owner after.
+    for number in 0..candidates.len() {
+        if candidates[number].kind != CandidateKind::Owner {
+            continue;
+        }
+        let function = candidates[number].function;
+        let names = names_of(&candidates, &facts, number);
+        let origin = |e: &Expression| facts[function].origin(e);
+        let moves = |e: &Expression| match &e.kind {
+            K::Call {
+                function,
+                arguments,
+            } => {
+                matches!(
+                    claims.roles.get(function),
+                    Some(crate::MemoryRole::Releases { pointer: 0 })
+                ) && !defined.contains(function.as_str())
+                    && arguments.len() == 1
+                    && origin(&arguments[0]) == Some((number, 0))
+            }
+            _ => false,
+        };
+        let uses = |e: &Expression| match &e.kind {
+            K::Name(name) => names.contains(name),
+            K::Address(place) | K::Borrow { place, .. } => names.contains(&place.root),
+            _ => false,
+        };
+        let named = |name: &str| names.contains(name);
+        let followed = following(&program.functions[function].body, &candidates[number].name)
+            .and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named));
+        if followed.is_none() {
+            candidates[number].kill(FallbackReason::Released);
+        }
+    }
     // A variable is passed once to a call and named nowhere else in it:
     // two references to one value, or a reference and a use of the value,
     // are what a reference rules out.
@@ -554,6 +589,22 @@ fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) ->
     names
 }
 
+/// The statements that follow the binding of `name` in its block, wherever
+/// in `body` that block is.
+fn following<'a>(body: &'a [crate::Statement], name: &str) -> Option<&'a [crate::Statement]> {
+    for (at, statement) in body.iter().enumerate() {
+        if matches!(statement, crate::Statement::Let { name: bound, .. } if bound == name) {
+            return Some(&body[at + 1..]);
+        }
+        for inner in crate::names::bodies(statement) {
+            if let Some(rest) = following(inner, name) {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
 /// The evidence against `candidate` being a reference, when there is some.
 fn refuted(
     program: &Program,
@@ -899,7 +950,9 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         }
         K::Array { elements, .. } => elements.iter().map(|(_, value)| value).collect(),
         K::Sequence { elements, .. } => elements.iter().collect(),
-        K::Address(place) | K::Borrow { place, .. } => crate::names::indices(place).collect(),
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
+            crate::names::indices(place).collect()
+        }
         _ => vec![],
     }
 }
@@ -925,7 +978,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         }
         K::Array { elements, .. } => elements.iter_mut().map(|(_, value)| value).collect(),
         K::Sequence { elements, .. } => elements.iter_mut().collect(),
-        K::Address(place) | K::Borrow { place, .. } => place
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => place
             .path
             .iter_mut()
             .filter_map(|step| match step {

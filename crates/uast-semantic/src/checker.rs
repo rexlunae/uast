@@ -517,7 +517,7 @@ impl<'a> Checker<'a> {
         if scoped {
             self.scopes.push(HashMap::new());
         }
-        for statement in body {
+        for (at, statement) in body.iter().enumerate() {
             match statement {
                 Statement::Let {
                     name,
@@ -525,6 +525,24 @@ impl<'a> Checker<'a> {
                     value,
                     span,
                 } => {
+                    if value_type.is_some_and(|ty| self.owned(ty)) {
+                        let rooted = |e: &Expression| match &e.kind {
+                            ExpressionKind::Name(n) => n == name,
+                            ExpressionKind::Address(place)
+                            | ExpressionKind::Borrow { place, .. } => place.root == *name,
+                            _ => false,
+                        };
+                        let moves = |e: &Expression| matches!(&e.kind, ExpressionKind::Move { place } if place.root == *name);
+                        let named = |n: &str| n == name;
+                        if crate::life::Life::after(&body[at + 1..], &moves, &rooted, &named)
+                            .is_none()
+                        {
+                            self.error(
+                                *span,
+                                "an owner is moved once at most on any path, outside loops, and not used after",
+                            );
+                        }
+                    }
                     if let Some(annotated) = value_type {
                         self.check_type(*annotated, *span);
                     }
@@ -843,6 +861,16 @@ impl<'a> Checker<'a> {
                 self.reaching = matches!(reference.kind, ExpressionKind::Name(_));
                 let ty = self.expression(reference)?;
                 Some(self.access(ty, expression.span)?.0)
+            }
+            ExpressionKind::Move { place } => {
+                let ty = self.place(place, expression.span)?;
+                if !self.owned(ty) || !place.path.is_empty() {
+                    self.error(
+                        expression.span,
+                        "only a variable that owns its value is moved out of",
+                    );
+                }
+                Some(ty)
             }
             ExpressionKind::Own { value, value_type } => {
                 self.check_type(*value_type, expression.span);
@@ -1212,6 +1240,7 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Index { .. }
         | ExpressionKind::Target { .. }
         | ExpressionKind::Own { .. }
+        | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }

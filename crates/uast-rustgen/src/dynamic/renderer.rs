@@ -1191,6 +1191,7 @@ impl<'p> Renderer<'p> {
             | K::Address(_)
             | K::Target { .. }
             | K::Own { .. }
+            | K::Move { .. }
             | K::Borrow { .. } => failure(
                 "Unsupported",
                 "a memory load or address: the evaluator has no memory",

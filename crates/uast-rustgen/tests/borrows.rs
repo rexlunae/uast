@@ -891,6 +891,7 @@ fn what_one_allocation_returned_is_owned() {
         "let mut p : Box < pair > = Box :: new (",
         "p . b = 20i64 ;",
         "bump ( & mut * p , 7i64 )",
+        "drop ( p ) ;",
         "fn bump ( mut p : & mut pair , mut k : i64 )",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
@@ -930,6 +931,41 @@ fn an_allocation_without_the_evidence_stays_an_address() {
         fallbacks
             .iter()
             .any(|f| f.function == "run" && f.name == "p" && f.reason == FallbackReason::Escapes),
+        "{fallbacks:?}"
+    );
+
+    // Used after its release: the source's fault, and still not Rust
+    // that moves a value and then reaches it.
+    let (mut program, claims) = with_an_allocation(16, release());
+    program.functions[1]
+        .body
+        .push(ret(convert(I32, load(I64, add(name("p"), int(8, 64))))));
+    let (program, fallbacks) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.name == "p" && f.reason == FallbackReason::Released),
+        "{fallbacks:?}"
+    );
+
+    // Released inside a loop the owner was bound outside of.
+    let truth = e(ExpressionKind::Literal(Literal::Boolean(false)));
+    let (mut program, claims) = with_an_allocation(
+        16,
+        Statement::While {
+            condition: truth,
+            body: vec![release()],
+            label: None,
+        },
+    );
+    program.functions[1].body.push(ret(name("result")));
+    let (program, fallbacks) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.reason == FallbackReason::Released),
         "{fallbacks:?}"
     );
 
@@ -987,4 +1023,28 @@ fn misused_owners_are_refused() {
     assert!(copied.contains("an owner is not copied"), "{copied}");
     let borrowed = check(vec![bind("r", borrow, own(borrow))]);
     assert!(borrowed.contains("held by an owner"), "{borrowed}");
+    // Moved out once, and not reached after.
+    let moved = || Statement::Evaluate {
+        value: e(ExpressionKind::Move {
+            place: Place {
+                root: "p".into(),
+                path: vec![],
+            },
+        }),
+    };
+    assert_eq!(check(vec![bind("p", owner, own(owner)), moved()]), "");
+    let twice = check(vec![bind("p", owner, own(owner)), moved(), moved()]);
+    assert!(twice.contains("moved once at most"), "{twice}");
+    let after = check(vec![
+        bind("p", owner, own(owner)),
+        moved(),
+        bind(
+            "v",
+            I32,
+            e(ExpressionKind::Target {
+                reference: Box::new(name("p")),
+            }),
+        ),
+    ]);
+    assert!(after.contains("not used after"), "{after}");
 }

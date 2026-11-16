@@ -309,19 +309,33 @@ to `Access { hold: Owned }`. Loads, stores and passes become `Target`
 reads, `Set`s and `Borrow`s as for a borrowed reference. Two things are
 decided by what an owner is:
 
-- *Releases are removed.* The owner's value ends when its variable's
-  scope does. The source's release came no later than that, and a program
-  that reached the value after releasing it had no defined behavior, so
-  nothing the source could observe moves. Memory the source never
-  released is released too.
+- *A release is a move out of the owner.* The call that released the
+  memory becomes `Move { place }` evaluated for nothing else: the owner's
+  value ends there, where the source ended it, and the owner holds nothing
+  after. Memory the source never released ends with the owner's scope.
+  A candidate is an owner only when its release is seen to come at most
+  once on every path with no use of the owner after it (`Life::after`):
+  the walk follows `If` and `Return`, and gives up on a release inside a
+  loop the owner was bound outside of or in a body with a `Goto` or
+  `Label` (`Released`). The checker applies the same walk to every
+  variable of an owned reference, so a program that moves an owner twice
+  or reaches it after is refused before any Rust is written.
 - *A test for null is settled.* An `Own` always makes its value, so
-  `p == null` is `false` and `p != null` is `true`. The source's branch for
-  a failed allocation is kept and never taken: where C returned null, the
-  Rust allocation aborts the program. This is the one behavior that
-  differs, and only when memory runs out.
+  `p == null` is `false` and `p != null` is `true`, and an `If` on a
+  condition settled this way is replaced by the branch it takes (kept as
+  an `If` only when that branch binds a name, whose scope would otherwise
+  grow). The source's branch for a failed allocation is therefore gone:
+  where C returned null, the Rust allocation aborts the program. This is
+  the one behavior that differs, and only when memory runs out (decided:
+  allocation failure follows Rust).
 
 Memory the allocator leaves unspecified starts as zero, which is one of
-the contents the source allowed for.
+the contents the source allowed for. In Rust the zero is written field by
+field (`point { x: 0, y: 0 }`, `[0; N]`), with no `unsafe`: nothing
+reaches an owner's value but through its parts, so the bytes between
+fields are never read. Only a target that is or holds a record whose
+fields overlap, or a vector, keeps `core::mem::zeroed()`: a union has no
+one field whose initializer zeroes all of it.
 
 The checker holds an owner to being the one holder: a name of an owned
 reference is used only to reach its value (`Target`, the root of a place)
@@ -382,6 +396,8 @@ field by field at run time stays a record of addresses.
 | `Reference` to `Access { Owned }` | `Box<T>`; nullable: `Option<Box<T>>` |
 | `Own { value }` | `Box::new(value)` |
 | `Borrow` of what an owner reaches | `&*p`, `&mut *p`, `&mut p.field` |
+| `Evaluate { Move { p } }` | `drop(p);` |
+| `Move { p }` elsewhere | `p` |
 | `Pointer` | `*mut u8`, as before |
 
 A function that only takes and uses references is not `unsafe fn`.
@@ -403,7 +419,7 @@ programs built directly in the semantic IR.
 | | Tranche | Visible in generated Rust |
 |---|---|---|
 | 1 | Access with borrowed holds; `infer_references`; variables used in place | `&T`, `&mut T`, `Option<&T>`; safe `fn`; no `&raw mut` for locals |
-| 2a | `Hold::Owned`; `Own`; allocator and release roles; an owner in one function | `Box<T>` |
+| 2a | `Hold::Owned`; `Own`; `Move`; allocator and release roles; an owner in one function | `Box<T>`, `drop` |
 | 2b | Owners that move: fields, returns, owning parameters | `Option<Box<T>>`, `take`, moves |
 | 3 | `View`; pointer-and-length inference; owned views | `&[T]`, `&mut [T]`, `Vec<T>` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |

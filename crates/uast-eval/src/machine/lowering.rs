@@ -918,6 +918,11 @@ impl Lowering {
                     false,
                 ),
             },
+            // An owner moved out of its variable is the address it held.
+            K::Move { place } => {
+                let held = Expression::new(K::Name(place.root.clone()), span);
+                self.expression(&held)
+            }
             // A new value an owner holds is a block of its own that no
             // frame ends.
             K::Own { value, value_type } => {
@@ -1385,7 +1390,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         }
         K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
         K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
-        K::Address(place) | K::Borrow { place, .. } => {
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
             for step in &place.path {
                 if let Projection::Index(i) = step {
                     each(i);

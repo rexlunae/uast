@@ -581,9 +581,10 @@ variable of its caller, or a part of one) is a reference: `&T`, or `&mut T` when
 through, or an `Option` of one when it may be null. A null pointer where C required a value \
 stops the program. The variable such references reach is read and written in place.\n\
 - A pointer variable that holds what `malloc` or `calloc` returned for exactly one value, and \
-is used only to read, write and lend that value and to `free` it, is a `Box<T>`: the value is \
-released where the variable's scope ends, and a test of it for null is always false, since a \
-Rust allocation that fails ends the program instead of returning null.\n\
+is used only to read, write and lend that value and to `free` it, is a `Box<T>`: `free` is \
+`drop`, memory never freed is released where the variable's scope ends, and a test of it for \
+null is taken as false and its branch removed, since a Rust allocation that fails ends the \
+program instead of returning null.\n\
 - Any other pointer is `*mut u8`; loads and stores through it read and write bytes in \
 little-endian order without alignment requirements. Functions that take such pointers or touch \
 memory through them are `unsafe fn`.\n\

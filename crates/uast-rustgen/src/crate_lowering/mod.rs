@@ -282,7 +282,7 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Index { value, index } => expression(value, u) || expression(index, u),
             K::Record { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Array { elements, .. } => elements.iter().any(|(_, v)| expression(v, u)),
-            K::Address(place) | K::Borrow { place, .. } => place.path.iter().any(|step| {
+            K::Address(place) | K::Move { place } | K::Borrow { place, .. } => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),
             // `check` rejects dynamic expressions before lowering; assume the worst.

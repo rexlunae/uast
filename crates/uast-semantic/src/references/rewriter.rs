@@ -48,9 +48,20 @@ impl Rewriter<'_> {
                     out.push(statement);
                     continue;
                 }
-                // The owner's value ends with the owner; the program does
-                // not reach it after the call that released it.
-                Statement::Evaluate { ref value } if self.releases(value) => continue,
+                // The call that released what the owner holds moves it out
+                // of the owner, which ends its life there.
+                Statement::Evaluate { ref mut value } if self.releases(value).is_some() => {
+                    if let Some(owner) = self.releases(value) {
+                        value.kind = K::Move {
+                            place: Place {
+                                root: owner,
+                                path: vec![],
+                            },
+                        };
+                    }
+                    out.push(statement);
+                    continue;
+                }
                 Statement::Store {
                     address,
                     mut value,
@@ -87,6 +98,22 @@ impl Rewriter<'_> {
             for inner in crate::names::bodies_mut(&mut statement) {
                 *inner = self.block(std::mem::take(inner));
             }
+            // A test the references settled chooses its branch here. The
+            // branch's statements take the test's place when none of them
+            // binds a name, which would then be bound for longer.
+            if let Statement::If {
+                condition,
+                then_body,
+                else_body,
+            } = &mut statement
+                && let Some(holds) = settled(condition)
+            {
+                let taken = if holds { then_body } else { else_body };
+                if !taken.iter().any(|s| matches!(s, Statement::Let { .. })) {
+                    out.append(taken);
+                    continue;
+                }
+            }
             out.push(statement);
         }
         out
@@ -111,24 +138,24 @@ impl Rewriter<'_> {
             .flatten()
     }
 
-    /// Whether `value` is the call that releases an owner that stands.
-    fn releases(&self, value: &Expression) -> bool {
+    /// The owner that stands which `value`, a call, releases.
+    fn releases(&self, value: &Expression) -> Option<String> {
         let K::Call {
             function,
             arguments,
         } = &value.kind
         else {
-            return false;
+            return None;
         };
-        matches!(
-            self.roles.get(function),
-            Some(crate::MemoryRole::Releases { pointer: 0 })
-        ) && arguments.len() == 1
-            && self
-                .live_origin(&arguments[0])
-                .is_some_and(|(candidate, offset)| {
-                    offset == 0 && self.candidates[candidate].kind == CandidateKind::Owner
-                })
+        let Some(crate::MemoryRole::Releases { pointer: 0 }) = self.roles.get(function) else {
+            return None;
+        };
+        if arguments.len() != 1 {
+            return None;
+        }
+        let (candidate, offset) = self.live_origin(&arguments[0])?;
+        let candidate = &self.candidates[candidate];
+        (offset == 0 && candidate.kind == CandidateKind::Owner).then(|| candidate.name.clone())
     }
 
     fn live_origin(&self, address: &Expression) -> Option<(usize, u64)> {
@@ -319,5 +346,17 @@ impl Rewriter<'_> {
         for child in children_mut(e) {
             self.expression(child);
         }
+    }
+}
+
+/// What `condition` is, when it is made only of what is already decided.
+fn settled(condition: &Expression) -> Option<bool> {
+    match &condition.kind {
+        K::Literal(Literal::Boolean(value)) => Some(*value),
+        K::Unary {
+            op: crate::UnaryOp::Not,
+            operand,
+        } => settled(operand).map(|value| !value),
+        _ => None,
     }
 }

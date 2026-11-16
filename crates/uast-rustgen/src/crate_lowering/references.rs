@@ -81,10 +81,12 @@ fn calls(e: &Expression) -> bool {
         | K::Class { .. }
         | K::Bound { .. }
         | K::Assign { .. } => true,
-        K::Address(place) | K::Borrow { place, .. } => place.path.iter().any(|step| match step {
-            Projection::Index(index) => calls(index),
-            Projection::Field(_) | Projection::Target => false,
-        }),
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
+            place.path.iter().any(|step| match step {
+                Projection::Index(index) => calls(index),
+                Projection::Field(_) | Projection::Target => false,
+            })
+        }
     }
 }
 

@@ -302,6 +302,7 @@ impl<'a> Lowerer<'a> {
             | K::Length { value_type, .. } => *value_type,
             K::Address(_) | K::FunctionAddress { .. } => ValueType::Pointer,
             K::Borrow { value_type, .. } | K::Own { value_type, .. } => *value_type,
+            K::Move { place } => self.place(place, e.span)?.2,
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;
                 match self.access(ty)? {
@@ -546,6 +547,11 @@ impl<'a> Lowerer<'a> {
                 }
                 statement(S::node("return_expression", children))
             }
+            // An owner moved out of its variable for nothing else: its
+            // value ends here.
+            Statement::Evaluate { value } if matches!(value.kind, K::Move { .. }) => statement(
+                call(S::leaf("identifier", "drop"), vec![self.expression(value)?]),
+            ),
             Statement::Evaluate { value } => {
                 let ty = self.type_of(value)?;
                 let value = self.expression(value)?;
@@ -726,6 +732,7 @@ impl<'a> Lowerer<'a> {
             | K::Zero(_)
             | K::Target { .. }
             | K::Own { .. }
+            | K::Move { .. }
             | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,
             K::Map { .. }
