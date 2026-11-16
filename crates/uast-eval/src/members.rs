@@ -922,6 +922,7 @@ impl Interpreter {
                     let index = self.expression(code, index, scope)?;
                     self.index(&target, &index)?
                 }
+                Projection::Target => return Err(self.no_memory()),
             };
         }
         match last {
@@ -930,7 +931,17 @@ impl Interpreter {
                 let index = self.expression(code, index, scope)?;
                 self.set_index(&target, &index, value)
             }
+            Projection::Target => Err(self.no_memory()),
         }
+    }
+
+    /// A reference to a value held in memory was reached: this evaluator
+    /// has no memory, and runs such programs through the machine lowering.
+    fn no_memory(&mut self) -> Exception {
+        self.error(
+            ErrorKind::Unsupported,
+            "a reference to a value in memory: the evaluator has no memory",
+        )
     }
 
     /// The elements `ForEach` visits: a list's or tuple's, a string's

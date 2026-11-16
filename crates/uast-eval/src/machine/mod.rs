@@ -40,8 +40,9 @@ pub(crate) fn lower(program: Program) -> Program {
     Lowering::new(&program).program(program)
 }
 
-/// Whether `program` has globals, records or arrays, or an expression
-/// that reads or writes memory or computes with `Fixed` integers.
+/// Whether `program` has globals, records or arrays, or an expression or
+/// statement that reads or writes memory, borrows a variable or reaches a
+/// value through a reference to one, or computes with `Fixed` integers.
 fn needs(program: &Program) -> bool {
     if !program.globals.is_empty()
         || program.types.iter().any(|t| {
@@ -69,6 +70,8 @@ fn needs(program: &Program) -> bool {
                 &e.kind,
                 K::Load { .. }
                     | K::Address(_)
+                    | K::Borrow { .. }
+                    | K::Target { .. }
                     | K::FunctionAddress { .. }
                     | K::CallAddress { .. }
                     | K::Literal(uast_semantic::Literal::Fixed { .. })
@@ -88,12 +91,41 @@ fn needs(program: &Program) -> bool {
         machine(d);
     }
     for s in statements {
-        if matches!(s, Statement::Store { .. }) {
-            return true;
-        }
         each_expression(s, &mut machine);
     }
     found
+        || writes_memory(&program.body)
+        || program.functions.iter().any(|f| writes_memory(&f.body))
+}
+
+/// Whether a statement of `body`, or one nested in it, stores to memory or
+/// writes the value a reference reaches.
+fn writes_memory(body: &[Statement]) -> bool {
+    body.iter().any(|s| match s {
+        Statement::Store { .. } => true,
+        Statement::Set { place, .. } => place
+            .path
+            .iter()
+            .any(|step| matches!(step, uast_semantic::Projection::Target)),
+        Statement::If {
+            then_body,
+            else_body,
+            ..
+        } => writes_memory(then_body) || writes_memory(else_body),
+        Statement::While { body, .. } | Statement::ForEach { body, .. } => writes_memory(body),
+        Statement::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            writes_memory(body)
+                || handlers.iter().any(|h| writes_memory(&h.body))
+                || writes_memory(else_body)
+                || writes_memory(finally_body)
+        }
+        _ => false,
+    })
 }
 
 fn each_expression(s: &Statement, f: &mut dyn FnMut(&uast_semantic::Expression)) {

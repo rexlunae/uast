@@ -10,4 +10,8 @@ pub enum Projection {
     /// reference reaches at this `Integer` or `Fixed` index; an index outside
     /// the array or list stops the program.
     Index(Expression),
+    /// The value a reference to an [`Access`](crate::TypeDefinition::Access)
+    /// reaches. Reaching through a reference that reaches nothing stops the
+    /// program.
+    Target,
 }

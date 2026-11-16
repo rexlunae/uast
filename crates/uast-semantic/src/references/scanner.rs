@@ -1,0 +1,415 @@
+use super::{
+    ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, children,
+    is_null, offset_of, overlaps, place_type, reordered, within,
+};
+use crate::{
+    BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal, Place,
+    Program, Projection, Statement, ValueType,
+};
+use std::collections::{BTreeSet, HashSet};
+
+/// Finds one function's candidate pointers and every use it makes of them.
+pub(crate) struct Scanner<'a> {
+    pub(crate) program: &'a Program,
+    pub(crate) index: usize,
+    pub(crate) function: &'a Function,
+    pub(crate) defined: &'a HashSet<&'a str>,
+    pub(crate) facts: FunctionFacts,
+    pub(crate) candidates: &'a mut Vec<Candidate>,
+    pub(crate) calls: Vec<CallSite>,
+    /// Variables whose address is used other than by a candidate.
+    pub(crate) shared: BTreeSet<String>,
+    /// The candidates a comparison has found not null where the walk is.
+    pub(crate) checked: Vec<usize>,
+    /// The functions called by a body that is not looked into.
+    pub(crate) unknown_calls: Vec<String>,
+}
+
+impl Scanner<'_> {
+    /// Counts the bindings, makes the parameters candidates, then walks the
+    /// body.
+    pub(crate) fn run(&mut self, claims: &Claims, addressed: &HashSet<String>) {
+        let function = self.function;
+        let mut assigned = HashSet::new();
+        for parameter in &function.parameters {
+            *self.facts.bound.entry(parameter.name.clone()).or_default() += 1;
+            self.facts
+                .types
+                .insert(parameter.name.clone(), parameter.value_type);
+        }
+        crate::names::each_statement(&function.body, &mut |statement| {
+            match statement {
+                Statement::Let {
+                    name, value_type, ..
+                } => {
+                    *self.facts.bound.entry(name.clone()).or_default() += 1;
+                    if let Some(ty) = value_type {
+                        self.facts.types.insert(name.clone(), *ty);
+                    }
+                }
+                Statement::Assign { name, .. } => {
+                    assigned.insert(name.clone());
+                }
+                Statement::ForEach { .. }
+                | Statement::Try { .. }
+                | Statement::Raise { .. }
+                | Statement::Remove { .. }
+                | Statement::Spread { .. }
+                | Statement::Unbind { .. }
+                | Statement::Push { .. } => self.facts.dynamic = true,
+                _ => {}
+            }
+            for expression in crate::names::expressions(statement) {
+                crate::names::each(expression, &mut |e| {
+                    if matches!(
+                        e.kind,
+                        K::Map { .. }
+                            | K::Tuple { .. }
+                            | K::Function { .. }
+                            | K::Invoke { .. }
+                            | K::Conditional { .. }
+                            | K::Slice { .. }
+                            | K::Import { .. }
+                            | K::Namespace { .. }
+                            | K::Class { .. }
+                            | K::Bound { .. }
+                            | K::Assign { .. }
+                            | K::New { .. }
+                            | K::Sequence { .. }
+                            | K::Length { .. }
+                    ) {
+                        self.facts.dynamic = true;
+                    }
+                });
+            }
+        });
+        let claimed = claims.targets.get(&function.name);
+        for (index, parameter) in function.parameters.iter().enumerate() {
+            if parameter.value_type != ValueType::Pointer {
+                continue;
+            }
+            let target = claimed
+                .and_then(|targets| targets.get(index).copied().flatten())
+                .filter(|target| self.program.layout(*target).is_some());
+            let dead = if self.facts.dynamic {
+                Some(FallbackReason::Escapes)
+            } else if target.is_none() {
+                Some(FallbackReason::NoTarget)
+            } else if !self.facts.bound_once(&parameter.name) {
+                Some(FallbackReason::Rebound)
+            } else if assigned.contains(&parameter.name) {
+                Some(FallbackReason::Assigned)
+            } else if addressed.contains(&function.name) {
+                Some(FallbackReason::FunctionAddressed)
+            } else {
+                None
+            };
+            self.facts
+                .origins
+                .insert(parameter.name.clone(), (self.candidates.len(), 0));
+            self.candidates.push(Candidate {
+                function: self.index,
+                name: parameter.name.clone(),
+                kind: CandidateKind::Parameter { index },
+                target,
+                uses: vec![],
+                dead,
+                leaks: self.facts.dynamic || !self.facts.bound_once(&parameter.name),
+                base: 0,
+                mutable: false,
+                nullable: false,
+            });
+        }
+        if !self.facts.dynamic {
+            self.block(&function.body, &assigned);
+            return;
+        }
+        crate::names::each_statement(&function.body, &mut |statement| {
+            for expression in crate::names::expressions(statement) {
+                crate::names::each(expression, &mut |part| {
+                    if let K::Call { function, .. } = &part.kind {
+                        self.unknown_calls.push(function.clone());
+                    }
+                });
+            }
+        });
+    }
+
+    fn note(&mut self, candidate: usize, pointer_use: PointerUse) {
+        self.candidates[candidate].uses.push(pointer_use);
+    }
+
+    fn block(&mut self, body: &[Statement], assigned: &HashSet<String>) {
+        for statement in body {
+            match statement {
+                Statement::Let { name, value, .. } => {
+                    if !self.binds_candidate(name, value, assigned) {
+                        self.expression(value);
+                    }
+                }
+                Statement::Assign { name, value, .. } => {
+                    if let Some((candidate, _)) = self.facts.origins.get(name).copied() {
+                        self.note(candidate, PointerUse::Assigned);
+                    }
+                    self.expression(value);
+                }
+                Statement::Set { place, value, .. } => {
+                    self.place(place);
+                    self.expression(value);
+                }
+                Statement::Store {
+                    address,
+                    value,
+                    order,
+                } => {
+                    match self.facts.origin(address) {
+                        Some((candidate, _)) if reordered(*order) => {
+                            self.note(candidate, PointerUse::Reordered);
+                        }
+                        Some((candidate, offset)) => {
+                            let value_type = self.facts.type_of(self.program, value);
+                            self.note(candidate, PointerUse::Write { offset, value_type });
+                        }
+                        None => self.expression(address),
+                    }
+                    self.expression(value);
+                }
+                Statement::If {
+                    condition,
+                    then_body,
+                    else_body,
+                } => {
+                    self.expression(condition);
+                    // A candidate is never assigned, so what the
+                    // comparison found holds throughout the branch.
+                    let tested = match &condition.kind {
+                        K::Binary {
+                            op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
+                            left,
+                            right,
+                        } => self
+                            .null_test(left, right)
+                            .map(|candidate| (candidate, *op == BinaryOp::NotEqual)),
+                        _ => None,
+                    };
+                    for (body, present) in [(then_body, true), (else_body, false)] {
+                        let known = tested.filter(|(_, not_null)| *not_null == present);
+                        if let Some((candidate, _)) = known {
+                            self.checked.push(candidate);
+                        }
+                        self.block(body, assigned);
+                        if known.is_some() {
+                            self.checked.pop();
+                        }
+                    }
+                }
+                other => {
+                    for expression in crate::names::expressions(other) {
+                        self.expression(expression);
+                    }
+                    for inner in crate::names::bodies(other) {
+                        self.block(inner, assigned);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the binding of `name` to `value` makes it a candidate, or a
+    /// pointer a constant number of bytes on from one.
+    fn binds_candidate(
+        &mut self,
+        name: &str,
+        value: &Expression,
+        assigned: &HashSet<String>,
+    ) -> bool {
+        if !self.facts.bound_once(name) || assigned.contains(name) {
+            return false;
+        }
+        if let K::Address(place) = &value.kind {
+            if self.facts.origins.contains_key(&place.root) {
+                return false;
+            }
+            let literal = place.path.iter().all(|step| match step {
+                Projection::Field(_) => true,
+                Projection::Index(index) => {
+                    matches!(index.kind, K::Literal(Literal::Fixed { .. }))
+                }
+                Projection::Target => false,
+            });
+            let target = self
+                .facts
+                .types
+                .get(&place.root)
+                .filter(|_| self.facts.bound_once(&place.root))
+                .and_then(|root| place_type(self.program, *root, &place.path))
+                .filter(|target| self.program.layout(*target).is_some());
+            let base = self
+                .facts
+                .types
+                .get(&place.root)
+                .and_then(|root| offset_of(self.program, *root, &place.path));
+            let (true, Some(_), Some(base)) = (literal, target, base) else {
+                return false;
+            };
+            // A part of a record whose fields overlap is reached through
+            // the record's other fields too, so nothing reaches it alone.
+            let overlapping = self
+                .facts
+                .types
+                .get(&place.root)
+                .is_some_and(|root| overlaps(self.program, *root, &place.path));
+            // The address one past the end of an array is an address and
+            // reaches no element.
+            let outside = self
+                .facts
+                .types
+                .get(&place.root)
+                .is_some_and(|root| !within(self.program, *root, &place.path));
+            self.facts
+                .origins
+                .insert(name.to_string(), (self.candidates.len(), 0));
+            self.candidates.push(Candidate {
+                function: self.index,
+                name: name.to_string(),
+                kind: CandidateKind::Local {
+                    place: place.clone(),
+                },
+                target,
+                uses: vec![],
+                dead: if overlapping {
+                    Some(FallbackReason::Overlapping)
+                } else if outside {
+                    Some(FallbackReason::OutsideTarget)
+                } else {
+                    None
+                },
+                leaks: false,
+                base,
+                mutable: false,
+                nullable: false,
+            });
+            return true;
+        }
+        if self.facts.types.get(name) == Some(&ValueType::Pointer)
+            && let Some(origin) = self.facts.origin(value)
+        {
+            self.facts.origins.insert(name.to_string(), origin);
+            return true;
+        }
+        false
+    }
+
+    /// A place written or borrowed: its root is used, and its indices read.
+    fn place(&mut self, place: &Place) {
+        if let Some((candidate, _)) = self.facts.origins.get(&place.root).copied() {
+            self.note(candidate, PointerUse::Escape);
+        }
+        for index in crate::names::indices(place) {
+            self.expression(index);
+        }
+    }
+
+    fn expression(&mut self, e: &Expression) {
+        match &e.kind {
+            K::Name(name) => {
+                if let Some((candidate, _)) = self.facts.origins.get(name).copied() {
+                    self.note(candidate, PointerUse::Escape);
+                }
+            }
+            K::Load {
+                value_type,
+                address,
+                order,
+            } => match self.facts.origin(address) {
+                Some((candidate, _)) if reordered(*order) => {
+                    self.note(candidate, PointerUse::Reordered)
+                }
+                Some((candidate, offset)) => self.note(
+                    candidate,
+                    PointerUse::Read {
+                        offset,
+                        value_type: *value_type,
+                    },
+                ),
+                None => self.expression(address),
+            },
+            K::Call {
+                function,
+                arguments,
+            } => {
+                let defined = self.defined.contains(function.as_str());
+                let mut sources = vec![];
+                let mut mentions = vec![];
+                for (index, argument) in arguments.iter().enumerate() {
+                    let mut named = BTreeSet::new();
+                    crate::names::each(argument, &mut |part| match &part.kind {
+                        K::Name(name) => {
+                            named.insert(name.clone());
+                        }
+                        K::Address(place) | K::Borrow { place, .. } => {
+                            named.insert(place.root.clone());
+                        }
+                        _ => {}
+                    });
+                    mentions.push(named);
+                    match self.facts.origin(argument) {
+                        Some((candidate, offset)) if defined => {
+                            self.note(
+                                candidate,
+                                PointerUse::Pass {
+                                    callee: function.clone(),
+                                    index,
+                                    offset,
+                                    checked: self.checked.contains(&candidate),
+                                },
+                            );
+                            sources.push(ArgumentSource::Candidate { candidate, offset });
+                        }
+                        _ if is_null(argument) => sources.push(ArgumentSource::Null),
+                        _ => {
+                            self.expression(argument);
+                            sources.push(ArgumentSource::Other);
+                        }
+                    }
+                }
+                if defined {
+                    self.calls.push(CallSite {
+                        callee: function.clone(),
+                        sources,
+                        mentions,
+                    });
+                }
+            }
+            K::Binary {
+                op: BinaryOp::Equal | BinaryOp::NotEqual,
+                left,
+                right,
+            } if self.null_test(left, right).is_some() => {
+                if let Some(candidate) = self.null_test(left, right) {
+                    self.note(candidate, PointerUse::NullTest);
+                }
+            }
+            K::Address(place) | K::Borrow { place, .. } => {
+                self.shared.insert(place.root.clone());
+                self.place(place);
+            }
+            _ => {
+                for child in children(e) {
+                    self.expression(child);
+                }
+            }
+        }
+    }
+
+    /// The candidate a comparison of `left` and `right` tests for null.
+    fn null_test(&self, left: &Expression, right: &Expression) -> Option<usize> {
+        let (name, other) = match (&left.kind, &right.kind) {
+            (K::Name(name), _) => (name, right),
+            (_, K::Name(name)) => (name, left),
+            _ => return None,
+        };
+        let (candidate, offset) = self.facts.origins.get(name).copied()?;
+        (offset == 0 && is_null(other)).then_some(candidate)
+    }
+}

@@ -51,7 +51,7 @@ pub(super) fn alone(s: &Statement) -> usize {
         } => of_expression(value),
         Statement::Set { place, value, .. } => {
             let path = place.path.iter().map(|step| match step {
-                Projection::Field(_) => 1,
+                Projection::Field(_) | Projection::Target => 1,
                 Projection::Index(index) => of_expression(index),
             });
             of_expression(value) + path.sum::<usize>()
@@ -101,6 +101,7 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Name(_)
         | K::Zero(_)
         | K::Address(_)
+        | K::Borrow { .. }
         | K::Function { .. }
         | K::FunctionAddress { .. }
         | K::Import { .. }
@@ -119,6 +120,7 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         K::Unary { operand: value, .. }
         | K::Convert { value, .. }
         | K::Load { address: value, .. }
+        | K::Target { reference: value }
         | K::Field { value, .. }
         | K::Length { value, .. }
         | K::Assign { value, .. } => visit(value),

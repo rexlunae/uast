@@ -142,13 +142,17 @@ pub fn compile_c_set_crate_with<S: CSourceSet + ?Sized>(
     package: &str,
     options: &COptions,
 ) -> Result<RustCrate, Error> {
-    let lowered = c::lower_with(files, options.externs_from_use)?;
+    let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    // The pointers the program uses as references to one value become
+    // references; the rest stay addresses.
+    lowered.program.infer_references(&lowered.claims);
     let mut krate = crate_lowering::lower(
         &lowered.program,
         &crate_lowering::Shape {
             exported: &lowered.exported,
             entry: lowered.entry.as_deref(),
             simd: SimdBackend::default(),
+            positions: Some(&lowered.positions),
         },
         package,
     )?;
@@ -189,6 +193,7 @@ pub fn compile_program_with(
             exported,
             entry,
             simd,
+            positions: None,
         },
         package,
     )?
@@ -220,6 +225,7 @@ pub fn compile_c_set_files<S: CSourceSet + ?Sized>(
 pub fn lower_c_set<S: CSourceSet + ?Sized>(
     files: &mut S,
 ) -> Result<(uast_semantic::Program, Option<String>), Error> {
-    let lowered = c::lower(files)?;
+    let mut lowered = c::lower(files)?;
+    lowered.program.infer_references(&lowered.claims);
     Ok((lowered.program, lowered.entry))
 }

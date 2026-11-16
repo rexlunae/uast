@@ -92,6 +92,8 @@ impl Printer {
             | ExpressionKind::Array { .. }
             | ExpressionKind::Zero(_)
             | ExpressionKind::Address(_)
+            | ExpressionKind::Target { .. }
+            | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }
             | ExpressionKind::Length { .. } => format!("{:?}", expression.kind),

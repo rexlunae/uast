@@ -129,7 +129,9 @@ impl Program {
                             align,
                         })
                     }
-                    TypeDefinition::Object { .. } | TypeDefinition::List { .. } => None,
+                    TypeDefinition::Object { .. }
+                    | TypeDefinition::List { .. }
+                    | TypeDefinition::Access { .. } => None,
                 }
             }
         }
@@ -184,6 +186,42 @@ impl Program {
     /// twice, or leaves a binding's type unstated, keeps its types.
     pub fn infer_types(&mut self) {
         crate::retyper::Retyper::program(self);
+    }
+
+    /// Makes references of the pointers the program uses as references to
+    /// one value, and says which pointers it left as addresses and why.
+    ///
+    /// A pointer parameter that `claims` gives a target, and a variable
+    /// bound once to the address of another variable of its function (or of
+    /// a part of one at constant indices), becomes a reference when all of
+    /// this holds:
+    ///
+    /// - it is never assigned, and its name is bound once in its function;
+    /// - every use of it loads or stores, at a constant offset, bytes that
+    ///   are exactly one part of its target (a field, an element, or the
+    ///   whole), compares it with null, or passes it (or the address of
+    ///   such a part) to a parameter that itself becomes a reference;
+    /// - every call of its function in the program passes it the address
+    ///   of a variable so used, a reference parameter of the caller, or
+    ///   null, and the function's own address is never taken;
+    /// - no call passes the variable it reaches twice, or uses that
+    ///   variable in another argument of the same call.
+    ///
+    /// A variable whose address is used only by such references is then
+    /// read and written in place, and the variables that held its address
+    /// are gone. A parameter's reference writes
+    /// ([`Hold::Borrowed`](crate::Hold::Borrowed) `mutable`) exactly when a
+    /// store goes through it or it is passed on to one that writes. It is
+    /// `nullable` when it is compared with null, when a call passes it
+    /// null or a nullable reference, or when its function is in
+    /// `claims.exported` and does not read or write through it on every
+    /// path before anything a caller could observe; otherwise a call with
+    /// null had no defined meaning, and the reference reaches a value.
+    ///
+    /// The program must pass [`check`](Self::check) before, and passes it
+    /// after: were the result not to, nothing is changed.
+    pub fn infer_references(&mut self, claims: &crate::Claims) -> Vec<crate::Fallback> {
+        crate::references::infer(self, claims)
     }
 
     fn simplify_bodies(&mut self) {

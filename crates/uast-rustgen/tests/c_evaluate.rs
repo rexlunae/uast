@@ -176,3 +176,15 @@ fn nested_records_arrays_and_member_pointers() {
          }\n",
     );
 }
+
+/// A program whose pointers the semantic layer makes references runs in
+/// the evaluator as the C compiler's build does: a reference there is the
+/// address of what it reaches.
+#[test]
+fn references_reach_the_callers_variables() {
+    same("references", include_str!("c/references.c"));
+    same(
+        "reference_fallbacks",
+        include_str!("c/reference_fallbacks.c"),
+    );
+}

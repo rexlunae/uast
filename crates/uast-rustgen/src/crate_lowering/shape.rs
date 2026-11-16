@@ -9,4 +9,6 @@ pub struct Shape<'a> {
     pub entry: Option<&'a str>,
     /// The library vector operations go through.
     pub simd: crate::SimdBackend,
+    /// Where the program's spans lie in its source files, when it has any.
+    pub positions: Option<&'a super::Positions>,
 }

@@ -3,7 +3,7 @@
 //! global is a `static mut`, and an address is a raw borrow.
 #[allow(unused_imports)]
 use super::*;
-use uast_semantic::{Place, Projection, TypeDefinition, TypeId};
+use uast_semantic::{Hold, Place, Projection, TypeDefinition, TypeId};
 
 /// Rust primitive type names a record may not take.
 const PRIMITIVES: &[&str] = &[
@@ -40,7 +40,9 @@ impl Names {
                     }
                     Some(rust)
                 }
-                TypeDefinition::Array { .. } | TypeDefinition::List { .. } => None,
+                TypeDefinition::Array { .. }
+                | TypeDefinition::List { .. }
+                | TypeDefinition::Access { .. } => None,
             });
         }
         let mut used: HashSet<String> = HashSet::new();
@@ -199,7 +201,9 @@ impl Lowerer<'_> {
                     tok("]"),
                 ],
             ),
-            TypeDefinition::Object { .. } | TypeDefinition::List { .. } => {
+            TypeDefinition::Object { .. }
+            | TypeDefinition::List { .. }
+            | TypeDefinition::Access { .. } => {
                 bail!("type {} is reached only through a reference", id.0)
             }
         })
@@ -349,8 +353,13 @@ impl Lowerer<'_> {
     }
 
     /// The Rust place expression for a place, whether it is rooted at a global,
-    /// and whether it reads through a union field.
-    pub(crate) fn place(&self, place: &Place) -> Result<(S, bool, ValueType)> {
+    /// and whether it reads through a union field. `span` is where the
+    /// source names the place.
+    pub(crate) fn place(
+        &self,
+        place: &Place,
+        span: uast_core::Span,
+    ) -> Result<(S, bool, ValueType)> {
         let (mut node, global, mut ty) = match self.global(&place.root) {
             Some((rust, ty)) => (S::leaf("identifier", rust.clone()), true, *ty),
             None => (
@@ -363,7 +372,19 @@ impl Lowerer<'_> {
             ),
         };
         let mut union = false;
-        for step in &place.path {
+        for (at, step) in place.path.iter().enumerate() {
+            if let Projection::Target = step {
+                let Some((target, _, nullable)) = self.access(ty)? else {
+                    bail!("{ty:?} is not a reference to an access");
+                };
+                let part = matches!(
+                    place.path.get(at + 1),
+                    Some(Projection::Field(_) | Projection::Index(_))
+                );
+                node = self.reached(node, ty, nullable, true, part, span);
+                ty = target;
+                continue;
+            }
             if let ValueType::Reference(_) = ty {
                 bail!("a place inside a shared object or list has no address");
             }
@@ -388,6 +409,7 @@ impl Lowerer<'_> {
                         vec![operand(node), tok("["), self.index(index)?, tok("]")],
                     );
                 }
+                Projection::Target => unreachable!("handled above"),
             }
         }
         Ok((node, global || union, ty))
@@ -403,23 +425,36 @@ impl Lowerer<'_> {
             uast_core::Span::EMPTY,
         ))?;
         for step in &place.path {
+            if let Projection::Target = step {
+                match self.access(ty)? {
+                    Some((target, _, _)) => ty = target,
+                    None => bail!("{ty:?} is not a reference to an access"),
+                }
+                continue;
+            }
             if let ValueType::Reference(_) = ty {
                 return Ok(true);
             }
             ty = match step {
                 Projection::Field(field) => self.field_type(ty, field)?.0,
                 Projection::Index(_) => self.element_type(ty)?.0,
+                Projection::Target => unreachable!("handled above"),
             };
         }
         Ok(false)
     }
 
-    /// `place = value;`.
-    pub(crate) fn set(&self, place: &Place, value: &Expression) -> Result<S> {
+    /// `place = value;`, for the statement at `span`.
+    pub(crate) fn set(
+        &self,
+        place: &Place,
+        value: &Expression,
+        span: uast_core::Span,
+    ) -> Result<S> {
         if self.through_reference(place)? {
             return self.shared_set(place, value);
         }
-        let (target, needs_unsafe, _) = self.place(place)?;
+        let (target, needs_unsafe, _) = self.place(place, span)?;
         let assignment = S::node(
             "assignment_expression",
             vec![
@@ -435,8 +470,91 @@ impl Lowerer<'_> {
         }))
     }
 
+    /// The target of `ty`, how it is held and whether it may be null, when
+    /// `ty` is a reference to an access.
+    pub(crate) fn access(&self, ty: ValueType) -> Result<Option<(ValueType, Hold, bool)>> {
+        if let ValueType::Reference(id) = ty
+            && let TypeDefinition::Access {
+                target,
+                hold,
+                nullable,
+            } = self.definition(id)?
+        {
+            return Ok(Some((*target, *hold, *nullable)));
+        }
+        Ok(None)
+    }
+
+    /// `*reference`, the value a reference to an access reaches, to read or
+    /// (`write`) to write. One that may be null is unwrapped first: null
+    /// stops the program with a message naming the place in the source
+    /// (`span`) that reads or writes through it, where the source leaves
+    /// the behavior undefined. When a
+    /// field or element of the value is taken next (`part`), the reference
+    /// stands for the value, as Rust reads `reference.field`.
+    fn reached(
+        &self,
+        reference: S,
+        ty: ValueType,
+        nullable: bool,
+        write: bool,
+        part: bool,
+        span: uast_core::Span,
+    ) -> S {
+        let mutable = matches!(
+            self.access(ty),
+            Ok(Some((_, Hold::Borrowed { mutable: true }, _)))
+        );
+        let reference = if !nullable {
+            reference
+        } else {
+            let held = match (mutable, write) {
+                // An `Option<&T>` is copied out; an `Option<&mut T>` is
+                // borrowed again, so that it can be used after.
+                (false, _) => reference,
+                (true, false) => method(reference, "as_deref", vec![]),
+                (true, true) => method(reference, "as_deref_mut", vec![]),
+            };
+            let place = (!span.is_empty())
+                .then(|| self.positions?.at(span.start))
+                .flatten();
+            let message = match place {
+                Some(place) => format!("{place}: a null pointer is used to reach a value"),
+                None => "a null pointer is used to reach a value".to_string(),
+            };
+            method(held, "expect", vec![string_literal(&message)])
+        };
+        if part {
+            return reference;
+        }
+        S::node("unary_expression", vec![tok("*"), operand(reference)])
+    }
+
+    /// The value a field or element is taken from: the reference itself
+    /// where the value is what a reference reaches.
+    fn whole(&self, value: &Expression) -> Result<S> {
+        let K::Target { reference } = &value.kind else {
+            return self.expression(value);
+        };
+        let ty = self.type_of(reference)?;
+        let Some((_, _, nullable)) = self.access(ty)? else {
+            bail!("{ty:?} is not a reference to an access");
+        };
+        Ok(self.reached(
+            self.expression(reference)?,
+            ty,
+            nullable,
+            false,
+            true,
+            reference.span,
+        ))
+    }
+
     /// The value of `ty` whose bytes are all zero.
     pub(crate) fn zero(&self, ty: ValueType) -> Result<S> {
+        if matches!(self.access(ty)?, Some((_, _, true))) {
+            return Ok(S::leaf("identifier", "None"));
+        }
         Ok(match ty {
             ValueType::Fixed { bits, signedness } => integer("0", &primitive(bits, signedness)?),
             ValueType::Boolean => S::node("boolean_literal", vec![tok("false")]),
@@ -458,7 +576,8 @@ impl Lowerer<'_> {
     pub(crate) fn compound(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Field { value, field }
-                if matches!(self.type_of(value)?, ValueType::Reference(_)) =>
+                if matches!(self.type_of(value)?, ValueType::Reference(_))
+                    && self.access(self.type_of(value)?)?.is_none() =>
             {
                 self.object_field(value, field)?
             }
@@ -471,7 +590,7 @@ impl Lowerer<'_> {
                 let access = S::node(
                     "field_expression",
                     vec![
-                        operand(self.expression(value)?).at("value"),
+                        operand(self.whole(value)?).at("value"),
                         tok("."),
                         S::leaf("field_identifier", identifier(field)?).at("field"),
                     ],
@@ -485,7 +604,7 @@ impl Lowerer<'_> {
             K::Index { value, index } => S::node(
                 "index_expression",
                 vec![
-                    operand(self.expression(value)?),
+                    operand(self.whole(value)?),
                     tok("["),
                     self.index(index)?,
                     tok("]"),
@@ -603,8 +722,47 @@ impl Lowerer<'_> {
                 }
             }
             K::Zero(ty) => self.zero(*ty)?,
+            K::Target { reference } => {
+                let ty = self.type_of(reference)?;
+                let Some((_, _, nullable)) = self.access(ty)? else {
+                    bail!("{ty:?} is not a reference to an access");
+                };
+                self.reached(
+                    self.expression(reference)?,
+                    ty,
+                    nullable,
+                    false,
+                    false,
+                    reference.span,
+                )
+            }
+            K::Borrow { place, value_type } => {
+                let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
+                else {
+                    bail!("{value_type:?} is not a borrowed access");
+                };
+                let (target, unchecked, _) = self.place(place, e.span)?;
+                if unchecked {
+                    bail!(
+                        "a reference to `{}`, a global or a part of a union, which Rust does \
+                         not lend out safely",
+                        place.root
+                    );
+                }
+                let mut children = vec![tok("&")];
+                if mutable {
+                    children.push(S::leaf("mutable_specifier", "mut"));
+                }
+                children.push(target.at("value"));
+                let borrow = S::node("reference_expression", children);
+                if nullable {
+                    call(S::leaf("identifier", "Some"), vec![borrow])
+                } else {
+                    borrow
+                }
+            }
             K::Address(place) => {
-                let (target, global, _) = self.place(place)?;
+                let (target, global, _) = self.place(place, e.span)?;
                 let borrow = paren(S::node(
                     "reference_expression",
                     vec![
@@ -647,11 +805,12 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Index { value, index } => mentions(value, name) || mentions(index, name),
         K::Record { fields, .. } => fields.iter().any(|(_, v)| mentions(v, name)),
         K::Array { elements, .. } => elements.iter().any(|(_, v)| mentions(v, name)),
-        K::Address(place) => {
+        K::Target { reference } => mentions(reference, name),
+        K::Address(place) | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {
                     Projection::Index(index) => mentions(index, name),
-                    Projection::Field(_) => false,
+                    Projection::Field(_) | Projection::Target => false,
                 })
         }
         // `check` rejects dynamic expressions before lowering; assume the worst.
