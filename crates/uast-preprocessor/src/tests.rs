@@ -859,3 +859,77 @@ fn conditions_decided_without_a_missing_header_are_listed() {
         ]
     );
 }
+
+/// A host that reads `#[cxx::bridge]` modules: every `.rs` file holding
+/// `cxx::bridge` needs `rust/cxx.h`, then the headers named in its
+/// `include!("...")`s.
+struct Bridges(Memory);
+
+impl Files for Bridges {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        self.0.read(path)
+    }
+
+    fn bridge_headers(&mut self, _: &Path, bytes: &[u8]) -> std::io::Result<Option<Vec<String>>> {
+        let text = String::from_utf8_lossy(bytes);
+        if !text.contains("cxx::bridge") {
+            return Ok(None);
+        }
+        let mut headers = vec!["rust/cxx.h".to_string()];
+        for piece in text.split("include!(\"").skip(1) {
+            headers.extend(piece.split('"').next().map(str::to_string));
+        }
+        Ok(Some(headers))
+    }
+}
+
+/// An include of a cxx bridge's header that no step wrote is read as the
+/// bridge in the Rust file beside it: the headers it needs come in its
+/// place, then a `#pragma uast_bridge` line naming the Rust file, which
+/// macros do not touch. A `.rs.h` with no bridge behind it is missing as
+/// any other header.
+#[test]
+fn bridge_headers_are_read_from_their_rust_files() {
+    let files = [
+        (
+            "base/main.cc",
+            "#define uast_bridge oops\n#define pragma oops\n\
+             #include \"base/json/reader.rs.h\"\n#include \"base/plain.rs.h\"\nint after;\n",
+        ),
+        (
+            "base/json/reader.rs",
+            "#[cxx::bridge(namespace = \"base::ffi\")]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(\"base/json/context.h\");\n    }\n    extern \"Rust\" { fn decode(json: &str) -> bool; }\n}\n",
+        ),
+        ("base/plain.rs", "fn main() {}\n"),
+        (
+            "rust/cxx.h",
+            "#pragma once\nnamespace rust { class Str; }\n",
+        ),
+        ("base/json/context.h", "#pragma once\nstruct Context;\n"),
+    ];
+    let config = Config {
+        include_dirs: vec![PathBuf::from("")],
+        keep_missing_includes: true,
+        cplusplus: true,
+        ..Config::default()
+    };
+    let mut host = Bridges(Memory(
+        files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect(),
+    ));
+    let unit = preprocess(Path::new(files[0].0), &config, &mut host).unwrap();
+    assert_eq!(
+        unit.text.trim(),
+        "namespace rust { class Str; }\nstruct Context;\n#pragma uast_bridge \"base/json/reader.rs\"\nint after;"
+    );
+    let bridged: Vec<(&str, &Path)> = unit
+        .bridged
+        .iter()
+        .map(|b| (b.header.as_str(), b.source.as_path()))
+        .collect();
+    assert_eq!(
+        bridged,
+        [("base/json/reader.rs.h", Path::new("base/json/reader.rs"))]
+    );
+    let missing: Vec<&str> = unit.unexpanded.iter().map(|u| u.header.as_str()).collect();
+    assert_eq!(missing, ["base/plain.rs.h"]);
+}

@@ -19,6 +19,21 @@ pub trait Files {
         Ok(None)
     }
 
+    /// For a Rust file `source` (`base/x.rs`) found where its cxx bridge's
+    /// header (`base/x.rs.h`) was included but never written: the headers
+    /// its `#[cxx::bridge]` declarations need, in order (cxx's own header,
+    /// then the bridge's `include!`s), which are read in the header's
+    /// place. `None` when the file holds no bridge, and the include is
+    /// then missing as any other. By default no file is a bridge.
+    fn bridge_headers(
+        &mut self,
+        source: &Path,
+        bytes: &[u8],
+    ) -> std::io::Result<Option<Vec<String>>> {
+        let _ = (source, bytes);
+        Ok(None)
+    }
+
     /// The syntax tree of `path` read as `language` that [`keep_tree`]
     /// was given for an earlier unit, with the bytes it was read from. A
     /// host that preprocesses many units keeps the trees of their shared

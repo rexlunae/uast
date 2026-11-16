@@ -45,6 +45,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) break_line: bool,
     /// Each `#include` left as written, in order.
     pub(crate) unexpanded: Vec<crate::UnexpandedInclude>,
+    /// Each include of a cxx bridge's header read as the bridge, in order.
+    pub(crate) bridged: Vec<crate::BridgedInclude>,
     /// While above 0, a directive's tokens are being expanded for their
     /// value (`#if`, a computed `#include`): no constant is kept.
     pub(crate) evaluating: usize,
@@ -1218,6 +1220,9 @@ impl Preprocessor<'_, '_> {
         };
         let next = kind == "include_next";
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
+            if self.bridge(&header, angled, next, directive)? {
+                return Ok(());
+            }
             if self.config.keep_missing_includes {
                 self.unexpanded.push(crate::UnexpandedInclude {
                     header,
@@ -1241,6 +1246,98 @@ impl Preprocessor<'_, '_> {
     }
 
     /// Where `#include` of `header` finds it, and in which search directory.
+    /// Reads `header`, not found, as the cxx bridge it would have been
+    /// generated from, when it is `x.rs.h` and `x.rs` is found and holds a
+    /// bridge: the headers the bridge needs are read in its place, then a
+    /// `#pragma uast_bridge "x.rs"` line marks where its items are
+    /// declared. Whether it was.
+    fn bridge(
+        &mut self,
+        header: &str,
+        angled: bool,
+        next: bool,
+        directive: &Token,
+    ) -> Result<bool, Error> {
+        let Some(source) = header.strip_suffix(".h").filter(|s| s.ends_with(".rs")) else {
+            return Ok(false);
+        };
+        let Some((rust, _)) = self.find(source, angled, next)? else {
+            return Ok(false);
+        };
+        let bytes = self
+            .read
+            .iter()
+            .find(|(p, _)| *p == rust)
+            .map(|(_, b)| b.clone());
+        let Some(bytes) = bytes else {
+            return Ok(false);
+        };
+        let needed = self
+            .files
+            .bridge_headers(&rust, &bytes)
+            .map_err(|e| Error {
+                path: rust.display().to_string(),
+                line: 0,
+                column: 0,
+                message: e.to_string(),
+            })?;
+        let Some(needed) = needed else {
+            return Ok(false);
+        };
+        self.bridged.push(crate::BridgedInclude {
+            header: header.to_string(),
+            source: rust.clone(),
+            file: directive.origin.file,
+            offset: directive.origin.offset,
+        });
+        // The marker, read once the headers below have been: passed on
+        // as written, as an assembly comment is, so nothing in it expands.
+        let quoted = format!("\"{}\"", rust.display().to_string().replace('\\', "\\\\"));
+        let mut marker = vec![
+            tok(Kind::Punct, "#", directive),
+            tok(Kind::Ident, "pragma", directive),
+            tok(Kind::Ident, "uast_bridge", directive),
+            tok(Kind::Str, &quoted, directive),
+        ];
+        for (i, t) in marker.iter_mut().enumerate() {
+            t.line_start = i == 0;
+            t.space = i > 1;
+            t.comment = true;
+            t.hide = None;
+            t.from = None;
+        }
+        if let Some(state) = self.stack.last_mut() {
+            state.ready.extend(marker);
+        }
+        self.break_line = true;
+        // Read first-to-last: the last entered is read first.
+        for h in needed.iter().rev() {
+            match self.find(h, false, false)? {
+                Some((path, found_in)) => {
+                    self.enter(path, found_in)?;
+                }
+                None if self.config.keep_missing_includes => {
+                    self.unexpanded.push(crate::UnexpandedInclude {
+                        header: h.clone(),
+                        angled: false,
+                        file: directive.origin.file,
+                        offset: directive.origin.offset,
+                    })
+                }
+                None => {
+                    return Err(self.error(
+                        directive.origin,
+                        &format!(
+                            "cannot find {h}, which the cxx bridge in {} includes",
+                            rust.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn find(
         &mut self,
         header: &str,
