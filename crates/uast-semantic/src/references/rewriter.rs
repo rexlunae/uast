@@ -1,5 +1,7 @@
 use super::slots::{Owning, read, stored};
-use super::{Candidate, CandidateKind, FunctionFacts, children_mut, is_null, resolve};
+use super::{
+    Candidate, CandidateKind, FunctionFacts, Indexed, children_mut, element_part, is_null, resolve,
+};
 use crate::{
     BinaryOp, Expression, ExpressionKind as K, Literal, Place, Program, Projection, Statement,
     ValueType,
@@ -55,6 +57,22 @@ impl Rewriter<'_> {
                 // The variable held an address and nothing else; nothing
                 // reads it now.
                 Statement::Let { ref name, .. } if self.standing(name) => continue,
+                // The variable held the address of an element: it holds
+                // the element's index now.
+                Statement::Let {
+                    ref name,
+                    ref mut value_type,
+                    ref mut value,
+                    ..
+                } if self.walked(name) => {
+                    if let Some(mut element) = self.facts.indexed(self.program, value) {
+                        self.expression(&mut element.index);
+                        *value_type = self.facts.type_of(self.program, &element.index);
+                        *value = element.index;
+                    }
+                    out.push(statement);
+                    continue;
+                }
                 // The owner is bound to a new value of what it owns, in
                 // place of the memory a call gave it.
                 Statement::Let {
@@ -113,10 +131,13 @@ impl Rewriter<'_> {
                     mut value,
                     order,
                 } => {
-                    let place = self.live_origin(&address).and_then(|(candidate, offset)| {
-                        let value_type = self.facts.type_of(self.program, &value)?;
-                        self.place(candidate, offset, value_type)
-                    });
+                    let stored = self.facts.type_of(self.program, &value);
+                    let place = match self.live_origin(&address) {
+                        Some((candidate, offset)) => {
+                            stored.and_then(|value_type| self.place(candidate, offset, value_type))
+                        }
+                        None => stored.and_then(|value_type| self.element(&address, value_type)),
+                    };
                     match kept {
                         Some(moved) => value = moved,
                         None => self.expression(&mut value),
@@ -203,6 +224,47 @@ impl Rewriter<'_> {
             .flatten()
     }
 
+    /// Whether `name` is a variable bound to the address of an element of
+    /// a run that stands.
+    fn walked(&self, name: &str) -> bool {
+        self.facts
+            .walked
+            .get(name)
+            .is_some_and(|(candidate, _, _)| self.candidates[*candidate].live())
+    }
+
+    /// The place of the `value_type` at `address`, when that is in an
+    /// element, at an index that is not a constant, of the run a
+    /// candidate that stands reaches.
+    fn element(&self, address: &Expression, value_type: ValueType) -> Option<Place> {
+        let Indexed {
+            candidate,
+            scale,
+            mut index,
+            offset,
+        } = self.facts.indexed(self.program, address)?;
+        let candidate = &self.candidates[candidate];
+        if !candidate.live() {
+            return None;
+        }
+        let (mut place, element) = match (&candidate.kind, &candidate.spans) {
+            (CandidateKind::Parameter { .. }, _) if candidate.several => (
+                Place {
+                    root: candidate.name.clone(),
+                    path: vec![Projection::Target],
+                },
+                candidate.target?,
+            ),
+            (CandidateKind::Local { .. }, Some((array, element))) => (array.clone(), *element),
+            _ => return None,
+        };
+        let part = element_part(self.program, element, scale, offset, value_type)?;
+        self.expression(&mut index);
+        place.path.push(Projection::Index(index));
+        place.path.extend(part);
+        Some(place)
+    }
+
     /// Whether the owner `name` holds what a function of the program gave.
     fn given(&self, name: &str) -> bool {
         self.facts.origins.get(name).is_some_and(|(candidate, _)| {
@@ -279,6 +341,27 @@ impl Rewriter<'_> {
     /// exactly a `value_type`.
     fn place(&self, candidate: usize, offset: u64, value_type: ValueType) -> Option<Place> {
         let candidate = &self.candidates[candidate];
+        if candidate.several && matches!(candidate.kind, CandidateKind::Parameter { .. }) {
+            // The element that many sizes on, and the part of it.
+            let target = candidate.target?;
+            let size = self.program.layout(target)?.size;
+            let index = Expression::new(
+                K::Literal(Literal::Fixed {
+                    value: offset.checked_div(size)?.to_string(),
+                    bits: 64,
+                    signedness: crate::Signedness::Unsigned,
+                }),
+                uast_core::Span::EMPTY,
+            );
+            let part = resolve(self.program, target, offset % size, value_type)?;
+            return Some(Place {
+                root: candidate.name.clone(),
+                path: [Projection::Target, Projection::Index(index)]
+                    .into_iter()
+                    .chain(part)
+                    .collect(),
+            });
+        }
         let part = resolve(self.program, candidate.target?, offset, value_type)?;
         Some(match &candidate.kind {
             CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => Place {
@@ -290,6 +373,25 @@ impl Rewriter<'_> {
                 path: place.path.iter().cloned().chain(part).collect(),
             },
         })
+    }
+
+    /// The element type of the run `ty` reaches, when it is a reference
+    /// to one.
+    fn run_of(&self, ty: ValueType) -> Option<ValueType> {
+        let ValueType::Reference(id) = ty else {
+            return None;
+        };
+        let crate::TypeDefinition::Access {
+            target: ValueType::Aggregate(run),
+            ..
+        } = self.program.definition(id)?
+        else {
+            return None;
+        };
+        match self.program.definition(*run)? {
+            crate::TypeDefinition::Run { element } => Some(*element),
+            _ => None,
+        }
     }
 
     /// `e` as the address it was, when it is the address of a variable
@@ -345,9 +447,10 @@ impl Rewriter<'_> {
                 address,
                 ..
             } => {
-                let place = self
-                    .live_origin(address)
-                    .and_then(|(candidate, offset)| self.place(candidate, offset, *value_type));
+                let place = match self.live_origin(address) {
+                    Some((candidate, offset)) => self.place(candidate, offset, *value_type),
+                    None => self.element(address, *value_type),
+                };
                 if let Some(place) = place {
                     *e = read(place, span);
                     return;
@@ -388,6 +491,24 @@ impl Rewriter<'_> {
                     let same = offset == 0 && self.types[candidate] == Some(to);
                     if same {
                         argument.kind = K::Name(self.candidates[candidate].name.clone());
+                        continue;
+                    }
+                    // A run is lent what starts one: a run, the elements
+                    // of an array, or one value.
+                    if self.run_of(to).is_some() {
+                        let from = &self.candidates[candidate];
+                        let place = match (&from.kind, &from.spans) {
+                            (CandidateKind::Local { .. }, Some((array, _))) => array.clone(),
+                            (CandidateKind::Local { place }, None) => place.clone(),
+                            _ => Place {
+                                root: from.name.clone(),
+                                path: vec![Projection::Target],
+                            },
+                        };
+                        argument.kind = K::Borrow {
+                            place,
+                            value_type: to,
+                        };
                         continue;
                     }
                     let target = match self.program.definition(match to {

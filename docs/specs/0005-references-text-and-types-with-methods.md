@@ -94,11 +94,13 @@ keep is that a field of an `Object` is read through the reference with
 
 ### 1.2 View: a run of elements held elsewhere (tranche 3)
 
-`TypeDefinition::View { element, hold }`, reached through
-`ValueType::Reference`: a reference to *N* elements that knows *N*.
-`Index` reads an element, `Length` gives *N*, and both stop the program
-outside the run. Rust: `&[T]`, `&mut [T]`, and with `hold: Owned`,
-`Vec<T>`.
+`TypeDefinition::Run { element }`: values of one type one after another,
+as many as the run has. No variable holds a run; it is the `target` of an
+`Access`, whose reference reaches all of it and knows how many there are.
+`Projection::Index` after `Projection::Target` reaches one element and
+stops the program outside the run. Rust: `&[T]`, `&mut [T]`, and with
+`hold: Owned`, `Vec<T>`. A `Borrow` of an array lends its elements as a
+run, and one of a single value a run of one.
 
 Direct lowering: Go slices; Zig and D slices; Rust slices; C++
 `std::span` and `string_view`; Swift `UnsafeBufferPointer` and
@@ -475,7 +477,7 @@ the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
 
-### 2.4 Views (tranche 3, proposed)
+### 2.4 Views (tranche 3: borrowed views implemented; owned runs and growth proposed)
 
 A pointer used to reach *several* values of one type, one after another,
 is a reference to a **run**: `TypeDefinition::Run { element }`, as many
@@ -547,6 +549,23 @@ count }` is `vec![value; count]`. An element is `p[i as usize]`.
 
 Order of work: (a) the run type and view parameters over arrays and
 single values; (b) owned runs; (c) growth.
+
+**As built (a).** `Program::infer_references` makes a pointer parameter
+a reference to a run when its uses are those above, and uses a pointer
+to an array of its own function, indexed, as the array in place. A
+variable bound to the address of an element (`let q = p + i * size`, as
+a compound assignment computes it once) holds the index instead. A
+parameter that passes what it is given on to a view parameter is one
+itself, so that the run it hands on is the one its own caller gave. What
+is left an address, with its reason: a pointer that is assigned as it
+goes (`*p++`, `Assigned`); one given the middle of an array, or an
+address that is not followed (`CallerAddress`); one whose function is
+exported (`Uncounted`); one stepped by other than its element's size
+(`OutsideTarget`). The evaluator holds a reference to a run as the
+address it starts at and checks each index against the block that
+address lies in: exact for an array or a value that is a variable of its
+own and for an owned run, wider than Rust's check for an array that is a
+part of a record.
 
 ### 2.4b Terminated text (tranche 4, proposed)
 

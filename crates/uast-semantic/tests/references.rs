@@ -313,11 +313,13 @@ fn a_pointer_that_is_kept_returned_or_computed_with_stays_an_address() {
         ("give", FallbackReason::Escapes),
         ("walk", FallbackReason::Assigned),
         ("bytes", FallbackReason::OutsideTarget),
-        ("beyond", FallbackReason::OutsideTarget),
     ] {
         assert_eq!(reasons(&fallbacks, function), vec![reason], "{function}");
         assert_eq!(reference(&program, function, 0), None, "{function}");
     }
+    // Past its first value, it reaches the next of a run of them.
+    assert_eq!(reasons(&fallbacks, "beyond"), vec![]);
+    assert_eq!(run_of(&program, "beyond", 0), Some((I32, false)));
 }
 
 /// A reference needs every call of its function to be known and to pass
@@ -911,4 +913,174 @@ fn an_owner_that_may_hold_nothing_is_moved_into_a_field() {
         "{:?}",
         body[2]
     );
+}
+
+/// What the parameter at `index` of `function` is when it is a reference
+/// to a run: the element type, and whether it writes.
+fn run_of(program: &Program, function: &str, index: usize) -> Option<(ValueType, bool)> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    let ValueType::Reference(id) = f.parameters[index].value_type else {
+        return None;
+    };
+    let TypeDefinition::Access {
+        target: ValueType::Aggregate(run),
+        hold: Hold::Borrowed { mutable },
+        ..
+    } = program.definition(id)?
+    else {
+        return None;
+    };
+    match program.definition(*run)? {
+        TypeDefinition::Run { element } => Some((*element, *mutable)),
+        _ => None,
+    }
+}
+
+/// A pointer loaded from at an index that is not a constant reaches a
+/// run. Its callers decide whether it is a reference to one: each gives
+/// it the start of an array, or one value that is no element of one. The
+/// rules are those of the program, whatever language it was written in.
+#[test]
+fn an_indexed_pointer_is_a_reference_to_a_run() {
+    let cells = ValueType::Aggregate(TypeId(0));
+    let i64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Signed,
+    };
+    // `fn nth(p, i) -> i32 { return p[i] }`, each step `scale` bytes.
+    let nth = |scale: i64| {
+        function(
+            "nth",
+            &[("p", POINTER), ("i", i64_)],
+            I32,
+            vec![ret(load(
+                I32,
+                add(
+                    name("p"),
+                    binary(BinaryOp::Multiply, name("i"), int(scale, 64)),
+                ),
+            ))],
+        )
+    };
+    // `fn main() -> i32 { let xs = [0; 4]; let x = 0; let p = <given>;
+    // return nth(p, 1) }`.
+    let run = |nth: Function, given: Expression, exported: &[&str]| {
+        let mut program = Program {
+            functions: vec![
+                nth,
+                function(
+                    "main",
+                    &[],
+                    I32,
+                    vec![
+                        bind("xs", cells, e(ExpressionKind::Zero(cells))),
+                        bind("x", I32, int(0, 32)),
+                        bind("p", POINTER, given),
+                        ret(call("nth", vec![name("p"), int(1, 64)])),
+                    ],
+                ),
+            ],
+            types: vec![TypeDefinition::Array {
+                element: I32,
+                length: 4,
+            }],
+            ..Program::default()
+        };
+        program
+            .claims
+            .targets
+            .insert("nth".into(), vec![Some(I32), None]);
+        program.claims.exported = exported.iter().map(|n| n.to_string()).collect();
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+    let of = |path: Vec<Projection>| {
+        e(ExpressionKind::Address(Place {
+            root: "xs".into(),
+            path,
+        }))
+    };
+    let lent = |program: &Program| {
+        let Some(Statement::Return { value }) = program.functions[1].body.last() else {
+            panic!("a return");
+        };
+        let ExpressionKind::Call { arguments, .. } = &value.kind else {
+            panic!("a call");
+        };
+        let ExpressionKind::Borrow { place, .. } = &arguments[0].kind else {
+            panic!("a borrow: {:?}", arguments[0]);
+        };
+        place.clone()
+    };
+    let whole = Place {
+        root: "xs".into(),
+        path: vec![],
+    };
+
+    // The array, and the address of its first element: its elements.
+    for given in [of(vec![]), of(vec![Projection::Index(int(0, 64))])] {
+        let (program, fallbacks) = run(nth(4), given, &[]);
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(run_of(&program, "nth", 0), Some((I32, false)));
+        assert_eq!(lent(&program), whole);
+        // The load is a read of the element at the index.
+        let Statement::Return { value } = &program.functions[0].body[0] else {
+            panic!("a return");
+        };
+        assert!(
+            matches!(&value.kind, ExpressionKind::Index { value, index }
+                if matches!(value.kind, ExpressionKind::Target { .. })
+                    && matches!(&index.kind, ExpressionKind::Name(n) if n == "i")),
+            "{value:?}"
+        );
+    }
+
+    // One value: a run of one.
+    let (program, fallbacks) = run(nth(4), address("x"), &[]);
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(run_of(&program, "nth", 0), Some((I32, false)));
+    assert_eq!(lent(&program).root, "x");
+
+    // An element further in has elements before it, which a run starting
+    // there would not have.
+    let (program, fallbacks) = run(nth(4), of(vec![Projection::Index(int(1, 64))]), &[]);
+    assert_eq!(
+        reasons(&fallbacks, "nth"),
+        vec![FallbackReason::CallerAddress]
+    );
+    assert_eq!(run_of(&program, "nth", 0), None);
+
+    // A caller that is not seen gives an address with no count.
+    let (program, fallbacks) = run(nth(4), of(vec![]), &["nth"]);
+    assert_eq!(reasons(&fallbacks, "nth"), vec![FallbackReason::Uncounted]);
+    assert_eq!(run_of(&program, "nth", 0), None);
+
+    // Steps that are not the size of an element reach no element.
+    let (program, fallbacks) = run(nth(2), of(vec![]), &[]);
+    assert_eq!(
+        reasons(&fallbacks, "nth"),
+        vec![FallbackReason::OutsideTarget]
+    );
+    assert_eq!(run_of(&program, "nth", 0), None);
+
+    // The address of an element, kept as an address.
+    let keeping = function(
+        "nth",
+        &[("p", POINTER), ("i", i64_)],
+        I32,
+        vec![
+            bind(
+                "q",
+                POINTER,
+                add(name("p"), binary(BinaryOp::Multiply, name("i"), int(4, 64))),
+            ),
+            bind("r", POINTER, name("q")),
+            ret(load(I32, name("r"))),
+        ],
+    );
+    let (program, fallbacks) = run(keeping, of(vec![]), &[]);
+    assert_eq!(reasons(&fallbacks, "nth"), vec![FallbackReason::Escapes]);
+    assert_eq!(run_of(&program, "nth", 0), None);
 }

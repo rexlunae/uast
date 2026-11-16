@@ -139,6 +139,8 @@ impl Scanner<'_> {
                 mutable: false,
                 nullable: false,
                 takes: false,
+                several: false,
+                spans: None,
             });
         }
         if !self.facts.dynamic {
@@ -221,6 +223,11 @@ impl Scanner<'_> {
                             let value_type = self.facts.type_of(self.program, value);
                             self.note(candidate, PointerUse::Write { offset, value_type });
                         }
+                        None if !reordered(*order)
+                            && self.element_write(
+                                address,
+                                self.facts.type_of(self.program, value),
+                            ) => {}
                         None => {
                             self.through(address);
                             self.expression(address)
@@ -336,6 +343,7 @@ impl Scanner<'_> {
                 .types
                 .get(&place.root)
                 .is_some_and(|root| !within(self.program, *root, &place.path));
+            let spans = self.spans(place, target);
             self.facts
                 .origins
                 .insert(name.to_string(), (self.candidates.len(), 0));
@@ -359,6 +367,8 @@ impl Scanner<'_> {
                 mutable: false,
                 nullable: false,
                 takes: false,
+                several: false,
+                spans,
             });
             return true;
         }
@@ -382,6 +392,8 @@ impl Scanner<'_> {
                 mutable: true,
                 nullable: false,
                 takes: false,
+                several: false,
+                spans: None,
             });
             return true;
         }
@@ -391,7 +403,82 @@ impl Scanner<'_> {
             self.facts.origins.insert(name.to_string(), origin);
             return true;
         }
+        // The address of an element at an index that is not a constant:
+        // the variable stands for the index from here on.
+        if self.facts.types.get(name) == Some(&ValueType::Pointer)
+            && let Some(element) = self.facts.indexed(self.program, value)
+            && !matches!(&element.index.kind, K::Name(n) if self.facts.walked.contains_key(n))
+        {
+            self.expression(&element.index);
+            self.note(
+                element.candidate,
+                PointerUse::Walked {
+                    scale: element.scale,
+                    offset: element.offset,
+                },
+            );
+            self.facts.walked.insert(
+                name.to_string(),
+                (element.candidate, element.scale, element.offset),
+            );
+            return true;
+        }
         false
+    }
+
+    /// The array `place`, of type `target`, is or is the first element
+    /// of, with the type of its elements.
+    fn spans(&self, place: &Place, target: Option<ValueType>) -> Option<(Place, ValueType)> {
+        let element_of = |ty: ValueType| match ty {
+            ValueType::Aggregate(id) => match self.program.definition(id)? {
+                crate::TypeDefinition::Array { element, .. } => Some(*element),
+                _ => None,
+            },
+            _ => None,
+        };
+        let target = target?;
+        if let Some(element) = element_of(target) {
+            return Some((place.clone(), element));
+        }
+        let (last, before) = place.path.split_last()?;
+        let first = matches!(
+            last,
+            Projection::Index(index)
+                if matches!(&index.kind, K::Literal(Literal::Fixed { value, .. }) if value == "0")
+        );
+        let root = *self.facts.types.get(&place.root)?;
+        let array = place_type(self.program, root, before)?;
+        (first && element_of(array) == Some(target)).then(|| {
+            (
+                Place {
+                    root: place.root.clone(),
+                    path: before.to_vec(),
+                },
+                target,
+            )
+        })
+    }
+
+    /// Notes the store of a `value_type` at `address` of the candidate
+    /// whose run it is an element of, when it is one at an index that is
+    /// not a constant.
+    fn element_write(&mut self, address: &Expression, value_type: Option<ValueType>) -> bool {
+        let Some(element) = self.facts.indexed(self.program, address) else {
+            return false;
+        };
+        if !matches!(&element.index.kind, K::Name(n) if self.facts.walked.contains_key(n)) {
+            self.expression(&element.index);
+        }
+        let (scale, offset) = (element.scale, element.offset);
+        self.note(
+            element.candidate,
+            PointerUse::ElementWrite {
+                scale,
+                offset,
+                value_type,
+            },
+        );
+        true
     }
 
     /// What `name`, bound to `value`, is declared to point at, when `value`
@@ -522,6 +609,9 @@ impl Scanner<'_> {
         if let Some((candidate, _)) = self.facts.origins.get(&place.root).copied() {
             self.note(candidate, PointerUse::Escape);
         }
+        if let Some((candidate, _, _)) = self.facts.walked.get(&place.root).copied() {
+            self.note(candidate, PointerUse::Escape);
+        }
         for index in crate::names::indices(place) {
             self.expression(index);
         }
@@ -531,6 +621,10 @@ impl Scanner<'_> {
         match &e.kind {
             K::Name(name) => {
                 if let Some((candidate, _)) = self.facts.origins.get(name).copied() {
+                    self.note(candidate, PointerUse::Escape);
+                }
+                // The address an index stands for, used as an address.
+                if let Some((candidate, _, _)) = self.facts.walked.get(name).copied() {
                     self.note(candidate, PointerUse::Escape);
                 }
             }
@@ -549,7 +643,30 @@ impl Scanner<'_> {
                         value_type: *value_type,
                     },
                 ),
-                None => self.expression(address),
+                None => {
+                    let read = (!reordered(*order))
+                        .then(|| self.facts.indexed(self.program, address))
+                        .flatten();
+                    match read {
+                        Some(element) => {
+                            if !matches!(
+                                &element.index.kind,
+                                K::Name(n) if self.facts.walked.contains_key(n)
+                            ) {
+                                self.expression(&element.index);
+                            }
+                            self.note(
+                                element.candidate,
+                                PointerUse::ElementRead {
+                                    scale: element.scale,
+                                    offset: element.offset,
+                                    value_type: *value_type,
+                                },
+                            );
+                        }
+                        None => self.expression(address),
+                    }
+                }
             },
             K::Call {
                 function,

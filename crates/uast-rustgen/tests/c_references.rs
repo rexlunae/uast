@@ -470,3 +470,60 @@ fn a_field_that_holds_one_allocation_owns_it() {
         assert!(!main.contains(&format!("unsafe fn {safe}")), "{main}");
     }
 }
+
+/// A pointer that is indexed reaches a run of values, as many as what it
+/// was given has: a slice, lent the caller's array whole or one value as
+/// a run of one. No count is inferred: the index is checked where it is
+/// used. Given the middle of an array, or moved along, it stays an
+/// address.
+#[test]
+fn indexed_pointers_are_slices() {
+    let main = same_exit_status("views", include_str!("c/views.c"));
+    for expected in [
+        "fn sum ( mut xs : & [ i32 ] , mut n : u64 ) -> i64",
+        "total = total . wrapping_add ( xs [ ( i as i64 ) as usize ] as i64 ) ;",
+        // A compound assignment computes the element's address once: the
+        // variable that held it holds the index.
+        "fn scale ( mut xs : & mut [ i32 ] , mut n : i32 , mut by : i32 )",
+        "let mut __a1 : i64 = i as i64 ; xs [ __a1 as usize ] = xs [ __a1 as usize ] . wrapping_mul ( by ) ;",
+        // Handed on as it is, and lent again to read.
+        "fn scaled_sum ( mut xs : & mut [ i32 ] , mut n : i32 , mut by : i32 ) -> i64 { scale ( xs , n , by ) ; return sum ( & * xs , n as u64 ) ; }",
+        // Records, by their fields.
+        "fn area ( mut ps : & mut [ point ] , mut n : i32 ) -> i64",
+        "ps [ __a1 as usize ] . x = ps [ __a1 as usize ] . x . wrapping_add ( 1i32 ) ;",
+        // Bytes, where the index is not scaled.
+        "fn checksum ( mut bytes : & [ u8 ] , mut n : u64 ) -> u32",
+        "bytes [ ( i as i64 ) as usize ]",
+        // Constant indices.
+        "fn first_two ( mut xs : & [ i32 ] ) -> i32 { return xs [ 0u64 as usize ] . wrapping_add ( xs [ 1u64 as usize ] ) ; }",
+        // One that may be null.
+        "fn sum_or ( mut xs : Option < & [ i32 ] > , mut n : u64 , mut otherwise : i64 ) -> i64 { if ! xs . is_some ( ) { return otherwise ; }",
+        // The array of the function itself, used in place.
+        "cells [ __a1 as usize ] = cells [ __a1 as usize ] . wrapping_add ( i ) ;",
+        // The callers: an array whole (named, or by its first element),
+        // one value, and null.
+        "scaled_sum ( & mut a [ .. ] , 4i32 , 3i32 )",
+        "sum ( core :: slice :: from_ref ( & one ) , 1u64 )",
+        "sum ( & a [ .. ] , 2u64 )",
+        "area ( & mut ps [ .. ] , 2i32 )",
+        "sum_or ( None , 0u64 , 2i64 )",
+        "sum_or ( Some ( & a [ .. ] ) , 1u64 , 0i64 )",
+        // Addresses still.
+        "unsafe fn tail ( mut xs : * mut u8 , mut n : u64 ) -> i64",
+        "unsafe fn walk ( mut xs : * mut u8 , mut end : * mut u8 ) -> i64",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in [
+        "sum",
+        "scale",
+        "scaled_sum",
+        "area",
+        "checksum",
+        "first_two",
+        "sum_or",
+        "local",
+    ] {
+        assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
+    }
+}
