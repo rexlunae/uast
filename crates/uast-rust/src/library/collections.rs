@@ -576,6 +576,31 @@ pub(crate) fn list_method(
             *list.borrow_mut() = v;
             Value::None
         }
+        "copy_from_slice" | "clone_from_slice" => {
+            let from = match deref(&a0) {
+                Value::List(l) => l.borrow().clone(),
+                Value::Tuple(t) => t.to_vec(),
+                Value::Bytes(b) => b.iter().map(|x| Value::Int(*x as i128)).collect(),
+                other => return Err(wrong(i, format!("copying from a {}", other.kind_name()))),
+            };
+            let n = list.borrow().len();
+            if from.len() != n {
+                return Err(panic(format!(
+                    "source slice length ({}) does not match destination slice length ({n})",
+                    from.len()
+                )));
+            }
+            let mut v = vec![];
+            for x in &from {
+                v.push(if name == "copy_from_slice" {
+                    crate::library::compare::copy_value(i, x)?
+                } else {
+                    clone_value(i, x)?
+                });
+            }
+            *list.borrow_mut() = v;
+            Value::None
+        }
         "fill" => {
             let n = list.borrow().len();
             let mut v = vec![];
@@ -913,4 +938,41 @@ pub(crate) fn entry_method(
         "key" => k.clone(),
         _ => return Err(wrong(i, format!("an entry has no method {name}"))),
     })
+}
+
+/// `container[range].method(...)`: the method of the slice, which writes
+/// what it changes back into `container`'s elements in the range.
+pub(crate) fn slice_method(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let mut positional = a.positional;
+    if positional.len() < 3 {
+        return Err(wrong(i, "a slice method without its slice"));
+    }
+    let rest = positional.split_off(3);
+    let method = text(&positional[0]).unwrap_or_default();
+    let container = deref(&positional[1]);
+    let at = deref(&positional[2]);
+    let Value::List(list) = &container else {
+        // What holds no elements to write back (bytes, text) has its
+        // slice's method called as reading it would.
+        let part = index(i, Arguments::new(vec![container.clone(), at]))?;
+        let f = i.member(&part, &method)?;
+        return i.call(&f, Arguments::new(rest));
+    };
+    let len = list.borrow().len();
+    let Some((x, y)) = byte_range(&at, len) else {
+        return Err(wrong(i, "a bad range"));
+    };
+    if x > y || y > len {
+        return Err(panic(format!(
+            "range end index {y} out of range for slice of length {len}"
+        )));
+    }
+    let part = Value::list(list.borrow()[x..y].to_vec());
+    let f = i.member(&part, &method)?;
+    let result = i.call(&f, Arguments::new(rest))?;
+    if let Value::List(changed) = &part {
+        let changed = changed.borrow().clone();
+        list.borrow_mut().splice(x..y, changed);
+    }
+    Ok(result)
 }

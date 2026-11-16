@@ -154,7 +154,7 @@ impl Lowering<'_> {
                 let text = format!("match {} {{ {} => true, _ => false }}", value.text, pattern);
                 self.reread_expr(n, &text, None)?
             }
-            "cfg" => call("$cfg", vec![string(inner.trim(), span)], span),
+            "cfg" => self.cfg_value(inner.trim(), span),
             "env" => {
                 let Some(first) = arguments.first() else {
                     return self.unsupported(n, "the env!");
@@ -213,7 +213,7 @@ impl Lowering<'_> {
                 let text = format!("({inner})?");
                 self.reread_expr(n, &text, hint)?
             }
-            _ => match self.s.macros.get(&name_).cloned() {
+            _ => match self.find_macro(&segments, 0) {
                 Some(rules) => {
                     let expansion = rules
                         .expand(&inner)
@@ -398,8 +398,51 @@ impl Lowering<'_> {
             .ok_or_else(|| self.error(n, "a macro definition without rules"))?;
         let rules = super::macro_rules::MacroRules::parse(body.trim_end_matches(';'))
             .map_err(|e| self.error(n, &format!("macro {name}: {e}")))?;
-        self.s.macros.insert(name, std::rc::Rc::new(rules));
+        let rules = rules.made_in(self.s.krate.as_deref());
+        self.s
+            .macros
+            .insert((self.s.krate.clone(), name), std::rc::Rc::new(rules));
         Ok(())
+    }
+
+    /// The `macro_rules!` macro a path names (`m`, `crate::m`, `log::m`,
+    /// or `m` brought in by `use log::m`): the crate's own, or a
+    /// dependency's when the path goes through it. Unqualified and not
+    /// the crate's, the crate's root's, then the first dependency's
+    /// (`#[macro_use]`). `depth` counts the `use`s followed.
+    pub fn find_macro(
+        &self,
+        segments: &[String],
+        depth: usize,
+    ) -> Option<std::rc::Rc<super::macro_rules::MacroRules>> {
+        let name = segments.last()?;
+        let krate = match segments.first().map(String::as_str) {
+            _ if segments.len() == 1 => {
+                if depth < 16
+                    && let Some(super::Binding::Alias(path)) = self.binding(name)
+                    && path.as_slice() != segments
+                    && let Some(found) = self.find_macro(path, depth + 1)
+                {
+                    return Some(found);
+                }
+                None
+            }
+            Some("crate" | "self" | "super") => Some(self.s.krate.clone()),
+            Some(first) if self.s.dependencies.iter().any(|(d, _)| d == first) => {
+                Some(Some(first.to_string()))
+            }
+            _ => None,
+        };
+        let get = |krate: Option<String>| self.s.macros.get(&(krate, name.clone())).cloned();
+        match krate {
+            Some(krate) => get(krate),
+            None => get(self.s.krate.clone()).or_else(|| get(None)).or_else(|| {
+                self.s
+                    .dependencies
+                    .iter()
+                    .find_map(|(d, _)| get(Some(d.clone())))
+            }),
+        }
     }
 
     /// A macro invoked where items are: its expansion's items.
@@ -411,12 +454,9 @@ impl Lowering<'_> {
     ) -> R<()> {
         let t = self.t;
         let macro_node = t.required(n, "macro")?;
-        let name_ = self
-            .segments(macro_node)?
-            .last()
-            .cloned()
-            .unwrap_or_default();
-        let Some(rules) = self.s.macros.get(&name_).cloned() else {
+        let segments = self.segments(macro_node)?;
+        let name_ = segments.last().cloned().unwrap_or_default();
+        let Some(rules) = self.find_macro(&segments, 0) else {
             return self.unsupported(n, "the macro");
         };
         let tokens = t

@@ -332,6 +332,16 @@ pub(crate) fn hash(v: &Value) -> u64 {
 /// `value.clone()`: a copy holding copies, sharing nothing that can
 /// change with the original (but what an `Rc` shares).
 pub(crate) fn clone_value(i: &mut Interpreter, v: &Value) -> Result<Value, Exception> {
+    cloned(i, v, true)
+}
+
+/// A `Copy` value copied: as [`clone_value`] copies it, without any
+/// `clone` of the program's, which a copy never calls.
+pub(crate) fn copy_value(i: &mut Interpreter, v: &Value) -> Result<Value, Exception> {
+    cloned(i, v, false)
+}
+
+fn cloned(i: &mut Interpreter, v: &Value, own_clone: bool) -> Result<Value, Exception> {
     if v.opaque::<Shared>().is_some() {
         return Ok(v.clone());
     }
@@ -344,19 +354,19 @@ pub(crate) fn clone_value(i: &mut Interpreter, v: &Value) -> Result<Value, Excep
             let items = l.borrow().clone();
             let mut out = Vec::with_capacity(items.len());
             for x in &items {
-                out.push(clone_value(i, x)?);
+                out.push(cloned(i, x, own_clone)?);
             }
             Value::list(out)
         }
         Value::Tuple(t) => {
             let mut out = Vec::with_capacity(t.len());
             for x in t.iter() {
-                out.push(clone_value(i, x)?);
+                out.push(cloned(i, x, own_clone)?);
             }
             Value::tuple(out)
         }
         Value::Object(o) => {
-            if let Some(f) = own(&v, "clone") {
+            if own_clone && let Some(f) = own(&v, "clone") {
                 return i.call(&f, Arguments::new(vec![v.clone()]));
             }
             let copy = i.allocate(&o.class);
@@ -367,7 +377,7 @@ pub(crate) fn clone_value(i: &mut Interpreter, v: &Value) -> Result<Value, Excep
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             for (k, x) in fields {
-                let x = clone_value(i, &x)?;
+                let x = cloned(i, &x, own_clone)?;
                 if let (Value::Object(c), Some(k)) = (&copy, text(&k)) {
                     c.fields.borrow_mut().insert_str(&k, x);
                 }
@@ -383,7 +393,7 @@ pub(crate) fn clone_value(i: &mut Interpreter, v: &Value) -> Result<Value, Excep
                 m.copy(i)?
             } else if let Some(c) = o.downcast_ref::<Cell>() {
                 let inner = c.0.borrow().clone();
-                let inner = clone_value(i, &inner)?;
+                let inner = cloned(i, &inner, own_clone)?;
                 Value::Opaque(Rc::new(Cell(std::cell::RefCell::new(inner))))
             } else if let Some(e) = o.downcast_ref::<IoError>() {
                 Value::Opaque(Rc::new(IoError {

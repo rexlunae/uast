@@ -55,7 +55,7 @@ impl Interpreter {
             };
             if let Some(receiver) = receiver
                 && !self.reads_every_member(object)
-                && !object.fields.borrow().has_str(name)
+                && (!object.fields.borrow().has_str(name) || self.host().methods_before_fields())
             {
                 return Ok(Callee::Method { receiver, function });
             }

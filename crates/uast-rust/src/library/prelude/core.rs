@@ -518,6 +518,10 @@ impl Location {
     pub fn column(&self) -> u32 {
         self.at_column
     }
+    // Where the evaluator says code is written.
+    pub fn __at(file: &str, line: u32, column: u32) -> Location {
+        Location { at_file: file.to_string(), at_line: line, at_column: column }
+    }
 }
 
 impl std::fmt::Display for Location {

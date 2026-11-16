@@ -49,6 +49,23 @@ const TYPED_FUNCTIONS: &[&str] = &[
 ];
 
 /// `Option` methods that change the place they are called on.
+/// The methods of a slice that change its elements.
+const SLICE_WRITERS: &[&str] = &[
+    "copy_from_slice",
+    "clone_from_slice",
+    "fill",
+    "reverse",
+    "sort",
+    "sort_unstable",
+    "sort_by",
+    "sort_unstable_by",
+    "sort_by_key",
+    "sort_unstable_by_key",
+    "swap",
+    "rotate_left",
+    "rotate_right",
+];
+
 const PLACE_METHODS: &[&str] = &[
     "take",
     "replace",
@@ -433,6 +450,21 @@ impl Lowering<'_> {
                 arguments.extend(self.arguments(arguments_node)?);
                 return Ok(invoke(name("$option_method", span), arguments, span));
             }
+            // A method that changes a slice of a container
+            // (`buf[..n].copy_from_slice(b)`) changes the container.
+            if SLICE_WRITERS.contains(&method.as_str())
+                && t.kind(receiver_node) == "index_expression"
+                && let [container, at] = t.children(receiver_node)[..]
+                && t.kind(at) == "range_expression"
+            {
+                let mut arguments = vec![
+                    Argument::Positional(string(&method, span)),
+                    Argument::Positional(self.expr(container)?),
+                    Argument::Positional(self.expr(at)?),
+                ];
+                arguments.extend(self.arguments(arguments_node)?);
+                return Ok(invoke(name("$slice_method", span), arguments, span));
+            }
             let receiver = self.expr_hinted(receiver_node, receiver_hint.as_deref())?;
             let mut arguments = self.arguments(arguments_node)?;
             if TYPED.contains(&method.as_str())
@@ -463,9 +495,34 @@ impl Lowering<'_> {
                 let wanted = wanted.unwrap_or_default();
                 return Ok(call("$default", vec![string(&wanted, span)], span));
             }
+            if self
+                .names_location_caller(segments)
+                .map_err(|m| self.error(n, &m))?
+            {
+                return Ok(self.caller_location(n));
+            }
         }
         let callee_value = self.expr(callee)?;
+        // `(record.level)()` calls what the field holds, not the method:
+        // the field is read as a value, where it is, and what it holds is
+        // called.
+        let callee_value = if t.kind(callee) == "parenthesized_expression"
+            && matches!(callee_value.kind, K::Field { .. })
+        {
+            call("$held", vec![callee_value], span)
+        } else {
+            callee_value
+        };
         let mut arguments = self.arguments(arguments_node)?;
+        let tracked = match &segments {
+            Some(segments) => self
+                .calls_tracked(segments)
+                .map_err(|m| self.error(n, &m))?,
+            None => false,
+        };
+        if tracked {
+            arguments.push(Argument::Keyword("$caller".into(), self.caller_location(n)));
+        }
         if let Some(segments) = &segments
             && let Some(last) = segments.last()
             && TYPED_FUNCTIONS.contains(&last.as_str())
@@ -627,9 +684,17 @@ impl Lowering<'_> {
     }
 
     fn closure(&mut self, n: NodeId) -> R<Expression> {
+        let unique = self.fresh("closure");
+        // A closure's `Location::caller()` is its own place.
+        let tracking = std::mem::replace(&mut self.s.tracking, false);
+        let made = self.closure_tracked(n, unique);
+        self.s.tracking = tracking;
+        made
+    }
+
+    fn closure_tracked(&mut self, n: NodeId, unique: String) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
-        let unique = self.fresh("closure");
         let parameters_node = t.required(n, "parameters")?;
         let body = t.required(n, "body")?;
         let returns = t.field(n, "return_type").map(|r| t.text(r).to_string());
@@ -707,6 +772,10 @@ impl Lowering<'_> {
         let mut base = none(span);
         if let Some(body) = t.field(n, "body") {
             for f in t.children(body) {
+                // A field configured out is not given.
+                if self.configured_out(&self.cfg_within(f)) {
+                    continue;
+                }
                 match t.kind(f) {
                     "field_initializer" => {
                         let member = raw(t.text(t.required(f, "field")?));

@@ -208,6 +208,10 @@ pub(crate) fn registered_name(written: &str) -> String {
         return "slice".into();
     }
     if w.starts_with('(') {
+        // `()` is no tuple when the program runs, but nothing.
+        if w.chars().filter(|c| !c.is_whitespace()).eq("()".chars()) {
+            return "()".into();
+        }
         return "tuple".into();
     }
     let w = w.split('<').next().unwrap_or(w);

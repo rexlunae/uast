@@ -204,6 +204,11 @@ pub fn default_cfg() -> Vec<(String, Option<String>)> {
 }
 
 impl Host for RustHost {
+    /// `record.level()` is the method `level`, whatever field is named so.
+    fn methods_before_fields(&mut self) -> bool {
+        true
+    }
+
     fn global(&mut self, name: &str) -> Option<Value> {
         crate::library::globals::global(self, name)
     }

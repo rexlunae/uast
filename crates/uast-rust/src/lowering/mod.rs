@@ -61,10 +61,64 @@ pub fn lower_crate_for(
     files: &mut dyn FnMut(&str) -> Option<String>,
     cfg: Option<&[(String, Option<String>)]>,
 ) -> R<Program> {
+    lower_crates(root, &[], files, cfg)
+}
+
+/// A crate the crate being lowered depends on: the name it is known by
+/// (`log`, as in `log::info!` and `use log::Level`), its root file, and
+/// the Cargo features it is built with.
+#[derive(Debug, Clone)]
+pub struct Dependency {
+    pub name: String,
+    pub root: SourceFile,
+    pub features: Vec<String>,
+}
+
+/// Lowers a crate as [`lower_crate_for`] does, with the crates it depends
+/// on in one program: each dependency's items are a module named as the
+/// crate is, bound before the crate's own, so a path through it
+/// (`log::Level`) and a `$crate` in its macros reach it. A dependency may
+/// name the ones listed before it. Its features hold in its own `cfg`
+/// (`feature = "std"`), when the settings are known.
+pub fn lower_crates(
+    root: &SourceFile,
+    dependencies: &[Dependency],
+    files: &mut dyn FnMut(&str) -> Option<String>,
+    cfg: Option<&[(String, Option<String>)]>,
+) -> R<Program> {
     let mut sources = vec![];
+    let mut crates = vec![];
+    for dependency in dependencies {
+        let own = cfg.map(|cfg| {
+            // A crate's features are its own: the root's are not its.
+            let mut own: Vec<_> = cfg
+                .iter()
+                .filter(|(k, _)| k != "feature")
+                .cloned()
+                .collect();
+            own.extend(
+                dependency
+                    .features
+                    .iter()
+                    .map(|f| ("feature".to_string(), Some(f.clone()))),
+            );
+            own
+        });
+        let mut root = dependency.root.clone();
+        root.owns_directory = true;
+        load(
+            root,
+            vec![dependency.name.clone()],
+            files,
+            own.as_deref(),
+            &mut sources,
+        )?;
+        crates.push((dependency.name.clone(), own));
+    }
     load(root.clone(), vec![], files, cfg, &mut sources)?;
     let mut state = State {
         cfg: cfg.map(<[_]>::to_vec),
+        dependencies: crates,
         ..State::default()
     };
     // Every module's names first, so a `use` can name what a later module

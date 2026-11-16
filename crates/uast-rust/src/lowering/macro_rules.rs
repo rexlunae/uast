@@ -441,7 +441,8 @@ fn transcribe(
                     i += 2;
                 }
                 Some(Tree::Ident(name)) if name == "crate" => {
-                    out.push(Tree::Ident("crate".into()));
+                    // Named by the crate the macro is in, once expanded.
+                    out.push(Tree::Ident("$crate".into()));
                     i += 2;
                 }
                 Some(Tree::Group('(', inner)) => {

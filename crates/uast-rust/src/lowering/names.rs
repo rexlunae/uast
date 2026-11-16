@@ -31,6 +31,11 @@ impl Lowering<'_> {
     }
 
     pub fn bind_alias(&mut self, name: &str, path: Vec<String>) {
+        if let Some(reexports) = &mut self.s.reexports
+            && name != "_"
+        {
+            reexports.push((name.to_string(), path.clone()));
+        }
         if let Some(types) = self.s.types.last_mut() {
             types.insert(name.to_string(), Binding::Alias(path.clone()));
         }
@@ -48,7 +53,7 @@ impl Lowering<'_> {
         result
     }
 
-    fn binding(&self, name: &str) -> Option<&Binding> {
+    pub(crate) fn binding(&self, name: &str) -> Option<&Binding> {
         self.s.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 
