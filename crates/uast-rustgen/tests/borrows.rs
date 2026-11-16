@@ -1195,3 +1195,112 @@ fn a_function_that_releases_what_it_is_passed_takes_it() {
         "{fallbacks:?}"
     );
 }
+
+/// A function that returns null where it made nothing gives an owner or
+/// none, and one that ends what it is passed when something is there
+/// takes one: a constructor that may fail and a destructor that allows
+/// for it, in any language. `run` gives 27.
+#[test]
+fn an_owner_that_may_hold_nothing_is_given_and_taken() {
+    let obtain = || {
+        call(
+            "obtain",
+            vec![e(ExpressionKind::Literal(Literal::Fixed {
+                value: "16".into(),
+                bits: 64,
+                signedness: Signedness::Unsigned,
+            }))],
+        )
+    };
+    let make = function(
+        "make",
+        &[("k", I64)],
+        POINTER,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Less, name("k"), int(0, 64)),
+                then_body: vec![ret(null())],
+                else_body: vec![],
+            },
+            bind("m", POINTER, obtain()),
+            store(add(name("m"), int(8, 64)), name("k")),
+            ret(name("m")),
+        ],
+    );
+    let finish = function(
+        "finish",
+        &[("f", POINTER)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, name("f"), null()),
+                then_body: vec![ret(int(5, 32))],
+                else_body: vec![],
+            },
+            bind(
+                "r",
+                I32,
+                convert(I32, load(I64, add(name("f"), int(8, 64)))),
+            ),
+            Statement::Evaluate {
+                value: call("dispose", vec![name("f")]),
+            },
+            ret(name("r")),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("p", POINTER, call("make", vec![int(22, 64)])),
+            bind("q", POINTER, call("make", vec![int(-1, 64)])),
+            bind("first", I32, call("finish", vec![name("p")])),
+            ret(add(name("first"), call("finish", vec![name("q")]))),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![make, finish, run],
+        types: vec![pair()],
+        declarations: vec![
+            declared("obtain", &[("size", U64)], POINTER),
+            declared("dispose", &[("p", POINTER)], ValueType::Unit),
+        ],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("finish".into(), vec![Some(PAIR)]);
+    for (function, variable) in [("make", "m"), ("run", "p"), ("run", "q")] {
+        claims
+            .locals
+            .entry(function.into())
+            .or_default()
+            .insert(variable.into(), PAIR);
+    }
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "perhaps");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn make ( mut k : i64 ) -> Option < Box < pair > > { if k < 0i64 { return None ; }",
+        "let mut m : Box < pair > = Box :: new ( pair { a : 0i16 , b : 0i64 } ) ;",
+        "return Some ( m ) ;",
+        "fn finish ( mut f : Option < Box < pair > > ) -> i32 { if f . is_none ( ) { return 5i32 ; }",
+        "drop ( f ) ;",
+        "let mut q : Option < Box < pair > > = make ( - 1i64 ) ;",
+        "finish ( q )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}

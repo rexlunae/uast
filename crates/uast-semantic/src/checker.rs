@@ -777,6 +777,22 @@ impl<'a> Checker<'a> {
                     // float, or a float's truncated and cut to the width.
                     (T::Boolean | T::Integer | T::Fixed { .. }, T::Float) => true,
                     (T::Float, T::Integer | T::Fixed { .. }) => true,
+                    // A reference that is never null, as one that may be.
+                    (T::Reference(from), T::Reference(to)) => matches!(
+                        (self.program.definition(from), self.program.definition(to)),
+                        (
+                            Some(TypeDefinition::Access {
+                                target: have,
+                                hold: held,
+                                nullable: false,
+                            }),
+                            Some(TypeDefinition::Access {
+                                target: want,
+                                hold: wanted,
+                                nullable: true,
+                            }),
+                        ) if have == want && held == wanted
+                    ),
                     _ => false,
                 };
                 if !allowed {

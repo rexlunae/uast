@@ -1,3 +1,4 @@
+use super::ReturnSource;
 use crate::{BinaryOp, Expression, ExpressionKind as K, Literal, Program, UnaryOp, ValueType};
 use std::collections::HashMap;
 
@@ -14,14 +15,42 @@ pub(crate) struct FunctionFacts {
     /// Whether the function holds statements or expressions only an
     /// evaluator runs, which are not looked into.
     pub(crate) dynamic: bool,
-    /// What each `Return` of the function gives: the owner it names, or
-    /// none for anything else.
-    pub(crate) returns: Vec<Option<usize>>,
+    /// What each `Return` of the function gives.
+    pub(crate) returns: Vec<ReturnSource>,
     /// How many calls the function makes of each function, by name.
     pub(crate) called: HashMap<String, usize>,
 }
 
 impl FunctionFacts {
+    /// The candidate a comparison tests for null, and whether the
+    /// comparison holds when it is null, when `condition` is one.
+    pub(crate) fn null_test(&self, condition: &Expression) -> Option<(usize, bool)> {
+        if let K::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } = &condition.kind
+        {
+            return self
+                .null_test(operand)
+                .map(|(candidate, null)| (candidate, !null));
+        }
+        let K::Binary {
+            op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
+            left,
+            right,
+        } = &condition.kind
+        else {
+            return None;
+        };
+        let (name, other) = match (&left.kind, &right.kind) {
+            (K::Name(name), _) => (name, right),
+            (_, K::Name(name)) => (name, left),
+            _ => return None,
+        };
+        let (candidate, offset) = self.origins.get(name).copied()?;
+        (offset == 0 && super::is_null(other)).then_some((candidate, *op == BinaryOp::Equal))
+    }
+
     pub(crate) fn bound_once(&self, name: &str) -> bool {
         self.bound.get(name) == Some(&1)
     }

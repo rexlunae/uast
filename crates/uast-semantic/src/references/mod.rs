@@ -19,6 +19,7 @@ mod candidate_kind;
 mod flow;
 mod function_facts;
 mod pointer_use;
+mod return_source;
 mod rewriter;
 mod scanner;
 
@@ -29,6 +30,7 @@ use candidate_kind::CandidateKind;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use pointer_use::PointerUse;
+use return_source::ReturnSource;
 use rewriter::Rewriter;
 use scanner::Scanner;
 
@@ -85,6 +87,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             unknown_calls: vec![],
             checked: vec![],
             claims,
+            labels: false,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);
@@ -212,7 +215,13 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             following(body, &candidates[number].name)
         };
         let followed = rest.and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named));
-        let taken = !candidates[number].takes || crate::life::Life::always(body, &moves);
+        let absent = |e: &Expression| {
+            facts[function]
+                .null_test(e)
+                .filter(|(tested, _)| *tested == number)
+                .map(|(_, null)| null)
+        };
+        let taken = !candidates[number].takes || crate::life::Life::always(body, &moves, &absent);
         if followed.is_none() || !taken {
             candidates[number].kill(FallbackReason::Released);
         }
@@ -270,6 +279,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     // Where a function's callers are not known, two of its references may
     // be given one value, which only a look at how each is used can rule
     // out; what that finds wanting falls, and the rest is found again.
+    let mut nullable_givers: HashSet<String>;
     loop {
         for candidate in &mut candidates {
             candidate.mutable = false;
@@ -279,7 +289,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         // candidates whose every use is a reference's.
         loop {
             let mut changed = false;
-            let giving = givers(program, &candidates, &facts, &unseen);
+            let giving = givers(program, &candidates, &facts, &unseen, claims);
             for number in 0..candidates.len() {
                 if !candidates[number].live() {
                     continue;
@@ -322,7 +332,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                                     |(have, want)| resolve(program, have, *offset, want).is_some(),
                                 )
                         }
-                        Some(ArgumentSource::Null) => !takes,
+                        Some(ArgumentSource::Null) => true,
                         Some(ArgumentSource::Other) | None => false,
                     };
                     if !known {
@@ -389,7 +399,8 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
             let unproven = parameter && exported && !entered[number];
             // An owner writes what it owns, and what a call that allocates
-            // gave it is there: a test of it for null finds it is not.
+            // gave it is there: a test of it for null finds it is not. One
+            // that may hold nothing is found below, by what it is given.
             let owner = candidate.owns();
             candidates[number].mutable = mutable || owner;
             candidates[number].nullable = !owner && (tested || unproven);
@@ -403,11 +414,23 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                 }
             }
         }
+        let giving = givers(program, &candidates, &facts, &unseen, claims);
         loop {
             let mut changed = false;
+            // A function that gives an owner gives none where it returns
+            // null, or an owner that may hold nothing; what a call of it
+            // binds may hold nothing then.
+            nullable_givers = null_givers(program, &candidates, &facts, &giving);
             for number in 0..candidates.len() {
                 if !candidates[number].live() {
                     continue;
+                }
+                if let CandidateKind::Owner { giver: Some(giver) } = &candidates[number].kind
+                    && nullable_givers.contains(giver)
+                    && !candidates[number].nullable
+                {
+                    candidates[number].nullable = true;
+                    changed = true;
                 }
                 for pointer_use in candidates[number].uses.clone() {
                     let PointerUse::Pass {
@@ -422,6 +445,20 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     let Some(to) = parameter(&parameters, &callee, index) else {
                         continue;
                     };
+                    // What holds an owner that may hold nothing hands that
+                    // on: moved, to a parameter that takes it, or lent, as
+                    // a reference that may be null, where no test has
+                    // found it there.
+                    if candidates[number].owns() {
+                        let hands_on = candidates[number].nullable
+                            && offset == 0
+                            && (candidates[to].takes || !checked);
+                        if hands_on && !candidates[to].nullable {
+                            candidates[to].nullable = true;
+                            changed = true;
+                        }
+                        continue;
+                    }
                     let parameter =
                         matches!(candidates[number].kind, CandidateKind::Parameter { .. });
                     if !parameter {
@@ -544,9 +581,12 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         types[number] = Some(access(program, target, hold, candidate.nullable));
     }
     // What each function that gives an owner returns.
-    let given: HashMap<String, ValueType> = givers(program, &candidates, &facts, &unseen)
+    let given: HashMap<String, ValueType> = givers(program, &candidates, &facts, &unseen, claims)
         .into_iter()
-        .map(|(name, target)| (name, access(program, target, Hold::Owned, false)))
+        .map(|(name, target)| {
+            let nullable = nullable_givers.contains(&name);
+            (name, access(program, target, Hold::Owned, nullable))
+        })
         .collect();
     let parameter_types: HashMap<(String, usize), ValueType> = parameters
         .iter()
@@ -571,6 +611,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             types: &types,
             parameters: &parameter_types,
             roles: &claims.roles,
+            returns: given.get(&function.name).copied(),
         };
         function.body = rewriter.block(std::mem::take(&mut function.body));
         if let Some(ty) = given.get(&function.name) {
@@ -670,18 +711,22 @@ fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) ->
 
 /// The functions that give an owner, with what it owns: those that return
 /// an address, whose every `Return` names an owner of theirs that stands,
-/// all of one target, and whose every call, all of them seen, binds an
-/// owner that stands.
+/// all of one target, or is of null where another names one, and whose
+/// every call, all of them seen, binds an owner that stands. A function
+/// that callers outside the program may call gives none: what such a
+/// caller does with the address is not known.
 fn givers(
     program: &Program,
     candidates: &[Candidate],
     facts: &[FunctionFacts],
     unseen: &HashSet<&str>,
+    claims: &Claims,
 ) -> HashMap<String, ValueType> {
     let mut giving = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         if function.return_type != ValueType::Pointer
             || unseen.contains(function.name.as_str())
+            || claims.exported.contains(&function.name)
             || facts[index].returns.is_empty()
         {
             continue;
@@ -689,8 +734,12 @@ fn givers(
         let returned: Option<Vec<ValueType>> = facts[index]
             .returns
             .iter()
-            .map(|owner| {
-                let owner = &candidates[(*owner)?];
+            .filter(|source| **source != ReturnSource::Null)
+            .map(|source| {
+                let ReturnSource::Owner(owner) = source else {
+                    return None;
+                };
+                let owner = &candidates[*owner];
                 owner.target.filter(|_| owner.live())
             })
             .collect();
@@ -715,6 +764,31 @@ fn givers(
         }
     }
     giving
+}
+
+/// Those of the functions that give an owner (`giving`) which may give
+/// none: one of their `Return`s is of null, or of an owner that may hold
+/// nothing.
+fn null_givers(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &[FunctionFacts],
+    giving: &HashMap<String, ValueType>,
+) -> HashSet<String> {
+    program
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(index, function)| {
+            giving.contains_key(&function.name)
+                && facts[*index].returns.iter().any(|source| match source {
+                    ReturnSource::Null => true,
+                    ReturnSource::Owner(owner) => candidates[*owner].nullable,
+                    ReturnSource::Other => false,
+                })
+        })
+        .map(|(_, function)| function.name.clone())
+        .collect()
 }
 
 /// The statements that follow the binding of `name` in its block, wherever

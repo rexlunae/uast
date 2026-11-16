@@ -20,6 +20,8 @@ pub(crate) struct Rewriter<'a> {
     pub(crate) parameters: &'a HashMap<(String, usize), ValueType>,
     /// What the functions the program does not define do with memory.
     pub(crate) roles: &'a std::collections::BTreeMap<String, crate::MemoryRole>,
+    /// What the function returns, when it gives an owner.
+    pub(crate) returns: Option<ValueType>,
 }
 
 impl Rewriter<'_> {
@@ -55,13 +57,16 @@ impl Rewriter<'_> {
                 }
                 // The owner returned is moved out to the caller.
                 Statement::Return { ref mut value } if self.returned(value).is_some() => {
-                    if let Some(owner) = self.returned(value) {
-                        value.kind = K::Move {
-                            place: Place {
-                                root: owner,
-                                path: vec![],
-                            },
-                        };
+                    if let Some((owner, ty)) = self.returned(value) {
+                        *value = self.moved(owner, ty, self.returns, value.span);
+                    }
+                    out.push(statement);
+                    continue;
+                }
+                // A function that gives an owner gives none here.
+                Statement::Return { ref mut value } if self.returns.is_some() && is_null(value) => {
+                    if let Some(ty) = self.returns {
+                        value.kind = K::Zero(ty);
                     }
                     out.push(statement);
                     continue;
@@ -167,10 +172,42 @@ impl Rewriter<'_> {
     }
 
     /// The owner that stands which `value` names, for a `Return` of it.
-    fn returned(&self, value: &Expression) -> Option<String> {
-        let (candidate, offset) = self.live_origin(value)?;
-        let candidate = &self.candidates[candidate];
-        (offset == 0 && candidate.kind.is_owner()).then(|| candidate.name.clone())
+    fn returned(&self, value: &Expression) -> Option<(String, Option<ValueType>)> {
+        let (number, offset) = self.live_origin(value)?;
+        let candidate = &self.candidates[number];
+        (offset == 0 && candidate.kind.is_owner())
+            .then(|| (candidate.name.clone(), self.types[number]))
+    }
+
+    /// The owner `name`, of type `held`, moved out to where a `wanted` is
+    /// expected: as it is, or as the owner that may hold nothing which
+    /// holds it.
+    fn moved(
+        &self,
+        name: String,
+        held: Option<ValueType>,
+        wanted: Option<ValueType>,
+        span: uast_core::Span,
+    ) -> Expression {
+        let owner = Expression::new(
+            K::Move {
+                place: Place {
+                    root: name,
+                    path: vec![],
+                },
+            },
+            span,
+        );
+        match wanted {
+            Some(to) if held != wanted => Expression::new(
+                K::Convert {
+                    to,
+                    value: Box::new(owner),
+                },
+                span,
+            ),
+            _ => owner,
+        }
     }
 
     /// The owner that stands which `value`, a call, releases.
@@ -323,12 +360,12 @@ impl Rewriter<'_> {
                         Some(crate::TypeDefinition::Access { hold: crate::Hold::Owned, .. })
                     ));
                     if taken {
-                        argument.kind = K::Move {
-                            place: Place {
-                                root: self.candidates[candidate].name.clone(),
-                                path: vec![],
-                            },
-                        };
+                        *argument = self.moved(
+                            self.candidates[candidate].name.clone(),
+                            self.types[candidate],
+                            Some(to),
+                            argument.span,
+                        );
                         continue;
                     }
                     let same = offset == 0 && self.types[candidate] == Some(to);
@@ -366,7 +403,8 @@ impl Rewriter<'_> {
                         }
                         let (candidate, offset) = self.live_origin(name)?;
                         let ty = self.types[candidate].filter(|_| offset == 0)?;
-                        if self.candidates[candidate].owns() {
+                        if self.candidates[candidate].owns() && !self.candidates[candidate].nullable
+                        {
                             return Some(Err(()));
                         }
                         Some(Ok((
@@ -383,7 +421,8 @@ impl Rewriter<'_> {
                         **right = zero;
                         return;
                     }
-                    // What an owner holds is there: it is not null.
+                    // What an owner that always holds its value holds is
+                    // there: it is not null.
                     Some(Err(())) => {
                         e.kind = K::Literal(Literal::Boolean(differs));
                         return;

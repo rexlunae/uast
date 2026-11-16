@@ -898,6 +898,13 @@ impl<'a> Lowerer<'a> {
                 let x = self.expression(value)?;
                 match (from, *to) {
                     (a, b) if a == b => x,
+                    // A reference that is never null, as one that may be.
+                    (ValueType::Reference(_), ValueType::Reference(_))
+                        if matches!(self.access(from)?, Some((_, _, false)))
+                            && matches!(self.access(*to)?, Some((_, _, true))) =>
+                    {
+                        call(S::leaf("identifier", "Some"), vec![x])
+                    }
                     (ValueType::Vector { .. }, _) | (_, ValueType::Vector { .. }) => {
                         self.vector_convert(x, from, *to)?
                     }

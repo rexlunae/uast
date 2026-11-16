@@ -63,8 +63,8 @@ static struct point *make_moved(int32_t x, int32_t dx) {
     return p;
 }
 
-/* Null on one path: what it returns is not always an owner, so it and
-   what its caller holds stay addresses. */
+/* Null on one path: it gives an owner or none, and its caller holds one
+   that may hold nothing. */
 static struct point *maybe_make(int32_t x) {
     if (x < 0) {
         return NULL;
@@ -86,6 +86,36 @@ static int64_t finish(struct point *p) {
 static int64_t finish_moved(struct point *p, int32_t dx) {
     move_by(p, dx);
     return finish(p);
+}
+
+/* Reads what it is lent when there is something there. */
+static int64_t area_or(const struct point *p, int64_t otherwise) {
+    if (!p) {
+        return otherwise;
+    }
+    return area(p);
+}
+
+/* Ends what it is given when there is something there. */
+static void discard(struct point *p) {
+    if (!p) {
+        return;
+    }
+    free(p);
+}
+
+/* Holds what may be nothing: tested before it is read, lent as it is,
+   and handed on. */
+static int64_t tried(int32_t x) {
+    struct point *p = maybe_make(x);
+    int64_t seen = area_or(p, -7);
+    if (!p) {
+        return seen;
+    }
+    seen += area(p);
+    seen += p->x;
+    discard(p);
+    return seen;
 }
 
 /* Ends what it is given on one path only, so its caller may hold it
@@ -119,5 +149,9 @@ int main(void) {
         kept += perhaps->x;
         free(perhaps);
     }
+    discard(NULL);
+    kept += tried(2) + tried(-2);
+    struct point *whole = make(5);
+    discard(whole);
     return (int)(boxed(5) + counted(1) + counted(0) + several() + kept);
 }

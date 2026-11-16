@@ -36,19 +36,28 @@ impl Life {
             uses,
             named,
             jumps,
+            absent: &|_| None,
         };
         walk.block(body, Life::Held, false)
     }
 
     /// Whether every path through `body`, a function's whole body, moves
-    /// the owner out before the function returns or ends.
-    pub(crate) fn always(body: &[Statement], moves: &dyn Fn(&Expression) -> bool) -> bool {
+    /// the owner out before the function returns or ends, but for the
+    /// paths `absent` finds it holding nothing on: it says whether a
+    /// condition holds exactly when the owner holds nothing (true) or
+    /// exactly when it holds its value (false).
+    pub(crate) fn always(
+        body: &[Statement],
+        moves: &dyn Fn(&Expression) -> bool,
+        absent: &dyn Fn(&Expression) -> Option<bool>,
+    ) -> bool {
         let none = |_: &Expression| false;
         let walk = LifeWalk {
             moves,
             uses: &none,
             named: &|_| false,
             jumps: false,
+            absent,
         };
         walk.surely(body) == Some(true)
     }

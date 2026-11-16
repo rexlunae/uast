@@ -318,7 +318,7 @@ fn main() {
 /// A pointer that holds what one allocation of one value returned, is used
 /// to read, write and lend that value, and is released, owns it: a `Box`,
 /// with no `unsafe`, whose value ends where the owner's scope does. Memory
-/// for several values, or handed to the caller, stays an address.
+/// for several values stays an address.
 #[test]
 fn an_allocation_of_one_value_is_owned() {
     let main = same_exit_status("owners", include_str!("c/owners.c"));
@@ -350,19 +350,34 @@ fn an_allocation_of_one_value_is_owned() {
         // Ended on one path only: its caller may hold it after.
         "unsafe fn release_if ( mut p : * mut u8 , mut flag : i32 ) -> i32",
         "release_if ( held , 0i32 )",
-        // Not one value, or not always there: addresses, as before.
+        // Not one value: an address, as before.
         "unsafe fn several ( ) -> i32",
         "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
-        "unsafe fn maybe_make ( mut x : i32 ) -> * mut u8",
-        "sys :: free ( perhaps )",
+        // A function that returns null on a path gives an owner or none,
+        // and the owner it made is wrapped where it is given.
+        "fn maybe_make ( mut x : i32 ) -> Option < Box < point > > { if x < 0i32 { return None ; }",
+        "p . y = 2i64 ; return Some ( p ) ; }",
+        "let mut perhaps : Option < Box < point > > = maybe_make ( 3i32 ) ; if perhaps . is_some ( ) {",
+        "drop ( perhaps ) ;",
+        // A function that ends what it is given when there is something
+        // there takes an owner that may hold nothing.
+        "fn discard ( mut p : Option < Box < point > > ) { if ! p . is_some ( ) { return ; } drop ( p ) ; }",
+        "discard ( None ) ;",
+        "discard ( Some ( whole ) ) ;",
+        // What may hold nothing is lent as a reference that may be null
+        // where no test has found it there, and as one that is not after.
+        "fn area_or ( mut p : Option < & point > , mut otherwise : i64 ) -> i64",
+        "let mut seen : i64 = area_or ( p . as_deref ( ) , - 7i64 ) ; if ! p . is_some ( ) { return seen ; }",
+        "owners.c:115:18: a null pointer is used to reach a value\" ) ) ) ;",
+        "discard ( p ) ; return seen ; }",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
     // What an owner holds is there, so the test of it for null is settled
     // and the branch for a failed allocation is gone.
     assert!(!main.contains("return - 1i64"), "{main}");
-    assert_eq!(main.matches("sys :: free (").count(), 4, "{main}");
-    assert_eq!(main.matches("drop (").count(), 6, "{main}");
+    assert_eq!(main.matches("sys :: free (").count(), 3, "{main}");
+    assert_eq!(main.matches("drop (").count(), 8, "{main}");
     assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");

@@ -7,6 +7,9 @@ pub(crate) struct LifeWalk<'a> {
     pub(crate) uses: &'a dyn Fn(&Expression) -> bool,
     pub(crate) named: &'a dyn Fn(&str) -> bool,
     pub(crate) jumps: bool,
+    /// Whether a condition holds exactly when the owner holds nothing
+    /// (true) or exactly when it holds its value (false).
+    pub(crate) absent: &'a dyn Fn(&Expression) -> Option<bool>,
 }
 
 impl LifeWalk<'_> {
@@ -95,12 +98,17 @@ impl LifeWalk<'_> {
             }
             match statement {
                 Statement::Return { .. } => return None,
+                // On the branch where the owner holds nothing, nothing is
+                // left to move out.
                 Statement::If {
+                    condition,
                     then_body,
                     else_body,
-                    ..
                 } => {
-                    if self.surely(then_body)? & self.surely(else_body)? {
+                    let absent = (self.absent)(condition);
+                    let then = absent == Some(true) || self.surely(then_body)?;
+                    let otherwise = absent == Some(false) || self.surely(else_body)?;
+                    if then & otherwise {
                         return Some(true);
                     }
                 }

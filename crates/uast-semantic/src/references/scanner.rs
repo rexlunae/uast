@@ -1,10 +1,10 @@
 use super::{
-    ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, children,
-    is_null, offset_of, overlaps, place_type, reordered, within,
+    ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, ReturnSource,
+    children, is_null, offset_of, overlaps, place_type, reordered, within,
 };
 use crate::{
-    BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal,
-    MemoryRole, Place, Program, Projection, Statement, ValueType,
+    Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal, MemoryRole, Place,
+    Program, Projection, Statement, ValueType,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -24,6 +24,8 @@ pub(crate) struct Scanner<'a> {
     /// The functions called by a body that is not looked into.
     pub(crate) unknown_calls: Vec<String>,
     pub(crate) claims: &'a Claims,
+    /// Whether the function has a place a jump may come to.
+    pub(crate) labels: bool,
 }
 
 impl Scanner<'_> {
@@ -51,6 +53,7 @@ impl Scanner<'_> {
                 Statement::Assign { name, .. } => {
                     assigned.insert(name.clone());
                 }
+                Statement::Label { .. } => self.labels = true,
                 Statement::ForEach { .. }
                 | Statement::Try { .. }
                 | Statement::Raise { .. }
@@ -142,6 +145,8 @@ impl Scanner<'_> {
     }
 
     fn block(&mut self, body: &[Statement], assigned: &HashSet<String>) {
+        // The candidates found not null for the rest of this block.
+        let mut settled = 0;
         for statement in body {
             match statement {
                 Statement::Let { name, value, .. } => {
@@ -157,11 +162,18 @@ impl Scanner<'_> {
                             *offset == 0 && self.candidates[*candidate].kind.is_owner()
                         })
                         .map(|(candidate, _)| candidate);
-                    match owner {
-                        Some(candidate) => self.note(candidate, PointerUse::Returned),
-                        None => self.expression(value),
-                    }
-                    self.facts.returns.push(owner);
+                    let source = match owner {
+                        Some(candidate) => {
+                            self.note(candidate, PointerUse::Returned);
+                            ReturnSource::Owner(candidate)
+                        }
+                        None if is_null(value) => ReturnSource::Null,
+                        None => {
+                            self.expression(value);
+                            ReturnSource::Other
+                        }
+                    };
+                    self.facts.returns.push(source);
                 }
                 Statement::Evaluate { value } if self.released(value).is_some() => {
                     if let Some(candidate) = self.released(value) {
@@ -203,16 +215,10 @@ impl Scanner<'_> {
                     self.expression(condition);
                     // A candidate is never assigned, so what the
                     // comparison found holds throughout the branch.
-                    let tested = match &condition.kind {
-                        K::Binary {
-                            op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
-                            left,
-                            right,
-                        } => self
-                            .null_test(left, right)
-                            .map(|candidate| (candidate, *op == BinaryOp::NotEqual)),
-                        _ => None,
-                    };
+                    let tested = self
+                        .facts
+                        .null_test(condition)
+                        .map(|(candidate, null)| (candidate, !null));
                     for (body, present) in [(then_body, true), (else_body, false)] {
                         let known = tested.filter(|(_, not_null)| *not_null == present);
                         if let Some((candidate, _)) = known {
@@ -221,6 +227,25 @@ impl Scanner<'_> {
                         self.block(body, assigned);
                         if known.is_some() {
                             self.checked.pop();
+                        }
+                    }
+                    // Where the branch taken when it is null always leaves
+                    // the block, what follows runs only when it is not. A
+                    // jump to a label could come in past the test.
+                    if let Some((candidate, not_null)) = tested
+                        && !self.labels
+                    {
+                        let absent = if not_null { else_body } else { then_body };
+                        if matches!(
+                            absent.last(),
+                            Some(
+                                Statement::Return { .. }
+                                    | Statement::Break { .. }
+                                    | Statement::Continue { .. }
+                            )
+                        ) {
+                            self.checked.push(candidate);
+                            settled += 1;
                         }
                     }
                 }
@@ -234,6 +259,7 @@ impl Scanner<'_> {
                 }
             }
         }
+        self.checked.truncate(self.checked.len() - settled);
     }
 
     /// Whether the binding of `name` to `value` makes it a candidate, or a
@@ -501,12 +527,8 @@ impl Scanner<'_> {
                     });
                 }
             }
-            K::Binary {
-                op: BinaryOp::Equal | BinaryOp::NotEqual,
-                left,
-                right,
-            } if self.null_test(left, right).is_some() => {
-                if let Some(candidate) = self.null_test(left, right) {
+            K::Binary { .. } if self.facts.null_test(e).is_some() => {
+                if let Some((candidate, _)) = self.facts.null_test(e) {
                     self.note(candidate, PointerUse::NullTest);
                 }
             }
@@ -520,16 +542,5 @@ impl Scanner<'_> {
                 }
             }
         }
-    }
-
-    /// The candidate a comparison of `left` and `right` tests for null.
-    fn null_test(&self, left: &Expression, right: &Expression) -> Option<usize> {
-        let (name, other) = match (&left.kind, &right.kind) {
-            (K::Name(name), _) => (name, right),
-            (_, K::Name(name)) => (name, left),
-            _ => return None,
-        };
-        let (candidate, offset) = self.facts.origins.get(name).copied()?;
-        (offset == 0 && is_null(other)).then_some(candidate)
     }
 }

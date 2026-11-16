@@ -786,6 +786,9 @@ impl Lowering {
                             value: Box::new(value),
                         }),
                     },
+                    // A reference that may be null holds the address the
+                    // one that is never null held.
+                    to if self.access_target(to).is_some() => value,
                     to => rebuilt(K::Convert {
                         to,
                         value: Box::new(value),

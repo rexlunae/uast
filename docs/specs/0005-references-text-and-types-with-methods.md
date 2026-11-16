@@ -346,7 +346,7 @@ is typed by an owned access and a `Borrow` by a borrowed one.
 
 A function of the program **gives an owner** when it returns an address,
 every `Return` in it names an owner of its own that stands (all of one
-target), its address is not taken, no call of it is unseen, and every
+target), its address is not taken, it is not in `Claims::exported`, no call of it is unseen, and every
 call of it is the whole value a variable is bound to, that variable being
 an owner that stands with the same declared target. Such a variable is an
 owner candidate like one bound to an allocation; "returned" is then one
@@ -356,8 +356,7 @@ giver, and then the owner it returned escapes (`Giver`, `Escapes`).
 
 The function's return type becomes the owned reference; `Return` of the
 owner becomes `Return { Move }`; the caller's binding keeps its call. A
-function that returns null on some path is not yet a giver (it needs the
-nullable owner of §2.3d).
+`Return` of null beside one of an owner is allowed for: see §2.3d.
 
 #### 2.3c Parameters that take an owner (implemented)
 
@@ -369,17 +368,45 @@ as an owned reference when, besides the uses any reference may have,
   **every** path before returning (`Life::always`), and at most once with
   no use after (`Life::after`): a function that releases on one path only
   leaves its caller holding the value on the others (`Released`);
-- every call passes it a whole owner that stands, of the same target: an
-  owned variable, or a parameter that takes. Null is not an owner
-  (`CallerAddress`);
-- its function is not in `Claims::exported`: an unseen caller may pass
-  null, which `free` accepts and an owner is not.
+- every call passes it a whole owner that stands, of the same target (an
+  owned variable, or a parameter that takes), or null (§2.3d);
+- its function is not in `Claims::exported`: what an unseen caller keeps
+  of what it passed is not known.
 
 For the caller the call is a move, checked by the same walk as a release.
 The parameter's type becomes the owned reference and the argument a
 `Move`; a test of the parameter for null is settled as an owner's is.
 
-#### 2.3d Owners in fields, and owners that may be null (proposed)
+#### 2.3d Owners that may hold nothing (implemented)
+
+What an allocation returned is there (allocation failure follows Rust),
+so an owner bound to one is never null. An owner **may hold nothing**
+only by what it is given, the least set closed under:
+
+- a function that gives an owner gives one that may hold nothing when one
+  of its `Return`s is of null, or of an owner that may hold nothing;
+- a variable bound to a call of such a function may hold nothing;
+- a parameter that takes may hold nothing when a call passes it null, or
+  an owner that may.
+
+Such an owner's type is the owned access with `nullable`. Where an owner
+that is never null is returned from, or passed to, one that may be, it
+is wrapped: `Convert` from the access to its nullable twin, the only
+conversion between references. `Return` of null becomes the `Zero` of
+the return type. A test of it for null stays a test (for an owner that
+is never null it is settled). A parameter that takes is held to moving
+its value out on every path *but those a test of it finds it holding
+nothing on*, so `if (!p) return; free(p);` takes.
+
+Lending: a pass of an owner that may hold nothing, where no test has
+found it there, makes the parameter it is lent to nullable, and the
+argument is a `Borrow` of the owner's target typed nullable, which is
+null where the owner is. A test has found it there inside the branch
+taken when it is not null, and after an `If` whose branch for null
+always leaves the block (`Return`, `Break`, `Continue`) in a function
+with no labels; this holds for borrowed parameters too.
+
+#### 2.3e Owners in fields (proposed)
 
 A pointer field, a returned pointer and an owning parameter hold an owner
 that moves: a constructor returns what it allocated, a field takes it, a
@@ -427,6 +454,8 @@ field by field at run time stays a record of addresses.
 | a field or element of `Target { r }` | `r.field`, `r[i]`; nullable: `r.expect(…).field` |
 | `Set` through `Projection::Target` | `*r = v`, `r.field = v`; nullable: through `as_deref_mut().expect(…)` |
 | `Borrow { place }` | `&place`, `&mut place`; nullable: `Some(..)` |
+| nullable `Borrow` of the target of a nullable reference | `r.as_deref()`, `r.as_deref_mut()` (`r` itself for `Option<&T>`) |
+| `Convert` from an access to its nullable twin | `Some(value)` |
 | `Zero` of a nullable access | `None` |
 | `r == Zero`, `r != Zero` | `r.is_none()`, `r.is_some()` |
 | a nullable mutable reference passed on | `r.as_deref_mut()` |

@@ -827,6 +827,21 @@ impl Lowerer<'_> {
                 else {
                     bail!("{value_type:?} is not a borrowed access");
                 };
+                // The target of a reference that may be null, lent as one
+                // that may be null: null where the reference is.
+                if nullable
+                    && place.path == [Projection::Target]
+                    && self.global(&place.root).is_none()
+                    && let root = Expression::new(K::Name(place.root.clone()), e.span)
+                    && let Some((_, held, true)) = self.access(self.type_of(&root)?)?
+                {
+                    let from = ident(&place.root)?;
+                    return Ok(match (held, mutable) {
+                        (Hold::Borrowed { mutable: false }, _) => from,
+                        (_, false) => method(from, "as_deref", vec![]),
+                        (_, true) => method(from, "as_deref_mut", vec![]),
+                    });
+                }
                 let (target, unchecked, _) = self.place(place, e.span)?;
                 if unchecked {
                     bail!(
