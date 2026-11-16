@@ -51,6 +51,7 @@ mod resolve;
 mod scope_table;
 #[allow(clippy::module_inception)]
 mod sema;
+mod source_position;
 mod specializations;
 mod subsumption;
 mod template_parameter;

@@ -57,7 +57,7 @@ impl Body<'_, '_> {
     pub(crate) fn assignment(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
         let at = self.pos;
         if self.at("throw") {
-            return Err(self.unsupported(at, "`throw`"));
+            return self.throw_expression(at, out);
         }
         let left = self.binary(1, out)?;
         if self.at("?") {
@@ -117,14 +117,39 @@ impl Body<'_, '_> {
         let condition = self.truth(condition, at, out)?;
         let mark = self.temporaries.len();
         let mut then_out = vec![];
+        let a_throws = self.at("throw");
         let a = self.expression(&mut then_out)?;
         let middle = self.temporaries.len();
         self.expect(":")?;
         let mut else_out = vec![];
+        let b_throws = self.at("throw");
         let b = self.assignment(&mut else_out)?;
         let end = self.temporaries.len();
         self.guard_branch(mark..middle, &mut then_out, at, out)?;
         self.guard_branch(middle..end, &mut else_out, at, out)?;
+        // One operand a throw-expression: the result is the other's, which
+        // is what the conditional gives whenever it gives anything.
+        if a_throws != b_throws {
+            let (condition, throwing, other, op) = if a_throws {
+                (condition, then_out, else_out, b)
+            } else {
+                let not = Expression::new(
+                    K::Unary {
+                        op: UnaryOp::Not,
+                        operand: Box::new(condition),
+                    },
+                    Span::EMPTY,
+                );
+                (not, else_out, then_out, a)
+            };
+            out.push(Statement::If {
+                condition,
+                then_body: throwing,
+                else_body: vec![],
+            });
+            out.extend(other);
+            return Ok(op);
+        }
         // Both lvalues of one type: the object one of them is.
         if let (
             Operand::Object(pa, ta, Category::LValue),
@@ -1881,6 +1906,12 @@ impl Body<'_, '_> {
             bytes.extend(string_bytes(&text));
             self.pos += 1;
         }
+        self.string_object(bytes, at)
+    }
+
+    /// A string literal's array of `const char` holding `bytes` and the
+    /// null after them.
+    pub(crate) fn string_object(&mut self, mut bytes: Vec<u8>, at: usize) -> Result<Operand> {
         bytes.push(0);
         let char_ = self.builtin(Builtin::Char);
         let const_char = self.p.sema.qualify(char_, true, false);

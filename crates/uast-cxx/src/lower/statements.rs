@@ -122,7 +122,7 @@ impl Body<'_, '_> {
                 self.pos = self.find_from(";", at, self.end)? + 1;
                 Ok(())
             }
-            "goto" | "try" | "throw" | "asm" | "__asm__" | "co_return" | "co_yield" => {
+            "goto" | "try" | "asm" | "__asm__" | "co_return" | "co_yield" => {
                 Err(self.unsupported(at, &format!("`{}`", self.peek())))
             }
             "case" | "default" => Err(LowerError::at(at, "a case label outside a switch's body")),

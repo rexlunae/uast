@@ -61,6 +61,10 @@ pub(crate) struct Body<'p, 's> {
     /// In a constructor that only ever makes a base: its virtual bases are
     /// left to the class it is a base of.
     pub(crate) leave_virtual_bases: bool,
+    /// While a default argument is read: the call that uses it and the
+    /// scope that call is in, where `__builtin_LINE()` and the like in it
+    /// are read for.
+    pub(crate) call_site: Option<(usize, crate::sema::EntityId)>,
 }
 
 /// The binding of the address a class result is built at.
@@ -94,6 +98,7 @@ impl<'p, 's> Body<'p, 's> {
             subobject_tag: None,
             forwarded: vec![],
             leave_virtual_bases: false,
+            call_site: None,
         }
     }
 

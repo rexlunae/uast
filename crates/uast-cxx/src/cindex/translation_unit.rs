@@ -50,6 +50,7 @@ impl TranslationUnit {
                         tokens: vec![],
                         declarations: vec![],
                         errors: vec![],
+                        files: std::rc::Rc::from(Vec::new()),
                     },
                     vec![],
                     vec![],

@@ -66,6 +66,8 @@ pub struct Sema {
     /// in and the token of its name. Each is a scope of its own, inside
     /// that one, so that it is seen only after it in its block.
     pub(crate) local_aliases: HashMap<(EntityId, usize), EntityId>,
+    /// The files the unit's tokens were read from, by their file number.
+    pub files: Rc<[crate::SourceFile]>,
     /// The locals constant evaluation declares, by scope, declaring token
     /// and declared type: one function template's body run for two
     /// specializations declares two.
@@ -166,6 +168,7 @@ impl Sema {
             converting: 0,
             out_of_class: vec![],
             local_aliases: HashMap::new(),
+            files: unit.files.clone(),
             local_variables: HashMap::new(),
             implicit_guides: HashMap::new(),
             deducing_returns: vec![],

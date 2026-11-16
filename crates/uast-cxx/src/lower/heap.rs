@@ -79,6 +79,53 @@ impl Body<'_, '_> {
         i
     }
 
+    /// `throw e` and `throw`, from the `throw`. The exception object is
+    /// made, a copy of `e` of `e`'s type decayed, as the throw makes it; no
+    /// `try` lowers yet, so no handler takes it, and the program ends as
+    /// `std::terminate` ends it, by `abort`, the stack left without
+    /// unwinding it, as [except.terminate] allows. `throw` alone, with no
+    /// exception being handled, terminates too.
+    pub(crate) fn throw_expression(
+        &mut self,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        self.pos += 1;
+        if !matches!(self.peek(), ")" | "," | ":" | ";" | "]" | "}" | "") {
+            // The operand's statements after the exception object's
+            // storage, so that a class prvalue built in it (the copy
+            // elided) is built after the storage is there.
+            let mut made = vec![];
+            let op = self.assignment(&mut made)?;
+            let t = match &op {
+                Operand::Value(_, t) | Operand::Object(_, t, _) => *t,
+                _ => return Err(self.unsupported(at, "`throw` of this operand")),
+            };
+            let t = self.p.sema.decay(t);
+            if self.p.is_void(t) {
+                return Err(self.error("`throw` of a `void` expression"));
+            }
+            let size = self.p.size_of(t, at)?;
+            let call = self.c_library(
+                "malloc",
+                &[address_integer()],
+                ValueType::Pointer,
+                vec![constant(i128::from(size.max(1)), address_integer(), at)?],
+                at,
+            );
+            let address = self.kept(call, ValueType::Pointer, out);
+            out.extend(made);
+            self.initialize(&Lvalue::Memory(address), t, Init::Operand(op, at), at, out)?;
+        }
+        let abort = self.c_library("abort", &[], ValueType::Unit, vec![], at);
+        out.push(Statement::Evaluate { value: abort });
+        let void = self.void_type();
+        Ok(Operand::Value(
+            Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+            void,
+        ))
+    }
+
     /// `new T`, `new T(args)`, `new T{args}`, `new T[n]` and placement
     /// `new (p) T(args)`, from the `new`.
     pub(crate) fn new_expression(

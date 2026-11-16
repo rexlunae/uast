@@ -3550,3 +3550,55 @@ int main() {
 "##,
     );
 }
+
+#[test]
+fn a_throw_not_reached_lowers_and_the_rest_runs() {
+    same(
+        "throw_not_reached",
+        r#"
+struct failure { const char* what; int code; failure(const char* w) : what(w), code(7) {} };
+int checked(int x) { if (x < 0) throw failure("negative"); return x * 2; }
+int pick(int x) { return x > 0 ? x : throw x; }
+int pick2(int x) { return x <= 0 ? throw failure("no") : x; }
+[[noreturn]] void fail(const char* m) { throw failure(m); }
+int halved(int x) { if (x % 2) fail("odd"); return x / 2; }
+int main() { return checked(5) + pick(3) + pick2(4) * 10 + halved(8); }
+"#,
+    );
+}
+
+#[test]
+fn an_uncaught_throw_ends_the_program() {
+    let source = r#"
+struct failure { int code; };
+int stop(int x) { if (x > 0) throw failure{x}; return 0; }
+int main() { return stop(4); }
+"#;
+    assert!(
+        evaluated(source).is_err(),
+        "an uncaught `throw` ends the run"
+    );
+}
+
+#[test]
+fn source_location_builtins_name_the_call_using_the_default() {
+    same(
+        "source_location_builtins",
+        r#"
+#define HERE here()
+struct Loc { const char* f; const char* fn; unsigned line; };
+Loc here(const char* fn = __builtin_FUNCTION(), const char* f = __builtin_FILE(),
+         unsigned line = __builtin_LINE()) {
+  return Loc{f, fn, line};
+}
+int len(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+int caller() {
+  Loc a = here();
+  Loc b =
+      HERE;
+  return a.line * 3 + b.line * 5 + len(a.fn) * 7 + len(a.f) * 11 + (b.fn[0] == 'c');
+}
+int main() { return caller() + __builtin_LINE() + len(__builtin_FUNCTION()); }
+"#,
+    );
+}

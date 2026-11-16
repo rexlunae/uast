@@ -42,11 +42,51 @@ pub struct Unit {
     pub tokens: Vec<Token>,
     pub declarations: Vec<Declaration>,
     pub errors: Vec<ParseError>,
+    /// The files its tokens were read from, by [`FileId`]: empty for a
+    /// unit read from tokens alone.
+    pub files: Rc<[SourceFile]>,
+}
+
+/// A file a unit's tokens were read from: its path as the preprocessor
+/// found it, which `__FILE__` names, and its text, whose lines a token's
+/// offset is counted in.
+#[derive(Debug, Clone)]
+pub struct SourceFile {
+    pub path: Rc<str>,
+    pub bytes: Rc<[u8]>,
+}
+
+impl SourceFile {
+    /// The line and column, from 1, of the byte at `offset`.
+    pub fn position(&self, offset: usize) -> (usize, usize) {
+        let before = &self.bytes[..offset.min(self.bytes.len())];
+        let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
+        let column = before
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(before.len(), |n| before.len() - n - 1)
+            + 1;
+        (line, column)
+    }
+}
+
+/// The files a preprocessed unit read, by [`FileId`].
+fn source_files(preprocessed: &uast_preprocessor::Preprocessed) -> Rc<[SourceFile]> {
+    preprocessed
+        .files
+        .iter()
+        .map(|(path, bytes)| SourceFile {
+            path: Rc::from(path.display().to_string()),
+            bytes: bytes.clone(),
+        })
+        .collect()
 }
 
 /// Reads the declarations of a preprocessed translation unit.
 pub fn parse(preprocessed: &uast_preprocessor::Preprocessed) -> Unit {
-    parse_tokens(tokens(&preprocessed.tree))
+    let mut unit = parse_tokens(tokens(&preprocessed.tree));
+    unit.files = source_files(preprocessed);
+    unit
 }
 
 /// Reads the declarations of a preprocessed translation unit whose
@@ -59,7 +99,9 @@ pub fn parse_bridged(
     preprocessed: &uast_preprocessor::Preprocessed,
     bridges: &HashMap<PathBuf, Rc<[uast_semantic::bridge::Bridge]>>,
 ) -> Unit {
-    parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), None)
+    let mut unit = parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), None);
+    unit.files = source_files(preprocessed);
+    unit
 }
 
 /// Reads a unit as [`parse_bridged`] does, for the platform it was
@@ -71,7 +113,9 @@ pub fn parse_bridged_for(
     bridges: &HashMap<PathBuf, Rc<[uast_semantic::bridge::Bridge]>>,
     cfg: &dyn Fn(&str) -> bool,
 ) -> Unit {
-    parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), Some(cfg))
+    let mut unit = parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), Some(cfg));
+    unit.files = source_files(preprocessed);
+    unit
 }
 
 /// `bridges` by the text of their paths, as `#pragma uast_bridge` names
@@ -107,6 +151,7 @@ fn parse_tokens_with(
         tokens,
         declarations,
         errors,
+        files: Rc::from(Vec::new()),
     }
 }
 
