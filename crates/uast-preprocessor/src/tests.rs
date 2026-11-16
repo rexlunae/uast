@@ -151,6 +151,108 @@ fn the_file_name_without_its_directories() {
     assert_eq!(out.text, "\"m.cc\" \"src/m.cc\"");
 }
 
+/// `#line` and line markers renumber and rename the lines after them for
+/// `__LINE__`, `__FILE__` and `__FILE_NAME__`, as clang's `-E` gives them;
+/// an included file keeps its own numbers.
+#[test]
+fn line_directives_renumber_the_lines_after_them() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "a __LINE__ __FILE__\n#line 100\nb __LINE__ __FILE__\n\
+                 #line 200 \"gen/x.c\"\nc __LINE__ __FILE__ __FILE_NAME__\n\
+                 #define N 300\n#define F \"y.c\"\n#line N F\nd __LINE__ __FILE__\n\
+                 # 7 \"z.c\" 1\ne __LINE__ __FILE__\n#include \"h.h\"\nf __LINE__ __FILE__\n\
+                 #line 50\ng __LINE__ __FILE__\n",
+            ),
+            ("h.h", "h __LINE__ __FILE__\n"),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        out.text,
+        "a 1 \"main.c\"\nb 100 \"main.c\"\nc 200 \"gen/x.c\" \"x.c\"\nd 300 \"y.c\"\n\
+         e 7 \"z.c\"\nh 1 \"h.h\"\nf 9 \"z.c\"\ng 50 \"z.c\""
+    );
+    assert_eq!(out.line_marks.len(), 5);
+}
+
+#[test]
+fn a_line_directive_name_has_its_hex_escapes_decoded() {
+    assert_eq!(
+        run("#line 1 \"dir/foo\\x41\"\n__FILE__ __FILE_NAME__\n"),
+        "\"dir/fooA\" \"fooA\""
+    );
+}
+
+/// A function-like macro's name ending an included file is no call, as
+/// in clang and gcc, and keeps the position its file's `#line` gave it.
+#[test]
+fn a_macro_name_ending_a_file_keeps_its_presumed_position() {
+    let out = run_with(
+        &[
+            ("m.c", "#include \"m.h\"\n(1)\nF(2)\n"),
+            (
+                "m.h",
+                "#line 100 \"virtual.h\"\n#define F(x) __LINE__ __FILE__\nF\n",
+            ),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "F\n(1)\n3 \"m.c\"");
+    let tree = &out.tree;
+    let body = tree.body().unwrap();
+    let first = tree.node(tree.node(body).children[0]);
+    assert_eq!(first.attribute("line"), Some(&AttributeValue::Integer(101)));
+    assert_eq!(
+        first.attribute("line_name"),
+        Some(&AttributeValue::Text("virtual.h".into()))
+    );
+}
+
+/// Each reading of a file numbers its lines by its own directives: a
+/// header read twice with a different `N`, and with a `#line` only the
+/// second reading takes. A `#line` made by macros, and directives that
+/// go on to more lines, counted from their first line as clang counts
+/// (gcc gives 10, 20 and 30 for `a`, `b` and `c`). A name's escapes are
+/// decoded. All as clang's `-E` gives them.
+#[test]
+fn each_reading_of_a_file_follows_its_own_line_directives() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "#define N 10\n#include \"h.h\"\n#undef N\n#define N 20\n#include \"h.h\"\n\
+                 #define F \"virt.c\"\n#line 10 F\nv __LINE__ __FILE__\n\
+                 #line 10 \\\n\na __LINE__\n#line 2\\\n0\nb __LINE__\n\
+                 #line 30 /* a\n b */\nc __LINE__\n\
+                 #line 5 \"a\\tb\\040c\\\\d.c\"\nd __FILE__ __LINE__\n",
+            ),
+            (
+                "h.h",
+                "#line N\nh __LINE__\n#if N == 20\n#line 70 \"late.h\"\n#endif\n\
+                 i __LINE__ __FILE__\n",
+            ),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        out.text,
+        "h 10\ni 14 \"h.h\"\nh 20\ni 71 \"late.h\"\nv 10 \"virt.c\"\na 11\nb 21\nc 31\n\
+         d \"a\\011b c\\\\d.c\" 5"
+    );
+}
+
+#[test]
+fn a_line_directive_needs_a_line_number() {
+    assert!(error("#line x\n").contains("without a line number"));
+    assert!(error("#line 4 5\n").contains("not a string"));
+}
+
 #[test]
 fn tokens_made_adjacent_by_a_macro_are_kept_apart() {
     assert_eq!(run("#define NEG -\nNEG-1 a>>b\n"), "- -1 a>>b");
@@ -233,6 +335,58 @@ fn layout_pragmas_reach_the_compiler_on_lines_of_their_own() {
         run("#pragma pack(push, 1)\nint y;\n"),
         "#pragma pack(push, 1)\nint y;"
     );
+}
+
+/// A token read where no mark of its reading came before keeps where it
+/// was written, even when emitted while another reading of its file, one
+/// with a mark, is open.
+#[test]
+fn a_token_read_without_a_mark_keeps_its_place_in_another_reading() {
+    let source = "#ifdef INNER\n#line 100 \"inner.h\"\n;\n#else\n#define F() 0\n#define INNER\nF\n#include \"main.c\"\n#endif\n";
+    let out = run_with(&[("main.c", source)], &Config::default()).unwrap();
+    assert_eq!(out.text, "F\n;");
+    let body = out.tree.body().unwrap();
+    let children = &out.tree.node(body).children;
+    let f = out.tree.node(children[0]);
+    assert_eq!(f.attribute("line"), None);
+    assert_eq!(f.attribute("line_name"), None);
+    let semicolon = out.tree.node(children[1]);
+    assert_eq!(
+        semicolon.attribute("line"),
+        Some(&AttributeValue::Integer(100))
+    );
+    assert_eq!(
+        semicolon.attribute("line_name"),
+        Some(&AttributeValue::Text("inner.h".into()))
+    );
+}
+
+/// A layout pragma, emitted by its directive and not read as text, has
+/// the position a `#line` before it gives.
+#[test]
+fn a_layout_pragma_after_a_line_directive_has_its_presumed_position() {
+    let out = run_with(
+        &[(
+            "main.c",
+            "#line 100 \"virtual.h\"\n#pragma pack(1)\nint x;\n",
+        )],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "#pragma pack(1)\nint x;");
+    let body = out.tree.body().unwrap();
+    for &id in &out.tree.node(body).children {
+        let node = out.tree.node(id);
+        let line = match node.attribute("text") {
+            Some(AttributeValue::Text(t)) if ["int", "x", ";"].contains(&t.as_str()) => 101,
+            _ => 100,
+        };
+        assert_eq!(node.attribute("line"), Some(&AttributeValue::Integer(line)));
+        assert_eq!(
+            node.attribute("line_name"),
+            Some(&AttributeValue::Text("virtual.h".into()))
+        );
+    }
 }
 
 #[test]

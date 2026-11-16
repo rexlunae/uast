@@ -33,6 +33,7 @@ mod file_system;
 mod files;
 mod kept_constant;
 mod lexer;
+mod line_mark;
 mod macro_defined;
 mod macro_definition;
 mod preprocessed;
@@ -47,6 +48,7 @@ pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
 pub use kept_constant::KeptConstant;
+pub use line_mark::LineMark;
 pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
@@ -127,6 +129,10 @@ fn preprocess_keeping(
         probing: 0,
         probed_pragma: false,
         kept: vec![],
+        line_marks: vec![],
+        presumed_lines: vec![],
+        line_starts: HashMap::new(),
+        call_barrier: 0,
         varying: HashSet::new(),
         decided_without: vec![],
     };
@@ -186,7 +192,7 @@ fn preprocess_keeping(
     while let Some(token) = p.next_token()? {
         p.emit(token);
     }
-    let tree = token_tree(&p.emitted, config.cplusplus).map_err(|e| Error {
+    let tree = token_tree(&p.emitted, &p.presumed_lines, config.cplusplus).map_err(|e| Error {
         path: main.display().to_string(),
         line: 1,
         column: 1,
@@ -212,16 +218,24 @@ fn preprocess_keeping(
         bridged: p.bridged,
         kept: p.kept,
         decided_without: p.decided_without,
+        line_marks: p.line_marks,
     };
     Ok((unit, conflicts))
 }
 
 /// The tree of a translation unit's tokens.
-fn token_tree(tokens: &[Token], cplusplus: bool) -> Result<Tree, uast_core::TreeError> {
+/// A token a line mark gave a presumed position has it as `line`, and
+/// `line_name` when a mark named its file.
+fn token_tree(
+    tokens: &[Token],
+    presumed: &[(u32, u32, Option<Rc<str>>)],
+    cplusplus: bool,
+) -> Result<Tree, uast_core::TreeError> {
     let mut b = TreeBuilder::new();
     let text = |k: &str, v: &str| (k.to_string(), AttributeValue::Text(v.to_string()));
     let mut leaves = Vec::with_capacity(tokens.len());
-    for t in tokens {
+    let mut presumed = presumed.iter().peekable();
+    for (i, t) in tokens.iter().enumerate() {
         let mut attributes = vec![
             text("syntax_kind", syntax::NodeKind::Token(t.kind).name()),
             text("text", &t.text),
@@ -230,6 +244,12 @@ fn token_tree(tokens: &[Token], cplusplus: bool) -> Result<Tree, uast_core::Tree
         ];
         if let Some(name) = &t.from {
             attributes.push(text("macro", name));
+        }
+        if let Some((_, line, name)) = presumed.next_if(|(at, _, _)| *at as usize == i) {
+            attributes.push(("line".into(), AttributeValue::Integer(i64::from(*line))));
+            if let Some(name) = name {
+                attributes.push(text("line_name", name));
+            }
         }
         leaves.push(b.push_leaf(NodeType::TOKEN, Span::EMPTY, attributes)?);
     }

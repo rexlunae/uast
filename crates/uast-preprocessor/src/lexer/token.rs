@@ -23,6 +23,10 @@ pub(crate) struct Token {
     /// A constant macro's use kept as its name, and what it stands for
     /// ([`crate::Config::keep_constants`]).
     pub(crate) kept: Option<Rc<super::Kept>>,
+    /// Where the `#line` directives of the reading of its file put it,
+    /// taken when it was read from that file (a token a macro made has
+    /// its use's).
+    pub(crate) presumed: super::Presumed,
 }
 
 impl Token {

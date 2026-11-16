@@ -56,3 +56,30 @@ pub fn tokens(tree: &Tree) -> Vec<Token> {
     }
     out
 }
+
+/// The tokens of a preprocessed unit's token tree a `#line` directive or
+/// line marker moved, by index, from their `line` and `line_name`.
+pub(crate) fn presumed_lines(tree: &Tree) -> std::collections::HashMap<usize, crate::PresumedLine> {
+    let Some(body) = tree.body() else {
+        return Default::default();
+    };
+    let mut out = std::collections::HashMap::new();
+    for (i, &id) in tree.node(body).children.iter().enumerate() {
+        let node = tree.node(id);
+        let Some(AttributeValue::Integer(line)) = node.attribute("line") else {
+            continue;
+        };
+        let name = match node.attribute("line_name") {
+            Some(AttributeValue::Text(t)) => Some(Rc::from(t.as_str())),
+            _ => None,
+        };
+        out.insert(
+            i,
+            crate::PresumedLine {
+                line: *line as u32,
+                name,
+            },
+        );
+    }
+    out
+}

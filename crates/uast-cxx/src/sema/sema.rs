@@ -68,6 +68,8 @@ pub struct Sema {
     pub(crate) local_aliases: HashMap<(EntityId, usize), EntityId>,
     /// The files the unit's tokens were read from, by their file number.
     pub files: Rc<[crate::SourceFile]>,
+    /// The tokens a `#line` directive moved, by index.
+    pub presumed_lines: Rc<HashMap<usize, crate::PresumedLine>>,
     /// While a constant evaluation reads a default argument, whose
     /// source-location builtins name a call it does not know.
     pub(crate) reading_default: bool,
@@ -172,6 +174,7 @@ impl Sema {
             out_of_class: vec![],
             local_aliases: HashMap::new(),
             files: unit.files.clone(),
+            presumed_lines: unit.presumed_lines.clone(),
             reading_default: false,
             local_variables: HashMap::new(),
             implicit_guides: HashMap::new(),

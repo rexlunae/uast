@@ -14,4 +14,7 @@ pub(crate) struct FileState {
     /// What is left of the cxx bridges included here, read before the
     /// file's next line.
     pub(crate) bridge: VecDeque<BridgeStep>,
+    /// The `#line` directives and line markers this reading of the file
+    /// has read so far: another reading of it has its own.
+    pub(crate) marks: Vec<crate::LineMark>,
 }
