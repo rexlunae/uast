@@ -391,6 +391,8 @@ const ASCII_BOUNDARY: &str =
 /// comments taken out, characters a Rust class treats as operators
 /// escaped, braces that are not repetitions escaped, `\Z` as `\z`, `$`
 /// as Python's (before one final newline too), and `(?P=name)` as `\k`.
+/// A lone surrogate, which Python strings can hold and Rust's cannot, is
+/// left out of a class and matches nothing anywhere else.
 fn translate(source: &str, flags: i128) -> Result<String, String> {
     let verbose = flags & VERBOSE != 0;
     let ascii = flags & ASCII != 0;
@@ -401,19 +403,50 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
     let mut class = false;
     // Whether the class just opened, where `]` is itself.
     let mut class_start = false;
+    // What the class open now has collected, written out when it closes.
+    let mut items = String::new();
+    // Whether that class was negated.
+    let mut negated = false;
     while at < chars.len() {
         let c = chars[at];
         if c == '\\' {
             let Some(&next) = chars.get(at + 1) else {
                 return Err(format!("bad escape (end of pattern) in {source:?}"));
             };
+            // A surrogate is no character a Rust string can hold, and so
+            // is never in what is searched: a class loses it, and anywhere
+            // else it matches nothing.
+            if matches!(next, 'u' | 'U')
+                && let Some((codepoint, end)) = unicode_escape(&chars, at)
+                && (0xD800..=0xDFFF).contains(&codepoint)
+            {
+                if class {
+                    let mut end = end;
+                    // The other end of a range of surrogates goes with it.
+                    if chars.get(end) == Some(&'-')
+                        && chars.get(end + 1) == Some(&'\\')
+                        && unicode_escape(&chars, end + 1)
+                            .is_some_and(|(other, _)| (0xD800..=0xDFFF).contains(&other))
+                    {
+                        end = unicode_escape(&chars, end + 1)
+                            .expect("the other end was just looked up")
+                            .1;
+                    }
+                    at = end;
+                } else {
+                    out.push_str(NEVER);
+                    at = end;
+                }
+                class_start = false;
+                continue;
+            }
             match next {
                 'Z' if !class => out.push_str("\\z"),
                 // Under ASCII, the classes are ASCII's alone.
                 'w' | 'd' | 's' if ascii => {
                     let set = ascii_set(next);
                     if class {
-                        out.push_str(set);
+                        items.push_str(set);
                     } else {
                         out.push_str(&format!("[{set}]"));
                     }
@@ -428,8 +461,13 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                 }
                 'B' if !class => out.push_str("\\B(?!\\A\\z)"),
                 _ => {
-                    out.push('\\');
-                    out.push(next);
+                    if class {
+                        items.push('\\');
+                        items.push(next);
+                    } else {
+                        out.push('\\');
+                        out.push(next);
+                    }
                 }
             }
             at += 2;
@@ -439,18 +477,18 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
         if class {
             match c {
                 ']' if !class_start => {
-                    out.push(']');
+                    write_class(&mut out, negated, &items);
                     class = false;
                 }
-                ']' => out.push_str("\\]"),
+                ']' => items.push_str("\\]"),
                 '[' | '&' | '~' => {
-                    out.push('\\');
-                    out.push(c);
+                    items.push('\\');
+                    items.push(c);
                 }
-                '-' if chars.get(at + 1) == Some(&'-') => out.push_str("\\-"),
-                ' ' => out.push_str("\\x20"),
-                '#' => out.push_str("\\#"),
-                _ => out.push(c),
+                '-' if chars.get(at + 1) == Some(&'-') => items.push_str("\\-"),
+                ' ' => items.push_str("\\x20"),
+                '#' => items.push_str("\\#"),
+                _ => items.push(c),
             }
             class_start = false;
             at += 1;
@@ -464,11 +502,12 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                 }
             }
             '[' => {
-                out.push('[');
                 class = true;
                 class_start = true;
+                items.clear();
+                negated = false;
                 if chars.get(at + 1) == Some(&'^') {
-                    out.push('^');
+                    negated = true;
                     at += 1;
                 }
             }
@@ -531,7 +570,49 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
         }
         at += 1;
     }
+    // A class left open is the engine's to refuse, as it was.
+    if class {
+        out.push('[');
+        if negated {
+            out.push('^');
+        }
+        out.push_str(&items);
+    }
     Ok(out)
+}
+
+/// What matches nothing: no character is both whitespace and not.
+const NEVER: &str = "[^\\s\\S]";
+
+/// What a class collected, once it has closed: a class with nothing left
+/// in it matches nothing, or everything when it was negated, as Rust's
+/// classes cannot be empty.
+fn write_class(out: &mut String, negated: bool, items: &str) {
+    if items.is_empty() {
+        out.push_str(if negated { "[\\s\\S]" } else { NEVER });
+        return;
+    }
+    out.push('[');
+    if negated {
+        out.push('^');
+    }
+    out.push_str(items);
+    out.push(']');
+}
+
+/// The `\u` or `\U` escape at `chars[at]`, which is a backslash: its
+/// codepoint, and where its digits end.
+fn unicode_escape(chars: &[char], at: usize) -> Option<(u32, usize)> {
+    let width = match chars.get(at + 1)? {
+        'u' => 4,
+        'U' => 8,
+        _ => return None,
+    };
+    let end = at + 2 + width;
+    let digits: String = chars.get(at + 2..end)?.iter().collect();
+    u32::from_str_radix(&digits, 16)
+        .ok()
+        .map(|codepoint| (codepoint, end))
 }
 
 /// The letters a scoped group's flags turn on and off (`a`, `i-s`), when
@@ -606,6 +687,36 @@ mod tests {
         assert_eq!(last(r"(a())", "a"), Some(1));
         assert_eq!(last(r"[(](a)", "(a"), Some(1));
         assert_eq!(last(r"a", "a"), None);
+    }
+
+    #[test]
+    fn a_class_with_a_lone_surrogate_compiles() {
+        // html5lib's `invalid_unicode_re`: a class of the invalid
+        // codepoints, with the surrogates it can hold added through
+        // `eval`. They are no character Rust can hold, so they are left
+        // out of what is matched.
+        let pattern = concat!(
+            "[\u{1}-\u{8}\u{b}\u{e}-\u{1f}\u{7f}-\u{9f}",
+            "\u{fdd0}-\u{fdef}\u{fffe}\u{ffff}",
+            r"\uD800-\uDFFF]"
+        );
+        let regex = PyRegex::compile(pattern, 0, false).expect("compiles");
+        assert_eq!(regex.spans_at("a", 0).expect("runs"), None);
+        assert_eq!(
+            regex.spans_at("\u{1}", 0).expect("runs"),
+            Some(vec![Some((0, 1))])
+        );
+    }
+
+    #[test]
+    fn a_pattern_that_only_matches_a_surrogate_never_matches() {
+        let regex = PyRegex::compile(r"\uD800", 0, false).expect("compiles");
+        assert_eq!(regex.spans_at("a", 0).expect("runs"), None);
+        let class = PyRegex::compile(r"[^\uD800]", 0, false).expect("compiles");
+        assert_eq!(
+            class.spans_at("a", 0).expect("runs"),
+            Some(vec![Some((0, 1))])
+        );
     }
 
     #[test]

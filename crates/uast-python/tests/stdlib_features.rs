@@ -132,6 +132,18 @@ print(re.sub(r'(?P<w>\w)(\d)\2', r'[\1]', 'a11 b22 c3'))
 }
 
 #[test]
+fn a_class_of_invalid_codepoints_compiles_without_its_surrogates() {
+    // html5lib's `invalid_unicode_re`: every codepoint that is not
+    // allowed in HTML, with the surrogates a Python string can hold but
+    // a Rust one cannot.
+    let out = run(r##"import re
+p = re.compile("[\u0001-\u0008\u000B\u000E-\u001F\u007F-\u009F\uFDD0-\uFDEF\uFFFE\uFFFF\U0001FFFE\U0001FFFF\U0002FFFE\U0002FFFF\U0003FFFE\U0003FFFF\U0004FFFE\U0004FFFF\U0005FFFE\U0005FFFF\U0006FFFE\U0006FFFF\U0007FFFE\U0007FFFF\U0008FFFE\U0008FFFF\U0009FFFE\U0009FFFF\U000AFFFE\U000AFFFF\U000BFFFE\U000BFFFF\U000CFFFE\U000CFFFF\U000DFFFE\U000DFFFF\U000EFFFE\U000EFFFF\U000FFFFE\U000FFFFF\U0010FFFE\U0010FFFF\uD800-\uDFFF]")
+print(bool(p.search("a")), bool(p.search("\x01")), bool(p.search("\ufffe")), bool(p.search("\U0001fffe")))
+"##);
+    assert_eq!(out, "False True True True\n");
+}
+
+#[test]
 fn os_error_fields() {
     let out = run(r##"import os, errno
 try:
