@@ -64,6 +64,20 @@ const ORDER: ByteOrder = ByteOrder::Little;
 /// Name `main` is lowered to, so the Rust `main` can call it.
 pub const ENTRY: &str = "c_main";
 
+/// What a value of the pointer type `ty` is declared to point at, when it
+/// is a type whose values have a layout a reference can reach.
+fn pointee(ty: &CType) -> Option<ValueType> {
+    let CType::Pointer(target) = ty else {
+        return None;
+    };
+    match &**target {
+        CType::Int { .. } | CType::Pointer(_) | CType::Record(_) | CType::Array { .. } => {
+            Some(target.value_type())
+        }
+        CType::Bool | CType::Void | CType::Truth | CType::Unsized(_) => None,
+    }
+}
+
 /// Line and column (1-based) of a byte offset.
 fn position(source: &str, offset: u64) -> (usize, usize) {
     let offset = (offset as usize).min(source.len());
@@ -247,21 +261,23 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             _ => function.name.as_str(),
         };
         if let Some(signature) = unit.signatures.get(c_name) {
-            let targets = signature
-                .parameters
-                .iter()
-                .map(|parameter| match parameter {
-                    CType::Pointer(target) => match &**target {
-                        CType::Int { .. }
-                        | CType::Pointer(_)
-                        | CType::Record(_)
-                        | CType::Array { .. } => Some(target.value_type()),
-                        CType::Bool | CType::Void | CType::Truth | CType::Unsized(_) => None,
-                    },
-                    _ => None,
-                })
-                .collect();
+            let targets = signature.parameters.iter().map(pointee).collect();
             claims.targets.insert(function.name.clone(), targets);
+        }
+        if let Some(locals) = unit.local_targets.get(c_name) {
+            claims.locals.insert(function.name.clone(), locals.clone());
+        }
+    }
+    // The C library's functions that give and take back memory, where the
+    // input calls them and does not define them.
+    use uast_semantic::MemoryRole;
+    for (name, role) in [
+        ("malloc", MemoryRole::Allocates { size: 0 }),
+        ("calloc", MemoryRole::AllocatesZeroed { count: 0, size: 1 }),
+        ("free", MemoryRole::Releases { pointer: 0 }),
+    ] {
+        if program.declarations.iter().any(|d| d.name == name) {
+            claims.roles.insert(name.to_string(), role);
         }
     }
     // A program with `main` is a binary: nothing outside it calls into it.
@@ -564,6 +580,10 @@ instead of continuing.\n\
 variable of its caller, or a part of one) is a reference: `&T`, or `&mut T` when it is written \
 through, or an `Option` of one when it may be null. A null pointer where C required a value \
 stops the program. The variable such references reach is read and written in place.\n\
+- A pointer variable that holds what `malloc` or `calloc` returned for exactly one value, and \
+is used only to read, write and lend that value and to `free` it, is a `Box<T>`: the value is \
+released where the variable's scope ends, and a test of it for null is always false, since a \
+Rust allocation that fails ends the program instead of returning null.\n\
 - Any other pointer is `*mut u8`; loads and stores through it read and write bytes in \
 little-endian order without alignment requirements. Functions that take such pointers or touch \
 memory through them are `unsafe fn`.\n\

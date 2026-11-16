@@ -273,6 +273,7 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Unary { operand, .. } => expression(operand, u),
             K::Convert { value, .. }
             | K::Length { value, .. }
+            | K::Own { value, .. }
             | K::Target { reference: value } => expression(value, u),
             K::New { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Sequence { elements, .. } => elements.iter().any(|v| expression(v, u)),

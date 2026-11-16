@@ -276,6 +276,7 @@ impl Inference {
             ExpressionKind::Record { value_type, .. }
             | ExpressionKind::Array { value_type, .. }
             | ExpressionKind::Zero(value_type)
+            | ExpressionKind::Own { value_type, .. }
             | ExpressionKind::Borrow { value_type, .. } => Some(self.var(Some(*value_type))),
             ExpressionKind::New { value_type, fields } => {
                 for (_, value) in fields {

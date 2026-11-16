@@ -121,6 +121,7 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Convert { value, .. }
         | K::Load { address: value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Field { value, .. }
         | K::Length { value, .. }
         | K::Assign { value, .. } => visit(value),

@@ -64,6 +64,7 @@ fn calls(e: &Expression) -> bool {
         K::Convert { value, .. } | K::Field { value, .. } | K::Length { value, .. } => calls(value),
         K::Load { address, .. } => calls(address),
         K::Target { reference } => calls(reference),
+        K::Own { value, .. } => calls(value),
         K::Index { value, index } => calls(value) || calls(index),
         K::Record { fields, .. } | K::New { fields, .. } => fields.iter().any(|(_, v)| calls(v)),
         K::Array { elements, .. } => elements.iter().any(|(_, v)| calls(v)),
@@ -195,6 +196,29 @@ impl Lowerer<'_> {
                     )
                 } else {
                     reference
+                }
+            }
+            TypeDefinition::Access {
+                target,
+                hold: uast_semantic::Hold::Owned,
+                nullable,
+            } => {
+                // `Box<T>`; one that may be null is an `Option` of it.
+                let generic = |name: &str, of: S| {
+                    S::node(
+                        "generic_type",
+                        vec![
+                            S::leaf("type_identifier", name).at("type"),
+                            S::node("type_arguments", vec![tok("<"), of, tok(">")])
+                                .at("type_arguments"),
+                        ],
+                    )
+                };
+                let owner = generic("Box", self.ty(*target)?);
+                if *nullable {
+                    generic("Option", owner)
+                } else {
+                    owner
                 }
             }
             _ => bail!("type {} is not an object or a list", id.0),

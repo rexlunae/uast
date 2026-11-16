@@ -503,7 +503,7 @@ impl Lowerer<'_> {
     ) -> S {
         let mutable = matches!(
             self.access(ty),
-            Ok(Some((_, Hold::Borrowed { mutable: true }, _)))
+            Ok(Some((_, Hold::Borrowed { mutable: true } | Hold::Owned, _)))
         );
         let reference = if !nullable {
             reference
@@ -736,6 +736,17 @@ impl Lowerer<'_> {
                     reference.span,
                 )
             }
+            K::Own { value, value_type } => {
+                let Some((_, Hold::Owned, nullable)) = self.access(*value_type)? else {
+                    bail!("{value_type:?} is not an owned access");
+                };
+                let owner = call(scoped(&["Box", "new"]), vec![self.expression(value)?]);
+                if nullable {
+                    call(S::leaf("identifier", "Some"), vec![owner])
+                } else {
+                    owner
+                }
+            }
             K::Borrow { place, value_type } => {
                 let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
                 else {
@@ -806,6 +817,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Record { fields, .. } => fields.iter().any(|(_, v)| mentions(v, name)),
         K::Array { elements, .. } => elements.iter().any(|(_, v)| mentions(v, name)),
         K::Target { reference } => mentions(reference, name),
+        K::Own { value, .. } => mentions(value, name),
         K::Address(place) | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {

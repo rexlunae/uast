@@ -301,7 +301,7 @@ impl<'a> Lowerer<'a> {
             | K::Sequence { value_type, .. }
             | K::Length { value_type, .. } => *value_type,
             K::Address(_) | K::FunctionAddress { .. } => ValueType::Pointer,
-            K::Borrow { value_type, .. } => *value_type,
+            K::Borrow { value_type, .. } | K::Own { value_type, .. } => *value_type,
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;
                 match self.access(ty)? {
@@ -725,6 +725,7 @@ impl<'a> Lowerer<'a> {
             | K::Array { .. }
             | K::Zero(_)
             | K::Target { .. }
+            | K::Own { .. }
             | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,
             K::Map { .. }

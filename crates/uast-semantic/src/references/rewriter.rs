@@ -1,6 +1,7 @@
 use super::{Candidate, CandidateKind, FunctionFacts, children_mut, is_null, resolve};
 use crate::{
-    BinaryOp, Expression, ExpressionKind as K, Place, Program, Projection, Statement, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, Literal, Place, Program, Projection, Statement,
+    ValueType,
 };
 use std::collections::HashMap;
 
@@ -17,6 +18,8 @@ pub(crate) struct Rewriter<'a> {
     /// The reference type of each parameter that became one, by function
     /// name and index.
     pub(crate) parameters: &'a HashMap<(String, usize), ValueType>,
+    /// What the functions the program does not define do with memory.
+    pub(crate) roles: &'a std::collections::BTreeMap<String, crate::MemoryRole>,
 }
 
 impl Rewriter<'_> {
@@ -27,6 +30,27 @@ impl Rewriter<'_> {
                 // The variable held an address and nothing else; nothing
                 // reads it now.
                 Statement::Let { ref name, .. } if self.standing(name) => continue,
+                // The owner is bound to a new value of what it owns, in
+                // place of the memory a call gave it.
+                Statement::Let {
+                    ref name,
+                    ref mut value_type,
+                    ref mut value,
+                    ..
+                } if self.owner(name).is_some() => {
+                    if let Some((ty, target)) = self.owner(name) {
+                        *value_type = Some(ty);
+                        value.kind = K::Own {
+                            value: Box::new(Expression::new(K::Zero(target), value.span)),
+                            value_type: ty,
+                        };
+                    }
+                    out.push(statement);
+                    continue;
+                }
+                // The owner's value ends with the owner; the program does
+                // not reach it after the call that released it.
+                Statement::Evaluate { ref value } if self.releases(value) => continue,
                 Statement::Store {
                     address,
                     mut value,
@@ -77,6 +101,36 @@ impl Rewriter<'_> {
         })
     }
 
+    /// The type of the owner `name` and of what it owns, when `name` is an
+    /// owner that stands.
+    fn owner(&self, name: &str) -> Option<(ValueType, ValueType)> {
+        let (candidate, _) = self.facts.origins.get(name).copied()?;
+        let found = &self.candidates[candidate];
+        (found.live() && found.kind == CandidateKind::Owner && found.name == name)
+            .then(|| self.types[candidate].zip(found.target))
+            .flatten()
+    }
+
+    /// Whether `value` is the call that releases an owner that stands.
+    fn releases(&self, value: &Expression) -> bool {
+        let K::Call {
+            function,
+            arguments,
+        } = &value.kind
+        else {
+            return false;
+        };
+        matches!(
+            self.roles.get(function),
+            Some(crate::MemoryRole::Releases { pointer: 0 })
+        ) && arguments.len() == 1
+            && self
+                .live_origin(&arguments[0])
+                .is_some_and(|(candidate, offset)| {
+                    offset == 0 && self.candidates[candidate].kind == CandidateKind::Owner
+                })
+    }
+
     fn live_origin(&self, address: &Expression) -> Option<(usize, u64)> {
         self.facts
             .origin(address)
@@ -89,7 +143,7 @@ impl Rewriter<'_> {
         let candidate = &self.candidates[candidate];
         let part = resolve(self.program, candidate.target?, offset, value_type)?;
         Some(match &candidate.kind {
-            CandidateKind::Parameter { .. } => Place {
+            CandidateKind::Parameter { .. } | CandidateKind::Owner => Place {
                 root: candidate.name.clone(),
                 path: std::iter::once(Projection::Target).chain(part).collect(),
             },
@@ -222,10 +276,11 @@ impl Rewriter<'_> {
                 return;
             }
             K::Binary {
-                op: BinaryOp::Equal | BinaryOp::NotEqual,
+                op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
                 left,
                 right,
             } => {
+                let differs = *op == BinaryOp::NotEqual;
                 let found = [(&**left, &**right), (&**right, &**left)]
                     .into_iter()
                     .find_map(|(name, other)| {
@@ -234,18 +289,29 @@ impl Rewriter<'_> {
                         }
                         let (candidate, offset) = self.live_origin(name)?;
                         let ty = self.types[candidate].filter(|_| offset == 0)?;
-                        Some((
+                        if self.candidates[candidate].kind == CandidateKind::Owner {
+                            return Some(Err(()));
+                        }
+                        Some(Ok((
                             Expression::new(
                                 K::Name(self.candidates[candidate].name.clone()),
                                 name.span,
                             ),
                             Expression::new(K::Zero(ty), other.span),
-                        ))
+                        )))
                     });
-                if let Some((reference, zero)) = found {
-                    **left = reference;
-                    **right = zero;
-                    return;
+                match found {
+                    Some(Ok((reference, zero))) => {
+                        **left = reference;
+                        **right = zero;
+                        return;
+                    }
+                    // What an owner holds is there: it is not null.
+                    Some(Err(())) => {
+                        e.kind = K::Literal(Literal::Boolean(differs));
+                        return;
+                    }
+                    None => {}
                 }
             }
             _ => {}

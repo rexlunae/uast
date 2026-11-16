@@ -1187,7 +1187,11 @@ impl<'p> Renderer<'p> {
                 &format!("a zero {other:?}: the evaluator has no memory layouts"),
                 at,
             ),
-            K::Load { .. } | K::Address(_) | K::Target { .. } | K::Borrow { .. } => failure(
+            K::Load { .. }
+            | K::Address(_)
+            | K::Target { .. }
+            | K::Own { .. }
+            | K::Borrow { .. } => failure(
                 "Unsupported",
                 "a memory load or address: the evaluator has no memory",
                 at,

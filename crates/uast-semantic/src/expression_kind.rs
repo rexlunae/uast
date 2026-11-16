@@ -181,6 +181,15 @@ pub enum ExpressionKind {
     Target {
         reference: Box<Expression>,
     },
+    /// A reference of `value_type` (a `Reference` to an owned
+    /// [`Access`](crate::TypeDefinition::Access)) that reaches a new value,
+    /// `value`, of the access's target, which nothing else reaches: what
+    /// an allocation that is then filled in is in C, `new T(...)` held by
+    /// a `unique_ptr` in C++, `Box::new` in Rust.
+    Own {
+        value: Box<Expression>,
+        value_type: ValueType,
+    },
     /// A reference of `value_type` (a `Reference` to a borrowed
     /// [`Access`](crate::TypeDefinition::Access)) that reaches `place`, for
     /// as long as the reference is used. The place's type is the access's

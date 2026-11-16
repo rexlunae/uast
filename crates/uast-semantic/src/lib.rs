@@ -11,6 +11,8 @@ mod fallback_reason;
 pub use fallback_reason::FallbackReason;
 mod hold;
 pub use hold::Hold;
+mod memory_role;
+pub use memory_role::MemoryRole;
 mod handler;
 pub use handler::Handler;
 mod parameter_kind;

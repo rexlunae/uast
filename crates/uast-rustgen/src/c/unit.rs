@@ -16,6 +16,9 @@ pub(crate) struct Unit {
     /// Repeated definitions skipped, by file and where they start.
     pub(crate) repeated: HashSet<(usize, u64)>,
     pub(crate) exported: HashSet<String>,
+    /// What each pointer variable a function declares is declared to point
+    /// at, by the function's C name and the variable's.
+    pub(crate) local_targets: BTreeMap<String, BTreeMap<String, ValueType>>,
     pub(crate) called: BTreeMap<String, (usize, Span)>,
     pub(crate) functions: Vec<Function>,
     pub(crate) entry: Option<String>,

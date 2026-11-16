@@ -198,7 +198,9 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Sequence { value_type, .. }
             | ExpressionKind::Length { value_type, .. } => Some(*value_type),
             ExpressionKind::Address(_) => Some(ValueType::Pointer),
-            ExpressionKind::Borrow { value_type, .. } => Some(*value_type),
+            ExpressionKind::Borrow { value_type, .. } | ExpressionKind::Own { value_type, .. } => {
+                Some(*value_type)
+            }
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
             | ExpressionKind::Target { .. } => None,
@@ -339,6 +341,7 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Zero(_)
             | ExpressionKind::Address(_)
             | ExpressionKind::Target { .. }
+            | ExpressionKind::Own { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }

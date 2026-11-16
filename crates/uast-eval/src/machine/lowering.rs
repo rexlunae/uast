@@ -918,6 +918,27 @@ impl Lowering {
                     false,
                 ),
             },
+            // A new value an owner holds is a block of its own that no
+            // frame ends.
+            K::Own { value, value_type } => {
+                let (value, _, _) = self.expression(value);
+                match self.access_target(*value_type) {
+                    Some(target) => (
+                        call(
+                            O::Persist,
+                            vec![self.build(target, vec![(0, target, value)], span)],
+                            span,
+                        ),
+                        Some(*value_type),
+                        false,
+                    ),
+                    None => (
+                        unsupported("a new value for what is not an owner", span),
+                        Some(*value_type),
+                        false,
+                    ),
+                }
+            }
             K::Target { reference } => {
                 let (address, ty, _) = self.expression(reference);
                 match ty.and_then(|ty| self.access_target(ty)) {
@@ -1352,6 +1373,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Length { value, .. }
         | K::Load { address: value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Assign { value, .. } => each(value),
         K::Index { value, index } => {
             each(value);

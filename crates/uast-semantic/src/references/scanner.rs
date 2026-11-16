@@ -3,8 +3,8 @@ use super::{
     is_null, offset_of, overlaps, place_type, reordered, within,
 };
 use crate::{
-    BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal, Place,
-    Program, Projection, Statement, ValueType,
+    BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal,
+    MemoryRole, Place, Program, Projection, Statement, ValueType,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -23,6 +23,7 @@ pub(crate) struct Scanner<'a> {
     pub(crate) checked: Vec<usize>,
     /// The functions called by a body that is not looked into.
     pub(crate) unknown_calls: Vec<String>,
+    pub(crate) claims: &'a Claims,
 }
 
 impl Scanner<'_> {
@@ -145,6 +146,11 @@ impl Scanner<'_> {
                 Statement::Let { name, value, .. } => {
                     if !self.binds_candidate(name, value, assigned) {
                         self.expression(value);
+                    }
+                }
+                Statement::Evaluate { value } if self.released(value).is_some() => {
+                    if let Some(candidate) = self.released(value) {
+                        self.note(candidate, PointerUse::Release);
                     }
                 }
                 Statement::Assign { name, value, .. } => {
@@ -291,6 +297,24 @@ impl Scanner<'_> {
             });
             return true;
         }
+        if let Some(target) = self.allocated(name, value) {
+            self.facts
+                .origins
+                .insert(name.to_string(), (self.candidates.len(), 0));
+            self.candidates.push(Candidate {
+                function: self.index,
+                name: name.to_string(),
+                kind: CandidateKind::Owner,
+                target: Some(target),
+                uses: vec![],
+                dead: None,
+                leaks: false,
+                base: 0,
+                mutable: true,
+                nullable: false,
+            });
+            return true;
+        }
         if self.facts.types.get(name) == Some(&ValueType::Pointer)
             && let Some(origin) = self.facts.origin(value)
         {
@@ -298,6 +322,67 @@ impl Scanner<'_> {
             return true;
         }
         false
+    }
+
+    /// What `name`, bound to `value`, is declared to point at, when `value`
+    /// is a call of a function that allocates, for exactly the bytes of one
+    /// such value.
+    fn allocated(&self, name: &str, value: &Expression) -> Option<ValueType> {
+        let K::Call {
+            function,
+            arguments,
+        } = &value.kind
+        else {
+            return None;
+        };
+        if self.defined.contains(function.as_str()) {
+            return None;
+        }
+        let constant = |index: usize| -> Option<u64> {
+            let mut argument = arguments.get(index)?;
+            while let K::Convert { value, .. } = &argument.kind {
+                argument = value;
+            }
+            match &argument.kind {
+                K::Literal(Literal::Fixed { value, .. }) => value.parse().ok(),
+                _ => None,
+            }
+        };
+        let bytes = match self.claims.roles.get(function)? {
+            MemoryRole::Allocates { size } => constant(*size)?,
+            MemoryRole::AllocatesZeroed { count, size } => {
+                constant(*count)?.checked_mul(constant(*size)?)?
+            }
+            MemoryRole::Releases { .. } => return None,
+        };
+        let target = *self
+            .claims
+            .locals
+            .get(&self.function.name)?
+            .get(name)
+            .filter(|_| self.facts.types.get(name) == Some(&ValueType::Pointer))?;
+        (self.program.layout(target)?.size == bytes && bytes > 0).then_some(target)
+    }
+
+    /// The owner `value` releases, when it is a call of a function that
+    /// releases, given the owner itself.
+    fn released(&self, value: &Expression) -> Option<usize> {
+        let K::Call {
+            function,
+            arguments,
+        } = &value.kind
+        else {
+            return None;
+        };
+        if self.defined.contains(function.as_str()) || arguments.len() != 1 {
+            return None;
+        }
+        let Some(MemoryRole::Releases { pointer: 0 }) = self.claims.roles.get(function) else {
+            return None;
+        };
+        let (candidate, offset) = self.facts.origin(&arguments[0])?;
+        (offset == 0 && self.candidates[candidate].kind == CandidateKind::Owner)
+            .then_some(candidate)
     }
 
     /// A place written or borrowed: its root is used, and its indices read.

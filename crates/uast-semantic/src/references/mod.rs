@@ -84,6 +84,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             shared: BTreeSet::new(),
             unknown_calls: vec![],
             checked: vec![],
+            claims,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);
@@ -282,8 +283,11 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             let exported = claims.exported.contains(&program.functions[function].name);
             let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
             let unproven = parameter && exported && !entered[number];
-            candidates[number].mutable = mutable;
-            candidates[number].nullable = tested || unproven;
+            // An owner writes what it owns, and what a call that allocates
+            // gave it is there: a test of it for null finds it is not.
+            let owner = candidate.kind == CandidateKind::Owner;
+            candidates[number].mutable = mutable || owner;
+            candidates[number].nullable = !owner && (tested || unproven);
         }
         for call in &calls {
             for (index, source) in call.sources.iter().enumerate() {
@@ -421,20 +425,17 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
 
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
     for (number, candidate) in candidates.iter().enumerate() {
-        if !candidate.live() || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
-            continue;
-        }
-        let Some(target) = candidate.target else {
-            continue;
-        };
-        types[number] = Some(access(
-            program,
-            target,
-            Hold::Borrowed {
+        let hold = match candidate.kind {
+            CandidateKind::Parameter { .. } => Hold::Borrowed {
                 mutable: candidate.mutable,
             },
-            candidate.nullable,
-        ));
+            CandidateKind::Owner => Hold::Owned,
+            CandidateKind::Local { .. } => continue,
+        };
+        let (true, Some(target)) = (candidate.live(), candidate.target) else {
+            continue;
+        };
+        types[number] = Some(access(program, target, hold, candidate.nullable));
     }
     let parameter_types: HashMap<(String, usize), ValueType> = parameters
         .iter()
@@ -458,6 +459,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             facts: &facts[*index],
             types: &types,
             parameters: &parameter_types,
+            roles: &claims.roles,
         };
         function.body = rewriter.block(std::mem::take(&mut function.body));
         for (at, parameter) in function.parameters.iter_mut().enumerate() {
@@ -609,6 +611,8 @@ fn refuted(
             PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
             PointerUse::NullTest => {}
             PointerUse::Reordered => return Some(FallbackReason::ByteOrder),
+            PointerUse::Release if candidate.kind == CandidateKind::Owner => {}
+            PointerUse::Release => return Some(FallbackReason::Escapes),
             PointerUse::Assigned => return Some(FallbackReason::Assigned),
             PointerUse::Escape => return Some(FallbackReason::Escapes),
         }
@@ -883,6 +887,7 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         | K::Load { address: value, .. }
         | K::Field { value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter().collect(),
@@ -908,6 +913,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         | K::Load { address: value, .. }
         | K::Field { value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter_mut().collect(),

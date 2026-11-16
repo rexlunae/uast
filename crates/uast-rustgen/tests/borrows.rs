@@ -763,3 +763,228 @@ fn a_lone_reference_to_a_boolean_evaluates() {
         "{result:?}"
     );
 }
+
+/// A function the program calls and does not define.
+fn declared(n: &str, parameters: &[(&str, ValueType)], returns: ValueType) -> Declaration {
+    Declaration {
+        name: n.into(),
+        parameters: parameters
+            .iter()
+            .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
+            .collect(),
+        return_type: returns,
+        span: Span::EMPTY,
+        kind: DeclarationKind::Function,
+    }
+}
+
+const U64: ValueType = ValueType::Fixed {
+    bits: 64,
+    signedness: Signedness::Unsigned,
+};
+
+/// A program that obtains memory for one `pair` from its language's
+/// library, fills it in, lends it and gives it back, as Pascal's `New` and
+/// `Dispose` or C's `malloc` and `free` lower. `obtain` and `dispose` are
+/// whatever the frontend says they are; `run`, which obtains `bytes` bytes
+/// and ends with `last`, gives 27.
+fn with_an_allocation(bytes: i64, last: Statement) -> (Program, Claims) {
+    let part = |offset| add(name("p"), int(offset, 64));
+    let bump = function(
+        "bump",
+        &[("p", POINTER), ("k", I64)],
+        ValueType::Unit,
+        vec![store(part(8), add(load(I64, part(8)), name("k")))],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind(
+                "p",
+                POINTER,
+                call(
+                    "obtain",
+                    vec![e(ExpressionKind::Literal(Literal::Fixed {
+                        value: bytes.to_string(),
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    }))],
+                ),
+            ),
+            store(part(8), int(20, 64)),
+            Statement::Evaluate {
+                value: call("bump", vec![name("p"), int(7, 64)]),
+            },
+            bind("result", I32, convert(I32, load(I64, part(8)))),
+            last,
+        ],
+    );
+    let program = Program {
+        functions: vec![bump, run],
+        types: vec![pair()],
+        declarations: vec![
+            declared("obtain", &[("size", U64)], POINTER),
+            declared("dispose", &[("p", POINTER)], ValueType::Unit),
+        ],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("bump".into(), vec![Some(PAIR), None]);
+    claims
+        .locals
+        .entry("run".into())
+        .or_default()
+        .insert("p".into(), PAIR);
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+    (program, claims)
+}
+
+/// The type of the variable `variable` that `function` binds.
+fn bound_type(program: &Program, function: &str, variable: &str) -> Option<ValueType> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    f.body.iter().find_map(|s| match s {
+        Statement::Let {
+            name, value_type, ..
+        } if name == variable => *value_type,
+        _ => None,
+    })
+}
+
+/// The semantic layer finds the owner in a program of addresses, whatever
+/// the language's library calls its allocator: the variable owns a new
+/// value, lends it, and the value ends with the variable. It runs in the
+/// evaluator and as Rust, where it is a `Box`.
+#[test]
+fn what_one_allocation_returned_is_owned() {
+    let release = Statement::Evaluate {
+        value: call("dispose", vec![name("p")]),
+    };
+    let (mut program, claims) = with_an_allocation(16, release);
+    program.functions[1].body.push(ret(name("result")));
+    program.check().expect("checks");
+
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
+        panic!("p is still an address");
+    };
+    assert_eq!(
+        program.definition(id),
+        Some(&TypeDefinition::Access {
+            target: PAIR,
+            hold: Hold::Owned,
+            nullable: false,
+        })
+    );
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "owned");
+    assert_eq!(status, 27);
+    for expected in [
+        "let mut p : Box < pair > = Box :: new (",
+        "p . b = 20i64 ;",
+        "bump ( & mut * p , 7i64 )",
+        "fn bump ( mut p : & mut pair , mut k : i64 )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("sys :: obtain"), "{main}");
+    assert!(!main.contains("sys :: dispose"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// Without the evidence the pointer stays an address: memory that is not
+/// exactly one value, an address handed to the caller, a library whose
+/// functions nothing is said of.
+#[test]
+fn an_allocation_without_the_evidence_stays_an_address() {
+    let release = || Statement::Evaluate {
+        value: call("dispose", vec![name("p")]),
+    };
+    let inferred = |mut program: Program, claims: &Claims| {
+        program.check().expect("checks");
+        let fallbacks = program.infer_references(claims);
+        program.check().expect("still checks");
+        (program, fallbacks)
+    };
+
+    // Room for two.
+    let (mut program, claims) = with_an_allocation(32, release());
+    program.functions[1].body.push(ret(name("result")));
+    let (program, _) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+
+    // Returned: whoever called now holds it.
+    let (mut program, claims) = with_an_allocation(16, ret(name("p")));
+    program.functions[1].return_type = POINTER;
+    let (program, fallbacks) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.name == "p" && f.reason == FallbackReason::Escapes),
+        "{fallbacks:?}"
+    );
+
+    // Nothing says what `obtain` does.
+    let (mut program, mut claims) = with_an_allocation(16, release());
+    program.functions[1].body.push(ret(name("result")));
+    claims.roles.clear();
+    let (program, _) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+}
+
+/// An owner is the one holder of its value: it is not copied, and a new
+/// value is not made for a borrow.
+#[test]
+fn misused_owners_are_refused() {
+    let owner = ValueType::Reference(TypeId(0));
+    let borrow = ValueType::Reference(TypeId(1));
+    let own = |value_type| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(1, 32)),
+            value_type,
+        })
+    };
+    let check = |body: Vec<Statement>| {
+        let program = Program {
+            functions: vec![function("f", &[], ValueType::Unit, body)],
+            types: vec![
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Owned,
+                    nullable: false,
+                },
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+            ],
+            ..Program::default()
+        };
+        match program.check() {
+            Ok(_) => String::new(),
+            Err(errors) => errors
+                .iter()
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+                .join("; "),
+        }
+    };
+    assert_eq!(check(vec![bind("p", owner, own(owner))]), "");
+    let copied = check(vec![
+        bind("p", owner, own(owner)),
+        bind("q", owner, name("p")),
+    ]);
+    assert!(copied.contains("an owner is not copied"), "{copied}");
+    let borrowed = check(vec![bind("r", borrow, own(borrow))]);
+    assert!(borrowed.contains("held by an owner"), "{borrowed}");
+}

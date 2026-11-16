@@ -72,6 +72,7 @@ fn needs(program: &Program) -> bool {
                     | K::Address(_)
                     | K::Borrow { .. }
                     | K::Target { .. }
+                    | K::Own { .. }
                     | K::FunctionAddress { .. }
                     | K::CallAddress { .. }
                     | K::Literal(uast_semantic::Literal::Fixed { .. })

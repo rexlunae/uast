@@ -22,13 +22,21 @@ fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
     let dialect: SourceLanguage = "code:c".parse().expect("dialect");
     let tree: Tree =
         parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses");
-    let files = [CSource {
+    let mut files = [CSource {
         path,
         source,
         tree: &tree,
         constants: &[],
     }];
-    uast_rustgen::compile_c_files(&files, name).unwrap_or_else(|e| panic!("{e}"))
+    // A function the source calls and does not declare is the system's, as
+    // the C library's are when its headers are left out.
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
+        .and_then(|krate| krate.tree())
+        .and_then(|tree| uast_rustgen::render_crate(&tree))
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -80,8 +88,9 @@ fn same_exit_status(name: &str, source: &str) -> String {
     let c = dir.join("c-program");
     assert!(
         Command::new("cc")
-            .arg("-O1")
-            .arg("-o")
+            // The C library's memory functions, whose header the
+            // translation does not read.
+            .args(["-O1", "-include", "stdlib.h", "-o"])
             .arg(&c)
             .arg(&c_source)
             .status()
@@ -305,3 +314,35 @@ fn main() {
     }
 }
 "#;
+
+/// A pointer that holds what one allocation of one value returned, is used
+/// to read, write and lend that value, and is released, owns it: a `Box`,
+/// with no `unsafe`, whose value ends where the owner's scope does. Memory
+/// for several values, or handed to the caller, stays an address.
+#[test]
+fn an_allocation_of_one_value_is_owned() {
+    let main = same_exit_status("owners", include_str!("c/owners.c"));
+    for expected in [
+        "fn boxed ( mut x : i32 ) -> i64",
+        "let mut p : Box < point > = Box :: new ( unsafe { core :: mem :: zeroed :: < point > ( ) } ) ;",
+        // What an owner holds is there: the test for null is settled.
+        "if ! true { return - 1i64 ; }",
+        "p . x = x ;",
+        "move_by ( & mut * p , 2i32 ) ;",
+        "area ( & * p )",
+        "fn counted ( mut flag : i32 ) -> i32",
+        "let mut n : Box < i32 > = Box :: new ( 0i32 ) ;",
+        "* n = ( * n ) . wrapping_add ( 5i32 ) ;",
+        // Not one value, and not kept: addresses, as before.
+        "unsafe fn several ( ) -> i32",
+        "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
+        "unsafe fn make ( mut x : i32 ) -> * mut u8",
+        "sys :: free ( made )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    // The owners' releases are their scopes' ends.
+    assert_eq!(main.matches("sys :: free (").count(), 2, "{main}");
+    assert!(!main.contains("unsafe fn boxed"), "{main}");
+    assert!(!main.contains("unsafe fn counted"), "{main}");
+}

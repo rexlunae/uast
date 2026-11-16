@@ -87,6 +87,7 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         | ExpressionKind::Zero(_)
         | ExpressionKind::Address(_)
         | ExpressionKind::Target { .. }
+        | ExpressionKind::Own { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }
@@ -443,6 +444,7 @@ impl Retyper {
             ExpressionKind::Convert { value, .. } => Self::calls(value, parameters),
             ExpressionKind::Load { address, .. } => Self::calls(address, parameters),
             ExpressionKind::Target { reference } => Self::calls(reference, parameters),
+            ExpressionKind::Own { value, .. } => Self::calls(value, parameters),
             ExpressionKind::Field { value, .. } => Self::calls(value, parameters),
             ExpressionKind::Index { value, index } => {
                 Self::calls(value, parameters);

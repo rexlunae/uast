@@ -93,6 +93,7 @@ impl Printer {
             | ExpressionKind::Zero(_)
             | ExpressionKind::Address(_)
             | ExpressionKind::Target { .. }
+            | ExpressionKind::Own { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }
