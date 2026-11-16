@@ -1,6 +1,7 @@
 //! Integers, floats and `bool`: parsing, casts, defaults, arithmetic that
 //! differs from the evaluator's, and their methods.
 
+use crate::library::globals::TypeName;
 use crate::library::helpers::*;
 use crate::library::values::*;
 use uast_eval::{Arguments, Exception, Interpreter, Map, Native, Value};
@@ -52,6 +53,19 @@ pub(crate) fn wrap(n: i128, bits: u32, signed: bool) -> i128 {
     }
 }
 
+/// The standard type `str::parse` knows that the type written `ty` is,
+/// by the last segment of its path.
+fn scalar_named(ty: &str) -> Option<String> {
+    let head = ty.split('<').next().unwrap_or(ty).trim();
+    let head = head.rsplit("::").next().unwrap_or(head).trim();
+    (int_type(head).is_some()
+        || matches!(
+            head,
+            "f32" | "f64" | "bool" | "char" | "String" | "PathBuf" | "OsString"
+        ))
+    .then(|| head.to_string())
+}
+
 /// The scalar type named in a type written by the program, inside any
 /// `Option`, `Result` or reference.
 fn scalar(wanted: &str) -> Option<String> {
@@ -73,8 +87,48 @@ fn scalar(wanted: &str) -> Option<String> {
 
 /// `s.parse()`: a number, `bool` or character as `wanted` names; without
 /// one, an integer, else a float.
-pub(crate) fn parse(i: &mut Interpreter, s: &str, wanted: Option<&str>) -> Outcome {
-    let kind = wanted.and_then(scalar);
+/// What `str::parse` gives for `s`: a `Result` of the type wanted. The
+/// type is the one the type written `wanted` holds (`T` of a
+/// `Result<T, E>` or an `Option<T>`), or what `class` says it is: the
+/// value that type's name stands for where the call is written, and the
+/// name the type was declared under. A type of the program's own parses
+/// through its `from_str`.
+pub(crate) fn parse(
+    i: &mut Interpreter,
+    s: &str,
+    wanted: Option<&str>,
+    class: Option<(&Value, &str)>,
+) -> Outcome {
+    let target = wanted.map(crate::held_type::held_type);
+    // A type of the program's own comes first: it may have the name of a
+    // standard one.
+    if let Some((value, named)) = class
+        && let Some(class) = program_type(value, named)
+        && let Some(parsed) = parsed_by_program(i, s, &class)?
+    {
+        return Ok(parsed);
+    }
+    let mut kind = match class.and_then(|(value, _)| value.opaque::<TypeName>()) {
+        // The standard type an alias names.
+        Some(named) => scalar_named(&named.0),
+        None => None,
+    };
+    if kind.is_none() {
+        kind = target.and_then(scalar_named);
+    }
+    if kind.is_none() {
+        // A type the lowering did not resolve, by its name where the
+        // call runs.
+        if class.is_none()
+            && let Some(class) = named_here(i, target)
+            && let Some(parsed) = parsed_by_program(i, s, &class)?
+        {
+            return Ok(parsed);
+        }
+        // A type wanted of something around the call (`Vec<u32>` of a
+        // `collect`) names the type somewhere in it.
+        kind = wanted.and_then(scalar);
+    }
     let parsed: Result<Value, String> = match kind.as_deref() {
         Some(t) if int_type(t).is_some() => {
             let (bits, signed) = int_type(t).unwrap_or((64, true));
@@ -125,6 +179,43 @@ pub(crate) fn parse(i: &mut Interpreter, s: &str, wanted: Option<&str>) -> Outco
             err(i, e)
         }
     })
+}
+
+/// The program's own type declared as `named` that `value` is, as its
+/// class: a struct or an enum, or a unit struct, whose name stands for
+/// its one value. Any other object is a variable that has the type's
+/// name, not the type.
+fn program_type(value: &Value, named: &str) -> Option<std::rc::Rc<uast_eval::Class>> {
+    match value {
+        Value::Class(class) => Some(class.clone()),
+        Value::Object(object) if &*object.class.name == named => Some(object.class.clone()),
+        _ => None,
+    }
+}
+
+/// The program's own type the type written `target` names where the call
+/// runs, when it is written as one name.
+fn named_here(i: &mut Interpreter, target: Option<&str>) -> Option<std::rc::Rc<uast_eval::Class>> {
+    let path = target.map(crate::held_type::type_path)?;
+    let [named] = path.as_slice() else {
+        return None;
+    };
+    let scope = i.current_scope()?;
+    let found = scope.lookup(named).or_else(|| i.host().global(named))?;
+    program_type(&found, named)
+}
+
+/// What the `FromStr` of the program's own type `class` gives for `s`,
+/// when the type has one.
+fn parsed_by_program(
+    i: &mut Interpreter,
+    s: &str,
+    class: &std::rc::Rc<uast_eval::Class>,
+) -> Result<Option<Value>, Exception> {
+    let Some(from_str) = class.member("from_str") else {
+        return Ok(None);
+    };
+    i.call(&from_str, Arguments::new(vec![string(s)])).map(Some)
 }
 
 /// `Default::default()` of the type written `ty`.
@@ -519,6 +610,16 @@ fn add_shared(m: &mut Map, name: &str) {
     m.insert_str(
         "default",
         Native::value("default", move |i, _| default_of(i, &ty)),
+    );
+    // `FromStr::from_str` by the type's path: what `str::parse` gives for
+    // the type.
+    let ty = name.to_string();
+    m.insert_str(
+        "from_str",
+        Native::value("from_str", move |i, a| {
+            let s = text(&arg(&a, 0)).unwrap_or_default();
+            parse(i, &s, Some(&ty), None)
+        }),
     );
 }
 
