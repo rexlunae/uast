@@ -3473,6 +3473,31 @@ int main() {
 }
 
 #[test]
+fn constant_function_template_locals_and_written_const() {
+    same(
+        "constant_function_template_locals",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+template <class T> constexpr int f() { T x{}; return sizeof(x); }
+template <class T> struct Box {};
+char g(const Box<const int>&);
+long g(Box<const int>&);
+char h(const int* const&);
+long h(const int*&);
+constexpr int b1() { Box<const int> x{}; return sizeof(g(x)); }
+constexpr int b2() { Box<const int> a[2]{}; return sizeof(g(a[0])); }
+constexpr int b3() { const int* p = 0; return 1; }
+constexpr int b4() { const int* const p = nullptr; return sizeof(h(p)); }
+int main() {
+  int r = S<f<char>()>::v + S<f<long>()>::v * 10;
+  r += S<f<long>()>::v * 100 + S<f<char>()>::v * 1000;
+  return (r + S<b1()>::v + S<b2()>::v * 2 + S<b3()>::v * 3 + S<b4()>::v * 5) % 256;
+}
+"##,
+    );
+}
+
+#[test]
 fn braced_and_static_constant_locals_are_template_arguments() {
     same(
         "constant_locals_braced_static",

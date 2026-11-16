@@ -53,7 +53,8 @@ impl Sema {
     /// its own, so that a name after it finds it, its type as declared,
     /// rather than a parameter or a name outside of the same name, and an
     /// alias declared before it does not. The same declaration run again
-    /// (a loop's body) is the same local.
+    /// with the same type (a loop's body) is the same local; it holds no
+    /// value, so a recursive call sharing it changes nothing.
     pub(crate) fn local_variable(
         &mut self,
         at: usize,
@@ -61,7 +62,7 @@ impl Sema {
         declared: super::TypeId,
         scope: EntityId,
     ) -> EntityId {
-        if let Some(id) = self.local_aliases.get(&(scope, at)) {
+        if let Some(id) = self.local_variables.get(&(scope, at, declared)) {
             return *id;
         }
         let id = self.push(Entity {
@@ -84,8 +85,7 @@ impl Sema {
             pattern: None,
         });
         self.scopes.entry(id).or_default().add(&name, id);
-        // Keyed as local aliases are: by the token that names it.
-        self.local_aliases.insert((scope, at), id);
+        self.local_variables.insert((scope, at, declared), id);
         id
     }
 }

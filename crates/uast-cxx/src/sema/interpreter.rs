@@ -761,8 +761,7 @@ impl Interpreter<'_> {
             };
             let value = self.sema.construct(t, &values)?;
             let name = self.sema.tokens[name_at].text.clone();
-            let constant = self.written_const(start, name_at);
-            let declared = self.sema.qualify(t, constant, false);
+            let declared = self.written_type(start, name_at, None)?;
             self.declare_local(name_at, name, declared, value);
             return Ok(true);
         }
@@ -787,29 +786,66 @@ impl Interpreter<'_> {
             None => value,
         };
         let name = self.sema.tokens[name_at].text.clone();
+        let deduced = match ty {
+            Some(_) => None,
+            None => Some(self.sema.value_type(value)?),
+        };
+        let declared = self.written_type(start, name_at, deduced)?;
         // A `const` or `constexpr` integer is a constant that a template
         // argument after it reads (`S<n>`), as the lowering has it.
-        let constant = self.written_const(start, name_at);
-        if matches!(value, Value::Integer(..)) && constant {
+        if matches!(value, Value::Integer(..)) && self.top_const(declared) {
             self.ctx.scope = self
                 .sema
                 .local_constant(name_at, name.clone(), value, self.ctx.scope);
             self.locals.push((name, value));
             return Ok(true);
         }
-        let declared = match ty {
-            Some(t) => t,
-            None => self.sema.value_type(value)?,
-        };
-        let declared = self.sema.qualify(declared, constant, false);
         self.declare_local(name_at, name, declared, value);
         Ok(true)
     }
 
-    /// Whether a declaration from `start` writes `const` or `constexpr`
-    /// before its name at `name_at`.
-    fn written_const(&self, start: usize, name_at: usize) -> bool {
-        (start..name_at).any(|i| matches!(self.text(i), "const" | "constexpr"))
+    /// The type the declaration from `start` declares its name at
+    /// `name_at` of: the type written, its `const` where it is written
+    /// (`const int*` points to `const`, `Box<const int>` is not `const`),
+    /// or with `auto` the type `deduced` is with the `const` written by
+    /// it, and `const` again when `constexpr`.
+    fn written_type(
+        &mut self,
+        start: usize,
+        name_at: usize,
+        deduced: Option<TypeId>,
+    ) -> Result<TypeId> {
+        let mut p = start;
+        let mut constexpr = false;
+        loop {
+            match self.text(p) {
+                "constexpr" => {
+                    constexpr = true;
+                    p += 1;
+                }
+                "static" | "register" | "inline" => p += 1,
+                "[" if self.text(p + 1) == "[" => p = self.matching(p)? + 1,
+                _ => break,
+            }
+        }
+        let t = match deduced {
+            Some(t) => {
+                let constant = (p..name_at).any(|i| self.text(i) == "const");
+                self.sema.qualify(t, constant, false)
+            }
+            None => {
+                let t = Parser::type_in(&self.sema.tokens, p..name_at).ok_or(EvalError::Unknown)?;
+                let ctx = self.ctx.clone();
+                self.sema.resolve_type(&t, &ctx)
+            }
+        };
+        Ok(self.sema.qualify(t, constexpr, false))
+    }
+
+    /// Whether `t` is itself `const`, not only what it points to.
+    fn top_const(&mut self, t: TypeId) -> bool {
+        let c = self.sema.canonical(t);
+        matches!(self.sema.ty(c), Type::Qualified { constant: true, .. })
     }
 
     /// The local `name` the declaration naming it at `name_at` declares,
@@ -938,6 +974,11 @@ impl Interpreter<'_> {
         for k in 0..n {
             let v = match values.get(k) {
                 Some(v) => self.sema.convert_to(*v, element)?,
+                // An element of class type with no initializer of its own
+                // is value-initialized.
+                None if self.sema.record_of(element).is_some() => {
+                    self.sema.construct(element, &[])?
+                }
                 None => self.sema.convert_to(Value::Integer(0, element), element)?,
             };
             elements.push((EntityId::UNIT, v));
@@ -951,9 +992,11 @@ impl Interpreter<'_> {
             fields: Rc::from(elements),
         });
         let name = self.sema.tokens[name_at].text.clone();
-        let declared = self
-            .sema
-            .qualify(ty, self.written_const(start, name_at), false);
+        let element = self.written_type(start, name_at, None)?;
+        let declared = self.sema.intern(Type::ConstantArray {
+            element,
+            size: n as u64,
+        });
         self.declare_local(name_at, name, declared, value);
         Ok(true)
     }
