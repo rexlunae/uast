@@ -88,8 +88,10 @@ impl Lowering<'_> {
         body: &mut Vec<Statement>,
     ) -> R<()> {
         self.s.scopes.push(HashMap::new());
+        self.s.types.push(HashMap::new());
         let result = self.items(n, Some(files), body);
         self.s.scopes.pop();
+        self.s.types.pop();
         result
     }
 }

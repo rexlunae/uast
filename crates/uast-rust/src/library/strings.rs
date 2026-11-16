@@ -498,7 +498,11 @@ pub(crate) fn method(i: &mut Interpreter, receiver: &Value, name: &str, a: Argum
                 _ => nothing(i),
             }
         }
-        "parse" => crate::library::numbers::parse(i, &s, wanted(&a).as_deref())?,
+        "parse" => {
+            let named = a.keyword("$named").and_then(text);
+            let class = a.keyword("$class").zip(named.as_deref());
+            crate::library::numbers::parse(i, &s, wanted(&a).as_deref(), class)?
+        }
         "cmp" | "partial_cmp" => {
             let o = crate::library::compare::compare(i, receiver, &arg(&a, 0))?;
             let v = crate::library::compare::ordering_value(i, o);

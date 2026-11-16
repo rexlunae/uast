@@ -16,6 +16,10 @@ pub(crate) struct State {
     pub loops: Vec<(Option<String>, Option<String>)>,
     /// What names mean, innermost scope last.
     pub scopes: Vec<HashMap<String, Binding>>,
+    /// What names mean as types, innermost scope last: the items a scope
+    /// declares and what its `use` and `type` items bring in. A variable
+    /// of a type's name hides the type's value, never the type.
+    pub types: Vec<HashMap<String, Binding>>,
     /// The type `Self` names in the impl being lowered, as a path.
     pub self_type: Vec<Option<Vec<String>>>,
     /// The crate's modules, by path from the crate root, and the names
