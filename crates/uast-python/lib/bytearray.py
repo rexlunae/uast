@@ -101,14 +101,19 @@ _PLAIN = (str, bytes, int, bool, float, complex, list, tuple, dict, set, frozens
           type(None))
 
 
+# What a class has under a name it says nothing under: a method can be
+# None, which is a class saying that its objects are not to be asked.
+_NONE = object()
+
+
 def _library(method, name):
     # Whether `method` is what one of the library's own buffers (a view,
     # an array) has under `name`. Those are there so that bytes take such
     # a buffer after `+`; CPython's have no side of their own to ask.
-    if method is getattr(memoryview, name, None):
+    if method is getattr(memoryview, name, _NONE):
         return True
     array = sys.modules.get('array')
-    return array is not None and method is getattr(array.array, name, None)
+    return array is not None and method is getattr(array.array, name, _NONE)
 
 
 def _reflected(other, name, value):
@@ -120,11 +125,11 @@ def _reflected(other, name, value):
     if kind in _PLAIN or kind is bytearray:
         return NotImplemented
     try:
-        method = getattr(kind, name, None)
+        method = getattr(kind, name, _NONE)
     except Exception:
         return NotImplemented
-    if method is None:
-        if name == '__rmul__' and getattr(kind, '__mul__', None) is not None:
+    if method is _NONE:
+        if name == '__rmul__' and getattr(kind, '__mul__', _NONE) is not _NONE:
             # A class deriving from a sequence that says what it is
             # multiplied by is asked first all the same, and what it
             # derives from repeats it by the number `value` is.
@@ -148,7 +153,7 @@ def _reflected(other, name, value):
 def _says(kind, name):
     # Whether a class deriving from a plain sequence says the method
     # `name` itself.
-    return kind not in _PLAIN and getattr(kind, name, None) is not None
+    return kind not in _PLAIN and getattr(kind, name, _NONE) is not _NONE
 
 
 def _own(kind, *names):
@@ -163,25 +168,15 @@ def _own(kind, *names):
 
 def _deeper(value, other, name):
     # The method `name` of `other`'s class, when that derives from
-    # `value`'s and says it anew: it is asked before `value` is. None for
-    # any other.
+    # `value`'s and says it anew: it is asked before `value` is, by the
+    # evaluator for `*` and `+`, and here for `*=`. `_NONE` for any other.
     kind = type(other)
     mine = type(value)
     if kind is not mine and isinstance(other, mine):
-        method = getattr(kind, name)
-        if method is not getattr(mine, name):
+        method = getattr(kind, name, _NONE)
+        if method is not _NONE and method is not getattr(mine, name, _NONE):
             return method
-    return None
-
-
-# The pairs `*=` is working out, each as (what is multiplied, what by): for
-# these, what stands after was asked already, and the class's own `*`,
-# coming to the one below, does not ask it a second time.
-_asked = []
-
-
-def _was_asked(value, other):
-    return any(a is value and b is other for a, b in _asked)
+    return _NONE
 
 
 def _number(value):
@@ -337,14 +332,14 @@ class bytearray:
 
     def __add__(self, other):
         # What is added says first what the sum is, if its class says:
-        # even a buffer.
-        if _own(type(self), '__add__', '__radd__'):
-            method = _deeper(self, other, '__radd__')
-            result = NotImplemented if method is None else method(other, self)
-        else:
+        # even a buffer. A class that says something of `+` itself has
+        # this as what its own `+` comes to, which asks nothing; and what
+        # is of a class deriving from this one's that says its side anew
+        # was asked before this.
+        if not _own(type(self), '__add__', '__radd__') and _deeper(self, other, '__radd__') is _NONE:
             result = _reflected(other, '__radd__', self)
-        if result is not NotImplemented:
-            return result
+            if result is not NotImplemented:
+                return result
         return _of(self._b + self._after(other))
 
     def __radd__(self, other):
@@ -376,25 +371,18 @@ class bytearray:
         if _own(type(self), '__mul__', '__rmul__'):
             # This is what the class's own `*` comes to, and takes only
             # a count.
-            method = None if _was_asked(self, count) else _deeper(self, count, '__rmul__')
-            if method is not None:
-                result = method(count, self)
-                if result is not NotImplemented:
-                    return result
             return _of(self._b * _index(count))
         # What is multiplied by says first what the product is, if its
-        # class says: even a count.
-        result = _reflected(count, '__rmul__', self)
-        if result is not NotImplemented:
-            return result
+        # class says: even a count. What is of a class deriving from this
+        # one's that says its side anew was asked before this.
+        if _deeper(self, count, '__rmul__') is _NONE:
+            result = _reflected(count, '__rmul__', self)
+            if result is not NotImplemented:
+                return result
         return _of(self._times(count))
 
     def __rmul__(self, count):
         kind = type(count)
-        if kind is type(self):
-            # Two of one class: its own `*` has answered, and nothing is
-            # asked from this side.
-            return NotImplemented
         if type(self).__mul__ is not bytearray.__mul__:
             # A class that says what it is multiplied by is asked from
             # this side before what stands in front, and what it derives
@@ -405,6 +393,10 @@ class bytearray:
             # number this is, and cannot be multiplied by what is none.
             # One of a class that says what it is multiplied by has
             # answered already, and is a count here or nothing.
+            if _says(kind, '__rmul__'):
+                # Its class says the other side of `*`, so that its own
+                # is asked as a number's is, and takes only a count.
+                return count * _index(self)
             whole = _whole(self)
             if whole is None:
                 raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(self))
@@ -424,14 +416,10 @@ class bytearray:
             # before the class's own `*` when its class derives from this
             # one and says otherwise, and after it if not.
             method = _deeper(self, count, '__rmul__')
-            result = NotImplemented if method is None else method(count, self)
+            result = NotImplemented if method is _NONE else method(count, self)
             if result is NotImplemented:
-                _asked.append((self, count))
-                try:
-                    result = kind.__mul__(self, count)
-                finally:
-                    _asked.pop()
-            if result is NotImplemented and method is None and type(count) is not kind:
+                result = kind.__mul__(self, count)
+            if result is NotImplemented and method is _NONE and type(count) is not kind:
                 result = _reflected(count, '__rmul__', self)
         else:
             result = _reflected(count, '__rmul__', self)

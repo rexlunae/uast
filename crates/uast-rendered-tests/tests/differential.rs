@@ -285,6 +285,16 @@ fn a_bytearray_is_made_changed_and_compared_as_cpythons_is() {
 }
 
 #[test]
+fn operands_are_asked_in_pythons_order() {
+    // Which of two objects an operator asks first: the right one when
+    // its class derives from the left one's and says its side anew (or,
+    // for a comparison, derives from it at all), and not a second time;
+    // two objects of one class from the left only, but both ways for a
+    // comparison. With the calls each case makes.
+    assert_eq!(prints_as_python("operator_order.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

@@ -95,8 +95,11 @@ pub trait Host: Any {
 
     /// The member an object's class defines `op` with, when the language
     /// lets classes define operators: for `reflected`, the one the right
-    /// operand answers with when the left one has none or declines. For
-    /// `In` it is the container's member, given the element.
+    /// operand answers with when the left one has none or declines.
+    /// Between two objects the right one is asked first when its class
+    /// derives from the left one's and says that member anew, and not at
+    /// all when both are of one class, except for a comparison. For `In`
+    /// it is the container's member, given the element.
     fn operator_method(&mut self, op: BinaryOp, reflected: bool) -> Option<&'static str> {
         let _ = (op, reflected);
         None

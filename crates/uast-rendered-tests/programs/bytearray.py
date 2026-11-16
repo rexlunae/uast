@@ -1626,3 +1626,205 @@ tally('passes add', lambda: (PassesAdd(b'x') + b'y', PassesAdd(b'x') + PassesAdd
 tally('going catches', lambda: times_going(Catches, CatchesCount(b'y')))
 tally('going passes', lambda: times_going(Passes, PassesDeep(b'y')))
 tally('going after', lambda: times_going(After, AfterDeep(b'y')))
+
+
+# `*` and `+` themselves ask in the same order: what stands after first,
+# when its class derives from the other's and says its side anew, and then
+# not again, whatever the class's own method does with the question.
+class PassesAddAnswers(PassesAdd):
+    def __radd__(self, other):
+        calls.append('passes add answers radd')
+        return 'passes add answers'
+
+
+class Wraps(bytearray):
+    def __mul__(self, other):
+        calls.append('wraps mul')
+        return ('wrapped', super().__mul__(other))
+
+    def __add__(self, other):
+        calls.append('wraps add')
+        return ('wrapped', super().__add__(other))
+
+
+class WrapsDeep(Wraps):
+    def __rmul__(self, other):
+        calls.append('wraps deep rmul')
+        return 'deep'
+
+    def __radd__(self, other):
+        calls.append('wraps deep radd')
+        return 'deep'
+
+
+class WrapsShy(Wraps):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        calls.append('wraps shy rmul')
+        return NotImplemented
+
+    def __radd__(self, other):
+        calls.append('wraps shy radd')
+        return NotImplemented
+
+
+class Again(bytearray):
+    again = True
+
+    def __mul__(self, other):
+        calls.append('again mul')
+        if Again.again:
+            Again.again = False
+            return self * other
+        return super().__mul__(other)
+
+
+class AgainDeep(Again):
+    asked = 0
+
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        AgainDeep.asked += 1
+        calls.append('again deep rmul %d' % AgainDeep.asked)
+        if AgainDeep.asked == 2:
+            return 'second answer'
+        return NotImplemented
+
+
+def afresh(f):
+    Again.again = True
+    AgainDeep.asked = 0
+    return f()
+
+
+tally('passes mul deep', lambda: Passes(b'x') * PassesDeep(b'y'))
+tally('passes mul deeper', lambda: Passes(b'x') * PassesDeeper(b'y'))
+tally('passes mul answers', lambda: Passes(b'x') * PassesAnswers(b'y'))
+tally('passes mul back', lambda: Passes(b'x') * PassesBack(b'y'))
+tally('passes deep mul above', lambda: PassesDeep(b'x') * Passes(b'y'))
+tally('passes deep mul same', lambda: PassesDeep(b'x') * PassesDeep(b'y'))
+tally('both passes mul deep', lambda: PassesBoth(b'x') * PassesBothDeep(b'y'))
+tally('passes twice mul deep', lambda: PassesTwice(b'x') * PassesTwiceDeep(b'y'))
+tally('catches mul deep', lambda: Catches(b'x') * CatchesDeep(b'y'))
+tally('catches mul count', lambda: Catches(b'x') * CatchesCount(b'y'))
+tally('catches mul quiet', lambda: Catches(b'x') * Quiet())
+tally('declining mul deep shy', lambda: Declining(b'x') * DecliningDeepShy(b'y'))
+tally('declining mul deep', lambda: Declining(b'x') * DecliningDeep(b'y'))
+tally('throws mul deep', lambda: Throws(b'x') * ThrowsDeep(b'y'))
+tally('thrice mul deep', lambda: Thrice(b'x') * ThriceDeep(b'y'))
+tally('anew mul deep', lambda: Anew(b'x') * AnewDeep(b'y'))
+tally('passes add deep', lambda: PassesAdd(b'x') + PassesAddDeep(b'y'))
+tally('passes add answers', lambda: PassesAdd(b'x') + PassesAddAnswers(b'y'))
+tally('passes add above', lambda: PassesAddDeep(b'x') + PassesAdd(b'y'))
+tally('wraps mul', lambda: Wraps(b'x') * WrapsDeep(b'y'))
+tally('wraps add', lambda: Wraps(b'x') + WrapsDeep(b'y'))
+tally('wraps mul shy', lambda: Wraps(b'x') * WrapsShy(b'y'))
+tally('wraps add shy', lambda: Wraps(b'x') + WrapsShy(b'y'))
+tally('wraps imul', lambda: times_kept(Wraps(b'x'), WrapsDeep(b'y')))
+tally('wraps imul shy', lambda: times_kept(Wraps(b'x'), WrapsShy(b'y')))
+tally('wraps iadd', lambda: plus_kept(Wraps(b'x'), WrapsDeep(b'y')))
+tally('wraps said', lambda: (bytearray.__mul__(Wraps(b'x'), WrapsShy(b'y')), bytearray.__mul__(bytearray(b'x'), WrapsShy(b'y')), bytearray.__add__(Wraps(b'x'), WrapsShy(b'y')), bytearray.__add__(bytearray(b'x'), WrapsShy(b'y'))))
+tally('plain mul wraps shy', lambda: bytearray(b'x') * WrapsShy(b'y'))
+tally('plain mul wraps deep', lambda: bytearray(b'x') * WrapsDeep(b'y'))
+tally('plain add wraps shy', lambda: bytearray(b'x') + WrapsShy(b'y'))
+tally('plain add wraps deep', lambda: bytearray(b'x') + WrapsDeep(b'y'))
+tally('plain imul wraps shy', lambda: times_kept(bytearray(b'x'), WrapsShy(b'y')))
+tally('plain iadd wraps shy', lambda: plus_kept(bytearray(b'x'), WrapsShy(b'y')))
+tally('plain iadd wraps deep', lambda: plus_kept(bytearray(b'x'), WrapsDeep(b'y')))
+tally('again imul', lambda: afresh(lambda: times_kept(Again(b'x'), AgainDeep(b'y'))))
+tally('again mul', lambda: afresh(lambda: Again(b'x') * AgainDeep(b'y')))
+tally('again imul count', lambda: afresh(lambda: times_kept(Again(b'x'), 2)))
+
+
+# A class that sets a method to None says that its objects are not to be
+# asked that: asking them all the same fails, where a class that says
+# nothing there is passed over.
+class ClosedDeep(Passes):
+    __rmul__ = None
+
+    def __index__(self):
+        return 2
+
+
+class ClosedAddDeep(PassesAdd):
+    __radd__ = None
+
+
+class ClosedAfter(After):
+    __rmul__ = None
+
+    def __index__(self):
+        return 2
+
+
+class ClosedMul(bytearray):
+    __mul__ = None
+
+
+class ClosedAdd(bytearray):
+    __add__ = None
+
+
+class ClosedBoth(bytearray):
+    __mul__ = None
+    __rmul__ = None
+
+
+class ClosedRight:
+    __rmul__ = None
+    __radd__ = None
+
+    def __index__(self):
+        return 2
+
+
+class ClosedText(str):
+    __mul__ = None
+
+
+class ClosedRightText(str):
+    __rmul__ = None
+
+
+tally('closed deep imul', lambda: times_kept(Passes(b'x'), ClosedDeep(b'y')))
+tally('closed deep mul', lambda: Passes(b'x') * ClosedDeep(b'y'))
+tally('closed deep add', lambda: PassesAdd(b'x') + ClosedAddDeep(b'y'))
+tally('closed deep iadd', lambda: plus_kept(PassesAdd(b'x'), ClosedAddDeep(b'y')))
+tally('closed after imul', lambda: times_kept(After(b'x'), ClosedAfter(b'y')))
+tally('closed after mul', lambda: After(b'x') * ClosedAfter(b'y'))
+tally('closed after above', lambda: ClosedAfter(b'x') * After(b'y'))
+tally('closed after same', lambda: ClosedAfter(b'x') * ClosedAfter(b'y'))
+tally('closed after count', lambda: ClosedAfter(b'x') * 2)
+tally('closed after counted', lambda: 2 * ClosedAfter(b'x'))
+tally('plain closed deep mul', lambda: bytearray(b'x') * ClosedDeep(b'y'))
+tally('plain closed deep imul', lambda: times_kept(bytearray(b'x'), ClosedDeep(b'y')))
+tally('plain closed deep add', lambda: bytearray(b'x') + ClosedAddDeep(b'y'))
+tally('plain closed deep iadd', lambda: plus_kept(bytearray(b'x'), ClosedAddDeep(b'y')))
+tally('closed mul', lambda: ClosedMul(b'x') * 2)
+tally('closed mul imul', lambda: times_kept(ClosedMul(b'x'), 2))
+tally('closed mul counted', lambda: 2 * ClosedMul(b'x'))
+tally('closed mul after', lambda: bytearray(b'x') * ClosedMul(b'y'))
+tally('closed add', lambda: ClosedAdd(b'x') + b'y')
+tally('closed add iadd', lambda: plus_kept(ClosedAdd(b'x'), b'y'))
+tally('closed add after bytes', lambda: b'y' + ClosedAdd(b'x'))
+tally('closed add after', lambda: bytearray(b'x') + ClosedAdd(b'y'))
+tally('closed both', lambda: ClosedBoth(b'x') * 2)
+tally('closed both counted', lambda: 2 * ClosedBoth(b'x'))
+tally('closed both imul', lambda: times_kept(ClosedBoth(b'x'), 2))
+tally('closed right mul', lambda: bytearray(b'x') * ClosedRight())
+tally('closed right imul', lambda: times_kept(bytearray(b'x'), ClosedRight()))
+tally('closed right add', lambda: bytearray(b'x') + ClosedRight())
+tally('closed right iadd', lambda: plus_kept(bytearray(b'x'), ClosedRight()))
+tally('closed right passes', lambda: Passes(b'x') * ClosedRight())
+tally('closed right passes imul', lambda: times_kept(Passes(b'x'), ClosedRight()))
+tally('closed right sub imul', lambda: times_kept(Sub(b'x'), ClosedRight()))
+tally('closed text', lambda: bytearray(b'x') * ClosedText('ab'))
+tally('closed text first', lambda: ClosedText('ab') * bytearray(b'x'))
+tally('closed right text', lambda: bytearray(b'x') * ClosedRightText('ab'))
+tally('closed right text first', lambda: ClosedRightText('ab') * bytearray(b'x'))
+tally('closed right text count', lambda: ClosedRightText('ab') * Twice(b'x'))
+tally('text right first', lambda: TextRight('ab') * bytearray(b'x'))
