@@ -191,7 +191,13 @@ breaking change to `ValueType`; see §5.
 
 **Candidates.** A parameter of type `Pointer` with a claimed target that
 has a layout; and a variable bound once to the `Address` of a variable of
-the same function, or of a part of one at constant indices.
+the same function, or of a part of one at constant indices. Each constant
+index must be of an element the array has: the address one past the end
+is an address, not a reference (`OutsideTarget`). The part must not be a
+field of a record whose fields overlap, which the record's other fields
+reach too (`Overlapping`); the checker refuses a `Borrow` of such a part
+for the same reason, so what the inference builds is always something the
+Rust lowering accepts.
 
 **A candidate is a reference when all of these hold.**
 
@@ -203,6 +209,12 @@ the same function, or of a part of one at constant indices.
   the type loaded or stored); a comparison with null; or a pass of it (or
   of the address of such a part) to a parameter that is itself a
   reference. (`OutsideTarget`, `Escapes`)
+- *Bytes in the order the variable holds them.* A `Load` or `Store` of a
+  value wider than a byte states a byte order. A variable holds its bytes
+  least significant first (in the evaluator's memory and in the Rust the
+  program lowers to), so a load or store in the other order gives another
+  value than the variable's and is not a read or write of it.
+  (`ByteOrder`)
 - *Every call is known.* The function's address is never taken, the
   top-level body does not call it, and each call passes the parameter a
   reference candidate that stands, or null. (`FunctionAddressed`,
@@ -210,6 +222,17 @@ the same function, or of a part of one at constant indices.
 - *No aliasing at a call.* The variable a call passes is not passed a
   second time, nor named in another argument of the same call.
   (`Aliased`)
+- *Unseen callers cannot alias a writer.* A function in
+  `Claims::exported` is called from where the calls are not seen. If two
+  of its pointer parameters may share bytes and either writes, both stay
+  addresses: a caller may pass one value as both, which two references,
+  one of them writing, cannot express. Two that only read may share a
+  value. Two targets may share bytes when they are of one type, when one
+  is a part of the other, or when one is a single byte or an integer as
+  wide as the other; other pairs rest on the frontend's claim that a value
+  is reached as its own type (C's rule on the type of an access). The rule
+  is applied after mutability is known, and what falls is solved again.
+  (`CallersMayAlias`)
 - *The variable is reached no other way.* For the address of a variable:
   no other `Address` of it exists, and every candidate to it stands.
   (`SharedVariable`)

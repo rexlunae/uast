@@ -432,3 +432,120 @@ fn a_pointer_with_no_stated_target_stays_an_address() {
         "`p` in `read` stays an address: what it points at is not stated"
     );
 }
+
+/// A function whose callers are not seen may be given one value through
+/// two of its pointers. Two that only read may share it; a pair one of
+/// which writes stays a pair of addresses. Where every caller is seen,
+/// the callers decide.
+#[test]
+fn unseen_callers_may_pass_one_value_twice() {
+    let both =
+        |n: &str, body: Vec<Statement>| function(n, &[("a", POINTER), ("b", POINTER)], I32, body);
+    let copy = || {
+        both(
+            "copy",
+            vec![store(name("a"), load(I32, name("b"))), ret(int(0, 32))],
+        )
+    };
+    let sum = || {
+        both(
+            "sum",
+            vec![ret(add(load(I32, name("a")), load(I32, name("b"))))],
+        )
+    };
+    let (program, fallbacks) = infer(vec![copy(), sum(), write()], &["copy", "sum", "write"]);
+    assert_eq!(
+        reasons(&fallbacks, "copy"),
+        vec![FallbackReason::CallersMayAlias; 2]
+    );
+    assert_eq!(reference(&program, "copy", 0), None);
+    assert_eq!(reference(&program, "copy", 1), None);
+    // Read on every path, and neither written.
+    assert_eq!(reference(&program, "sum", 0), Some((false, false)));
+    assert_eq!(reference(&program, "sum", 1), Some((false, false)));
+    // A sole pointer has nothing to share with.
+    assert_eq!(reference(&program, "write", 0), Some((true, false)));
+
+    // Not exported: its one caller passes two variables.
+    let (program, fallbacks) = infer(
+        vec![
+            copy(),
+            function(
+                "main",
+                &[],
+                I32,
+                vec![
+                    bind("x", I32, int(0, 32)),
+                    bind("y", I32, int(1, 32)),
+                    bind("px", POINTER, address("x")),
+                    bind("py", POINTER, address("y")),
+                    ret(call("copy", vec![name("px"), name("py")])),
+                ],
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(reference(&program, "copy", 0), Some((true, false)));
+    assert_eq!(reference(&program, "copy", 1), Some((false, false)));
+}
+
+/// The address one past the last element of an array is an address a
+/// program may hold and compare, and reaches no element: it is not a
+/// reference. The address of an element is.
+#[test]
+fn the_address_past_an_array_stays_an_address() {
+    let cells = TypeDefinition::Array {
+        element: I32,
+        length: 4,
+    };
+    let at = |index: i64| {
+        e(ExpressionKind::Address(Place {
+            root: "xs".into(),
+            path: vec![Projection::Index(int(index, 64))],
+        }))
+    };
+    let run = |index: i64| {
+        let mut program = Program {
+            functions: vec![
+                read(),
+                function(
+                    "main",
+                    &[],
+                    I32,
+                    vec![
+                        bind(
+                            "xs",
+                            ValueType::Aggregate(TypeId(0)),
+                            e(ExpressionKind::Zero(ValueType::Aggregate(TypeId(0)))),
+                        ),
+                        bind("p", POINTER, at(index)),
+                        ret(call("read", vec![name("p")])),
+                    ],
+                ),
+            ],
+            types: vec![cells.clone()],
+            ..Program::default()
+        };
+        let mut claims = Claims::default();
+        claims.targets.insert("read".into(), vec![Some(I32)]);
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references(&claims);
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+    let (program, fallbacks) = run(3);
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(reference(&program, "read", 0), Some((false, false)));
+
+    let (program, fallbacks) = run(4);
+    assert_eq!(
+        reasons(&fallbacks, "main"),
+        vec![FallbackReason::OutsideTarget]
+    );
+    assert_eq!(
+        reasons(&fallbacks, "read"),
+        vec![FallbackReason::CallerAddress]
+    );
+    assert_eq!(reference(&program, "read", 0), None);
+}

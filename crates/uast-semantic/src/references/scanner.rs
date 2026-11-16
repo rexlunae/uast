@@ -1,6 +1,6 @@
 use super::{
     ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, children,
-    is_null, offset_of, overlaps, place_type, reordered,
+    is_null, offset_of, overlaps, place_type, reordered, within,
 };
 use crate::{
     BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal, Place,
@@ -259,6 +259,13 @@ impl Scanner<'_> {
                 .types
                 .get(&place.root)
                 .is_some_and(|root| overlaps(self.program, *root, &place.path));
+            // The address one past the end of an array is an address and
+            // reaches no element.
+            let outside = self
+                .facts
+                .types
+                .get(&place.root)
+                .is_some_and(|root| !within(self.program, *root, &place.path));
             self.facts
                 .origins
                 .insert(name.to_string(), (self.candidates.len(), 0));
@@ -270,7 +277,13 @@ impl Scanner<'_> {
                 },
                 target,
                 uses: vec![],
-                dead: overlapping.then_some(FallbackReason::Overlapping),
+                dead: if overlapping {
+                    Some(FallbackReason::Overlapping)
+                } else if outside {
+                    Some(FallbackReason::OutsideTarget)
+                } else {
+                    None
+                },
                 leaks: false,
                 base,
                 mutable: false,

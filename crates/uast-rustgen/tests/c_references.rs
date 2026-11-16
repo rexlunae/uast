@@ -186,14 +186,20 @@ fn exported_functions_take_references() {
         "pub fn balance ( mut a : & account ) -> i64",
         "pub fn peek ( mut p : Option < & i32 > , mut fallback : i32 ) -> i32",
         "pub fn store_if ( mut p : Option < & mut i32 > , mut flag : i32 , mut v : i32 )",
-        "pub fn transfer ( mut from : & mut account , mut to : & mut account , mut amount : i64 ) -> i64",
+        "pub fn credit ( mut a : & mut account , mut amount : i64 )",
+        // Callers this file does not show may pass one account twice, or
+        // an account and its own `id`: a pair one of which is written
+        // stays a pair of addresses.
+        "pub unsafe fn transfer ( mut from : * mut u8 , mut to : * mut u8 , mut amount : i64 ) -> i64",
+        "pub unsafe fn rename_to ( mut a : * mut u8 , mut id : * mut u8 )",
+        // Two that only read may share a value, and two whose values
+        // cannot share bytes are apart.
+        "pub fn total ( mut a : & account , mut b : & account ) -> i64",
+        "pub fn add_small ( mut a : & mut account , mut n : & i16 )",
     ] {
         assert!(lib.contains(expected), "missing `{expected}` in:\n{lib}");
     }
-    assert!(
-        !lib.contains("unsafe fn") && !lib.contains("unsafe {"),
-        "{lib}"
-    );
+    assert_eq!(lib.matches("unsafe fn").count(), 2, "{lib}");
     let c_source = dir.join("bank.c");
     fs::write(&c_source, source).unwrap();
     let object = dir.join("bank.o");
@@ -250,6 +256,10 @@ mod c {
         pub fn peek(p: *const i32, fallback: i32) -> i32;
         pub fn store_if(p: *mut i32, flag: i32, v: i32);
         pub fn transfer(from: *mut Account, to: *mut Account, amount: i64) -> i64;
+        pub fn credit(a: *mut Account, amount: i64);
+        pub fn total(a: *const Account, b: *const Account) -> i64;
+        pub fn add_small(a: *mut Account, n: *const i16);
+        pub fn rename_to(a: *mut Account, id: *const i32);
     }
 }
 fn main() {
@@ -262,9 +272,26 @@ fn main() {
         bank::deposit(&mut rust.0, amount);
         unsafe { c::deposit(&mut c.0, amount) };
         assert_eq!(bank::balance(&rust.0), unsafe { c::balance(&c.0) }, "round {round}");
-        let moved = bank::transfer(&mut rust.0, &mut rust.1, amount);
+        let (from, to) = ((&raw mut rust.0).cast::<u8>(), (&raw mut rust.1).cast::<u8>());
+        let moved = unsafe { bank::transfer(from, to, amount) };
         assert_eq!(moved, unsafe { c::transfer(&mut c.0, &mut c.1, amount) }, "round {round}");
         assert_eq!((rust.0.balance, rust.1.balance), (c.0.balance, c.1.balance));
+        // One account as both: defined in C, and the same here.
+        let again = unsafe { bank::transfer(from, from, amount) };
+        let own: *mut c::Account = &mut c.0;
+        assert_eq!(again, unsafe { c::transfer(own, own, amount) }, "round {round}");
+        assert_eq!(rust.0.balance, c.0.balance);
+        // An account renamed to its own id.
+        unsafe { bank::rename_to(to, (&raw mut rust.1.id).cast::<u8>()) };
+        unsafe { c::rename_to(&mut c.1, &raw const c.1.id) };
+        assert_eq!(rust.1.id, c.1.id);
+        bank::credit(&mut rust.1, amount);
+        unsafe { c::credit(&mut c.1, amount) };
+        assert_eq!(bank::total(&rust.1, &rust.1), unsafe { c::total(&c.1, &c.1) });
+        let small = next() as i16;
+        bank::add_small(&mut rust.0, &small);
+        unsafe { c::add_small(&mut c.0, &small) };
+        assert_eq!(rust.0.balance, c.0.balance);
         let v = next() as i32;
         assert_eq!(bank::peek(Some(&v), 3), unsafe { c::peek(&v, 3) });
         assert_eq!(bank::peek(None, v), unsafe { c::peek(std::ptr::null(), v) });

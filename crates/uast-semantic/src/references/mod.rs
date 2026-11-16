@@ -172,162 +172,203 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         }
     }
 
-    // What is left standing when nothing more falls: the greatest set of
-    // candidates whose every use is a reference's.
+    // Where a function's callers are not known, two of its references may
+    // be given one value, which only a look at how each is used can rule
+    // out; what that finds wanting falls, and the rest is found again.
     loop {
-        let mut changed = false;
-        for number in 0..candidates.len() {
-            if !candidates[number].live() {
-                continue;
-            }
-            if let Some(reason) = refuted(
-                program,
-                &candidates,
-                &parameters,
-                &shared,
-                &candidates[number],
-            ) {
-                changed |= candidates[number].kill(reason);
-            }
+        for candidate in &mut candidates {
+            candidate.mutable = false;
+            candidate.nullable = false;
         }
-        for call in &calls {
-            let arity = program
-                .functions
-                .iter()
-                .find(|f| f.name == call.callee)
-                .map_or(0, |f| f.parameters.len());
-            for index in 0..arity {
-                let Some(number) = parameter(&parameters, &call.callee, index) else {
+        // What is left standing when nothing more falls: the greatest set of
+        // candidates whose every use is a reference's.
+        loop {
+            let mut changed = false;
+            for number in 0..candidates.len() {
+                if !candidates[number].live() {
                     continue;
-                };
-                let known = match call.sources.get(index) {
-                    Some(ArgumentSource::Candidate { candidate, offset }) => {
-                        let from = &candidates[*candidate];
-                        from.live()
-                            && from.target.zip(candidates[number].target).is_some_and(
-                                |(have, want)| resolve(program, have, *offset, want).is_some(),
-                            )
+                }
+                if let Some(reason) = refuted(
+                    program,
+                    &candidates,
+                    &parameters,
+                    &shared,
+                    &candidates[number],
+                ) {
+                    changed |= candidates[number].kill(reason);
+                }
+            }
+            for call in &calls {
+                let arity = program
+                    .functions
+                    .iter()
+                    .find(|f| f.name == call.callee)
+                    .map_or(0, |f| f.parameters.len());
+                for index in 0..arity {
+                    let Some(number) = parameter(&parameters, &call.callee, index) else {
+                        continue;
+                    };
+                    let known = match call.sources.get(index) {
+                        Some(ArgumentSource::Candidate { candidate, offset }) => {
+                            let from = &candidates[*candidate];
+                            from.live()
+                                && from.target.zip(candidates[number].target).is_some_and(
+                                    |(have, want)| resolve(program, have, *offset, want).is_some(),
+                                )
+                        }
+                        Some(ArgumentSource::Null) => true,
+                        Some(ArgumentSource::Other) | None => false,
+                    };
+                    if !known {
+                        changed |= candidates[number].kill(FallbackReason::CallerAddress);
                     }
-                    Some(ArgumentSource::Null) => true,
-                    Some(ArgumentSource::Other) | None => false,
-                };
-                if !known {
-                    changed |= candidates[number].kill(FallbackReason::CallerAddress);
                 }
             }
+            if !changed {
+                break;
+            }
         }
-        if !changed {
-            break;
-        }
-    }
 
-    // The parameters their functions read or write through on every path,
-    // before anything a caller could observe: the least set, grown from
-    // the functions that do so themselves by those that first hand the
-    // pointer to one that does.
-    let returning = returning(program);
-    let mut entered: Vec<bool> = vec![false; candidates.len()];
-    loop {
-        let mut changed = false;
-        for number in 0..candidates.len() {
-            let candidate = &candidates[number];
-            if entered[number] || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
-                continue;
-            }
-            let function = candidate.function;
-            let known = |callee: &str, index: usize| {
-                parameter(&parameters, callee, index).is_some_and(|to| entered[to])
-            };
-            let flow = Flow::block(
-                &program.functions[function].body,
-                &facts[function],
-                number,
-                &known,
-                &returning,
-            );
-            if flow == Flow::Derefs {
-                entered[number] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-
-    // Whether each is written through, and whether each may be null: the
-    // least that the uses require.
-    for number in 0..candidates.len() {
-        if !candidates[number].live() {
-            continue;
-        }
-        let function = candidates[number].function;
-        let candidate = &candidates[number];
-        let mutable = candidate
-            .uses
-            .iter()
-            .any(|u| matches!(u, PointerUse::Write { .. }));
-        let tested = candidate
-            .uses
-            .iter()
-            .any(|u| matches!(u, PointerUse::NullTest));
-        let exported = claims.exported.contains(&program.functions[function].name);
-        let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
-        let unproven = parameter && exported && !entered[number];
-        candidates[number].mutable = mutable;
-        candidates[number].nullable = tested || unproven;
-    }
-    for call in &calls {
-        for (index, source) in call.sources.iter().enumerate() {
-            if *source == ArgumentSource::Null
-                && let Some(number) = parameter(&parameters, &call.callee, index)
-            {
-                candidates[number].nullable = true;
-            }
-        }
-    }
-    loop {
-        let mut changed = false;
-        for number in 0..candidates.len() {
-            if !candidates[number].live() {
-                continue;
-            }
-            for pointer_use in candidates[number].uses.clone() {
-                let PointerUse::Pass {
-                    callee,
-                    index,
-                    offset,
-                    checked,
-                } = pointer_use
-                else {
-                    continue;
-                };
-                let Some(to) = parameter(&parameters, &callee, index) else {
-                    continue;
-                };
-                let parameter = matches!(candidates[number].kind, CandidateKind::Parameter { .. });
-                if !parameter {
+        // The parameters their functions read or write through on every path,
+        // before anything a caller could observe: the least set, grown from
+        // the functions that do so themselves by those that first hand the
+        // pointer to one that does.
+        let returning = returning(program);
+        let mut entered: Vec<bool> = vec![false; candidates.len()];
+        loop {
+            let mut changed = false;
+            for number in 0..candidates.len() {
+                let candidate = &candidates[number];
+                if entered[number] || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
                     continue;
                 }
-                if candidates[to].mutable && !candidates[number].mutable {
-                    candidates[number].mutable = true;
+                let function = candidate.function;
+                let known = |callee: &str, index: usize| {
+                    parameter(&parameters, callee, index).is_some_and(|to| entered[to])
+                };
+                let flow = Flow::block(
+                    &program.functions[function].body,
+                    &facts[function],
+                    number,
+                    &known,
+                    &returning,
+                );
+                if flow == Flow::Derefs {
+                    entered[number] = true;
                     changed = true;
                 }
-                if candidates[number].nullable && offset == 0 && !checked {
-                    if !candidates[to].nullable {
-                        candidates[to].nullable = true;
-                        changed = true;
-                    }
-                    // A reference that may be null is handed on as it is,
-                    // so both sides hold it the same way.
-                    if candidates[number].mutable && !candidates[to].mutable {
-                        candidates[to].mutable = true;
-                        changed = true;
-                    }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Whether each is written through, and whether each may be null: the
+        // least that the uses require.
+        for number in 0..candidates.len() {
+            if !candidates[number].live() {
+                continue;
+            }
+            let function = candidates[number].function;
+            let candidate = &candidates[number];
+            let mutable = candidate
+                .uses
+                .iter()
+                .any(|u| matches!(u, PointerUse::Write { .. }));
+            let tested = candidate
+                .uses
+                .iter()
+                .any(|u| matches!(u, PointerUse::NullTest));
+            let exported = claims.exported.contains(&program.functions[function].name);
+            let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
+            let unproven = parameter && exported && !entered[number];
+            candidates[number].mutable = mutable;
+            candidates[number].nullable = tested || unproven;
+        }
+        for call in &calls {
+            for (index, source) in call.sources.iter().enumerate() {
+                if *source == ArgumentSource::Null
+                    && let Some(number) = parameter(&parameters, &call.callee, index)
+                {
+                    candidates[number].nullable = true;
                 }
             }
         }
-        if !changed {
+        loop {
+            let mut changed = false;
+            for number in 0..candidates.len() {
+                if !candidates[number].live() {
+                    continue;
+                }
+                for pointer_use in candidates[number].uses.clone() {
+                    let PointerUse::Pass {
+                        callee,
+                        index,
+                        offset,
+                        checked,
+                    } = pointer_use
+                    else {
+                        continue;
+                    };
+                    let Some(to) = parameter(&parameters, &callee, index) else {
+                        continue;
+                    };
+                    let parameter =
+                        matches!(candidates[number].kind, CandidateKind::Parameter { .. });
+                    if !parameter {
+                        continue;
+                    }
+                    if candidates[to].mutable && !candidates[number].mutable {
+                        candidates[number].mutable = true;
+                        changed = true;
+                    }
+                    if candidates[number].nullable && offset == 0 && !checked {
+                        if !candidates[to].nullable {
+                            candidates[to].nullable = true;
+                            changed = true;
+                        }
+                        // A reference that may be null is handed on as it is,
+                        // so both sides hold it the same way.
+                        if candidates[number].mutable && !candidates[to].mutable {
+                            candidates[to].mutable = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // A caller that is not known may pass one value twice, or a value and
+        // a part of it. Two references that only read may share it; one that
+        // writes may not.
+        let mut fell = false;
+        for (name, of) in &parameters {
+            if !claims.exported.contains(name) {
+                continue;
+            }
+            let live: Vec<usize> = of
+                .values()
+                .copied()
+                .filter(|number| candidates[*number].live())
+                .collect();
+            for &one in &live {
+                let shares = live.iter().any(|&other| {
+                    other != one
+                        && (candidates[one].mutable || candidates[other].mutable)
+                        && candidates[one]
+                            .target
+                            .zip(candidates[other].target)
+                            .is_some_and(|(a, b)| may_overlap(program, a, b))
+                });
+                if shares {
+                    fell |= candidates[one].kill(FallbackReason::CallersMayAlias);
+                }
+            }
+        }
+        if !fell {
             break;
         }
     }
@@ -678,6 +719,71 @@ pub(crate) fn place_type(
         };
     }
     Some(ty)
+}
+
+/// Whether a value of type `a` and one of type `b` may share bytes: they
+/// are of one type, one is a part of the other, or one of them is a single
+/// byte or an integer as wide as the other, which the languages that keep
+/// values of different types apart (C's rule on the type an object is
+/// accessed as) still let reach the same storage.
+pub(crate) fn may_overlap(program: &Program, a: ValueType, b: ValueType) -> bool {
+    fn parts(program: &Program, ty: ValueType, out: &mut Vec<ValueType>) {
+        if out.contains(&ty) {
+            return;
+        }
+        out.push(ty);
+        let ValueType::Aggregate(id) = ty else {
+            return;
+        };
+        match program.definition(id) {
+            Some(TypeDefinition::Record { fields, .. }) => {
+                for field in fields {
+                    parts(program, field.value_type, out);
+                }
+            }
+            Some(TypeDefinition::Array { element, .. }) => parts(program, *element, out),
+            _ => {}
+        }
+    }
+    let alike = |a: ValueType, b: ValueType| match (a, b) {
+        (ValueType::Fixed { bits: 8, .. }, _) | (_, ValueType::Fixed { bits: 8, .. }) => true,
+        (ValueType::Fixed { bits: a, .. }, ValueType::Fixed { bits: b, .. }) => a == b,
+        (a, b) => a == b,
+    };
+    let (mut of_a, mut of_b) = (vec![], vec![]);
+    parts(program, a, &mut of_a);
+    parts(program, b, &mut of_b);
+    of_a.iter().any(|part| alike(*part, b)) || of_b.iter().any(|part| alike(a, *part))
+}
+
+/// Whether every constant index of `path`, from a value of type `root`,
+/// is of an element its array has.
+pub(crate) fn within(program: &Program, root: ValueType, path: &[Projection]) -> bool {
+    let mut ty = root;
+    for step in path {
+        let ValueType::Aggregate(id) = ty else {
+            return false;
+        };
+        ty = match (program.definition(id), step) {
+            (Some(TypeDefinition::Record { fields, .. }), Projection::Field(name)) => {
+                match fields.iter().find(|f| f.name == *name) {
+                    Some(field) => field.value_type,
+                    None => return false,
+                }
+            }
+            (Some(TypeDefinition::Array { element, length }), Projection::Index(index)) => {
+                let K::Literal(Literal::Fixed { value, .. }) = &index.kind else {
+                    return false;
+                };
+                if !value.parse::<u64>().is_ok_and(|index| index < *length) {
+                    return false;
+                }
+                *element
+            }
+            _ => return false,
+        };
+    }
+    true
 }
 
 /// The order a variable holds the bytes of a value wider than one byte in,

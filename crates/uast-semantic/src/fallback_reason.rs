@@ -35,6 +35,10 @@ pub enum FallbackReason {
     /// A call passes the variable it reaches a second time, or uses that
     /// variable in another argument.
     Aliased,
+    /// Its function may be called from where the calls are not seen, with
+    /// another of its pointers reaching the same value or a part of it,
+    /// and one of the two writes.
+    CallersMayAlias,
     /// It is the address of a variable whose address is also used some
     /// other way, so the variable is not reached through references alone.
     SharedVariable,
@@ -58,6 +62,9 @@ impl fmt::Display for FallbackReason {
             Self::FunctionAddressed => "the address of its function is taken",
             Self::CallerAddress => "a call passes an address not known to be of one variable",
             Self::Aliased => "a call uses the variable it reaches twice",
+            Self::CallersMayAlias => {
+                "an unseen caller may pass the value another pointer reaches, and one writes"
+            }
             Self::SharedVariable => "the variable it reaches is reached some other way too",
             Self::Unchecked => "the program with references did not pass its check",
         })
