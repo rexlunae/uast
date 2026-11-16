@@ -24,6 +24,10 @@ def _search_path(name):
 def find_with(name, finder):
     """The module `name` as `finder` finds it, loaded, or None when it
     has none of that name."""
+    if name in sys.modules:
+        # Imported since the search for it began (by what this module
+        # itself needed): it is the module, and no finder is asked.
+        return sys.modules[name]
     searched, path = _search_path(name)
     if not searched:
         return None

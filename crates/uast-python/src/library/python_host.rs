@@ -598,11 +598,18 @@ impl Host for PythonHost {
     /// ([`StandardFinder::of`]); at a finder of the program's, that
     /// finder is asked. So a finder is asked exactly where CPython asks
     /// it, and with none of CPython's in the list the host does not look.
-    /// A module already in `sys.modules` is not searched for at all.
+    /// A module in `sys.modules` is not searched for at all, at whatever
+    /// place it got there (asking a finder can import it), and a module
+    /// of the interpreter's own ([`runtime_own`]) is no finder's.
+    ///
+    /// [`runtime_own`]: crate::library::runtime_own::runtime_own
     fn search_step(&mut self, name: &str, at: usize) -> Option<uast_eval::SearchStep> {
         const ASKING: &str = "_import_finders";
-        if name == ASKING || self.modules.borrow().get_str(name).is_some() {
-            return (at == 0).then_some(uast_eval::SearchStep::Host);
+        if crate::library::runtime_own::runtime_own(name) {
+            return (at == 0).then_some(uast_eval::SearchStep::Own);
+        }
+        if self.modules.borrow().get_str(name).is_some() {
+            return Some(uast_eval::SearchStep::Host);
         }
         let finder = self.finder_at(at)?;
         let standard = match &finder {

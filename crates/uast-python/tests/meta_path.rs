@@ -64,10 +64,43 @@ fn a_finder_is_asked_where_it_stands() {
 }
 
 /// `types.resolve_bases` passes on a failure of the `__mro_entries__`
-/// lookup that is no AttributeError, and `dir` sorts what `__dir__` gives
-/// as `sorted` does. The expected output is what CPython 3.13 prints.
+/// lookup that is no AttributeError; `dir` sorts what `__dir__` gives as
+/// `sorted` does, and asks a class's metaclass for it; a package's spec
+/// with no loader makes a namespace package. The expected output is what
+/// CPython 3.13 prints.
 #[test]
 fn lookups_that_fail_and_names_that_are_not_text() {
     let out = run(include_str!("meta_path/places_idioms.py"));
     same(&out, include_str!("meta_path/places_idioms.out"));
+}
+
+/// A finder that has no module at all, put first before anything else is
+/// imported, stands in the way of nothing: the modules the interpreter
+/// needs in order to ask it are found, and are then the modules the
+/// program imports. The expected output is what CPython 3.13 prints.
+#[test]
+fn a_finder_that_declines_everything_hides_nothing() {
+    let out = run_with(
+        include_str!("meta_path/declines.py"),
+        &[("widget.py", include_str!("meta_path/widget.py"))],
+        &[],
+    )
+    .unwrap();
+    same(&out, include_str!("meta_path/declines.out"));
+}
+
+/// With no finder at all nothing new is imported, but what the language
+/// does itself goes on working where the interpreter does it with helper
+/// modules of its own: the two-argument `iter`, iteration by
+/// `__getitem__`, `bytearray` and `memoryview`, each used here for the
+/// first time. The expected output is what CPython 3.13 prints.
+#[test]
+fn no_finders_leave_the_language_working() {
+    let out = run_with(
+        include_str!("meta_path/restricted.py"),
+        &[("widget.py", include_str!("meta_path/widget.py"))],
+        &[],
+    )
+    .unwrap();
+    same(&out, include_str!("meta_path/restricted.out"));
 }

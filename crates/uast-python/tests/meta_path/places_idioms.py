@@ -47,3 +47,32 @@ try:
     dir(Mixed())
 except TypeError as e:
     print('TypeError:', e)
+
+
+# A class whose metaclass has a __dir__ lists what that gives.
+class Listing(type):
+    def __dir__(cls):
+        return ['zeta', 'alpha', cls.__name__]
+
+
+class Listed(metaclass=Listing):
+    member = 1
+
+
+class Further(Listed):
+    pass
+
+
+print(dir(Listed), dir(Further))
+
+# A package's spec with no loader makes a namespace package.
+from importlib.machinery import ModuleSpec
+from importlib.util import module_from_spec
+
+spec = ModuleSpec('spread', None, is_package=True)
+spec.submodule_search_locations.append('/somewhere')
+spread = module_from_spec(spec)
+print(type(spread.__loader__).__name__, spread.__file__, spread.__path__,
+      spread.__package__, spec.loader is spread.__loader__)
+plain = module_from_spec(ModuleSpec('plain', None))
+print(plain.__loader__, hasattr(plain, '__file__'), hasattr(plain, '__path__'))

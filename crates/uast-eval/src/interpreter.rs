@@ -17,6 +17,10 @@ pub struct Interpreter {
     /// The scopes of modules still running, by name, so that a module
     /// imported back while it runs shows what it has bound so far.
     loading: HashMap<String, Rc<Scope>>,
+    /// How many modules of the host's own ([`SearchStep::Own`]) are
+    /// loading now, each inside the one before: while any is, a module is
+    /// looked for by the host alone.
+    own_loading: usize,
     /// The exceptions whose handlers are running, innermost last, for a
     /// `Raise` with no value.
     pub(crate) handling: Vec<Exception>,
@@ -54,6 +58,7 @@ impl Interpreter {
             host: Box::new(host),
             modules: HashMap::new(),
             loading: HashMap::new(),
+            own_loading: 0,
             handling: vec![],
             called: None,
             tracked: vec![],
@@ -236,19 +241,22 @@ impl Interpreter {
             }
         }
         // Each place of the search in order, until one has the module.
+        // What a module of the host's own imports while it loads is the
+        // host's to find, whatever finders the program has.
         let mut at = 0;
-        while let Some(step) = self.host.search_step(name, at) {
+        while let Some(step) = match self.own_loading {
+            0 => self.host.search_step(name, at),
+            _ => (at == 0).then_some(SearchStep::Host),
+        } {
             at += 1;
             let found = match step {
                 SearchStep::Nothing => None,
                 SearchStep::Host => self.found_by_host(name)?,
-                // The module that asks the finders is not found through
-                // them, nor is anything it imports while it is loading:
-                // the host looks for those.
-                SearchStep::Program(finder)
-                    if finder.module == name || self.loading.contains_key(&finder.module) =>
-                {
-                    self.found_by_host(name)?
+                SearchStep::Own => {
+                    self.own_loading += 1;
+                    let found = self.found_by_host(name);
+                    self.own_loading -= 1;
+                    found?
                 }
                 SearchStep::Program(finder) => self.found_by_program(name, finder)?,
             };

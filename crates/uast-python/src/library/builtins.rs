@@ -835,6 +835,17 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let listed = sort(i, listed, None, false)?;
                 return Ok(Value::list(listed));
             }
+            // A class whose metaclass has a `__dir__` lists what that
+            // gives for the class, sorted.
+            if let Value::Class(class) = &o
+                && let Some(Value::Class(meta)) = class.member("__metaclass__")
+                && let Some(method) = meta.member("__dir__")
+            {
+                let listed = i.call(&method, Arguments::new(vec![o.clone()]))?;
+                let listed = i.elements(&listed)?;
+                let listed = sort(i, listed, None, false)?;
+                return Ok(Value::list(listed));
+            }
             let mut names: Vec<String> = Vec::new();
             let mut add = |map: &Map| {
                 for key in map.keys() {

@@ -1,0 +1,6 @@
+widget.py runs
+/ module find_spec
+["the file"]
+['widget']
+ModuleNotFoundError No module named 'nowhere'
+['widget', 'nowhere']
