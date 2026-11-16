@@ -10,3 +10,15 @@ Ok(7)
 Err("no minor")
 5 6
 Err("invalid digit found in string")
+Ok(Size(3, 4))
+Ok(Size(5, 6))
+Ok(Size(7, 8))
+Ok(Size(8, 9))
+Err("bad height")
+4
+Err("no minor")
+Ok(Size(1, 2))
+Ok("12")
+Ok(12)
+Some(Size(2, 3)) Some(Size(4, 5))
+83 Some(83) true

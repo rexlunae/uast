@@ -5,6 +5,7 @@
 //! a native standard library ([`RustHost`]).
 
 mod error;
+mod held_type;
 mod ir;
 mod library;
 mod lowering;

@@ -1,6 +1,7 @@
 //! Integers, floats and `bool`: parsing, casts, defaults, arithmetic that
 //! differs from the evaluator's, and their methods.
 
+use crate::library::globals::TypeName;
 use crate::library::helpers::*;
 use crate::library::values::*;
 use uast_eval::{Arguments, Exception, Interpreter, Map, Native, Value};
@@ -52,6 +53,19 @@ pub(crate) fn wrap(n: i128, bits: u32, signed: bool) -> i128 {
     }
 }
 
+/// The standard type `str::parse` knows that the type written `ty` is,
+/// by the last segment of its path.
+fn scalar_named(ty: &str) -> Option<String> {
+    let head = ty.split('<').next().unwrap_or(ty).trim();
+    let head = head.rsplit("::").next().unwrap_or(head).trim();
+    (int_type(head).is_some()
+        || matches!(
+            head,
+            "f32" | "f64" | "bool" | "char" | "String" | "PathBuf" | "OsString"
+        ))
+    .then(|| head.to_string())
+}
+
 /// The scalar type named in a type written by the program, inside any
 /// `Option`, `Result` or reference.
 fn scalar(wanted: &str) -> Option<String> {
@@ -73,13 +87,32 @@ fn scalar(wanted: &str) -> Option<String> {
 
 /// `s.parse()`: a number, `bool` or character as `wanted` names; without
 /// one, an integer, else a float.
-pub(crate) fn parse(i: &mut Interpreter, s: &str, wanted: Option<&str>) -> Outcome {
-    let kind = wanted.and_then(scalar);
+/// What `str::parse` gives for `s`: a `Result` of the type wanted. The
+/// type is the one the type written `wanted` holds (`T` of a
+/// `Result<T, E>` or an `Option<T>`), or what `class`, the value that
+/// type's name stands for where the call is written, says it is. A type
+/// of the program's own parses through its `from_str`.
+pub(crate) fn parse(
+    i: &mut Interpreter,
+    s: &str,
+    wanted: Option<&str>,
+    class: Option<&Value>,
+) -> Outcome {
+    let target = wanted.map(crate::held_type::held_type);
+    let mut kind = target.and_then(scalar_named);
     if kind.is_none()
-        && let Some(wanted) = wanted
-        && let Some(parsed) = parsed_by_program(i, s, wanted)?
+        && let Some(named) = class.and_then(|c| c.opaque::<TypeName>())
     {
-        return Ok(parsed);
+        // An alias of a standard type.
+        kind = scalar_named(&named.0);
+    }
+    if kind.is_none() {
+        if let Some(parsed) = parsed_by_program(i, s, target, class)? {
+            return Ok(parsed);
+        }
+        // A type wanted of something around the call (`Vec<u32>` of a
+        // `collect`) names the type somewhere in it.
+        kind = wanted.and_then(scalar);
     }
     let parsed: Result<Value, String> = match kind.as_deref() {
         Some(t) if int_type(t).is_some() => {
@@ -133,26 +166,28 @@ pub(crate) fn parse(i: &mut Interpreter, s: &str, wanted: Option<&str>) -> Outco
     })
 }
 
-/// What the `FromStr` of the program's own type gives for `s`, when the
-/// type written `wanted` is one of the program's: the type itself, or
-/// what a `Result` or an `Option` of it holds.
+/// What the `FromStr` of the program's own type gives for `s`: the type
+/// is `class`, when that is a type of the program's, or the one `target`
+/// names where the call runs.
 fn parsed_by_program(
     i: &mut Interpreter,
     s: &str,
-    wanted: &str,
+    target: Option<&str>,
+    class: Option<&Value>,
 ) -> Result<Option<Value>, Exception> {
-    let Some(scope) = i.current_scope() else {
-        return Ok(None);
-    };
-    let named = wanted
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .find(|w| !w.is_empty() && !matches!(*w, "Result" | "Option"));
-    let Some(named) = named else {
-        return Ok(None);
-    };
-    let found = scope.lookup(named).or_else(|| i.host().global(named));
-    let Some(class @ Value::Class(_)) = found else {
-        return Ok(None);
+    let class = match class {
+        Some(class @ Value::Class(_)) => class.clone(),
+        _ => {
+            let path = target.map(crate::held_type::type_path).unwrap_or_default();
+            let ([named], Some(scope)) = (path.as_slice(), i.current_scope()) else {
+                return Ok(None);
+            };
+            let found = scope.lookup(named).or_else(|| i.host().global(named));
+            let Some(class @ Value::Class(_)) = found else {
+                return Ok(None);
+            };
+            class
+        }
     };
     let from_str = i.member(&class, "from_str")?;
     i.call(&from_str, Arguments::new(vec![string(s)])).map(Some)
@@ -558,7 +593,7 @@ fn add_shared(m: &mut Map, name: &str) {
         "from_str",
         Native::value("from_str", move |i, a| {
             let s = text(&arg(&a, 0)).unwrap_or_default();
-            parse(i, &s, Some(&ty))
+            parse(i, &s, Some(&ty), None)
         }),
     );
 }

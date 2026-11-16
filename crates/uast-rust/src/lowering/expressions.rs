@@ -393,6 +393,15 @@ impl Lowering<'_> {
                 && let Some(wanted) = &wanted
             {
                 arguments.push(Argument::Keyword("$type".into(), string(wanted, span)));
+                // What `parse` is to give, as the value its name stands
+                // for here: an import, an alias and a path through a
+                // module are resolved where they are written.
+                let target = crate::held_type::type_path(crate::held_type::held_type(wanted));
+                if method == "parse"
+                    && let Some(class) = self.known_path(&target, span)
+                {
+                    arguments.push(Argument::Keyword("$class".into(), class));
+                }
             }
             return Ok(invoke(field(receiver, &method, span), arguments, span));
         }

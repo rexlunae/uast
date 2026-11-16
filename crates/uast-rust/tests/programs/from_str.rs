@@ -28,6 +28,35 @@ impl FromStr for Version {
     }
 }
 
+mod sizes {
+    use std::str::FromStr;
+
+    #[derive(Debug)]
+    pub struct Size(pub u32, pub u32);
+
+    impl FromStr for Size {
+        type Err = String;
+        fn from_str(s: &str) -> Result<Self, String> {
+            let (wide, high) = s.split_once('x').ok_or("no x")?;
+            Ok(Size(
+                wide.parse().map_err(|_| "bad width")?,
+                high.parse().map_err(|_| "bad height")?,
+            ))
+        }
+    }
+}
+
+use sizes::Size;
+use sizes::Size as Tiny;
+
+type Minor = u32;
+type Area = sizes::Size;
+
+fn first_size(text: &str) -> Option<Size> {
+    let size: Size = text.split(' ').next()?.parse().ok()?;
+    Some(size)
+}
+
 fn main() {
     let bytes = [b'8', b'2'];
     println!("{:?}", str::from_utf8(&bytes));
@@ -44,4 +73,26 @@ fn main() {
     let w: Version = "5.6".parse().unwrap();
     println!("{} {}", w.0, w.1);
     println!("{:?}", "9.x".parse::<Version>().map(|v| v.0));
+    // A type named through a module, an import and an alias.
+    println!("{:?}", "3x4".parse::<sizes::Size>());
+    println!("{:?}", "5x6".parse::<Size>());
+    println!("{:?}", "7x8".parse::<Tiny>());
+    println!("{:?}", "8x9".parse::<Area>());
+    println!("{:?}", "9x".parse::<crate::sizes::Size>());
+    // The type a `Result` or an `Option` holds, whatever its error type.
+    let result: Result<Version, String> = "3.4".parse();
+    println!("{}", result.unwrap().1);
+    let failed: Result<Version, String> = "3".parse();
+    println!("{:?}", failed.map(|v| v.0));
+    let sized: Result<Size, String> = "1x2".parse();
+    println!("{:?}", sized);
+    let text: Result<String, std::convert::Infallible> = "12".parse();
+    println!("{:?}", text);
+    let number: Result<u8, std::num::ParseIntError> = "12".parse();
+    println!("{:?}", number);
+    let maybe: Option<Size> = "2x3".parse().ok();
+    println!("{:?} {:?}", maybe, first_size("4x5 6x7"));
+    let minor: Minor = "82".parse().unwrap();
+    let wrapped: Option<Minor> = "83".parse().ok();
+    println!("{} {:?} {:?}", minor + 1, wrapped, "x".parse::<Minor>().is_err());
 }
