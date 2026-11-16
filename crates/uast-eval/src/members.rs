@@ -953,6 +953,11 @@ impl Interpreter {
                 }
                 elements
             }
+            // What an iterator over a list has yet to give.
+            Value::Opaque(any) if any.is::<crate::Cursor>() => any
+                .downcast_ref::<crate::Cursor>()
+                .map(crate::Cursor::rest)
+                .unwrap_or_default(),
             // What the host keeps and steps through itself: each element
             // it gives until it has no more.
             Value::Opaque(_) if self.host().steps_itself(value) => {

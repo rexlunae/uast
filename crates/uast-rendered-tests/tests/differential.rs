@@ -295,6 +295,14 @@ fn operands_are_asked_in_pythons_order() {
 }
 
 #[test]
+fn a_list_is_gone_through_as_it_is_at_each_step() {
+    // A loop over a list meets what its body adds, takes out or changes;
+    // an iterator goes on from where a loop, a search or `next` left it,
+    // and stays run out once it has run out.
+    assert_eq!(prints_as_python("live_iteration.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

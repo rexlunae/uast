@@ -1,6 +1,7 @@
 use crate::edge::Edge;
 use crate::{
-    Accessor, BoundMethod, Class, Closure, Generator, Host, Map, Native, Object, Scope, Value,
+    Accessor, BoundMethod, Class, Closure, Cursor, Generator, Host, Map, Native, Object, Scope,
+    Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -132,6 +133,12 @@ impl Live {
                         out(host, edge);
                     });
                 }
+                if let Some(cursor) = o.downcast_ref::<Cursor>() {
+                    if let Some(list) = cursor.list() {
+                        out(host, Edge::Value(&Value::List(list)));
+                    }
+                    return Some(());
+                }
                 let held = host.held(&Value::Opaque(o.clone())).unwrap_or_default();
                 for v in &held {
                     out(host, Edge::Value(v));
@@ -170,6 +177,14 @@ impl Live {
                         .map(|mut f| std::mem::take(&mut *f)),
                 );
                 drop(c.kept.try_borrow_mut().map(|mut k| std::mem::take(&mut *k)));
+            }
+            // A stopped generator nothing reaches is never resumed: the
+            // loops its body is in can hold the generator itself with
+            // nothing between that is cleared (the rest of a tuple).
+            Live::Opaque(o) if o.is::<Generator>() => {
+                if let Some(generator) = o.downcast_ref::<Generator>() {
+                    generator.end_loop(0);
+                }
             }
             // Immutable; a cycle through one also runs through something
             // that is cleared.

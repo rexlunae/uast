@@ -75,7 +75,6 @@ mod pickle_raising;
 mod programs;
 mod py_arg_parser;
 mod py_file;
-mod py_iter;
 mod py_match;
 mod py_pattern;
 mod py_regex;
