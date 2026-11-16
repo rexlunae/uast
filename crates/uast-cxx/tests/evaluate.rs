@@ -3521,7 +3521,15 @@ template <class T> struct IsConst { static constexpr int value = 0; };
 template <class T> struct IsConst<const T> { static constexpr int value = 1; };
 template <int N> struct S { static constexpr int value = N; };
 constexpr int f() { decltype(sizeof([]() constexpr {})) n = 1; return IsConst<decltype(n)>::value; }
-int main() { return S<f()>::value + 2; }
+constexpr int g1() { decltype(1 < 2) constexpr n = true; return S<n>::value; }
+constexpr int g2() { decltype(2 > 1) constexpr n = true; return S<n>::value; }
+constexpr int g3() { decltype(1 >> 0) constexpr n = 3; return S<n>::value; }
+template <bool B> struct Box { static constexpr int value = B ? 5 : 6; };
+constexpr int g4() { Box<(1 < 2)> b{}; return 4; }
+int main() {
+  return S<f()>::value + 2 + S<g1()>::value * 3 + S<g2()>::value * 5 + S<g3()>::value * 7
+      + S<g4()>::value * 11;
+}
 "##,
     );
 }

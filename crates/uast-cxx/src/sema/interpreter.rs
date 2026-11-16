@@ -846,18 +846,26 @@ impl Interpreter<'_> {
 
     /// The tokens from `start` to `end` outside any brackets: a type's
     /// own words, without its template arguments, `decltype` operand or
-    /// attributes.
+    /// attributes. A `(`, `[` or `{` group is passed over whole, so what
+    /// is in it (`decltype(1 < 2)`) is not read; outside those a `<` can
+    /// only open template arguments, which a `>` or `>>` closes.
     fn outermost(&self, start: usize, end: usize) -> Vec<&str> {
-        let mut depth = 0usize;
+        let mut angles = 0usize;
         let mut words = vec![];
-        for i in start..end {
+        let mut i = start;
+        while i < end {
             match self.text(i) {
-                "(" | "[" | "{" | "<" => depth += 1,
-                ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
-                ">>" => depth = depth.saturating_sub(2),
-                t if depth == 0 => words.push(t),
+                "(" | "[" | "{" => {
+                    i = self.matching(i).map_or(end, |close| close + 1);
+                    continue;
+                }
+                "<" => angles += 1,
+                ">" => angles = angles.saturating_sub(1),
+                ">>" => angles = angles.saturating_sub(2),
+                t if angles == 0 => words.push(t),
                 _ => {}
             }
+            i += 1;
         }
         words
     }
