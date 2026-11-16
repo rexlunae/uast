@@ -1,0 +1,4 @@
+LATIN SMALL LETTER E WITH ACUTE EURO SIGN GRINNING FACE dflt €
+ValueError no such name
+KeyError "undefined character name 'NOT A NAME'"
+TypeError name() argument 1 must be a unicode character, not str
