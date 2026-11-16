@@ -923,6 +923,10 @@ fn a_written_cxx_linkage_is_not_c_linkage() {
         "extern \"C\" int c_function();
          extern \"C++\" int cxx_function();
          extern \"C\" { extern \"C++\" { int inner_cxx(); } int inner_c(); }
+         extern R\"(C)\" int raw_c();
+         extern R\"x(C++)x\" { int raw_cxx(); }
+         extern \"\\x43\" int escaped_c();
+         extern u8\"C++\" int prefixed_cxx();
          int plain();",
     );
     let linkage = |name: &str| {
@@ -936,5 +940,9 @@ fn a_written_cxx_linkage_is_not_c_linkage() {
     assert!(!linkage("cxx_function"));
     assert!(!linkage("inner_cxx"));
     assert!(linkage("inner_c"));
+    assert!(linkage("raw_c"));
+    assert!(!linkage("raw_cxx"));
+    assert!(linkage("escaped_c"));
+    assert!(!linkage("prefixed_cxx"));
     assert!(!linkage("plain"));
 }
