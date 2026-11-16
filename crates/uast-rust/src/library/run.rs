@@ -3,7 +3,7 @@
 use crate::library::helpers::{class_name, deref, result_of};
 use crate::library::values::{Exit, Panic};
 use crate::library::{RustHost, format};
-use crate::{Error, SourceFile, lower_crate, lower_crate_for};
+use crate::{Dependency, Error, SourceFile, lower_crate, lower_crates};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use uast_eval::{Arguments, Interpreter, Value};
@@ -26,15 +26,37 @@ pub struct Finished {
 /// `process::exit` with its status, and an `Err` from `main` with 1, as a
 /// compiled program would end; what the evaluator cannot run is an error.
 pub fn run(root: &Path, host: RustHost) -> Result<Finished, Error> {
+    run_crates(root, &[], host)
+}
+
+/// Runs the crate whose root file is `root` as [`run`] does, with the
+/// crates it depends on: each a name, its root file and its features, a
+/// dependency listed before the ones that use it.
+pub fn run_crates(
+    root: &Path,
+    dependencies: &[(String, PathBuf, Vec<String>)],
+    host: RustHost,
+) -> Result<Finished, Error> {
     let mut host = host;
-    let root = host.resolve(&root.to_string_lossy());
-    let text = read_text(&mut host, &root)?;
-    let file = SourceFile {
-        path: root.to_string_lossy().into_owned(),
-        text,
-        owns_directory: true,
+    let read = |host: &mut RustHost, path: &Path| -> Result<SourceFile, Error> {
+        let path = host.resolve(&path.to_string_lossy());
+        let text = read_text(host, &path)?;
+        Ok(SourceFile {
+            path: path.to_string_lossy().into_owned(),
+            text,
+            owns_directory: true,
+        })
     };
-    run_source(file, host)
+    let file = read(&mut host, root)?;
+    let mut crates = vec![];
+    for (name, root, features) in dependencies {
+        crates.push(Dependency {
+            name: name.clone(),
+            root: read(&mut host, root)?,
+            features: features.clone(),
+        });
+    }
+    run_source_with(file, &crates, host)
 }
 
 fn read_text(host: &mut RustHost, path: &Path) -> Result<String, Error> {
@@ -47,6 +69,15 @@ fn read_text(host: &mut RustHost, path: &Path) -> Result<String, Error> {
 
 /// Runs the crate whose root is `file`.
 pub fn run_source(file: SourceFile, host: RustHost) -> Result<Finished, Error> {
+    run_source_with(file, &[], host)
+}
+
+/// Runs the crate whose root is `file`, with the crates it depends on.
+pub fn run_source_with(
+    file: SourceFile,
+    dependencies: &[Dependency],
+    host: RustHost,
+) -> Result<Finished, Error> {
     let mut i = Interpreter::new(host);
     let prelude = lower_crate(
         &SourceFile {
@@ -70,7 +101,7 @@ pub fn run_source(file: SourceFile, host: RustHost) -> Result<Finished, Error> {
             let p = PathBuf::from(path);
             read_text(rust_host(&mut i), &p).ok()
         };
-        lower_crate_for(&file, &mut files, Some(&cfg))?
+        lower_crates(&file, dependencies, &mut files, Some(&cfg))?
     };
     let ended = i.run(program).and_then(|module| {
         let main = match &module {

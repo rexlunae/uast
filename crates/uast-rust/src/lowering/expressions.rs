@@ -49,6 +49,23 @@ const TYPED_FUNCTIONS: &[&str] = &[
 ];
 
 /// `Option` methods that change the place they are called on.
+/// The methods of a slice that change its elements.
+const SLICE_WRITERS: &[&str] = &[
+    "copy_from_slice",
+    "clone_from_slice",
+    "fill",
+    "reverse",
+    "sort",
+    "sort_unstable",
+    "sort_by",
+    "sort_unstable_by",
+    "sort_by_key",
+    "sort_unstable_by_key",
+    "swap",
+    "rotate_left",
+    "rotate_right",
+];
+
 const PLACE_METHODS: &[&str] = &[
     "take",
     "replace",
@@ -433,6 +450,21 @@ impl Lowering<'_> {
                 arguments.extend(self.arguments(arguments_node)?);
                 return Ok(invoke(name("$option_method", span), arguments, span));
             }
+            // A method that changes a slice of a container
+            // (`buf[..n].copy_from_slice(b)`) changes the container.
+            if SLICE_WRITERS.contains(&method.as_str())
+                && t.kind(receiver_node) == "index_expression"
+                && let [container, at] = t.children(receiver_node)[..]
+                && t.kind(at) == "range_expression"
+            {
+                let mut arguments = vec![
+                    Argument::Positional(string(&method, span)),
+                    Argument::Positional(self.expr(container)?),
+                    Argument::Positional(self.expr(at)?),
+                ];
+                arguments.extend(self.arguments(arguments_node)?);
+                return Ok(invoke(name("$slice_method", span), arguments, span));
+            }
             let receiver = self.expr_hinted(receiver_node, receiver_hint.as_deref())?;
             let mut arguments = self.arguments(arguments_node)?;
             if TYPED.contains(&method.as_str())
@@ -463,9 +495,17 @@ impl Lowering<'_> {
                 let wanted = wanted.unwrap_or_default();
                 return Ok(call("$default", vec![string(&wanted, span)], span));
             }
+            if segments.len() >= 2 && segments[segments.len() - 2..] == ["Location", "caller"] {
+                return Ok(self.caller_location(n));
+            }
         }
         let callee_value = self.expr(callee)?;
         let mut arguments = self.arguments(arguments_node)?;
+        if let Some(segments) = &segments
+            && self.calls_tracked(segments)
+        {
+            arguments.push(Argument::Keyword("$caller".into(), self.caller_location(n)));
+        }
         if let Some(segments) = &segments
             && let Some(last) = segments.last()
             && TYPED_FUNCTIONS.contains(&last.as_str())
@@ -707,6 +747,10 @@ impl Lowering<'_> {
         let mut base = none(span);
         if let Some(body) = t.field(n, "body") {
             for f in t.children(body) {
+                // A field configured out is not given.
+                if self.configured_out(&self.cfg_within(f)) {
+                    continue;
+                }
                 match t.kind(f) {
                     "field_initializer" => {
                         let member = raw(t.text(t.required(f, "field")?));

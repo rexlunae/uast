@@ -4,6 +4,9 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(crate) struct MacroRules {
     rules: Vec<(Vec<Tree>, Vec<Tree>)>,
+    /// What `$crate` stands for: `crate` in the crate's own macros, the
+    /// dependency's name in a dependency's.
+    home: String,
 }
 
 impl MacroRules {
@@ -34,7 +37,17 @@ impl MacroRules {
                 at += 1;
             }
         }
-        Ok(Self { rules })
+        Ok(Self {
+            rules,
+            home: "crate".into(),
+        })
+    }
+
+    /// The rules, made in the crate `home` names (`None` for the crate
+    /// itself).
+    pub(crate) fn made_in(mut self, home: Option<&str>) -> Self {
+        self.home = home.unwrap_or("crate").to_string();
+        self
     }
 
     /// What `input` (the invocation's tokens, without their delimiters)
@@ -48,9 +61,21 @@ impl MacroRules {
             {
                 let mut out = vec![];
                 transcribe(body, &bindings, &[], &mut out)?;
+                rename_crate(&mut out, &self.home);
                 return Ok(render(&out));
             }
         }
         Err("no rule of the macro matches its arguments".into())
+    }
+}
+
+/// Every `$crate` in `trees`, written as `home`.
+fn rename_crate(trees: &mut [Tree], home: &str) {
+    for tree in trees {
+        match tree {
+            Tree::Ident(name) if name == "$crate" => *name = home.to_string(),
+            Tree::Group(_, inner) => rename_crate(inner, home),
+            _ => {}
+        }
     }
 }

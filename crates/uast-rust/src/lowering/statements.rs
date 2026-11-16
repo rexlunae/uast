@@ -698,12 +698,36 @@ impl Lowering<'_> {
     /// The `#[cfg(...)]` predicates of the attributes right before `n`.
     /// Whether `predicates` are known not to hold: the crate's settings are
     /// known, and one of them fails.
+    /// Whether `predicate` holds: settled here when the crate's `cfg`
+    /// settings are known (a dependency's features are its own), else
+    /// as the program runs.
+    pub(crate) fn cfg_value(&self, predicate: &str, span: uast_core::Span) -> Expression {
+        match &self.s.cfg {
+            Some(cfg) => bool_(crate::library::cfg_holds(predicate, cfg), span),
+            None => call("$cfg", vec![string(predicate, span)], span),
+        }
+    }
+
     pub(crate) fn configured_out(&self, predicates: &[String]) -> bool {
         match &self.s.cfg {
             Some(cfg) => predicates
                 .iter()
                 .any(|p| !crate::library::cfg_holds(p, cfg)),
             None => false,
+        }
+    }
+
+    /// The `cfg` predicates of the attributes written inside `n`, at its
+    /// start (`#[cfg(feature = "kv")] key_values: ...`).
+    pub(crate) fn cfg_within(&self, n: NodeId) -> Vec<String> {
+        let children = self.t.children(n);
+        let first = children
+            .iter()
+            .position(|c| self.t.kind(*c) != "attribute_item")
+            .unwrap_or(children.len());
+        match children.get(first) {
+            Some(after) => self.cfg_before(&children, *after),
+            None => self.cfg_before(&[children.clone(), vec![n]].concat(), n),
         }
     }
 
@@ -739,7 +763,7 @@ impl Lowering<'_> {
     ) -> Vec<Statement> {
         let mut condition: Option<Expression> = None;
         for p in predicates {
-            let holds = call("$cfg", vec![string(p, span)], span);
+            let holds = self.cfg_value(p, span);
             condition = Some(match condition {
                 Some(c) => and(c, holds, span),
                 None => holds,

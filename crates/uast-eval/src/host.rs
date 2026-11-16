@@ -175,6 +175,15 @@ pub trait Host: Any {
         false
     }
 
+    /// Whether a call through a member (`object.name(...)`) calls the
+    /// method of the object's class even when the object has a field of
+    /// that name, as in Rust, where `record.level()` is the method and
+    /// `(record.level)()` the field. By default (as in Python) the field
+    /// is what is called.
+    fn methods_before_fields(&mut self) -> bool {
+        false
+    }
+
     /// Whether `exception`, raised for the next element of an iterator,
     /// means it has no more.
     fn exhausted(&mut self, exception: &Value) -> bool {

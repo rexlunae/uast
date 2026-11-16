@@ -13,10 +13,22 @@ use uast_semantic::{Expression, Function, Parameter, Statement, ValueType};
 /// variants, with those of the modules written inside it.
 pub(crate) fn declared(t: SourceTree<'_>, n: NodeId, path: &[String], state: &mut State) {
     let mut names = vec![];
+    // Whether the attributes before the item mark it `#[track_caller]`.
+    let mut tracked = false;
     for item in t.children(n) {
+        if t.kind(item) == "attribute_item" {
+            tracked |= t.text(item).contains("track_caller");
+            continue;
+        }
+        let marked = std::mem::take(&mut tracked);
         let Some(name) = t.field(item, "name").map(|c| raw(t.text(c))) else {
             continue;
         };
+        if marked && t.kind(item) == "function_item" {
+            let mut at = path.to_vec();
+            at.push(name.clone());
+            state.track_caller.insert(at);
+        }
         if t.kind(item) == "enum_item"
             && let Some(body) = t.field(item, "body")
         {
@@ -214,6 +226,7 @@ impl Lowering<'_> {
             }
         }
         ordered.sort_by_key(|(rank, ..)| *rank);
+        let reexported = std::mem::take(&mut self.s.reexported);
         for (rank, item, attributes) in ordered {
             if attributes.test || rank == 0 {
                 continue;
@@ -227,7 +240,7 @@ impl Lowering<'_> {
                 let span = t.span(item);
                 let mut condition = None;
                 for predicate in attributes.cfg {
-                    let holds = call("$cfg", vec![string(&predicate, span)], span);
+                    let holds = self.cfg_value(&predicate, span);
                     condition = Some(match condition {
                         Some(c) => and(c, holds, span),
                         None => holds,
@@ -251,6 +264,76 @@ impl Lowering<'_> {
                 body.push(if_(condition.unwrap_or(bool_(true, span)), guarded, vec![]));
             }
         }
+        // Re-exports once what they name is bound.
+        let span = Span::EMPTY;
+        for (name, path) in reexported {
+            let value = self.path(&path, span);
+            body.push(let_(&name, value, span));
+        }
+        Ok(())
+    }
+
+    /// Binds the module whose items `inner` lowers as `name`.
+    fn bind_module(
+        &mut self,
+        name: &str,
+        mut inner: Vec<Statement>,
+        span: Span,
+        body: &mut Vec<Statement>,
+    ) {
+        // A module's body runs as a function's, so that the
+        // functions it declares see its other items; what it binds
+        // is the module's value.
+        let marker = self.scope_marker(span);
+        inner.push(uast_semantic::Statement::Return {
+            value: call("$module_items", vec![marker], span),
+        });
+        let unique = self.fresh(&format!("module_{name}"));
+        self.s.functions.push(uast_semantic::Function {
+            name: unique.clone(),
+            parameters: vec![],
+            return_type: uast_semantic::ValueType::Dynamic,
+            body: inner,
+            span,
+        });
+        body.push(let_(
+            name,
+            invoke(function(&unique, span), vec![], span),
+            span,
+        ));
+        // Also by a name no variable can take: a path through the
+        // module (`rustc::parse`) is no variable's (`let rustc`).
+        body.push(let_(
+            &format!("$mod${name}"),
+            crate::ir::name(name, span),
+            span,
+        ));
+    }
+
+    /// Binds each crate the crate depends on, as a module of its name,
+    /// lowered with its own `cfg` settings.
+    pub(crate) fn dependency_modules(
+        &mut self,
+        files: &HashMap<Vec<String>, SourceFile>,
+        body: &mut Vec<Statement>,
+    ) -> R<()> {
+        let span = Span::EMPTY;
+        for (name, cfg) in self.s.dependencies.clone() {
+            let mut inner = vec![];
+            let file = self.s.file.clone();
+            let module = self.s.module.clone();
+            let mut state = std::mem::take(&mut self.s);
+            let outer_cfg = std::mem::replace(&mut state.cfg, cfg);
+            let outer_crate = state.krate.replace(name.clone());
+            let result = super::lower_module(files, vec![name.clone()], &mut state, &mut inner);
+            state.cfg = outer_cfg;
+            state.krate = outer_crate;
+            self.s = state;
+            self.s.file = file;
+            self.s.module = module;
+            result?;
+            self.bind_module(&name, inner, span, body);
+        }
         Ok(())
     }
 
@@ -265,6 +348,9 @@ impl Lowering<'_> {
         match t.kind(item) {
             "function_item" => {
                 let name = raw(t.text(t.required(item, "name")?));
+                let mut at = self.s.module.clone();
+                at.push(name.clone());
+                self.s.tracked_next = self.s.track_caller.contains(&at);
                 let function = self.function(item, &name)?;
                 body.push(let_(&name, function_value(&function, span), span));
             }
@@ -469,33 +555,7 @@ impl Lowering<'_> {
                         result?;
                     }
                 }
-                // A module's body runs as a function's, so that the
-                // functions it declares see its other items; what it binds
-                // is the module's value.
-                let marker = self.scope_marker(span);
-                inner.push(uast_semantic::Statement::Return {
-                    value: call("$module_items", vec![marker], span),
-                });
-                let unique = self.fresh(&format!("module_{name}"));
-                self.s.functions.push(uast_semantic::Function {
-                    name: unique.clone(),
-                    parameters: vec![],
-                    return_type: uast_semantic::ValueType::Dynamic,
-                    body: inner,
-                    span,
-                });
-                body.push(let_(
-                    &name,
-                    invoke(function(&unique, span), vec![], span),
-                    span,
-                ));
-                // Also by a name no variable can take: a path through the
-                // module (`rustc::parse`) is no variable's (`let rustc`).
-                body.push(let_(
-                    &format!("$mod${name}"),
-                    crate::ir::name(&name, span),
-                    span,
-                ));
+                self.bind_module(&name, inner, span, body);
             }
             // Defined before the other items were lowered.
             "macro_definition" => {}
@@ -603,10 +663,20 @@ impl Lowering<'_> {
             return Ok(unique);
         };
         let parameters_node = t.required(n, "parameters")?;
+        let tracked = std::mem::take(&mut self.s.tracked_next);
+        let outer_tracking = std::mem::replace(&mut self.s.tracking, tracked);
         self.s.returns.push(returns);
         let loops = std::mem::take(&mut self.s.loops);
         let result = self.scoped(|l| {
             let mut parameters = vec![];
+            if tracked {
+                // Where it was called from, which a caller that knows it
+                // is `#[track_caller]` passes; else its own place.
+                let mut caller = Parameter::new("$caller", ValueType::Dynamic, span);
+                caller.default = Some(l.location_at(n));
+                caller.kind = uast_semantic::ParameterKind::KeywordOnly;
+                parameters.push(caller);
+            }
             let mut prologue = vec![];
             for p in t.children(parameters_node) {
                 let pspan = t.span(p);
@@ -654,6 +724,7 @@ impl Lowering<'_> {
         });
         self.s.loops = loops;
         self.s.returns.pop();
+        self.s.tracking = outer_tracking;
         self.s.functions.push(result?);
         Ok(unique)
     }
@@ -663,7 +734,19 @@ impl Lowering<'_> {
     fn use_declaration(&mut self, n: NodeId) -> R<()> {
         let t = self.t;
         let argument = t.required(n, "argument")?;
-        self.use_tree(argument, vec![])
+        // What a `pub use` brings in is the module's too, as a member
+        // read through it (`log::Level` for `pub use imp::Level`).
+        let public = t
+            .children(n)
+            .iter()
+            .any(|c| t.kind(*c) == "visibility_modifier");
+        let outer = std::mem::replace(&mut self.s.reexports, public.then(Vec::new));
+        let result = self.use_tree(argument, vec![]);
+        let reexported = std::mem::replace(&mut self.s.reexports, outer);
+        if let Some(reexported) = reexported {
+            self.s.reexported.extend(reexported);
+        }
+        result
     }
 
     fn use_tree(&mut self, n: NodeId, prefix: Vec<String>) -> R<()> {

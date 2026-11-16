@@ -27,6 +27,7 @@ fn impl_keys(v: &Value) -> Vec<&'static str> {
         Value::Bool(_) => vec!["bool"],
         Value::List(_) | Value::Bytes(_) => vec!["Vec", "slice"],
         Value::Tuple(_) => vec!["tuple"],
+        Value::None => vec!["()"],
         Value::Opaque(o) if o.is::<RustString>() => vec!["String", "str"],
         Value::Opaque(o) if o.is::<PathValue>() => vec!["PathBuf", "Path"],
         Value::Opaque(o) if o.is::<CStrValue>() => vec!["CStr", "CString"],

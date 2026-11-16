@@ -22,6 +22,6 @@ mod types;
 mod values;
 
 pub(crate) use cfg::holds as cfg_holds;
-pub use run::{Finished, run, run_source};
+pub use run::{Finished, run, run_crates, run_source, run_source_with};
 pub use rust_host::{RustHost, default_cfg};
 pub use system::{Metadata, Ran, RealSystem, Run, System};

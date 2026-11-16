@@ -154,7 +154,7 @@ impl Lowering<'_> {
                 let text = format!("match {} {{ {} => true, _ => false }}", value.text, pattern);
                 self.reread_expr(n, &text, None)?
             }
-            "cfg" => call("$cfg", vec![string(inner.trim(), span)], span),
+            "cfg" => self.cfg_value(inner.trim(), span),
             "env" => {
                 let Some(first) = arguments.first() else {
                     return self.unsupported(n, "the env!");
@@ -398,6 +398,7 @@ impl Lowering<'_> {
             .ok_or_else(|| self.error(n, "a macro definition without rules"))?;
         let rules = super::macro_rules::MacroRules::parse(body.trim_end_matches(';'))
             .map_err(|e| self.error(n, &format!("macro {name}: {e}")))?;
+        let rules = rules.made_in(self.s.krate.as_deref());
         self.s.macros.insert(name, std::rc::Rc::new(rules));
         Ok(())
     }

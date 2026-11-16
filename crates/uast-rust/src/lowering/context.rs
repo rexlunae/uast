@@ -1,4 +1,6 @@
 use super::*;
+use crate::ir::*;
+use uast_semantic::{Argument, Expression};
 
 /// Lowers one tree with the crate's [`State`].
 pub(crate) struct Lowering<'a> {
@@ -10,9 +12,90 @@ impl Lowering<'_> {
     /// Where `n` is written, as `file:line:column`, for messages the
     /// program shows when it runs.
     pub fn place(&self, n: NodeId) -> String {
-        let e = self.t.error(n, "");
-        let (line, column) = self.s.origin.unwrap_or((e.line, e.column));
+        let (line, column) = self.line_and_column(n);
         format!("{}:{line}:{column}", self.s.file)
+    }
+
+    /// The line and column `n` is written at.
+    pub fn line_and_column(&self, n: NodeId) -> (usize, usize) {
+        let e = self.t.error(n, "");
+        self.s.origin.unwrap_or((e.line, e.column))
+    }
+
+    /// A `std::panic::Location` of where `n` is written.
+    pub fn location_at(&self, n: NodeId) -> Expression {
+        let span = self.t.span(n);
+        let (line, column) = self.line_and_column(n);
+        let at = ["std", "panic", "Location", "__at"].map(String::from);
+        invoke(
+            self.path(&at, span),
+            vec![
+                Argument::Positional(string(&self.s.file, span)),
+                Argument::Positional(int(line as i128, span)),
+                Argument::Positional(int(column as i128, span)),
+            ],
+            span,
+        )
+    }
+
+    /// The place `Location::caller()` gives where `n` is written: the
+    /// caller's in a `#[track_caller]` function, else `n`'s own.
+    pub fn caller_location(&self, n: NodeId) -> Expression {
+        if self.s.tracking {
+            name("$caller", self.t.span(n))
+        } else {
+            self.location_at(n)
+        }
+    }
+
+    /// Whether the function a call names by `segments` is marked
+    /// `#[track_caller]`: the path read from the module being lowered, as
+    /// a path in Rust is.
+    pub fn calls_tracked(&self, segments: &[String]) -> bool {
+        if self.s.track_caller.is_empty() {
+            return false;
+        }
+        let Some(first) = segments.first() else {
+            return false;
+        };
+        match first.as_str() {
+            "crate" => {
+                let mut at: Vec<String> = self.s.krate.iter().cloned().collect();
+                at.extend(segments[1..].iter().cloned());
+                return self.s.track_caller.contains(&at);
+            }
+            "self" | "super" => {
+                let mut at = self.s.module.clone();
+                let mut rest = segments;
+                while let Some((head, tail)) = rest.split_first() {
+                    match head.as_str() {
+                        "self" => {}
+                        "super" => {
+                            at.pop();
+                        }
+                        _ => break,
+                    }
+                    rest = tail;
+                }
+                at.extend(rest.iter().cloned());
+                return self.s.track_caller.contains(&at);
+            }
+            _ => {}
+        }
+        if self.s.dependencies.iter().any(|(name, _)| name == first) {
+            return self.s.track_caller.contains(segments);
+        }
+        let mut module = self.s.module.clone();
+        loop {
+            let mut at = module.clone();
+            at.extend(segments.iter().cloned());
+            if self.s.track_caller.contains(&at) {
+                return true;
+            }
+            if module.pop().is_none() {
+                return false;
+            }
+        }
     }
 
     pub fn fresh(&mut self, stem: &str) -> String {
@@ -90,7 +173,13 @@ impl Lowering<'_> {
         self.s.scopes.push(HashMap::new());
         self.s.types.push(HashMap::new());
         let outer = std::mem::take(&mut self.s.statics);
-        let result = self.items(n, Some(files), body);
+        // The crates the crate depends on are bound before its own items.
+        let result = if self.s.module.is_empty() && self.s.krate.is_none() {
+            self.dependency_modules(files, body)
+        } else {
+            Ok(())
+        };
+        let result = result.and_then(|()| self.items(n, Some(files), body));
         // The names a function's statics are kept under are the module's,
         // bound before anything of the module runs.
         let statics = std::mem::replace(&mut self.s.statics, outer);

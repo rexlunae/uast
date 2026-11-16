@@ -1,5 +1,8 @@
 use super::*;
 
+/// `cfg` settings: each a name, with its value when it has one.
+pub(crate) type Cfg = Vec<(String, Option<String>)>;
+
 /// What lowering a crate builds up, carried across the trees of its files
 /// and of the macro arguments it reads again.
 #[derive(Default)]
@@ -20,6 +23,11 @@ pub(crate) struct State {
     /// The name of the module's that the static in a function about to
     /// be lowered is kept under, given by the pass that bound its name.
     pub static_name: Option<String>,
+    /// The names the `pub use` being read brings in, with their paths.
+    pub reexports: Option<Vec<(String, Vec<String>)>>,
+    /// The names the module's `pub use`s bring in, with their paths, for
+    /// the module to bind once its items are.
+    pub reexported: Vec<(String, Vec<String>)>,
     /// The loops being lowered, innermost last: their labels and the name
     /// a `break` with a value assigns.
     pub loops: Vec<(Option<String>, Option<String>)>,
@@ -45,6 +53,20 @@ pub(crate) struct State {
     pub origin: Option<(usize, usize)>,
     /// The `macro_rules!` macros declared so far, by name.
     pub macros: HashMap<String, std::rc::Rc<macro_rules::MacroRules>>,
+    /// The crates the crate depends on, in the order they are bound, each
+    /// with the `cfg` settings it is built with (when they are known).
+    pub dependencies: Vec<(String, Option<Cfg>)>,
+    /// The crate whose items are being lowered: `None` for the crate
+    /// itself, a dependency's name for that dependency's.
+    pub krate: Option<String>,
+    /// The functions marked `#[track_caller]`, by their paths from the
+    /// top of the program (a dependency's under its name).
+    pub track_caller: std::collections::HashSet<Vec<String>>,
+    /// Whether the function about to be lowered is one of them.
+    pub tracked_next: bool,
+    /// Whether the function being lowered is one of them: it is given
+    /// its caller's place as `$caller`.
+    pub tracking: bool,
     /// The `cfg` settings the crate is built with, when known: items and
     /// statements configured out are then left out, unread.
     pub cfg: Option<Vec<(String, Option<String>)>>,

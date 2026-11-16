@@ -28,6 +28,7 @@ pub(crate) fn native(name: &str) -> Option<Value> {
         "middle" => middle,
         "length" => |_, a| Ok(Value::Int(collections::length(&arg(&a, 0)) as i128)),
         "index" => collections::index,
+        "slice_method" => collections::slice_method,
         "set_index" => collections::set_index,
         "repeat" => collections::repeat,
         "range" => collections::range,
