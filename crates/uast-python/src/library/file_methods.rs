@@ -728,16 +728,28 @@ fn decode_input(
 pub(crate) fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
     let byte = bytes[at];
     let count = length.unwrap_or(bytes.len() - at);
-    let reason = match length {
-        None => "unexpected end of data",
-        Some(_) if (0x80..0xc2).contains(&byte) || byte > 0xf4 => "invalid start byte",
-        Some(_) => "invalid continuation byte",
-    };
+    let (_, reason) = undecodable_run(bytes, at, length);
     let which = match count {
         1 => format!("byte 0x{byte:02x} in position {at}"),
         _ => format!("bytes in position {at}-{}", at + count - 1),
     };
     format!("'utf-8' codec can't decode {which}: {reason}")
+}
+
+/// Where the bytes UTF-8 cannot decode from `at` end, `length` of them or
+/// the rest, and why, as CPython says.
+pub(crate) fn undecodable_run(
+    bytes: &[u8],
+    at: usize,
+    length: Option<usize>,
+) -> (usize, &'static str) {
+    let byte = bytes[at];
+    let reason = match length {
+        None => "unexpected end of data",
+        Some(_) if (0x80..0xc2).contains(&byte) || byte > 0xf4 => "invalid start byte",
+        Some(_) => "invalid continuation byte",
+    };
+    (at + length.unwrap_or(bytes.len() - at), reason)
 }
 
 /// Decodes a text file's contents, while no read has taken from them, in

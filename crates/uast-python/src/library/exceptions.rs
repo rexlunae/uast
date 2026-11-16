@@ -61,6 +61,7 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("UnicodeError", "ValueError"),
     ("UnicodeDecodeError", "UnicodeError"),
     ("UnicodeEncodeError", "UnicodeError"),
+    ("UnicodeTranslateError", "UnicodeError"),
     ("Warning", "Exception"),
     ("DeprecationWarning", "Warning"),
     ("EncodingWarning", "Warning"),
@@ -220,6 +221,12 @@ impl Exceptions {
         if ExceptionFamily::of(class) == Some(ExceptionFamily::Import) {
             fields.insert_str("msg", message(&args));
         }
+        let parts = ExceptionFamily::of(class).map_or(&[][..], ExceptionFamily::unicode_fields);
+        if !parts.is_empty() && parts.len() == args.len() {
+            for (&name, value) in parts.iter().zip(&args) {
+                fields.insert_str(name, value.clone());
+            }
+        }
         let kept = match os_error(class) {
             true => os_fields(&mut fields, class, &args).to_vec(),
             false => args,
@@ -295,6 +302,14 @@ fn initialized_by(
         // Given nothing, a SystemExit keeps the code it has.
         ExceptionFamily::Exit if !args.is_empty() => {
             fields.insert_str("code", exit_code(args));
+        }
+        // A Unicode error given what it is about holds each part by name.
+        // One raised with a message alone (as this interpreter's own
+        // codecs still do) holds its message only.
+        family if args.len() == family.unicode_fields().len() => {
+            for (&name, value) in family.unicode_fields().iter().zip(args) {
+                fields.insert_str(name, value.clone());
+            }
         }
         _ => {}
     }

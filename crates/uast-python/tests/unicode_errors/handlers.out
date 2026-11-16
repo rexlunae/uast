@@ -1,0 +1,23 @@
+strict UnicodeEncodeError UnicodeEncodeError 'ascii' codec can't encode characters in position 1-3: r
+strict UnicodeDecodeError UnicodeDecodeError 'utf-8' codec can't decode bytes in position 1-2: r
+strict UnicodeTranslateError UnicodeTranslateError can't translate character '\xe9' in position 1: r
+ignore UnicodeEncodeError ('', 4)
+ignore UnicodeDecodeError ('', 3)
+ignore UnicodeTranslateError ('', 2)
+replace UnicodeEncodeError ('???', 4)
+replace UnicodeDecodeError ('�', 3)
+replace UnicodeTranslateError ('�', 2)
+xmlcharrefreplace UnicodeEncodeError ('&#233;&#8364;&#128512;', 4)
+xmlcharrefreplace UnicodeDecodeError TypeError don't know how to handle UnicodeDecodeError in error callback
+xmlcharrefreplace UnicodeTranslateError TypeError don't know how to handle UnicodeTranslateError in error callback
+backslashreplace UnicodeEncodeError ('\\xe9\\u20ac\\U0001f600', 4)
+backslashreplace UnicodeDecodeError ('\\xff\\xfe', 3)
+backslashreplace UnicodeTranslateError ('\\xe9', 2)
+namereplace UnicodeEncodeError ('\\N{LATIN SMALL LETTER E WITH ACUTE}\\N{EURO SIGN}\\N{GRINNING FACE}', 4)
+namereplace UnicodeDecodeError TypeError don't know how to handle UnicodeDecodeError in error callback
+namereplace UnicodeTranslateError TypeError don't know how to handle UnicodeTranslateError in error callback
+True
+True
+LookupError unknown error handler name 'nope'
+TypeError handler must be callable
+TypeError lookup_error() argument must be str, not int

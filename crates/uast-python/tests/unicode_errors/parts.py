@@ -1,0 +1,24 @@
+# Unicode errors made by hand and raised by codecs: what each holds and says.
+import codecs
+e = UnicodeEncodeError('ascii', 'a\xe9€b', 1, 3, 'ordinal not in range(128)')
+print(e.encoding, repr(e.object), e.start, e.end, e.reason, str(e))
+d = UnicodeDecodeError('utf-8', b'a\xff', 1, 2, 'invalid start byte')
+print(d.encoding, d.object, d.start, d.end, d.reason, str(d))
+try:
+    'x\xe9'.encode('ascii')
+except UnicodeEncodeError as x:
+    print(repr(x.object), x.start, x.end, x.reason)
+for text, codec in [('x\xe9\xe9y\xe9', 'ascii'), ('€', 'latin-1'), ('a\U0001F600', 'ascii'), ('Ā', 'cp1252')]:
+    try:
+        text.encode(codec)
+    except UnicodeEncodeError as x:
+        print(x.encoding, x.start, x.end, x.reason, '|', x)
+for data, codec in [(b'a\xff', 'utf-8'), (b'\xe2\x82', 'utf-8'), (b'\xc3(', 'utf-8'), (b'a\x80', 'ascii'), (b'\x81', 'cp1252'), (b'a', 'utf-16-le')]:
+    try:
+        data.decode(codec)
+    except UnicodeDecodeError as x:
+        print(x.encoding, x.object, x.start, x.end, x.reason, '|', x)
+t = UnicodeTranslateError('ab€', 2, 3, 'no map')
+print(t.object, t.start, t.end, t.reason, '|', t, '|', t.args)
+print(UnicodeEncodeError('ascii', 'abc', 0, 3, 'r'), '|', UnicodeDecodeError('x', b'\x01', 0, 1, 'r'))
+print(issubclass(UnicodeTranslateError, UnicodeError), UnicodeError('plain'))

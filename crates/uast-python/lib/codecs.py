@@ -350,9 +350,89 @@ def register(search_function):
     pass
 
 
+def _refused(exc):
+    return TypeError("don't know how to handle %s in error callback" % type(exc).__name__)
+
+
+def strict_errors(exc):
+    if isinstance(exc, BaseException):
+        raise exc
+    raise TypeError('codec must pass exception instance')
+
+
+def ignore_errors(exc):
+    if isinstance(exc, (UnicodeEncodeError, UnicodeDecodeError, UnicodeTranslateError)):
+        return ('', exc.end)
+    raise _refused(exc)
+
+
+def replace_errors(exc):
+    if isinstance(exc, UnicodeEncodeError):
+        return ('?' * (exc.end - exc.start), exc.end)
+    if isinstance(exc, UnicodeDecodeError):
+        return ('\ufffd', exc.end)
+    if isinstance(exc, UnicodeTranslateError):
+        return ('\ufffd' * (exc.end - exc.start), exc.end)
+    raise _refused(exc)
+
+
+def xmlcharrefreplace_errors(exc):
+    if isinstance(exc, UnicodeEncodeError):
+        return (''.join('&#%d;' % ord(c) for c in exc.object[exc.start:exc.end]), exc.end)
+    raise _refused(exc)
+
+
+def _escaped(c):
+    n = ord(c)
+    if n <= 0xff:
+        return '\\x%02x' % n
+    if n <= 0xffff:
+        return '\\u%04x' % n
+    return '\\U%08x' % n
+
+
+def backslashreplace_errors(exc):
+    if isinstance(exc, UnicodeDecodeError):
+        return (''.join('\\x%02x' % b for b in exc.object[exc.start:exc.end]), exc.end)
+    if isinstance(exc, (UnicodeEncodeError, UnicodeTranslateError)):
+        return (''.join(_escaped(c) for c in exc.object[exc.start:exc.end]), exc.end)
+    raise _refused(exc)
+
+
+def namereplace_errors(exc):
+    if isinstance(exc, UnicodeEncodeError):
+        import unicodedata
+        out = []
+        for c in exc.object[exc.start:exc.end]:
+            name = unicodedata.name(c, None)
+            out.append('\\N{%s}' % name if name is not None else _escaped(c))
+        return (''.join(out), exc.end)
+    raise _refused(exc)
+
+
+# The handlers by name: those every codec knows, and those registered.
+_error_handlers = {
+    'strict': strict_errors,
+    'ignore': ignore_errors,
+    'replace': replace_errors,
+    'xmlcharrefreplace': xmlcharrefreplace_errors,
+    'backslashreplace': backslashreplace_errors,
+    'namereplace': namereplace_errors,
+}
+
+
 def register_error(name, handler):
-    pass
+    if not isinstance(name, str):
+        raise TypeError('register_error() argument 1 must be str, not %s' % type(name).__name__)
+    if not callable(handler):
+        raise TypeError('handler must be callable')
+    _error_handlers[name] = handler
 
 
 def lookup_error(name):
-    raise LookupError('unknown error handler name ' + name)
+    if not isinstance(name, str):
+        raise TypeError('lookup_error() argument must be str, not %s' % type(name).__name__)
+    try:
+        return _error_handlers[name]
+    except KeyError:
+        raise LookupError("unknown error handler name '%s'" % name) from None
