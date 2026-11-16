@@ -1,6 +1,7 @@
 use crate::edge::Edge;
 use crate::{
-    Accessor, BoundMethod, Class, Closure, Generator, Host, Map, Native, Object, Scope, Value,
+    Accessor, BoundMethod, Class, Closure, Cursor, Generator, Host, Map, Native, Object, Scope,
+    Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -131,6 +132,12 @@ impl Live {
                     return generator.edges(&mut |edge| {
                         out(host, edge);
                     });
+                }
+                if let Some(cursor) = o.downcast_ref::<Cursor>() {
+                    if let Some(list) = cursor.list() {
+                        out(host, Edge::Value(&Value::List(list)));
+                    }
+                    return Some(());
                 }
                 let held = host.held(&Value::Opaque(o.clone())).unwrap_or_default();
                 for v in &held {

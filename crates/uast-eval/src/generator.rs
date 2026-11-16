@@ -9,7 +9,7 @@
 
 use crate::edge::Edge;
 use crate::stack;
-use crate::{Arguments, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
+use crate::{Arguments, Cursor, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
 use crate::{Resume, Resumed, Steps};
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::{Coroutine, CoroutineResult, Yielder};
@@ -316,17 +316,24 @@ impl Interpreter {
 
     /// How a for loop goes through `value`.
     pub fn steps(&mut self, value: &Value) -> Result<Steps, Exception> {
-        if let Value::Opaque(any) = value
-            && let Ok(generator) = any.clone().downcast::<Generator>()
-        {
-            return Ok(Steps::Generator(generator));
+        if let Value::Opaque(any) = value {
+            if let Ok(generator) = any.clone().downcast::<Generator>() {
+                return Ok(Steps::Generator(generator));
+            }
+            // An iterator over a list goes on from where it is, and is
+            // moved on by the loop.
+            if let Ok(cursor) = any.clone().downcast::<Cursor>() {
+                return Ok(Steps::List(cursor));
+            }
         }
         if let Value::Object(_) = value
             && let Some(iterator) = self.protocol(value, Protocol::Iterate, vec![])?
         {
             return match &iterator {
                 Value::Object(_) => Ok(Steps::Iterator(iterator)),
-                Value::Opaque(any) if any.is::<Generator>() => self.steps(&iterator),
+                Value::Opaque(any) if any.is::<Generator>() || any.is::<Cursor>() => {
+                    self.steps(&iterator)
+                }
                 Value::Opaque(_) if self.host().steps_itself(&iterator) => {
                     Ok(Steps::Iterator(iterator))
                 }
@@ -340,6 +347,15 @@ impl Interpreter {
             && self.host().steps_itself(value)
         {
             return Ok(Steps::Iterator(value.clone()));
+        }
+        // A list, or the list an object of a class deriving from one
+        // keeps, is read as the loop goes.
+        let kept = match value {
+            Value::Object(_) => self.host().unwrap(value),
+            _ => None,
+        };
+        if let Value::List(list) = kept.as_ref().unwrap_or(value) {
+            return Ok(Steps::List(Rc::new(Cursor::new(list.clone()))));
         }
         Ok(Steps::Elements(self.elements(value)?.into_iter()))
     }
@@ -382,6 +398,7 @@ impl Interpreter {
                 }
             }
             Steps::Elements(elements) => Ok(elements.next()),
+            Steps::List(cursor) => Ok(cursor.step()),
             Steps::Generator(generator) => {
                 let generator = generator.clone();
                 match self.resume(&generator, Resume::Send(Value::None))? {

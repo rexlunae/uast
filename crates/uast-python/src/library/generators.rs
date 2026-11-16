@@ -4,7 +4,9 @@
 use crate::library::builtins::raise;
 use crate::library::helpers::{Outcome, arg, method, native};
 use std::rc::Rc;
-use uast_eval::{Arguments, Exception, Generator, Interpreter, Map, Resume, Resumed, Steps, Value};
+use uast_eval::{
+    Arguments, Cursor, Exception, Generator, Interpreter, Map, Resume, Resumed, Steps, Value,
+};
 
 /// The generator `value` is, if it is one.
 pub(crate) fn generator_of(value: &Value) -> Option<Rc<Generator>> {
@@ -194,31 +196,21 @@ pub(crate) fn member(value: &Value, generator: &Generator, name: &str) -> Option
     })
 }
 
-/// `iter(value)` when it is lazy: the generator or iterator object it
-/// gives, or `None` when its elements are all known up front.
-pub(crate) fn lazy_iterator(
-    i: &mut Interpreter,
-    value: &Value,
-) -> Result<Option<Value>, Exception> {
+/// `iter(value)`: the generator or iterator object that gives its
+/// elements. A list's is over the list itself, read as it goes.
+pub(crate) fn iterator_of(i: &mut Interpreter, value: &Value) -> Result<Value, Exception> {
     if generator_of(value).is_some() {
-        return Ok(Some(value.clone()));
-    }
-    if !matches!(value, Value::Object(_)) {
-        return Ok(None);
+        return Ok(value.clone());
     }
     Ok(match i.steps(value)? {
-        Steps::Generator(g) => Some(Value::Opaque(g)),
-        Steps::Iterator(it) => Some(it),
+        Steps::Generator(g) => Value::Opaque(g),
+        Steps::Iterator(it) => it,
         Steps::Sequence { value, .. } => {
             let module = i.import("_sequence_iteration")?;
             let class = i.member(&module, "Iterator")?;
-            Some(i.call(&class, Arguments::new(vec![value]))?)
+            i.call(&class, Arguments::new(vec![value]))?
         }
-        Steps::Elements(elements) => {
-            Some(Value::Opaque(Rc::new(crate::library::py_iter::PyIter {
-                elements: elements.collect(),
-                next: std::cell::RefCell::new(0),
-            })))
-        }
+        Steps::List(cursor) => Value::Opaque(cursor),
+        Steps::Elements(elements) => Value::Opaque(Rc::new(Cursor::over(elements.collect()))),
     })
 }
