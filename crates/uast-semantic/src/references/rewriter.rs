@@ -1,3 +1,4 @@
+use super::slots::{Owning, read, stored};
 use super::{Candidate, CandidateKind, FunctionFacts, children_mut, is_null, resolve};
 use crate::{
     BinaryOp, Expression, ExpressionKind as K, Literal, Place, Program, Projection, Statement,
@@ -22,12 +23,34 @@ pub(crate) struct Rewriter<'a> {
     pub(crate) roles: &'a std::collections::BTreeMap<String, crate::MemoryRole>,
     /// What the function returns, when it gives an owner.
     pub(crate) returns: Option<ValueType>,
+    /// The fields taken to own what they hold.
+    pub(crate) owning: &'a Owning,
 }
 
 impl Rewriter<'_> {
     pub(crate) fn block(&self, body: Vec<Statement>) -> Vec<Statement> {
         let mut out = Vec::with_capacity(body.len());
         for mut statement in body {
+            // An owner stored into a field that owns what it holds is
+            // moved into it.
+            let kept = stored(
+                self.program,
+                self.candidates,
+                self.facts,
+                self.owning,
+                &statement,
+            )
+            .filter(|(candidate, _, _)| {
+                self.candidates[*candidate].live() && self.candidates[*candidate].owns()
+            })
+            .map(|(candidate, part, _)| {
+                self.moved(
+                    self.candidates[candidate].name.clone(),
+                    self.types[candidate],
+                    self.owning.get(&part).copied(),
+                    uast_core::Span::EMPTY,
+                )
+            });
             match statement {
                 // The variable held an address and nothing else; nothing
                 // reads it now.
@@ -94,7 +117,10 @@ impl Rewriter<'_> {
                         let value_type = self.facts.type_of(self.program, &value)?;
                         self.place(candidate, offset, value_type)
                     });
-                    self.expression(&mut value);
+                    match kept {
+                        Some(moved) => value = moved,
+                        None => self.expression(&mut value),
+                    }
                     match place {
                         Some(place) => out.push(Statement::Set {
                             place,
@@ -111,6 +137,22 @@ impl Rewriter<'_> {
                             });
                         }
                     }
+                    continue;
+                }
+                Statement::Set {
+                    ref mut place,
+                    ref mut value,
+                    ..
+                } if kept.is_some() => {
+                    if let Some(moved) = kept {
+                        *value = moved;
+                    }
+                    for step in &mut place.path {
+                        if let Projection::Index(index) = step {
+                            self.expression(index);
+                        }
+                    }
+                    out.push(statement);
                     continue;
                 }
                 _ => {}
@@ -289,28 +331,6 @@ impl Rewriter<'_> {
         ))
     }
 
-    /// The value of a place, read.
-    fn read(&self, place: Place, span: uast_core::Span) -> Expression {
-        let mut value = Expression::new(K::Name(place.root), span);
-        for step in place.path {
-            let kind = match step {
-                Projection::Target => K::Target {
-                    reference: Box::new(value),
-                },
-                Projection::Field(field) => K::Field {
-                    value: Box::new(value),
-                    field,
-                },
-                Projection::Index(index) => K::Index {
-                    value: Box::new(value),
-                    index: Box::new(index),
-                },
-            };
-            value = Expression::new(kind, span);
-        }
-        value
-    }
-
     fn expression(&self, e: &mut Expression) {
         let span = e.span;
         // The address of a variable that is otherwise used in place, lent
@@ -329,7 +349,7 @@ impl Rewriter<'_> {
                     .live_origin(address)
                     .and_then(|(candidate, offset)| self.place(candidate, offset, *value_type));
                 if let Some(place) = place {
-                    *e = self.read(place, span);
+                    *e = read(place, span);
                     return;
                 }
             }

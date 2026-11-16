@@ -269,6 +269,17 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             claims.locals.insert(function.name.clone(), locals.clone());
         }
     }
+    for (record, of) in &unit.records {
+        let targets: std::collections::BTreeMap<String, ValueType> = of
+            .members
+            .iter()
+            .flatten()
+            .filter_map(|(member, ty)| Some((member.clone(), pointee(ty)?)))
+            .collect();
+        if !targets.is_empty() {
+            claims.fields.insert(*record, targets);
+        }
+    }
     // The C library's functions that give and take back memory, where the
     // input calls them and does not define them.
     use uast_semantic::MemoryRole;

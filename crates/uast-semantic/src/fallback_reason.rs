@@ -49,6 +49,10 @@ pub enum FallbackReason {
     /// It is the address of a variable whose address is also used some
     /// other way, so the variable is not reached through references alone.
     SharedVariable,
+    /// It is a field of a record the program copies whole, takes the
+    /// address of, or shares with callers that are not seen: were the
+    /// field an owner, the record could be none of these.
+    Copied,
     /// The program with the references in place did not pass its check, so
     /// nothing was changed.
     Unchecked,
@@ -75,6 +79,7 @@ impl fmt::Display for FallbackReason {
                 "an unseen caller may pass the value another pointer reaches, and one writes"
             }
             Self::SharedVariable => "the variable it reaches is reached some other way too",
+            Self::Copied => "its record is copied whole, or reached by address",
             Self::Unchecked => "the program with references did not pass its check",
         })
     }

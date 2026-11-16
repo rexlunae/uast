@@ -1,0 +1,197 @@
+//! The fields of records that hold a pointer, as the program reaches them:
+//! by an address a candidate gives, or as a part of a variable.
+use super::{Candidate, CandidateKind, FunctionFacts, reordered, resolve};
+use crate::{
+    Expression, ExpressionKind as K, Literal, MemoryRole, Place, Program, Projection, Statement,
+    TypeDefinition, TypeId, ValueType,
+};
+use std::collections::BTreeMap;
+use uast_core::Span;
+
+/// A field of a record: the record's type and the field's name.
+pub(crate) type Part = (TypeId, String);
+
+/// The fields taken to own what they hold, with the type each then has.
+pub(crate) type Owning = BTreeMap<Part, ValueType>;
+
+/// The field `path` ends at, from a value of type `root`: none when it
+/// ends anywhere else.
+pub(crate) fn part_of(program: &Program, root: ValueType, path: &[Projection]) -> Option<Part> {
+    let mut ty = root;
+    let mut last = None;
+    for step in path {
+        let (ValueType::Aggregate(id) | ValueType::Reference(id)) = ty else {
+            return None;
+        };
+        (ty, last) = match (program.definition(id)?, step) {
+            (TypeDefinition::Record { fields, .. }, Projection::Field(name))
+                if matches!(ty, ValueType::Aggregate(_)) =>
+            {
+                let field = fields.iter().find(|f| f.name == *name)?;
+                (field.value_type, Some((id, name.clone())))
+            }
+            (TypeDefinition::Array { element, .. }, Projection::Index(_)) => (*element, None),
+            (TypeDefinition::Access { target, .. }, Projection::Target) => (*target, None),
+            _ => return None,
+        };
+    }
+    last
+}
+
+/// The place `e` reads, when it names a variable or a part of one.
+pub(crate) fn place_of(e: &Expression) -> Option<Place> {
+    match &e.kind {
+        K::Name(name) => Some(Place {
+            root: name.clone(),
+            path: vec![],
+        }),
+        K::Field { value, field } => {
+            let mut place = place_of(value)?;
+            place.path.push(Projection::Field(field.clone()));
+            Some(place)
+        }
+        K::Index { value, index } => {
+            let mut place = place_of(value)?;
+            place.path.push(Projection::Index((**index).clone()));
+            Some(place)
+        }
+        K::Target { reference } => {
+            let mut place = place_of(reference)?;
+            place.path.push(Projection::Target);
+            Some(place)
+        }
+        _ => None,
+    }
+}
+
+/// The field at `address`, the address of a pointer a candidate reaches:
+/// with the candidate and how far into what it reaches the field is.
+pub(crate) fn slot_at(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &FunctionFacts,
+    address: &Expression,
+) -> Option<(usize, u64, Part)> {
+    let (candidate, offset) = facts.origin(address)?;
+    let target = candidates[candidate].target?;
+    let path = resolve(program, target, offset, ValueType::Pointer)?;
+    Some((candidate, offset, part_of(program, target, &path)?))
+}
+
+/// The field `place` is, a part of a variable of the function.
+pub(crate) fn slot_of(program: &Program, facts: &FunctionFacts, place: &Place) -> Option<Part> {
+    let root = Expression::new(K::Name(place.root.clone()), uast_core::Span::EMPTY);
+    part_of(program, facts.type_of(program, &root)?, &place.path)
+}
+
+/// The field `e` reads the pointer of: with the candidate it is reached
+/// through and how far in it is, when it is reached through one.
+pub(crate) fn slot_read(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &FunctionFacts,
+    e: &Expression,
+) -> Option<(Option<(usize, u64)>, Part)> {
+    match &e.kind {
+        K::Load {
+            value_type: ValueType::Pointer,
+            address,
+            order,
+        } if !reordered(*order) => {
+            let (candidate, offset, part) = slot_at(program, candidates, facts, address)?;
+            Some((Some((candidate, offset)), part))
+        }
+        K::Field { .. } => Some((None, slot_of(program, facts, &place_of(e)?)?)),
+        _ => None,
+    }
+}
+
+/// The candidate `statement` stores whole into a field that owns what it
+/// holds, with the field and the candidate its record is reached by,
+/// when it is reached by one: what moves an owner into the field.
+pub(crate) fn stored(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &FunctionFacts,
+    owning: &Owning,
+    statement: &Statement,
+) -> Option<(usize, Part, Option<usize>)> {
+    let (value, part, through) = match statement {
+        Statement::Store {
+            address,
+            value,
+            order,
+        } if !reordered(*order) => {
+            let (through, _, part) = slot_at(program, candidates, facts, address)?;
+            (value, part, Some(through))
+        }
+        Statement::Set { place, value, .. } => (value, slot_of(program, facts, place)?, None),
+        _ => return None,
+    };
+    let (candidate, 0) = facts.origin(value)? else {
+        return None;
+    };
+    let local = matches!(candidates[candidate].kind, CandidateKind::Local { .. });
+    (!local && owning.contains_key(&part)).then_some((candidate, part, through))
+}
+
+/// How many bytes a call of `function` with `arguments` allocates, when
+/// `roles` says it allocates and every argument is a literal: the call
+/// is replaced by a new value, so no argument is evaluated at all, and
+/// one that did something would lose its effect.
+pub(crate) fn allocated_bytes(
+    roles: &BTreeMap<String, MemoryRole>,
+    function: &str,
+    arguments: &[Expression],
+) -> Option<u64> {
+    let constant = |index: usize| -> Option<u64> {
+        let mut argument = arguments.get(index)?;
+        while let K::Convert { value, .. } = &argument.kind {
+            argument = value;
+        }
+        match &argument.kind {
+            K::Literal(Literal::Fixed { value, .. }) => value.parse().ok(),
+            _ => None,
+        }
+    };
+    let bytes = match roles.get(function)? {
+        MemoryRole::Allocates { size } => constant(*size)?,
+        MemoryRole::AllocatesZeroed { count, size } => {
+            constant(*count)?.checked_mul(constant(*size)?)?
+        }
+        MemoryRole::Releases { .. } => return None,
+    };
+    arguments.iter().all(literal).then_some(bytes)
+}
+
+/// Whether `e` is a literal, or a literal converted to another type, so
+/// that evaluating it does nothing but make a value.
+pub(crate) fn literal(e: &Expression) -> bool {
+    match &e.kind {
+        K::Literal(_) => true,
+        K::Convert { value, .. } => literal(value),
+        _ => false,
+    }
+}
+
+/// The value of a place, read.
+pub(crate) fn read(place: Place, span: Span) -> Expression {
+    let mut value = Expression::new(K::Name(place.root), span);
+    for step in place.path {
+        let kind = match step {
+            Projection::Target => K::Target {
+                reference: Box::new(value),
+            },
+            Projection::Field(field) => K::Field {
+                value: Box::new(value),
+                field,
+            },
+            Projection::Index(index) => K::Index {
+                value: Box::new(value),
+                index: Box::new(index),
+            },
+        };
+        value = Expression::new(kind, span);
+    }
+    value
+}

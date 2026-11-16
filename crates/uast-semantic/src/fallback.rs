@@ -6,7 +6,8 @@ use std::fmt;
 /// left as an address, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fallback {
-    /// The function it is a parameter or variable of.
+    /// The function it is a parameter or variable of, or the record it is
+    /// a field of.
     pub function: String,
     /// Its name there.
     pub name: String,

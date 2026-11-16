@@ -389,7 +389,7 @@ impl<'a> Checker<'a> {
         };
         let moves = |e: &Expression| matches!(&e.kind, ExpressionKind::Move { place } if place.root == name);
         let named = |n: &str| n == name;
-        if crate::life::Life::after(rest, &moves, &rooted, &named).is_none() {
+        if crate::life::Life::after(rest, &moves, &rooted, &named, &|_| false).is_none() {
             self.error(
                 span,
                 "an owner is moved once at most on any path, outside loops, and not used after",

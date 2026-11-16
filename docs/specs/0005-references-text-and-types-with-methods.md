@@ -4,7 +4,7 @@
 |---|---|
 | **Number** | 0005 |
 | **Title** | References, text and types with methods in the semantic layer |
-| **Status** | Draft — tranches 1 and 2a implemented; the rest proposed |
+| **Status** | Draft — tranches 1 and 2 implemented (chains of records excepted); the rest proposed |
 | **Spec version** | 1.0.0-draft.1 |
 | **Requires** | [0001](0001-universal-ast-specification.md) |
 | **Obsoletes** | — |
@@ -183,7 +183,8 @@ and every use must agree with it.
 
 From tranche 2 `Claims` also says what each pointer variable of a function
 is declared to point at (`locals`), checked the same way, and what the
-functions the program calls and does not define do with memory (`roles`).
+functions the program calls and does not define do with memory (`roles`),
+and what each pointer field of a record is declared to point at (`fields`).
 A role is the one claim nothing in the program can confirm: it says what
 code outside the program does. A frontend states one only of a function
 its language defines the meaning of.
@@ -409,19 +410,70 @@ taken when it is not null, and after an `If` whose branch for null
 always leaves the block (`Return`, `Break`, `Continue`) in a function
 with no labels; this holds for borrowed parameters too.
 
-#### 2.3e Owners in fields (proposed)
+#### 2.3e Owners in fields (implemented)
 
-A pointer field, a returned pointer and an owning parameter hold an owner
-that moves: a constructor returns what it allocated, a field takes it, a
-destructor's parameter releases it. Evidence: every value that reaches
-the field, return or parameter is an owner or null, each owner is moved
-at most once on every path and not used after, and a release of a field's
-or parameter's value is the end of it. This needs a flow analysis of
-moves (so that the Rust never uses a moved value), a nullable owner
-(`Option<Box<T>>`, with `take` for a move out of a field), and records
-that stop being `Copy` when they hold one. Declared targets for fields
-and returns belong in the program rather than in `Claims` at that point
-(§5, Q2).
+A field of a record that holds a pointer **owns what it holds, or
+nothing** when every use of it in the program is one an owner allows.
+The frontend states what the field is declared to point at
+(`Claims::fields`, by record and field name); the rest is found.
+
+The record must be one the program reaches only as a record:
+
+- its fields do not overlap, and it is in no record whose fields do
+  (`Overlapping`);
+- no variable that lives for the whole run holds one, and no function in
+  `Claims::exported` takes, returns or reaches one (`Copied`);
+- the program never reads a value that holds one whole: binding,
+  assigning, passing or returning a copy of it would make a second holder
+  of what the field owns. Nor does it take the address of a variable that
+  holds one (`Copied`). The record keeps deriving `Copy` and its field
+  stays an address when any of these is found, so no copy becomes a move
+  or stops compiling.
+
+Each use of the field must then be one of:
+
+- **given nothing**: a store of null, or null in a new record;
+- **given a new value**: a store of what a call with an allocating role
+  returned, for exactly the bytes of one target, every argument a
+  literal;
+- **given an owner**: a store of a whole owner (an owned variable, or a
+  parameter, which then takes), which is a move out of it, checked by
+  the same walk as a release; the record must be reached as a record
+  where it is stored;
+- **reached through**: a load or store at a constant offset from the
+  pointer it holds, which resolves to one part of the target;
+- **tested** against null;
+- **lent**: passed to a parameter that is a borrowed reference to the
+  same target, which becomes nullable, since the field may hold nothing;
+- **released**: passed to a call with a releasing role, which ends what
+  it holds and leaves it holding nothing.
+
+Any other use — bound to a variable, returned, stored elsewhere, passed
+where an address is expected, a reference to the field itself — leaves
+the field an address (`Escapes`, `OutsideTarget`). In particular a
+pointer read out of a field to walk a chain of records is not followed:
+linked structures stay addresses in this tranche.
+
+After a release the field holds nothing, where the source's field held
+the address of memory that had ended. The source may not read through
+that address, and what a comparison of it gives is not defined by the
+languages that have one, so no defined behavior changes. A store over a
+field that holds something ends what it held, where the source left it
+allocated and unreachable.
+
+The parts are solved together: the fields that may own are assumed to,
+the references are found with that assumption (an owner stored in such a
+field is moved), the fields' uses are then held to the list above, and
+any field a use refutes is dropped and the whole is found again without
+it. A field nothing reaches as a field of a record is left as it was.
+What only reaches the record through a reference that reads does not
+write what the record owns: a write or release through the field makes
+the reference to the record one that writes.
+
+The field's type becomes the owned access that may be null. `Move` of
+the field's place is the release; reads and writes go through
+`Projection::Target` after the field. The checker holds any value with
+an owner in it to being reached and never copied.
 
 ### 2.4 Views and text (tranches 3 and 4, proposed)
 
@@ -491,7 +543,7 @@ programs built directly in the semantic IR.
 |---|---|---|
 | 1 | Access with borrowed holds; `infer_references`; variables used in place | `&T`, `&mut T`, `Option<&T>`; safe `fn`; no `&raw mut` for locals |
 | 2a | `Hold::Owned`; `Own`; `Move`; allocator and release roles; an owner in one function | `Box<T>`, `drop` |
-| 2b | Owners that move: fields, returns, owning parameters | `Option<Box<T>>`, `take`, moves |
+| 2b | Owners that move: fields, returns, owning parameters (implemented, but for chains of records) | `Option<Box<T>>`, `take`, moves |
 | 3 | `View`; pointer-and-length inference; owned views | `&[T]`, `&mut [T]`, `Vec<T>` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
 | 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |

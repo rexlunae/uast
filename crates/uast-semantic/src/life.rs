@@ -26,6 +26,7 @@ impl Life {
         moves: &dyn Fn(&Expression) -> bool,
         uses: &dyn Fn(&Expression) -> bool,
         named: &dyn Fn(&str) -> bool,
+        stores: &dyn Fn(&Statement) -> bool,
     ) -> Option<Life> {
         let mut jumps = false;
         crate::names::each_statement(body, &mut |statement| {
@@ -37,6 +38,7 @@ impl Life {
             named,
             jumps,
             absent: &|_| None,
+            stores,
         };
         walk.block(body, Life::Held, false)
     }
@@ -50,6 +52,7 @@ impl Life {
         body: &[Statement],
         moves: &dyn Fn(&Expression) -> bool,
         absent: &dyn Fn(&Expression) -> Option<bool>,
+        stores: &dyn Fn(&Statement) -> bool,
     ) -> bool {
         let none = |_: &Expression| false;
         let walk = LifeWalk {
@@ -58,6 +61,7 @@ impl Life {
             named: &|_| false,
             jumps: false,
             absent,
+            stores,
         };
         walk.surely(body) == Some(true)
     }

@@ -10,11 +10,34 @@ pub(crate) struct LifeWalk<'a> {
     /// Whether a condition holds exactly when the owner holds nothing
     /// (true) or exactly when it holds its value (false).
     pub(crate) absent: &'a dyn Fn(&Expression) -> Option<bool>,
+    /// Whether a statement stores the owner where it is kept: a move out
+    /// of it, of which the value stored is no other use.
+    pub(crate) stores: &'a dyn Fn(&Statement) -> bool,
 }
 
 impl LifeWalk<'_> {
     /// The moves and the other uses in `e`. What a move is made of is not
     /// looked into.
+    /// The moves and the other uses in `statement`'s own expressions.
+    fn counts(&self, statement: &Statement) -> (usize, usize) {
+        let (mut moved, mut used) = (0, 0);
+        let stores = (self.stores)(statement);
+        let kept = match statement {
+            Statement::Store { value, .. } | Statement::Set { value, .. } if stores => Some(value),
+            _ => None,
+        };
+        if stores {
+            moved += 1;
+        }
+        for expression in crate::names::expressions(statement) {
+            if kept.is_some_and(|kept| std::ptr::eq(kept, expression)) {
+                continue;
+            }
+            self.count(expression, &mut moved, &mut used);
+        }
+        (moved, used)
+    }
+
     fn count(&self, e: &Expression, moved: &mut usize, used: &mut usize) {
         if (self.moves)(e) {
             *moved += 1;
@@ -38,10 +61,7 @@ impl LifeWalk<'_> {
             // owner can neither be moved nor used in it. The value it is
             // bound to is computed first, and still names the owner.
             let shadows = matches!(statement, Statement::Let { name, .. } if (self.named)(name));
-            let (mut moved, mut used) = (0, 0);
-            for expression in crate::names::expressions(statement) {
-                self.count(expression, &mut moved, &mut used);
-            }
+            let (moved, mut used) = self.counts(statement);
             match statement {
                 Statement::Assign { name, .. } if (self.named)(name) => used += 1,
                 Statement::Set { place, .. } if (self.named)(&place.root) => used += 1,
@@ -93,10 +113,7 @@ impl LifeWalk<'_> {
     /// not before its end (`false`), or not on a path that returns (none).
     pub(crate) fn surely(&self, body: &[Statement]) -> Option<bool> {
         for statement in body {
-            let (mut moved, mut used) = (0, 0);
-            for expression in crate::names::expressions(statement) {
-                self.count(expression, &mut moved, &mut used);
-            }
+            let (moved, _) = self.counts(statement);
             if moved > 0 {
                 return Some(true);
             }
@@ -171,6 +188,7 @@ mod tests {
             named: &|n| n == named,
             jumps: false,
             absent: &|_| None,
+            stores: &|_| false,
         };
         // The inner block redeclares `p`, then moves `p` and uses it: both
         // are the inner binding, so the outer owner is left held.

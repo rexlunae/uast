@@ -652,3 +652,172 @@ fn a_scalar_that_shadows_a_moved_owner_is_not_the_owner() {
         "the value of the new binding reads the owner that was moved"
     );
 }
+
+/// A record `holder { inner: pointer }` whose field is declared to point
+/// at an `i32`, in a function that gives the field memory for one, writes
+/// it, and ends with `last`.
+fn with_a_holder(last: Vec<Statement>) -> Program {
+    let holder = ValueType::Aggregate(TypeId(0));
+    let inner = || Place {
+        root: "a".into(),
+        path: vec![Projection::Field("inner".into())],
+    };
+    let held = || {
+        e(ExpressionKind::Field {
+            value: Box::new(name("a")),
+            field: "inner".into(),
+        })
+    };
+    let mut body = vec![
+        bind("a", holder, e(ExpressionKind::Zero(holder))),
+        Statement::Set {
+            place: inner(),
+            value: call(
+                "obtain",
+                vec![e(ExpressionKind::Literal(Literal::Fixed {
+                    value: "4".into(),
+                    bits: 64,
+                    signedness: Signedness::Unsigned,
+                }))],
+            ),
+            span: Span::EMPTY,
+        },
+        store(held(), int(7, 32)),
+    ];
+    body.extend(last);
+    let mut claims = Claims::default();
+    claims
+        .fields
+        .entry(TypeId(0))
+        .or_default()
+        .insert("inner".into(), I32);
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+    let u64 = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let declared = |n: &str, parameter: ValueType, returns: ValueType| Declaration {
+        name: n.into(),
+        parameters: vec![Parameter::new("a", parameter, Span::EMPTY)],
+        return_type: returns,
+        span: Span::EMPTY,
+        kind: DeclarationKind::Function,
+    };
+    Program {
+        functions: vec![function("f", &[], I32, body)],
+        types: vec![TypeDefinition::Record {
+            name: "holder".into(),
+            fields: vec![Field {
+                name: "inner".into(),
+                value_type: POINTER,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        declarations: vec![
+            declared("obtain", u64, POINTER),
+            declared("dispose", POINTER, ValueType::Unit),
+        ],
+        claims,
+        ..Program::default()
+    }
+}
+
+/// The type of `holder`'s field after the inference.
+fn inner_type(program: &Program) -> ValueType {
+    let TypeDefinition::Record { fields, .. } = &program.types[0] else {
+        panic!("a record");
+    };
+    fields[0].value_type
+}
+
+/// A field that is given memory for one value, reached through, and
+/// released owns what it holds; where the program copies its record whole
+/// the copy would be a second holder, so the field stays an address, and
+/// the fallback says why.
+#[test]
+fn a_field_owns_unless_its_record_is_copied() {
+    let holder = ValueType::Aggregate(TypeId(0));
+    let held = || {
+        e(ExpressionKind::Field {
+            value: Box::new(name("a")),
+            field: "inner".into(),
+        })
+    };
+    let finish = || {
+        vec![
+            bind("r", I32, load(I32, held())),
+            evaluate(call("dispose", vec![held()])),
+            ret(name("r")),
+        ]
+    };
+
+    let mut program = with_a_holder(finish());
+    program.check().expect("checks before");
+    let fallbacks = program.infer_references();
+    program.check().expect("checks after");
+    assert_eq!(fallbacks, vec![]);
+    let ValueType::Reference(id) = inner_type(&program) else {
+        panic!("the field owns: {:?}", inner_type(&program));
+    };
+    assert_eq!(
+        program.definition(id),
+        Some(&TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Owned,
+            nullable: true,
+        })
+    );
+    let body = &program.functions[0].body;
+    assert!(
+        matches!(&body[1], Statement::Set { value, .. } if matches!(value.kind, ExpressionKind::Own { .. })),
+        "{:?}",
+        body[1]
+    );
+    assert!(
+        matches!(&body[4], Statement::Evaluate { value } if matches!(value.kind, ExpressionKind::Move { .. })),
+        "{:?}",
+        body[4]
+    );
+
+    // The record is copied whole before it is done with.
+    let mut copying = vec![bind("b", holder, name("a"))];
+    copying.extend(finish());
+    let mut program = with_a_holder(copying);
+    let before = program.clone();
+    program.check().expect("checks before");
+    let fallbacks = program.infer_references();
+    program.check().expect("checks after");
+    assert_eq!(inner_type(&program), POINTER);
+    assert_eq!(program.functions, before.functions);
+    assert_eq!(
+        fallbacks,
+        vec![Fallback {
+            function: "holder".into(),
+            name: "inner".into(),
+            reason: FallbackReason::Copied,
+        }]
+    );
+
+    // The pointer the field holds is read into a variable of its own.
+    let mut aliasing = vec![bind("p", POINTER, held())];
+    aliasing.extend(finish());
+    let mut program = with_a_holder(aliasing);
+    program.check().expect("checks before");
+    let fallbacks = program.infer_references();
+    program.check().expect("checks after");
+    assert_eq!(inner_type(&program), POINTER);
+    assert!(
+        fallbacks.contains(&Fallback {
+            function: "holder".into(),
+            name: "inner".into(),
+            reason: FallbackReason::Escapes,
+        }),
+        "{fallbacks:?}"
+    );
+}

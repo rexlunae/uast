@@ -382,3 +382,39 @@ fn an_allocation_of_one_value_is_owned() {
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");
 }
+
+/// A field that is given memory for one value or an owner, reached
+/// through, lent and released holds an owner or nothing: `Option<Box<T>>`
+/// in a record that is no longer `Copy`, emptied with `take`. A record
+/// the program copies whole keeps its field an address, and so does one
+/// reached only through addresses.
+#[test]
+fn a_field_that_holds_one_allocation_owns_it() {
+    let main = same_exit_status("owner_fields", include_str!("c/owner_fields.c"));
+    for expected in [
+        "# [ repr ( C ) ] pub struct holder { pub inner : Option < Box < point > > , pub tag : i32 }",
+        // Given a new value of its own, and written through.
+        "fn fill ( mut h : & mut holder , mut x : i32 ) { h . inner = Some ( Box :: new ( point { x : 0i32 , y : 0i64 } ) ) ;",
+        "owner_fields.c:19:5: a null pointer is used to reach a value\" ) . x = x ;",
+        // An owner moved in.
+        "p . y = 3i64 ; h . inner = Some ( p ) ; }",
+        // Tested, lent as a reference that may be null, and read.
+        "fn total ( mut h : & holder ) -> i64 { if h . inner . is_none ( ) { return - 1i64 ; } return area ( h . inner . as_deref ( ) )",
+        "fn area ( mut p : Option < & point > ) -> i64",
+        // Released: taken out and ended, which leaves it holding nothing.
+        "fn empty ( mut h : & mut holder ) { drop ( h . inner . take ( ) ) ; h . inner = None ; }",
+        "let mut h : holder = holder { inner : None ,",
+        "drop ( h . inner . take ( ) ) ; return",
+        // Copied whole: the field is an address and the record is `Copy`.
+        "# [ derive ( Clone , Copy ) ] pub struct kept { pub inner : * mut u8 }",
+        "let mut b : kept = a ;",
+        "sys :: free ( a . inner )",
+        // Reached only through addresses: as it was.
+        "pub struct node { pub value : i32 , pub next : * mut u8 }",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in ["fill", "adopt", "total", "empty", "area"] {
+        assert!(!main.contains(&format!("unsafe fn {safe}")), "{main}");
+    }
+}

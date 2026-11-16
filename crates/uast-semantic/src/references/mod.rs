@@ -16,12 +16,14 @@ mod argument_source;
 mod call_site;
 mod candidate;
 mod candidate_kind;
+mod fields;
 mod flow;
 mod function_facts;
 mod pointer_use;
 mod return_source;
 mod rewriter;
 mod scanner;
+mod slots;
 
 use argument_source::ArgumentSource;
 use call_site::CallSite;
@@ -33,6 +35,7 @@ use pointer_use::PointerUse;
 use return_source::ReturnSource;
 use rewriter::Rewriter;
 use scanner::Scanner;
+use slots::{Owning, stored};
 
 use crate::{
     Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Hold, Literal, Program,
@@ -41,8 +44,9 @@ use crate::{
 use std::collections::{BTreeSet, HashMap, HashSet};
 use uast_core::Span;
 
-/// See [`Program::infer_references`].
-pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+/// Makes the references the uses allow, taking the fields in `owning` to
+/// own what they hold. The result is not checked.
+fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fallback> {
     let mut addressed = HashSet::new();
     let mut note = |e: &Expression| {
         crate::names::each(e, &mut |part| {
@@ -88,6 +92,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             checked: vec![],
             claims,
             labels: false,
+            owning,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);
@@ -150,7 +155,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                 continue;
             }
             let takes = candidate.uses.iter().any(|u| match u {
-                PointerUse::Release => true,
+                PointerUse::Release | PointerUse::Kept { .. } => true,
                 PointerUse::Pass {
                     callee,
                     index,
@@ -216,14 +221,20 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         } else {
             following(body, &candidates[number].name)
         };
-        let followed = rest.and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named));
+        let stores = |s: &crate::Statement| {
+            stored(program, &candidates, &facts[function], owning, s)
+                .is_some_and(|(kept, _, _)| kept == number)
+        };
+        let followed =
+            rest.and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named, &stores));
         let absent = |e: &Expression| {
             facts[function]
                 .null_test(e)
                 .filter(|(tested, _)| *tested == number)
                 .map(|(_, null)| null)
         };
-        let taken = !candidates[number].takes || crate::life::Life::always(body, &moves, &absent);
+        let taken =
+            !candidates[number].takes || crate::life::Life::always(body, &moves, &absent, &stores);
         if followed.is_none() || !taken {
             candidates[number].kill(FallbackReason::Released);
         }
@@ -251,10 +262,12 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     // no longer: the greatest set whose every use loads, stores, tests for
     // null or passes the address on to another of the set.
     for candidate in &mut candidates {
-        candidate.leaks |= candidate
-            .uses
-            .iter()
-            .any(|u| matches!(u, PointerUse::Escape | PointerUse::Assigned));
+        candidate.leaks |= candidate.uses.iter().any(|u| {
+            matches!(
+                u,
+                PointerUse::Escape | PointerUse::Assigned | PointerUse::Kept { .. }
+            )
+        });
     }
     loop {
         let mut changed = false;
@@ -302,6 +315,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     &parameters,
                     &shared,
                     &giving,
+                    claims,
                     &candidates[number],
                 ) {
                     changed |= candidates[number].kill(reason);
@@ -333,6 +347,10 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                                 && from.target.zip(candidates[number].target).is_some_and(
                                     |(have, want)| resolve(program, have, *offset, want).is_some(),
                                 )
+                        }
+                        // What a field owns is lent, never given.
+                        Some(ArgumentSource::Kept { target }) => {
+                            !takes && candidates[number].target == Some(*target)
                         }
                         Some(ArgumentSource::Null) => true,
                         Some(ArgumentSource::Other) | None => false,
@@ -409,7 +427,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         }
         for call in &calls {
             for (index, source) in call.sources.iter().enumerate() {
-                if *source == ArgumentSource::Null
+                if matches!(source, ArgumentSource::Null | ArgumentSource::Kept { .. })
                     && let Some(number) = parameter(&parameters, &call.callee, index)
                 {
                     candidates[number].nullable = true;
@@ -435,6 +453,16 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     changed = true;
                 }
                 for pointer_use in candidates[number].uses.clone() {
+                    // What a field owns is written only through what may
+                    // write the record.
+                    if let PointerUse::Lend { callee, index } = &pointer_use
+                        && let Some(to) = parameter(&parameters, callee, *index)
+                        && candidates[to].mutable
+                        && !candidates[number].mutable
+                    {
+                        candidates[number].mutable = true;
+                        changed = true;
+                    }
                     let PointerUse::Pass {
                         callee,
                         index,
@@ -533,9 +561,6 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             })
             .collect()
     };
-    if candidates.iter().all(|c| !c.live()) {
-        return fallbacks(&candidates, program);
-    }
 
     // The functions that change, kept as they were until the result checks.
     let mut touched: BTreeSet<usize> = candidates
@@ -561,11 +586,6 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             }
         });
     }
-    let saved: Vec<(usize, crate::Function)> = touched
-        .iter()
-        .map(|index| (*index, program.functions[*index].clone()))
-        .collect();
-    let types_before = program.types.len();
 
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
     for (number, candidate) in candidates.iter().enumerate() {
@@ -614,6 +634,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             parameters: &parameter_types,
             roles: &claims.roles,
             returns: given.get(&function.name).copied(),
+            owning,
         };
         function.body = rewriter.block(std::mem::take(&mut function.body));
         if let Some(ty) = given.get(&function.name) {
@@ -626,18 +647,61 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         }
         program.functions[*index] = function;
     }
-    if program.check().is_err() {
-        for (index, function) in saved {
-            program.functions[index] = function;
-        }
-        program.types.truncate(types_before);
-        return vec![Fallback {
-            function: String::new(),
-            name: String::new(),
-            reason: FallbackReason::Unchecked,
-        }];
-    }
     fallbacks(&candidates, program)
+}
+
+/// See [`Program::infer_references`].
+pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    // The fields that may own what they hold, as far as their records go;
+    // each try takes those left to own, and drops the ones the program's
+    // uses then refute.
+    let (mut parts, mut refuted) = fields::candidates(program, claims);
+    loop {
+        let mut tried = program.clone();
+        let owning: Owning = parts
+            .iter()
+            .filter_map(|part| {
+                let target = *claims.fields.get(&part.0)?.get(&part.1)?;
+                Some((part.clone(), access(&mut tried, target, Hold::Owned, true)))
+            })
+            .collect();
+        let mut fallbacks = infer_with(&mut tried, claims, &owning);
+        let fell = fields::rewrite(&mut tried, claims, &owning);
+        if !fell.is_empty() {
+            for (part, reason) in fell {
+                parts.remove(&part);
+                refuted.push((part, reason));
+            }
+            continue;
+        }
+        if tried.check().is_err() && !owning.is_empty() {
+            // Tried again with no field an owner.
+            for part in std::mem::take(&mut parts) {
+                refuted.push((part, FallbackReason::Unchecked));
+            }
+            continue;
+        }
+        if tried.check().is_err() {
+            return vec![Fallback {
+                function: String::new(),
+                name: String::new(),
+                reason: FallbackReason::Unchecked,
+            }];
+        }
+        fallbacks.extend(refuted.into_iter().map(|((record, field), reason)| {
+            let record = match program.definition(record) {
+                Some(TypeDefinition::Record { name, .. }) => name.clone(),
+                _ => String::new(),
+            };
+            Fallback {
+                function: record,
+                name: field,
+                reason,
+            }
+        }));
+        *program = tried;
+        return fallbacks;
+    }
 }
 
 /// The functions that return whenever they are called: those with no
@@ -816,6 +880,7 @@ fn refuted(
     parameters: &Parameters,
     shared: &[BTreeSet<String>],
     giving: &HashMap<String, ValueType>,
+    claims: &Claims,
     candidate: &Candidate,
 ) -> Option<FallbackReason> {
     let target = candidate.target?;
@@ -881,6 +946,20 @@ fn refuted(
                     return Some(FallbackReason::Escapes);
                 }
             }
+            // Moved into a field that owns the same.
+            PointerUse::Kept {
+                record,
+                field,
+                through,
+            } if candidate.owns()
+                && through.is_none_or(|through| candidates[through].live())
+                && claims
+                    .fields
+                    .get(record)
+                    .and_then(|of| of.get(field))
+                    .is_some_and(|kept| *kept == target) => {}
+            PointerUse::Kept { .. } => return Some(FallbackReason::Escapes),
+            PointerUse::Lend { .. } => {}
             PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
             PointerUse::NullTest => {}
             PointerUse::Reordered => return Some(FallbackReason::ByteOrder),

@@ -1,4 +1,4 @@
-use crate::ValueType;
+use crate::{TypeId, ValueType};
 
 /// One use a function makes of a pointer, or of a pointer a constant
 /// number of bytes on from it.
@@ -29,6 +29,17 @@ pub(crate) enum PointerUse {
     Release,
     /// Returns it from its function.
     Returned,
+    /// Stores it, whole, into the field `field` of the record `record`,
+    /// which owns what it holds; `through` is the candidate the record
+    /// is reached by, when it is reached by one.
+    Kept {
+        record: TypeId,
+        field: String,
+        through: Option<usize>,
+    },
+    /// Passes what a field of what it reaches owns as the argument at
+    /// `index` of a call of `callee`.
+    Lend { callee: String, index: usize },
     /// Compares it with the null pointer.
     NullTest,
     /// Assigns the variable.
