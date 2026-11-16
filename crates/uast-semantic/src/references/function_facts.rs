@@ -1,0 +1,143 @@
+use crate::{BinaryOp, Expression, ExpressionKind as K, Literal, Program, UnaryOp, ValueType};
+use std::collections::HashMap;
+
+/// What is known of one function's variables while its pointers are looked at.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FunctionFacts {
+    /// How many times each name is bound, as a parameter or by a `Let`.
+    pub(crate) bound: HashMap<String, usize>,
+    /// The type of each name bound once, when its binding states it.
+    pub(crate) types: HashMap<String, ValueType>,
+    /// For each pointer variable that is a candidate or a constant number
+    /// of bytes on from one: the candidate's number and that many bytes.
+    pub(crate) origins: HashMap<String, (usize, u64)>,
+    /// Whether the function holds statements or expressions only an
+    /// evaluator runs, which are not looked into.
+    pub(crate) dynamic: bool,
+}
+
+impl FunctionFacts {
+    pub(crate) fn bound_once(&self, name: &str) -> bool {
+        self.bound.get(name) == Some(&1)
+    }
+
+    /// The candidate and offset `address` is, when it is the name of a
+    /// pointer with an origin, or such an address plus a constant that is
+    /// not negative.
+    pub(crate) fn origin(&self, address: &Expression) -> Option<(usize, u64)> {
+        match &address.kind {
+            K::Name(name) => self.origins.get(name).copied(),
+            K::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+            } => {
+                let (candidate, offset) = self.origin(left)?;
+                let K::Literal(Literal::Fixed { value, .. }) = &right.kind else {
+                    return None;
+                };
+                let more: u64 = value.parse().ok()?;
+                Some((candidate, offset.checked_add(more)?))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type of `expression`, when it can be told without doubt.
+    pub(crate) fn type_of(&self, program: &Program, expression: &Expression) -> Option<ValueType> {
+        match &expression.kind {
+            K::Literal(Literal::Fixed {
+                bits, signedness, ..
+            }) => Some(ValueType::Fixed {
+                bits: *bits,
+                signedness: *signedness,
+            }),
+            K::Literal(Literal::Boolean(_)) => Some(ValueType::Boolean),
+            K::Literal(Literal::Float(_)) => Some(ValueType::Float),
+            K::Literal(_) => None,
+            K::Name(name) => match self.bound.get(name) {
+                Some(1) => self.types.get(name).copied(),
+                Some(_) => None,
+                None => program
+                    .globals
+                    .iter()
+                    .find(|g| g.name == *name)
+                    .map(|g| g.value_type)
+                    .or_else(|| {
+                        program
+                            .declarations
+                            .iter()
+                            .find(|d| d.name == *name && !d.kind.is_function())
+                            .map(|d| d.return_type)
+                    }),
+            },
+            K::Convert { to, .. } => Some(*to),
+            K::Load { value_type, .. }
+            | K::Record { value_type, .. }
+            | K::Array { value_type, .. }
+            | K::Zero(value_type)
+            | K::Borrow { value_type, .. } => Some(*value_type),
+            K::CallAddress { return_type, .. } => Some(*return_type),
+            K::Address(_) | K::FunctionAddress { .. } => Some(ValueType::Pointer),
+            K::Call { function, .. } => program
+                .functions
+                .iter()
+                .find(|f| f.name == *function)
+                .map(|f| f.return_type)
+                .or_else(|| {
+                    program
+                        .declarations
+                        .iter()
+                        .find(|d| d.name == *function)
+                        .map(|d| d.return_type)
+                }),
+            K::Unary { op, operand } => match op {
+                UnaryOp::Not => Some(ValueType::Boolean),
+                UnaryOp::Negate | UnaryOp::BitNot => self.type_of(program, operand),
+            },
+            K::Binary { op, left, right } => {
+                let left_type = self.type_of(program, left)?;
+                match op {
+                    BinaryOp::Equal
+                    | BinaryOp::NotEqual
+                    | BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual
+                        if !matches!(left_type, ValueType::Vector { .. }) =>
+                    {
+                        Some(ValueType::Boolean)
+                    }
+                    BinaryOp::And | BinaryOp::Or => Some(ValueType::Boolean),
+                    BinaryOp::Add if self.type_of(program, right)? == ValueType::Pointer => {
+                        Some(ValueType::Pointer)
+                    }
+                    _ => Some(left_type),
+                }
+            }
+            K::Field { value, field } => {
+                let ValueType::Aggregate(id) = self.type_of(program, value)? else {
+                    return None;
+                };
+                match program.definition(id)? {
+                    crate::TypeDefinition::Record { fields, .. } => fields
+                        .iter()
+                        .find(|f| f.name == *field)
+                        .map(|f| f.value_type),
+                    _ => None,
+                }
+            }
+            K::Index { value, .. } => match self.type_of(program, value)? {
+                ValueType::Aggregate(id) => match program.definition(id)? {
+                    crate::TypeDefinition::Array { element, .. } => Some(*element),
+                    _ => None,
+                },
+                ValueType::Vector {
+                    bits, signedness, ..
+                } => Some(ValueType::Fixed { bits, signedness }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}

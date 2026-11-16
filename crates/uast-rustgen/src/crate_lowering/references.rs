@@ -63,6 +63,7 @@ fn calls(e: &Expression) -> bool {
         K::Unary { operand, .. } => calls(operand),
         K::Convert { value, .. } | K::Field { value, .. } | K::Length { value, .. } => calls(value),
         K::Load { address, .. } => calls(address),
+        K::Target { reference } => calls(reference),
         K::Index { value, index } => calls(value) || calls(index),
         K::Record { fields, .. } | K::New { fields, .. } => fields.iter().any(|(_, v)| calls(v)),
         K::Array { elements, .. } => elements.iter().any(|(_, v)| calls(v)),
@@ -79,9 +80,9 @@ fn calls(e: &Expression) -> bool {
         | K::Class { .. }
         | K::Bound { .. }
         | K::Assign { .. } => true,
-        K::Address(place) => place.path.iter().any(|step| match step {
+        K::Address(place) | K::Borrow { place, .. } => place.path.iter().any(|step| match step {
             Projection::Index(index) => calls(index),
-            Projection::Field(_) => false,
+            Projection::Field(_) | Projection::Target => false,
         }),
     }
 }
@@ -170,6 +171,31 @@ impl Lowerer<'_> {
                     inner = *element;
                 }
                 shared(vector(self.ty(*element)?))
+            }
+            TypeDefinition::Access {
+                target,
+                hold: uast_semantic::Hold::Borrowed { mutable },
+                nullable,
+            } => {
+                // `&T` or `&mut T`; one that may be null is an `Option` of it.
+                let mut children = vec![tok("&")];
+                if *mutable {
+                    children.push(S::leaf("mutable_specifier", "mut"));
+                }
+                children.push(self.ty(*target)?.at("type"));
+                let reference = S::node("reference_type", children);
+                if *nullable {
+                    S::node(
+                        "generic_type",
+                        vec![
+                            S::leaf("type_identifier", "Option").at("type"),
+                            S::node("type_arguments", vec![tok("<"), reference, tok(">")])
+                                .at("type_arguments"),
+                        ],
+                    )
+                } else {
+                    reference
+                }
             }
             _ => bail!("type {} is not an object or a list", id.0),
         })
@@ -397,6 +423,7 @@ impl Lowerer<'_> {
             }
             let (next, union) = match step {
                 Projection::Field(field) => self.field_type(ty, field)?,
+                Projection::Target => bail!("a shared object is not reached through a borrow"),
                 Projection::Index(_) => match self.list_element(ty)? {
                     Some(element) => (element, false),
                     None => (self.element_type(ty)?.0, false),
@@ -445,6 +472,9 @@ impl Lowerer<'_> {
                             value: Box::new(reach),
                             index: Box::new(index.clone()),
                         },
+                        Projection::Target => K::Target {
+                            reference: Box::new(reach),
+                        },
                     },
                     uast_core::Span::EMPTY,
                 );
@@ -458,6 +488,7 @@ impl Lowerer<'_> {
         for (i, step) in place.path.iter().enumerate().skip(last_reference) {
             union |= steps[i].1;
             target = match step {
+                Projection::Target => bail!("a shared object is not reached through a borrow"),
                 Projection::Field(field) => field_access(target, field)?,
                 Projection::Index(index) => {
                     // The object is borrowed mutably before the index is

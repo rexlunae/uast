@@ -86,6 +86,8 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         | ExpressionKind::Array { .. }
         | ExpressionKind::Zero(_)
         | ExpressionKind::Address(_)
+        | ExpressionKind::Target { .. }
+        | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }
         | ExpressionKind::Length { .. }
@@ -440,6 +442,7 @@ impl Retyper {
             ExpressionKind::Unary { operand, .. } => Self::calls(operand, parameters),
             ExpressionKind::Convert { value, .. } => Self::calls(value, parameters),
             ExpressionKind::Load { address, .. } => Self::calls(address, parameters),
+            ExpressionKind::Target { reference } => Self::calls(reference, parameters),
             ExpressionKind::Field { value, .. } => Self::calls(value, parameters),
             ExpressionKind::Index { value, index } => {
                 Self::calls(value, parameters);
@@ -456,7 +459,7 @@ impl Retyper {
                 }
             }
             ExpressionKind::Zero(_) => {}
-            ExpressionKind::Address(place) => {
+            ExpressionKind::Address(place) | ExpressionKind::Borrow { place, .. } => {
                 for step in &mut place.path {
                     if let crate::Projection::Index(index) = step {
                         Self::calls(index, parameters);

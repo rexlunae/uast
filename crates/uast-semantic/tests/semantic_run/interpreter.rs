@@ -265,11 +265,13 @@ impl<'a> Interpreter<'a> {
             | ExpressionKind::Array { .. }
             | ExpressionKind::Zero(_)
             | ExpressionKind::Address(_)
+            | ExpressionKind::Target { .. }
+            | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }
             | ExpressionKind::Length { .. } => {
                 panic!(
-                    "lifted programs hold no records, arrays, objects, lists or addresses of variables"
+                    "lifted programs hold no records, arrays, objects, lists, references or addresses of variables"
                 )
             }
             ExpressionKind::Literal(literal) => match literal {

@@ -1,4 +1,4 @@
-use crate::{Field, ValueType};
+use crate::{Field, Hold, ValueType};
 use serde::{Deserialize, Serialize};
 use uast_core::Span;
 
@@ -37,4 +37,19 @@ pub enum TypeDefinition {
     /// [`ValueType::Reference`]s: Python's `list`, Java's `ArrayList`,
     /// JavaScript's arrays.
     List { element: ValueType },
+    /// One value of `target` that lives outside the reference, reached
+    /// through [`ValueType::Reference`]s as `hold` says: the intent of a
+    /// pointer in C, C++, Pascal or Go that is used to read or write one
+    /// value another variable holds, of a `ref`, `inout` or `var` parameter
+    /// in C#, Swift, Pascal or Ada, and of a reference in C++ or Rust.
+    /// [`Target`](crate::ExpressionKind::Target) reads the value and a
+    /// [`Projection::Target`](crate::Projection::Target) step of a place
+    /// writes it. When `nullable`, the reference may reach nothing: it is
+    /// then equal to the [`Zero`](crate::ExpressionKind::Zero) of its type,
+    /// and reading or writing through it stops the program.
+    Access {
+        target: ValueType,
+        hold: Hold,
+        nullable: bool,
+    },
 }

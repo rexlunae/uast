@@ -1,0 +1,33 @@
+use crate::ValueType;
+
+/// One use a function makes of a pointer, or of a pointer a constant
+/// number of bytes on from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PointerUse {
+    /// Loads a `value_type` from `offset` bytes on.
+    Read { offset: u64, value_type: ValueType },
+    /// Stores a value of `value_type`, when that is known, `offset` bytes on.
+    Write {
+        offset: u64,
+        value_type: Option<ValueType>,
+    },
+    /// Passes the address `offset` bytes on as the argument at `index` of a
+    /// call of `callee`, a function the program defines. `checked` when
+    /// the call is made only where a comparison has found the pointer not
+    /// null.
+    Pass {
+        callee: String,
+        index: usize,
+        offset: u64,
+        checked: bool,
+    },
+    /// Loads or stores a value wider than a byte with its bytes in the
+    /// order a variable does not hold them in.
+    Reordered,
+    /// Compares it with the null pointer.
+    NullTest,
+    /// Assigns the variable.
+    Assigned,
+    /// Anything else.
+    Escape,
+}

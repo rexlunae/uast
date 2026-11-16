@@ -463,6 +463,11 @@ impl<'p> Renderer<'p> {
                         ));
                         for step in path {
                             let part = match step {
+                                Projection::Target => failure(
+                                    "Unsupported",
+                                    "a reference to a value in memory: the evaluator has no memory",
+                                    None,
+                                ),
                                 Projection::Field(name) => fallible(
                                     i("member", vec![reference(id("target")), string(name)]),
                                     None,
@@ -481,6 +486,11 @@ impl<'p> Renderer<'p> {
                             steps.push(let_("target", part));
                         }
                         match last {
+                            Projection::Target => steps.push(statement(failure(
+                                "Unsupported",
+                                "a reference to a value in memory: the evaluator has no memory",
+                                None,
+                            ))),
                             Projection::Field(name) => steps.push(statement(fallible(
                                 i(
                                     "set_member",
@@ -1177,7 +1187,7 @@ impl<'p> Renderer<'p> {
                 &format!("a zero {other:?}: the evaluator has no memory layouts"),
                 at,
             ),
-            K::Load { .. } | K::Address(_) => failure(
+            K::Load { .. } | K::Address(_) | K::Target { .. } | K::Borrow { .. } => failure(
                 "Unsupported",
                 "a memory load or address: the evaluator has no memory",
                 at,

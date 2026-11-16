@@ -601,6 +601,15 @@ impl Lowering {
     fn place(&mut self, place: &Place, span: Span) -> Option<(Expression, ValueType)> {
         let variable = self.variable(&place.root)?;
         let ty = variable.value_type();
+        if let Some((Projection::Target, rest)) = place.path.split_first() {
+            // The variable holds a reference: the address of its target.
+            let mut ty = self.access_target(ty)?;
+            let (mut address, _, _) = self.expression(&name(&place.root, span));
+            for step in rest {
+                (address, ty) = self.project(address, ty, step, span)?;
+            }
+            return Some((address, ty));
+        }
         if let Variable::Value(ty) = variable
             && !matches!(ty, ValueType::Aggregate(_))
         {
@@ -613,6 +622,17 @@ impl Lowering {
             (address, ty) = self.project(address, ty, step, span)?;
         }
         Some((address, ty))
+    }
+
+    /// What a reference of type `ty` reaches, when it is one to an access.
+    fn access_target(&self, ty: ValueType) -> Option<ValueType> {
+        let ValueType::Reference(id) = ty else {
+            return None;
+        };
+        match self.shape.definition(id)? {
+            TypeDefinition::Access { target, .. } => Some(*target),
+            _ => None,
+        }
     }
 
     /// A place the lowering does not hold in memory, its indices lowered.
@@ -873,6 +893,10 @@ impl Lowering {
                     ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Integer => {
                         rebuilt(K::Literal(Literal::Integer("0".into())))
                     }
+                    // A reference that reaches nothing is the null address.
+                    ValueType::Reference(_) if self.access_target(*ty).is_some() => {
+                        rebuilt(K::Literal(Literal::Integer("0".into())))
+                    }
                     ValueType::Float => rebuilt(K::Literal(Literal::Float("0.0".into()))),
                     ValueType::Boolean => rebuilt(K::Literal(Literal::Boolean(false))),
                     ValueType::Aggregate(_) => {
@@ -881,6 +905,29 @@ impl Lowering {
                     _ => e.clone(),
                 };
                 (out, Some(*ty), false)
+            }
+            // A reference to an access is the address of what it reaches.
+            K::Borrow { place, value_type } => match self.place(place, span) {
+                Some((address, _)) => (address, Some(*value_type), false),
+                None => (
+                    unsupported(
+                        &format!("a reference to {}, which is not in memory", place.root),
+                        span,
+                    ),
+                    Some(*value_type),
+                    false,
+                ),
+            },
+            K::Target { reference } => {
+                let (address, ty, _) = self.expression(reference);
+                match ty.and_then(|ty| self.access_target(ty)) {
+                    Some(target) => (self.read(address, target, None, span), Some(target), false),
+                    None => (
+                        unsupported("the target of a value that is not a reference", span),
+                        None,
+                        false,
+                    ),
+                }
             }
             K::Address(place) => match self.place(place, span) {
                 Some((address, _)) => (address, Some(ValueType::Pointer), false),
@@ -1212,7 +1259,7 @@ fn cells_of(body: &[Statement]) -> HashSet<String> {
     let mut found = HashSet::new();
     let mut walk = |e: &Expression| {
         visit_expression(e, &mut |e| {
-            if let K::Address(place) = &e.kind {
+            if let K::Address(place) | K::Borrow { place, .. } = &e.kind {
                 found.insert(place.root.clone());
             }
         })
@@ -1304,6 +1351,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Field { value, .. }
         | K::Length { value, .. }
         | K::Load { address: value, .. }
+        | K::Target { reference: value }
         | K::Assign { value, .. } => each(value),
         K::Index { value, index } => {
             each(value);
@@ -1315,7 +1363,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         }
         K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
         K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
-        K::Address(place) => {
+        K::Address(place) | K::Borrow { place, .. } => {
             for step in &place.path {
                 if let Projection::Index(i) = step {
                     each(i);

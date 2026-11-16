@@ -22,6 +22,8 @@ pub(crate) struct Lowerer<'a> {
     /// address calls either alike and an address passed to or from the
     /// system is the function's own.
     pub(crate) addressed: HashSet<String>,
+    /// Where the program's spans lie in its source files, when it has any.
+    pub(crate) positions: Option<&'a super::Positions>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -241,6 +243,20 @@ impl<'a> Lowerer<'a> {
         Ok(unsafe_block(call(function, values)))
     }
 
+    /// An argument of a call. A reference that may be null and writes
+    /// (`Option<&mut T>`) is lent again, not moved, so that the caller can
+    /// use it after the call.
+    fn argument(&self, e: &Expression) -> Result<S> {
+        let value = self.expression(e)?;
+        if let K::Name(_) = &e.kind
+            && let Some((_, uast_semantic::Hold::Borrowed { mutable: true }, true)) =
+                self.access(self.type_of(e)?)?
+        {
+            return Ok(method(value, "as_deref_mut", vec![]));
+        }
+        Ok(value)
+    }
+
     pub(crate) fn type_of(&self, e: &Expression) -> Result<ValueType> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
@@ -285,6 +301,14 @@ impl<'a> Lowerer<'a> {
             | K::Sequence { value_type, .. }
             | K::Length { value_type, .. } => *value_type,
             K::Address(_) | K::FunctionAddress { .. } => ValueType::Pointer,
+            K::Borrow { value_type, .. } => *value_type,
+            K::Target { reference } => {
+                let ty = self.type_of(reference)?;
+                match self.access(ty)? {
+                    Some((target, _, _)) => target,
+                    None => bail!("{ty:?} is not a reference to an access"),
+                }
+            }
             K::CallAddress { return_type, .. } => *return_type,
             K::Call { function, .. } => match self.signatures.get(function.as_str()) {
                 Some(f) => f.return_type,
@@ -457,14 +481,15 @@ impl<'a> Lowerer<'a> {
                     ],
                 )
             }
-            Statement::Assign { name, value, .. } => self.set(
+            Statement::Assign { name, value, span } => self.set(
                 &uast_semantic::Place {
                     root: name.clone(),
                     path: vec![],
                 },
                 value,
+                *span,
             )?,
-            Statement::Set { place, value, .. } => self.set(place, value)?,
+            Statement::Set { place, value, span } => self.set(place, value, *span)?,
             Statement::Push { list, value } => self.push(list, value)?,
             Statement::If {
                 condition,
@@ -685,7 +710,9 @@ impl<'a> Lowerer<'a> {
                 }
                 Some((rust, _)) => unsafe_block(S::leaf("identifier", rust.clone())),
                 // Copying a reference copies the `Rc`, not what it reaches.
-                None if matches!(self.type_of(e)?, ValueType::Reference(_)) => {
+                None if matches!(self.type_of(e)?, ValueType::Reference(_))
+                    && self.access(self.type_of(e)?)?.is_none() =>
+                {
                     method(ident(n)?, "clone", vec![])
                 }
                 None => ident(n)?,
@@ -697,6 +724,8 @@ impl<'a> Lowerer<'a> {
             | K::Record { .. }
             | K::Array { .. }
             | K::Zero(_)
+            | K::Target { .. }
+            | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,
             K::Map { .. }
             | K::Tuple { .. }
@@ -725,7 +754,7 @@ impl<'a> Lowerer<'a> {
             } => {
                 let args = args
                     .iter()
-                    .map(|a| self.expression(a))
+                    .map(|a| self.argument(a))
                     .collect::<Result<_>>()?;
                 let c = call(self.callee(function)?, args);
                 if self.unsafe_functions.contains(function) {
@@ -756,6 +785,24 @@ impl<'a> Lowerer<'a> {
                     UnaryOp::Negate | UnaryOp::BitNot => self.wrap(result, ty)?,
                     UnaryOp::Not => result,
                 }
+            }
+            // Whether a reference reaches nothing.
+            K::Binary {
+                op: op @ (BinaryOp::Equal | BinaryOp::NotEqual),
+                left,
+                right,
+            } if matches!(self.access(self.type_of(left)?)?, Some((_, _, true))) => {
+                let reference = match (&left.kind, &right.kind) {
+                    (_, K::Zero(_)) => left,
+                    (K::Zero(_), _) => right,
+                    _ => bail!("a reference is compared only with the zero of its type"),
+                };
+                let test = if *op == BinaryOp::Equal {
+                    "is_none"
+                } else {
+                    "is_some"
+                };
+                method(self.expression(reference)?, test, vec![])
             }
             K::Binary { op, left, right } => {
                 let lt = self.type_of(left)?;

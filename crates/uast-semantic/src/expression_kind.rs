@@ -175,4 +175,18 @@ pub enum ExpressionKind {
         arguments: Vec<Expression>,
         return_type: ValueType,
     },
+    /// The value `reference`, a reference to an
+    /// [`Access`](crate::TypeDefinition::Access), reaches. A reference that
+    /// reaches nothing stops the program.
+    Target {
+        reference: Box<Expression>,
+    },
+    /// A reference of `value_type` (a `Reference` to a borrowed
+    /// [`Access`](crate::TypeDefinition::Access)) that reaches `place`, for
+    /// as long as the reference is used. The place's type is the access's
+    /// target.
+    Borrow {
+        place: Place,
+        value_type: ValueType,
+    },
 }

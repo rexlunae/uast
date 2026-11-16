@@ -128,7 +128,7 @@ impl Interpreter {
                     ));
                 }
             },
-            K::Load { .. } | K::Address(_) => {
+            K::Load { .. } | K::Address(_) | K::Target { .. } | K::Borrow { .. } => {
                 return Err(self.error(
                     ErrorKind::Unsupported,
                     "a memory load or address: the evaluator has no memory",

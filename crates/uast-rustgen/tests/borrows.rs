@@ -1,0 +1,765 @@
+//! References to one value, in programs built in the semantic IR by hand:
+//! as a frontend whose language has pointers (Pascal, Go, Zig, lifted
+//! machine code) would build them, with addresses the semantic layer then
+//! finds to be references; and as a frontend whose language has references
+//! of its own (C# `ref`, Swift `inout`, Ada `in out`, Rust `&mut`) would,
+//! with the references stated. Nothing here goes through C syntax. Each
+//! program gives the same value in the evaluator and as compiled Rust.
+use std::collections::HashSet;
+use std::{fs, path::Path, process::Command};
+use uast_core::{ByteOrder, Span};
+use uast_semantic::*;
+
+fn e(kind: ExpressionKind) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+fn int(value: i64, bits: u16) -> Expression {
+    e(ExpressionKind::Literal(Literal::Fixed {
+        value: value.to_string(),
+        bits,
+        signedness: Signedness::Signed,
+    }))
+}
+fn name(n: &str) -> Expression {
+    e(ExpressionKind::Name(n.into()))
+}
+fn binary(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    e(ExpressionKind::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+fn add(left: Expression, right: Expression) -> Expression {
+    binary(BinaryOp::Add, left, right)
+}
+fn convert(to: ValueType, value: Expression) -> Expression {
+    e(ExpressionKind::Convert {
+        to,
+        value: Box::new(value),
+    })
+}
+fn null() -> Expression {
+    convert(
+        ValueType::Pointer,
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: "0".into(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        })),
+    )
+}
+fn load(value_type: ValueType, address: Expression) -> Expression {
+    e(ExpressionKind::Load {
+        value_type,
+        address: Box::new(address),
+        order: Some(ByteOrder::Little),
+    })
+}
+fn store(address: Expression, value: Expression) -> Statement {
+    Statement::Store {
+        address,
+        value,
+        order: Some(ByteOrder::Little),
+    }
+}
+fn call(function: &str, arguments: Vec<Expression>) -> Expression {
+    e(ExpressionKind::Call {
+        function: function.into(),
+        arguments,
+    })
+}
+fn bind(n: &str, ty: ValueType, value: Expression) -> Statement {
+    Statement::Let {
+        name: n.into(),
+        value_type: Some(ty),
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn address(root: &str) -> Expression {
+    e(ExpressionKind::Address(Place {
+        root: root.into(),
+        path: vec![],
+    }))
+}
+fn ret(value: Expression) -> Statement {
+    Statement::Return { value }
+}
+fn function(
+    n: &str,
+    parameters: &[(&str, ValueType)],
+    returns: ValueType,
+    body: Vec<Statement>,
+) -> Function {
+    Function {
+        name: n.into(),
+        parameters: parameters
+            .iter()
+            .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
+            .collect(),
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    }
+}
+
+const I16: ValueType = ValueType::Fixed {
+    bits: 16,
+    signedness: Signedness::Signed,
+};
+const I32: ValueType = ValueType::Fixed {
+    bits: 32,
+    signedness: Signedness::Signed,
+};
+const I64: ValueType = ValueType::Fixed {
+    bits: 64,
+    signedness: Signedness::Signed,
+};
+const PAIR: ValueType = ValueType::Aggregate(TypeId(0));
+const POINTER: ValueType = ValueType::Pointer;
+
+/// `record pair { a: i16; b: i64 }`.
+fn pair() -> TypeDefinition {
+    TypeDefinition::Record {
+        name: "pair".into(),
+        fields: vec![
+            Field {
+                name: "a".into(),
+                value_type: I16,
+            },
+            Field {
+                name: "b".into(),
+                value_type: I64,
+            },
+        ],
+        overlapping: false,
+        span: Span::EMPTY,
+    }
+}
+
+/// A program that passes the addresses of its variables to procedures that
+/// read and write through them, as Pascal's `var` parameters or Go's
+/// pointers to locals lower: `run` gives 27.
+fn with_addresses() -> (Program, Claims) {
+    let bump = function(
+        "bump",
+        &[("p", POINTER), ("k", I32)],
+        ValueType::Unit,
+        vec![store(
+            add(name("p"), int(8, 64)),
+            add(
+                load(I64, add(name("p"), int(8, 64))),
+                convert(I64, name("k")),
+            ),
+        )],
+    );
+    let swap = function(
+        "swap",
+        &[("a", POINTER), ("b", POINTER)],
+        ValueType::Unit,
+        vec![
+            bind("t", I32, load(I32, name("a"))),
+            store(name("a"), load(I32, name("b"))),
+            store(name("b"), name("t")),
+        ],
+    );
+    let peek = function(
+        "peek",
+        &[("p", POINTER)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, name("p"), null()),
+                then_body: vec![ret(int(-1, 32))],
+                else_body: vec![],
+            },
+            ret(load(I32, name("p"))),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind(
+                "x",
+                PAIR,
+                e(ExpressionKind::Record {
+                    value_type: PAIR,
+                    fields: vec![("a".into(), int(1, 16)), ("b".into(), int(2, 64))],
+                }),
+            ),
+            bind("px", POINTER, address("x")),
+            Statement::Evaluate {
+                value: call("bump", vec![name("px"), int(3, 32)]),
+            },
+            bind("u", I32, int(5, 32)),
+            bind("pu", POINTER, address("u")),
+            bind("v", I32, int(9, 32)),
+            bind("pv", POINTER, address("v")),
+            Statement::Evaluate {
+                value: call("swap", vec![name("pu"), name("pv")]),
+            },
+            ret(add(
+                add(
+                    convert(I32, load(I64, add(name("px"), int(8, 64)))),
+                    binary(BinaryOp::Multiply, load(I32, name("pu")), int(2, 32)),
+                ),
+                add(call("peek", vec![name("pv")]), call("peek", vec![null()])),
+            )),
+        ],
+    );
+    let program = Program {
+        functions: vec![bump, swap, peek, run],
+        types: vec![pair()],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("bump".into(), vec![Some(PAIR), None]);
+    claims
+        .targets
+        .insert("swap".into(), vec![Some(I32), Some(I32)]);
+    claims.targets.insert("peek".into(), vec![Some(I32)]);
+    (program, claims)
+}
+
+/// What `run` gives when the evaluator runs `program`.
+fn evaluated(program: &Program) -> i128 {
+    let mut program = program.clone();
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: call("run", vec![]),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .unwrap_or_else(|e| panic!("runs: {:?}", e.value));
+    let uast_eval::Value::Map(map) = module else {
+        panic!("a module");
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => n,
+        other => panic!("run gave {other:?}"),
+    }
+}
+
+/// Compiles `program` to a Rust binary whose exit status is what `run`
+/// gives; returns that status and the program's source, its tokens
+/// separated by single spaces.
+fn compiled(program: &Program, package: &str) -> (i32, String) {
+    let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), package)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let files = uast_rustgen::render_crate(&tree).unwrap_or_else(|e| panic!("{e}"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-rustgen-borrows")
+        .join(package);
+    let _ = fs::remove_dir_all(&dir);
+    let mut main = String::new();
+    for (path, contents) in &files {
+        let target = dir.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        if path == "src/main.rs" {
+            main = contents.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        fs::write(target, contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    let status = output
+        .status
+        .code()
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    (status, main)
+}
+
+/// The semantic layer finds the references in a program of addresses, with
+/// no help from any one language's syntax: the program means the same
+/// before and after, in the evaluator and as Rust, and the Rust takes
+/// references.
+#[test]
+fn addresses_of_variables_become_references() {
+    let (mut program, claims) = with_addresses();
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![], "every pointer is a reference");
+    program.check().expect("still checks");
+    let access = |function: &str, index: usize| {
+        let f = program
+            .functions
+            .iter()
+            .find(|f| f.name == function)
+            .unwrap();
+        match f.parameters[index].value_type {
+            ValueType::Reference(id) => program.definition(id).cloned(),
+            other => panic!("{function}'s parameter {index} is a {other:?}"),
+        }
+    };
+    assert_eq!(
+        access("bump", 0),
+        Some(TypeDefinition::Access {
+            target: PAIR,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        })
+    );
+    assert_eq!(
+        access("peek", 0),
+        Some(TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Borrowed { mutable: false },
+            nullable: true,
+        })
+    );
+    assert_eq!(evaluated(&program), 27, "the references mean the same");
+
+    let (status, main) = compiled(&program, "borrowed");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn bump ( mut p : & mut pair , mut k : i32 )",
+        "fn swap ( mut a : & mut i32 , mut b : & mut i32 )",
+        "fn peek ( mut p : Option < & i32 > ) -> i32",
+        "fn run ( ) -> i32",
+        "bump ( & mut x , 3i32 )",
+        "swap ( & mut u , & mut v )",
+        "peek ( Some ( & v ) )",
+        "peek ( None )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("* mut u8"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// Without the inference the same program compiles as it did before: raw
+/// addresses, and the same value.
+#[test]
+fn a_program_of_addresses_still_compiles_as_addresses() {
+    let (program, _) = with_addresses();
+    let (status, main) = compiled(&program, "addressed");
+    assert_eq!(status, 27);
+    assert!(
+        main.contains("unsafe fn bump ( mut p : * mut u8 , mut k : i32 )"),
+        "{main}"
+    );
+}
+
+/// A frontend whose language states its references builds them directly:
+/// `procedure incr(var r: integer)`, `void Incr(ref int r)`,
+/// `func incr(_ r: inout Int32)`.
+#[test]
+fn stated_references_compile_and_run() {
+    let reference = ValueType::Reference(TypeId(0));
+    let optional = ValueType::Reference(TypeId(1));
+    let target = |root: &str| Place {
+        root: root.into(),
+        path: vec![Projection::Target],
+    };
+    let reached = |root: &str| {
+        e(ExpressionKind::Target {
+            reference: Box::new(name(root)),
+        })
+    };
+    let incr = function(
+        "incr",
+        &[("r", reference)],
+        ValueType::Unit,
+        vec![Statement::Set {
+            place: target("r"),
+            value: add(reached("r"), int(1, 32)),
+            span: Span::EMPTY,
+        }],
+    );
+    // Adds one through a reference that may reach nothing, and says
+    // whether it did.
+    let incr_if = function(
+        "incr_if",
+        &[("r", optional)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(
+                    BinaryOp::Equal,
+                    name("r"),
+                    e(ExpressionKind::Zero(optional)),
+                ),
+                then_body: vec![ret(int(0, 32))],
+                else_body: vec![],
+            },
+            Statement::Set {
+                place: target("r"),
+                value: add(reached("r"), int(1, 32)),
+                span: Span::EMPTY,
+            },
+            ret(int(1, 32)),
+        ],
+    );
+    let borrow = |root: &str, value_type| {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: root.into(),
+                path: vec![],
+            },
+            value_type,
+        })
+    };
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("n", I32, int(39, 32)),
+            Statement::Evaluate {
+                value: call("incr", vec![borrow("n", reference)]),
+            },
+            bind("done", I32, call("incr_if", vec![borrow("n", optional)])),
+            bind(
+                "skipped",
+                I32,
+                call("incr_if", vec![e(ExpressionKind::Zero(optional))]),
+            ),
+            ret(add(add(name("n"), name("done")), name("skipped"))),
+        ],
+    );
+    let access = |nullable| TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Borrowed { mutable: true },
+        nullable,
+    };
+    let program = Program {
+        functions: vec![incr, incr_if, run],
+        types: vec![access(false), access(true)],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 42);
+    let (status, main) = compiled(&program, "stated");
+    assert_eq!(status, 42);
+    assert!(main.contains("fn incr ( mut r : & mut i32 )"), "{main}");
+    assert!(
+        main.contains("fn incr_if ( mut r : Option < & mut i32 > ) -> i32"),
+        "{main}"
+    );
+    assert!(main.contains("incr ( & mut n )"), "{main}");
+    assert!(main.contains("incr_if ( None )"), "{main}");
+}
+
+/// The checker holds a reference to what it says: nothing is written
+/// through one that only reads, a place is borrowed as its own type, and a
+/// reference is compared with nothing but the zero of its type.
+#[test]
+fn misused_references_are_refused() {
+    let shared = ValueType::Reference(TypeId(0));
+    let access = TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Borrowed { mutable: false },
+        nullable: true,
+    };
+    let check = |body: Vec<Statement>| {
+        let program = Program {
+            functions: vec![function(
+                "f",
+                &[("r", shared), ("s", shared)],
+                ValueType::Unit,
+                body,
+            )],
+            types: vec![access.clone()],
+            ..Program::default()
+        };
+        let errors = program.check().expect_err("is refused");
+        errors
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let written = check(vec![Statement::Set {
+        place: Place {
+            root: "r".into(),
+            path: vec![Projection::Target],
+        },
+        value: int(1, 32),
+        span: Span::EMPTY,
+    }]);
+    assert!(written.contains("only reads"), "{written}");
+    let mistyped = check(vec![
+        bind("wide", I64, int(1, 64)),
+        Statement::Evaluate {
+            value: e(ExpressionKind::Borrow {
+                place: Place {
+                    root: "wide".into(),
+                    path: vec![],
+                },
+                value_type: shared,
+            }),
+        },
+    ]);
+    assert!(mistyped.contains("borrows a"), "{mistyped}");
+    let compared = check(vec![Statement::Assert {
+        condition: binary(BinaryOp::Equal, name("r"), name("s")),
+    }]);
+    assert!(compared.contains("not defined"), "{compared}");
+}
+
+/// A load or store that states the order a variable does not hold its
+/// bytes in reads or writes another value than the variable's, so the
+/// pointer stays an address and the bytes are still swapped: `run` gives
+/// the same before and after, in the evaluator and as Rust.
+#[test]
+fn bytes_in_another_order_stay_behind_an_address() {
+    let big = |address| {
+        e(ExpressionKind::Load {
+            value_type: I32,
+            address: Box::new(address),
+            order: Some(ByteOrder::Big),
+        })
+    };
+    let read = function("read", &[("p", POINTER)], I32, vec![ret(big(name("p")))]);
+    let write = function(
+        "write",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![Statement::Store {
+            address: name("p"),
+            value: int(0x0000_0102, 32),
+            order: Some(ByteOrder::Big),
+        }],
+    );
+    // x = 0x01000000 reads as 1 with its bytes swapped; y, written as
+    // 0x00000102 with its bytes swapped, holds 0x02010000.
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("x", I32, int(0x0100_0000, 32)),
+            bind("y", I32, int(0, 32)),
+            bind("px", POINTER, address("x")),
+            bind("py", POINTER, address("y")),
+            Statement::Evaluate {
+                value: call("write", vec![name("py")]),
+            },
+            ret(add(
+                call("read", vec![name("px")]),
+                binary(BinaryOp::ShiftRight, name("y"), int(24, 32)),
+            )),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![read, write, run],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("read".into(), vec![Some(I32)]);
+    claims.targets.insert("write".into(), vec![Some(I32)]);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 3);
+
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("still checks");
+    for function in ["read", "write"] {
+        assert!(
+            fallbacks.iter().any(|f| f.function == function
+                && f.name == "p"
+                && f.reason == FallbackReason::ByteOrder),
+            "{fallbacks:?}"
+        );
+    }
+    assert_eq!(evaluated(&program), 3);
+    let (status, main) = compiled(&program, "reordered");
+    assert_eq!(status, 3);
+    assert!(main.contains("fn read ( mut p : * mut u8 )"), "{main}");
+    assert!(main.contains("from_be_bytes"), "{main}");
+    assert!(main.contains("to_be_bytes"), "{main}");
+}
+
+/// The address of a field of a record whose fields overlap is not a
+/// reference to one value: the record's other fields reach the same
+/// bytes. It stays an address, and the program compiles as it did.
+#[test]
+fn a_part_of_overlapping_fields_stays_behind_an_address() {
+    let both = TypeDefinition::Record {
+        name: "both".into(),
+        fields: vec![
+            Field {
+                name: "whole".into(),
+                value_type: I32,
+            },
+            Field {
+                name: "again".into(),
+                value_type: I32,
+            },
+        ],
+        overlapping: true,
+        span: Span::EMPTY,
+    };
+    let bump = function(
+        "bump",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![store(name("p"), add(load(I32, name("p")), int(4, 32)))],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("u", PAIR, e(ExpressionKind::Zero(PAIR))),
+            bind(
+                "p",
+                POINTER,
+                e(ExpressionKind::Address(Place {
+                    root: "u".into(),
+                    path: vec![Projection::Field("whole".into())],
+                })),
+            ),
+            Statement::Evaluate {
+                value: call("bump", vec![name("p")]),
+            },
+            Statement::Evaluate {
+                value: call("bump", vec![name("p")]),
+            },
+            ret(add(
+                load(I32, name("p")),
+                e(ExpressionKind::Field {
+                    value: Box::new(name("u")),
+                    field: "again".into(),
+                }),
+            )),
+        ],
+    );
+    // `both` takes the place of `pair` as type 0.
+    let mut program = Program {
+        functions: vec![bump, run],
+        types: vec![both],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("bump".into(), vec![Some(I32)]);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 16);
+
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("still checks");
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.reason == FallbackReason::Overlapping),
+        "{fallbacks:?}"
+    );
+    assert_eq!(evaluated(&program), 16);
+    let (status, main) = compiled(&program, "overlapping");
+    assert_eq!(status, 16);
+    assert!(main.contains("fn bump ( mut p : * mut u8 )"), "{main}");
+
+    // A borrow of such a part, stated outright, is refused.
+    let reference = ValueType::Reference(TypeId(1));
+    let mut stated = program.clone();
+    stated.types.push(TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Borrowed { mutable: true },
+        nullable: false,
+    });
+    stated.functions[1].body.insert(
+        1,
+        bind(
+            "r",
+            reference,
+            e(ExpressionKind::Borrow {
+                place: Place {
+                    root: "u".into(),
+                    path: vec![Projection::Field("whole".into())],
+                },
+                value_type: reference,
+            }),
+        ),
+    );
+    let errors = stated.check().expect_err("refused");
+    assert!(
+        errors.iter().any(|d| d.message.contains("fields overlap")),
+        "{errors:?}"
+    );
+}
+
+/// A program whose only use of memory is a reference to a Boolean runs in
+/// the evaluator: `procedure set(var flag: boolean)`.
+#[test]
+fn a_lone_reference_to_a_boolean_evaluates() {
+    let reference = ValueType::Reference(TypeId(0));
+    let truth = |value| e(ExpressionKind::Literal(Literal::Boolean(value)));
+    let set = function(
+        "set",
+        &[("flag", reference)],
+        ValueType::Unit,
+        vec![Statement::Set {
+            place: Place {
+                root: "flag".into(),
+                path: vec![Projection::Target],
+            },
+            value: truth(true),
+            span: Span::EMPTY,
+        }],
+    );
+    let run = function(
+        "run",
+        &[],
+        ValueType::Boolean,
+        vec![
+            bind("done", ValueType::Boolean, truth(false)),
+            Statement::Evaluate {
+                value: call(
+                    "set",
+                    vec![e(ExpressionKind::Borrow {
+                        place: Place {
+                            root: "done".into(),
+                            path: vec![],
+                        },
+                        value_type: reference,
+                    })],
+                ),
+            },
+            ret(name("done")),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![set, run],
+        types: vec![TypeDefinition::Access {
+            target: ValueType::Boolean,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        }],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: call("run", vec![]),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .unwrap_or_else(|e| panic!("runs: {:?}", e.value));
+    let uast_eval::Value::Map(map) = module else {
+        panic!("a module");
+    };
+    let result = map.borrow().get_str("result");
+    assert!(
+        matches!(result, Some(uast_eval::Value::Bool(true))),
+        "{result:?}"
+    );
+}

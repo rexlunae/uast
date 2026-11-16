@@ -3,7 +3,8 @@
 //! Each semantic construct maps to Rust with the same meaning: `Fixed`
 //! arithmetic wraps (`wrapping_*`), division and remainder truncate, and
 //! loads and stores move bytes in the stated order through raw pointers.
-//! A pointer is `*mut u8` (an address of a byte). Functions that touch memory
+//! A pointer is `*mut u8` (an address of a byte); a reference to an access
+//! is `&T`, `&mut T` or an `Option` of one. Functions that touch memory
 //! through pointers, or take one, are `unsafe fn`. A construct with no exact
 //! Rust form here is an error; nothing is approximated.
 use crate::bail;
@@ -19,11 +20,14 @@ use uast_semantic::{
 mod addressed;
 mod aggregates;
 mod lowerer;
+mod position_file;
+mod positions;
 mod references;
 mod shape;
 mod vectors;
 
 use lowerer::Lowerer;
+pub use positions::Positions;
 pub use shape::Shape;
 
 const KEYWORDS: &[&str] = &[
@@ -219,6 +223,18 @@ fn integer(value: &str, suffix: &str) -> S {
     S::leaf("integer_literal", format!("{value}{suffix}"))
 }
 
+/// A string literal whose value is `text`.
+pub(crate) fn string_literal(text: &str) -> S {
+    S::node(
+        "string_literal",
+        vec![
+            tok("\""),
+            S::leaf("string_content", text.escape_default().to_string()),
+            tok("\""),
+        ],
+    )
+}
+
 pub(crate) fn statement(e: S) -> S {
     let block_like = matches!(
         e.kind.as_str(),
@@ -255,7 +271,9 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             } => u.contains(function) || arguments.iter().any(|a| expression(a, u)),
             K::Binary { left, right, .. } => expression(left, u) || expression(right, u),
             K::Unary { operand, .. } => expression(operand, u),
-            K::Convert { value, .. } | K::Length { value, .. } => expression(value, u),
+            K::Convert { value, .. }
+            | K::Length { value, .. }
+            | K::Target { reference: value } => expression(value, u),
             K::New { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Sequence { elements, .. } => elements.iter().any(|v| expression(v, u)),
             K::Literal(_) | K::Name(_) | K::Zero(_) => false,
@@ -263,7 +281,7 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Index { value, index } => expression(value, u) || expression(index, u),
             K::Record { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Array { elements, .. } => elements.iter().any(|(_, v)| expression(v, u)),
-            K::Address(place) => place.path.iter().any(|step| {
+            K::Address(place) | K::Borrow { place, .. } => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),
             // `check` rejects dynamic expressions before lowering; assume the worst.
@@ -443,6 +461,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
         addressed: addressed::addressed(program),
+        positions: shape.positions,
     };
     let binary = shape.entry.is_some();
     let mut items = vec![allow_attribute()];

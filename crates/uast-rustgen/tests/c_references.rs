@@ -1,0 +1,307 @@
+//! Pointers a C program uses as references to one value become Rust
+//! references; the rest stay addresses. Either way the translation runs as
+//! the C compiler's build of the same source does.
+use std::{fs, path::Path, path::PathBuf, process::Command};
+use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
+use uast_rustgen::CSource;
+use uast_treesitter::{KindMapper, group, parse_with};
+
+/// Keeps every grammar kind, as the C frontend expects.
+struct Lossless;
+impl KindMapper for Lossless {
+    fn map(&self, node: tree_sitter::Node<'_>, _: &str) -> Result<Emitted, MappingError> {
+        if node.parent().is_none() {
+            structural(NodeType::MODULE, vec![])
+        } else {
+            group(node.kind())
+        }
+    }
+}
+
+fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
+    let dialect: SourceLanguage = "code:c".parse().expect("dialect");
+    let tree: Tree =
+        parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses");
+    let files = [CSource {
+        path,
+        source,
+        tree: &tree,
+        constants: &[],
+    }];
+    uast_rustgen::compile_c_files(&files, name).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-rustgen-c-references")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Writes a rendered crate under `dir`, detached from this workspace.
+fn write_crate(dir: &Path, files: &[(String, String)]) {
+    for (path, contents) in files {
+        let target = dir.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        fs::write(target, contents).unwrap();
+    }
+}
+
+fn cargo_run(manifest: &Path) -> std::process::Output {
+    Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        .arg(manifest)
+        .output()
+        .unwrap()
+}
+
+/// The rendered file at `path`, its tokens separated by single spaces.
+fn rendered(files: &[(String, String)], path: &str) -> String {
+    let (_, contents) = files.iter().find(|(p, _)| p == path).expect("the file");
+    contents.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Compiles a C program and its translation, compares their exit statuses,
+/// and gives the translation's `main.rs`.
+fn same_exit_status(name: &str, source: &str) -> String {
+    let dir = scratch(name);
+    let files = compile(&format!("{name}.c"), source, name);
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let c_source = dir.join(format!("{name}.c"));
+    fs::write(&c_source, source).unwrap();
+    let c = dir.join("c-program");
+    assert!(
+        Command::new("cc")
+            .arg("-O1")
+            .arg("-o")
+            .arg(&c)
+            .arg(&c_source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let expected = Command::new(&c).output().unwrap().status.code().unwrap();
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(expected),
+        "exit status differs for {name}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    rendered(&files, "src/main.rs")
+}
+
+/// Each pointer parameter of `references.c` reaches one value of its
+/// caller, so each is a reference: shared where it only reads, mutable
+/// where it writes, optional where it may be null. The callers' variables
+/// are used in place, with no address taken and no `unsafe`.
+#[test]
+fn pointers_to_one_value_are_references() {
+    let main = same_exit_status("references", include_str!("c/references.c"));
+    for expected in [
+        "fn total ( mut p : & pair ) -> i64",
+        "fn bump ( mut p : & mut pair , mut k : i32 )",
+        "fn maybe ( mut p : Option < & mut pair > , mut k : i32 )",
+        "fn clear ( mut c : & mut crate_ )",
+        "fn first ( mut xs : Option < & i32 > ) -> i32",
+        "fn b_or ( mut p : Option < & pair > , mut otherwise : i64 ) -> i64",
+        // Null stops the program, naming the place in the source that
+        // reads through it.
+        "p . expect ( \"references.c:41:75: a null pointer is used to reach a value\" ) . b",
+        "fn swap ( mut a : & mut i32 , mut b : & mut i32 )",
+        "fn reset ( mut p : & mut pair , mut from : & pair )",
+        "fn twice ( mut p : & mut pair ) -> i64",
+        // A null check proves the reference reaches a value where it is
+        // passed on, so the callee's stays a plain `&mut`.
+        "bump ( & mut * p . as_deref_mut ( ) . expect ( \"",
+        "bump ( & mut c . inner , 2i32 )",
+        // A field of what a reference reaches is read as Rust reads it.
+        "return ( p . a as i64 ) . wrapping_add ( p . b ) ;",
+        "p . b = p . b . wrapping_add ( k as i64 ) ;",
+        "maybe ( Some ( & mut x ) , 4i32 )",
+        "maybe ( None , 4i32 )",
+        "swap ( & mut n , & mut m )",
+        "swap ( & mut c . cells [ 0u64 as usize ] , & mut n )",
+        "reset ( & mut y , & x )",
+        "first ( Some ( & m ) )",
+        // The reference reaches an address, which stays one.
+        "fn advance ( mut cursor : & mut * mut u8 )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    // Nothing takes a raw address of a local variable any more.
+    assert!(!main.contains("& raw mut x"), "{main}");
+    assert!(!main.contains("unsafe fn total"), "{main}");
+    assert!(!main.contains("unsafe fn swap"), "{main}");
+}
+
+/// Where the evidence is missing the pointer stays `*mut u8`, as before:
+/// moved along an array, kept, returned, read as other bytes, or given one
+/// variable twice.
+#[test]
+fn other_pointers_stay_addresses() {
+    let main = same_exit_status(
+        "reference_fallbacks",
+        include_str!("c/reference_fallbacks.c"),
+    );
+    for expected in [
+        "unsafe fn sum ( mut p : * mut u8 , mut n : i32 ) -> i32",
+        "unsafe fn keep ( mut p : * mut u8 )",
+        "unsafe fn same ( mut p : * mut u8 ) -> * mut u8",
+        "unsafe fn low_byte ( mut p : * mut u8 ) -> i32",
+        "unsafe fn both ( mut a : * mut u8 , mut b : * mut u8 )",
+        // `x` is given to `keep`, which keeps its address, so `x` stays in
+        // memory and `set` is handed an address for it; `w` is not, and
+        // is lent to the same `set` as an address for the call only.
+        "unsafe fn set ( mut p : * mut u8 , mut v : i32 )",
+        "set ( ( & raw mut w ) . cast :: < u8 > ( ) , 41i32 )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("& mut i32"), "{main}");
+}
+
+/// A library's exported functions take references too. One that reads or
+/// writes through its pointer on every path, before anything else, takes
+/// `&T` or `&mut T`: a null there had no meaning in C. One a caller may
+/// pass null to takes an `Option`. The translated library and the C
+/// library, linked into one harness, agree.
+#[test]
+fn exported_functions_take_references() {
+    let dir = scratch("reference_library");
+    let source = include_str!("c/reference_library.c");
+    let files = compile("bank.c", source, "bank");
+    write_crate(&dir.join("bank"), &files);
+    let lib = rendered(&files, "src/lib.rs");
+    for expected in [
+        "pub fn deposit ( mut a : & mut account , mut amount : i64 )",
+        "pub fn balance ( mut a : & account ) -> i64",
+        "pub fn peek ( mut p : Option < & i32 > , mut fallback : i32 ) -> i32",
+        "pub fn store_if ( mut p : Option < & mut i32 > , mut flag : i32 , mut v : i32 )",
+        "pub fn credit ( mut a : & mut account , mut amount : i64 )",
+        // Callers this file does not show may pass one account twice, or
+        // an account and its own `id`: a pair one of which is written
+        // stays a pair of addresses.
+        "pub unsafe fn transfer ( mut from : * mut u8 , mut to : * mut u8 , mut amount : i64 ) -> i64",
+        "pub unsafe fn rename_to ( mut a : * mut u8 , mut id : * mut u8 )",
+        // Two that only read may share a value, and two whose values
+        // cannot share bytes are apart.
+        "pub fn total ( mut a : & account , mut b : & account ) -> i64",
+        "pub fn add_small ( mut a : & mut account , mut n : & i16 )",
+    ] {
+        assert!(lib.contains(expected), "missing `{expected}` in:\n{lib}");
+    }
+    assert_eq!(lib.matches("unsafe fn").count(), 2, "{lib}");
+    let c_source = dir.join("bank.c");
+    fs::write(&c_source, source).unwrap();
+    let object = dir.join("bank.o");
+    assert!(
+        Command::new("cc")
+            .args(["-O1", "-fPIC", "-c", "-o"])
+            .arg(&object)
+            .arg(&c_source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(dir.join("libcbank.a"))
+            .arg(&object)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let harness = dir.join("harness");
+    fs::create_dir_all(harness.join("src")).unwrap();
+    fs::write(
+        harness.join("Cargo.toml"),
+        "[package]\nname = \"harness\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nbank = { path = \"../bank\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        harness.join("build.rs"),
+        format!(
+            "fn main() {{ println!(\"cargo:rustc-link-search=native={}\"); println!(\"cargo:rustc-link-lib=static=cbank\"); }}",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    fs::write(harness.join("src/main.rs"), HARNESS).unwrap();
+    let output = cargo_run(&harness.join("Cargo.toml"));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+const HARNESS: &str = r#"
+mod c {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Account { pub id: i32, pub balance: i64 }
+    unsafe extern "C" {
+        pub fn deposit(a: *mut Account, amount: i64);
+        pub fn balance(a: *const Account) -> i64;
+        pub fn peek(p: *const i32, fallback: i32) -> i32;
+        pub fn store_if(p: *mut i32, flag: i32, v: i32);
+        pub fn transfer(from: *mut Account, to: *mut Account, amount: i64) -> i64;
+        pub fn credit(a: *mut Account, amount: i64);
+        pub fn total(a: *const Account, b: *const Account) -> i64;
+        pub fn add_small(a: *mut Account, n: *const i16);
+        pub fn rename_to(a: *mut Account, id: *const i32);
+    }
+}
+fn main() {
+    let mut state = 0x9e3779b97f4a7c15u64;
+    let mut next = || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state };
+    for round in 0..2000 {
+        let (id, start, amount) = (next() as i32, next() as i64, next() as i64);
+        let mut rust = (bank::account { id, balance: start }, bank::account { id: 1, balance: amount });
+        let mut c = (c::Account { id, balance: start }, c::Account { id: 1, balance: amount });
+        bank::deposit(&mut rust.0, amount);
+        unsafe { c::deposit(&mut c.0, amount) };
+        assert_eq!(bank::balance(&rust.0), unsafe { c::balance(&c.0) }, "round {round}");
+        let (from, to) = ((&raw mut rust.0).cast::<u8>(), (&raw mut rust.1).cast::<u8>());
+        let moved = unsafe { bank::transfer(from, to, amount) };
+        assert_eq!(moved, unsafe { c::transfer(&mut c.0, &mut c.1, amount) }, "round {round}");
+        assert_eq!((rust.0.balance, rust.1.balance), (c.0.balance, c.1.balance));
+        // One account as both: defined in C, and the same here.
+        let again = unsafe { bank::transfer(from, from, amount) };
+        let own: *mut c::Account = &mut c.0;
+        assert_eq!(again, unsafe { c::transfer(own, own, amount) }, "round {round}");
+        assert_eq!(rust.0.balance, c.0.balance);
+        // An account renamed to its own id.
+        unsafe { bank::rename_to(to, (&raw mut rust.1.id).cast::<u8>()) };
+        unsafe { c::rename_to(&mut c.1, &raw const c.1.id) };
+        assert_eq!(rust.1.id, c.1.id);
+        bank::credit(&mut rust.1, amount);
+        unsafe { c::credit(&mut c.1, amount) };
+        assert_eq!(bank::total(&rust.1, &rust.1), unsafe { c::total(&c.1, &c.1) });
+        let small = next() as i16;
+        bank::add_small(&mut rust.0, &small);
+        unsafe { c::add_small(&mut c.0, &small) };
+        assert_eq!(rust.0.balance, c.0.balance);
+        let v = next() as i32;
+        assert_eq!(bank::peek(Some(&v), 3), unsafe { c::peek(&v, 3) });
+        assert_eq!(bank::peek(None, v), unsafe { c::peek(std::ptr::null(), v) });
+        let flag = (next() & 1) as i32;
+        let (mut a, mut b) = (0i32, 0i32);
+        bank::store_if(Some(&mut a), flag, v);
+        unsafe { c::store_if(&mut b, flag, v) };
+        assert_eq!(a, b);
+        bank::store_if(None, 0, v);
+        unsafe { c::store_if(std::ptr::null_mut(), 0, v) };
+    }
+}
+"#;
