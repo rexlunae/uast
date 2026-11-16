@@ -151,6 +151,45 @@ fn the_file_name_without_its_directories() {
     assert_eq!(out.text, "\"m.cc\" \"src/m.cc\"");
 }
 
+/// `#line` and line markers renumber and rename the lines after them for
+/// `__LINE__`, `__FILE__` and `__FILE_NAME__`, as clang's `-E` gives them;
+/// an included file keeps its own numbers.
+#[test]
+fn line_directives_renumber_the_lines_after_them() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "a __LINE__ __FILE__\n#line 100\nb __LINE__ __FILE__\n\
+                 #line 200 \"gen/x.c\"\nc __LINE__ __FILE__ __FILE_NAME__\n\
+                 #define N 300\n#define F \"y.c\"\n#line N F\nd __LINE__ __FILE__\n\
+                 # 7 \"z.c\" 1\ne __LINE__ __FILE__\n#include \"h.h\"\nf __LINE__ __FILE__\n\
+                 #line 50\ng __LINE__ __FILE__\n",
+            ),
+            ("h.h", "h __LINE__ __FILE__\n"),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        out.text,
+        "a 1 \"main.c\"\nb 100 \"main.c\"\nc 200 \"gen/x.c\" \"x.c\"\nd 300 \"y.c\"\n\
+         e 7 \"z.c\"\nh 1 \"h.h\"\nf 9 \"z.c\"\ng 50 \"z.c\""
+    );
+    assert_eq!(out.line_marks.len(), 5);
+    let main = out.paths().position(|p| p == Path::new("main.c")).unwrap() as u32;
+    assert_eq!(
+        LineMark::presumed(&out.line_marks, main, 15),
+        (50, Some(Rc::from("z.c")))
+    );
+}
+
+#[test]
+fn a_line_directive_needs_a_line_number() {
+    assert!(error("#line x\n").contains("without a line number"));
+    assert!(error("#line 4 5\n").contains("not a string"));
+}
+
 #[test]
 fn tokens_made_adjacent_by_a_macro_are_kept_apart() {
     assert_eq!(run("#define NEG -\nNEG-1 a>>b\n"), "- -1 a>>b");

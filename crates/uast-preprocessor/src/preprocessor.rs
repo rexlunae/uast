@@ -67,6 +67,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) varying: HashSet<Rc<str>>,
     /// Each condition decided without a file the input does not hold.
     pub(crate) decided_without: Vec<crate::ConditionOnMissing>,
+    /// Each `#line` directive and line marker read.
+    pub(crate) line_marks: Vec<crate::LineMark>,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -647,25 +649,89 @@ impl Preprocessor<'_, '_> {
         }
     }
 
+    /// `#line` (`expand`: its tokens macro-expanded unless they begin
+    /// with a number) or a line marker, at `hash`, ending at `last`: the
+    /// lines after it are numbered from its number on and, if it names
+    /// one, named by its string ([cpp.line]).
+    fn line_mark(
+        &mut self,
+        hash: &Token,
+        last: &Token,
+        rest: &[Token],
+        expand: bool,
+    ) -> Result<(), Error> {
+        let tokens = if expand && rest.first().is_some_and(|t| t.kind != Kind::Number) {
+            self.evaluating += 1;
+            let expanded = self.expand_list(rest.to_vec());
+            self.evaluating -= 1;
+            expanded?
+        } else {
+            rest.to_vec()
+        };
+        let presumed = tokens
+            .first()
+            .filter(|t| t.kind == Kind::Number && t.text.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|t| t.text.parse::<u32>().ok())
+            .ok_or_else(|| self.error(hash.origin, "a line directive without a line number"))?;
+        let name = match tokens.get(1) {
+            Some(t) if t.kind == Kind::Str && t.text.starts_with('"') => {
+                Some(Rc::from(unquote(&t.text)))
+            }
+            None => None,
+            // A line marker's flags follow its name; `#line` takes nothing
+            // more.
+            Some(t) if expand => {
+                return Err(self.error(t.origin, "a line directive's file name is not a string"));
+            }
+            Some(_) => None,
+        };
+        let file = hash.origin.file;
+        let (_, bytes) = &self.read[file as usize];
+        let line = position(bytes, last.origin.offset as usize + last.text.len()).0 as u32;
+        if self
+            .line_marks
+            .iter()
+            .any(|m| m.file == file && m.line == line)
+        {
+            return Ok(()); // the file read again
+        }
+        // A mark without a name keeps the one an earlier mark gave.
+        let name = name.or_else(|| crate::LineMark::presumed(&self.line_marks, file, line).1);
+        self.line_marks.push(crate::LineMark {
+            file,
+            line,
+            presumed,
+            name,
+        });
+        Ok(())
+    }
+
+    /// The presumed line and name of the token at `origin`.
+    fn presumed(&self, origin: crate::lexer::Origin) -> (u32, Option<Rc<str>>) {
+        let (_, bytes) = &self.read[origin.file as usize];
+        let line = position(bytes, origin.offset as usize).0 as u32;
+        crate::LineMark::presumed(&self.line_marks, origin.file, line)
+    }
+
     fn builtin(&mut self, t: &Token) -> Result<Option<Token>, Error> {
         if self.macros.contains_key(&t.text) {
             return Ok(None);
         }
         let (kind, text) = match &*t.text {
-            "__LINE__" => {
-                let (_, bytes) = &self.read[t.origin.file as usize];
-                (
-                    Kind::Number,
-                    position(bytes, t.origin.offset as usize).0.to_string(),
-                )
-            }
+            "__LINE__" => (Kind::Number, self.presumed(t.origin).0.to_string()),
             "__FILE__" => {
-                let path = self.read[t.origin.file as usize].0.display().to_string();
+                let path = match self.presumed(t.origin).1 {
+                    Some(name) => name.to_string(),
+                    None => self.read[t.origin.file as usize].0.display().to_string(),
+                };
                 (Kind::Str, quote(&path))
             }
             // Clang's: the file's name without its directories.
             "__FILE_NAME__" => {
-                let path = &self.read[t.origin.file as usize].0;
+                let path = match self.presumed(t.origin).1 {
+                    Some(name) => PathBuf::from(&*name),
+                    None => self.read[t.origin.file as usize].0.clone(),
+                };
                 let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -815,10 +881,14 @@ impl Preprocessor<'_, '_> {
                 let text: Vec<&str> = rest.iter().map(|t| &*t.text).collect();
                 return Err(self.error(hash.origin, &format!("#error {}", text.join(" "))));
             }
-            // A warning, a comment for the object file, or a line number
-            // for diagnostics: none changes the program.
-            "warning" | "ident" | "sccs" | "line" => {}
-            _ if name.kind == Kind::Number => {} // `# 12 "file"`, a line marker
+            // A warning or a comment for the object file: neither changes
+            // the program.
+            "warning" | "ident" | "sccs" => {}
+            "line" => self.line_mark(hash, line.last().unwrap_or(hash), rest, true)?,
+            // `# 12 "file" 1`, a line marker.
+            _ if name.kind == Kind::Number => {
+                self.line_mark(hash, line.last().unwrap_or(hash), &line[1..], false)?
+            }
             other => {
                 return Err(self.error(
                     name.origin,

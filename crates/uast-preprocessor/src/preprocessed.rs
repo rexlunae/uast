@@ -43,6 +43,9 @@ pub struct Preprocessed {
     /// `__has_include` ask about come first, in the order written, then the
     /// names left undefined after its macros are expanded.
     pub decided_without: Vec<crate::ConditionOnMissing>,
+    /// Each `#line` directive and line marker read, in the order read; a
+    /// file read twice has its marks once.
+    pub line_marks: Vec<crate::LineMark>,
 }
 
 impl Preprocessed {

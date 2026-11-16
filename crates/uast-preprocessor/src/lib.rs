@@ -33,6 +33,7 @@ mod file_system;
 mod files;
 mod kept_constant;
 mod lexer;
+mod line_mark;
 mod macro_defined;
 mod macro_definition;
 mod preprocessed;
@@ -47,6 +48,7 @@ pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
 pub use kept_constant::KeptConstant;
+pub use line_mark::LineMark;
 pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
@@ -127,6 +129,7 @@ fn preprocess_keeping(
         probing: 0,
         probed_pragma: false,
         kept: vec![],
+        line_marks: vec![],
         varying: HashSet::new(),
         decided_without: vec![],
     };
@@ -212,6 +215,7 @@ fn preprocess_keeping(
         bridged: p.bridged,
         kept: p.kept,
         decided_without: p.decided_without,
+        line_marks: p.line_marks,
     };
     Ok((unit, conflicts))
 }

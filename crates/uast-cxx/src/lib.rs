@@ -54,9 +54,16 @@ fn source_files(preprocessed: &uast_preprocessor::Preprocessed) -> Rc<[SourceFil
     preprocessed
         .files
         .iter()
-        .map(|(path, bytes)| SourceFile {
+        .enumerate()
+        .map(|(i, (path, bytes))| SourceFile {
             path: Rc::from(path.display().to_string()),
             bytes: bytes.clone(),
+            line_marks: preprocessed
+                .line_marks
+                .iter()
+                .filter(|m| m.file as usize == i)
+                .cloned()
+                .collect(),
         })
         .collect()
 }

@@ -3685,6 +3685,20 @@ int main() { return f(false) + g(false, E()) * 10; }
     );
 }
 
+/// `#line` renumbers and renames the lines after it for the builtins as
+/// for `__LINE__`, as clang and g++ give them (433043).
+#[test]
+fn source_location_builtins_follow_line_directives() {
+    let source = "#line 40 \"gen/made.cc\"
+unsigned ln(unsigned l = __builtin_LINE()) { return l; }
+int main() {
+  const char* f = __builtin_FILE();
+  return ln() + (f[0] == 'g') * 1000 + (f[4] == 'm') * 2000 + __LINE__ * 10000;
+}
+";
+    assert_eq!(evaluated(source), Ok(433043));
+}
+
 /// The columns clang gives: the call's first token, also for a call
 /// using a default argument (`__builtin_COLUMN` is clang's alone).
 #[test]
