@@ -500,13 +500,13 @@ impl Lowering<'_> {
             }
         }
         let callee_value = self.expr(callee)?;
-        // `(record.level)()` calls what the field holds, not the method.
+        // `(record.level)()` calls what the field holds, not the method:
+        // the field is read as a value, where it is, and what it holds is
+        // called.
         let callee_value = if t.kind(callee) == "parenthesized_expression"
             && matches!(callee_value.kind, K::Field { .. })
         {
-            let temp = self.fresh("callee");
-            self.s.pre.push(let_(&temp, callee_value, span));
-            name(&temp, span)
+            call("$held", vec![callee_value], span)
         } else {
             callee_value
         };

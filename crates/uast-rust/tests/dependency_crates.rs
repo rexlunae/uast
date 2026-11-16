@@ -287,3 +287,49 @@ fn main() {
     assert_eq!(out, "1\n5 1\n2 1\n[P(1), P(2)]\n20 32\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn operands_run_in_order_and_paths_follow_aliases_reexports_and_globs() {
+    let dir = written(
+        "followed",
+        &[(
+            "main.rs",
+            r#"
+mod m {
+    use std as rust_std;
+    pub use rust_std::string::String as Text;
+}
+mod facade {
+    pub use std::panic::Location;
+}
+mod inner {
+    pub mod deeper {
+        pub use super::super::facade::Location as Place;
+    }
+}
+struct S { f: fn() -> u32 }
+fn left() -> u32 { print!("L"); 1 }
+fn right() -> S { print!("R"); S { f: two } }
+fn two() -> u32 { 2 }
+fn take(a: u32, b: u32) -> u32 { a * 10 + b }
+fn globbed() -> u32 {
+    use std::panic::*;
+    Location::caller().line()
+}
+fn main() {
+    println!(" {}", left() + (right().f)());
+    println!(" {}", take(left(), (right().f)()));
+    println!("{}", m::Text::from("text").len());
+    println!("{}", facade::Location::caller().line());
+    println!("{}", inner::deeper::Place::caller().line());
+    println!("{}", globbed());
+}
+"#,
+        )],
+    );
+    let (status, out) = run(&dir, &[]);
+    assert_eq!(status, 0);
+    // What rustc's build prints.
+    assert_eq!(out, "LR 3\nLR 12\n4\n27\n28\n21\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -65,16 +65,65 @@ impl Lowering<'_> {
         path
     }
 
-    /// Whether `segments` name `std::panic::Location::caller`.
+    /// `path` with the modules' `pub use`s it goes through followed:
+    /// `facade::Location` for `mod facade { pub use std::panic::Location; }`
+    /// is `std::panic::Location`.
+    pub fn through_reexports(&self, path: Vec<String>) -> Vec<String> {
+        let mut path = path;
+        'follow: for _ in 0..16 {
+            for from in [self.absolute(&path), path.clone()] {
+                for k in (1..=from.len()).rev() {
+                    if let Some(target) = self.s.public_uses.get(&from[..k])
+                        && target.as_slice() != &from[..k]
+                    {
+                        let mut whole = target.clone();
+                        whole.extend(from[k..].iter().cloned());
+                        path = whole;
+                        continue 'follow;
+                    }
+                }
+            }
+            break;
+        }
+        path
+    }
+
+    /// Whether `segments` name `std::panic::Location::caller`: through the
+    /// `use`s in scope, the modules' `pub use`s, and, for a name nothing
+    /// in scope binds, a glob of the standard library's.
     pub fn names_location_caller(&self, segments: &[String]) -> bool {
-        matches!(
-            self.through_uses(segments)
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .as_slice(),
-            ["std" | "core", "panic", "Location", "caller"]
-        )
+        let is_caller = |path: &[String]| {
+            matches!(
+                path.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                ["std" | "core", "panic", "Location", "caller"]
+            )
+        };
+        let path = self.through_reexports(self.through_uses(segments));
+        if is_caller(&path) {
+            return true;
+        }
+        let Some(first) = segments.first() else {
+            return false;
+        };
+        if self.binding(first).is_some() {
+            return false;
+        }
+        self.s
+            .scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter())
+            .any(|(key, binding)| {
+                let (true, super::Binding::Alias(glob)) = (key.starts_with('*'), binding) else {
+                    return false;
+                };
+                let mut whole = glob.clone();
+                whole.extend(segments.iter().cloned());
+                is_caller(&whole)
+            })
     }
 
     /// Whether the function a call names by `segments` is marked

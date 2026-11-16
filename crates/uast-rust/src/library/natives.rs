@@ -62,6 +62,9 @@ pub(crate) fn native(name: &str) -> Option<Value> {
         "repeat" => collections::repeat,
         "range" => collections::range,
         "array" => |_, a| Ok(deref(&arg(&a, 0))),
+        // A value as it is: what a field holds, read as a value rather
+        // than as the method a call of the field's name would be.
+        "held" => |_, a| Ok(arg(&a, 0)),
         "set_field" => |i, a| {
             set_field(
                 i,

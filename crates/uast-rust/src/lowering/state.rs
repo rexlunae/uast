@@ -42,6 +42,10 @@ pub(crate) struct State {
     /// The crate's modules, by path from the crate root, and the names
     /// each declares.
     pub modules: HashMap<Vec<String>, Vec<String>>,
+    /// What each name a module's `pub use` brings in stands for, by the
+    /// name's path from the crate root: a path from the crate root, or
+    /// through the standard library or a dependency.
+    pub public_uses: HashMap<Vec<String>, Vec<String>>,
     /// The enums the crate declares, by path, and their variants.
     pub enums: HashMap<Vec<String>, Vec<String>>,
     /// The path of the module being lowered.

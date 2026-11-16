@@ -21,6 +21,14 @@ pub(crate) fn declared(t: SourceTree<'_>, n: NodeId, path: &[String], state: &mu
             continue;
         }
         let marked = std::mem::take(&mut tracked);
+        if t.kind(item) == "use_declaration"
+            && t.children(item)
+                .iter()
+                .any(|c| t.kind(*c) == "visibility_modifier")
+            && let Some(argument) = t.field(item, "argument")
+        {
+            public_uses(t, argument, vec![], path, state);
+        }
         let Some(name) = t.field(item, "name").map(|c| raw(t.text(c))) else {
             continue;
         };
@@ -56,6 +64,97 @@ pub(crate) fn declared(t: SourceTree<'_>, n: NodeId, path: &[String], state: &mu
         .entry(path.to_vec())
         .or_default()
         .extend(names);
+}
+
+/// Records what each name a `pub use` tree of the module at `module`
+/// brings in stands for, as a path from the crate root (or through the
+/// standard library or a dependency), so that a path through the module
+/// can be followed to it.
+fn public_uses(
+    t: SourceTree<'_>,
+    n: NodeId,
+    prefix: Vec<String>,
+    module: &[String],
+    state: &mut State,
+) {
+    let segments = |node: NodeId| -> Vec<String> {
+        t.text(node)
+            .split("::")
+            .map(|s| raw(s.trim()))
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let (path, alias) = match t.kind(n) {
+        "use_as_clause" => {
+            let (Some(path), Some(alias)) = (t.field(n, "path"), t.field(n, "alias")) else {
+                return;
+            };
+            (segments(path), Some(raw(t.text(alias))))
+        }
+        "scoped_use_list" => {
+            let mut inner = prefix;
+            if let Some(path) = t.field(n, "path") {
+                inner.extend(segments(path));
+            }
+            if let Some(list) = t.field(n, "list") {
+                for item in t.children(list) {
+                    public_uses(t, item, inner.clone(), module, state);
+                }
+            }
+            return;
+        }
+        "use_list" => {
+            for item in t.children(n) {
+                public_uses(t, item, prefix.clone(), module, state);
+            }
+            return;
+        }
+        "identifier" | "scoped_identifier" | "self" | "super" | "crate" => (segments(n), None),
+        _ => return,
+    };
+    let mut written = prefix;
+    written.extend(path);
+    let Some(last) = written.last().cloned() else {
+        return;
+    };
+    let name = alias.unwrap_or(last);
+    if name == "_" || name == "self" {
+        return;
+    }
+    // The crate the module is in: a dependency's modules are under its
+    // name.
+    let krate: Vec<String> = module
+        .first()
+        .filter(|first| state.dependencies.iter().any(|(d, _)| d == *first))
+        .into_iter()
+        .cloned()
+        .collect();
+    let mut target = vec![];
+    let mut rest = written.as_slice();
+    match written.first().map(String::as_str) {
+        Some("crate") => {
+            target = krate;
+            rest = &written[1..];
+        }
+        Some("self") => {
+            target = module.to_vec();
+            rest = &written[1..];
+        }
+        Some("super") => {
+            target = module.to_vec();
+            while let Some(("super", inner)) = rest.split_first().map(|(a, b)| (a.as_str(), b)) {
+                target.pop();
+                rest = inner;
+            }
+        }
+        Some("std" | "core" | "alloc") => {}
+        Some(first) if state.dependencies.iter().any(|(d, _)| d == first) => {}
+        _ => target = module.to_vec(),
+    }
+    target.extend(rest.iter().cloned());
+    let mut at = module.to_vec();
+    at.push(name);
+    state.public_uses.insert(at, target);
 }
 
 /// The modules declared `mod name;` in `file`, each with the files it may
@@ -286,6 +385,9 @@ impl Lowering<'_> {
     /// `use` brings in among macros only: `pub(crate) use m;`, or
     /// `log`'s `pub use std::format_args;`).
     fn reexported_value(&mut self, path: &[String], span: Span) -> Expression {
+        // `use std as rust_std; pub use rust_std::string::String;`: the
+        // path through the module's own `use`s first.
+        let path = &self.through_uses(path);
         if matches!(
             path.first().map(String::as_str),
             Some("std" | "core" | "alloc")
@@ -858,6 +960,22 @@ impl Lowering<'_> {
     /// standard library brings traits, which a dynamic program does not
     /// need.
     fn glob(&mut self, path: Vec<String>) {
+        let through = self.through_uses(&path);
+        if matches!(
+            through.first().map(String::as_str),
+            Some("std" | "core" | "alloc")
+        ) {
+            // What a glob of the standard library brings in is known only
+            // to the program; the glob is kept for paths the lowering
+            // reads itself (`Location::caller`).
+            if let Some(scope) = self.s.scopes.last_mut() {
+                scope.insert(
+                    format!("*{}", through.join("::")),
+                    super::Binding::Alias(through),
+                );
+            }
+            return;
+        }
         let absolute = self.absolute(&path);
         if let Some(variants) = self.s.enums.get(&absolute).cloned() {
             for v in variants {
@@ -878,7 +996,7 @@ impl Lowering<'_> {
     }
 
     /// `path` from the crate root.
-    fn absolute(&self, path: &[String]) -> Vec<String> {
+    pub(crate) fn absolute(&self, path: &[String]) -> Vec<String> {
         let mut out = vec![];
         let mut rest = path;
         match path.first().map(String::as_str) {
