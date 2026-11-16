@@ -342,7 +342,24 @@ reference is used only to reach its value (`Target`, the root of a place)
 or to compare it with the zero of its type; it is never copied. An `Own`
 is typed by an owned access and a `Borrow` by a borrowed one.
 
-#### 2.3b Owners that move (proposed)
+#### 2.3b Owners that are returned (implemented)
+
+A function of the program **gives an owner** when it returns an address,
+every `Return` in it names an owner of its own that stands (all of one
+target), its address is not taken, no call of it is unseen, and every
+call of it is the whole value a variable is bound to, that variable being
+an owner that stands with the same declared target. Such a variable is an
+owner candidate like one bound to an allocation; "returned" is then one
+more use an owner may have. Both sides are solved in the one fixed point:
+a caller that keeps the address as an address makes the function no
+giver, and then the owner it returned escapes (`Giver`, `Escapes`).
+
+The function's return type becomes the owned reference; `Return` of the
+owner becomes `Return { Move }`; the caller's binding keeps its call. A
+function that returns null on some path is not yet a giver (it needs the
+nullable owner of §2.3c).
+
+#### 2.3c Owners that move into parameters and fields (proposed)
 
 A pointer field, a returned pointer and an owning parameter hold an owner
 that moves: a constructor returns what it allocated, a field takes it, a

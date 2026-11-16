@@ -27,6 +27,8 @@ pub(crate) enum PointerUse {
     /// Passes it to a function that ends the life of the memory it is the
     /// address of.
     Release,
+    /// Returns it from its function.
+    Returned,
     /// Compares it with the null pointer.
     NullTest,
     /// Assigns the variable.

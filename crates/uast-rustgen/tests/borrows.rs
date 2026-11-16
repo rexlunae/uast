@@ -922,9 +922,15 @@ fn an_allocation_without_the_evidence_stays_an_address() {
     let (program, _) = inferred(program, &claims);
     assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
 
-    // Returned: whoever called now holds it.
+    // Returned to a caller that holds it as an address.
     let (mut program, claims) = with_an_allocation(16, ret(name("p")));
     program.functions[1].return_type = POINTER;
+    program.functions.push(function(
+        "keeper",
+        &[],
+        POINTER,
+        vec![bind("q", POINTER, call("run", vec![])), ret(name("q"))],
+    ));
     let (program, fallbacks) = inferred(program, &claims);
     assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
     assert!(
@@ -1047,4 +1053,84 @@ fn misused_owners_are_refused() {
         ),
     ]);
     assert!(after.contains("not used after"), "{after}");
+}
+
+/// A function that returns the owner it made gives it to its caller, which
+/// holds it as an owner in turn: a constructor, in any language that has
+/// one. `run` gives 27.
+#[test]
+fn a_function_that_returns_its_owner_gives_it() {
+    let (mut program, mut claims) = with_an_allocation(16, ret(name("p")));
+    // `run` becomes `make`, which returns what it allocated and filled in.
+    program.functions[1].name = "make".into();
+    program.functions[1].return_type = POINTER;
+    claims.locals.clear();
+    for (function, local) in [("make", "p"), ("run", "q")] {
+        claims
+            .locals
+            .entry(function.into())
+            .or_default()
+            .insert(local.into(), PAIR);
+    }
+    program.functions.push(function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("q", POINTER, call("make", vec![])),
+            bind(
+                "result",
+                I32,
+                convert(I32, load(I64, add(name("q"), int(8, 64)))),
+            ),
+            Statement::Evaluate {
+                value: call("dispose", vec![name("q")]),
+            },
+            ret(name("result")),
+        ],
+    ));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "given");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn make ( ) -> Box < pair >",
+        "return p ;",
+        "let mut q : Box < pair > = make ( ) ;",
+        "drop ( q ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+
+    // A second caller that keeps the address as an address: `make` no
+    // longer gives an owner to every caller, so nothing here is one.
+    let (mut program, mut claims) = with_an_allocation(16, ret(name("p")));
+    program.functions[1].name = "make".into();
+    program.functions[1].return_type = POINTER;
+    claims.locals.clear();
+    claims
+        .locals
+        .entry("make".into())
+        .or_default()
+        .insert("p".into(), PAIR);
+    program.functions.push(function(
+        "run",
+        &[],
+        POINTER,
+        vec![bind("q", POINTER, call("make", vec![])), ret(name("q"))],
+    ));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("still checks");
+    assert_eq!(bound_type(&program, "make", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "make" && f.name == "p" && f.reason == FallbackReason::Escapes),
+        "{fallbacks:?}"
+    );
 }

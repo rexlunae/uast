@@ -31,6 +31,9 @@ pub enum FallbackReason {
     /// once on every path, with no use of it after: the release is in a
     /// loop or near a jump, or something names it afterwards.
     Released,
+    /// It holds what a function of the program returned, and that function
+    /// is not seen to return an owner on every path to every caller.
+    Giver,
     /// The function's own address is taken, so calls of it are not all known.
     FunctionAddressed,
     /// A call passes it an address that is not known to be of one variable
@@ -64,6 +67,7 @@ impl fmt::Display for FallbackReason {
             }
             Self::Overlapping => "it reaches a part of a record whose fields overlap",
             Self::Released => "its release is not seen to be its last use on every path",
+            Self::Giver => "the function it comes from is not seen to always return an owner",
             Self::FunctionAddressed => "the address of its function is taken",
             Self::CallerAddress => "a call passes an address not known to be of one variable",
             Self::Aliased => "a call uses the variable it reaches twice",

@@ -47,7 +47,8 @@ static int32_t several(void) {
     return sum;
 }
 
-/* Returned to the caller: it stays an address. */
+/* Returned to the caller, which every caller holds as an owner: the
+   function gives an owner. */
 static struct point *make(int32_t x) {
     struct point *p = malloc(sizeof(struct point));
     p->x = x;
@@ -55,9 +56,36 @@ static struct point *make(int32_t x) {
     return p;
 }
 
+/* Hands on what it was given by another. */
+static struct point *make_moved(int32_t x, int32_t dx) {
+    struct point *p = make(x);
+    move_by(p, dx);
+    return p;
+}
+
+/* Null on one path: what it returns is not always an owner, so it and
+   what its caller holds stay addresses. */
+static struct point *maybe_make(int32_t x) {
+    if (x < 0) {
+        return NULL;
+    }
+    struct point *p = malloc(sizeof(struct point));
+    p->x = x;
+    p->y = 2;
+    return p;
+}
+
 int main(void) {
     struct point *made = make(4);
     int64_t kept = made->x + made->y;
     free(made);
+    struct point *moved = make_moved(1, 6);
+    kept += area(moved);
+    free(moved);
+    struct point *perhaps = maybe_make(3);
+    if (perhaps) {
+        kept += perhaps->x;
+        free(perhaps);
+    }
     return (int)(boxed(5) + counted(1) + counted(0) + several() + kept);
 }

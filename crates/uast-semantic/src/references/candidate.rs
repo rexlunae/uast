@@ -45,7 +45,7 @@ impl Candidate {
     pub(crate) fn root(&self) -> Option<&str> {
         match &self.kind {
             CandidateKind::Local { place } => Some(&place.root),
-            CandidateKind::Parameter { .. } | CandidateKind::Owner => None,
+            CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => None,
         }
     }
 }

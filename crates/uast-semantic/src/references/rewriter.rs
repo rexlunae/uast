@@ -40,9 +40,27 @@ impl Rewriter<'_> {
                 } if self.owner(name).is_some() => {
                     if let Some((ty, target)) = self.owner(name) {
                         *value_type = Some(ty);
-                        value.kind = K::Own {
-                            value: Box::new(Expression::new(K::Zero(target), value.span)),
-                            value_type: ty,
+                        if self.given(name) {
+                            // The call gives the owner it made.
+                            self.expression(value);
+                        } else {
+                            value.kind = K::Own {
+                                value: Box::new(Expression::new(K::Zero(target), value.span)),
+                                value_type: ty,
+                            };
+                        }
+                    }
+                    out.push(statement);
+                    continue;
+                }
+                // The owner returned is moved out to the caller.
+                Statement::Return { ref mut value } if self.returned(value).is_some() => {
+                    if let Some(owner) = self.returned(value) {
+                        value.kind = K::Move {
+                            place: Place {
+                                root: owner,
+                                path: vec![],
+                            },
                         };
                     }
                     out.push(statement);
@@ -133,9 +151,26 @@ impl Rewriter<'_> {
     fn owner(&self, name: &str) -> Option<(ValueType, ValueType)> {
         let (candidate, _) = self.facts.origins.get(name).copied()?;
         let found = &self.candidates[candidate];
-        (found.live() && found.kind == CandidateKind::Owner && found.name == name)
+        (found.live() && found.kind.is_owner() && found.name == name)
             .then(|| self.types[candidate].zip(found.target))
             .flatten()
+    }
+
+    /// Whether the owner `name` holds what a function of the program gave.
+    fn given(&self, name: &str) -> bool {
+        self.facts.origins.get(name).is_some_and(|(candidate, _)| {
+            matches!(
+                self.candidates[*candidate].kind,
+                CandidateKind::Owner { giver: Some(_) }
+            )
+        })
+    }
+
+    /// The owner that stands which `value` names, for a `Return` of it.
+    fn returned(&self, value: &Expression) -> Option<String> {
+        let (candidate, offset) = self.live_origin(value)?;
+        let candidate = &self.candidates[candidate];
+        (offset == 0 && candidate.kind.is_owner()).then(|| candidate.name.clone())
     }
 
     /// The owner that stands which `value`, a call, releases.
@@ -155,7 +190,7 @@ impl Rewriter<'_> {
         }
         let (candidate, offset) = self.live_origin(&arguments[0])?;
         let candidate = &self.candidates[candidate];
-        (offset == 0 && candidate.kind == CandidateKind::Owner).then(|| candidate.name.clone())
+        (offset == 0 && candidate.kind.is_owner()).then(|| candidate.name.clone())
     }
 
     fn live_origin(&self, address: &Expression) -> Option<(usize, u64)> {
@@ -170,7 +205,7 @@ impl Rewriter<'_> {
         let candidate = &self.candidates[candidate];
         let part = resolve(self.program, candidate.target?, offset, value_type)?;
         Some(match &candidate.kind {
-            CandidateKind::Parameter { .. } | CandidateKind::Owner => Place {
+            CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => Place {
                 root: candidate.name.clone(),
                 path: std::iter::once(Projection::Target).chain(part).collect(),
             },
@@ -316,7 +351,7 @@ impl Rewriter<'_> {
                         }
                         let (candidate, offset) = self.live_origin(name)?;
                         let ty = self.types[candidate].filter(|_| offset == 0)?;
-                        if self.candidates[candidate].kind == CandidateKind::Owner {
+                        if self.candidates[candidate].kind.is_owner() {
                             return Some(Err(()));
                         }
                         Some(Ok((

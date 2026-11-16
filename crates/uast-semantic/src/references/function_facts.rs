@@ -14,6 +14,11 @@ pub(crate) struct FunctionFacts {
     /// Whether the function holds statements or expressions only an
     /// evaluator runs, which are not looked into.
     pub(crate) dynamic: bool,
+    /// What each `Return` of the function gives: the owner it names, or
+    /// none for anything else.
+    pub(crate) returns: Vec<Option<usize>>,
+    /// How many calls the function makes of each function, by name.
+    pub(crate) called: HashMap<String, usize>,
 }
 
 impl FunctionFacts {

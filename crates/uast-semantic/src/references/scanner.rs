@@ -148,6 +148,20 @@ impl Scanner<'_> {
                         self.expression(value);
                     }
                 }
+                Statement::Return { value } => {
+                    let owner = self
+                        .facts
+                        .origin(value)
+                        .filter(|(candidate, offset)| {
+                            *offset == 0 && self.candidates[*candidate].kind.is_owner()
+                        })
+                        .map(|(candidate, _)| candidate);
+                    match owner {
+                        Some(candidate) => self.note(candidate, PointerUse::Returned),
+                        None => self.expression(value),
+                    }
+                    self.facts.returns.push(owner);
+                }
                 Statement::Evaluate { value } if self.released(value).is_some() => {
                     if let Some(candidate) = self.released(value) {
                         self.note(candidate, PointerUse::Release);
@@ -297,14 +311,18 @@ impl Scanner<'_> {
             });
             return true;
         }
-        if let Some(target) = self.allocated(name, value) {
+        if let Some((target, giver)) = self.allocated(name, value) {
+            if giver.is_some() {
+                // The call is a call like any other, too.
+                self.expression(value);
+            }
             self.facts
                 .origins
                 .insert(name.to_string(), (self.candidates.len(), 0));
             self.candidates.push(Candidate {
                 function: self.index,
                 name: name.to_string(),
-                kind: CandidateKind::Owner,
+                kind: CandidateKind::Owner { giver },
                 target: Some(target),
                 uses: vec![],
                 dead: None,
@@ -327,7 +345,7 @@ impl Scanner<'_> {
     /// What `name`, bound to `value`, is declared to point at, when `value`
     /// is a call of a function that allocates, for exactly the bytes of one
     /// such value.
-    fn allocated(&self, name: &str, value: &Expression) -> Option<ValueType> {
+    fn allocated(&self, name: &str, value: &Expression) -> Option<(ValueType, Option<String>)> {
         let K::Call {
             function,
             arguments,
@@ -335,8 +353,26 @@ impl Scanner<'_> {
         else {
             return None;
         };
+        let declared = || {
+            self.claims
+                .locals
+                .get(&self.function.name)?
+                .get(name)
+                .filter(|_| self.facts.types.get(name) == Some(&ValueType::Pointer))
+                .copied()
+        };
         if self.defined.contains(function.as_str()) {
-            return None;
+            // A function of the program that returns an address may be
+            // returning an owner; whether it is is found with the rest.
+            let returns = self
+                .program
+                .functions
+                .iter()
+                .find(|f| f.name == *function)?
+                .return_type;
+            let target = declared().filter(|_| returns == ValueType::Pointer)?;
+            self.program.layout(target)?;
+            return Some((target, Some(function.clone())));
         }
         let constant = |index: usize| -> Option<u64> {
             let mut argument = arguments.get(index)?;
@@ -355,13 +391,8 @@ impl Scanner<'_> {
             }
             MemoryRole::Releases { .. } => return None,
         };
-        let target = *self
-            .claims
-            .locals
-            .get(&self.function.name)?
-            .get(name)
-            .filter(|_| self.facts.types.get(name) == Some(&ValueType::Pointer))?;
-        (self.program.layout(target)?.size == bytes && bytes > 0).then_some(target)
+        let target = declared()?;
+        (self.program.layout(target)?.size == bytes && bytes > 0).then_some((target, None))
     }
 
     /// The owner `value` releases, when it is a call of a function that
@@ -381,8 +412,7 @@ impl Scanner<'_> {
             return None;
         };
         let (candidate, offset) = self.facts.origin(&arguments[0])?;
-        (offset == 0 && self.candidates[candidate].kind == CandidateKind::Owner)
-            .then_some(candidate)
+        (offset == 0 && self.candidates[candidate].kind.is_owner()).then_some(candidate)
     }
 
     /// A place written or borrowed: its root is used, and its indices read.
@@ -423,6 +453,7 @@ impl Scanner<'_> {
                 function,
                 arguments,
             } => {
+                *self.facts.called.entry(function.clone()).or_default() += 1;
                 let defined = self.defined.contains(function.as_str());
                 let mut sources = vec![];
                 let mut mentions = vec![];

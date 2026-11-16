@@ -334,11 +334,19 @@ fn an_allocation_of_one_value_is_owned() {
         "fn counted ( mut flag : i32 ) -> i32",
         "let mut n : Box < i32 > = Box :: new ( 0i32 ) ;",
         "* n = ( * n ) . wrapping_add ( 5i32 ) ;",
-        // Not one value, and not kept: addresses, as before.
+        // A function that returns the owner it made gives it, and its
+        // caller owns what it was given.
+        "fn make ( mut x : i32 ) -> Box < point >",
+        "p . y = 1i64 ; return p ; }",
+        "let mut made : Box < point > = make ( 4i32 ) ;",
+        "drop ( made ) ;",
+        "fn make_moved ( mut x : i32 , mut dx : i32 ) -> Box < point > { let mut p : Box < point > = make ( x ) ;",
+        "kept = kept . wrapping_add ( area ( & * moved ) ) ; drop ( moved ) ;",
+        // Not one value, or not always there: addresses, as before.
         "unsafe fn several ( ) -> i32",
         "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
-        "unsafe fn make ( mut x : i32 ) -> * mut u8",
-        "sys :: free ( made )",
+        "unsafe fn maybe_make ( mut x : i32 ) -> * mut u8",
+        "sys :: free ( perhaps )",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
@@ -346,7 +354,7 @@ fn an_allocation_of_one_value_is_owned() {
     // and the branch for a failed allocation is gone.
     assert!(!main.contains("return - 1i64"), "{main}");
     assert_eq!(main.matches("sys :: free (").count(), 2, "{main}");
-    assert_eq!(main.matches("drop (").count(), 3, "{main}");
+    assert_eq!(main.matches("drop (").count(), 5, "{main}");
     assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");
