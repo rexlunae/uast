@@ -41,11 +41,57 @@ pub(crate) fn module() -> Map {
                 }),
             ),
             (
+                "name",
+                native("name", |i, a| {
+                    let given = arg(i, &a, 0, "chr")?;
+                    let c = one_character(i, &given, "name")?;
+                    match (unicode_names2::name(c), a.positional.get(1)) {
+                        (Some(name), _) => Ok(Value::str(name.to_string())),
+                        (None, Some(default)) => Ok(default.clone()),
+                        (None, None) => Err(fail(i, ErrorKind::Value, "no such name")),
+                    }
+                }),
+            ),
+            (
+                "lookup",
+                native("lookup", |i, a| {
+                    let given = arg(i, &a, 0, "name")?;
+                    let name = text(i, &given)?;
+                    match unicode_names2::character(&name) {
+                        Some(c) => Ok(Value::str(c.to_string())),
+                        None => Err(crate::library::builtins::raise(
+                            i,
+                            "KeyError",
+                            vec![Value::str(format!("undefined character name '{name}'"))],
+                        )),
+                    }
+                }),
+            ),
+            (
                 "unidata_version",
                 Value::str(format!("{major}.{minor}.{update}")),
             ),
         ],
     )
+}
+
+/// The one character `given` is, or the TypeError `function` raises.
+fn one_character(
+    i: &mut uast_eval::Interpreter,
+    given: &Value,
+    function: &str,
+) -> Result<char, uast_eval::Exception> {
+    let character = text(i, given)?;
+    let mut chars = character.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Ok(c),
+        _ => {
+            let kind = crate::library::sys_module::class_name(i, given);
+            let message =
+                format!("{function}() argument 1 must be a unicode character, not {kind}");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+    }
 }
 
 /// The two letters Unicode (and CPython) name a general category by;

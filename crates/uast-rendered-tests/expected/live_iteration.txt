@@ -1,0 +1,77 @@
+appended ([1, 2, 7, 8], [1, 2, 7, 8])
+worklist (15, ['a', 'aa', 'ab', 'aaa', 'aab', 'aba', 'abb'])
+removed ([1, 2, 4, 6], [1, 3, 5])
+popped ([1, 2], [1, 2])
+cleared ([1], [])
+inserted ([1, 1, 1, 1, 2, 3], [0, 0, 0, 1, 2, 3])
+rebound ([1, 2, 3], [9, 9])
+sliced ([1, 2, 3], [1, 2, 3, 1, 2, 3])
+stepped (1, [2, 3], [], 'done')
+exhausted ([1], [], 'done')
+shrunk ('done', [1])
+comprehension ([1, 2, 3], [1, 2, 3, 10, 20, 30])
+generated [1, 2, 3]
+nested [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3)]
+subclass [1, 2, 3]
+unpacked [3, 5, 7]
+with else [1, 2, 3, 'else']
+tuple loop ([1, 2], (1, 2, 3, 3))
+in iter (True, [3], False, [])
+extended from iter ([2, 3], [])
+str join ('bc', 3, [1, 2], ('a', 'b', 'c'), 'c', {'a': 1}, {1})
+two iters (1, 2, 2)
+set item loop [2, 4, 6]
+del while [2, 3, 4]
+sort in loop ([3, 2, 3], [1, 2, 3])
+star loop (1, [2, 3], (1, 2, 3))
+dict values loop [1, 2, 3]
+attr loop [1, 2, 3]
+while pop [1, 2, 3]
+broke ([1, 2], [3, 4, 5], [])
+broke twice ([1, 2], [3, 4], 5, 6, 'done', 'still')
+member (True, [3, 4])
+member missing (False, [], True)
+not member (False, [4])
+nexts (1, 2, 3, None, 'gone', [])
+dunder (1, 1, 2, 3, 'end', True, True)
+shared [(1, 2), (3, 4), (5, 6)]
+shared odd StopIteration 
+inner drains [(1, 2), (1, 3), (4, 5)]
+grown iter ([1, 2, 3, 4], [], [1, 2, 3, 4, 99])
+cleared iter ('none', [])
+shrunk then grown [8, 9]
+comp over iter ([1, 2], [])
+gen over iter (2, 2, [6, 8], [])
+tuple iter ([1], (2, 3), ())
+str iter ('a', 'bc', True)
+bytes iter (97, [98, 99])
+dict iter ('a', ['b', 'c'], [])
+set iter (1, 'none')
+bytearray live ([97, 98, 99, 100, 101], bytearray(b'abcde'))
+bytearray iter (97, [122, 99], 'none')
+bytearray grown [(97, [98, 99, 100], b'abcd'), (97, [98, 99, 100], b'abcd'), (97, [98, 97, 98], b'abab'), (97, [97, 98], b'xab'), (97, [], b''), (97, [], b'a'), (97, [120, 121, 122, 98], b'axyzb'), (97, [], b'b')]
+bytearray in place ([98, 97, 98], [98, 99, 100], True, [98, 97, 98], b'abab')
+sub live ([1, 2, 3, 4, 5], [1, 2, 3, 4, 5])
+sub iter ([2, 3, 4], [9, 8, 7], [9, 8, 7])
+unpack iter (1, 2, 3, 4, [])
+unpack star (1, [2, 3, 4], [])
+unpack short ('too many values to unpack (expected 2)', [])
+call star (3, [])
+extend from iter ([1, 2, 3, 2, 3], [])
+list of iter ([2, 3], (), [1, 2, 3], 6, {1}, {1: 2}, 'ab', 0, True, False)
+for else (2, [])
+sorting ([3, 2, 3], [1, 2, 3])
+reversing [1, 2, 1]
+slice assign [1, 20, 30, 40]
+aug ([1, 2, 10, 20], [1, 2, 10, 20])
+star expr ([1, 2, 3], [], ('a', 'b'))
+nested same [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3)]
+two cursors (1, 2, [2, 3], [3], False)
+deque iter (1, [2, 3])
+array iter (1, [2, 3])
+chained [1, 2, 9, 3]
+islice ([1, 2], [3, 4, 5])
+enumerate break (1, 'b')
+generator feeds (1, [2, 3])
+listcomp grows ([3, 2], [1])
+while iter ([1, 2, 3], 'x')

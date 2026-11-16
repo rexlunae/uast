@@ -52,6 +52,9 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                     }
                 }
                 let family = ExceptionFamily::of(&o.class);
+                if let Some(shown) = family.and_then(|family| unicode_error(i, o, family)) {
+                    return Ok(shown);
+                }
                 // An ImportError says its message, where that is text.
                 if family == Some(ExceptionFamily::Import)
                     && let Some(Value::Str(message)) = o.fields.borrow().get_str("msg")
@@ -76,6 +79,68 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
         }
         _ => py_repr(i, v),
     }
+}
+
+/// What a Unicode error given its parts says, as CPython words it: the
+/// one character or byte it is about, or the positions of several.
+fn unicode_error(
+    i: &mut Interpreter,
+    o: &uast_eval::Object,
+    family: ExceptionFamily,
+) -> Option<String> {
+    if family.unicode_fields().is_empty() {
+        return None;
+    }
+    let fields = o.fields.borrow();
+    let held = |name: &str| fields.get_str(name);
+    let (Some(Value::Int(start)), Some(Value::Int(end)), Some(Value::Str(reason))) =
+        (held("start"), held("end"), held("reason"))
+    else {
+        return None;
+    };
+    let object = held("object")?;
+    // A subclass's object is read for what it holds.
+    let object = match object {
+        Value::Str(_) | Value::Bytes(_) => object,
+        other => i.host().unwrap(&other).unwrap_or(other),
+    };
+    let encoding = match (family, held("encoding")) {
+        (ExceptionFamily::UnicodeTranslate, _) => String::new(),
+        (_, Some(Value::Str(encoding))) => format!("'{encoding}' codec "),
+        _ => return None,
+    };
+    let verb = match family {
+        ExceptionFamily::UnicodeEncode => "encode",
+        ExceptionFamily::UnicodeDecode => "decode",
+        _ => "translate",
+    };
+    let at = usize::try_from(start).ok();
+    let one = end == start + 1;
+    let item = match (&object, at) {
+        (Value::Bytes(bytes), Some(at)) if one => {
+            bytes.get(at).map(|byte| format!("byte 0x{byte:02x}"))
+        }
+        (Value::Str(text), Some(at)) if one => text.chars().nth(at).map(|c| {
+            let c = c as u32;
+            match c {
+                0..=0xff => format!("character '\\x{c:02x}'"),
+                0x100..=0xffff => format!("character '\\u{c:04x}'"),
+                _ => format!("character '\\U{c:08x}'"),
+            }
+        }),
+        _ => None,
+    };
+    let what = match family {
+        ExceptionFamily::UnicodeDecode => "bytes",
+        _ => "characters",
+    };
+    Some(match item {
+        Some(item) => format!("{encoding}can't {verb} {item} in position {start}: {reason}"),
+        None => format!(
+            "{encoding}can't {verb} {what} in position {start}-{}: {reason}",
+            end - 1
+        ),
+    })
 }
 
 pub(crate) fn is_exception(v: &Value) -> bool {

@@ -6,7 +6,6 @@ use crate::library::exception_family::ExceptionFamily;
 use crate::library::helpers::method;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_file::PyFile;
-use crate::library::py_iter::PyIter;
 use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
 use crate::library::py_set::PySet;
@@ -17,7 +16,7 @@ use crate::library::{
     argparse_module, bytes_methods, file_methods, re_module, set_methods, str_methods,
 };
 use std::rc::Rc;
-use uast_eval::{BoundMethod, Class, ErrorKind, Value};
+use uast_eval::{BoundMethod, Class, Cursor, ErrorKind, Value};
 use uast_semantic::BinaryOp;
 
 /// The member `name` of `value` that Python gives it.
@@ -396,20 +395,14 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 file_methods::member(value, name)
             } else if let Some(generator) = value.opaque::<uast_eval::Generator>() {
                 crate::library::generators::member(value, generator, name)
-            } else if value.opaque::<PyIter>().is_some() {
+            } else if value.opaque::<Cursor>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
                     // One element at a time, so that a search stopping at a
                     // match leaves the rest (`x in obj` over a shared
                     // iterator: Devin on #272).
                     "__next__" => Some(method(name, value, |i, r, _| {
-                        let next = r.opaque::<PyIter>().and_then(|it| {
-                            let mut at = it.next.borrow_mut();
-                            let element = it.elements.get(*at).cloned()?;
-                            *at += 1;
-                            Some(element)
-                        });
-                        next.ok_or_else(|| {
+                        r.opaque::<Cursor>().and_then(Cursor::step).ok_or_else(|| {
                             crate::library::builtins::raise(i, "StopIteration", vec![])
                         })
                     })),
@@ -885,10 +878,7 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
         }
         "__iter__" => {
             return Some(method(name, inner, |i, r, _| {
-                Ok(Value::Opaque(Rc::new(PyIter {
-                    elements: i.elements(r)?,
-                    next: std::cell::RefCell::new(0),
-                })))
+                crate::library::generators::iterator_of(i, r)
             }));
         }
         // The int a whole number is, whatever a class deriving from `int`
@@ -949,12 +939,6 @@ pub(crate) fn binary(
 pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     if let Some(set) = value.opaque::<PySet>() {
         return Some(crate::library::set_order::ordered(set));
-    }
-    if let Some(it) = value.opaque::<PyIter>() {
-        let mut at = it.next.borrow_mut();
-        let rest = it.elements[(*at).min(it.elements.len())..].to_vec();
-        *at = it.elements.len();
-        return Some(rest);
     }
     if let Some(records) = value.opaque::<StructIter>() {
         return Some(std::iter::from_fn(|| records.next_record()).collect());

@@ -348,6 +348,74 @@ def t_gen_deep(root):
     next(g)
     root.extra = g
 
+def t_gen_from_list(root):
+    def delegate(items):
+        yield from items
+    items = [root, root]
+    it = delegate(items)
+    next(it)
+    items.append(it)
+
+def t_gen_from_tuple(root):
+    def delegate():
+        yield from (0, root, root)
+    it = delegate()
+    next(it)
+    root.extra = it
+
+def t_gen_from_iterator(root):
+    class Each:
+        def __init__(self):
+            self.left = [root, root]
+            self.extra = None
+        def __iter__(self):
+            return self
+        def __next__(self):
+            if not self.left:
+                raise StopIteration
+            return self.left.pop()
+    def delegate(source):
+        yield from source
+    source = Each()
+    it = delegate(source)
+    next(it)
+    source.extra = it
+
+def t_gen_from_itself(root):
+    def delegate(box):
+        yield from tuple(box)
+    box = [root]
+    it = delegate(box)
+    box.append(it)
+    next(it)
+
+def t_gen_for_list(root):
+    def each(items):
+        for item in items:
+            yield 0
+    items = [0, root]
+    it = each(items)
+    next(it)
+    items.append(it)
+
+def t_gen_for_rest(root):
+    def each():
+        for item in (0, root, root):
+            yield item
+    it = each()
+    next(it)
+    root.extra = it
+
+def t_gen_for_nested(root):
+    def each(items):
+        for item in items:
+            for other in items:
+                yield 0
+    items = [0, root]
+    it = each(items)
+    next(it)
+    items.append(it)
+
 def t_gen_exec(root):
     def g():
         me = held[0]

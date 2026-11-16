@@ -1,5 +1,7 @@
 use crate::live::Live;
-use crate::{Accessor, BoundMethod, Class, Closure, Generator, Map, Native, Object, Scope, Value};
+use crate::{
+    Accessor, BoundMethod, Class, Closure, Cursor, Generator, Map, Native, Object, Scope, Value,
+};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -41,8 +43,9 @@ impl Tracked {
                 Tracked::Native(Rc::downgrade(n))
             }
             // A property holds the functions it reads and writes through,
-            // and a generator the function it runs and its calls' scopes.
-            Value::Opaque(o) if o.is::<Accessor>() || o.is::<Generator>() => {
+            // a generator the function it runs and its calls' scopes, and
+            // an iterator over a list the list.
+            Value::Opaque(o) if o.is::<Accessor>() || o.is::<Generator>() || o.is::<Cursor>() => {
                 Tracked::Opaque(Rc::downgrade(o))
             }
             _ => return None,

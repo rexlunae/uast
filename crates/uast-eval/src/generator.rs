@@ -9,8 +9,8 @@
 
 use crate::edge::Edge;
 use crate::stack;
-use crate::{Arguments, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
-use crate::{Resume, Resumed, Steps};
+use crate::{Arguments, Cursor, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
+use crate::{Kept, Resume, Resumed, Steps, Turns};
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::{Coroutine, CoroutineResult, Yielder};
 use std::cell::{Cell, RefCell};
@@ -75,6 +75,10 @@ pub struct Generator {
     /// The function its body runs, until it has finished. It is kept
     /// here and not on the body's stack, so that the collector sees it.
     function: RefCell<Option<Value>>,
+    /// The steps of the loops its body is in, outermost first. They are
+    /// kept here and not on the body's stack, so that the collector sees
+    /// what they hold; the loop itself holds a [`Kept`].
+    loops: RefCell<Vec<Steps>>,
     /// The function it runs, for messages.
     pub name: String,
 }
@@ -109,6 +113,9 @@ impl Generator {
         for value in self.aside.try_borrow().ok()?.iter() {
             out(Edge::Value(value));
         }
+        for steps in self.loops.try_borrow().ok()?.iter() {
+            steps.edges(out);
+        }
         for scope in self.calls.try_borrow().ok()?.iter() {
             out(Edge::Frame(scope));
         }
@@ -127,6 +134,52 @@ impl Generator {
         if let Ok(mut aside) = self.aside.try_borrow_mut() {
             aside.clear();
         }
+        self.end_loop(0);
+    }
+
+    /// Keeps `steps` for a loop its body begins, giving how many loops
+    /// the body was in already.
+    pub(crate) fn begin_loop(&self, steps: Steps) -> usize {
+        let mut loops = self.loops.borrow_mut();
+        loops.push(steps);
+        loops.len() - 1
+    }
+
+    /// The steps of the loop begun when the body was in `depth` loops,
+    /// while they are asked for the loop's next element; nothing is in
+    /// their place until they are [returned](Self::return_loop).
+    pub(crate) fn lend_loop(&self, depth: usize) -> Option<Steps> {
+        let mut loops = self.loops.try_borrow_mut().ok()?;
+        let place = loops.get_mut(depth)?;
+        Some(std::mem::replace(
+            place,
+            Steps::Elements(vec![].into_iter()),
+        ))
+    }
+
+    /// Takes back the steps [lent](Self::lend_loop).
+    pub(crate) fn return_loop(&self, depth: usize, steps: Steps) {
+        let before = match self.loops.try_borrow_mut() {
+            Ok(mut loops) => match loops.get_mut(depth) {
+                Some(place) => std::mem::replace(place, steps),
+                None => steps,
+            },
+            Err(_) => steps,
+        };
+        // Let go of once nothing here is borrowed.
+        drop(before);
+    }
+
+    /// Lets go of the steps of the loop begun when the body was in
+    /// `depth` loops, and of those of every loop begun inside it.
+    pub(crate) fn end_loop(&self, depth: usize) {
+        let ended = match self.loops.try_borrow_mut() {
+            Ok(mut loops) if loops.len() > depth => loops.split_off(depth),
+            _ => return,
+        };
+        // Let go of once nothing here is borrowed: what the steps held
+        // may be a generator stopped in loops of its own.
+        drop(ended);
     }
 }
 
@@ -185,6 +238,7 @@ impl Interpreter {
             limit: Cell::new(Some(limit)),
             aside: RefCell::new(vec![]),
             function: RefCell::new(Some(function)),
+            loops: RefCell::new(vec![]),
             name: name.to_string(),
         })))
     }
@@ -316,17 +370,24 @@ impl Interpreter {
 
     /// How a for loop goes through `value`.
     pub fn steps(&mut self, value: &Value) -> Result<Steps, Exception> {
-        if let Value::Opaque(any) = value
-            && let Ok(generator) = any.clone().downcast::<Generator>()
-        {
-            return Ok(Steps::Generator(generator));
+        if let Value::Opaque(any) = value {
+            if let Ok(generator) = any.clone().downcast::<Generator>() {
+                return Ok(Steps::Generator(generator));
+            }
+            // An iterator over a list goes on from where it is, and is
+            // moved on by the loop.
+            if let Ok(cursor) = any.clone().downcast::<Cursor>() {
+                return Ok(Steps::List(cursor));
+            }
         }
         if let Value::Object(_) = value
             && let Some(iterator) = self.protocol(value, Protocol::Iterate, vec![])?
         {
             return match &iterator {
                 Value::Object(_) => Ok(Steps::Iterator(iterator)),
-                Value::Opaque(any) if any.is::<Generator>() => self.steps(&iterator),
+                Value::Opaque(any) if any.is::<Generator>() || any.is::<Cursor>() => {
+                    self.steps(&iterator)
+                }
                 Value::Opaque(_) if self.host().steps_itself(&iterator) => {
                     Ok(Steps::Iterator(iterator))
                 }
@@ -340,6 +401,15 @@ impl Interpreter {
             && self.host().steps_itself(value)
         {
             return Ok(Steps::Iterator(value.clone()));
+        }
+        // A list, or the list an object of a class deriving from one
+        // keeps, is read as the loop goes.
+        let kept = match value {
+            Value::Object(_) => self.host().unwrap(value),
+            _ => None,
+        };
+        if let Value::List(list) = kept.as_ref().unwrap_or(value) {
+            return Ok(Steps::List(Rc::new(Cursor::new(list.clone()))));
         }
         Ok(Steps::Elements(self.elements(value)?.into_iter()))
     }
@@ -357,6 +427,36 @@ impl Interpreter {
             value: value.clone(),
             index: 0,
         })
+    }
+
+    /// Begins a loop through `iterable`. While a generator is running,
+    /// the generator keeps the loop's steps, and nothing of them or of
+    /// `iterable` stays with whoever loops: a generator stopped in the
+    /// loop's body has its stack to itself, where the collector cannot
+    /// count what is held.
+    pub fn turns(&mut self, iterable: Value) -> Result<Turns, Exception> {
+        let steps = self.steps(&iterable)?;
+        drop(iterable);
+        Ok(match self.running.last() {
+            Some(generator) => Turns::Kept(Kept::new(generator, steps)),
+            None => Turns::Own(steps),
+        })
+    }
+
+    /// The element of a loop's next turn, or `None` when there are no
+    /// more.
+    pub fn turn(&mut self, turns: &mut Turns) -> Result<Option<Value>, Exception> {
+        match turns {
+            Turns::Own(steps) => self.step(steps),
+            Turns::Kept(kept) => {
+                let Some(mut steps) = kept.take() else {
+                    return Ok(None);
+                };
+                let element = self.step(&mut steps);
+                kept.give_back(steps);
+                element
+            }
+        }
     }
 
     /// The next element, or `None` when there are no more.
@@ -382,6 +482,7 @@ impl Interpreter {
                 }
             }
             Steps::Elements(elements) => Ok(elements.next()),
+            Steps::List(cursor) => Ok(cursor.step()),
             Steps::Generator(generator) => {
                 let generator = generator.clone();
                 match self.resume(&generator, Resume::Send(Value::None))? {

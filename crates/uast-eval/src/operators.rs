@@ -678,6 +678,18 @@ impl Interpreter {
             }
             return Ok(Some(false));
         }
+        // An iterator over a list is moved on to the first equal element
+        // and no further, so that what follows is left in it.
+        if let Value::Opaque(any) = container
+            && let Some(cursor) = any.downcast_ref::<crate::Cursor>()
+        {
+            while let Some(v) = cursor.step() {
+                if self.element_equal(&v, element)? {
+                    return Ok(Some(true));
+                }
+            }
+            return Ok(Some(false));
+        }
         Ok(Some(match container {
             // The key is worked out before the map is borrowed: a module
             // is a key by its namespace, which may be this very map.

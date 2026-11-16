@@ -104,10 +104,10 @@ impl Interpreter {
                 label,
             } => {
                 let iterable = self.expression(code, iterable, scope)?;
-                let mut steps = self.steps(&iterable)?;
+                let mut turns = self.turns(iterable)?;
                 // The scope of a turn that nothing kept is the next turn's.
                 let mut spare = None;
-                while let Some(element) = self.step(&mut steps)? {
+                while let Some(element) = self.turn(&mut turns)? {
                     let inner = Scope::turn(scope, spare.take(), Some((name, element)));
                     let flow = self.block(code, body, &inner)?;
                     spare = Scope::spent(inner);
