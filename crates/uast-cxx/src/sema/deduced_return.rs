@@ -14,8 +14,19 @@ impl Sema {
         name: &str,
         ctx: &Context,
     ) -> Option<Result<TypeId, EvalError>> {
-        // Past the aliases and constants the body declares before it.
-        let function = self.past_local_aliases(ctx.scope);
+        // Past the aliases, constants and locals the body declares before
+        // it, a local of the name hiding the parameter.
+        let mut function = ctx.scope;
+        while self.is_local_alias(function) {
+            let e = self.entity(function);
+            if matches!(e.kind, EntityKind::Variable(_)) && *e.name == *name {
+                return None;
+            }
+            match e.parent {
+                Some(p) => function = p,
+                None => break,
+            }
+        }
         let EntityKind::Function(f) = &self.entity(function).kind else {
             return None;
         };

@@ -47,4 +47,45 @@ impl Sema {
         self.values.insert(id, Some(value));
         id
     }
+
+    /// A local a constant function declares at token `at` in `scope`, of
+    /// the type `declared`, whose value the interpreter keeps: a scope of
+    /// its own, so that a name after it finds it, its type as declared,
+    /// rather than a parameter or a name outside of the same name, and an
+    /// alias declared before it does not. The same declaration run again
+    /// (a loop's body) is the same local.
+    pub(crate) fn local_variable(
+        &mut self,
+        at: usize,
+        name: Rc<str>,
+        declared: super::TypeId,
+        scope: EntityId,
+    ) -> EntityId {
+        if let Some(id) = self.local_aliases.get(&(scope, at)) {
+            return *id;
+        }
+        let id = self.push(Entity {
+            kind: EntityKind::Variable(Box::new(Variable {
+                ty: Rc::new(TypeName::Resolved(declared)),
+                initializer: None,
+                constexpr: false,
+                is_static: false,
+                is_extern: false,
+                is_inline: false,
+                defined_outside: None,
+                parameters: None,
+                written_arguments: None,
+            })),
+            name: name.clone(),
+            parent: Some(scope),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.scopes.entry(id).or_default().add(&name, id);
+        // Keyed as local aliases are: by the token that names it.
+        self.local_aliases.insert((scope, at), id);
+        id
+    }
 }

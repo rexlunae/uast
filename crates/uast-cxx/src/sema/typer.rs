@@ -30,18 +30,6 @@ impl Sema {
     /// declared type, or the expression's type made a reference by its
     /// category.
     pub fn decltype(&mut self, tokens: Tokens, ctx: &Context) -> Result<TypeId> {
-        // A local of the body being lowered or run, which hides a
-        // parameter of its name: its declared type.
-        if tokens.len() == 1
-            && self.tokens[tokens.start].kind == TokenKind::Identifier
-            && let Some(&(_, t)) = self
-                .named_types
-                .iter()
-                .rev()
-                .find(|(n, _)| **n == *self.tokens[tokens.start].text)
-        {
-            return self.checked(t);
-        }
         // A parameter's name: its declared type.
         if tokens.len() == 1
             && self.tokens[tokens.start].kind == TokenKind::Identifier

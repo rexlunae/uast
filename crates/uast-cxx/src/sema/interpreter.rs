@@ -727,7 +727,7 @@ impl Interpreter<'_> {
         }
         // An array: `T items[] = {...}`, `T items[N]{}`.
         if self.text(stop - 1) == "]" {
-            return self.array_declaration(p, stop, semi);
+            return self.array_declaration(start, p, stop, semi);
         }
         let name_at = stop - 1;
         if self.sema.tokens[name_at].kind != crate::TokenKind::Identifier {
@@ -761,7 +761,9 @@ impl Interpreter<'_> {
             };
             let value = self.sema.construct(t, &values)?;
             let name = self.sema.tokens[name_at].text.clone();
-            self.locals.push((name, value));
+            let constant = self.written_const(start, name_at);
+            let declared = self.sema.qualify(t, constant, false);
+            self.declare_local(name_at, name, declared, value);
             return Ok(true);
         }
         let value = match self.text(stop) {
@@ -787,15 +789,38 @@ impl Interpreter<'_> {
         let name = self.sema.tokens[name_at].text.clone();
         // A `const` or `constexpr` integer is a constant that a template
         // argument after it reads (`S<n>`), as the lowering has it.
-        if matches!(value, Value::Integer(..))
-            && (start..name_at).any(|i| matches!(self.text(i), "const" | "constexpr"))
-        {
+        let constant = self.written_const(start, name_at);
+        if matches!(value, Value::Integer(..)) && constant {
             self.ctx.scope = self
                 .sema
                 .local_constant(name_at, name.clone(), value, self.ctx.scope);
+            self.locals.push((name, value));
+            return Ok(true);
         }
-        self.locals.push((name, value));
+        let declared = match ty {
+            Some(t) => t,
+            None => self.sema.value_type(value)?,
+        };
+        let declared = self.sema.qualify(declared, constant, false);
+        self.declare_local(name_at, name, declared, value);
         Ok(true)
+    }
+
+    /// Whether a declaration from `start` writes `const` or `constexpr`
+    /// before its name at `name_at`.
+    fn written_const(&self, start: usize, name_at: usize) -> bool {
+        (start..name_at).any(|i| matches!(self.text(i), "const" | "constexpr"))
+    }
+
+    /// The local `name` the declaration naming it at `name_at` declares,
+    /// of the type `declared`, holding `value`: among the names after it
+    /// in its block, so it hides a parameter of its name and the typer
+    /// reads its type as declared.
+    fn declare_local(&mut self, name_at: usize, name: Rc<str>, declared: TypeId, value: Value) {
+        self.ctx.scope = self
+            .sema
+            .local_variable(name_at, name.clone(), declared, self.ctx.scope);
+        self.locals.push((name, value));
     }
 
     /// The value `old op= rhs` leaves, `op` being `=`, `+=` and the like.
@@ -852,7 +877,13 @@ impl Interpreter<'_> {
 
     /// A local array's declaration, its `[` ... `]` just before `stop`:
     /// its elements from its initializer, the rest zero.
-    fn array_declaration(&mut self, p: usize, stop: usize, semi: usize) -> Result<bool> {
+    fn array_declaration(
+        &mut self,
+        start: usize,
+        p: usize,
+        stop: usize,
+        semi: usize,
+    ) -> Result<bool> {
         let close = stop - 1;
         let mut open = close;
         let mut depth = 0i32;
@@ -920,7 +951,10 @@ impl Interpreter<'_> {
             fields: Rc::from(elements),
         });
         let name = self.sema.tokens[name_at].text.clone();
-        self.locals.push((name, value));
+        let declared = self
+            .sema
+            .qualify(ty, self.written_const(start, name_at), false);
+        self.declare_local(name_at, name, declared, value);
         Ok(true)
     }
 }
