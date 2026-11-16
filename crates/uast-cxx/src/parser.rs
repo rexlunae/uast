@@ -140,6 +140,10 @@ pub struct Parser<'t> {
     /// enumerator's value): they follow the unit's own, so ranges past
     /// [`Parser::tokens`] are into these.
     pub synthetic: Vec<Token>,
+    /// Whether a Rust `cfg` condition (`cfg(...)`'s argument) holds for
+    /// the platform the unit is read for; none when it is read for no
+    /// platform, and a bridge's conditions cannot be decided.
+    pub cfg: Option<&'t dyn Fn(&str) -> bool>,
 }
 
 impl<'t> Parser<'t> {
@@ -161,6 +165,7 @@ impl<'t> Parser<'t> {
             alone: false,
             bridges: HashMap::new(),
             synthetic: vec![],
+            cfg: None,
         }
     }
 

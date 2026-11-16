@@ -11,12 +11,14 @@
 //! share. What C++ defines is already declared by the headers the bridge
 //! includes, which were read before this point.
 //!
-//! What Rust declares under a `cfg` condition is not declared: C++ has no
-//! way yet to hold a declaration under a Rust condition, and declaring it
-//! anyway would put mutually exclusive declarations side by side (and
-//! give a record a field it may not have). Each such item, or bridge, is
-//! an error at the marker, so nothing is silently taken for one
-//! configuration.
+//! What Rust declares under a `cfg` condition is declared when the
+//! condition holds for the platform the unit is read for
+//! ([`crate::parse_bridged_for`]), as the unit's own `#if`s were decided
+//! for it; each platform's unit is read on its own and the results are
+//! merged later. Read for no platform ([`crate::parse_bridged`]), such an
+//! item, or bridge, is an error at the marker and is not declared:
+//! declaring it would put mutually exclusive declarations side by side,
+//! or give a record a field it may not have.
 
 use super::Parser;
 use crate::lookup::ScopeKind;
@@ -37,26 +39,25 @@ impl Parser<'_> {
     ) -> Vec<Declaration> {
         let mut out = vec![];
         for bridge in bridges {
-            if let Some(condition) = &bridge.condition {
-                self.errors.push(ParseError {
-                    at,
-                    message: format!(
-                        "the cxx bridge {} is declared under cfg({condition}), which C++ has no declaration for yet",
-                        bridge.name
-                    ),
-                });
+            let whole = || format!("the cxx bridge {}", bridge.name);
+            if !self.configured(bridge.condition.as_deref(), whole, at) {
                 continue;
             }
             for item in &bridge.items {
-                if let Some(condition) = condition_in(item) {
-                    self.errors.push(ParseError {
-                        at,
-                        message: format!(
-                            "{} in the cxx bridge {} is declared under cfg({condition}), which C++ has no declaration for yet",
-                            item.name().declaring,
-                            bridge.name
-                        ),
-                    });
+                // Read for no platform, a field or variant's condition
+                // stands for its whole item's.
+                let condition = match self.cfg {
+                    Some(_) => item_condition(item),
+                    None => condition_in(item),
+                };
+                let named = || {
+                    format!(
+                        "{} in the cxx bridge {}",
+                        item.name().declaring,
+                        bridge.name
+                    )
+                };
+                if !self.configured(condition, named, at) {
                     continue;
                 }
                 // The parser's scopes learn each name in its namespace.
@@ -68,7 +69,12 @@ impl Parser<'_> {
                 let made = match item {
                     BridgeItem::Record(r) => {
                         let mut members = vec![];
-                        for f in &r.fields {
+                        let fields: Vec<_> = r
+                            .fields
+                            .iter()
+                            .filter(|f| self.holds(f.condition.as_deref()))
+                            .collect();
+                        for f in fields {
                             let ty = self.bridge_type(bridge, &f.value_type, at);
                             members.push(simple(
                                 Specifiers::default(),
@@ -93,9 +99,13 @@ impl Parser<'_> {
                     }
                     BridgeItem::Enumeration(e) => {
                         let underlying = self.bridge_type(bridge, &e.repr, at);
-                        let enumerators = e
+                        let variants: Vec<_> = e
                             .variants
                             .iter()
+                            .filter(|v| self.holds(v.condition.as_deref()))
+                            .collect();
+                        let enumerators = variants
+                            .into_iter()
                             .map(|v| Enumerator {
                                 name: Rc::from(v.foreign.as_str()),
                                 value: Some(self.number(v.value, at)),
@@ -186,6 +196,44 @@ impl Parser<'_> {
         self.scopes.current = before;
     }
 
+    /// Whether what is declared under `condition` is declared here: what
+    /// has none always is; under one, it is when the condition holds for
+    /// the platform the unit is read for, and when the unit is read for
+    /// none it is not, and `what` is reported as an error at `at`.
+    fn configured(
+        &mut self,
+        condition: Option<&str>,
+        what: impl FnOnce() -> String,
+        at: usize,
+    ) -> bool {
+        let Some(condition) = condition else {
+            return true;
+        };
+        match self.cfg {
+            Some(holds) => holds(condition),
+            None => {
+                self.errors.push(ParseError {
+                    at,
+                    message: format!(
+                        "{} is declared under cfg({condition}), and the unit is read for no platform",
+                        what()
+                    ),
+                });
+                false
+            }
+        }
+    }
+
+    /// Whether `condition` holds for the platform the unit is read for;
+    /// read for none, whether there is no condition.
+    fn holds(&self, condition: Option<&str>) -> bool {
+        match (condition, self.cfg) {
+            (None, _) => true,
+            (Some(c), Some(holds)) => holds(c),
+            (Some(_), None) => false,
+        }
+    }
+
     /// The member functions the Rust side gives the type it calls
     /// `declaring`: its methods, and its associated functions as static
     /// members.
@@ -196,8 +244,9 @@ impl Parser<'_> {
             if receiver != Some(declaring) && f.of_type.as_deref() != Some(declaring) {
                 continue;
             }
-            // Its own item reports it ([`condition_in`]).
-            if f.condition.is_some() {
+            // Read for no platform, one under a condition is not declared,
+            // and its own item reports it.
+            if !self.holds(f.condition.as_deref()) {
                 continue;
             }
             let (ty, mut declarator) = self.bridge_function(bridge, f, &f.name.foreign, at);
@@ -361,10 +410,13 @@ impl Parser<'_> {
     /// The type a bridge's item named `declaring` on the Rust side is in
     /// C++: its foreign name in its namespace, from the root.
     fn named(&mut self, bridge: &Bridge, declaring: &str, at: usize) -> TypeName {
-        let item = bridge
-            .items
-            .iter()
-            .find(|i| !matches!(i, BridgeItem::Function(_)) && i.name().declaring == declaring);
+        // The one declared here: of two under exclusive conditions, the
+        // one whose condition holds (the bridge's own is in each item's).
+        let item = bridge.items.iter().find(|i| {
+            !matches!(i, BridgeItem::Function(_))
+                && i.name().declaring == declaring
+                && self.holds(item_condition(i))
+        });
         let (namespace, foreign) = match item {
             Some(i) => (i.name().namespace.clone(), i.name().foreign.clone()),
             None => (bridge.namespace.clone(), declaring.to_string()),
@@ -406,6 +458,16 @@ impl Parser<'_> {
                 .push(token(TokenKind::Number, &magnitude.to_string()));
         }
         start..self.tokens.len() + self.synthetic.len()
+    }
+}
+
+/// The `cfg` condition `item` itself is declared under, when it has one.
+fn item_condition(item: &BridgeItem) -> Option<&str> {
+    match item {
+        BridgeItem::Record(r) => r.condition.as_deref(),
+        BridgeItem::Enumeration(e) => e.condition.as_deref(),
+        BridgeItem::Opaque(o) => o.condition.as_deref(),
+        BridgeItem::Function(f) => f.condition.as_deref(),
     }
 }
 
