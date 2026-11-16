@@ -569,7 +569,26 @@ impl Interpreter<'_> {
             // A range-for.
             return Err(EvalError::Unknown);
         }
+        // What the init-statement declares, a constant's scope among it,
+        // ends with the loop.
         let mark = self.locals.len();
+        let scope = self.ctx.scope;
+        let r = self.for_loop(open, first, second, close, after);
+        self.locals.truncate(mark);
+        self.ctx.scope = scope;
+        Ok((r?, after))
+    }
+
+    /// `for (init; cond; step) body` run, `open`, `first`, `second` and
+    /// `close` its parentheses and semicolons, `after` past its body.
+    fn for_loop(
+        &mut self,
+        open: usize,
+        first: usize,
+        second: usize,
+        close: usize,
+        after: usize,
+    ) -> Result<Flow> {
         if first > open + 1 {
             self.simple(open + 1, first)?;
         }
@@ -594,8 +613,7 @@ impl Interpreter<'_> {
                 self.simple(second + 1, close)?;
             }
         }
-        self.locals.truncate(mark);
-        Ok((flow, after))
+        Ok(flow)
     }
 
     /// The local named by the identifier at `i`, by index.

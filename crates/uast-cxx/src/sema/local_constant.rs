@@ -22,7 +22,11 @@ impl Sema {
     ) -> EntityId {
         let id = self.push(Entity {
             kind: EntityKind::Variable(Box::new(Variable {
-                ty: Rc::new(TypeName::Auto),
+                // The value's type, `const` as `constexpr` makes it.
+                ty: Rc::new(match &value {
+                    Value::Integer(_, t) => TypeName::Resolved(*t),
+                    _ => TypeName::Auto,
+                }),
                 initializer: None,
                 constexpr: true,
                 is_static: false,

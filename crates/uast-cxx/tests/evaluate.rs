@@ -3428,6 +3428,28 @@ int main() {
 }
 
 #[test]
+fn constant_function_locals_and_parameters_keep_their_types() {
+    same(
+        "constant_function_local_types",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+using T = char;
+constexpr int n = 7;
+constexpr int f1() { const int n = 3; return sizeof(n); }
+constexpr int f2(T x) { using T = long; return sizeof(x); }
+constexpr int f2b(T x) { using T = long; using U = decltype(x); return sizeof(U) + sizeof(T); }
+constexpr int f3() { for (const int n = 0; n < 1;) break; return S<n>::v; }
+constexpr int f4(long x) { { using A = int; int x = 0; return sizeof(x); } }
+constexpr int f5(long x) { { using A = int; int x = 0; using B = decltype(x); return sizeof(B); } }
+int main() {
+  return S<f1()>::v + S<f2(0)>::v * 10 + S<f2b(0)>::v * 100 + S<f3()>::v * 1000
+      + S<f4(0)>::v * 10000 + S<f5(0)>::v * 100000;
+}
+"##,
+    );
+}
+
+#[test]
 fn braced_and_static_constant_locals_are_template_arguments() {
     same(
         "constant_locals_braced_static",

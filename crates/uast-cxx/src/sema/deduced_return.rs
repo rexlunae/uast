@@ -30,7 +30,10 @@ impl Sema {
         if matches!(p.ty, TypeName::Pack(_)) {
             return Some(Err(EvalError::Dependent));
         }
-        Some(Ok(self.resolve_type(&p.ty, ctx)))
+        // The type as the declaration has it, not as an alias the body
+        // declares of the same name would make it.
+        let own = Context::new(function, ctx.env.clone());
+        Some(Ok(self.resolve_type(&p.ty, &own)))
     }
 
     /// The result type `result` of the function `f` names in `ctx`. An

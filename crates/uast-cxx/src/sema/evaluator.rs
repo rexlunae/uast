@@ -330,7 +330,11 @@ impl Evaluator<'_> {
                     match ty {
                         Some(t) if self.names_a_type(&t) => {
                             self.pos = close + 1;
-                            self.sema.resolve_type(&t, &self.ctx.clone())
+                            // An alias of `decltype(x)` reads the locals.
+                            let depth = self.local_types();
+                            let t = self.sema.resolve_type(&t, &self.ctx.clone());
+                            self.sema.named_types.truncate(depth);
+                            t
                         }
                         _ => {
                             self.pos = close + 1;
@@ -492,8 +496,25 @@ impl Evaluator<'_> {
     /// The type of an expression whose type `sizeof` asks.
     fn type_of_expression(&mut self, tokens: Tokens) -> Result<TypeId> {
         let ctx = self.ctx.clone();
-        let (t, _) = self.sema.expression_type(tokens, &ctx)?;
-        Ok(t)
+        let depth = self.local_types();
+        let r = self.sema.expression_type(tokens, &ctx);
+        self.sema.named_types.truncate(depth);
+        Ok(r?.0)
+    }
+
+    /// A constant function's locals and parameters, typed as their values
+    /// are, among the names the typer reads before any declaration, so a
+    /// local hides a parameter or a name outside the function of its
+    /// name. Returns how many there were before, to truncate back to.
+    fn local_types(&mut self) -> usize {
+        let depth = self.sema.named_types.len();
+        let locals = self.locals.clone();
+        for (name, v) in locals.iter() {
+            if let Ok(t) = self.sema.value_type(*v) {
+                self.sema.named_types.push((name.clone(), t));
+            }
+        }
+        depth
     }
 
     /// Whether a type read from tokens names a type here, rather than
