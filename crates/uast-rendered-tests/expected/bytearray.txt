@@ -724,3 +724,101 @@ nomatch bad ('aba', b'aba', 'aba')
 nomatch group 'aba'
 span text (b'\xe9b', (2, 4), 3, bytearray(b'a\xff\xe9bc'))
 span text mutated ((b'\xe9', b'b', b'\xfe'), b'\xe9b\xff\xfe', (5, 6))
+count sub (bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'))
+count sub left TypeError can't multiply sequence by non-int of type 'bytearray'
+count sub both (bytearray(b'qq'), bytearray(b'qqq'), bytearray(b'qqq'), bytearray(b'ab'))
+count sub float TypeError can't multiply sequence by non-int of type 'float'
+float count sub TypeError can't multiply sequence by non-int of type 'float'
+plain sub TypeError can't multiply sequence by non-int of type 'Sub'
+plain sub imul TypeError can't multiply sequence by non-int of type 'Sub'
+plain both TypeError can't multiply sequence by non-int of type 'bytearray'
+own rmul ('mine rmul', 'mine rmul', 'mine twice rmul', 'mine twice rmul', 'mine rmul', 'mine rmul')
+own radd ('mine radd', 'mine radd', 'mine radd', 'mine radd', 'mine rmul', 'mine rmul')
+own left (bytearray(b'xa'), bytearray(b'xx'), 'bytearray')
+shy mul TypeError can't multiply sequence by non-int of type 'Shy'
+shy imul TypeError can't multiply sequence by non-int of type 'Shy'
+shy count (bytearray(b'aa'), bytearray(b'aa'))
+shy add (bytearray(b'ax'), bytearray(b'ax'))
+sequence counts (bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'))
+sequence first bytes TypeError can't multiply sequence by non-int of type 'bytearray'
+sequence first list TypeError can't multiply sequence by non-int of type 'bytearray'
+sequence first text TypeError can't multiply sequence by non-int of type 'bytearray'
+sequence by count (b'aa', [1, 1], 'aa', (1, 1), b'ax', b'ax', 'bytes')
+sequence by plain TypeError can't multiply sequence by non-int of type 'Sub'
+forward only TypeError 'bytearray' object cannot be interpreted as an integer
+forward only imul TypeError 'bytearray' object cannot be interpreted as an integer
+forward only count TypeError 'bytearray' object cannot be interpreted as an integer
+forward only by count (bytearray(b'xx'), bytearray(b'xyxy'), 'forward mul', bytearray(b'xx'))
+forward only bytes TypeError 'bytes' object cannot be interpreted as an integer
+forward only bytes count TypeError 'bytes' object cannot be interpreted as an integer
+add only (bytearray(b'ax'), bytearray(b'ax'), b'ax', 'adds add')
+bytes own ('bytes radd', 'bytes radd', 'bytes rmul', 'bytes rmul', bytearray(b'ax'), bytearray(b'ax'))
+user mul TypeError can't multiply sequence by non-int of type 'UserMul'
+user mul count (bytearray(b'aa'), bytearray(b'aa'), 'user mul')
+views (bytearray(b'ax'), bytearray(b'aA'), bytearray(b'ax'))
+view count TypeError can't multiply sequence by non-int of type 'memoryview'
+view first TypeError can't multiply sequence by non-int of type 'memoryview'
+view first count TypeError can't multiply sequence by non-int of type 'memoryview'
+sub index (99, bytearray(b'c'), 99)
+pattern bytearray TypeError unhashable type: 'bytearray'
+pattern bytearray sub TypeError unhashable type: 'bytearray'
+pattern bytearray search TypeError unhashable type: 'bytearray'
+pattern view TypeError first argument must be string or compiled pattern
+pattern view sub TypeError first argument must be string or compiled pattern
+pattern view of bytearray ValueError cannot hash writable memoryview object
+pattern hashed TypeError first argument must be string or compiled pattern
+pattern list TypeError unhashable type: 'list'
+pattern dict TypeError unhashable type: 'dict'
+pattern set TypeError unhashable type: 'set'
+pattern tuple TypeError first argument must be string or compiled pattern
+pattern tuple of list TypeError unhashable type: 'list'
+pattern int TypeError first argument must be string or compiled pattern
+pattern none TypeError first argument must be string or compiled pattern
+pattern float TypeError first argument must be string or compiled pattern
+pattern subclasses (b'a', 'a', b'xbx', 'xbx', 'a')
+pattern subclass mixed TypeError cannot use a bytes pattern on a string-like object
+escape kinds ('a\\.b', b'a\\.b', b'a\\.b', b'a\\.b', b'a\\.', 'a\\.')
+escape list TypeError decoding to str: need a bytes-like object, list found
+escape int TypeError decoding to str: need a bytes-like object, int found
+escape none TypeError decoding to str: need a bytes-like object, NoneType found
+escape tuple TypeError decoding to str: need a bytes-like object, tuple found
+template escape view TypeError sequence item 0: expected str instance, bytes found
+template escape bytearray TypeError sequence item 0: expected str instance, bytes found
+template escape bytes TypeError sequence item 0: expected str instance, bytes found
+template escape text TypeError sequence item 0: expected a bytes-like object, str found
+template escape text sub TypeError sequence item 0: expected a bytes-like object, str found
+template plain text sub TypeError sequence item 0: expected a bytes-like object, S found
+template escape bytes sub TypeError sequence item 0: expected str instance, bytes found
+template plain bytes sub TypeError sequence item 0: expected str instance, B found
+template escape ok (b'\nb\n', b'\\b\\', b'<a>b<a>')
+template tuple of list TypeError unhashable type: 'list'
+template set TypeError unhashable type: 'set'
+template tuple TypeError decoding to str: need a bytes-like object, tuple found
+template hashed (b'xbx', b'<a>b<a>')
+left own same (bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'))
+left own deeper ('deep radd', 'deep rmul', (False, 'deep rmul', Mine(b'a')))
+left own count (bytearray(b'aa'), 'bytearray', bytearray(b'aa'), 'mine rmul', 'mine radd', 'mine radd', 'mine rmul')
+left own times same TypeError 'Mine' object cannot be interpreted as an integer
+left own times kin TypeError 'Same' object cannot be interpreted as an integer
+left own times above TypeError 'Mine' object cannot be interpreted as an integer
+left own times plain TypeError 'Sub' object cannot be interpreted as an integer
+left own times text TypeError 'str' object cannot be interpreted as an integer
+left own times other TypeError 'Repeat' object cannot be interpreted as an integer
+left own imul other TypeError 'Repeat' object cannot be interpreted as an integer
+left own plus other TypeError can't concat Repeat to Mine
+left own plus text TypeError can't concat str to Mine
+left own iadd other TypeError can't concat Repeat to Mine
+left plain (('rmul', Sub(b'a')), ('radd', Sub(b'a')), (False, ('rmul', Sub(b'a')), Sub(b'a')), (False, 'mine rmul', Sub(b'a')))
+left plain iadd other TypeError can't concat Repeat to Sub
+imul kept ((True, bytearray(b'aa'), bytearray(b'aa')), (True, Sub(b'aa'), Sub(b'aa')), (True, bytearray(b'a'), bytearray(b'a')), (False, bytearray(b'aa'), Mine(b'a')), (False, 'forward mul', Forward(b'a')))
+iadd kept ((True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'aA'), bytearray(b'aA')), (True, bytearray(b'aA\x00'), bytearray(b'aA\x00')))
+iadd kept sub ((True, Sub(b'aA'), Sub(b'aA')), (True, Sub(b'ax'), Sub(b'ax')), (True, Sub(b'ax'), Sub(b'ax')), (True, Mine(b'ax'), Mine(b'ax')), (True, Mine(b'ax'), Mine(b'ax')), (True, Mine(b'ax'), Mine(b'ax')), (True, Forward(b'ax'), Forward(b'ax')), (True, Adds(b'ax'), Adds(b'ax')), (True, Adds(b'ax'), Adds(b'ax')), (True, Sub(b''), Sub(b'')))
+iadd asked ((False, 'mine radd', bytearray(b'a')), (False, 'bytes radd', bytearray(b'a')))
+add buffers (bytearray(b'aA'), 'bytearray', bytearray(b'aA\x00'))
+add text TypeError can't concat str to bytearray
+add list TypeError can't concat list to Sub
+add none TypeError can't concat NoneType to bytearray
+compiled flags ('a', 'xbx', 'a')
+compiled flags given ValueError cannot process flags argument with a compiled pattern
+compiled flags sub ValueError cannot process flags argument with a compiled pattern
+compiled flags search ValueError cannot process flags argument with a compiled pattern

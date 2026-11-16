@@ -104,16 +104,49 @@ def _reflected(other, name, value):
     # What `other` says, from its own side, an operator with `value`
     # before it gives: asked before a bytearray says what it makes of
     # `other`, as CPython asks. NotImplemented when it is of a plain type,
-    # or its class does not say.
-    if type(other) in _PLAIN:
+    # or its class says nothing of its own.
+    kind = type(other)
+    if kind in _PLAIN or kind is bytearray:
+        return NotImplemented
+    if _buffer(other) is not None and not isinstance(other, (bytes, bytearray)):
+        # A buffer of the library's (a view, an array) has no side of its
+        # own to ask.
         return NotImplemented
     try:
-        method = getattr(type(other), name, None)
+        method = getattr(kind, name, None)
     except Exception:
         return NotImplemented
     if method is None:
         return NotImplemented
+    if method is getattr(bytearray, name):
+        # A class deriving from bytearray that says nothing of its own
+        # from this side. One that says what it is multiplied by is still
+        # asked first, and what it derives from repeats it by the number
+        # `value` is; any other is a count or a buffer like the rest.
+        if name == '__rmul__' and kind.__mul__ is not bytearray.__mul__:
+            return _of(other._b * _index(value))
+        return NotImplemented
     return method(other, value)
+
+
+def _own(kind, *names):
+    # Whether a class deriving from bytearray says any of the methods
+    # `names` itself. One that does has its operator asked as a number's
+    # is, by CPython's rules for a class the program wrote: what stands
+    # before answers, and what stands after only when its class derives
+    # from the first and says otherwise.
+    return kind is not bytearray and any(
+        getattr(kind, name) is not getattr(bytearray, name) for name in names)
+
+
+def _prior(value, other, name):
+    # What `other`, of a class deriving from `value`'s that says the
+    # method `name` anew, says before `value` is asked.
+    kind = type(other)
+    mine = type(value)
+    if kind is not mine and isinstance(other, mine) and getattr(kind, name) is not getattr(mine, name):
+        return getattr(kind, name)(other, value)
+    return NotImplemented
 
 
 def _number(value):
@@ -264,14 +297,18 @@ class bytearray:
         # The values of what is put after this with `+`: a buffer's.
         held = _buffer(other)
         if held is None:
-            raise TypeError("can't concat %s to bytearray" % _name(other))
+            raise TypeError("can't concat %s to %s" % (_name(other), _name(self)))
         return list(held)
 
     def __add__(self, other):
-        if _buffer(other) is None:
+        # What is added says first what the sum is, if its class says:
+        # even a buffer.
+        if _own(type(self), '__add__', '__radd__'):
+            result = _prior(self, other, '__radd__')
+        else:
             result = _reflected(other, '__radd__', self)
-            if result is not NotImplemented:
-                return result
+        if result is not NotImplemented:
+            return result
         return _of(self._b + self._after(other))
 
     def __radd__(self, other):
@@ -284,7 +321,9 @@ class bytearray:
         if other is self and self._b:
             # It is read as a buffer while it is made longer.
             raise BufferError('Existing exports of data: object cannot be re-sized')
-        if _buffer(other) is None:
+        if type(self) is bytearray:
+            # Only a bytearray itself asks what is added first; an object
+            # of a class deriving from it is made longer at once.
             result = _reflected(other, '__radd__', self)
             if result is not NotImplemented:
                 return result
@@ -298,6 +337,13 @@ class bytearray:
         return self._b * whole
 
     def __mul__(self, count):
+        if _own(type(self), '__mul__', '__rmul__'):
+            # This is what the class's own `*` comes to, and takes only
+            # a count.
+            result = _prior(self, count, '__rmul__')
+            if result is not NotImplemented:
+                return result
+            return _of(self._b * _index(count))
         # What is multiplied by says first what the product is, if its
         # class says: even a count.
         result = _reflected(count, '__rmul__', self)
@@ -306,16 +352,29 @@ class bytearray:
         return _of(self._times(count))
 
     def __rmul__(self, count):
+        if type(self).__mul__ is not bytearray.__mul__:
+            # A class that says what it is multiplied by is asked from
+            # this side before what stands in front, and what it derives
+            # from takes only a count there.
+            return _of(self._b * _index(count))
+        if isinstance(count, (str, bytes, list, tuple)):
+            # A sequence in front was asked first: it is repeated by the
+            # number this is, and cannot be multiplied by what is none.
+            whole = _whole(self)
+            if whole is None:
+                raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(self))
+            return count * whole
         whole = _whole(count)
         if whole is None:
-            # A sequence was asked first, and could not be multiplied by
-            # this; anything else is what this cannot be multiplied by.
-            sequence = isinstance(count, (str, bytes, list, tuple, bytearray))
-            raise TypeError("can't multiply sequence by non-int of type '%s'"
-                            % _name(self if sequence else count))
+            raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(count))
         return _of(self._b * whole)
 
     def __imul__(self, count):
+        kind = type(self)
+        if _own(kind, '__mul__', '__rmul__'):
+            # A class that says something of `*` itself is not repeated
+            # in place: `*=` gives what its `*` gives.
+            return kind.__mul__(self, count)
         result = _reflected(count, '__rmul__', self)
         if result is not NotImplemented:
             return result

@@ -5,7 +5,7 @@
 use crate::library::builtins::raise;
 use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
-use crate::library::helpers::{Outcome, arg, fail, integer, method, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, integer, method, native, opt};
 use crate::library::modules::module_of;
 use crate::library::pattern_place::PatternPlace;
 use crate::library::py_match::PyMatch;
@@ -54,7 +54,9 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
             "escape",
             native("escape", |i, a| {
                 let p = arg(i, &a, 0, "pattern")?;
-                let (p, bytes) = text_or_bytes(i, &p)?;
+                let Some((p, bytes)) = text_or_bytes(i, &p)? else {
+                    return Err(no_text(i, &p));
+                };
                 Ok(piece(bytes, &escape(&p)))
             }),
         ),
@@ -119,20 +121,32 @@ fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-/// A pattern's or subject's text, and whether it was bytes.
-fn text_or_bytes(i: &mut Interpreter, v: &Value) -> Result<(Rc<str>, bool), Exception> {
-    // Bytes, or what a buffer of them holds now (a bytearray, a view).
-    match crate::library::bytes_methods::bytes_like(i, v)? {
-        Some(bytes) => Ok((latin1(&bytes).into(), true)),
-        None => Ok((text(i, v)?, false)),
+/// The text of `v` and whether it was bytes: text, bytes, an object of a
+/// class deriving from either, or what a buffer of bytes (a bytearray, a
+/// view) holds now. `None` for what is none of them.
+fn text_or_bytes(i: &mut Interpreter, v: &Value) -> Result<Option<(Rc<str>, bool)>, Exception> {
+    if let Some(bytes) = crate::library::bytes_methods::bytes_like(i, v)? {
+        return Ok(Some((latin1(&bytes).into(), true)));
     }
+    Ok(match i.host().unwrap(v).as_ref().unwrap_or(v) {
+        Value::Str(text) => Some((text.clone(), false)),
+        _ => None,
+    })
+}
+
+/// The refusal of what was to be read as text and is neither text nor a
+/// buffer of bytes.
+fn no_text(i: &mut Interpreter, v: &Value) -> Exception {
+    let class = crate::library::sys_module::class_name(i, v);
+    let message = format!("decoding to str: need a bytes-like object, {class} found");
+    fail(i, ErrorKind::Type, message)
 }
 
 /// The subject `v` a pattern is matched against, which must be bytes for
 /// a bytes pattern and text for a text one.
 fn subject_of(i: &mut Interpreter, p: &PyPattern, v: &Value) -> Result<Rc<str>, Exception> {
     // What is neither text nor one run of bytes is refused as neither.
-    let Ok((s, bytes)) = text_or_bytes(i, v) else {
+    let Ok(Some((s, bytes))) = text_or_bytes(i, v) else {
         let class = crate::library::sys_module::class_name(i, v);
         let message = format!("expected string or bytes-like object, got '{class}'");
         return Err(fail(i, ErrorKind::Type, message));
@@ -172,10 +186,25 @@ fn flags(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<i128, Exceptio
 /// The compiled form of `p`, a pattern string or one already compiled.
 fn pattern(i: &mut Interpreter, p: &Value, flags: i128) -> Outcome {
     if p.opaque::<PyPattern>().is_some() {
+        // A compiled pattern has its flags already.
+        if flags != 0 {
+            let message = "cannot process flags argument with a compiled pattern";
+            return Err(fail(i, ErrorKind::Value, message));
+        }
         return Ok(p.clone());
     }
-    let (source, bytes) = text_or_bytes(i, p)?;
-    let source = source.to_string();
+    // A pattern is text or bytes, or an object of a class deriving from
+    // either. Compiled patterns are kept by what they were compiled from,
+    // so what has no hash is refused as that, before what is no pattern.
+    let (source, bytes) = match i.host().unwrap(p).as_ref().unwrap_or(p) {
+        Value::Str(text) => (text.to_string(), false),
+        Value::Bytes(bytes) => (latin1(bytes), true),
+        _ => {
+            crate::library::builtins::python_hash(i, p)?;
+            let message = "first argument must be string or compiled pattern";
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+    };
     // A bytes pattern's classes are ASCII's; a text pattern's are
     // Unicode's unless ASCII is asked for, which `flags` reports as Python
     // does.
@@ -472,24 +501,13 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
 /// whether it was bytes: text, bytes, an object of a class deriving from
 /// either, or a buffer of bytes as it is now.
 fn template_of(i: &mut Interpreter, v: &Value) -> Result<(Rc<str>, bool), Exception> {
-    if let Some(bytes) = crate::library::bytes_methods::bytes_like(i, v)? {
-        return Ok((latin1(&bytes).into(), true));
+    if let Some(found) = text_or_bytes(i, v)? {
+        return Ok(found);
     }
-    match i.host().unwrap(v).as_ref().unwrap_or(v) {
-        Value::Str(text) => Ok((text.clone(), false)),
-        // A template is looked up by what it is, which what can change
-        // cannot be.
-        Value::List(_) | Value::Map(_) => {
-            let class = crate::library::sys_module::class_name(i, v);
-            let message = format!("unhashable type: '{class}'");
-            Err(fail(i, ErrorKind::Type, message))
-        }
-        _ => {
-            let class = crate::library::sys_module::class_name(i, v);
-            let message = format!("decoding to str: need a bytes-like object, {class} found");
-            Err(fail(i, ErrorKind::Type, message))
-        }
-    }
+    // A template is looked up by what it is, which what has no hash
+    // cannot be.
+    crate::library::builtins::python_hash(i, v)?;
+    Err(no_text(i, v))
 }
 
 /// Whether a template puts a group of the match in (`\1`, `\g<name>`).
@@ -582,7 +600,14 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
                     return Err(mixed(i, *bytes));
                 }
                 if *bytes != p.bytes && refused.is_none() {
-                    let class = crate::library::sys_module::class_name(i, &replacement);
+                    // A template with an escape in it is read into plain
+                    // bytes or text first, and it is that which does not
+                    // go with the rest.
+                    let class = match (template.contains('\\'), bytes) {
+                        (true, true) => "bytes".to_string(),
+                        (true, false) => "str".to_string(),
+                        (false, _) => crate::library::sys_module::class_name(i, &replacement),
+                    };
                     refused = Some((pieces, class));
                 }
                 let Some(m) = found.opaque::<PyMatch>() else {

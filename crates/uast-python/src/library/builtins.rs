@@ -2612,7 +2612,7 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
 /// objects hash alike (Blink's web_idl hashes `(self.__class__,
 /// self.element_type)`), the tuple's in order and the set's in none; and
 /// otherwise the hash a key by value is found under in a map.
-fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
+pub(crate) fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
     if let Value::Object(o) = v
         && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
     {

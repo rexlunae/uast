@@ -918,3 +918,266 @@ attempt('nomatch bad', lambda: (re.sub('q', b'x', 'aba'), re.sub(b'q', 'x', b'ab
 attempt('nomatch group', lambda: re.sub('(q)', b'\\1', 'aba'))
 attempt('span text', lambda: (lambda m: (m.group(), m.span(), m.start(1), m.string))(re.search(b'\xe9(b)', bytearray(b'a\xff\xe9bc'))))
 attempt('span text mutated', lambda: live())
+
+
+# What stands after `*` or `+` and derives from bytearray is asked first
+# only for what its own class says; one that says nothing is a count by
+# its `__index__`, or a buffer, like any other.
+class Twice(bytearray):
+    def __index__(self):
+        return 2
+
+
+class TwiceBytes(bytes):
+    def __index__(self):
+        return 2
+
+
+class TwiceList(list):
+    def __index__(self):
+        return 2
+
+
+class TwiceText(str):
+    def __index__(self):
+        return 2
+
+
+class TwiceTuple(tuple):
+    def __index__(self):
+        return 2
+
+
+class Mine(bytearray):
+    def __rmul__(self, other):
+        return 'mine rmul'
+
+    def __radd__(self, other):
+        return 'mine radd'
+
+
+class MineTwice(bytearray):
+    def __index__(self):
+        return 3
+
+    def __rmul__(self, other):
+        return 'mine twice rmul'
+
+
+class Shy(bytearray):
+    def __rmul__(self, other):
+        return NotImplemented
+
+    def __radd__(self, other):
+        return NotImplemented
+
+
+class ShyTwice(bytearray):
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        return NotImplemented
+
+
+class Forward(bytearray):
+    def __mul__(self, other):
+        return 'forward mul'
+
+
+class ForwardTwice(bytearray):
+    def __index__(self):
+        return 2
+
+    def __mul__(self, other):
+        return 'forward twice mul'
+
+
+class Adds(bytearray):
+    def __add__(self, other):
+        return 'adds add'
+
+
+class MineBytes(bytes):
+    def __radd__(self, other):
+        return 'bytes radd'
+
+    def __rmul__(self, other):
+        return 'bytes rmul'
+
+
+class ShyBytes(bytes):
+    def __radd__(self, other):
+        return NotImplemented
+
+
+class Inherits(Twice):
+    pass
+
+
+class InheritsMine(Mine):
+    pass
+
+
+class UserMul:
+    def __mul__(self, other):
+        return 'user mul'
+
+
+class UserMulTwice:
+    def __index__(self):
+        return 2
+
+    def __mul__(self, other):
+        return 'user twice mul'
+
+
+def times(count):
+    b = bytearray(b'a')
+    b *= count
+    return b
+
+
+def plus(other):
+    b = bytearray(b'a')
+    b += other
+    return b
+
+
+attempt('count sub', lambda: (bytearray(b'a') * Twice(), bytearray(b'a') * Twice(b'xyz'), times(Twice()), times(Inherits(b'x')), bytearray(b'a') * Inherits()))
+attempt('count sub left', lambda: Twice(b'q') * bytearray(b'a'))
+attempt('count sub both', lambda: (Twice(b'q') * Twice(b'r'), Twice(b'q') * 3, 3 * Twice(b'q'), Twice(b'a') + Twice(b'b')))
+attempt('count sub float', lambda: Twice(b'a') * 1.5)
+attempt('float count sub', lambda: 1.5 * Twice(b'a'))
+attempt('plain sub', lambda: bytearray(b'a') * Sub(b'x'))
+attempt('plain sub imul', lambda: times(Sub(b'x')))
+attempt('plain both', lambda: bytearray(b'a') * bytearray(b'x'))
+attempt('own rmul', lambda: (bytearray(b'a') * Mine(b'x'), times(Mine(b'x')), bytearray(b'a') * MineTwice(b'x'), times(MineTwice(b'x')), bytearray(b'a') * InheritsMine(b'x'), times(InheritsMine(b'x'))))
+attempt('own radd', lambda: (bytearray(b'a') + Mine(b'x'), plus(Mine(b'x')), bytearray(b'a') + InheritsMine(b'x'), b'a' + Mine(b'x'), b'a' * Mine(b'x'), 2 * Mine(b'x')))
+attempt('own left', lambda: (Mine(b'x') + bytearray(b'a'), Mine(b'x') * 2, type(Mine(b'x') * 2).__name__))
+attempt('shy mul', lambda: bytearray(b'a') * Shy(b'x'))
+attempt('shy imul', lambda: times(Shy(b'x')))
+attempt('shy count', lambda: (bytearray(b'a') * ShyTwice(b'x'), times(ShyTwice(b'x'))))
+attempt('shy add', lambda: (bytearray(b'a') + Shy(b'x'), plus(Shy(b'x'))))
+attempt('sequence counts', lambda: (bytearray(b'a') * TwiceBytes(b'x'), bytearray(b'a') * TwiceList([1]), bytearray(b'a') * TwiceText('x'), bytearray(b'a') * TwiceTuple((1,)), times(TwiceBytes(b'x')), times(TwiceList([1])), times(TwiceText('x'))))
+attempt('sequence first bytes', lambda: TwiceBytes(b'x') * bytearray(b'a'))
+attempt('sequence first list', lambda: TwiceList([1]) * bytearray(b'a'))
+attempt('sequence first text', lambda: TwiceText('x') * bytearray(b'a'))
+attempt('sequence by count', lambda: (b'a' * Twice(b'x'), [1] * Twice(b'x'), 'a' * Twice(b'x'), (1,) * Twice(b'x'), b'a' + Twice(b'x'), b'a' + Sub(b'x'), type(b'a' + Sub(b'x')).__name__))
+attempt('sequence by plain', lambda: 'a' * Sub(b'x'))
+attempt('forward only', lambda: bytearray(b'a') * Forward(b'x'))
+attempt('forward only imul', lambda: times(Forward(b'x')))
+attempt('forward only count', lambda: bytearray(b'a') * ForwardTwice(b'x'))
+attempt('forward only by count', lambda: (Twice(b'q') * Forward(b'x'), Twice(b'q') * ForwardTwice(b'xy'), Forward(b'x') * bytearray(b'a'), 2 * Forward(b'x')))
+attempt('forward only bytes', lambda: b'a' * Forward(b'x'))
+attempt('forward only bytes count', lambda: b'a' * ForwardTwice(b'x'))
+attempt('add only', lambda: (bytearray(b'a') + Adds(b'x'), plus(Adds(b'x')), b'a' + Adds(b'x'), Adds(b'x') + b'a'))
+attempt('bytes own', lambda: (bytearray(b'a') + MineBytes(b'x'), plus(MineBytes(b'x')), bytearray(b'a') * MineBytes(b'x'), times(MineBytes(b'x')), bytearray(b'a') + ShyBytes(b'x'), plus(ShyBytes(b'x'))))
+attempt('user mul', lambda: bytearray(b'a') * UserMul())
+attempt('user mul count', lambda: (bytearray(b'a') * UserMulTwice(), times(UserMulTwice()), UserMul() * bytearray(b'a')))
+attempt('views', lambda: (bytearray(b'a') + memoryview(b'x'), bytearray(b'a') + array.array('B', [65]), plus(memoryview(b'x'))))
+attempt('view count', lambda: bytearray(b'a') * memoryview(b'x'))
+attempt('view first', lambda: memoryview(b'x') * bytearray(b'a'))
+attempt('view first count', lambda: memoryview(b'x') * Twice(b'a'))
+attempt('sub index', lambda: (bytearray(b'abc')[Twice()], bytearray(b'abc')[Twice():], Sub(b'abc')[Inherits()]))
+
+# A pattern is text or bytes; a buffer that can change is no key to keep
+# a compiled pattern by, and a template with an escape in it is plain
+# bytes or text by the time it is joined.
+class Hashed(bytearray):
+    def __hash__(self):
+        return 1
+
+
+attempt('pattern bytearray', lambda: re.compile(bytearray(b'a')))
+attempt('pattern bytearray sub', lambda: re.sub(bytearray(b'a'), b'x', b'aba'))
+attempt('pattern bytearray search', lambda: re.search(bytearray(b'a'), b'aba'))
+attempt('pattern view', lambda: re.compile(memoryview(b'a')))
+attempt('pattern view sub', lambda: re.sub(memoryview(b'a'), b'x', b'aba'))
+attempt('pattern view of bytearray', lambda: re.compile(memoryview(bytearray(b'a'))))
+attempt('pattern hashed', lambda: re.compile(Hashed(b'a')))
+attempt('pattern list', lambda: re.compile(['a']))
+attempt('pattern dict', lambda: re.findall({}, 'a'))
+attempt('pattern set', lambda: re.split(set(), 'a'))
+attempt('pattern tuple', lambda: re.match(('a',), 'a'))
+attempt('pattern tuple of list', lambda: re.fullmatch((['a'],), 'a'))
+attempt('pattern int', lambda: re.search(3, 'a'))
+attempt('pattern none', lambda: re.compile(None))
+attempt('pattern float', lambda: re.finditer(1.5, 'a'))
+attempt('pattern subclasses', lambda: (re.compile(B(b'a')).pattern, re.compile(S('a')).pattern, re.sub(B(b'a'), b'x', b'aba'), re.sub(S('a'), 'x', 'aba'), re.search(S('a'), 'aba').group()))
+attempt('pattern subclass mixed', lambda: re.sub(B(b'a'), 'x', 'aba'))
+attempt('escape kinds', lambda: (re.escape('a.b'), re.escape(b'a.b'), re.escape(bytearray(b'a.b')), re.escape(memoryview(b'a.b')), re.escape(B(b'a.')), re.escape(S('a.'))))
+attempt('escape list', lambda: re.escape(['a']))
+attempt('escape int', lambda: re.escape(3))
+attempt('escape none', lambda: re.escape(None))
+attempt('escape tuple', lambda: re.escape((['a'],)))
+attempt('template escape view', lambda: re.sub('a', memoryview(b'\\n'), 'aba'))
+attempt('template escape bytearray', lambda: re.sub('a', bytearray(b'\\n'), 'aba'))
+attempt('template escape bytes', lambda: re.sub('a', b'\\n', 'aba'))
+attempt('template escape text', lambda: re.sub(b'a', '\\n', b'aba'))
+attempt('template escape text sub', lambda: re.sub(b'a', S('\\n'), b'aba'))
+attempt('template plain text sub', lambda: re.sub(b'a', S('n'), b'aba'))
+attempt('template escape bytes sub', lambda: re.sub('a', B(b'\\n'), 'aba'))
+attempt('template plain bytes sub', lambda: re.sub('a', B(b'n'), 'aba'))
+attempt('template escape ok', lambda: (re.sub(b'a', memoryview(b'\\n'), b'aba'), re.sub(b'a', bytearray(b'\\\\'), b'aba'), re.sub(b'(a)', bytearray(b'<\\1>'), bytearray(b'aba'))))
+attempt('template tuple of list', lambda: re.sub('a', (['x'],), 'aba'))
+attempt('template set', lambda: re.sub('a', set(), 'aba'))
+attempt('template tuple', lambda: re.sub('a', ('x',), 'aba'))
+attempt('template hashed', lambda: (re.sub(b'a', Hashed(b'x'), b'aba'), re.sub(b'(a)', Hashed(b'<\\1>'), b'aba')))
+
+
+# A class deriving from bytearray that says something of `*` or `+` itself
+# answers for what stands before the operator, as a number's class does;
+# `+=` makes an object of any class deriving from bytearray longer at
+# once, and `*=` on one that says something of `*` gives what `*` gives.
+class Deep(Mine):
+    def __radd__(self, other):
+        return 'deep radd'
+
+    def __rmul__(self, other):
+        return 'deep rmul'
+
+
+class Same(Mine):
+    pass
+
+
+def times_kept(b, count):
+    c = b
+    b *= count
+    return c is b, b, c
+
+
+def plus_kept(b, other):
+    c = b
+    b += other
+    return c is b, b, c
+
+
+attempt('left own same', lambda: (Mine(b'a') + Mine(b'x'), Mine(b'a') + Same(b'x'), Same(b'a') + Mine(b'x'), Deep(b'a') + Mine(b'x'), Mine(b'a') + Sub(b'x'), Forward(b'a') + Forward(b'x')))
+attempt('left own deeper', lambda: (Mine(b'a') + Deep(b'x'), Mine(b'a') * Deep(b'x'), times_kept(Mine(b'a'), Deep(b'x'))))
+attempt('left own count', lambda: (Mine(b'a') * 2, type(Mine(b'a') * 2).__name__, Adds(b'a') * 2, Adds(b'a') * Mine(b'x'), Forward(b'a') + Mine(b'x'), Sub(b'a') + Mine(b'x'), Sub(b'a') * Mine(b'x')))
+attempt('left own times same', lambda: Mine(b'a') * Mine(b'x'))
+attempt('left own times kin', lambda: Mine(b'a') * Same(b'x'))
+attempt('left own times above', lambda: Deep(b'a') * Mine(b'x'))
+attempt('left own times plain', lambda: Mine(b'a') * Sub(b'x'))
+attempt('left own times text', lambda: Mine(b'a') * 'x')
+attempt('left own times other', lambda: Mine(b'a') * Repeat())
+attempt('left own imul other', lambda: times_kept(Mine(b'a'), Repeat()))
+attempt('left own plus other', lambda: Mine(b'a') + Repeat())
+attempt('left own plus text', lambda: Mine(b'a') + 'x')
+attempt('left own iadd other', lambda: plus_kept(Mine(b'a'), Repeat()))
+attempt('left plain', lambda: (Sub(b'a') * Repeat(), Sub(b'a') + Repeat(), times_kept(Sub(b'a'), Repeat()), times_kept(Sub(b'a'), Mine(b'x'))))
+attempt('left plain iadd other', lambda: plus_kept(Sub(b'a'), Repeat()))
+attempt('imul kept', lambda: (times_kept(bytearray(b'a'), 2), times_kept(Sub(b'a'), 2), times_kept(bytearray(b'a'), True), times_kept(Mine(b'a'), 2), times_kept(Forward(b'a'), 2)))
+attempt('iadd kept', lambda: (plus_kept(bytearray(b'a'), b'x'), plus_kept(bytearray(b'a'), bytearray(b'x')), plus_kept(bytearray(b'a'), Sub(b'x')), plus_kept(bytearray(b'a'), memoryview(b'x')), plus_kept(bytearray(b'a'), array.array('B', [65])), plus_kept(bytearray(b'a'), array.array('H', [65]))))
+attempt('iadd kept sub', lambda: (plus_kept(Sub(b'a'), array.array('B', [65])), plus_kept(Sub(b'a'), Sub(b'x')), plus_kept(Sub(b'a'), Mine(b'x')), plus_kept(Mine(b'a'), b'x'), plus_kept(Mine(b'a'), Mine(b'x')), plus_kept(Mine(b'a'), Deep(b'x')), plus_kept(Forward(b'a'), b'x'), plus_kept(Adds(b'a'), b'x'), plus_kept(Adds(b'a'), Mine(b'x')), plus_kept(Sub(), Sub())))
+attempt('iadd asked', lambda: (plus_kept(bytearray(b'a'), Mine(b'x')), plus_kept(bytearray(b'a'), MineBytes(b'x'))))
+attempt('add buffers', lambda: (bytearray(b'a') + array.array('B', [65]), type(Sub(b'a') + array.array('B', [65])).__name__, bytearray(b'a') + array.array('H', [65])))
+attempt('add text', lambda: bytearray(b'a') + 'x')
+attempt('add list', lambda: Sub(b'a') + [1])
+attempt('add none', lambda: bytearray(b'a') + None)
+attempt('compiled flags', lambda: (re.compile(re.compile('a')).pattern, re.sub(re.compile('a'), 'x', 'aba'), re.compile(re.compile('a'), 0).pattern))
+attempt('compiled flags given', lambda: re.compile(re.compile('a'), re.I))
+attempt('compiled flags sub', lambda: re.sub(re.compile('a'), 'x', 'aba', flags=re.I))
+attempt('compiled flags search', lambda: re.search(re.compile(b'a'), b'aba', re.M))
