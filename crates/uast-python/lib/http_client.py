@@ -107,9 +107,12 @@ class HTTPResponse(io.BufferedIOBase):
         self.will_close = _UNKNOWN
 
     def close(self):
-        fp, self.fp = self.fp, None
-        if fp is not None:
-            fp.close()
+        try:
+            super().close()  # the stream itself, so that it reads closed
+        finally:
+            fp, self.fp = self.fp, None
+            if fp is not None:
+                fp.close()
 
     def isclosed(self):
         return self.fp is None

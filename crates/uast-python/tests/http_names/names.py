@@ -70,3 +70,25 @@ print(failed, repr(failed), failed.code, failed.reason, failed.headers, failed.r
       isinstance(failed, urllib.error.URLError), isinstance(failed, urllib.response.addinfourl))
 short = urllib.error.ContentTooShortError('too short', b'part')
 print(short, short.content, urllib.error.__all__)
+
+
+# A response closed is closed as a stream too, and its file with it.
+class Socket:
+    def __init__(self, data):
+        self.file = io.BytesIO(data)
+
+    def makefile(self, mode):
+        return self.file
+
+
+socket = Socket(b'payload')
+response = http.client.HTTPResponse(socket)
+print(response.closed, response.isclosed(), response.readable())
+response.close()
+print(response.closed, response.isclosed(), socket.file.closed)
+try:
+    with response:
+        pass
+except ValueError as e:
+    print('ValueError', e)
+response.close()

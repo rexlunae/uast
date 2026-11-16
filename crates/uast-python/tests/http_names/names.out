@@ -37,3 +37,6 @@ ValueError I/O operation on closed file
 <urlopen error no route> no route True f
 HTTP Error 404: Not Found <HTTPError 404: 'Not Found'> 404 Not Found {'a': 'b'} b'body' http://example.org/x True True
 <urlopen error too short> b'part' ['URLError', 'HTTPError', 'ContentTooShortError']
+False False True
+True True True
+ValueError I/O operation on closed file.
