@@ -475,15 +475,80 @@ the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
 
-### 2.4 Views and text (tranches 3 and 4, proposed)
+### 2.4 Views (tranche 3, proposed)
 
-A pointer parameter `p` and an integer parameter `n` are a view when
-every access through `p` is at an index proven less than `n` (an index
-that is the variable of a loop bounded by `n`, or a constant below a
-checked `n`) and every call passes an array or view with its own length,
-or a pointer with a length the same rules connect. The evidence is a
-bounds proof, not a naming pattern (`len`, `size`, `count` mean nothing
-to the analysis).
+A pointer used to reach *several* values of one type, one after another,
+is a reference to a **run**: `TypeDefinition::Run { element }`, as many
+elements as the value has, the count being part of the value and not of
+the type. A run is only ever the target of an `Access`:
+
+| Access to a run | Meaning | Rust |
+|---|---|---|
+| `Borrowed { mutable: false }` | reads the elements another variable holds | `&[T]` |
+| `Borrowed { mutable: true }` | reads and writes them | `&mut [T]` |
+| `Owned` | the one holder of elements it allocated | `Vec<T>` |
+
+`Projection::Index` after `Projection::Target` reaches one element.
+An index outside the run stops the program, where the source read or
+wrote outside the object and left the behavior undefined. That check
+replaces any proof about indices: **no bound is inferred**, and a length
+parameter beside the pointer (`n`, `len`, `count` mean nothing to the
+analysis) is left as the integer it is.
+
+What has to be shown instead is that the run the reference is given is
+the whole object the source's pointer pointed into, so that an index the
+source could use with defined behavior is in the run:
+
+- **A view parameter** is a pointer parameter with a declared element
+  type whose every use is: a load or store of one part of an element at
+  `p + i * size + c` (`size` the element's size, `c` a constant, `i` any
+  integer expression); a pass, at no offset, to another view parameter of
+  the same element; or a test against null. It is not assigned, released,
+  stored or returned, and its function is not in `Claims::exported` (an
+  unseen caller has no count to give).
+- **Every call** passes it, at no offset: the address of a variable that
+  is an array of the element (a run of the array's length), the address
+  of a variable that is one element (a run of one), a view parameter of
+  the caller, an owned run, or null (which makes it nullable). A pointer
+  into the middle of an array is not passed as a view: the source could
+  then use a negative index with defined behavior, which a run starting
+  there has no element for. Such a parameter stays an address.
+- The same alias rules as for references to one value hold: a variable
+  lent as a run is named nowhere else in the call, and two views of one
+  function of which one writes are not given overlapping runs.
+
+A parameter that is only read and written at constant offsets within one
+value stays the reference to one value of §2.2.
+
+**An owned run** is a variable bound once to what a call with an
+allocating role returned, whose declared target is the element. The
+count is the bytes asked for divided by the element's size, computed as
+the source computed the bytes (so a product that wraps gives the count
+the source's allocation had room for); the size arguments are evaluated
+where the call was, once. Its uses are those of an owner (§2.3): indexed
+loads and stores, lending as a view, release, return, being passed to a
+parameter that takes. The new elements are zero. A call with the
+zeroing role is the same, the count being the product of its two
+arguments over the element's size.
+
+**Growth.** `MemoryRole::Resizes { pointer, size }` (C's `realloc`) is a
+call that ends the run it is passed and returns one of `size` bytes whose
+first elements are those of the old one. Where its result is assigned to
+the variable it was passed (`p = resize(p, bytes)`), the owned run is
+resized in place: `Statement`-level intent `Resize`, `Vec::resize` in
+Rust, new elements zero. Any other use of the result (bound to another
+variable, tested before it replaces the first) is not followed, and the
+variable stays an address.
+
+Rendering: `Borrow` of an array's place typed as a run is `&a[..]` or
+`&mut a[..]`; of one value, `core::slice::from_ref` / `from_mut`; of an
+owned run's target, `&v[..]` / `&mut v[..]`. `Own` of `Repeat { value,
+count }` is `vec![value; count]`. An element is `p[i as usize]`.
+
+Order of work: (a) the run type and view parameters over arrays and
+single values; (b) owned runs; (c) growth.
+
+### 2.4b Terminated text (tranche 4, proposed)
 
 A pointer to 8-bit elements is a terminated view when the program reads
 it only up to and including its first zero and every source is a
