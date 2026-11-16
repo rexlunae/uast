@@ -4,6 +4,7 @@
 //! dynamic layer of `uast-semantic` ([`lower`]), and run by `uast-eval` with
 //! a native standard library ([`RustHost`]).
 
+mod bridges;
 mod error;
 mod held_type;
 mod ir;
@@ -17,6 +18,7 @@ mod source_file;
 mod source_tree;
 mod syntax;
 
+pub use bridges::bridges;
 pub use error::Error;
 pub use library::{
     Finished, Metadata, Ran, RealSystem, Run, RustHost, System, default_cfg, run, run_source,
