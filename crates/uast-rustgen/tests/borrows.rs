@@ -10,6 +10,12 @@ use std::{fs, path::Path, process::Command};
 use uast_core::{ByteOrder, Span};
 use uast_semantic::*;
 
+/// Makes the references of `program` that `claims` and its uses allow.
+fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    program.claims = claims.clone();
+    program.infer_references()
+}
+
 fn e(kind: ExpressionKind) -> Expression {
     Expression::new(kind, Span::EMPTY)
 }
@@ -294,7 +300,7 @@ fn addresses_of_variables_become_references() {
     program.check().expect("checks");
     assert_eq!(evaluated(&program), 27);
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![], "every pointer is a reference");
     program.check().expect("still checks");
     let access = |function: &str, index: usize| {
@@ -568,7 +574,7 @@ fn bytes_in_another_order_stay_behind_an_address() {
     program.check().expect("checks");
     assert_eq!(evaluated(&program), 3);
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     for function in ["read", "write"] {
         assert!(
@@ -652,7 +658,7 @@ fn a_part_of_overlapping_fields_stays_behind_an_address() {
     program.check().expect("checks");
     assert_eq!(evaluated(&program), 16);
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     assert!(
         fallbacks
@@ -894,7 +900,7 @@ fn an_allocation_with_a_side_effecting_argument_is_not_an_owner() {
     ));
     run.body.push(ret(name("result")));
     program.check().expect("checks");
-    program.infer_references(&claims);
+    infer(&mut program, &claims);
     assert!(
         matches!(bound_type(&program, "run", "p"), Some(ValueType::Pointer)),
         "p stays an address when its allocation has a side effect"
@@ -928,7 +934,7 @@ fn a_release_taking_the_owner_not_first_still_releases_it() {
         .unwrap();
     run.body.push(ret(name("result")));
     program.check().expect("checks");
-    program.infer_references(&claims);
+    infer(&mut program, &claims);
     let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
         panic!("p is still an address: the release was not seen");
     };
@@ -968,7 +974,7 @@ fn what_one_allocation_returned_is_owned() {
     program.functions[1].body.push(ret(name("result")));
     program.check().expect("checks");
 
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
@@ -1008,8 +1014,9 @@ fn an_allocation_without_the_evidence_stays_an_address() {
         value: call("dispose", vec![name("p")]),
     };
     let inferred = |mut program: Program, claims: &Claims| {
+        let claims = claims.clone();
         program.check().expect("checks");
-        let fallbacks = program.infer_references(claims);
+        let fallbacks = infer(&mut program, &claims);
         program.check().expect("still checks");
         (program, fallbacks)
     };
@@ -1188,7 +1195,7 @@ fn a_function_that_returns_its_owner_gives_it() {
         ],
     ));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     assert_eq!(evaluated(&program), 27);
@@ -1222,7 +1229,7 @@ fn a_function_that_returns_its_owner_gives_it() {
         vec![bind("q", POINTER, call("make", vec![])), ret(name("q"))],
     ));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     assert_eq!(bound_type(&program, "make", "p"), Some(POINTER));
     assert!(
@@ -1257,7 +1264,7 @@ fn a_function_that_releases_what_it_is_passed_takes_it() {
         ret(name("r")),
     ]));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     assert_eq!(evaluated(&program), 27);
@@ -1283,7 +1290,7 @@ fn a_function_that_releases_what_it_is_passed_takes_it() {
         ret(read()),
     ]));
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     program.check().expect("still checks");
     assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
     assert!(
@@ -1383,7 +1390,7 @@ fn an_owner_that_may_hold_nothing_is_given_and_taken() {
         .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
 
     program.check().expect("checks");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer(&mut program, &claims);
     assert_eq!(fallbacks, vec![]);
     program.check().expect("still checks");
     assert_eq!(evaluated(&program), 27);
@@ -1434,7 +1441,7 @@ fn a_role_names_its_arguments_by_index() {
         );
         claims.roles.insert("obtain".into(), role);
         program.check().expect("checks");
-        program.infer_references(&claims);
+        infer(&mut program, &claims);
         program.check().expect("still checks");
         bound_type(&program, "run", "p") != Some(POINTER)
     };

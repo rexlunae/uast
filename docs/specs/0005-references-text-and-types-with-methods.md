@@ -188,13 +188,16 @@ A role is the one claim nothing in the program can confirm: it says what
 code outside the program does. A frontend states one only of a function
 its language defines the meaning of.
 
-Undecided: whether declared targets should instead be part of the program
-(a `Pointer` that names its target). That is the better home, and it is a
-breaking change to `ValueType`; see §5.
+The claims are part of the program (`Program::claims`), so that a
+program read back from its serialized form still says what its source
+declared. A `Pointer` that names its target in `ValueType` itself would
+be a breaking change to every match on it, and is not made; see §5.
 
 ### 2.2 Borrowed references (tranche 1, implemented)
 
-`Program::infer_references(&Claims) -> Vec<Fallback>`.
+`Program::infer_references() -> Vec<Fallback>`, which reads
+`Program::claims`: what the source declares is kept with the program
+(a field with a serde default, so programs written before it still read).
 
 **Candidates.** A parameter of type `Pointer` with a claimed target that
 has a layout; and a variable bound once to the `Address` of a variable of
@@ -518,9 +521,10 @@ reading both crates, not yet from building it.
   must change. There is no switch to turn the inference off in
   `COptions`, because adding a field there breaks callers that build it
   field by field.
-- **Q2. Declared targets in the program.** `Claims` is outside the
-  `Program`, so it is not serialized with it. Making `Pointer` name its
-  target is the durable form and breaks every match on `ValueType`.
+- **Q2. Declared targets in the program (decided).** `Claims` is a
+  field of `Program` with a serde default, so it is serialized with it
+  and no program built with `..Program::default()` changes. `Pointer`
+  does not name its target: that would break every match on `ValueType`.
 - **Q3. Methods by inference.** Whether a C function whose first
   parameter is a reference to a record defined in the same file should be
   grouped as a method of it. The grouping changes no behavior, so it is

@@ -51,6 +51,7 @@ impl MachineTranslation {
             declarations: translator.declarations.into_values().collect(),
             types: translator.data.types,
             globals: translator.data.globals,
+            ..Program::default()
         })
     }
 
@@ -87,6 +88,7 @@ impl MachineTranslation {
             declarations: translator.declarations.into_values().collect(),
             types: translator.data.types,
             globals: translator.data.globals,
+            ..Program::default()
         };
         (program, failed)
     }

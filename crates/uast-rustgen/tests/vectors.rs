@@ -465,6 +465,7 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
         declarations: vec![],
         types: vec![],
         globals,
+        ..Program::default()
     };
     if let Err(errors) = program.check() {
         panic!("{errors:?}");

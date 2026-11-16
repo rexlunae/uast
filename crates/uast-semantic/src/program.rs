@@ -20,6 +20,11 @@ pub struct Program {
     /// Variables that exist for the whole run.
     #[serde(default)]
     pub globals: Vec<Global>,
+    /// What the source declares of the program's addresses that a
+    /// [`Pointer`](ValueType::Pointer) does not say, for
+    /// [`infer_references`](Self::infer_references) to check.
+    #[serde(default)]
+    pub claims: crate::Claims,
 }
 
 impl Program {
@@ -220,8 +225,9 @@ impl Program {
     ///
     /// The program must pass [`check`](Self::check) before, and passes it
     /// after: were the result not to, nothing is changed.
-    pub fn infer_references(&mut self, claims: &crate::Claims) -> Vec<crate::Fallback> {
-        crate::references::infer(self, claims)
+    pub fn infer_references(&mut self) -> Vec<crate::Fallback> {
+        let claims = self.claims.clone();
+        crate::references::infer(self, &claims)
     }
 
     fn simplify_bodies(&mut self) {

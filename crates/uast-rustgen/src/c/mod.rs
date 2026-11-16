@@ -214,7 +214,8 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             kind: DeclarationKind::Constant,
         });
     }
-    let program = Program {
+    let mut program = Program {
+        claims: uast_semantic::Claims::default(),
         functions: unit.functions,
         body: vec![],
         declarations,
@@ -284,11 +285,13 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
     if unit.entry.is_none() {
         claims.exported = unit.exported.iter().cloned().collect();
     }
+    // What the C declarations say of the program's pointers, for
+    // `Program::infer_references` to check.
+    program.claims = claims;
     Ok(Lowered {
         program,
         exported: unit.exported,
         entry: unit.entry,
-        claims,
         positions,
     })
 }

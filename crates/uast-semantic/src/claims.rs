@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a frontend states about a program's addresses that a
-/// [`Pointer`](ValueType::Pointer) does not say. Nothing here is trusted:
+/// [`Pointer`](ValueType::Pointer) does not say, kept with the program
+/// ([`Program::claims`](crate::Program::claims)). Nothing here is trusted:
 /// [`Program::infer_references`](crate::Program::infer_references) checks
 /// every claim against the program before acting on it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

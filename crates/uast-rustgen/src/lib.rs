@@ -145,7 +145,7 @@ pub fn compile_c_set_crate_with<S: CSourceSet + ?Sized>(
     let mut lowered = c::lower_with(files, options.externs_from_use)?;
     // The pointers the program uses as references to one value become
     // references; the rest stay addresses.
-    lowered.program.infer_references(&lowered.claims);
+    lowered.program.infer_references();
     let mut krate = crate_lowering::lower(
         &lowered.program,
         &crate_lowering::Shape {
@@ -226,6 +226,6 @@ pub fn lower_c_set<S: CSourceSet + ?Sized>(
     files: &mut S,
 ) -> Result<(uast_semantic::Program, Option<String>), Error> {
     let mut lowered = c::lower(files)?;
-    lowered.program.infer_references(&lowered.claims);
+    lowered.program.infer_references();
     Ok((lowered.program, lowered.entry))
 }

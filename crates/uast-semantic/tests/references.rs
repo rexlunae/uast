@@ -3,6 +3,12 @@
 use uast_core::{ByteOrder, Span};
 use uast_semantic::*;
 
+/// Makes the references of `program` that `claims` and its uses allow.
+fn infer_with(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    program.claims = claims.clone();
+    program.infer_references()
+}
+
 fn e(kind: ExpressionKind) -> Expression {
     Expression::new(kind, Span::EMPTY)
 }
@@ -127,7 +133,7 @@ fn infer(functions: Vec<Function>, exported: &[&str]) -> (Program, Vec<Fallback>
         ..Program::default()
     };
     program.check().expect("checks before");
-    let fallbacks = program.infer_references(&claims);
+    let fallbacks = infer_with(&mut program, &claims);
     program.check().expect("checks after");
     (program, fallbacks)
 }
@@ -417,7 +423,7 @@ fn a_pointer_with_no_stated_target_stays_an_address() {
         ..Program::default()
     };
     let before = program.clone();
-    let fallbacks = program.infer_references(&Claims::default());
+    let fallbacks = infer_with(&mut program, &Claims::default());
     assert_eq!(
         fallbacks,
         vec![Fallback {
@@ -530,7 +536,7 @@ fn the_address_past_an_array_stays_an_address() {
         let mut claims = Claims::default();
         claims.targets.insert("read".into(), vec![Some(I32)]);
         program.check().expect("checks before");
-        let fallbacks = program.infer_references(&claims);
+        let fallbacks = infer_with(&mut program, &claims);
         program.check().expect("checks after");
         (program, fallbacks)
     };
