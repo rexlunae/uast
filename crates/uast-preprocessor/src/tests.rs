@@ -177,10 +177,39 @@ fn line_directives_renumber_the_lines_after_them() {
          e 7 \"z.c\"\nh 1 \"h.h\"\nf 9 \"z.c\"\ng 50 \"z.c\""
     );
     assert_eq!(out.line_marks.len(), 5);
-    let main = out.paths().position(|p| p == Path::new("main.c")).unwrap() as u32;
+}
+
+/// Each reading of a file numbers its lines by its own directives: a
+/// header read twice with a different `N`, and with a `#line` only the
+/// second reading takes. A `#line` made by macros, and directives that
+/// go on to more lines, counted from their first line as clang counts
+/// (gcc gives 10, 20 and 30 for `a`, `b` and `c`). A name's escapes are
+/// decoded. All as clang's `-E` gives them.
+#[test]
+fn each_reading_of_a_file_follows_its_own_line_directives() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "#define N 10\n#include \"h.h\"\n#undef N\n#define N 20\n#include \"h.h\"\n\
+                 #define F \"virt.c\"\n#line 10 F\nv __LINE__ __FILE__\n\
+                 #line 10 \\\n\na __LINE__\n#line 2\\\n0\nb __LINE__\n\
+                 #line 30 /* a\n b */\nc __LINE__\n\
+                 #line 5 \"a\\tb\\040c\\\\d.c\"\nd __FILE__ __LINE__\n",
+            ),
+            (
+                "h.h",
+                "#line N\nh __LINE__\n#if N == 20\n#line 70 \"late.h\"\n#endif\n\
+                 i __LINE__ __FILE__\n",
+            ),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
     assert_eq!(
-        LineMark::presumed(&out.line_marks, main, 15),
-        (50, Some(Rc::from("z.c")))
+        out.text,
+        "h 10\ni 14 \"h.h\"\nh 20\ni 71 \"late.h\"\nv 10 \"virt.c\"\na 11\nb 21\nc 31\n\
+         d \"a\\011b c\\\\d.c\" 5"
     );
 }
 
