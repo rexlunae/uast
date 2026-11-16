@@ -946,8 +946,8 @@ fn values(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
         return Ok(held);
     }
     let class = class_name(i, v);
-    let elements = match i.elements(v) {
-        Ok(elements) => elements,
+    let mut steps = match i.steps(v) {
+        Ok(steps) => steps,
         // That it gives no elements at all, not an error one of them
         // raised as it was made.
         Err(e)
@@ -962,9 +962,11 @@ fn values(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
         }
         Err(e) => return Err(e),
     };
-    let mut out = Vec::with_capacity(elements.len());
-    for element in &elements {
-        match u8::try_from(crate::library::sys_module::index(i, element)?) {
+    // Each element is read as a byte as it is given: reading it may
+    // change what is yet to come.
+    let mut out = vec![];
+    while let Some(element) = i.step(&mut steps)? {
+        match u8::try_from(crate::library::sys_module::index(i, &element)?) {
             Ok(byte) => out.push(byte),
             Err(_) => return Err(fail(i, ErrorKind::Value, "bytes must be in range(0, 256)")),
         }

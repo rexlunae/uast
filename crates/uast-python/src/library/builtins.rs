@@ -446,7 +446,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("sum", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
             let mut total = opt(&a, 1, "start").unwrap_or(Value::Int(0));
-            for v in i.elements(&it)? {
+            // Each element is added as it is given: adding may change
+            // what is yet to come.
+            let mut steps = i.steps(&it)?;
+            while let Some(v) = i.step(&mut steps)? {
                 total = i.binary(BinaryOp::Add, &total, &v)?;
             }
             Ok(total)
@@ -458,7 +461,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "any",
         native("any", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
-            for v in i.elements(&it)? {
+            // No further than the first that is true: the rest is not
+            // asked for.
+            let mut steps = i.steps(&it)?;
+            while let Some(v) = i.step(&mut steps)? {
                 if i.truth(&v)? {
                     return Ok(Value::Bool(true));
                 }
@@ -470,7 +476,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "all",
         native("all", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
-            for v in i.elements(&it)? {
+            // No further than the first that is false.
+            let mut steps = i.steps(&it)?;
+            while let Some(v) = i.step(&mut steps)? {
                 if !i.truth(&v)? {
                     return Ok(Value::Bool(false));
                 }
@@ -1927,7 +1935,10 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     }
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
-        for e in i.elements(v)? {
+        // Each element is put in as it is given: hashing it may change
+        // what is yet to come.
+        let mut steps = i.steps(v)?;
+        while let Some(e) = i.step(&mut steps)? {
             let e = i.key_for(&e, &elements)?;
             if elements.insert(e.clone(), Value::None).is_err() {
                 return Err(i.fault(Fault::NoKey { key: e }));
@@ -1965,23 +1976,30 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
             }
         }
         other => {
-            for pair in i.elements(other)? {
-                let parts = i.elements(&pair)?;
-                if parts.len() != 2 {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Value,
-                        "dictionary update sequence element has the wrong length",
-                    ));
-                }
-                let key = i.key_for(&parts[0], out)?;
-                if out.insert(key.clone(), parts[1].clone()).is_err() {
+            let mut steps = i.steps(other)?;
+            while let Some(given) = i.step(&mut steps)? {
+                let (key, value) = pair(i, &given)?;
+                let key = i.key_for(&key, out)?;
+                if out.insert(key.clone(), value).is_err() {
                     return Err(i.fault(Fault::NoKey { key }));
                 }
             }
         }
     }
     Ok(())
+}
+
+/// The key and the value an element of a sequence of pairs gives.
+pub(crate) fn pair(i: &mut Interpreter, given: &Value) -> Result<(Value, Value), Exception> {
+    let mut parts = i.elements(given)?;
+    match (parts.pop(), parts.pop(), parts.is_empty()) {
+        (Some(value), Some(key), true) => Ok((key, value)),
+        _ => Err(fail(
+            i,
+            ErrorKind::Value,
+            "dictionary update sequence element has the wrong length",
+        )),
+    }
 }
 
 fn dict(i: &mut Interpreter, a: Arguments) -> Outcome {
@@ -2394,14 +2412,16 @@ fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
             format!("{name} expected at least 1 argument, got 0"),
         ));
     }
-    let items = if a.positional.len() == 1 {
-        i.elements(&a.positional[0])?
+    // Each element is weighed as it is given: its key and the comparison
+    // may change what is yet to come.
+    let mut steps = if a.positional.len() == 1 {
+        i.steps(&a.positional[0])?
     } else {
-        a.positional.clone()
+        Steps::Elements(a.positional.clone().into_iter())
     };
     let key = a.keyword("key").cloned();
     let mut best: Option<(Value, Value)> = None;
-    for v in items {
+    while let Some(v) = i.step(&mut steps)? {
         let k = match &key {
             Some(Value::None) | None => v.clone(),
             Some(f) => i.call(f, Arguments::new(vec![v.clone()]))?,

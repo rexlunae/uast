@@ -1180,7 +1180,8 @@ fn dict_fromkeys(
     let keys = crate::library::helpers::arg(i, &a, 0, "iterable")?;
     let value = crate::library::helpers::opt(&a, 1, "value").unwrap_or(Value::None);
     let mut out = uast_eval::Map::data();
-    for key in i.elements(&keys)? {
+    let mut steps = i.steps(&keys)?;
+    while let Some(key) = i.step(&mut steps)? {
         let key = i.key_for(&key, &out)?;
         if out.insert(key.clone(), value.clone()).is_err() {
             return Err(i.fault(uast_eval::Fault::NoKey { key }));
