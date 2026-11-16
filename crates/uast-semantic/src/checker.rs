@@ -18,6 +18,9 @@ struct Checker<'a> {
     loops: Vec<Option<String>>,
     analysis: Analysis,
     errors: Vec<Diagnostic>,
+    /// Whether the name being checked is where a reference is reached or
+    /// compared with the zero of its type, the uses that do not copy it.
+    reaching: bool,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
@@ -32,6 +35,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
             references: vec![],
         },
         errors: vec![],
+        reaching: false,
     };
     for f in &program.functions {
         if f.name.is_empty()
@@ -118,6 +122,9 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         c.scopes.push(HashMap::new());
         for p in &f.parameters {
             c.declare(&p.name, p.value_type, p.span);
+            if c.owned(p.value_type) {
+                c.held(&p.name, &f.body, p.span);
+            }
         }
         c.block(&f.body, Some(f.return_type), false);
         if f.return_type != ValueType::Unit && FallThrough::falls_off(&f.body) {
@@ -370,6 +377,32 @@ impl<'a> Checker<'a> {
         self.error(span, &format!("{ty:?} is not a reference to an access"));
         None
     }
+    /// Holds the owner `name`, bound at `span` before `rest`, to being moved
+    /// out once at most on any path and not used after.
+    fn held(&mut self, name: &str, rest: &[Statement], span: Span) {
+        let rooted = |e: &Expression| match &e.kind {
+            ExpressionKind::Name(n) => n == name,
+            ExpressionKind::Address(place) | ExpressionKind::Borrow { place, .. } => {
+                place.root == name
+            }
+            _ => false,
+        };
+        let moves = |e: &Expression| matches!(&e.kind, ExpressionKind::Move { place } if place.root == name);
+        let named = |n: &str| n == name;
+        if crate::life::Life::after(rest, &moves, &rooted, &named).is_none() {
+            self.error(
+                span,
+                "an owner is moved once at most on any path, outside loops, and not used after",
+            );
+        }
+    }
+    /// Whether `ty` is a reference that owns what it reaches.
+    fn owned(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Reference(id) if matches!(
+            self.program.definition(id),
+            Some(TypeDefinition::Access { hold: Hold::Owned, .. })
+        ))
+    }
     /// The type of the variable `name`, when it is in scope.
     fn root_type(&self, name: &str) -> Option<ValueType> {
         self.scopes
@@ -506,7 +539,7 @@ impl<'a> Checker<'a> {
         if scoped {
             self.scopes.push(HashMap::new());
         }
-        for statement in body {
+        for (at, statement) in body.iter().enumerate() {
             match statement {
                 Statement::Let {
                     name,
@@ -522,6 +555,9 @@ impl<'a> Checker<'a> {
                             self.error(*span, "binding annotation does not match initializer");
                         }
                         self.declare(name, value_type.unwrap_or(actual), *span);
+                        if self.owned(value_type.unwrap_or(actual)) {
+                            self.held(name, &body[at + 1..], *span);
+                        }
                     }
                 }
                 Statement::Set { place, value, span } => {
@@ -667,7 +703,17 @@ impl<'a> Checker<'a> {
                     ty
                 }
             }),
-            ExpressionKind::Name(name) => self.lookup(name, expression.span),
+            ExpressionKind::Name(name) => {
+                let reaching = std::mem::take(&mut self.reaching);
+                let ty = self.lookup(name, expression.span)?;
+                if !reaching && self.owned(ty) {
+                    self.error(
+                        expression.span,
+                        "an owner is not copied: it is reached, or what it reaches is borrowed",
+                    );
+                }
+                Some(ty)
+            }
             ExpressionKind::Call {
                 function,
                 arguments,
@@ -731,6 +777,22 @@ impl<'a> Checker<'a> {
                     // float, or a float's truncated and cut to the width.
                     (T::Boolean | T::Integer | T::Fixed { .. }, T::Float) => true,
                     (T::Float, T::Integer | T::Fixed { .. }) => true,
+                    // A reference that is never null, as one that may be.
+                    (T::Reference(from), T::Reference(to)) => matches!(
+                        (self.program.definition(from), self.program.definition(to)),
+                        (
+                            Some(TypeDefinition::Access {
+                                target: have,
+                                hold: held,
+                                nullable: false,
+                            }),
+                            Some(TypeDefinition::Access {
+                                target: want,
+                                hold: wanted,
+                                nullable: true,
+                            }),
+                        ) if have == want && held == wanted
+                    ),
                     _ => false,
                 };
                 if !allowed {
@@ -819,8 +881,31 @@ impl<'a> Checker<'a> {
                 Some(*value_type)
             }
             ExpressionKind::Target { reference } => {
+                self.reaching = matches!(reference.kind, ExpressionKind::Name(_));
                 let ty = self.expression(reference)?;
                 Some(self.access(ty, expression.span)?.0)
+            }
+            ExpressionKind::Move { place } => {
+                let ty = self.place(place, expression.span)?;
+                if !self.owned(ty) || !place.path.is_empty() {
+                    self.error(
+                        expression.span,
+                        "only a variable that owns its value is moved out of",
+                    );
+                }
+                Some(ty)
+            }
+            ExpressionKind::Own { value, value_type } => {
+                self.check_type(*value_type, expression.span);
+                let (target, hold, _) = self.access(*value_type, expression.span)?;
+                if hold != Hold::Owned {
+                    self.error(
+                        expression.span,
+                        "a new value is held by an owner, not by a borrow",
+                    );
+                }
+                self.expect(value, target);
+                Some(*value_type)
             }
             ExpressionKind::Borrow { place, value_type } => {
                 self.check_type(*value_type, expression.span);
@@ -835,7 +920,13 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let (target, hold, _) = self.access(*value_type, expression.span)?;
-                let Hold::Borrowed { mutable } = hold;
+                let Hold::Borrowed { mutable } = hold else {
+                    self.error(
+                        expression.span,
+                        "a borrow is of a place; an owner is made with a new value",
+                    );
+                    return Some(*value_type);
+                };
                 if mutable && read_only {
                     self.error(
                         expression.span,
@@ -976,8 +1067,14 @@ impl<'a> Checker<'a> {
                 Some(ty)
             }
             ExpressionKind::Binary { op, left, right } => {
+                let test = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
+                let zero = |e: &Expression| matches!(e.kind, ExpressionKind::Zero(_));
+                let named = |e: &Expression| matches!(e.kind, ExpressionKind::Name(_));
+                self.reaching = test && named(left) && zero(right);
                 let a = self.expression(left);
+                self.reaching = test && named(right) && zero(left);
                 let b = self.expression(right);
+                self.reaching = false;
                 let (Some(a), Some(b)) = (a, b) else {
                     return None;
                 };
@@ -1165,6 +1262,8 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Field { .. }
         | ExpressionKind::Index { .. }
         | ExpressionKind::Target { .. }
+        | ExpressionKind::Own { .. }
+        | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }

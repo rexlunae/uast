@@ -10,6 +10,14 @@ pub enum Hold {
     /// reads or writes the value; while one that is not `mutable` is in use
     /// nothing writes it, through this reference or any other way.
     Borrowed { mutable: bool },
+    /// The value belongs to the reference and to nothing else: it comes
+    /// into being where an [`Own`](crate::ExpressionKind::Own) makes it and
+    /// its life ends when the variable holding the reference goes out of
+    /// scope. The reference is not copied; what it reaches is lent out by
+    /// a [`Borrow`](crate::ExpressionKind::Borrow). This is the intent of a
+    /// pointer in C, C++ or Pascal that holds what one allocation returned
+    /// until it is released, of C++'s `unique_ptr`, and of Rust's `Box`.
+    Owned,
 }
 
 impl Hold {
@@ -17,6 +25,7 @@ impl Hold {
     pub fn writes(self) -> bool {
         match self {
             Hold::Borrowed { mutable } => mutable,
+            Hold::Owned => true,
         }
     }
 }

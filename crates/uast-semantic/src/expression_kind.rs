@@ -24,7 +24,8 @@ pub enum ExpressionKind {
     /// narrowing and extends by the source's signedness when widening; a Boolean
     /// becomes 0 or 1 and a `Fixed` or `Integer` becomes a Boolean by being nonzero;
     /// an `Integer` must fit the `Fixed` it becomes; a `Pointer` and a `Fixed` trade
-    /// bits.
+    /// bits. A reference to an access that is never null becomes the one of the
+    /// same target and hold that may be null, still reaching its value.
     Convert {
         to: ValueType,
         value: Box<Expression>,
@@ -181,10 +182,27 @@ pub enum ExpressionKind {
     Target {
         reference: Box<Expression>,
     },
+    /// A reference of `value_type` (a `Reference` to an owned
+    /// [`Access`](crate::TypeDefinition::Access)) that reaches a new value,
+    /// `value`, of the access's target, which nothing else reaches: what
+    /// an allocation that is then filled in is in C, `new T(...)` held by
+    /// a `unique_ptr` in C++, `Box::new` in Rust.
+    Own {
+        value: Box<Expression>,
+        value_type: ValueType,
+    },
+    /// The owner the variable `place` holds, taken out of it: the variable
+    /// holds nothing after, and is not used again. Evaluated for nothing
+    /// else, it ends the life of the value there: what a release is in C
+    /// or Pascal, `delete` in C++, `drop` in Rust.
+    Move {
+        place: Place,
+    },
     /// A reference of `value_type` (a `Reference` to a borrowed
     /// [`Access`](crate::TypeDefinition::Access)) that reaches `place`, for
     /// as long as the reference is used. The place's type is the access's
-    /// target.
+    /// target. A reference that may be null, borrowed from the target of
+    /// a reference that may be null, is null where that one is.
     Borrow {
         place: Place,
         value_type: ValueType,

@@ -491,6 +491,15 @@ impl Lowering {
             S::Assert { condition } => S::Assert {
                 condition: self.expression(&condition).0,
             },
+            // A move evaluated for nothing ends the life of the owner, so
+            // its block goes with it: `Own` persisted that block, which no
+            // frame ends, so nothing else would free it.
+            S::Evaluate { value } if is_release(&value) => {
+                let (address, _, _) = self.released(&value).expect("just checked for it");
+                S::Evaluate {
+                    value: call(O::Free, vec![address], value.span),
+                }
+            }
             S::Evaluate { value } => S::Evaluate {
                 value: self.expression(&value).0,
             },
@@ -552,6 +561,18 @@ impl Lowering {
                 call(O::Persist, vec![self.owned(value, ty, fresh, span)], span)
             }
             _ => value,
+        }
+    }
+
+    /// The address of the owner a release moves out of, when `e` is one:
+    /// a move evaluated for nothing ends the life of the value there, so
+    /// its block is the one to free.
+    fn released(&mut self, e: &Expression) -> Option<Lowered> {
+        match &e.kind {
+            K::Move { place } if place.path.is_empty() => {
+                Some(self.expression(&name(&place.root, e.span)))
+            }
+            _ => None,
         }
     }
 
@@ -786,6 +807,9 @@ impl Lowering {
                             value: Box::new(value),
                         }),
                     },
+                    // A reference that may be null holds the address the
+                    // one that is never null held.
+                    to if self.access_target(to).is_some() => value,
                     to => rebuilt(K::Convert {
                         to,
                         value: Box::new(value),
@@ -918,6 +942,32 @@ impl Lowering {
                     false,
                 ),
             },
+            // An owner moved out of its variable is the address it held.
+            K::Move { place } => {
+                let held = Expression::new(K::Name(place.root.clone()), span);
+                self.expression(&held)
+            }
+            // A new value an owner holds is a block of its own that no
+            // frame ends.
+            K::Own { value, value_type } => {
+                let (value, _, _) = self.expression(value);
+                match self.access_target(*value_type) {
+                    Some(target) => (
+                        call(
+                            O::Persist,
+                            vec![self.build(target, vec![(0, target, value)], span)],
+                            span,
+                        ),
+                        Some(*value_type),
+                        false,
+                    ),
+                    None => (
+                        unsupported("a new value for what is not an owner", span),
+                        Some(*value_type),
+                        false,
+                    ),
+                }
+            }
             K::Target { reference } => {
                 let (address, ty, _) = self.expression(reference);
                 match ty.and_then(|ty| self.access_target(ty)) {
@@ -1352,6 +1402,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Length { value, .. }
         | K::Load { address: value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Assign { value, .. } => each(value),
         K::Index { value, index } => {
             each(value);
@@ -1363,7 +1414,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         }
         K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
         K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
-        K::Address(place) | K::Borrow { place, .. } => {
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
             for step in &place.path {
                 if let Projection::Index(i) = step {
                     each(i);
@@ -1484,6 +1535,11 @@ fn leave(frame: &str, kept: Option<Expression>, span: Span) -> Statement {
             span,
         ),
     }
+}
+
+/// Whether `e` is an owner moved out for nothing, which ends its life.
+fn is_release(e: &Expression) -> bool {
+    matches!(&e.kind, K::Move { place } if place.path.is_empty())
 }
 
 fn unsupported(what: &str, span: Span) -> Expression {

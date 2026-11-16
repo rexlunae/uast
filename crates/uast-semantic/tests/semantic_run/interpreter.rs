@@ -266,6 +266,8 @@ impl<'a> Interpreter<'a> {
             | ExpressionKind::Zero(_)
             | ExpressionKind::Address(_)
             | ExpressionKind::Target { .. }
+            | ExpressionKind::Own { .. }
+            | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }

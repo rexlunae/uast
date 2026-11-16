@@ -763,3 +763,642 @@ fn a_lone_reference_to_a_boolean_evaluates() {
         "{result:?}"
     );
 }
+
+/// A function the program calls and does not define.
+fn declared(n: &str, parameters: &[(&str, ValueType)], returns: ValueType) -> Declaration {
+    Declaration {
+        name: n.into(),
+        parameters: parameters
+            .iter()
+            .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
+            .collect(),
+        return_type: returns,
+        span: Span::EMPTY,
+        kind: DeclarationKind::Function,
+    }
+}
+
+const U64: ValueType = ValueType::Fixed {
+    bits: 64,
+    signedness: Signedness::Unsigned,
+};
+
+/// A program that obtains memory for one `pair` from its language's
+/// library, fills it in, lends it and gives it back, as Pascal's `New` and
+/// `Dispose` or C's `malloc` and `free` lower. `obtain` and `dispose` are
+/// whatever the frontend says they are; `run`, which obtains `bytes` bytes
+/// and ends with `last`, gives 27.
+fn with_an_allocation(bytes: i64, last: Statement) -> (Program, Claims) {
+    let part = |offset| add(name("p"), int(offset, 64));
+    let bump = function(
+        "bump",
+        &[("p", POINTER), ("k", I64)],
+        ValueType::Unit,
+        vec![store(part(8), add(load(I64, part(8)), name("k")))],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind(
+                "p",
+                POINTER,
+                call(
+                    "obtain",
+                    vec![e(ExpressionKind::Literal(Literal::Fixed {
+                        value: bytes.to_string(),
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    }))],
+                ),
+            ),
+            store(part(8), int(20, 64)),
+            Statement::Evaluate {
+                value: call("bump", vec![name("p"), int(7, 64)]),
+            },
+            bind("result", I32, convert(I32, load(I64, part(8)))),
+            last,
+        ],
+    );
+    let program = Program {
+        functions: vec![bump, run],
+        types: vec![pair()],
+        declarations: vec![
+            declared("obtain", &[("size", U64)], POINTER),
+            declared("dispose", &[("p", POINTER)], ValueType::Unit),
+        ],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("bump".into(), vec![Some(PAIR), None]);
+    claims
+        .locals
+        .entry("run".into())
+        .or_default()
+        .insert("p".into(), PAIR);
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+    (program, claims)
+}
+
+/// An allocator called with an argument that does something is not an
+/// owner: the rewrite replaces the call with a new value written field by
+/// field, so that argument would never be evaluated and its effect would
+/// be lost. The variable stays an address.
+#[test]
+fn an_allocation_with_a_side_effecting_argument_is_not_an_owner() {
+    let (mut program, mut claims) = with_an_allocation(
+        16,
+        Statement::Evaluate {
+            value: call("dispose", vec![name("p")]),
+        },
+    );
+    // `obtain2` takes the size and a second allocation, whose evaluation
+    // does something the rewrite cannot drop.
+    program.declarations.push(declared(
+        "obtain2",
+        &[("size", U64), ("tail", POINTER)],
+        POINTER,
+    ));
+    claims
+        .roles
+        .insert("obtain2".into(), MemoryRole::Allocates { size: 0 });
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    let Statement::Let { value, .. } = &mut run.body[0] else {
+        panic!("p is bound");
+    };
+    let ExpressionKind::Call {
+        function,
+        arguments,
+    } = &mut value.kind
+    else {
+        panic!("p is obtained by a call");
+    };
+    *function = "obtain2".into();
+    arguments.push(call(
+        "obtain",
+        vec![e(ExpressionKind::Literal(Literal::Fixed {
+            value: "8".to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))],
+    ));
+    run.body.push(ret(name("result")));
+    program.check().expect("checks");
+    program.infer_references(&claims);
+    assert!(
+        matches!(bound_type(&program, "run", "p"), Some(ValueType::Pointer)),
+        "p stays an address when its allocation has a side effect"
+    );
+}
+
+/// A release function that takes the owner somewhere other than its first
+/// argument still releases it: the role says which argument, and the rest
+/// are not the owner.
+#[test]
+fn a_release_taking_the_owner_not_first_still_releases_it() {
+    let (mut program, mut claims) = with_an_allocation(
+        16,
+        Statement::Evaluate {
+            value: call("release", vec![int(1, 32), name("p")]),
+        },
+    );
+    program.declarations.push(declared(
+        "release",
+        &[("why", I32), ("p", POINTER)],
+        ValueType::Unit,
+    ));
+    // The owner is the second argument, as a `release(ctx, p)` is.
+    claims
+        .roles
+        .insert("release".into(), MemoryRole::Releases { pointer: 1 });
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.push(ret(name("result")));
+    program.check().expect("checks");
+    program.infer_references(&claims);
+    let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
+        panic!("p is still an address: the release was not seen");
+    };
+    assert!(
+        matches!(
+            program.definition(id),
+            Some(TypeDefinition::Access {
+                hold: crate::Hold::Owned,
+                ..
+            })
+        ),
+        "the owner is found through the role's own argument index"
+    );
+}
+
+/// The type of the variable `variable` that `function` binds.
+fn bound_type(program: &Program, function: &str, variable: &str) -> Option<ValueType> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    f.body.iter().find_map(|s| match s {
+        Statement::Let {
+            name, value_type, ..
+        } if name == variable => *value_type,
+        _ => None,
+    })
+}
+
+/// The semantic layer finds the owner in a program of addresses, whatever
+/// the language's library calls its allocator: the variable owns a new
+/// value, lends it, and the value ends with the variable. It runs in the
+/// evaluator and as Rust, where it is a `Box`.
+#[test]
+fn what_one_allocation_returned_is_owned() {
+    let release = Statement::Evaluate {
+        value: call("dispose", vec![name("p")]),
+    };
+    let (mut program, claims) = with_an_allocation(16, release);
+    program.functions[1].body.push(ret(name("result")));
+    program.check().expect("checks");
+
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    let ValueType::Reference(id) = bound_type(&program, "run", "p").expect("p") else {
+        panic!("p is still an address");
+    };
+    assert_eq!(
+        program.definition(id),
+        Some(&TypeDefinition::Access {
+            target: PAIR,
+            hold: Hold::Owned,
+            nullable: false,
+        })
+    );
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "owned");
+    assert_eq!(status, 27);
+    for expected in [
+        "let mut p : Box < pair > = Box :: new (",
+        "p . b = 20i64 ;",
+        "bump ( & mut * p , 7i64 )",
+        "drop ( p ) ;",
+        "fn bump ( mut p : & mut pair , mut k : i64 )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("sys :: obtain"), "{main}");
+    assert!(!main.contains("sys :: dispose"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// Without the evidence the pointer stays an address: memory that is not
+/// exactly one value, an address handed to the caller, a library whose
+/// functions nothing is said of.
+#[test]
+fn an_allocation_without_the_evidence_stays_an_address() {
+    let release = || Statement::Evaluate {
+        value: call("dispose", vec![name("p")]),
+    };
+    let inferred = |mut program: Program, claims: &Claims| {
+        program.check().expect("checks");
+        let fallbacks = program.infer_references(claims);
+        program.check().expect("still checks");
+        (program, fallbacks)
+    };
+
+    // Room for two.
+    let (mut program, claims) = with_an_allocation(32, release());
+    program.functions[1].body.push(ret(name("result")));
+    let (program, _) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+
+    // Returned to a caller that holds it as an address.
+    let (mut program, claims) = with_an_allocation(16, ret(name("p")));
+    program.functions[1].return_type = POINTER;
+    program.functions.push(function(
+        "keeper",
+        &[],
+        POINTER,
+        vec![bind("q", POINTER, call("run", vec![])), ret(name("q"))],
+    ));
+    let (program, fallbacks) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.name == "p" && f.reason == FallbackReason::Escapes),
+        "{fallbacks:?}"
+    );
+
+    // Used after its release: the source's fault, and still not Rust
+    // that moves a value and then reaches it.
+    let (mut program, claims) = with_an_allocation(16, release());
+    program.functions[1]
+        .body
+        .push(ret(convert(I32, load(I64, add(name("p"), int(8, 64))))));
+    let (program, fallbacks) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.name == "p" && f.reason == FallbackReason::Released),
+        "{fallbacks:?}"
+    );
+
+    // Released inside a loop the owner was bound outside of.
+    let truth = e(ExpressionKind::Literal(Literal::Boolean(false)));
+    let (mut program, claims) = with_an_allocation(
+        16,
+        Statement::While {
+            condition: truth,
+            body: vec![release()],
+            label: None,
+        },
+    );
+    program.functions[1].body.push(ret(name("result")));
+    let (program, fallbacks) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "run" && f.reason == FallbackReason::Released),
+        "{fallbacks:?}"
+    );
+
+    // Nothing says what `obtain` does.
+    let (mut program, mut claims) = with_an_allocation(16, release());
+    program.functions[1].body.push(ret(name("result")));
+    claims.roles.clear();
+    let (program, _) = inferred(program, &claims);
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+}
+
+/// An owner is the one holder of its value: it is not copied, and a new
+/// value is not made for a borrow.
+#[test]
+fn misused_owners_are_refused() {
+    let owner = ValueType::Reference(TypeId(0));
+    let borrow = ValueType::Reference(TypeId(1));
+    let own = |value_type| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(1, 32)),
+            value_type,
+        })
+    };
+    let check = |body: Vec<Statement>| {
+        let program = Program {
+            functions: vec![function("f", &[], ValueType::Unit, body)],
+            types: vec![
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Owned,
+                    nullable: false,
+                },
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+            ],
+            ..Program::default()
+        };
+        match program.check() {
+            Ok(_) => String::new(),
+            Err(errors) => errors
+                .iter()
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+                .join("; "),
+        }
+    };
+    assert_eq!(check(vec![bind("p", owner, own(owner))]), "");
+    let copied = check(vec![
+        bind("p", owner, own(owner)),
+        bind("q", owner, name("p")),
+    ]);
+    assert!(copied.contains("an owner is not copied"), "{copied}");
+    let borrowed = check(vec![bind("r", borrow, own(borrow))]);
+    assert!(borrowed.contains("held by an owner"), "{borrowed}");
+    // Moved out once, and not reached after.
+    let moved = || Statement::Evaluate {
+        value: e(ExpressionKind::Move {
+            place: Place {
+                root: "p".into(),
+                path: vec![],
+            },
+        }),
+    };
+    assert_eq!(check(vec![bind("p", owner, own(owner)), moved()]), "");
+    let twice = check(vec![bind("p", owner, own(owner)), moved(), moved()]);
+    assert!(twice.contains("moved once at most"), "{twice}");
+    let after = check(vec![
+        bind("p", owner, own(owner)),
+        moved(),
+        bind(
+            "v",
+            I32,
+            e(ExpressionKind::Target {
+                reference: Box::new(name("p")),
+            }),
+        ),
+    ]);
+    assert!(after.contains("not used after"), "{after}");
+}
+
+/// A function that returns the owner it made gives it to its caller, which
+/// holds it as an owner in turn: a constructor, in any language that has
+/// one. `run` gives 27.
+#[test]
+fn a_function_that_returns_its_owner_gives_it() {
+    let (mut program, mut claims) = with_an_allocation(16, ret(name("p")));
+    // `run` becomes `make`, which returns what it allocated and filled in.
+    program.functions[1].name = "make".into();
+    program.functions[1].return_type = POINTER;
+    claims.locals.clear();
+    for (function, local) in [("make", "p"), ("run", "q")] {
+        claims
+            .locals
+            .entry(function.into())
+            .or_default()
+            .insert(local.into(), PAIR);
+    }
+    program.functions.push(function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("q", POINTER, call("make", vec![])),
+            bind(
+                "result",
+                I32,
+                convert(I32, load(I64, add(name("q"), int(8, 64)))),
+            ),
+            Statement::Evaluate {
+                value: call("dispose", vec![name("q")]),
+            },
+            ret(name("result")),
+        ],
+    ));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "given");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn make ( ) -> Box < pair >",
+        "return p ;",
+        "let mut q : Box < pair > = make ( ) ;",
+        "drop ( q ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+
+    // A second caller that keeps the address as an address: `make` no
+    // longer gives an owner to every caller, so nothing here is one.
+    let (mut program, mut claims) = with_an_allocation(16, ret(name("p")));
+    program.functions[1].name = "make".into();
+    program.functions[1].return_type = POINTER;
+    claims.locals.clear();
+    claims
+        .locals
+        .entry("make".into())
+        .or_default()
+        .insert("p".into(), PAIR);
+    program.functions.push(function(
+        "run",
+        &[],
+        POINTER,
+        vec![bind("q", POINTER, call("make", vec![])), ret(name("q"))],
+    ));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("still checks");
+    assert_eq!(bound_type(&program, "make", "p"), Some(POINTER));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "make" && f.name == "p" && f.reason == FallbackReason::Escapes),
+        "{fallbacks:?}"
+    );
+}
+
+/// A function that ends the life of what it is passed, on every path,
+/// takes the owner: a destructor, or any procedure that consumes its
+/// argument. The call moves the owner in. `run` gives 27.
+#[test]
+fn a_function_that_releases_what_it_is_passed_takes_it() {
+    let finish = |body: Vec<Statement>| function("finish", &[("f", POINTER)], I32, body);
+    let read = || convert(I32, load(I64, add(name("f"), int(8, 64))));
+    let dispose = || Statement::Evaluate {
+        value: call("dispose", vec![name("f")]),
+    };
+    let build = |finish: Function| {
+        let (mut program, mut claims) =
+            with_an_allocation(16, ret(call("finish", vec![name("p")])));
+        program.functions.push(finish);
+        claims.targets.insert("finish".into(), vec![Some(PAIR)]);
+        (program, claims)
+    };
+
+    let (mut program, claims) = build(finish(vec![
+        bind("r", I32, read()),
+        dispose(),
+        ret(name("r")),
+    ]));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "taken");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn finish ( mut f : Box < pair > ) -> i32",
+        "drop ( f ) ;",
+        "return finish ( p ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+
+    // Released on one path only: the caller may still hold it, so it is
+    // an address on both sides.
+    let (mut program, claims) = build(finish(vec![
+        Statement::If {
+            condition: binary(BinaryOp::Equal, read(), int(0, 32)),
+            then_body: vec![dispose(), ret(int(0, 32))],
+            else_body: vec![],
+        },
+        ret(read()),
+    ]));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("still checks");
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks.iter().any(|f| f.function == "finish"
+            && f.name == "f"
+            && f.reason == FallbackReason::Released),
+        "{fallbacks:?}"
+    );
+}
+
+/// A function that returns null where it made nothing gives an owner or
+/// none, and one that ends what it is passed when something is there
+/// takes one: a constructor that may fail and a destructor that allows
+/// for it, in any language. `run` gives 27.
+#[test]
+fn an_owner_that_may_hold_nothing_is_given_and_taken() {
+    let obtain = || {
+        call(
+            "obtain",
+            vec![e(ExpressionKind::Literal(Literal::Fixed {
+                value: "16".into(),
+                bits: 64,
+                signedness: Signedness::Unsigned,
+            }))],
+        )
+    };
+    let make = function(
+        "make",
+        &[("k", I64)],
+        POINTER,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Less, name("k"), int(0, 64)),
+                then_body: vec![ret(null())],
+                else_body: vec![],
+            },
+            bind("m", POINTER, obtain()),
+            store(add(name("m"), int(8, 64)), name("k")),
+            ret(name("m")),
+        ],
+    );
+    let finish = function(
+        "finish",
+        &[("f", POINTER)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, name("f"), null()),
+                then_body: vec![ret(int(5, 32))],
+                else_body: vec![],
+            },
+            bind(
+                "r",
+                I32,
+                convert(I32, load(I64, add(name("f"), int(8, 64)))),
+            ),
+            Statement::Evaluate {
+                value: call("dispose", vec![name("f")]),
+            },
+            ret(name("r")),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("p", POINTER, call("make", vec![int(22, 64)])),
+            bind("q", POINTER, call("make", vec![int(-1, 64)])),
+            bind("first", I32, call("finish", vec![name("p")])),
+            ret(add(name("first"), call("finish", vec![name("q")]))),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![make, finish, run],
+        types: vec![pair()],
+        declarations: vec![
+            declared("obtain", &[("size", U64)], POINTER),
+            declared("dispose", &[("p", POINTER)], ValueType::Unit),
+        ],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("finish".into(), vec![Some(PAIR)]);
+    for (function, variable) in [("make", "m"), ("run", "p"), ("run", "q")] {
+        claims
+            .locals
+            .entry(function.into())
+            .or_default()
+            .insert(variable.into(), PAIR);
+    }
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "perhaps");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn make ( mut k : i64 ) -> Option < Box < pair > > { if k < 0i64 { return None ; }",
+        "let mut m : Box < pair > = Box :: new ( pair { a : 0i16 , b : 0i64 } ) ;",
+        "return Some ( m ) ;",
+        "fn finish ( mut f : Option < Box < pair > > ) -> i32 { if f . is_none ( ) { return 5i32 ; }",
+        "drop ( f ) ;",
+        "let mut q : Option < Box < pair > > = make ( - 1i64 ) ;",
+        "finish ( q )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}

@@ -30,6 +30,7 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
         }
         ExpressionKind::Convert { value, .. } => each(value, visit),
         ExpressionKind::Target { reference } => each(reference, visit),
+        ExpressionKind::Own { value, .. } => each(value, visit),
         ExpressionKind::Load { address, .. } => each(address, visit),
         ExpressionKind::Field { value, .. } => each(value, visit),
         ExpressionKind::Index { value, index } => {
@@ -47,7 +48,9 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
             }
         }
         ExpressionKind::Zero(_) => {}
-        ExpressionKind::Address(place) | ExpressionKind::Borrow { place, .. } => {
+        ExpressionKind::Address(place)
+        | ExpressionKind::Move { place }
+        | ExpressionKind::Borrow { place, .. } => {
             for index in indices(place) {
                 each(index, visit);
             }
@@ -183,6 +186,8 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
                 | ExpressionKind::Zero(_)
                 | ExpressionKind::Address(_)
                 | ExpressionKind::Target { .. }
+                | ExpressionKind::Own { .. }
+                | ExpressionKind::Move { .. }
                 | ExpressionKind::Borrow { .. }
                 | ExpressionKind::New { .. }
                 | ExpressionKind::Sequence { .. }
@@ -273,6 +278,7 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
         }
         ExpressionKind::Convert { value: inner, .. } => substitute(inner, name, value),
         ExpressionKind::Target { reference } => substitute(reference, name, value),
+        ExpressionKind::Own { value: owned, .. } => substitute(owned, name, value),
         ExpressionKind::Load { address, .. } => substitute(address, name, value),
         ExpressionKind::Field { value: inner, .. } => substitute(inner, name, value),
         ExpressionKind::Index {
@@ -293,7 +299,9 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
             }
         }
         ExpressionKind::Zero(_) => {}
-        ExpressionKind::Address(place) | ExpressionKind::Borrow { place, .. } => {
+        ExpressionKind::Address(place)
+        | ExpressionKind::Move { place }
+        | ExpressionKind::Borrow { place, .. } => {
             for index in indices_mut(place) {
                 substitute(index, name, value);
             }

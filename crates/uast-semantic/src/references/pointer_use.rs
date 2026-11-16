@@ -24,6 +24,11 @@ pub(crate) enum PointerUse {
     /// Loads or stores a value wider than a byte with its bytes in the
     /// order a variable does not hold them in.
     Reordered,
+    /// Passes it to a function that ends the life of the memory it is the
+    /// address of.
+    Release,
+    /// Returns it from its function.
+    Returned,
     /// Compares it with the null pointer.
     NullTest,
     /// Assigns the variable.
