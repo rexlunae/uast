@@ -409,35 +409,49 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
     let mut negated = false;
     while at < chars.len() {
         let c = chars[at];
+        // In a class, a range is taken whole, so that a member after it
+        // is never read as the start of another; and a surrogate (a lone
+        // one, or the end of a range) is left out of what the class
+        // matches, keeping the rest of a range that only partly covers
+        // the surrogates.
+        if class && let Some((low, low_end)) = class_member(&chars, at, class_start) {
+            let range = (chars.get(low_end) == Some(&'-'))
+                .then(|| class_member(&chars, low_end + 1, false))
+                .flatten();
+            if let Some((high, high_end)) = range {
+                if high < low {
+                    return Err(format!("bad character range in {source:?}"));
+                }
+                if low < 0xD800 {
+                    push_range(&mut items, low, high.min(0xD7FF));
+                }
+                if high > 0xDFFF {
+                    push_range(&mut items, low.max(0xE000), high);
+                }
+                at = high_end;
+                class_start = false;
+                continue;
+            }
+            if range.is_none() && is_surrogate(low) {
+                at = low_end;
+                class_start = false;
+                continue;
+            }
+        }
         if c == '\\' {
             let Some(&next) = chars.get(at + 1) else {
                 return Err(format!("bad escape (end of pattern) in {source:?}"));
             };
             // A surrogate is no character a Rust string can hold, and so
-            // is never in what is searched: a class loses it, and anywhere
-            // else it matches nothing.
-            if matches!(next, 'u' | 'U')
+            // is never in what is searched: anywhere outside a class it
+            // matches nothing. (A class drops it above.)
+            if !class
+                && matches!(next, 'u' | 'U')
                 && let Some((codepoint, end)) = unicode_escape(&chars, at)
                 && (0xD800..=0xDFFF).contains(&codepoint)
             {
-                if class {
-                    let mut end = end;
-                    // The other end of a range of surrogates goes with it.
-                    if chars.get(end) == Some(&'-')
-                        && chars.get(end + 1) == Some(&'\\')
-                        && unicode_escape(&chars, end + 1)
-                            .is_some_and(|(other, _)| (0xD800..=0xDFFF).contains(&other))
-                    {
-                        end = unicode_escape(&chars, end + 1)
-                            .expect("the other end was just looked up")
-                            .1;
-                    }
-                    at = end;
-                } else {
-                    out.push_str(NEVER);
-                    at = end;
-                }
-                class_start = false;
+                out.push_str(NEVER);
+                at = end;
                 continue;
             }
             match next {
@@ -488,6 +502,9 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                 '-' if chars.get(at + 1) == Some(&'-') => items.push_str("\\-"),
                 ' ' => items.push_str("\\x20"),
                 '#' => items.push_str("\\#"),
+                // Only a `^` that opens the class negates it; this one is
+                // itself, even if what came before it was dropped.
+                '^' => items.push_str("\\^"),
                 _ => items.push(c),
             }
             class_start = false;
@@ -598,6 +615,51 @@ fn write_class(out: &mut String, negated: bool, items: &str) {
     }
     out.push_str(items);
     out.push(']');
+}
+
+fn is_surrogate(codepoint: u32) -> bool {
+    (0xD800..=0xDFFF).contains(&codepoint)
+}
+
+/// `low-high` written into a class, as codepoints the engine reads.
+fn push_range(items: &mut String, low: u32, high: u32) {
+    if low == high {
+        items.push_str(&format!("\\x{{{low:X}}}"));
+    } else {
+        items.push_str(&format!("\\x{{{low:X}}}-\\x{{{high:X}}}"));
+    }
+}
+
+/// The single character a class member at `chars[at]` stands for, and
+/// where it ends, when it is one that can be a range's end: a literal
+/// character, or a `\x`, `\u`, `\U`, control or punctuation escape.
+/// `]` counts only where the class has just opened.
+fn class_member(chars: &[char], at: usize, class_start: bool) -> Option<(u32, usize)> {
+    let c = *chars.get(at)?;
+    if c == ']' && !class_start {
+        return None;
+    }
+    if c != '\\' {
+        return Some((c as u32, at + 1));
+    }
+    let next = *chars.get(at + 1)?;
+    match next {
+        'u' | 'U' => unicode_escape(chars, at),
+        'x' => {
+            let digits: String = chars.get(at + 2..at + 4)?.iter().collect();
+            u32::from_str_radix(&digits, 16)
+                .ok()
+                .map(|codepoint| (codepoint, at + 4))
+        }
+        'a' => Some((7, at + 2)),
+        'f' => Some((0xC, at + 2)),
+        'n' => Some((0xA, at + 2)),
+        'r' => Some((0xD, at + 2)),
+        't' => Some((9, at + 2)),
+        'v' => Some((0xB, at + 2)),
+        c if !c.is_ascii_alphanumeric() => Some((c as u32, at + 2)),
+        _ => None,
+    }
 }
 
 /// The `\u` or `\U` escape at `chars[at]`, which is a backslash: its
@@ -717,6 +779,46 @@ mod tests {
             class.spans_at("a", 0).expect("runs"),
             Some(vec![Some((0, 1))])
         );
+    }
+
+    #[test]
+    fn a_range_partly_of_surrogates_keeps_the_rest() {
+        let above = PyRegex::compile(r"[\uD800-\uFFFF]", 0, false).expect("compiles");
+        assert!(above.spans_at("\u{e000}", 0).expect("runs").is_some());
+        assert_eq!(above.spans_at("-", 0).expect("runs"), None);
+        let below = PyRegex::compile(r"[\u0000-\uDFFF]", 0, false).expect("compiles");
+        assert!(below.spans_at("A", 0).expect("runs").is_some());
+        assert_eq!(below.spans_at("\u{e000}", 0).expect("runs"), None);
+        let ending = PyRegex::compile(r"[\uD7FF-\uD800]", 0, false).expect("compiles");
+        assert!(ending.spans_at("\u{d7ff}", 0).expect("runs").is_some());
+        assert_eq!(ending.spans_at("-", 0).expect("runs"), None);
+        let literal = PyRegex::compile("[a-\\uDFFF]", 0, false).expect("compiles");
+        assert!(literal.spans_at("b", 0).expect("runs").is_some());
+        let negated = PyRegex::compile(r"[^\uD800-\uFFFF]", 0, false).expect("compiles");
+        assert!(negated.spans_at("A", 0).expect("runs").is_some());
+        assert_eq!(negated.spans_at("\u{e000}", 0).expect("runs"), None);
+        let after = PyRegex::compile(r"[0-9-\uDFFF]", 0, false).expect("compiles");
+        assert!(after.spans_at("-", 0).expect("runs").is_some());
+        assert!(after.spans_at("5", 0).expect("runs").is_some());
+        assert_eq!(after.spans_at("A", 0).expect("runs"), None);
+        let wide = PyRegex::compile(r"[\U0000D800-\U0001F600]", 0, false).expect("compiles");
+        assert!(wide.spans_at("\u{1f600}", 0).expect("runs").is_some());
+    }
+
+    #[test]
+    fn a_reversed_range_of_surrogates_is_an_error() {
+        assert!(PyRegex::compile(r"[\uDFFF-\uD800]", 0, false).is_err());
+        assert!(PyRegex::compile(r"[\U0000DFFF-\U0000D800]", 0, false).is_err());
+        assert!(PyRegex::compile(r"[\uFFFF-\uD800]", 0, false).is_err());
+        assert!(PyRegex::compile(r"[\uD800-\uDFFF]", 0, false).is_ok());
+    }
+
+    #[test]
+    fn a_caret_after_a_dropped_surrogate_is_itself() {
+        let regex = PyRegex::compile(r"[\uD800^a]", 0, false).expect("compiles");
+        assert!(regex.spans_at("a", 0).expect("runs").is_some());
+        assert!(regex.spans_at("^", 0).expect("runs").is_some());
+        assert_eq!(regex.spans_at("b", 0).expect("runs"), None);
     }
 
     #[test]
