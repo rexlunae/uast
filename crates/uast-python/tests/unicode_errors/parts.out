@@ -26,3 +26,11 @@ TypeError argument 5 must be str, not int
 TypeError argument 2 must be str, not bytes
 TypeError argument 1 must be str, not bytes
 None 0
+TypeError function takes exactly 4 arguments (1 given)
+TypeError function takes exactly 5 arguments (0 given)
+TypeError function takes exactly 5 arguments (6 given)
+TypeError function takes exactly 5 arguments (1 given)
+TypeError 'str' object cannot be interpreted as an integer 2 1 None None
+TypeError argument 5 must be str, not int 2 3 None None
+TypeError a bytes-like object is required, not 'int' 1 2 None None
+keep

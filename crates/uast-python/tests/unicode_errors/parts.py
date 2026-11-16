@@ -65,3 +65,28 @@ for call in (lambda: e.__init__('utf8', e, 0, 1, 'r'),
     except TypeError as x:
         print('TypeError', x)
 print(e.object, e.start)
+
+for make in (lambda: UnicodeTranslateError('t'), lambda: UnicodeDecodeError(),
+             lambda: UnicodeEncodeError(*('a',) * 6), lambda: e.__init__('x')):
+    try:
+        make()
+    except TypeError as x:
+        print('TypeError', x)
+
+# A refused re-init keeps the positions read before the refusal.
+f = UnicodeDecodeError('u', b'xyz', 0, 1, 'r')
+for given in [('utf8', b'abc', 2, 'bad', 'r'), ('utf8', b'abc', 2, 3, 4), ('utf8', 5, 1, 2, 'r')]:
+    try:
+        f.__init__(*given)
+    except TypeError as x:
+        print('TypeError', x, f.start, f.end, f.object, f.encoding)
+
+
+class Held(ValueError):
+    pass
+
+
+h = Held()
+h.encoding = 'keep'
+ValueError.__init__(h)
+print(h.encoding)
