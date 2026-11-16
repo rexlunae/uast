@@ -75,6 +75,10 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) presumed_lines: Vec<(u32, u32, Option<Rc<str>>)>,
     /// Where each line begins, for the files that have line marks.
     pub(crate) line_starts: HashMap<u32, Rc<[u32]>>,
+    /// While a function-like macro's name looks for its `(`: how many
+    /// files are open, the last of them the one it may not look past the
+    /// end of; 0 otherwise.
+    pub(crate) call_barrier: usize,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -89,6 +93,7 @@ fn tok(kind: Kind, text: &str, like: &Token) -> Token {
         from: None,
         comment: false,
         kept: None,
+        presumed: like.presumed.clone(),
     }
 }
 
@@ -117,7 +122,17 @@ impl Preprocessor<'_, '_> {
             let Some(state) = self.stack.last_mut() else {
                 return Ok(None);
             };
-            if let Some(token) = state.ready.pop_front() {
+            if let Some(mut token) = state.ready.pop_front() {
+                // Its presumed position now, while its reading's marks
+                // are at hand: a lookahead past the end of its file must
+                // not lose them.
+                if !state.marks.is_empty() {
+                    let marks = state.marks.clone();
+                    let line = self.physical_line(token.origin);
+                    if marks.iter().any(|m| m.line < line) {
+                        token.presumed = Some(crate::LineMark::presumed(&marks, line));
+                    }
+                }
                 return Ok(Some(token));
             }
             if let Some(step) = state.bridge.pop_front() {
@@ -134,6 +149,12 @@ impl Preprocessor<'_, '_> {
             }
             let reader = state.reader.clone();
             let Some((group, next)) = state.frames.last_mut() else {
+                if self.stack.len() == self.call_barrier {
+                    // A function-like macro's name looks for its `(`: not
+                    // past the end of the file it was read in, as clang
+                    // and gcc do not look.
+                    return Ok(None);
+                }
                 self.stack.pop();
                 continue;
             };
@@ -257,8 +278,10 @@ impl Preprocessor<'_, '_> {
             }
             // A function-like macro's name is only a call when `(` follows,
             // across lines if need be.
-            let next = self.raw_next()?;
-            match next {
+            let barrier = std::mem::replace(&mut self.call_barrier, self.stack.len());
+            let next = self.raw_next();
+            self.call_barrier = barrier;
+            match next? {
                 Some(paren) if paren.punct("(") => {}
                 other => {
                     if let Some(other) = other {
@@ -443,6 +466,7 @@ impl Preprocessor<'_, '_> {
             // macro did, else this one.
             t.from = Some(at.from.clone().unwrap_or_else(|| at.text.clone()));
             t.origin = at.origin;
+            t.presumed = at.presumed.clone();
             t.line_start = false;
             if i == 0 {
                 t.space = at.space;
@@ -723,6 +747,14 @@ impl Preprocessor<'_, '_> {
         starts.partition_point(|s| *s <= origin.offset) as u32
     }
 
+    /// The presumed line of the token `t`, and the name a line mark gave
+    /// its file: the one it was read with, or for a directive's token,
+    /// read with no marks, the reading under way's; `None` when no mark
+    /// did.
+    fn presumed_of(&mut self, t: &Token) -> Option<(u32, Option<Rc<str>>)> {
+        t.presumed.clone().or_else(|| self.presumed(t.origin))
+    }
+
     /// The presumed line of the token at `origin`, and the name a line
     /// mark of the reading of its file under way gave it; `None` when
     /// none did.
@@ -753,14 +785,14 @@ impl Preprocessor<'_, '_> {
         }
         let (kind, text) = match &*t.text {
             "__LINE__" => {
-                let line = match self.presumed(t.origin) {
+                let line = match self.presumed_of(t) {
                     Some((line, _)) => line,
                     None => self.physical_line(t.origin),
                 };
                 (Kind::Number, line.to_string())
             }
             "__FILE__" => {
-                let path = match self.presumed(t.origin).and_then(|p| p.1) {
+                let path = match self.presumed_of(t).and_then(|p| p.1) {
                     Some(name) => name.to_string(),
                     None => self.read[t.origin.file as usize].0.display().to_string(),
                 };
@@ -768,7 +800,7 @@ impl Preprocessor<'_, '_> {
             }
             // Clang's: the file's name without its directories.
             "__FILE_NAME__" => {
-                let path = match self.presumed(t.origin).and_then(|p| p.1) {
+                let path = match self.presumed_of(t).and_then(|p| p.1) {
                     Some(name) => PathBuf::from(&*name),
                     None => self.read[t.origin.file as usize].0.clone(),
                 };
@@ -811,6 +843,7 @@ impl Preprocessor<'_, '_> {
                     .into_iter()
                     .map(|mut t| {
                         t.origin = at.origin;
+                        t.presumed = at.presumed.clone();
                         t
                     })
                     .collect::<Vec<_>>();
@@ -836,7 +869,7 @@ impl Preprocessor<'_, '_> {
                 self.out.push(' ');
             }
         }
-        if let Some((line, name)) = self.presumed(t.origin) {
+        if let Some((line, name)) = t.presumed.clone() {
             self.presumed_lines
                 .push((self.emitted.len() as u32, line, name));
         }
@@ -1462,6 +1495,7 @@ impl Preprocessor<'_, '_> {
                 from: None,
                 comment: true,
                 kept: None,
+                presumed: None,
             })
             .collect();
         let mut steps: Vec<BridgeStep> = needed

@@ -179,6 +179,40 @@ fn line_directives_renumber_the_lines_after_them() {
     assert_eq!(out.line_marks.len(), 5);
 }
 
+#[test]
+fn a_line_directive_name_has_its_hex_escapes_decoded() {
+    assert_eq!(
+        run("#line 1 \"dir/foo\\x41\"\n__FILE__ __FILE_NAME__\n"),
+        "\"dir/fooA\" \"fooA\""
+    );
+}
+
+/// A function-like macro's name ending an included file is no call, as
+/// in clang and gcc, and keeps the position its file's `#line` gave it.
+#[test]
+fn a_macro_name_ending_a_file_keeps_its_presumed_position() {
+    let out = run_with(
+        &[
+            ("m.c", "#include \"m.h\"\n(1)\nF(2)\n"),
+            (
+                "m.h",
+                "#line 100 \"virtual.h\"\n#define F(x) __LINE__ __FILE__\nF\n",
+            ),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "F\n(1)\n3 \"m.c\"");
+    let tree = &out.tree;
+    let body = tree.body().unwrap();
+    let first = tree.node(tree.node(body).children[0]);
+    assert_eq!(first.attribute("line"), Some(&AttributeValue::Integer(101)));
+    assert_eq!(
+        first.attribute("line_name"),
+        Some(&AttributeValue::Text("virtual.h".into()))
+    );
+}
+
 /// Each reading of a file numbers its lines by its own directives: a
 /// header read twice with a different `N`, and with a `#line` only the
 /// second reading takes. A `#line` made by macros, and directives that

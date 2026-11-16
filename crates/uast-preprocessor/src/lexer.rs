@@ -200,6 +200,7 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
             from: None,
             comment: false,
             kept: None,
+            presumed: None,
         });
         space = false;
         line_start = false;

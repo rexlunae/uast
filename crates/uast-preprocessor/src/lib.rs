@@ -132,6 +132,7 @@ fn preprocess_keeping(
         line_marks: vec![],
         presumed_lines: vec![],
         line_starts: HashMap::new(),
+        call_barrier: 0,
         varying: HashSet::new(),
         decided_without: vec![],
     };
