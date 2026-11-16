@@ -927,6 +927,7 @@ fn a_written_cxx_linkage_is_not_c_linkage() {
          extern R\"x(C++)x\" { int raw_cxx(); }
          extern \"\\x43\" int escaped_c();
          extern u8\"C++\" int prefixed_cxx();
+         extern \"\\x100000043\" int long_escape_c();
          int plain();",
     );
     let linkage = |name: &str| {
@@ -944,5 +945,6 @@ fn a_written_cxx_linkage_is_not_c_linkage() {
     assert!(!linkage("raw_cxx"));
     assert!(linkage("escaped_c"));
     assert!(!linkage("prefixed_cxx"));
+    assert!(linkage("long_escape_c"));
     assert!(!linkage("plain"));
 }
