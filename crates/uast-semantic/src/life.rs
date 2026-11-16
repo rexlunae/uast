@@ -39,4 +39,17 @@ impl Life {
         };
         walk.block(body, Life::Held, false)
     }
+
+    /// Whether every path through `body`, a function's whole body, moves
+    /// the owner out before the function returns or ends.
+    pub(crate) fn always(body: &[Statement], moves: &dyn Fn(&Expression) -> bool) -> bool {
+        let none = |_: &Expression| false;
+        let walk = LifeWalk {
+            moves,
+            uses: &none,
+            named: &|_| false,
+            jumps: false,
+        };
+        walk.surely(body) == Some(true)
+    }
 }

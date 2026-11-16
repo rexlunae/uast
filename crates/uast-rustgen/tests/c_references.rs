@@ -342,6 +342,14 @@ fn an_allocation_of_one_value_is_owned() {
         "drop ( made ) ;",
         "fn make_moved ( mut x : i32 , mut dx : i32 ) -> Box < point > { let mut p : Box < point > = make ( x ) ;",
         "kept = kept . wrapping_add ( area ( & * moved ) ) ; drop ( moved ) ;",
+        // A function that ends what it is given takes the owner, and so
+        // does one that hands it on to such a function.
+        "fn finish ( mut p : Box < point > ) -> i64 { let mut a : i64 = area ( & * p ) ; drop ( p ) ; return a ; }",
+        "fn finish_moved ( mut p : Box < point > , mut dx : i32 ) -> i64 { move_by ( & mut * p , dx ) ; return finish ( p ) ; }",
+        "let mut last : Box < point > = make ( 2i32 ) ; kept = kept . wrapping_add ( finish_moved ( last , 1i32 ) ) ;",
+        // Ended on one path only: its caller may hold it after.
+        "unsafe fn release_if ( mut p : * mut u8 , mut flag : i32 ) -> i32",
+        "release_if ( held , 0i32 )",
         // Not one value, or not always there: addresses, as before.
         "unsafe fn several ( ) -> i32",
         "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
@@ -353,8 +361,8 @@ fn an_allocation_of_one_value_is_owned() {
     // What an owner holds is there, so the test of it for null is settled
     // and the branch for a failed allocation is gone.
     assert!(!main.contains("return - 1i64"), "{main}");
-    assert_eq!(main.matches("sys :: free (").count(), 2, "{main}");
-    assert_eq!(main.matches("drop (").count(), 5, "{main}");
+    assert_eq!(main.matches("sys :: free (").count(), 4, "{main}");
+    assert_eq!(main.matches("drop (").count(), 6, "{main}");
     assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");

@@ -1134,3 +1134,64 @@ fn a_function_that_returns_its_owner_gives_it() {
         "{fallbacks:?}"
     );
 }
+
+/// A function that ends the life of what it is passed, on every path,
+/// takes the owner: a destructor, or any procedure that consumes its
+/// argument. The call moves the owner in. `run` gives 27.
+#[test]
+fn a_function_that_releases_what_it_is_passed_takes_it() {
+    let finish = |body: Vec<Statement>| function("finish", &[("f", POINTER)], I32, body);
+    let read = || convert(I32, load(I64, add(name("f"), int(8, 64))));
+    let dispose = || Statement::Evaluate {
+        value: call("dispose", vec![name("f")]),
+    };
+    let build = |finish: Function| {
+        let (mut program, mut claims) =
+            with_an_allocation(16, ret(call("finish", vec![name("p")])));
+        program.functions.push(finish);
+        claims.targets.insert("finish".into(), vec![Some(PAIR)]);
+        (program, claims)
+    };
+
+    let (mut program, claims) = build(finish(vec![
+        bind("r", I32, read()),
+        dispose(),
+        ret(name("r")),
+    ]));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("still checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "taken");
+    assert_eq!(status, 27);
+    for expected in [
+        "fn finish ( mut f : Box < pair > ) -> i32",
+        "drop ( f ) ;",
+        "return finish ( p ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+
+    // Released on one path only: the caller may still hold it, so it is
+    // an address on both sides.
+    let (mut program, claims) = build(finish(vec![
+        Statement::If {
+            condition: binary(BinaryOp::Equal, read(), int(0, 32)),
+            then_body: vec![dispose(), ret(int(0, 32))],
+            else_body: vec![],
+        },
+        ret(read()),
+    ]));
+    program.check().expect("checks");
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("still checks");
+    assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+    assert!(
+        fallbacks.iter().any(|f| f.function == "finish"
+            && f.name == "f"
+            && f.reason == FallbackReason::Released),
+        "{fallbacks:?}"
+    );
+}

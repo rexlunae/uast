@@ -119,6 +119,7 @@ impl Scanner<'_> {
                 base: 0,
                 mutable: false,
                 nullable: false,
+                takes: false,
             });
         }
         if !self.facts.dynamic {
@@ -308,6 +309,7 @@ impl Scanner<'_> {
                 base,
                 mutable: false,
                 nullable: false,
+                takes: false,
             });
             return true;
         }
@@ -330,6 +332,7 @@ impl Scanner<'_> {
                 base: 0,
                 mutable: true,
                 nullable: false,
+                takes: false,
             });
             return true;
         }
@@ -412,7 +415,8 @@ impl Scanner<'_> {
             return None;
         };
         let (candidate, offset) = self.facts.origin(&arguments[0])?;
-        (offset == 0 && self.candidates[candidate].kind.is_owner()).then_some(candidate)
+        let local = matches!(self.candidates[candidate].kind, CandidateKind::Local { .. });
+        (offset == 0 && !local).then_some(candidate)
     }
 
     /// A place written or borrowed: its root is used, and its indices read.

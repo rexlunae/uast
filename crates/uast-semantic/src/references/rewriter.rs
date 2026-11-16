@@ -190,7 +190,7 @@ impl Rewriter<'_> {
         }
         let (candidate, offset) = self.live_origin(&arguments[0])?;
         let candidate = &self.candidates[candidate];
-        (offset == 0 && candidate.kind.is_owner()).then(|| candidate.name.clone())
+        (offset == 0 && candidate.owns()).then(|| candidate.name.clone())
     }
 
     fn live_origin(&self, address: &Expression) -> Option<(usize, u64)> {
@@ -316,6 +316,21 @@ impl Rewriter<'_> {
                         self.expression(argument);
                         continue;
                     };
+                    // An owner passed to a parameter that takes one is
+                    // moved into it.
+                    let taken = matches!(to, ValueType::Reference(id) if matches!(
+                        self.program.definition(id),
+                        Some(crate::TypeDefinition::Access { hold: crate::Hold::Owned, .. })
+                    ));
+                    if taken {
+                        argument.kind = K::Move {
+                            place: Place {
+                                root: self.candidates[candidate].name.clone(),
+                                path: vec![],
+                            },
+                        };
+                        continue;
+                    }
                     let same = offset == 0 && self.types[candidate] == Some(to);
                     if same {
                         argument.kind = K::Name(self.candidates[candidate].name.clone());
@@ -351,7 +366,7 @@ impl Rewriter<'_> {
                         }
                         let (candidate, offset) = self.live_origin(name)?;
                         let ty = self.types[candidate].filter(|_| offset == 0)?;
-                        if self.candidates[candidate].kind.is_owner() {
+                        if self.candidates[candidate].owns() {
                             return Some(Err(()));
                         }
                         Some(Ok((

@@ -75,6 +75,29 @@ static struct point *maybe_make(int32_t x) {
     return p;
 }
 
+/* Ends what it is given on every path: a call moves the owner in. */
+static int64_t finish(struct point *p) {
+    int64_t a = area(p);
+    free(p);
+    return a;
+}
+
+/* Hands what it is given on to one that ends it. */
+static int64_t finish_moved(struct point *p, int32_t dx) {
+    move_by(p, dx);
+    return finish(p);
+}
+
+/* Ends what it is given on one path only, so its caller may hold it
+   after: an address, and so is what the caller passes. */
+static int release_if(struct point *p, int flag) {
+    if (flag) {
+        free(p);
+        return 1;
+    }
+    return 0;
+}
+
 int main(void) {
     struct point *made = make(4);
     int64_t kept = made->x + made->y;
@@ -82,6 +105,15 @@ int main(void) {
     struct point *moved = make_moved(1, 6);
     kept += area(moved);
     free(moved);
+    struct point *last = make(2);
+    kept += finish_moved(last, 1);
+    struct point *held = malloc(sizeof(struct point));
+    held->x = 9;
+    held->y = 0;
+    if (!release_if(held, 0)) {
+        kept += held->x;
+        free(held);
+    }
     struct point *perhaps = maybe_make(3);
     if (perhaps) {
         kept += perhaps->x;

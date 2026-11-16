@@ -357,9 +357,29 @@ giver, and then the owner it returned escapes (`Giver`, `Escapes`).
 The function's return type becomes the owned reference; `Return` of the
 owner becomes `Return { Move }`; the caller's binding keeps its call. A
 function that returns null on some path is not yet a giver (it needs the
-nullable owner of §2.3c).
+nullable owner of §2.3d).
 
-#### 2.3c Owners that move into parameters and fields (proposed)
+#### 2.3c Parameters that take an owner (implemented)
+
+A parameter **takes** when its function releases what it is passed, or
+passes it whole to a parameter that takes (least fixed point). It stands
+as an owned reference when, besides the uses any reference may have,
+
+- its function moves it out — by the release or by that pass — on
+  **every** path before returning (`Life::always`), and at most once with
+  no use after (`Life::after`): a function that releases on one path only
+  leaves its caller holding the value on the others (`Released`);
+- every call passes it a whole owner that stands, of the same target: an
+  owned variable, or a parameter that takes. Null is not an owner
+  (`CallerAddress`);
+- its function is not in `Claims::exported`: an unseen caller may pass
+  null, which `free` accepts and an owner is not.
+
+For the caller the call is a move, checked by the same walk as a release.
+The parameter's type becomes the owned reference and the argument a
+`Move`; a test of the parameter for null is settled as an owner's is.
+
+#### 2.3d Owners in fields, and owners that may be null (proposed)
 
 A pointer field, a returned pointer and an owning parameter hold an owner
 that moves: a constructor returns what it allocated, a field takes it, a

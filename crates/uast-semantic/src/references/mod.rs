@@ -131,10 +131,46 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             candidates[*number].kill(FallbackReason::CallerAddress);
         }
     }
-    // An owner's release moves its value out, once at most on any path,
-    // and nothing uses the owner after.
+    // The parameters that take an owner: those whose function releases
+    // what they are passed, and those that pass it on to one that takes.
+    // A function called from outside the program takes none, since such
+    // a caller may pass null.
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            let candidate = &candidates[number];
+            let name = &program.functions[candidate.function].name;
+            if candidate.takes
+                || !matches!(candidate.kind, CandidateKind::Parameter { .. })
+                || claims.exported.contains(name)
+            {
+                continue;
+            }
+            let takes = candidate.uses.iter().any(|u| match u {
+                PointerUse::Release => true,
+                PointerUse::Pass {
+                    callee,
+                    index,
+                    offset: 0,
+                    ..
+                } => parameter(&parameters, callee, *index).is_some_and(|to| candidates[to].takes),
+                _ => false,
+            });
+            if takes {
+                candidates[number].takes = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // What an owner holds is moved out of it by its release, or by a pass
+    // to a parameter that takes it: once at most on any path, with no use
+    // of the owner after. A parameter that takes is moved out of on every
+    // path, since its caller no longer holds what it passed.
     for number in 0..candidates.len() {
-        if !candidates[number].kind.is_owner() {
+        if !candidates[number].owns() {
             continue;
         }
         let function = candidates[number].function;
@@ -144,12 +180,21 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             K::Call {
                 function,
                 arguments,
+            } if defined.contains(function.as_str()) => {
+                arguments.iter().enumerate().any(|(index, argument)| {
+                    origin(argument) == Some((number, 0))
+                        && parameter(&parameters, function, index)
+                            .is_some_and(|to| candidates[to].takes)
+                })
+            }
+            K::Call {
+                function,
+                arguments,
             } => {
                 matches!(
                     claims.roles.get(function),
                     Some(crate::MemoryRole::Releases { pointer: 0 })
-                ) && !defined.contains(function.as_str())
-                    && arguments.len() == 1
+                ) && arguments.len() == 1
                     && origin(&arguments[0]) == Some((number, 0))
             }
             _ => false,
@@ -160,9 +205,15 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             _ => false,
         };
         let named = |name: &str| names.contains(name);
-        let followed = following(&program.functions[function].body, &candidates[number].name)
-            .and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named));
-        if followed.is_none() {
+        let body = &program.functions[function].body;
+        let rest = if candidates[number].takes {
+            Some(&body[..])
+        } else {
+            following(body, &candidates[number].name)
+        };
+        let followed = rest.and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named));
+        let taken = !candidates[number].takes || crate::life::Life::always(body, &moves);
+        if followed.is_none() || !taken {
             candidates[number].kill(FallbackReason::Released);
         }
     }
@@ -254,7 +305,16 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     let Some(number) = parameter(&parameters, &call.callee, index) else {
                         continue;
                     };
+                    let takes = candidates[number].takes;
                     let known = match call.sources.get(index) {
+                        // What takes an owner is passed a whole one.
+                        Some(ArgumentSource::Candidate { candidate, offset }) if takes => {
+                            let from = &candidates[*candidate];
+                            from.live()
+                                && from.owns()
+                                && *offset == 0
+                                && from.target == candidates[number].target
+                        }
                         Some(ArgumentSource::Candidate { candidate, offset }) => {
                             let from = &candidates[*candidate];
                             from.live()
@@ -262,7 +322,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                                     |(have, want)| resolve(program, have, *offset, want).is_some(),
                                 )
                         }
-                        Some(ArgumentSource::Null) => true,
+                        Some(ArgumentSource::Null) => !takes,
                         Some(ArgumentSource::Other) | None => false,
                     };
                     if !known {
@@ -330,7 +390,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             let unproven = parameter && exported && !entered[number];
             // An owner writes what it owns, and what a call that allocates
             // gave it is there: a test of it for null finds it is not.
-            let owner = candidate.kind.is_owner();
+            let owner = candidate.owns();
             candidates[number].mutable = mutable || owner;
             candidates[number].nullable = !owner && (tested || unproven);
         }
@@ -471,6 +531,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
     for (number, candidate) in candidates.iter().enumerate() {
         let hold = match candidate.kind {
+            CandidateKind::Parameter { .. } if candidate.takes => Hold::Owned,
             CandidateKind::Parameter { .. } => Hold::Borrowed {
                 mutable: candidate.mutable,
             },
@@ -721,6 +782,18 @@ fn refuted(
                 let Some(to) = parameter(parameters, callee, *index) else {
                     return Some(FallbackReason::Escapes);
                 };
+                // A parameter that takes an owner is passed a whole one,
+                // by what holds it.
+                if candidates[to].takes {
+                    let whole = candidates[to].live()
+                        && candidate.owns()
+                        && *offset == 0
+                        && candidates[to].target == Some(target);
+                    if whole {
+                        continue;
+                    }
+                    return Some(FallbackReason::Escapes);
+                }
                 let part = candidates[to]
                     .target
                     .filter(|_| candidates[to].live())
@@ -735,7 +808,7 @@ fn refuted(
             PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
             PointerUse::NullTest => {}
             PointerUse::Reordered => return Some(FallbackReason::ByteOrder),
-            PointerUse::Release if candidate.kind.is_owner() => {}
+            PointerUse::Release if candidate.owns() => {}
             PointerUse::Returned
                 if giving.contains_key(&program.functions[candidate.function].name) => {}
             PointerUse::Returned => return Some(FallbackReason::Escapes),

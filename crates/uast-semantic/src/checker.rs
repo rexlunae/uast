@@ -122,6 +122,9 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         c.scopes.push(HashMap::new());
         for p in &f.parameters {
             c.declare(&p.name, p.value_type, p.span);
+            if c.owned(p.value_type) {
+                c.held(&p.name, &f.body, p.span);
+            }
         }
         c.block(&f.body, Some(f.return_type), false);
         if f.return_type != ValueType::Unit && FallThrough::falls_off(&f.body) {
@@ -374,6 +377,25 @@ impl<'a> Checker<'a> {
         self.error(span, &format!("{ty:?} is not a reference to an access"));
         None
     }
+    /// Holds the owner `name`, bound at `span` before `rest`, to being moved
+    /// out once at most on any path and not used after.
+    fn held(&mut self, name: &str, rest: &[Statement], span: Span) {
+        let rooted = |e: &Expression| match &e.kind {
+            ExpressionKind::Name(n) => n == name,
+            ExpressionKind::Address(place) | ExpressionKind::Borrow { place, .. } => {
+                place.root == name
+            }
+            _ => false,
+        };
+        let moves = |e: &Expression| matches!(&e.kind, ExpressionKind::Move { place } if place.root == name);
+        let named = |n: &str| n == name;
+        if crate::life::Life::after(rest, &moves, &rooted, &named).is_none() {
+            self.error(
+                span,
+                "an owner is moved once at most on any path, outside loops, and not used after",
+            );
+        }
+    }
     /// Whether `ty` is a reference that owns what it reaches.
     fn owned(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
@@ -525,24 +547,6 @@ impl<'a> Checker<'a> {
                     value,
                     span,
                 } => {
-                    if value_type.is_some_and(|ty| self.owned(ty)) {
-                        let rooted = |e: &Expression| match &e.kind {
-                            ExpressionKind::Name(n) => n == name,
-                            ExpressionKind::Address(place)
-                            | ExpressionKind::Borrow { place, .. } => place.root == *name,
-                            _ => false,
-                        };
-                        let moves = |e: &Expression| matches!(&e.kind, ExpressionKind::Move { place } if place.root == *name);
-                        let named = |n: &str| n == name;
-                        if crate::life::Life::after(&body[at + 1..], &moves, &rooted, &named)
-                            .is_none()
-                        {
-                            self.error(
-                                *span,
-                                "an owner is moved once at most on any path, outside loops, and not used after",
-                            );
-                        }
-                    }
                     if let Some(annotated) = value_type {
                         self.check_type(*annotated, *span);
                     }
@@ -551,6 +555,9 @@ impl<'a> Checker<'a> {
                             self.error(*span, "binding annotation does not match initializer");
                         }
                         self.declare(name, value_type.unwrap_or(actual), *span);
+                        if self.owned(value_type.unwrap_or(actual)) {
+                            self.held(name, &body[at + 1..], *span);
+                        }
                     }
                 }
                 Statement::Set { place, value, span } => {

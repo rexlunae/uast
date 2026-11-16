@@ -80,3 +80,39 @@ impl LifeWalk<'_> {
         Some(life)
     }
 }
+
+impl LifeWalk<'_> {
+    /// Whether `body` moves the owner out on every path through it: yes,
+    /// not before its end (`false`), or not on a path that returns (none).
+    pub(crate) fn surely(&self, body: &[Statement]) -> Option<bool> {
+        for statement in body {
+            let (mut moved, mut used) = (0, 0);
+            for expression in crate::names::expressions(statement) {
+                self.count(expression, &mut moved, &mut used);
+            }
+            if moved > 0 {
+                return Some(true);
+            }
+            match statement {
+                Statement::Return { .. } => return None,
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    if self.surely(then_body)? & self.surely(else_body)? {
+                        return Some(true);
+                    }
+                }
+                other => {
+                    // A body that may not run moves nothing for sure, and
+                    // must not return without having moved.
+                    for inner in crate::names::bodies(other) {
+                        self.surely(inner)?;
+                    }
+                }
+            }
+        }
+        Some(false)
+    }
+}
