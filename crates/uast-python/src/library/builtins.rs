@@ -823,6 +823,29 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 return Ok(Value::list(names.into_iter().map(Value::str).collect()));
             }
             let o = arg(i, &a, 0, "object")?;
+            // An object whose class has a `__dir__` of its own lists what
+            // that gives, sorted.
+            if let Value::Object(_) = &o
+                && let Some(method) = i.special_member(&o, "__dir__")?
+            {
+                let listed = i.call(&method, Arguments::default())?;
+                let listed = i.elements(&listed)?;
+                // Sorted as `sorted` sorts them, whatever they are: names
+                // that do not compare are a TypeError.
+                let listed = sort(i, listed, None, false)?;
+                return Ok(Value::list(listed));
+            }
+            // A class whose metaclass has a `__dir__` lists what that
+            // gives for the class, sorted.
+            if let Value::Class(class) = &o
+                && let Some(Value::Class(meta)) = class.member("__metaclass__")
+                && let Some(method) = i.special_member_of(&o, &meta, "__dir__")?
+            {
+                let listed = i.call(&method, Arguments::default())?;
+                let listed = i.elements(&listed)?;
+                let listed = sort(i, listed, None, false)?;
+                return Ok(Value::list(listed));
+            }
             let mut names: Vec<String> = Vec::new();
             let mut add = |map: &Map| {
                 for key in map.keys() {
@@ -1636,7 +1659,7 @@ fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 /// Whether `e` is an AttributeError, raised by the program or the host.
-fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
+pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     if e.kind == Some(ErrorKind::Attribute) {
         return true;
     }
@@ -1750,17 +1773,44 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         given.extend(arguments());
         let mut given = Arguments::new(given);
         given.keywords = a.keywords.clone();
-        i.call(&new, given)?
+        let result = i.call(&new, given)?;
+        // What `__new__` gave is the metaclass's own to go on with only
+        // when it is a class of that metaclass: one it had another
+        // metaclass make (or `type` itself) is left as it was made, as
+        // CPython leaves it.
+        let of_meta = match &result {
+            Value::Class(c) => match c.member("__metaclass__") {
+                Some(Value::Class(own)) => Rc::ptr_eq(&own, &meta) || own.derives(&meta),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !of_meta {
+            return Ok(result);
+        }
+        result
     } else {
         let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
         init_subclass(i, &result, &a.keywords)?;
         result
     };
     if let Value::Class(c) = &result {
-        c.members
-            .borrow_mut()
-            .insert_str("__metaclass__", Value::Class(meta.clone()));
-        if let Some(init @ Value::Function(_)) = meta.member("__init__") {
+        // A class of a metaclass deriving from this one keeps its own.
+        if !matches!(
+            c.members.borrow().get_str("__metaclass__"),
+            Some(Value::Class(_))
+        ) {
+            c.members
+                .borrow_mut()
+                .insert_str("__metaclass__", Value::Class(meta.clone()));
+        }
+        // Its own metaclass's `__init__`, which is this one's or one
+        // deriving from it.
+        let own = match c.members.borrow().get_str("__metaclass__") {
+            Some(Value::Class(own)) => own,
+            _ => meta.clone(),
+        };
+        if let Some(init @ Value::Function(_)) = own.member("__init__") {
             let mut given = vec![result.clone()];
             given.extend(arguments());
             i.call(&init, Arguments::new(given))?;
@@ -2161,7 +2211,7 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 /// Whether `v` can be called, as `callable()` says.
-fn callable(v: &Value) -> bool {
+pub(crate) fn callable(v: &Value) -> bool {
     match v {
         Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_) => true,
         Value::Object(o) => o.class.member("__call__").is_some(),
@@ -2612,7 +2662,7 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
 /// objects hash alike (Blink's web_idl hashes `(self.__class__,
 /// self.element_type)`), the tuple's in order and the set's in none; and
 /// otherwise the hash a key by value is found under in a map.
-fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
+pub(crate) fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
     if let Value::Object(o) = v
         && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
     {

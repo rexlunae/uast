@@ -1,0 +1,20 @@
+True (<class 'str'>,) True
+MethodType method
+attrgetter 5
+methodcaller ['a']
+int2byte b'A'
+byte2int (65, 66)
+exec defined raise_from
+raise_from KeyError
+printed-1
+wraps ('named', 1)
+with_metaclass ('Meta', 'Base', 1)
+add_metaclass ('Meta', 2)
+iteritems [('a', 1)]
+getattr /
+text_type 5
+own metaclass ('Outer', 'Inner', [('Outer', 'Plain'), ('Inner', 'Switched'), ('Inner', 'Switched')])
+dir ['a', 'b', 'c']
+types print (<class 'str'>, <class 'int'>, <class 'dict'>, 'NoneType')
+resolve_bases (True, True)
+resolve_bases same True

@@ -148,6 +148,18 @@ pub(crate) fn slice_bound(i: &mut Interpreter, v: &Value) -> Result<Option<i128>
     crate::library::sys_module::index(i, v).map(Some)
 }
 
+/// Whether `e` is a `TypeError` or of a class deriving from it, raised
+/// by the program or by the host.
+pub(crate) fn is_type_error(i: &mut Interpreter, e: &Exception) -> bool {
+    if e.kind == Some(ErrorKind::Type) {
+        return true;
+    }
+    match (&e.value, i.host().global("TypeError")) {
+        (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
+        _ => false,
+    }
+}
+
 /// Whether `v` is a whole number as an index is one: an int, a bool, an
 /// object of a class deriving from int, or an object whose class has an
 /// `__index__`. The class is only asked whether it has one: the member

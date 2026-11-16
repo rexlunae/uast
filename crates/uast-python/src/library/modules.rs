@@ -32,6 +32,15 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "platform" => small_modules::platform(),
         "errno" => small_modules::errno(),
         "importlib" => small_modules::importlib(),
+        // CPython's own finders, which `sys.meta_path` starts with.
+        "_frozen_importlib" => {
+            let mut module = Map::namespace();
+            module.insert_str("__name__", Value::str("_frozen_importlib"));
+            for finder in &host.standard_finders {
+                module.insert_str(&finder.name, Value::Class(finder.clone()));
+            }
+            module
+        }
         "types" => small_modules::types(),
         "math" => crate::library::math_module::math(),
         "_ast_tree" => crate::library::exec_module::ast(),

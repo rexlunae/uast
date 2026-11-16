@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Protocol, Value};
+use crate::{ErrorKind, ModuleSource, Protocol, SearchStep, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -49,6 +49,42 @@ pub trait Host: Any {
         Ok(None)
     }
 
+    /// The class whose constructor runs on `made`: what a call of `class`
+    /// got from the class's own maker ([`Protocol::New`]) when that is no
+    /// object of `class`. `None`, the default, when it is nothing of the
+    /// class's: the call gives it as it is. A Python class that a call of
+    /// its metaclass made is the metaclass's own.
+    fn made_by(
+        &mut self,
+        made: &Value,
+        class: &std::rc::Rc<crate::Class>,
+    ) -> Option<std::rc::Rc<crate::Class>> {
+        let _ = (made, class);
+        None
+    }
+
+    /// What is asked for the module `name` at place `at` (from 0) of the
+    /// ordered search for it, or `None` past its end. The default is one
+    /// place, where the host looks itself ([`import`](Self::import)). A
+    /// language whose programs supply finders of their own (Python's
+    /// `sys.meta_path`) gives each its place: the interpreter asks the
+    /// places in order until one has the module.
+    fn search_step(&mut self, name: &str, at: usize) -> Option<SearchStep> {
+        let _ = name;
+        (at == 0).then_some(SearchStep::Host)
+    }
+
+    /// What the language's own table of modules (Python's `sys.modules`)
+    /// has under `name` now: `Some(None)` when the program took it out,
+    /// so that the module is looked for anew, and `Some` of a value when
+    /// one is there, which is the module whatever the interpreter
+    /// remembers. `None`, the default, when the language keeps no table a
+    /// program can change.
+    fn bound_module(&mut self, name: &str) -> Option<Option<Value>> {
+        let _ = name;
+        None
+    }
+
     /// Told when module `name` is bound (`Some`, before its code runs) or,
     /// after it failed to load, unbound (`None`), so that the language can
     /// list its modules (Python's `sys.modules`).
@@ -95,8 +131,11 @@ pub trait Host: Any {
 
     /// The member an object's class defines `op` with, when the language
     /// lets classes define operators: for `reflected`, the one the right
-    /// operand answers with when the left one has none or declines. For
-    /// `In` it is the container's member, given the element.
+    /// operand answers with when the left one has none or declines.
+    /// Between two objects the right one is asked first when its class
+    /// derives from the left one's and says that member anew, and not at
+    /// all when both are of one class, except for a comparison. For `In`
+    /// it is the container's member, given the element.
     fn operator_method(&mut self, op: BinaryOp, reflected: bool) -> Option<&'static str> {
         let _ = (op, reflected);
         None

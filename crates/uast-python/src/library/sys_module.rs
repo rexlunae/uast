@@ -139,6 +139,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 }),
             ),
             ("modules", Value::Map(host.modules.clone())),
+            ("meta_path", Value::List(host.meta_path.clone())),
             ("stdin", stdin.clone()),
             ("stdout", stdout.clone()),
             ("stderr", stderr.clone()),

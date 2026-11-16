@@ -1,0 +1,42 @@
+200 <HTTPStatus.OK: 200> Not Found True 405 True 302
+Server refuses to brew coffee because it is a teapot. | True True True True
+62 66 ['ACCEPTED', 'ALREADY_REPORTED', 'BAD_GATEWAY', 'BAD_REQUEST']
+[('LOOP_DETECTED', 508, 'Loop Detected'), ('NOT_EXTENDED', 510, 'Not Extended'), ('NETWORK_AUTHENTICATION_REQUIRED', 511, 'Network Authentication Required')]
+GET <HTTPMethod.GET> Perform target-specific processing with the request payload. True ['CONNECT', 'DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT', 'TRACE']
+80 443 True Not Found Not Found 62 ['BadStatusLine', 'CannotSendHeader', 'CannotSendRequest', 'HTTPConnection', 'HTTPException', 'HTTPResponse', 'HTTPSConnection', 'ImproperConnectionState', 'IncompleteRead', 'InvalidURL', 'LineTooLong', 'NotConnected', 'RemoteDisconnected', 'ResponseNotReady', 'UnimplementedFileMode', 'UnknownProtocol', 'UnknownTransferEncoding', 'error', 'responses']
+HTTPException ['Exception'] True
+NotConnected ['HTTPException'] True
+InvalidURL ['HTTPException'] True
+UnknownProtocol ['HTTPException'] True
+UnknownTransferEncoding ['HTTPException'] True
+UnimplementedFileMode ['HTTPException'] True
+IncompleteRead ['HTTPException'] True
+ImproperConnectionState ['HTTPException'] True
+CannotSendRequest ['ImproperConnectionState'] True
+CannotSendHeader ['ImproperConnectionState'] True
+ResponseNotReady ['ImproperConnectionState'] True
+BadStatusLine ['HTTPException'] True
+LineTooLong ['HTTPException'] True
+RemoteDisconnected ['ConnectionResetError', 'BadStatusLine'] True
+True
+IncompleteRead(3 bytes read, 4 more expected) '' HTTP/9 got more than 65536 bytes when reading header line
+RemoteDisconnected '' True True
+False True True
+example.org 80
+example.org 8080
+::1 81
+h 9
+443
+InvalidURL nonnumeric port: 'x'
+True b'one\n' b'two\n' http://example.org/ 200 200 {'Content-Type': 'text/plain'} False
+True
+True True
+ValueError I/O operation on closed file
+[b'x']
+['hook ran'] ['addinfourl', 'addinfo', 'addbase'] ['addbase', 'addclosehook', 'addinfo', 'addinfourl']
+<urlopen error no route> no route True f
+HTTP Error 404: Not Found <HTTPError 404: 'Not Found'> 404 Not Found {'a': 'b'} b'body' http://example.org/x True True
+<urlopen error too short> b'part' ['URLError', 'HTTPError', 'ContentTooShortError']
+False False True
+True True True
+ValueError I/O operation on closed file.

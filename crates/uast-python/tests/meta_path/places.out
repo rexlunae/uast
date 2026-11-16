@@ -1,0 +1,49 @@
+['BuiltinImporter', 'FrozenImporter', 'PathFinder']
+finder before BuiltinImporter runs binascii
+BuiltinImporter binascii -> finder before BuiltinImporter
+finder before BuiltinImporter runs ntpath
+BuiltinImporter ntpath -> finder before BuiltinImporter
+finder before BuiltinImporter runs widget
+BuiltinImporter widget -> finder before BuiltinImporter
+finder before BuiltinImporter runs nowhere
+BuiltinImporter nowhere -> finder before BuiltinImporter
+BuiltinImporter asked for ['binascii', 'ntpath', 'widget', 'nowhere']
+FrozenImporter binascii -> the interpreter
+finder before FrozenImporter runs ntpath
+FrozenImporter ntpath -> finder before FrozenImporter
+finder before FrozenImporter runs widget
+FrozenImporter widget -> finder before FrozenImporter
+finder before FrozenImporter runs nowhere
+FrozenImporter nowhere -> finder before FrozenImporter
+FrozenImporter asked for ['ntpath', 'widget', 'nowhere']
+PathFinder binascii -> the interpreter
+PathFinder ntpath -> the interpreter
+finder before PathFinder runs widget
+PathFinder widget -> finder before PathFinder
+finder before PathFinder runs nowhere
+PathFinder nowhere -> finder before PathFinder
+PathFinder asked for ['widget', 'nowhere']
+None binascii -> the interpreter
+None ntpath -> the interpreter
+widget.py runs
+None widget -> the file
+finder before None runs nowhere
+None nowhere -> finder before None
+None asked for ['nowhere']
+the only finder runs nowhere
+ModuleNotFoundError the only finder
+a finder in a new list runs widget
+a finder in a new list
+widget.py runs
+the file
+a finder that fails once runs fragile
+itself while running: True
+RuntimeError: no fragile yet | kept: False
+a finder that fails once runs fragile
+a finder that fails once True
+widget.py runs
+widget.py runs
+the file
+put there by the program True
+widget.py runs
+the file False

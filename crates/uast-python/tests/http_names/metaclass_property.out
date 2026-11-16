@@ -1,0 +1,4 @@
+['label', 'name', 'sides'] ['sides'] Shape has 3 Round has 1
+the class Shape an object of Shape the class Round an object of Round
+AttributeError
+True True

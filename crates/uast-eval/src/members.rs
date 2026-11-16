@@ -87,7 +87,21 @@ impl Interpreter {
         let Value::Object(object) = value else {
             return Ok(None);
         };
-        let Some(member) = object.class.member(name) else {
+        let class = object.class.clone();
+        self.special_member_of(value, &class, name)
+    }
+
+    /// [`special_member`](Self::special_member) for a value the host
+    /// knows to be of `class` though it is no object of it here (a Python
+    /// class is of its metaclass): the member `name` of `class`, bound to
+    /// `value` as reading it from one of the class's objects binds it.
+    pub fn special_member_of(
+        &mut self,
+        value: &Value,
+        class: &Rc<crate::Class>,
+        name: &str,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(member) = class.member(name) else {
             return Ok(None);
         };
         if let Some(accessor) = member.opaque::<Accessor>() {
@@ -107,12 +121,12 @@ impl Interpreter {
         if let Value::Object(_) = &member
             && let Some(get) = self.descriptor_member(&member, Protocol::Get)
         {
-            let arguments = vec![member, value.clone(), Value::Class(object.class.clone())];
+            let arguments = vec![member, value.clone(), Value::Class(class.clone())];
             return self.call(&get, Arguments::new(arguments)).map(Some);
         }
         let receiver = match &member {
             Value::Function(_) => Some(value.clone()),
-            Value::Native(native) if native.binds_class => Some(Value::Class(object.class.clone())),
+            Value::Native(native) if native.binds_class => Some(Value::Class(class.clone())),
             Value::Native(native) if native.binds => Some(value.clone()),
             _ => None,
         };

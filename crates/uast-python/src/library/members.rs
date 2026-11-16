@@ -1167,39 +1167,46 @@ fn dict_fromkeys(
 }
 
 /// `bytes.fromhex(text)`: the bytes two hexadecimal digits each stand for,
-/// whitespace between pairs ignored.
+/// whitespace between pairs ignored. What is no digit is named by its
+/// place in the text, which for a digit missing at the end is the end.
 fn bytes_fromhex(
     i: &mut uast_eval::Interpreter,
     a: uast_eval::Arguments,
 ) -> crate::library::helpers::Outcome {
-    let text = crate::library::helpers::arg(i, &a, 0, "string")?;
-    let Value::Str(text) = text else {
+    let given = crate::library::helpers::arg(i, &a, 0, "string")?;
+    let Ok(text) = crate::library::helpers::text(i, &given) else {
+        let class = crate::library::sys_module::class_name(i, &given);
         return Err(crate::library::helpers::fail(
             i,
             ErrorKind::Type,
-            "fromhex() argument must be str",
+            format!("fromhex() argument must be str, not {class}"),
         ));
     };
     // Whitespace may come before each pair of digits, not inside one.
     let mut out = vec![];
-    let mut chars = text.chars().peekable();
+    let length = text.chars().count();
+    let mut chars = text.chars().enumerate().peekable();
     loop {
-        while chars.next_if(char::is_ascii_whitespace).is_some() {}
-        let Some(high) = chars.next() else {
+        while chars.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
+        let Some((at, high)) = chars.next() else {
             break;
         };
-        let byte = high
-            .to_digit(16)
-            .zip(chars.next().and_then(|low| low.to_digit(16)))
-            .map(|(h, l)| (h * 16 + l) as u8);
-        let Some(byte) = byte else {
-            return Err(crate::library::helpers::fail(
-                i,
-                ErrorKind::Value,
-                "non-hexadecimal number found in fromhex() arg",
-            ));
-        };
-        out.push(byte);
+        let digit = |at: usize, c: Option<char>| c.and_then(|c| c.to_digit(16)).ok_or(at);
+        let low = chars.next();
+        let byte = digit(at, Some(high)).and_then(|high| {
+            let low = digit(low.map_or(length, |(at, _)| at), low.map(|(_, c)| c))?;
+            Ok((high * 16 + low) as u8)
+        });
+        match byte {
+            Ok(byte) => out.push(byte),
+            Err(at) => {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    ErrorKind::Value,
+                    format!("non-hexadecimal number found in fromhex() arg at position {at}"),
+                ));
+            }
+        }
     }
     Ok(Value::bytes(out))
 }

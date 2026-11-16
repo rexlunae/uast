@@ -7,8 +7,10 @@
 //! know only ASCII's.
 
 use crate::library::builtins::raise;
+use crate::library::bytes_case;
 use crate::library::encoding::Encoding;
 use crate::library::error_mode::ErrorMode;
+use crate::library::file_methods::undecodable;
 use crate::library::helpers::{Outcome, arg, fail, indexes, integer, method, opt, text};
 use crate::library::str_methods;
 use crate::library::sys_module::{class_name, index};
@@ -51,6 +53,12 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
         "isalnum" => Some(|_, b, _| every(b, |c| c.is_ascii_alphanumeric())),
         "isspace" => Some(|_, b, _| every(b, space)),
         "isascii" => Some(|_, b, _| Ok(Value::Bool(b.is_ascii()))),
+        "capitalize" => Some(|_, b, _| Ok(Value::bytes(bytes_case::capitalize(b)))),
+        "title" => Some(|_, b, _| Ok(Value::bytes(bytes_case::title(b)))),
+        "swapcase" => Some(|_, b, _| Ok(Value::bytes(bytes_case::swapcase(b)))),
+        "islower" => Some(|_, b, _| Ok(Value::Bool(bytes_case::is_lower(b)))),
+        "isupper" => Some(|_, b, _| Ok(Value::Bool(bytes_case::is_upper(b)))),
+        "istitle" => Some(|_, b, _| Ok(Value::Bool(bytes_case::is_title(b)))),
         "splitlines" => Some(splitlines),
         "translate" => Some(translate),
         "maketrans" => Some(|i, _, a| maketrans(i, a)),
@@ -649,9 +657,10 @@ pub(crate) fn encode_with(
 }
 
 /// `b` decoded as UTF-8: each invalid sequence left out (`Ignore`) or made
-/// U+FFFD (`Replace`), or `Err` with the position of the first (`Strict`,
+/// U+FFFD (`Replace`), or `Err` with the position of the first and how
+/// many bytes it is, `None` for a character the end cuts off (`Strict`,
 /// and a handler not known).
-fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
+fn utf8(b: &[u8], errors: &Handler) -> Result<String, (usize, Option<usize>)> {
     let mut out = String::with_capacity(b.len());
     let mut rest = b;
     loop {
@@ -675,7 +684,7 @@ fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
                         }
                     }
                     Ok(ErrorMode::Strict | ErrorMode::XmlCharRefReplace) | Err(_) => {
-                        return Err(b.len() - rest.len() + e.valid_up_to());
+                        return Err((b.len() - rest.len() + e.valid_up_to(), e.error_len()));
                     }
                 }
                 rest = &after[skip..];
@@ -783,15 +792,12 @@ pub(crate) fn decode_with(
         },
         Encoding::Utf8 | Encoding::Utf8Sig => match utf8(b, errors) {
             Ok(s) => s,
-            Err(at) => {
+            Err((at, length)) => {
                 on_error(i, errors)?;
                 return Err(raise(
                     i,
                     "UnicodeDecodeError",
-                    vec![Value::str(format!(
-                        "'utf-8' codec can't decode byte 0x{:02x} in position {at}",
-                        b[at]
-                    ))],
+                    vec![Value::str(undecodable(b, at, length))],
                 ));
             }
         },
@@ -810,7 +816,8 @@ pub(crate) fn decode_with(
                                 i,
                                 "UnicodeDecodeError",
                                 vec![Value::str(format!(
-                                    "'ascii' codec can't decode byte 0x{c:02x} in position {at}"
+                                    "'ascii' codec can't decode byte 0x{c:02x} in position \
+                                     {at}: ordinal not in range(128)"
                                 ))],
                             ));
                         }
@@ -918,9 +925,15 @@ pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// int, a bool, or what an object's `__index__` gives. `None` for what
 /// is no whole number.
 fn whole(i: &mut Interpreter, v: &Value) -> Result<Option<i128>, Exception> {
-    match indexes(i, v) {
-        true => Ok(Some(index(i, v)?)),
-        false => Ok(None),
+    if !indexes(i, v) {
+        return Ok(None);
+    }
+    match index(i, v) {
+        Ok(count) => Ok(Some(count)),
+        // What cannot say which number it is is made of its values, if
+        // it has any, and refused as what has none.
+        Err(e) if crate::library::helpers::is_type_error(i, &e) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
