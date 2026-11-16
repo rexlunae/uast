@@ -567,6 +567,7 @@ fn refuted(
             }
             PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
             PointerUse::NullTest => {}
+            PointerUse::Reordered => return Some(FallbackReason::ByteOrder),
             PointerUse::Assigned => return Some(FallbackReason::Assigned),
             PointerUse::Escape => return Some(FallbackReason::Escapes),
         }
@@ -677,6 +678,51 @@ pub(crate) fn place_type(
         };
     }
     Some(ty)
+}
+
+/// The order a variable holds the bytes of a value wider than one byte in,
+/// where an address reaches them: the evaluator's memory and the Rust the
+/// program lowers to both keep the least significant byte first. A load or
+/// store that states the other order reads or writes a different value
+/// from the one the variable holds.
+pub(crate) const HELD: uast_core::ByteOrder = uast_core::ByteOrder::Little;
+
+/// Whether a load or store in `order` moves bytes in another order than a
+/// variable holds them in.
+pub(crate) fn reordered(order: Option<uast_core::ByteOrder>) -> bool {
+    order.is_some_and(|order| order != HELD)
+}
+
+/// Whether `path`, from a value of type `root`, takes a field of a record
+/// whose fields overlap.
+pub(crate) fn overlaps(program: &Program, root: ValueType, path: &[Projection]) -> bool {
+    let mut ty = root;
+    for step in path {
+        let ValueType::Aggregate(id) = ty else {
+            return false;
+        };
+        ty = match (program.definition(id), step) {
+            (
+                Some(TypeDefinition::Record {
+                    fields,
+                    overlapping,
+                    ..
+                }),
+                Projection::Field(name),
+            ) => {
+                if *overlapping {
+                    return true;
+                }
+                match fields.iter().find(|f| f.name == *name) {
+                    Some(field) => field.value_type,
+                    None => return false,
+                }
+            }
+            (Some(TypeDefinition::Array { element, .. }), Projection::Index(_)) => *element,
+            _ => return false,
+        };
+    }
+    false
 }
 
 /// How many bytes into a value of type `root` the part `path` reaches

@@ -1,6 +1,6 @@
 use super::{
     ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, children,
-    is_null, offset_of, place_type,
+    is_null, offset_of, overlaps, place_type, reordered,
 };
 use crate::{
     BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal, Place,
@@ -157,8 +157,15 @@ impl Scanner<'_> {
                     self.place(place);
                     self.expression(value);
                 }
-                Statement::Store { address, value, .. } => {
+                Statement::Store {
+                    address,
+                    value,
+                    order,
+                } => {
                     match self.facts.origin(address) {
+                        Some((candidate, _)) if reordered(*order) => {
+                            self.note(candidate, PointerUse::Reordered);
+                        }
                         Some((candidate, offset)) => {
                             let value_type = self.facts.type_of(self.program, value);
                             self.note(candidate, PointerUse::Write { offset, value_type });
@@ -245,6 +252,13 @@ impl Scanner<'_> {
             let (true, Some(_), Some(base)) = (literal, target, base) else {
                 return false;
             };
+            // A part of a record whose fields overlap is reached through
+            // the record's other fields too, so nothing reaches it alone.
+            let overlapping = self
+                .facts
+                .types
+                .get(&place.root)
+                .is_some_and(|root| overlaps(self.program, *root, &place.path));
             self.facts
                 .origins
                 .insert(name.to_string(), (self.candidates.len(), 0));
@@ -256,7 +270,7 @@ impl Scanner<'_> {
                 },
                 target,
                 uses: vec![],
-                dead: None,
+                dead: overlapping.then_some(FallbackReason::Overlapping),
                 leaks: false,
                 base,
                 mutable: false,
@@ -293,8 +307,11 @@ impl Scanner<'_> {
             K::Load {
                 value_type,
                 address,
-                ..
+                order,
             } => match self.facts.origin(address) {
+                Some((candidate, _)) if reordered(*order) => {
+                    self.note(candidate, PointerUse::Reordered)
+                }
                 Some((candidate, offset)) => self.note(
                     candidate,
                     PointerUse::Read {

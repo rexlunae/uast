@@ -370,6 +370,14 @@ impl<'a> Checker<'a> {
         self.error(span, &format!("{ty:?} is not a reference to an access"));
         None
     }
+    /// The type of the variable `name`, when it is in scope.
+    fn root_type(&self, name: &str) -> Option<ValueType> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .map(|symbol| self.analysis.symbols[symbol.0 as usize].value_type)
+    }
     /// Whether a write to `place` goes through a reference that only reads.
     fn read_only(&self, place: &Place) -> bool {
         let Some(mut ty) = self
@@ -814,6 +822,14 @@ impl<'a> Checker<'a> {
                 self.check_type(*value_type, expression.span);
                 let read_only = self.read_only(place);
                 let ty = self.place(place, expression.span);
+                if let Some(root) = self.root_type(&place.root)
+                    && crate::references::overlaps(self.program, root, &place.path)
+                {
+                    self.error(
+                        expression.span,
+                        "borrows a part of a record whose fields overlap, which another field reaches too",
+                    );
+                }
                 let (target, hold, _) = self.access(*value_type, expression.span)?;
                 let Hold::Borrowed { mutable } = hold;
                 if mutable && read_only {

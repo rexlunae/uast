@@ -21,6 +21,9 @@ pub(crate) enum PointerUse {
         offset: u64,
         checked: bool,
     },
+    /// Loads or stores a value wider than a byte with its bytes in the
+    /// order a variable does not hold them in.
+    Reordered,
     /// Compares it with the null pointer.
     NullTest,
     /// Assigns the variable.

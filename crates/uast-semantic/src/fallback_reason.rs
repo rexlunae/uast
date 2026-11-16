@@ -20,6 +20,13 @@ pub enum FallbackReason {
     Escapes,
     /// It reads or writes bytes that are not exactly one part of its target.
     OutsideTarget,
+    /// It reads or writes a value wider than a byte with its bytes in the
+    /// order a variable does not hold them in, so the value read is not
+    /// the value the variable holds.
+    ByteOrder,
+    /// It is the address of a part of a record whose fields overlap, which
+    /// another field of the record reaches too.
+    Overlapping,
     /// The function's own address is taken, so calls of it are not all known.
     FunctionAddressed,
     /// A call passes it an address that is not known to be of one variable
@@ -44,6 +51,10 @@ impl fmt::Display for FallbackReason {
             Self::Assigned => "it is assigned",
             Self::Escapes => "it is used as an address in its own right",
             Self::OutsideTarget => "it reaches bytes that are not one part of its target",
+            Self::ByteOrder => {
+                "it reads or writes bytes in the order a variable does not hold them in"
+            }
+            Self::Overlapping => "it reaches a part of a record whose fields overlap",
             Self::FunctionAddressed => "the address of its function is taken",
             Self::CallerAddress => "a call passes an address not known to be of one variable",
             Self::Aliased => "a call uses the variable it reaches twice",
