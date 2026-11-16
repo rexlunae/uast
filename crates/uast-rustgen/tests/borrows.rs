@@ -1647,3 +1647,313 @@ fn held_in(root: &str) -> Expression {
         field: "inner".into(),
     })
 }
+
+/// A program whose records hold owners, for
+/// [`what_a_record_owns_lives_and_ends_with_it`]: each function of
+/// [`HELD_CASES`] gives an `i32`.
+fn with_held_owners() -> Program {
+    let owner = ValueType::Reference(TypeId(1));
+    let holder = ValueType::Aggregate(TypeId(2));
+    let lent = ValueType::Reference(TypeId(3));
+    let own = |b: Expression| {
+        e(ExpressionKind::Own {
+            value: Box::new(e(ExpressionKind::Record {
+                value_type: PAIR,
+                fields: vec![("a".into(), int(0, 16)), ("b".into(), b)],
+            })),
+            value_type: owner,
+        })
+    };
+    let inner = |root: &str, through: bool| Place {
+        root: root.into(),
+        path: through
+            .then_some(Projection::Target)
+            .into_iter()
+            .chain([Projection::Field("inner".into())])
+            .collect(),
+    };
+    let set = |place: Place, value: Expression| Statement::Set {
+        place,
+        value,
+        span: Span::EMPTY,
+    };
+    // The `b` of what `reference` reaches.
+    let b_of = |reference: Expression| {
+        e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(reference),
+            })),
+            field: "b".into(),
+        })
+    };
+    let b_in = |root: &str, through: bool| {
+        let mut place = inner(root, through);
+        place
+            .path
+            .extend([Projection::Target, Projection::Field("b".into())]);
+        place
+    };
+    let lend = |root: &str| {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: root.into(),
+                path: vec![],
+            },
+            value_type: lent,
+        })
+    };
+    let make = function(
+        "make",
+        &[("k", I64)],
+        holder,
+        vec![ret(e(ExpressionKind::Record {
+            value_type: holder,
+            fields: vec![("inner".into(), own(name("k"))), ("tag".into(), int(1, 32))],
+        }))],
+    );
+    // Gives the field a new value, over whatever it held.
+    let refill = function(
+        "refill",
+        &[("h", lent), ("k", I64)],
+        ValueType::Unit,
+        vec![set(inner("h", true), own(name("k")))],
+    );
+    // Writes through the field's owner, reached through a reference.
+    let poke = function(
+        "poke",
+        &[("h", lent), ("k", I64)],
+        ValueType::Unit,
+        vec![set(
+            b_in("h", true),
+            add(
+                b_of(e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(name("h")),
+                    })),
+                    field: "inner".into(),
+                })),
+                name("k"),
+            ),
+        )],
+    );
+    let scoped = function(
+        "scoped",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, e(ExpressionKind::Zero(holder))),
+            set(inner("h", false), own(int(7, 64))),
+            ret(convert(I32, b_of(held_in("h")))),
+        ],
+    );
+    let overwritten = function(
+        "overwritten",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, e(ExpressionKind::Zero(holder))),
+            Statement::Evaluate {
+                value: call("refill", vec![lend("h"), int(2, 64)]),
+            },
+            Statement::Evaluate {
+                value: call("refill", vec![lend("h"), int(3, 64)]),
+            },
+            ret(convert(I32, b_of(held_in("h")))),
+        ],
+    );
+    let returned = function(
+        "returned",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, call("make", vec![int(9, 64)])),
+            ret(add(
+                convert(I32, b_of(held_in("h"))),
+                e(ExpressionKind::Field {
+                    value: Box::new(name("h")),
+                    field: "tag".into(),
+                }),
+            )),
+        ],
+    );
+    let taken = function(
+        "taken",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, call("make", vec![int(5, 64)])),
+            bind(
+                "p",
+                owner,
+                e(ExpressionKind::Move {
+                    place: inner("h", false),
+                }),
+            ),
+            Statement::If {
+                condition: binary(
+                    BinaryOp::Equal,
+                    held_in("h"),
+                    e(ExpressionKind::Zero(owner)),
+                ),
+                then_body: vec![ret(add(convert(I32, b_of(name("p"))), int(100, 32)))],
+                else_body: vec![],
+            },
+            ret(int(0, 32)),
+        ],
+    );
+    let written = function(
+        "written",
+        &[],
+        I32,
+        vec![
+            bind("h", holder, call("make", vec![int(1, 64)])),
+            set(b_in("h", false), int(4, 64)),
+            Statement::Evaluate {
+                value: call("poke", vec![lend("h"), int(10, 64)]),
+            },
+            ret(convert(I32, b_of(held_in("h")))),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![ret(HELD_CASES
+            .iter()
+            .map(|(case, _)| call(case, vec![]))
+            .reduce(add)
+            .expect("cases"))],
+    );
+    Program {
+        functions: vec![
+            make,
+            refill,
+            poke,
+            scoped,
+            overwritten,
+            returned,
+            taken,
+            written,
+            run,
+        ],
+        types: vec![
+            pair(),
+            TypeDefinition::Access {
+                target: PAIR,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            TypeDefinition::Record {
+                name: "holder".into(),
+                fields: vec![
+                    Field {
+                        name: "inner".into(),
+                        value_type: owner,
+                    },
+                    Field {
+                        name: "tag".into(),
+                        value_type: I32,
+                    },
+                ],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: holder,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    }
+}
+
+/// The functions of [`with_held_owners`], with what each gives and how
+/// many blocks it leaves live that were not before it ran.
+const HELD_CASES: [(&str, (i128, usize)); 5] = [
+    // A record's scope ends: so does what its field owns.
+    ("scoped", (7, 0)),
+    // A field written twice holds the second value.
+    ("overwritten", (3, 0)),
+    // A record returned takes what it owns to the caller, where it ends.
+    ("returned", (10, 0)),
+    // An owner taken out of a field is the variable's, and the field
+    // holds nothing.
+    ("taken", (105, 0)),
+    // What a field owns is written through the field, directly and
+    // through a reference to the record.
+    ("written", (14, 0)),
+];
+
+/// The evaluator holds what a record's field owns for as long as the
+/// record lives and no longer, as the Rust the program compiles to does:
+/// each case gives the same value under both, and under the evaluator
+/// leaves live only the blocks a top-level variable still holds.
+#[test]
+fn what_a_record_owns_lives_and_ends_with_it() {
+    let program = with_held_owners();
+    program.check().expect("checks");
+    let live = |body: Vec<Statement>| {
+        let mut program = program.clone();
+        program.body = body;
+        let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+        let module = interpreter
+            .run(program)
+            .unwrap_or_else(|e| panic!("runs: {:?}", e.value));
+        let uast_eval::Value::Map(map) = module else {
+            panic!("a module");
+        };
+        let result = match map.borrow().get_str("result") {
+            Some(uast_eval::Value::Int(n)) => n,
+            _ => 0,
+        };
+        (result, interpreter.live_blocks())
+    };
+    let (_, before) = live(vec![]);
+    for (case, (gives, leaves)) in HELD_CASES {
+        let (result, after) = live(vec![Statement::Let {
+            name: "result".into(),
+            value_type: None,
+            value: call(case, vec![]),
+            span: Span::EMPTY,
+        }]);
+        assert_eq!((result, after - before), (gives, leaves), "{case}");
+    }
+    // A record at the top level, whose scope does not end, written twice:
+    // the record and the second value stay, and the first ended when it
+    // was written over.
+    let kept = ValueType::Aggregate(TypeId(2));
+    let refill = |k| Statement::Evaluate {
+        value: call(
+            "refill",
+            vec![
+                e(ExpressionKind::Borrow {
+                    place: Place {
+                        root: "kept".into(),
+                        path: vec![],
+                    },
+                    value_type: ValueType::Reference(TypeId(3)),
+                }),
+                int(k, 64),
+            ],
+        ),
+    };
+    let (_, after) = live(vec![
+        bind("kept", kept, e(ExpressionKind::Zero(kept))),
+        refill(2),
+        refill(3),
+    ]);
+    assert_eq!(after - before, 2);
+    let total: i128 = HELD_CASES.iter().map(|(_, (gives, _))| gives).sum();
+    assert_eq!(evaluated(&program), total);
+    let (status, main) = compiled(&program, "held_owners");
+    assert_eq!(i128::from(status), total, "{main}");
+    for expected in [
+        "h . inner . as_deref_mut ( )",
+        "h . inner . take ( )",
+        "return holder { inner : Some ( Box :: new ( pair { a : 0i16 , b : k } ) ) , tag : 1i32 } ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}

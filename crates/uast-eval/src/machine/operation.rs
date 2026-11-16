@@ -69,6 +69,18 @@ pub(crate) enum Operation {
     /// Moves a block to the innermost frame, which then ends it: an owner
     /// passed to the function that now holds it.
     Adopt,
+    /// Has the block an address lies in hold the blocks the owners at
+    /// some offsets from it reach; gives the address.
+    Hold,
+    /// Writes an owner where one is: what the one before it reached ends,
+    /// and the block written to holds what the new one reaches.
+    Replace,
+    /// Moves a value with owners at some offsets to where one is, as
+    /// [`Replace`](Self::Replace) does for each.
+    Give,
+    /// Moves an owner out of where it is, which holds nothing after: its
+    /// block is the innermost frame's.
+    Take,
     /// Raises an unsupported-construct error naming the construct.
     Unsupported,
     /// C's `malloc`: a block no frame ends, or null.
@@ -117,7 +129,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 50] = [
+    const ALL: [Self; 54] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -147,6 +159,10 @@ impl Operation {
         Self::Leave,
         Self::Persist,
         Self::Adopt,
+        Self::Hold,
+        Self::Replace,
+        Self::Give,
+        Self::Take,
         Self::Unsupported,
         Self::Malloc,
         Self::Calloc,
@@ -202,6 +218,10 @@ impl Operation {
             Self::Leave => "leave",
             Self::Persist => "persist",
             Self::Adopt => "adopt",
+            Self::Hold => "hold",
+            Self::Replace => "replace",
+            Self::Give => "give",
+            Self::Take => "take",
             Self::Unsupported => "unsupported",
             Self::Malloc => "malloc",
             Self::Calloc => "calloc",

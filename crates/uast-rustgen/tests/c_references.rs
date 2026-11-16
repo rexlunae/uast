@@ -2,8 +2,9 @@
 //! references; the rest stay addresses. Either way the translation runs as
 //! the C compiler's build of the same source does.
 use std::{fs, path::Path, path::PathBuf, process::Command};
-use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
+use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Span, Tree, structural};
 use uast_rustgen::CSource;
+use uast_semantic::{Expression, ExpressionKind, Statement};
 use uast_treesitter::{KindMapper, group, parse_with};
 
 /// Keeps every grammar kind, as the C frontend expects.
@@ -18,21 +19,65 @@ impl KindMapper for Lossless {
     }
 }
 
-fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
+// A function the source calls and does not declare is the system's, as
+// the C library's are when its headers are left out.
+const OPTIONS: uast_rustgen::COptions = uast_rustgen::COptions {
+    externs_from_use: true,
+};
+
+fn parsed(source: &str) -> Tree {
     let dialect: SourceLanguage = "code:c".parse().expect("dialect");
-    let tree: Tree =
-        parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses");
+    parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses")
+}
+
+/// What `main` returns when the evaluator runs the program `source`
+/// lowers to, its references and owners inferred: the program the Rust
+/// is rendered from.
+fn evaluated(path: &str, source: &str) -> i128 {
+    let tree = parsed(source);
     let mut files = [CSource {
         path,
         source,
         tree: &tree,
         constants: &[],
     }];
-    // A function the source calls and does not declare is the system's, as
-    // the C library's are when its headers are left out.
-    let options = uast_rustgen::COptions {
-        externs_from_use: true,
+    let (mut program, entry) =
+        uast_rustgen::lower_c_set_with(files.as_mut_slice(), &OPTIONS).expect("lowers");
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: entry.expect("defines main"),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .unwrap_or_else(|e| panic!("{path} runs: {:?}", e.value));
+    let uast_eval::Value::Map(map) = module else {
+        panic!("a module");
     };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => n,
+        other => panic!("main gave {other:?}"),
+    }
+}
+
+fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
+    let tree = parsed(source);
+    let mut files = [CSource {
+        path,
+        source,
+        tree: &tree,
+        constants: &[],
+    }];
+    let options = OPTIONS;
     uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
         .and_then(|krate| krate.tree())
         .and_then(|tree| uast_rustgen::render_crate(&tree))
@@ -76,8 +121,9 @@ fn rendered(files: &[(String, String)], path: &str) -> String {
     contents.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Compiles a C program and its translation, compares their exit statuses,
-/// and gives the translation's `main.rs`.
+/// Compiles a C program and its translation, compares their exit statuses
+/// with each other and with what the evaluator's run of the inferred
+/// program gives, and gives the translation's `main.rs`.
 fn same_exit_status(name: &str, source: &str) -> String {
     let dir = scratch(name);
     let files = compile(&format!("{name}.c"), source, name);
@@ -104,6 +150,12 @@ fn same_exit_status(name: &str, source: &str) -> String {
         Some(expected),
         "exit status differs for {name}: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    // An exit status keeps the low eight bits of what `main` returns.
+    assert_eq!(
+        evaluated(&format!("{name}.c"), source).rem_euclid(256),
+        i128::from(expected),
+        "the evaluator differs for {name}"
     );
     rendered(&files, "src/main.rs")
 }

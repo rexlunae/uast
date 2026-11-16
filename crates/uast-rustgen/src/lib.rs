@@ -229,3 +229,13 @@ pub fn lower_c_set<S: CSourceSet + ?Sized>(
     lowered.program.infer_references();
     Ok((lowered.program, lowered.entry))
 }
+
+/// [`lower_c_set`], lowered as `options` say.
+pub fn lower_c_set_with<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    options: &COptions,
+) -> Result<(uast_semantic::Program, Option<String>), Error> {
+    let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    lowered.program.infer_references();
+    Ok((lowered.program, lowered.entry))
+}

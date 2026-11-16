@@ -300,6 +300,57 @@ impl Interpreter {
                 self.memory.adopt(at);
                 Value::Int(i128::from(at))
             }
+            O::Hold => {
+                let at = address(self, 0)?;
+                for i in 1..values.len() {
+                    let part = at + address(self, i)?;
+                    let held = self.pointer_at(part)?;
+                    self.memory.hold(part, held);
+                }
+                Value::Int(i128::from(at))
+            }
+            O::Replace => {
+                let at = address(self, 0)?;
+                let value = address(self, 1)?;
+                let before = self.pointer_at(at)?;
+                if before != value {
+                    self.memory.release(at, before);
+                }
+                self.put(at, &value.to_le_bytes())?;
+                self.memory.hold(at, value);
+                Value::Int(i128::from(value))
+            }
+            O::Give => {
+                let to = address(self, 0)?;
+                let from = address(self, 1)?;
+                let size = address(self, 2)?;
+                let mut parts = vec![];
+                for i in 3..values.len() {
+                    parts.push(address(self, i)?);
+                }
+                if to != from {
+                    for part in &parts {
+                        let before = self.pointer_at(to + part)?;
+                        if before != self.pointer_at(from + part)? {
+                            self.memory.release(to + part, before);
+                        }
+                    }
+                    let bytes = self.bytes(from, size)?;
+                    self.put(to, &bytes)?;
+                }
+                for part in parts {
+                    let held = self.pointer_at(to + part)?;
+                    self.memory.hold(to + part, held);
+                }
+                Value::Int(i128::from(to))
+            }
+            O::Take => {
+                let at = address(self, 0)?;
+                let held = self.pointer_at(at)?;
+                self.put(at, &0u64.to_le_bytes())?;
+                self.memory.adopt(held);
+                Value::Int(i128::from(held))
+            }
             O::Index => {
                 let index = int(self, 0)?;
                 let length = int(self, 1)?;
@@ -447,6 +498,14 @@ impl Interpreter {
             Some(at) => Ok(at),
             None => Err(self.error(ErrorKind::Memory, "out of addresses")),
         }
+    }
+
+    /// The address stored at `at`.
+    fn pointer_at(&mut self, at: u64) -> Result<u64, Exception> {
+        let bytes = self.bytes(at, 8)?;
+        let mut held = [0; 8];
+        held.copy_from_slice(&bytes);
+        Ok(u64::from_le_bytes(held))
     }
 
     pub(super) fn bytes(&mut self, at: u64, length: u64) -> Result<Vec<u8>, Exception> {

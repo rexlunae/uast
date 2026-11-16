@@ -197,10 +197,9 @@ impl Lowering {
                 self.bind(&p.name, Variable::Cell(ty));
             } else if let ValueType::Aggregate(_) = ty {
                 // A record or array passed is the caller's copy.
-                let (size, align) = self.layout(ty);
                 body.push(Statement::Assign {
                     name: p.name.clone(),
-                    value: call(O::Clone, vec![value, int(size), int(align)], p.span),
+                    value: self.owned(value, ty, false, p.span),
                     span: p.span,
                 });
                 self.bind(&p.name, Variable::Value(ty));
@@ -361,12 +360,6 @@ impl Lowering {
             S::Set { place, value, span } => {
                 let (value, _, _) = self.expression(&value);
                 match self.place(&place, span) {
-                    // What a part of a value owns lives until it is
-                    // released, whichever frame made it.
-                    Some((address, ty)) if self.owns(ty) => {
-                        let kept = call(O::Persist, vec![value], span);
-                        self.write(address, ty, kept, None, span)
-                    }
                     Some((address, ty)) => self.write(address, ty, value, None, span),
                     None => S::Set {
                         place: self.dynamic_place(place),
@@ -510,19 +503,6 @@ impl Lowering {
             },
             // A move evaluated for nothing ends the life of the owner, so
             // its block goes with it, there and not when its frame ends.
-            // Moved out of a part of a value for nothing: its block ends,
-            // and the part holds nothing after.
-            S::Evaluate { value } if self.taken(&value).is_some() => {
-                let span = value.span;
-                let (address, ty) = self.taken(&value).expect("just checked for it");
-                let held = self.read(address.clone(), ty, None, span);
-                return vec![
-                    S::Evaluate {
-                        value: call(O::Free, vec![held], span),
-                    },
-                    self.write(address, ty, int(0), None, span),
-                ];
-            }
             S::Evaluate { value } if is_release(&value) => {
                 let (address, _, _) = self.released(&value).expect("just checked for it");
                 S::Evaluate {
@@ -598,30 +578,68 @@ impl Lowering {
     /// its block is the one to free.
     fn released(&mut self, e: &Expression) -> Option<Lowered> {
         match &e.kind {
-            K::Move { place } if place.path.is_empty() => {
-                Some(self.expression(&name(&place.root, e.span)))
-            }
-            _ => None,
-        }
-    }
-
-    /// Where the part of a value a move takes its owner out of is, when
-    /// `e` is such a move.
-    fn taken(&mut self, e: &Expression) -> Option<(Expression, ValueType)> {
-        match &e.kind {
-            K::Move { place } if !place.path.is_empty() => self.place(place, e.span),
+            // Out of a variable the owner is the address it held; out of
+            // a part of a value it is taken, which leaves the part empty.
+            K::Move { .. } => Some(self.expression(e)),
             _ => None,
         }
     }
 
     /// A record or array `value` as a block of its own: itself when it is
-    /// new, a copy of it otherwise.
+    /// new, a copy of it otherwise. What the parts of the value own goes
+    /// with it: the new block holds their blocks.
     fn owned(&self, value: Expression, ty: ValueType, fresh: bool, span: Span) -> Expression {
         if fresh {
             return value;
         }
         let (size, align) = self.layout(ty);
-        call(O::Clone, vec![value, int(size), int(align)], span)
+        let copy = call(O::Clone, vec![value, int(size), int(align)], span);
+        self.holding(copy, ty, span)
+    }
+
+    /// The block at `address`, new or newly filled with a value of `ty`,
+    /// holding the blocks the owners in that value reach.
+    fn holding(&self, address: Expression, ty: ValueType, span: Span) -> Expression {
+        let owners = self.owners(ty);
+        if owners.is_empty() {
+            return address;
+        }
+        let mut arguments = vec![address];
+        arguments.extend(owners.into_iter().map(int));
+        call(O::Hold, arguments, span)
+    }
+
+    /// Where in a value of `ty` its owners lie: the offset of each.
+    fn owners(&self, ty: ValueType) -> Vec<u64> {
+        let mut found = vec![];
+        self.owners_at(ty, 0, &mut found);
+        found
+    }
+
+    fn owners_at(&self, ty: ValueType, at: u64, found: &mut Vec<u64>) {
+        if self.owns(ty) {
+            found.push(at);
+            return;
+        }
+        let ValueType::Aggregate(id) = ty else {
+            return;
+        };
+        match self.shape.definition(id) {
+            Some(TypeDefinition::Record { fields, .. }) => {
+                for field in fields {
+                    if let Some((offset, field_ty)) = self.shape.field_offset(id, &field.name) {
+                        self.owners_at(field_ty, at + offset, found);
+                    }
+                }
+            }
+            Some(TypeDefinition::Array { element, length }) if self.shape.holds_owner(*element) => {
+                let (size, _) = self.layout(*element);
+                for i in 0..*length {
+                    self.owners_at(*element, at + i * size, found);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Writes `value` of `ty` to the memory at `address`.
@@ -634,6 +652,9 @@ impl Lowering {
         span: Span,
     ) -> Statement {
         let value = match self.scalar(ty) {
+            // An owner written over ends what the one before it reached,
+            // and the block written to holds the new one's.
+            Some(_) if self.owns(ty) => call(O::Replace, vec![address, value], span),
             Some(kind) => {
                 let op = if order == Some(ByteOrder::Big) {
                     O::StoreBig
@@ -644,7 +665,15 @@ impl Lowering {
             }
             None if matches!(ty, ValueType::Aggregate(_)) => {
                 let (size, _) = self.layout(ty);
-                call(O::Copy, vec![address, value, int(size)], span)
+                let owners = self.owners(ty);
+                if owners.is_empty() {
+                    call(O::Copy, vec![address, value, int(size)], span)
+                } else {
+                    // A value with owners in it moves in, as an owner does.
+                    let mut arguments = vec![address, value, int(size)];
+                    arguments.extend(owners.into_iter().map(int));
+                    call(O::Give, arguments, span)
+                }
             }
             None => call(
                 O::Unsupported,
@@ -660,7 +689,9 @@ impl Lowering {
     fn place(&mut self, place: &Place, span: Span) -> Option<(Expression, ValueType)> {
         let variable = self.variable(&place.root)?;
         let ty = variable.value_type();
-        if let Some((Projection::Target, rest)) = place.path.split_first() {
+        if let Variable::Value(ty) = variable
+            && let Some((Projection::Target, rest)) = place.path.split_first()
+        {
             // The variable holds a reference: the address of its target.
             let mut ty = self.access_target(ty)?;
             let (mut address, _, _) = self.expression(&name(&place.root, span));
@@ -724,7 +755,8 @@ impl Lowering {
     }
 
     /// The address of the part of the record or array at `address` (of
-    /// type `ty`) that `step` reaches, and its type.
+    /// type `ty`) that `step` reaches, and its type; or of what the
+    /// reference at `address` reaches.
     fn project(
         &mut self,
         address: Expression,
@@ -732,6 +764,12 @@ impl Lowering {
         step: &Projection,
         span: Span,
     ) -> Option<(Expression, ValueType)> {
+        if let Projection::Target = step {
+            // The reference held there is the address of its target; one
+            // that reaches nothing is null, in no block.
+            let target = self.access_target(ty)?;
+            return Some((self.read(address, ty, None, span), target));
+        }
         let ValueType::Aggregate(id) = ty else {
             return None;
         };
@@ -995,10 +1033,22 @@ impl Lowering {
                 ),
             },
             // An owner moved out of its variable is the address it held.
-            K::Move { place } => {
+            K::Move { place } if place.path.is_empty() => {
                 let held = Expression::new(K::Name(place.root.clone()), span);
                 self.expression(&held)
             }
+            // Moved out of a part of a value: the part holds nothing
+            // after, and the block is the frame's until it is moved on.
+            K::Move { place } => match self.place(place, span) {
+                Some((address, ty)) if self.owns(ty) => {
+                    (call(O::Take, vec![address], span), Some(ty), false)
+                }
+                _ => (
+                    unsupported("a move out of what does not hold an owner", span),
+                    None,
+                    false,
+                ),
+            },
             // A new value an owner holds is a block of its own, in the
             // frame of the owner: it ends with that frame, as the value
             // ends with the owner's scope, unless the owner is moved out
@@ -1336,7 +1386,7 @@ impl Lowering {
             };
             arguments.extend([int(offset), string(&kind), value]);
         }
-        call(O::Build, arguments, span)
+        self.holding(call(O::Build, arguments, span), ty, span)
     }
 }
 
@@ -1590,7 +1640,7 @@ fn leave(frame: &str, kept: Option<Expression>, span: Span) -> Statement {
 
 /// Whether `e` is an owner moved out for nothing, which ends its life.
 fn is_release(e: &Expression) -> bool {
-    matches!(&e.kind, K::Move { place } if place.path.is_empty())
+    matches!(&e.kind, K::Move { .. })
 }
 
 fn unsupported(what: &str, span: Span) -> Expression {

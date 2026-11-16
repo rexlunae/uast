@@ -1,3 +1,4 @@
+use super::holder::Holder;
 use std::collections::{BTreeMap, HashMap};
 
 /// The bytes a program with machine types (`Fixed`, `Pointer`, records and
@@ -6,9 +7,12 @@ use std::collections::{BTreeMap, HashMap};
 /// one block for the whole run and a pointer one past a block's end names
 /// no other block.
 ///
-/// Each block belongs to a frame: the frames open as functions run and
-/// loops iterate, and a frame's blocks end with it, as automatic storage
-/// does. The outermost frame never ends.
+/// Each block has a [`Holder`] that ends it, or none (what `malloc` made
+/// lives until it is freed). A frame holds the blocks made while it is
+/// innermost: the frames open as functions run and loops iterate, and a
+/// frame's blocks end with it, as automatic storage does. The outermost
+/// frame never ends. A block holds the blocks its parts own: they end
+/// with it, and go where it goes when it moves to another frame.
 #[derive(Debug)]
 pub(crate) struct Memory {
     /// The live blocks, by the address of their first byte.
@@ -19,8 +23,11 @@ pub(crate) struct Memory {
     /// moved to another frame stays listed in the first, which
     /// [`owner`](Self::owner) tells apart.
     frames: Vec<Vec<u64>>,
-    /// The frame each live block belongs to.
-    owner: HashMap<u64, usize>,
+    /// What ends each live block that something ends.
+    owner: HashMap<u64, Holder>,
+    /// The blocks each block has held. One held by something else since
+    /// stays listed, which [`owner`](Self::owner) tells apart.
+    held: HashMap<u64, Vec<u64>>,
     /// Where `errno` is, once the program has asked.
     pub(crate) errno: Option<u64>,
     /// The program's arguments, its name first, for a C `main`.
@@ -36,6 +43,7 @@ impl Default for Memory {
             next: 0,
             frames: vec![vec![]],
             owner: HashMap::new(),
+            held: HashMap::new(),
             errno: None,
             arguments: vec![],
             argv: None,
@@ -62,7 +70,7 @@ impl Memory {
         self.blocks.insert(start, vec![0; length]);
         let frame = self.frames.len() - 1;
         self.frames[frame].push(start);
-        self.owner.insert(start, frame);
+        self.owner.insert(start, Holder::Frame(frame));
         Some(start)
     }
 
@@ -92,14 +100,62 @@ impl Memory {
         self.blocks[&start].get(at..)
     }
 
-    /// Ends the block that starts at `address`; whether there was one.
+    /// Ends the block that starts at `address`, and the blocks it holds;
+    /// whether there was one.
     pub(crate) fn free(&mut self, address: u64) -> bool {
         self.owner.remove(&address);
-        self.blocks.remove(&address).is_some()
+        if self.blocks.remove(&address).is_none() {
+            return false;
+        }
+        let mut ending = vec![address];
+        while let Some(holder) = ending.pop() {
+            for at in self.held.remove(&holder).unwrap_or_default() {
+                if self.owner.get(&at) == Some(&Holder::Block(holder)) {
+                    self.owner.remove(&at);
+                    self.blocks.remove(&at);
+                    ending.push(at);
+                }
+            }
+        }
+        true
+    }
+
+    /// Has the block that `part` lies in hold the block that starts at
+    /// `address`, which a part of it now owns; whether there are both.
+    pub(crate) fn hold(&mut self, part: u64, address: u64) -> bool {
+        let Some((holder, _)) = self.locate(part, 0) else {
+            return false;
+        };
+        if holder == address || !self.blocks.contains_key(&address) {
+            return false;
+        }
+        if self.owner.insert(address, Holder::Block(holder)) != Some(Holder::Block(holder)) {
+            self.held.entry(holder).or_default().push(address);
+        }
+        true
+    }
+
+    /// Ends the block that starts at `address` when the block `part`
+    /// lies in holds it: what an owner written over reached.
+    pub(crate) fn release(&mut self, part: u64, address: u64) {
+        if let Some((holder, _)) = self.locate(part, 0)
+            && self.owner.get(&address) == Some(&Holder::Block(holder))
+        {
+            self.free(address);
+        }
+    }
+
+    /// The block that the block starting at `address` is held by, when a
+    /// block holds it.
+    #[cfg(test)]
+    pub(crate) fn holder(&self, address: u64) -> Option<u64> {
+        match self.owner.get(&address)? {
+            Holder::Block(holder) => Some(*holder),
+            Holder::Frame(_) => None,
+        }
     }
 
     /// How many blocks are live.
-    #[cfg(test)]
     pub(crate) fn live(&self) -> usize {
         self.blocks.len()
     }
@@ -124,12 +180,12 @@ impl Memory {
         }
         for (i, frame) in self.frames.split_off(depth).into_iter().enumerate() {
             for at in frame {
-                if self.owner.get(&at) != Some(&(depth + i)) {
+                if self.owner.get(&at) != Some(&Holder::Frame(depth + i)) {
                     continue;
                 }
                 if keep == Some(at) {
                     self.frames[depth - 1].push(at);
-                    self.owner.insert(at, depth - 1);
+                    self.owner.insert(at, Holder::Frame(depth - 1));
                 } else {
                     self.free(at);
                 }
@@ -141,9 +197,9 @@ impl Memory {
     /// ends; whether there is such a block.
     pub(crate) fn persist(&mut self, address: u64) -> bool {
         match self.owner.get_mut(&address) {
-            Some(frame) => {
-                if *frame != 0 {
-                    *frame = 0;
+            Some(holder) => {
+                if *holder != Holder::Frame(0) {
+                    *holder = Holder::Frame(0);
                     self.frames[0].push(address);
                 }
                 true
@@ -159,7 +215,7 @@ impl Memory {
             return false;
         }
         let frame = self.frames.len() - 1;
-        if self.owner.insert(address, frame) != Some(frame) {
+        if self.owner.insert(address, Holder::Frame(frame)) != Some(Holder::Frame(frame)) {
             self.frames[frame].push(address);
         }
         true
@@ -207,6 +263,30 @@ mod tests {
         assert!(memory.free(a));
         assert!(memory.read(a, 1).is_none(), "a freed block");
         assert!(!memory.free(a));
+    }
+
+    #[test]
+    fn a_block_ends_what_it_holds_and_takes_it_along() {
+        let mut memory = Memory::default();
+        let depth = memory.enter();
+        let record = memory.allocate(16, 8).unwrap();
+        let inner = memory.allocate(8, 8).unwrap();
+        let innermost = memory.allocate(8, 8).unwrap();
+        let apart = memory.allocate(8, 8).unwrap();
+        assert!(memory.hold(record + 8, inner) && memory.hold(inner, innermost));
+        assert_eq!(memory.holder(inner), Some(record));
+        assert!(!memory.hold(record, record), "a block does not hold itself");
+        // The record kept moves down with all it holds.
+        memory.leave(depth, Some(record));
+        assert!(memory.read(apart, 1).is_none());
+        assert!(memory.read(inner, 1).is_some() && memory.read(innermost, 1).is_some());
+        // Held by a frame again, a block no longer ends with the one
+        // that held it.
+        assert!(memory.adopt(innermost));
+        assert!(memory.free(record));
+        assert!(memory.read(inner, 1).is_none(), "ended with its holder");
+        assert!(memory.read(innermost, 1).is_some(), "taken out before");
+        assert_eq!(memory.live(), 1);
     }
 
     #[test]
