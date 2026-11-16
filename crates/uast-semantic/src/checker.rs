@@ -964,8 +964,48 @@ impl<'a> Checker<'a> {
                         "a new value is held by an owner, not by a borrow",
                     );
                 }
-                self.expect(value, target);
+                match &value.kind {
+                    // A new run: so many of one value.
+                    ExpressionKind::Repeat {
+                        value: each,
+                        count,
+                        value_type: made,
+                    } => {
+                        match self.run(*made) {
+                            Some(element) if *made == target => self.expect(each, element),
+                            _ => {
+                                self.error(
+                                    value.span,
+                                    &format!("makes a {made:?} for an owner of a {target:?}"),
+                                );
+                                self.expression(each);
+                            }
+                        }
+                        if let Some(counted) = self.expression(count)
+                            && !matches!(counted, T::Fixed { .. })
+                        {
+                            self.error(count.span, "a count is a fixed integer");
+                        }
+                    }
+                    _ if self.run(target).is_some() => {
+                        self.error(
+                            value.span,
+                            "an owner of a run is made with a count of one value",
+                        );
+                        self.expression(value);
+                    }
+                    _ => self.expect(value, target),
+                }
                 Some(*value_type)
+            }
+            ExpressionKind::Repeat { value, count, .. } => {
+                self.error(
+                    expression.span,
+                    "a run is made only where an owner takes it",
+                );
+                self.expression(value);
+                self.expression(count);
+                None
             }
             ExpressionKind::Borrow { place, value_type } => {
                 self.check_type(*value_type, expression.span);
@@ -1343,6 +1383,7 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Index { .. }
         | ExpressionKind::Target { .. }
         | ExpressionKind::Own { .. }
+        | ExpressionKind::Repeat { .. }
         | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }

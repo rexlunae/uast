@@ -275,6 +275,7 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             | K::Length { value, .. }
             | K::Own { value, .. }
             | K::Target { reference: value } => expression(value, u),
+            K::Repeat { value, count, .. } => expression(value, u) || expression(count, u),
             K::New { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Sequence { elements, .. } => elements.iter().any(|v| expression(v, u)),
             K::Literal(_) | K::Name(_) | K::Zero(_) => false,

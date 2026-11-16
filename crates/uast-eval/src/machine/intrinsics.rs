@@ -160,6 +160,35 @@ impl Interpreter {
                 }
                 Value::Int(i128::from(at))
             }
+            O::Repeat => {
+                let count = address(self, 0)?;
+                let size = address(self, 1)?;
+                let align = address(self, 2)?;
+                let kind = match values.get(3) {
+                    Some(Value::Str(s)) => s.to_string(),
+                    _ => String::new(),
+                };
+                let each = if kind.starts_with('c') {
+                    let from = address(self, 4)?;
+                    self.bytes(from, size)?
+                } else {
+                    let Some(kind) = Scalar::from_name(&kind) else {
+                        return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
+                    };
+                    let value = values.get(4).cloned().unwrap_or(Value::None);
+                    self.scalar_bytes(kind, &value)?
+                };
+                let Some(total) = count.checked_mul(size) else {
+                    return Err(self.error(ErrorKind::Memory, "out of addresses"));
+                };
+                let at = self.machine_allocate(total, align)?;
+                if each.iter().any(|byte| *byte != 0) {
+                    for i in 0..count {
+                        self.put(at + i * size, &each)?;
+                    }
+                }
+                Value::Int(i128::from(at))
+            }
             O::Copy => {
                 let to = address(self, 0)?;
                 let from = address(self, 1)?;

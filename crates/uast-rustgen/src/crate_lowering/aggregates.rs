@@ -836,6 +836,7 @@ impl Lowerer<'_> {
                 }
             }
             K::Zero(ty) => self.zero(*ty)?,
+            K::Repeat { .. } => bail!("a run is made only where an owner takes it"),
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;
                 let Some((_, _, nullable)) = self.access(ty)? else {
@@ -863,9 +864,32 @@ impl Lowerer<'_> {
                         Some(zero) => zero,
                         None => self.expression(value)?,
                     },
+                    // Made below, element by element.
+                    K::Repeat { .. } => S::leaf("identifier", "_"),
                     _ => self.expression(value)?,
                 };
-                let owner = call(scoped(&["Box", "new"]), vec![made]);
+                let owner = match &value.kind {
+                    // A run of so many of one value: a `Vec` of them.
+                    K::Repeat {
+                        value: each, count, ..
+                    } => {
+                        let each = match &each.kind {
+                            K::Zero(ty) => match self.plain_zero(*ty)? {
+                                Some(zero) => zero,
+                                None => self.expression(each)?,
+                            },
+                            _ => self.expression(each)?,
+                        };
+                        call(
+                            scoped(&["Vec", "from_iter"]),
+                            vec![call(
+                                scoped(&["core", "iter", "repeat_n"]),
+                                vec![each, self.index(count)?],
+                            )],
+                        )
+                    }
+                    _ => call(scoped(&["Box", "new"]), vec![made]),
+                };
                 if nullable {
                     call(S::leaf("identifier", "Some"), vec![owner])
                 } else {
@@ -991,6 +1015,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Array { elements, .. } => elements.iter().any(|(_, v)| mentions(v, name)),
         K::Target { reference } => mentions(reference, name),
         K::Own { value, .. } => mentions(value, name),
+        K::Repeat { value, count, .. } => mentions(value, name) || mentions(count, name),
         K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {

@@ -1438,6 +1438,7 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
+        K::Repeat { value, count, .. } => vec![value, count],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter().collect(),
         K::CallAddress {
@@ -1466,6 +1467,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
+        K::Repeat { value, count, .. } => vec![value, count],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter_mut().collect(),
         K::CallAddress {

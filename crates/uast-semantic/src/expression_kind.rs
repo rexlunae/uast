@@ -191,6 +191,17 @@ pub enum ExpressionKind {
         value: Box<Expression>,
         value_type: ValueType,
     },
+    /// A new [`Run`](crate::TypeDefinition::Run) of type `value_type`
+    /// that has `count` elements (a fixed integer, taken as unsigned),
+    /// each the `value`: what an [`Own`](Self::Own) of a run is made
+    /// with, and found nowhere else. It is what an allocation of a count
+    /// of elements is in C or Pascal, `new T[n]` in C++, `make([]T, n)`
+    /// in Go and `vec![v; n]` in Rust.
+    Repeat {
+        value: Box<Expression>,
+        count: Box<Expression>,
+        value_type: ValueType,
+    },
     /// The owner the variable `place` holds, taken out of it: the variable
     /// holds nothing after, and is not used again. Evaluated for nothing
     /// else, it ends the life of the value there: what a release is in C

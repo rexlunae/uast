@@ -2169,3 +2169,153 @@ fn a_run_is_reached_by_its_elements() {
         "{errors:?}"
     );
 }
+
+/// An owner of a run is made with a count of one value, reached by its
+/// elements, lent as a run and ended like any owner: a `Vec` in Rust, one
+/// block in the evaluator that ends when the owner does.
+#[test]
+fn an_owner_holds_a_run_it_made() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let read = ValueType::Reference(TypeId(2));
+    let element = |root: &str, index: Expression| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name(root)),
+            })),
+            index: Box::new(index),
+        })
+    };
+    let last = function(
+        "last",
+        &[("xs", read), ("n", I32)],
+        I32,
+        vec![ret(element(
+            "xs",
+            binary(BinaryOp::Subtract, name("n"), int(1, 32)),
+        ))],
+    );
+    let filled = |released: bool| {
+        let mut body = vec![
+            bind(
+                "v",
+                owner,
+                e(ExpressionKind::Own {
+                    value: Box::new(e(ExpressionKind::Repeat {
+                        value: Box::new(int(4, 32)),
+                        count: Box::new(name("n")),
+                        value_type: run,
+                    })),
+                    value_type: owner,
+                }),
+            ),
+            Statement::Set {
+                place: Place {
+                    root: "v".into(),
+                    path: vec![Projection::Target, Projection::Index(int(0, 32))],
+                },
+                value: int(30, 32),
+                span: Span::EMPTY,
+            },
+            bind(
+                "r",
+                I32,
+                add(
+                    element("v", int(0, 32)),
+                    call(
+                        "last",
+                        vec![
+                            e(ExpressionKind::Borrow {
+                                place: Place {
+                                    root: "v".into(),
+                                    path: vec![Projection::Target],
+                                },
+                                value_type: read,
+                            }),
+                            name("n"),
+                        ],
+                    ),
+                ),
+            ),
+        ];
+        if released {
+            body.push(Statement::Evaluate {
+                value: e(ExpressionKind::Move {
+                    place: Place {
+                        root: "v".into(),
+                        path: vec![],
+                    },
+                }),
+            });
+        }
+        body.push(ret(name("r")));
+        function("filled", &[("n", I32)], I32, body)
+    };
+    let program = |released: bool| Program {
+        functions: vec![
+            last.clone(),
+            filled(released),
+            function("run", &[], I32, vec![ret(call("filled", vec![int(3, 32)]))]),
+        ],
+        types: vec![
+            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    for released in [true, false] {
+        let built = program(released);
+        built.check().expect("checks");
+        assert_eq!(evaluated(&built), 34);
+        // The run ends with its owner, released or not.
+        let mut running = built.clone();
+        let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+        running.body.push(Statement::Evaluate {
+            value: call("run", vec![]),
+        });
+        let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+        interpreter
+            .run(running)
+            .unwrap_or_else(|e| panic!("{:?}", e.value));
+        assert_eq!(interpreter.live_blocks(), before.live_blocks());
+        let (status, main) = compiled(&built, if released { "owned_run" } else { "kept_run" });
+        assert_eq!(status, 34, "{main}");
+        for expected in [
+            "let mut v : Vec < i32 > = Vec :: from_iter ( core :: iter :: repeat_n ( 4i32 , n as usize ) ) ;",
+            "v [ 0i32 as usize ] = 30i32 ;",
+            "last ( & * v , n )",
+        ] {
+            assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+        }
+        assert_eq!(main.contains("drop ( v ) ;"), released, "{main}");
+    }
+
+    // A run is made only for an owner of it.
+    let mut stray = program(false);
+    stray.functions[2].body.insert(
+        0,
+        Statement::Evaluate {
+            value: e(ExpressionKind::Repeat {
+                value: Box::new(int(4, 32)),
+                count: Box::new(int(2, 32)),
+                value_type: run,
+            }),
+        },
+    );
+    let errors = stray.check().expect_err("a run no owner takes");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("only where an owner takes it")),
+        "{errors:?}"
+    );
+}

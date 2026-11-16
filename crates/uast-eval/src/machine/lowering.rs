@@ -1064,6 +1064,49 @@ impl Lowering {
             // ends with the owner's scope, unless the owner is moved out
             // to a caller (`Return` keeps it) or into a call (the function
             // called adopts it) or released first.
+            // A new run is one block of its elements, held as any new
+            // value an owner holds is.
+            K::Own { value, value_type } if matches!(value.kind, K::Repeat { .. }) => {
+                let K::Repeat {
+                    value: each,
+                    count,
+                    value_type: run,
+                } = &value.kind
+                else {
+                    return (unsupported("a run", span), None, false);
+                };
+                let element = match run {
+                    ValueType::Aggregate(id) => match self.shape.definition(*id) {
+                        Some(TypeDefinition::Run { element }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(element) = element else {
+                    return (unsupported("a run of no element type", span), None, false);
+                };
+                let (count, _, _) = self.expression(count);
+                let (each, _, _) = self.expression(each);
+                let (size, align) = self.layout(element);
+                let kind = match self.scalar(element) {
+                    Some(kind) => kind.name(),
+                    None => format!("c{size}"),
+                };
+                (
+                    call(
+                        O::Repeat,
+                        vec![count, int(size), int(align), string(&kind), each],
+                        span,
+                    ),
+                    Some(*value_type),
+                    false,
+                )
+            }
+            K::Repeat { .. } => (
+                unsupported("a run made where no owner takes it", span),
+                None,
+                false,
+            ),
             K::Own { value, value_type } => {
                 let (value, _, _) = self.expression(value);
                 match self.access_target(*value_type) {
@@ -1515,6 +1558,10 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Assign { value, .. } => each(value),
+        K::Repeat { value, count, .. } => {
+            each(value);
+            each(count);
+        }
         K::Index { value, index } => {
             each(value);
             each(index);
