@@ -1,0 +1,19 @@
+use serde::{Deserialize, Serialize};
+
+/// What a function the program calls but does not define does with memory,
+/// as a frontend states it of the functions its language's library gives
+/// (C's `malloc`, `calloc` and `free`, C++'s `operator new` and `operator
+/// delete`, Pascal's `GetMem` and `FreeMem`). Each number is the index of
+/// an argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MemoryRole {
+    /// Returns the address of fresh memory of `size` bytes that nothing
+    /// else reaches, its contents unspecified, or null.
+    Allocates { size: usize },
+    /// Returns the address of fresh memory of `count` times `size` bytes
+    /// that nothing else reaches, every byte zero, or null.
+    AllocatesZeroed { count: usize, size: usize },
+    /// Ends the life of the memory `pointer` is the address of, which one
+    /// of the allocating functions returned; a null `pointer` does nothing.
+    Releases { pointer: usize },
+}

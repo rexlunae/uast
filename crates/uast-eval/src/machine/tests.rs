@@ -2,7 +2,7 @@ use super::*;
 use crate::{BareHost, Interpreter, Value};
 use uast_core::Span;
 use uast_semantic::{
-    BinaryOp, Expression, Field, Function, Global, Literal, Parameter, Place, Projection,
+    BinaryOp, Expression, Field, Function, Global, Hold, Literal, Parameter, Place, Projection,
     Signedness, TypeId,
 };
 
@@ -331,6 +331,74 @@ fn blocks_end_with_the_call_or_iteration_that_made_them() {
     assert!(
         interpreter.memory.live() < 10,
         "{} blocks live",
+        interpreter.memory.live()
+    );
+}
+
+#[test]
+fn a_released_owner_ends_its_block() {
+    // An owner is made in a loop body and released there. `Own` persists
+    // its block, which no frame ends, so the release itself has to free
+    // it: otherwise a loop that allocates and releases keeps every block.
+    let p = ValueType::Aggregate(TypeId(0));
+    let owned = ValueType::Reference(TypeId(1));
+    let let_owner = || Statement::Let {
+        name: "p".into(),
+        value_type: Some(owned),
+        value: e(K::Own {
+            value: Box::new(e(K::Record {
+                value_type: p,
+                fields: vec![
+                    ("x".into(), fixed(0, 32, Signedness::Signed)),
+                    ("y".into(), fixed(0, 32, Signedness::Signed)),
+                ],
+            })),
+            value_type: owned,
+        }),
+        span: Span::EMPTY,
+    };
+    let i = || name("i");
+    let program = Program {
+        types: vec![
+            point(),
+            TypeDefinition::Access {
+                target: p,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        functions: vec![],
+        body: vec![
+            let_("i", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            Statement::While {
+                condition: op(BinaryOp::Less, i(), fixed(1000, 32, Signedness::Signed)),
+                body: vec![
+                    let_owner(),
+                    // The release: a move evaluated for nothing.
+                    Statement::Evaluate {
+                        value: e(K::Move {
+                            place: Place {
+                                root: "p".into(),
+                                path: vec![],
+                            },
+                        }),
+                    },
+                    Statement::Assign {
+                        name: "i".into(),
+                        value: op(BinaryOp::Add, i(), fixed(1, 32, Signedness::Signed)),
+                        span: Span::EMPTY,
+                    },
+                ],
+                label: None,
+            },
+        ],
+        ..Program::default()
+    };
+    let mut interpreter = Interpreter::new(BareHost);
+    interpreter.run(program).unwrap();
+    assert!(
+        interpreter.memory.live() < 10,
+        "{} blocks live after 1000 releases",
         interpreter.memory.live()
     );
 }

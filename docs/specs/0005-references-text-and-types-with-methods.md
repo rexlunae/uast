@@ -4,7 +4,7 @@
 |---|---|
 | **Number** | 0005 |
 | **Title** | References, text and types with methods in the semantic layer |
-| **Status** | Draft — tranche 1 implemented; the rest proposed |
+| **Status** | Draft — tranches 1 and 2a implemented; the rest proposed |
 | **Spec version** | 1.0.0-draft.1 |
 | **Requires** | [0001](0001-universal-ast-specification.md) |
 | **Obsoletes** | — |
@@ -65,7 +65,7 @@ compared only with that zero.
 |---|---|---|---|
 | `Borrowed { mutable: false }` | lent for reading; nothing writes it meanwhile | `&T` | tranche 1 |
 | `Borrowed { mutable: true }` | lent for writing; nothing else reaches it meanwhile | `&mut T` | tranche 1 |
-| `Owned` | the reference is the value's only owner; the value ends with it | `Box<T>` | tranche 2 |
+| `Owned` | the reference is the value's only owner; the value ends with it | `Box<T>` | tranche 2a |
 | `Shared { atomic }` | counted owners; the value ends with the last | `Rc<T>` / `Arc<T>` | tranche 6 |
 
 `nullable` wraps the Rust type in `Option`.
@@ -181,6 +181,13 @@ code outside the program may call. A frontend passes them as `Claims`.
 Claims are **not trusted**: a target is only the type the analysis tries,
 and every use must agree with it.
 
+From tranche 2 `Claims` also says what each pointer variable of a function
+is declared to point at (`locals`), checked the same way, and what the
+functions the program calls and does not define do with memory (`roles`).
+A role is the one claim nothing in the program can confirm: it says what
+code outside the program does. A frontend states one only of a function
+its language defines the meaning of.
+
 Undecided: whether declared targets should instead be part of the program
 (a `Pointer` that names its target). That is the better home, and it is a
 breaking change to `ValueType`; see §5.
@@ -268,23 +275,150 @@ and the variables that held its address are removed; arguments become
 `Borrow`s. The result is checked; if it fails, nothing is changed
 (`Unchecked`).
 
-### 2.3 Owned references (tranche 2, proposed)
+### 2.3 Owned references (tranche 2)
 
-A pointer is `Owned` when it comes from an allocation of exactly one
-target and no copy of it outlives it. Evidence: its only source is a call
-of an *allocator* with the target's size (or `New`); every use is a
-reference's use, a pass to a borrowing parameter, a move into an owning
-parameter, field or return, or its release; on every path it is released
-exactly once or moved exactly once; it is not used after either.
-"Allocator" and "release" are roles a frontend or the library catalog
-assigns to **names not defined in the program** (`malloc`, `calloc`,
-`free`, `operator new`); the analysis never reads a system header and
-never matches a spelling itself.
+A pointer is `Owned` when it holds what one allocation of exactly one
+target returned and nothing else ever holds that address.
 
-The library catalog (`ExpressionKind::Library`, intents for library
-functions) has **not landed** in this checkout. Tranche 2 needs only
-three roles from it (allocate, allocate zeroed, release). Until it lands
-they are carried in `Claims`; they move to the catalog when it exists.
+"Allocates" and "releases" are roles (`MemoryRole`) a frontend assigns in
+`Claims::roles` to **names the program calls and does not define**: C's
+`malloc`, `calloc` and `free`; C++'s `operator new` and `operator delete`;
+Pascal's `GetMem` and `FreeMem`. The analysis matches no spelling itself
+and reads no system header. `Claims::locals` says what each pointer
+variable is declared to point at, as `Claims::targets` does for
+parameters. The library catalog (`ExpressionKind::Library`) has **not
+landed** in this checkout; the roles move there when it exists.
+
+#### 2.3a An owner in one function (implemented)
+
+**Candidate.** A variable bound once, never assigned, to a call of a
+function with an allocating role whose size arguments are constants that
+come to exactly the size of the variable's claimed target.
+
+**It is an owner when every use is one of these:** a load or store of
+exactly one part of the target, in the order a variable holds its bytes; a
+comparison with null; a pass to a parameter that is a borrowed reference
+(the alias rule of §2.2 applies); or a pass, as the sole argument, to a
+function with the releasing role. Anything else — returned, stored,
+passed to an address parameter or to a function that releases its
+parameter, offset by an amount that is not constant — leaves it an address
+(`Escapes`, `OutsideTarget`, `ByteOrder`).
+
+**Rewrite.** The binding becomes `Own { Zero(target) }` of a `Reference`
+to `Access { hold: Owned }`. Loads, stores and passes become `Target`
+reads, `Set`s and `Borrow`s as for a borrowed reference. Two things are
+decided by what an owner is:
+
+- *A release is a move out of the owner.* The call that released the
+  memory becomes `Move { place }` evaluated for nothing else: the owner's
+  value ends there, where the source ended it, and the owner holds nothing
+  after. Memory the source never released ends with the owner's scope.
+  A candidate is an owner only when its release is seen to come at most
+  once on every path with no use of the owner after it (`Life::after`):
+  the walk follows `If` and `Return`, and gives up on a release inside a
+  loop the owner was bound outside of or in a body with a `Goto` or
+  `Label` (`Released`). The checker applies the same walk to every
+  variable of an owned reference, so a program that moves an owner twice
+  or reaches it after is refused before any Rust is written.
+- *A test for null is settled.* An `Own` always makes its value, so
+  `p == null` is `false` and `p != null` is `true`, and an `If` on a
+  condition settled this way is replaced by the branch it takes (kept as
+  an `If` only when that branch binds a name, whose scope would otherwise
+  grow). The source's branch for a failed allocation is therefore gone:
+  where C returned null, the Rust allocation aborts the program. This is
+  the one behavior that differs, and only when memory runs out (decided:
+  allocation failure follows Rust).
+
+Memory the allocator leaves unspecified starts as zero, which is one of
+the contents the source allowed for. In Rust the zero is written field by
+field (`point { x: 0, y: 0 }`, `[0; N]`), with no `unsafe`: nothing
+reaches an owner's value but through its parts, so the bytes between
+fields are never read. Only a target that is or holds a record whose
+fields overlap, or a vector, keeps `core::mem::zeroed()`: a union has no
+one field whose initializer zeroes all of it.
+
+The checker holds an owner to being the one holder: a name of an owned
+reference is used only to reach its value (`Target`, the root of a place)
+or to compare it with the zero of its type; it is never copied. An `Own`
+is typed by an owned access and a `Borrow` by a borrowed one.
+
+#### 2.3b Owners that are returned (implemented)
+
+A function of the program **gives an owner** when it returns an address,
+every `Return` in it names an owner of its own that stands (all of one
+target), its address is not taken, it is not in `Claims::exported`, no call of it is unseen, and every
+call of it is the whole value a variable is bound to, that variable being
+an owner that stands with the same declared target. Such a variable is an
+owner candidate like one bound to an allocation; "returned" is then one
+more use an owner may have. Both sides are solved in the one fixed point:
+a caller that keeps the address as an address makes the function no
+giver, and then the owner it returned escapes (`Giver`, `Escapes`).
+
+The function's return type becomes the owned reference; `Return` of the
+owner becomes `Return { Move }`; the caller's binding keeps its call. A
+`Return` of null beside one of an owner is allowed for: see §2.3d.
+
+#### 2.3c Parameters that take an owner (implemented)
+
+A parameter **takes** when its function releases what it is passed, or
+passes it whole to a parameter that takes (least fixed point). It stands
+as an owned reference when, besides the uses any reference may have,
+
+- its function moves it out — by the release or by that pass — on
+  **every** path before returning (`Life::always`), and at most once with
+  no use after (`Life::after`): a function that releases on one path only
+  leaves its caller holding the value on the others (`Released`);
+- every call passes it a whole owner that stands, of the same target (an
+  owned variable, or a parameter that takes), or null (§2.3d);
+- its function is not in `Claims::exported`: what an unseen caller keeps
+  of what it passed is not known.
+
+For the caller the call is a move, checked by the same walk as a release.
+The parameter's type becomes the owned reference and the argument a
+`Move`; a test of the parameter for null is settled as an owner's is.
+
+#### 2.3d Owners that may hold nothing (implemented)
+
+What an allocation returned is there (allocation failure follows Rust),
+so an owner bound to one is never null. An owner **may hold nothing**
+only by what it is given, the least set closed under:
+
+- a function that gives an owner gives one that may hold nothing when one
+  of its `Return`s is of null, or of an owner that may hold nothing;
+- a variable bound to a call of such a function may hold nothing;
+- a parameter that takes may hold nothing when a call passes it null, or
+  an owner that may.
+
+Such an owner's type is the owned access with `nullable`. Where an owner
+that is never null is returned from, or passed to, one that may be, it
+is wrapped: `Convert` from the access to its nullable twin, the only
+conversion between references. `Return` of null becomes the `Zero` of
+the return type. A test of it for null stays a test (for an owner that
+is never null it is settled). A parameter that takes is held to moving
+its value out on every path *but those a test of it finds it holding
+nothing on*, so `if (!p) return; free(p);` takes.
+
+Lending: a pass of an owner that may hold nothing, where no test has
+found it there, makes the parameter it is lent to nullable, and the
+argument is a `Borrow` of the owner's target typed nullable, which is
+null where the owner is. A test has found it there inside the branch
+taken when it is not null, and after an `If` whose branch for null
+always leaves the block (`Return`, `Break`, `Continue`) in a function
+with no labels; this holds for borrowed parameters too.
+
+#### 2.3e Owners in fields (proposed)
+
+A pointer field, a returned pointer and an owning parameter hold an owner
+that moves: a constructor returns what it allocated, a field takes it, a
+destructor's parameter releases it. Evidence: every value that reaches
+the field, return or parameter is an owner or null, each owner is moved
+at most once on every path and not used after, and a release of a field's
+or parameter's value is the end of it. This needs a flow analysis of
+moves (so that the Rust never uses a moved value), a nullable owner
+(`Option<Box<T>>`, with `take` for a move out of a field), and records
+that stop being `Copy` when they hold one. Declared targets for fields
+and returns belong in the program rather than in `Claims` at that point
+(§5, Q2).
 
 ### 2.4 Views and text (tranches 3 and 4, proposed)
 
@@ -320,9 +454,16 @@ field by field at run time stays a record of addresses.
 | a field or element of `Target { r }` | `r.field`, `r[i]`; nullable: `r.expect(…).field` |
 | `Set` through `Projection::Target` | `*r = v`, `r.field = v`; nullable: through `as_deref_mut().expect(…)` |
 | `Borrow { place }` | `&place`, `&mut place`; nullable: `Some(..)` |
+| nullable `Borrow` of the target of a nullable reference | `r.as_deref()`, `r.as_deref_mut()` (`r` itself for `Option<&T>`) |
+| `Convert` from an access to its nullable twin | `Some(value)` |
 | `Zero` of a nullable access | `None` |
 | `r == Zero`, `r != Zero` | `r.is_none()`, `r.is_some()` |
 | a nullable mutable reference passed on | `r.as_deref_mut()` |
+| `Reference` to `Access { Owned }` | `Box<T>`; nullable: `Option<Box<T>>` |
+| `Own { value }` | `Box::new(value)` |
+| `Borrow` of what an owner reaches | `&*p`, `&mut *p`, `&mut p.field` |
+| `Evaluate { Move { p } }` | `drop(p);` |
+| `Move { p }` elsewhere | `p` |
 | `Pointer` | `*mut u8`, as before |
 
 A function that only takes and uses references is not `unsafe fn`.
@@ -344,7 +485,8 @@ programs built directly in the semantic IR.
 | | Tranche | Visible in generated Rust |
 |---|---|---|
 | 1 | Access with borrowed holds; `infer_references`; variables used in place | `&T`, `&mut T`, `Option<&T>`; safe `fn`; no `&raw mut` for locals |
-| 2 | `Hold::Owned`; allocator and release roles; owned locals, fields, returns | `Box<T>`, `Option<Box<T>>`, `drop` |
+| 2a | `Hold::Owned`; `Own`; `Move`; allocator and release roles; an owner in one function | `Box<T>`, `drop` |
+| 2b | Owners that move: fields, returns, owning parameters | `Option<Box<T>>`, `take`, moves |
 | 3 | `View`; pointer-and-length inference; owned views | `&[T]`, `&mut [T]`, `Vec<T>` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
 | 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |

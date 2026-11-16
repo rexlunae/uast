@@ -19,6 +19,7 @@ mod candidate_kind;
 mod flow;
 mod function_facts;
 mod pointer_use;
+mod return_source;
 mod rewriter;
 mod scanner;
 
@@ -29,6 +30,7 @@ use candidate_kind::CandidateKind;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use pointer_use::PointerUse;
+use return_source::ReturnSource;
 use rewriter::Rewriter;
 use scanner::Scanner;
 
@@ -84,6 +86,8 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             shared: BTreeSet::new(),
             unknown_calls: vec![],
             checked: vec![],
+            claims,
+            labels: false,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);
@@ -103,6 +107,14 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         }
     });
 
+    // The functions with calls that are not seen, or reached through
+    // their address.
+    let unseen: HashSet<&str> = outside
+        .iter()
+        .map(String::as_str)
+        .chain(addressed.iter().map(String::as_str))
+        .collect();
+
     // The candidate each pointer parameter is, by function name and index.
     let mut parameters: Parameters = HashMap::new();
     for (number, candidate) in candidates.iter().enumerate() {
@@ -120,6 +132,100 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             .flat_map(|of| of.values())
         {
             candidates[*number].kill(FallbackReason::CallerAddress);
+        }
+    }
+    // The parameters that take an owner: those whose function releases
+    // what they are passed, and those that pass it on to one that takes.
+    // A function called from outside the program takes none, since such
+    // a caller may pass null.
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            let candidate = &candidates[number];
+            let name = &program.functions[candidate.function].name;
+            if candidate.takes
+                || !matches!(candidate.kind, CandidateKind::Parameter { .. })
+                || claims.exported.contains(name)
+            {
+                continue;
+            }
+            let takes = candidate.uses.iter().any(|u| match u {
+                PointerUse::Release => true,
+                PointerUse::Pass {
+                    callee,
+                    index,
+                    offset: 0,
+                    ..
+                } => parameter(&parameters, callee, *index).is_some_and(|to| candidates[to].takes),
+                _ => false,
+            });
+            if takes {
+                candidates[number].takes = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // What an owner holds is moved out of it by its release, or by a pass
+    // to a parameter that takes it: once at most on any path, with no use
+    // of the owner after. A parameter that takes is moved out of on every
+    // path, since its caller no longer holds what it passed.
+    for number in 0..candidates.len() {
+        if !candidates[number].owns() {
+            continue;
+        }
+        let function = candidates[number].function;
+        let names = names_of(&candidates, &facts, number);
+        let origin = |e: &Expression| facts[function].origin(e);
+        let moves = |e: &Expression| match &e.kind {
+            K::Call {
+                function,
+                arguments,
+            } if defined.contains(function.as_str()) => {
+                arguments.iter().enumerate().any(|(index, argument)| {
+                    origin(argument) == Some((number, 0))
+                        && parameter(&parameters, function, index)
+                            .is_some_and(|to| candidates[to].takes)
+                })
+            }
+            K::Call {
+                function,
+                arguments,
+            } => {
+                // The role names which argument is the owner; the rest
+                // are not it.
+                matches!(
+                    claims.roles.get(function),
+                    Some(crate::MemoryRole::Releases { pointer })
+                        if arguments.get(*pointer).and_then(origin) == Some((number, 0))
+                )
+            }
+            _ => false,
+        };
+        let uses = |e: &Expression| match &e.kind {
+            K::Name(name) => names.contains(name),
+            K::Address(place) | K::Borrow { place, .. } => names.contains(&place.root),
+            _ => false,
+        };
+        let named = |name: &str| names.contains(name);
+        let body = &program.functions[function].body;
+        let rest = if candidates[number].takes {
+            Some(&body[..])
+        } else {
+            following(body, &candidates[number].name)
+        };
+        let followed = rest.and_then(|rest| crate::life::Life::after(rest, &moves, &uses, &named));
+        let absent = |e: &Expression| {
+            facts[function]
+                .null_test(e)
+                .filter(|(tested, _)| *tested == number)
+                .map(|(_, null)| null)
+        };
+        let taken = !candidates[number].takes || crate::life::Life::always(body, &moves, &absent);
+        if followed.is_none() || !taken {
+            candidates[number].kill(FallbackReason::Released);
         }
     }
     // A variable is passed once to a call and named nowhere else in it:
@@ -175,6 +281,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     // Where a function's callers are not known, two of its references may
     // be given one value, which only a look at how each is used can rule
     // out; what that finds wanting falls, and the rest is found again.
+    let mut nullable_givers: HashSet<String>;
     loop {
         for candidate in &mut candidates {
             candidate.mutable = false;
@@ -184,6 +291,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         // candidates whose every use is a reference's.
         loop {
             let mut changed = false;
+            let giving = givers(program, &candidates, &facts, &unseen, claims);
             for number in 0..candidates.len() {
                 if !candidates[number].live() {
                     continue;
@@ -193,6 +301,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     &candidates,
                     &parameters,
                     &shared,
+                    &giving,
                     &candidates[number],
                 ) {
                     changed |= candidates[number].kill(reason);
@@ -208,7 +317,16 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     let Some(number) = parameter(&parameters, &call.callee, index) else {
                         continue;
                     };
+                    let takes = candidates[number].takes;
                     let known = match call.sources.get(index) {
+                        // What takes an owner is passed a whole one.
+                        Some(ArgumentSource::Candidate { candidate, offset }) if takes => {
+                            let from = &candidates[*candidate];
+                            from.live()
+                                && from.owns()
+                                && *offset == 0
+                                && from.target == candidates[number].target
+                        }
                         Some(ArgumentSource::Candidate { candidate, offset }) => {
                             let from = &candidates[*candidate];
                             from.live()
@@ -282,8 +400,12 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             let exported = claims.exported.contains(&program.functions[function].name);
             let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
             let unproven = parameter && exported && !entered[number];
-            candidates[number].mutable = mutable;
-            candidates[number].nullable = tested || unproven;
+            // An owner writes what it owns, and what a call that allocates
+            // gave it is there: a test of it for null finds it is not. One
+            // that may hold nothing is found below, by what it is given.
+            let owner = candidate.owns();
+            candidates[number].mutable = mutable || owner;
+            candidates[number].nullable = !owner && (tested || unproven);
         }
         for call in &calls {
             for (index, source) in call.sources.iter().enumerate() {
@@ -294,11 +416,23 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                 }
             }
         }
+        let giving = givers(program, &candidates, &facts, &unseen, claims);
         loop {
             let mut changed = false;
+            // A function that gives an owner gives none where it returns
+            // null, or an owner that may hold nothing; what a call of it
+            // binds may hold nothing then.
+            nullable_givers = null_givers(program, &candidates, &facts, &giving);
             for number in 0..candidates.len() {
                 if !candidates[number].live() {
                     continue;
+                }
+                if let CandidateKind::Owner { giver: Some(giver) } = &candidates[number].kind
+                    && nullable_givers.contains(giver)
+                    && !candidates[number].nullable
+                {
+                    candidates[number].nullable = true;
+                    changed = true;
                 }
                 for pointer_use in candidates[number].uses.clone() {
                     let PointerUse::Pass {
@@ -313,6 +447,20 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                     let Some(to) = parameter(&parameters, &callee, index) else {
                         continue;
                     };
+                    // What holds an owner that may hold nothing hands that
+                    // on: moved, to a parameter that takes it, or lent, as
+                    // a reference that may be null, where no test has
+                    // found it there.
+                    if candidates[number].owns() {
+                        let hands_on = candidates[number].nullable
+                            && offset == 0
+                            && (candidates[to].takes || !checked);
+                        if hands_on && !candidates[to].nullable {
+                            candidates[to].nullable = true;
+                            changed = true;
+                        }
+                        continue;
+                    }
                     let parameter =
                         matches!(candidates[number].kind, CandidateKind::Parameter { .. });
                     if !parameter {
@@ -421,21 +569,27 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
 
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
     for (number, candidate) in candidates.iter().enumerate() {
-        if !candidate.live() || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
-            continue;
-        }
-        let Some(target) = candidate.target else {
-            continue;
-        };
-        types[number] = Some(access(
-            program,
-            target,
-            Hold::Borrowed {
+        let hold = match candidate.kind {
+            CandidateKind::Parameter { .. } if candidate.takes => Hold::Owned,
+            CandidateKind::Parameter { .. } => Hold::Borrowed {
                 mutable: candidate.mutable,
             },
-            candidate.nullable,
-        ));
+            CandidateKind::Owner { .. } => Hold::Owned,
+            CandidateKind::Local { .. } => continue,
+        };
+        let (true, Some(target)) = (candidate.live(), candidate.target) else {
+            continue;
+        };
+        types[number] = Some(access(program, target, hold, candidate.nullable));
     }
+    // What each function that gives an owner returns.
+    let given: HashMap<String, ValueType> = givers(program, &candidates, &facts, &unseen, claims)
+        .into_iter()
+        .map(|(name, target)| {
+            let nullable = nullable_givers.contains(&name);
+            (name, access(program, target, Hold::Owned, nullable))
+        })
+        .collect();
     let parameter_types: HashMap<(String, usize), ValueType> = parameters
         .iter()
         .flat_map(|(name, of)| of.iter().map(move |(index, number)| (name, index, number)))
@@ -458,8 +612,13 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             facts: &facts[*index],
             types: &types,
             parameters: &parameter_types,
+            roles: &claims.roles,
+            returns: given.get(&function.name).copied(),
         };
         function.body = rewriter.block(std::mem::take(&mut function.body));
+        if let Some(ty) = given.get(&function.name) {
+            function.return_type = *ty;
+        }
         for (at, parameter) in function.parameters.iter_mut().enumerate() {
             if let Some(ty) = parameter_types.get(&(function.name.clone(), at)) {
                 parameter.value_type = *ty;
@@ -552,15 +711,119 @@ fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) ->
     names
 }
 
+/// The functions that give an owner, with what it owns: those that return
+/// an address, whose every `Return` names an owner of theirs that stands,
+/// all of one target, or is of null where another names one, and whose
+/// every call, all of them seen, binds an owner that stands. A function
+/// that callers outside the program may call gives none: what such a
+/// caller does with the address is not known.
+fn givers(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &[FunctionFacts],
+    unseen: &HashSet<&str>,
+    claims: &Claims,
+) -> HashMap<String, ValueType> {
+    let mut giving = HashMap::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        if function.return_type != ValueType::Pointer
+            || unseen.contains(function.name.as_str())
+            || claims.exported.contains(&function.name)
+            || facts[index].returns.is_empty()
+        {
+            continue;
+        }
+        let returned: Option<Vec<ValueType>> = facts[index]
+            .returns
+            .iter()
+            .filter(|source| **source != ReturnSource::Null)
+            .map(|source| {
+                let ReturnSource::Owner(owner) = source else {
+                    return None;
+                };
+                let owner = &candidates[*owner];
+                owner.target.filter(|_| owner.live())
+            })
+            .collect();
+        let Some(target) = returned.and_then(|targets| {
+            let first = *targets.first()?;
+            targets.iter().all(|t| *t == first).then_some(first)
+        }) else {
+            continue;
+        };
+        let calls: usize = facts
+            .iter()
+            .filter_map(|of| of.called.get(&function.name))
+            .sum();
+        let bound: Vec<&Candidate> = candidates
+            .iter()
+            .filter(|c| {
+                matches!(&c.kind, CandidateKind::Owner { giver: Some(g) } if *g == function.name)
+            })
+            .collect();
+        if bound.len() == calls && bound.iter().all(|c| c.live() && c.target == Some(target)) {
+            giving.insert(function.name.clone(), target);
+        }
+    }
+    giving
+}
+
+/// Those of the functions that give an owner (`giving`) which may give
+/// none: one of their `Return`s is of null, or of an owner that may hold
+/// nothing.
+fn null_givers(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &[FunctionFacts],
+    giving: &HashMap<String, ValueType>,
+) -> HashSet<String> {
+    program
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(index, function)| {
+            giving.contains_key(&function.name)
+                && facts[*index].returns.iter().any(|source| match source {
+                    ReturnSource::Null => true,
+                    ReturnSource::Owner(owner) => candidates[*owner].nullable,
+                    ReturnSource::Other => false,
+                })
+        })
+        .map(|(_, function)| function.name.clone())
+        .collect()
+}
+
+/// The statements that follow the binding of `name` in its block, wherever
+/// in `body` that block is.
+fn following<'a>(body: &'a [crate::Statement], name: &str) -> Option<&'a [crate::Statement]> {
+    for (at, statement) in body.iter().enumerate() {
+        if matches!(statement, crate::Statement::Let { name: bound, .. } if bound == name) {
+            return Some(&body[at + 1..]);
+        }
+        for inner in crate::names::bodies(statement) {
+            if let Some(rest) = following(inner, name) {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
 /// The evidence against `candidate` being a reference, when there is some.
 fn refuted(
     program: &Program,
     candidates: &[Candidate],
     parameters: &Parameters,
     shared: &[BTreeSet<String>],
+    giving: &HashMap<String, ValueType>,
     candidate: &Candidate,
 ) -> Option<FallbackReason> {
     let target = candidate.target?;
+    if let CandidateKind::Owner { giver: Some(giver) } = &candidate.kind
+        && giving.get(giver) != Some(&target)
+    {
+        return Some(FallbackReason::Giver);
+    }
     let local = candidate.root();
     if let Some(root) = local {
         if shared[candidate.function].contains(root) {
@@ -595,6 +858,18 @@ fn refuted(
                 let Some(to) = parameter(parameters, callee, *index) else {
                     return Some(FallbackReason::Escapes);
                 };
+                // A parameter that takes an owner is passed a whole one,
+                // by what holds it.
+                if candidates[to].takes {
+                    let whole = candidates[to].live()
+                        && candidate.owns()
+                        && *offset == 0
+                        && candidates[to].target == Some(target);
+                    if whole {
+                        continue;
+                    }
+                    return Some(FallbackReason::Escapes);
+                }
                 let part = candidates[to]
                     .target
                     .filter(|_| candidates[to].live())
@@ -609,6 +884,11 @@ fn refuted(
             PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
             PointerUse::NullTest => {}
             PointerUse::Reordered => return Some(FallbackReason::ByteOrder),
+            PointerUse::Release if candidate.owns() => {}
+            PointerUse::Returned
+                if giving.contains_key(&program.functions[candidate.function].name) => {}
+            PointerUse::Returned => return Some(FallbackReason::Escapes),
+            PointerUse::Release => return Some(FallbackReason::Escapes),
             PointerUse::Assigned => return Some(FallbackReason::Assigned),
             PointerUse::Escape => return Some(FallbackReason::Escapes),
         }
@@ -883,6 +1163,7 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         | K::Load { address: value, .. }
         | K::Field { value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter().collect(),
@@ -894,7 +1175,9 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         }
         K::Array { elements, .. } => elements.iter().map(|(_, value)| value).collect(),
         K::Sequence { elements, .. } => elements.iter().collect(),
-        K::Address(place) | K::Borrow { place, .. } => crate::names::indices(place).collect(),
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
+            crate::names::indices(place).collect()
+        }
         _ => vec![],
     }
 }
@@ -908,6 +1191,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         | K::Load { address: value, .. }
         | K::Field { value, .. }
         | K::Target { reference: value }
+        | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter_mut().collect(),
@@ -919,7 +1203,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         }
         K::Array { elements, .. } => elements.iter_mut().map(|(_, value)| value).collect(),
         K::Sequence { elements, .. } => elements.iter_mut().collect(),
-        K::Address(place) | K::Borrow { place, .. } => place
+        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => place
             .path
             .iter_mut()
             .filter_map(|step| match step {

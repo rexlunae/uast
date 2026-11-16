@@ -26,6 +26,10 @@ pub(crate) struct Candidate {
     pub(crate) mutable: bool,
     /// Whether it may be null.
     pub(crate) nullable: bool,
+    /// For a parameter: whether its function ends the life of what it is
+    /// passed, itself or by passing it on to one that does, so that a call
+    /// moves an owner into it.
+    pub(crate) takes: bool,
 }
 
 impl Candidate {
@@ -37,6 +41,12 @@ impl Candidate {
         true
     }
 
+    /// Whether it is, if it stands, the one holder of what it reaches: an
+    /// owner, or a parameter an owner is moved into.
+    pub(crate) fn owns(&self) -> bool {
+        self.kind.is_owner() || self.takes
+    }
+
     pub(crate) fn live(&self) -> bool {
         self.dead.is_none()
     }
@@ -45,7 +55,7 @@ impl Candidate {
     pub(crate) fn root(&self) -> Option<&str> {
         match &self.kind {
             CandidateKind::Local { place } => Some(&place.root),
-            CandidateKind::Parameter { .. } => None,
+            CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => None,
         }
     }
 }

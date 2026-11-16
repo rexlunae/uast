@@ -22,13 +22,21 @@ fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
     let dialect: SourceLanguage = "code:c".parse().expect("dialect");
     let tree: Tree =
         parse_with(tree_sitter_c::LANGUAGE.into(), &dialect, &Lossless, source).expect("parses");
-    let files = [CSource {
+    let mut files = [CSource {
         path,
         source,
         tree: &tree,
         constants: &[],
     }];
-    uast_rustgen::compile_c_files(&files, name).unwrap_or_else(|e| panic!("{e}"))
+    // A function the source calls and does not declare is the system's, as
+    // the C library's are when its headers are left out.
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
+        .and_then(|krate| krate.tree())
+        .and_then(|tree| uast_rustgen::render_crate(&tree))
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -80,8 +88,9 @@ fn same_exit_status(name: &str, source: &str) -> String {
     let c = dir.join("c-program");
     assert!(
         Command::new("cc")
-            .arg("-O1")
-            .arg("-o")
+            // The C library's memory functions, whose header the
+            // translation does not read.
+            .args(["-O1", "-include", "stdlib.h", "-o"])
             .arg(&c)
             .arg(&c_source)
             .status()
@@ -305,3 +314,71 @@ fn main() {
     }
 }
 "#;
+
+/// A pointer that holds what one allocation of one value returned, is used
+/// to read, write and lend that value, and is released, owns it: a `Box`,
+/// with no `unsafe`, whose value ends where the owner's scope does. Memory
+/// for several values stays an address.
+#[test]
+fn an_allocation_of_one_value_is_owned() {
+    let main = same_exit_status("owners", include_str!("c/owners.c"));
+    for expected in [
+        "fn boxed ( mut x : i32 ) -> i64",
+        "let mut p : Box < point > = Box :: new ( point { x : 0i32 , y : 0i64 } ) ;",
+        // The value ends where the source released it.
+        "let mut result : i64 = area ( & * p ) ; drop ( p ) ; return result ;",
+        "let mut early : i32 = ( * n ) . wrapping_add ( 1i32 ) ; drop ( n ) ; return early ;",
+        "p . x = x ;",
+        "move_by ( & mut * p , 2i32 ) ;",
+        "area ( & * p )",
+        "fn counted ( mut flag : i32 ) -> i32",
+        "let mut n : Box < i32 > = Box :: new ( 0i32 ) ;",
+        "* n = ( * n ) . wrapping_add ( 5i32 ) ;",
+        // A function that returns the owner it made gives it, and its
+        // caller owns what it was given.
+        "fn make ( mut x : i32 ) -> Box < point >",
+        "p . y = 1i64 ; return p ; }",
+        "let mut made : Box < point > = make ( 4i32 ) ;",
+        "drop ( made ) ;",
+        "fn make_moved ( mut x : i32 , mut dx : i32 ) -> Box < point > { let mut p : Box < point > = make ( x ) ;",
+        "kept = kept . wrapping_add ( area ( & * moved ) ) ; drop ( moved ) ;",
+        // A function that ends what it is given takes the owner, and so
+        // does one that hands it on to such a function.
+        "fn finish ( mut p : Box < point > ) -> i64 { let mut a : i64 = area ( & * p ) ; drop ( p ) ; return a ; }",
+        "fn finish_moved ( mut p : Box < point > , mut dx : i32 ) -> i64 { move_by ( & mut * p , dx ) ; return finish ( p ) ; }",
+        "let mut last : Box < point > = make ( 2i32 ) ; kept = kept . wrapping_add ( finish_moved ( last , 1i32 ) ) ;",
+        // Ended on one path only: its caller may hold it after.
+        "unsafe fn release_if ( mut p : * mut u8 , mut flag : i32 ) -> i32",
+        "release_if ( held , 0i32 )",
+        // Not one value: an address, as before.
+        "unsafe fn several ( ) -> i32",
+        "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
+        // A function that returns null on a path gives an owner or none,
+        // and the owner it made is wrapped where it is given.
+        "fn maybe_make ( mut x : i32 ) -> Option < Box < point > > { if x < 0i32 { return None ; }",
+        "p . y = 2i64 ; return Some ( p ) ; }",
+        "let mut perhaps : Option < Box < point > > = maybe_make ( 3i32 ) ; if perhaps . is_some ( ) {",
+        "drop ( perhaps ) ;",
+        // A function that ends what it is given when there is something
+        // there takes an owner that may hold nothing.
+        "fn discard ( mut p : Option < Box < point > > ) { if ! p . is_some ( ) { return ; } drop ( p ) ; }",
+        "discard ( None ) ;",
+        "discard ( Some ( whole ) ) ;",
+        // What may hold nothing is lent as a reference that may be null
+        // where no test has found it there, and as one that is not after.
+        "fn area_or ( mut p : Option < & point > , mut otherwise : i64 ) -> i64",
+        "let mut seen : i64 = area_or ( p . as_deref ( ) , - 7i64 ) ; if ! p . is_some ( ) { return seen ; }",
+        "owners.c:115:18: a null pointer is used to reach a value\" ) ) ) ;",
+        "discard ( p ) ; return seen ; }",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    // What an owner holds is there, so the test of it for null is settled
+    // and the branch for a failed allocation is gone.
+    assert!(!main.contains("return - 1i64"), "{main}");
+    assert_eq!(main.matches("sys :: free (").count(), 3, "{main}");
+    assert_eq!(main.matches("drop (").count(), 8, "{main}");
+    assert!(!main.contains("zeroed"), "{main}");
+    assert!(!main.contains("unsafe fn boxed"), "{main}");
+    assert!(!main.contains("unsafe fn counted"), "{main}");
+}

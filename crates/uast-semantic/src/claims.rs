@@ -1,4 +1,4 @@
-use crate::ValueType;
+use crate::{MemoryRole, ValueType};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,4 +16,10 @@ pub struct Claims {
     /// address of. `None` for a parameter that is not a pointer, or whose
     /// declaration does not say.
     pub targets: BTreeMap<String, Vec<Option<ValueType>>>,
+    /// For each function named, what each pointer variable it declares, by
+    /// name, is declared to point at.
+    pub locals: BTreeMap<String, BTreeMap<String, ValueType>>,
+    /// What the functions the program calls but does not define do with
+    /// memory, by name.
+    pub roles: BTreeMap<String, MemoryRole>,
 }

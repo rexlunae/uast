@@ -1348,6 +1348,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 }
                 None => zero(&ty, self.span(d))?,
             };
+            if let Some(target) = pointee(&ty) {
+                self.unit
+                    .local_targets
+                    .entry(self.function_name.clone())
+                    .or_default()
+                    .insert(name.clone(), target);
+            }
             out.push(Statement::Let {
                 name: name.clone(),
                 value_type: Some(ty.value_type()),
