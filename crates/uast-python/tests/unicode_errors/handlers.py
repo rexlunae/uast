@@ -25,3 +25,11 @@ for call in (lambda: codecs.lookup_error('nope'), lambda: register_error('x', 3)
         call()
     except Exception as x:
         print(type(x).__name__, x)
+
+# A handler moves start and end into the object; the error keeps them.
+for start, end in [(0, 100), (-1, 1), (5, 9), (1, 0), (-3, -1)]:
+    x = UnicodeEncodeError('ascii', '\xe9a', start, end, 'r')
+    print(start, end, x.start, x.end, codecs.replace_errors(x), codecs.xmlcharrefreplace_errors(x),
+          codecs.backslashreplace_errors(x), codecs.ignore_errors(x), codecs.namereplace_errors(x))
+    y = UnicodeDecodeError('utf-8', b'\xff\xfe', start, end, 'r')
+    print(codecs.replace_errors(y), codecs.backslashreplace_errors(y), codecs.ignore_errors(y))

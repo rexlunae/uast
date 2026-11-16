@@ -22,3 +22,19 @@ t = UnicodeTranslateError('ab€', 2, 3, 'no map')
 print(t.object, t.start, t.end, t.reason, '|', t, '|', t.args)
 print(UnicodeEncodeError('ascii', 'abc', 0, 3, 'r'), '|', UnicodeDecodeError('x', b'\x01', 0, 1, 'r'))
 print(issubclass(UnicodeTranslateError, UnicodeError), UnicodeError('plain'))
+
+# What a decode error is given to decode is kept as bytes as it was then.
+buffer = bytearray(b'ab')
+d = UnicodeDecodeError('utf-8', buffer, 0, 1, 'r')
+buffer[0] = 0x7a
+print(type(d.object).__name__, d.object)
+
+
+# Another error holding the same names says its own message.
+class Odd(ValueError):
+    pass
+
+
+o = Odd('plain message')
+o.start, o.end, o.reason, o.object, o.encoding = 0, 1, 'r', 'x', 'ascii'
+print(o, '|', ValueError('v'))

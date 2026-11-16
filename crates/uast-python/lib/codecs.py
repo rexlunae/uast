@@ -354,6 +354,22 @@ def _refused(exc):
     return TypeError("don't know how to handle %s in error callback" % type(exc).__name__)
 
 
+def _bounds(exc):
+    # What a handler takes of the object: its start and end moved into the
+    # object, as CPython moves them (the attributes keep what was given).
+    size = len(exc.object)
+    start, end = exc.start, exc.end
+    if start < 0:
+        start = 0
+    if start >= size:
+        start = size - 1 if size else 0
+    if end < 1:
+        end = 1
+    if end > size:
+        end = size
+    return start, end
+
+
 def strict_errors(exc):
     if isinstance(exc, BaseException):
         raise exc
@@ -362,23 +378,24 @@ def strict_errors(exc):
 
 def ignore_errors(exc):
     if isinstance(exc, (UnicodeEncodeError, UnicodeDecodeError, UnicodeTranslateError)):
-        return ('', exc.end)
+        return ('', _bounds(exc)[1])
     raise _refused(exc)
 
 
 def replace_errors(exc):
-    if isinstance(exc, UnicodeEncodeError):
-        return ('?' * (exc.end - exc.start), exc.end)
+    if isinstance(exc, (UnicodeEncodeError, UnicodeTranslateError)):
+        start, end = _bounds(exc)
+        mark = '?' if isinstance(exc, UnicodeEncodeError) else '\ufffd'
+        return (mark * max(end - start, 0), end)
     if isinstance(exc, UnicodeDecodeError):
-        return ('\ufffd', exc.end)
-    if isinstance(exc, UnicodeTranslateError):
-        return ('\ufffd' * (exc.end - exc.start), exc.end)
+        return ('\ufffd', _bounds(exc)[1])
     raise _refused(exc)
 
 
 def xmlcharrefreplace_errors(exc):
     if isinstance(exc, UnicodeEncodeError):
-        return (''.join('&#%d;' % ord(c) for c in exc.object[exc.start:exc.end]), exc.end)
+        start, end = _bounds(exc)
+        return (''.join('&#%d;' % ord(c) for c in exc.object[start:end]), end)
     raise _refused(exc)
 
 
@@ -393,9 +410,11 @@ def _escaped(c):
 
 def backslashreplace_errors(exc):
     if isinstance(exc, UnicodeDecodeError):
-        return (''.join('\\x%02x' % b for b in exc.object[exc.start:exc.end]), exc.end)
+        start, end = _bounds(exc)
+        return (''.join('\\x%02x' % b for b in exc.object[start:end]), end)
     if isinstance(exc, (UnicodeEncodeError, UnicodeTranslateError)):
-        return (''.join(_escaped(c) for c in exc.object[exc.start:exc.end]), exc.end)
+        start, end = _bounds(exc)
+        return (''.join(_escaped(c) for c in exc.object[start:end]), end)
     raise _refused(exc)
 
 
@@ -403,10 +422,11 @@ def namereplace_errors(exc):
     if isinstance(exc, UnicodeEncodeError):
         import unicodedata
         out = []
-        for c in exc.object[exc.start:exc.end]:
+        start, end = _bounds(exc)
+        for c in exc.object[start:end]:
             name = unicodedata.name(c, None)
             out.append('\\N{%s}' % name if name is not None else _escaped(c))
-        return (''.join(out), exc.end)
+        return (''.join(out), end)
     raise _refused(exc)
 
 

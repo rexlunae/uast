@@ -14,3 +14,5 @@ utf-16-le b'a' 0 1 truncated data | 'utf-16-le' codec can't decode byte 0x61 in 
 ab€ 2 3 no map | can't translate character '\u20ac' in position 2: no map | ('ab€', 2, 3, 'no map')
 'ascii' codec can't encode characters in position 0-2: r | 'x' codec can't decode byte 0x01 in position 0: r
 True plain
+bytes b'ab'
+plain message | v

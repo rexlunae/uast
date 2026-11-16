@@ -84,6 +84,9 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
 /// What a Unicode error given its parts says, as CPython words it: the
 /// one character or byte it is about, or the positions of several.
 fn unicode_error(o: &uast_eval::Object, family: ExceptionFamily) -> Option<String> {
+    if family.unicode_fields().is_empty() {
+        return None;
+    }
     let fields = o.fields.borrow();
     let held = |name: &str| fields.get_str(name);
     let (Some(Value::Int(start)), Some(Value::Int(end)), Some(Value::Str(reason))) =
