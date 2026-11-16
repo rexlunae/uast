@@ -126,10 +126,13 @@ impl Preprocessor<'_, '_> {
                 // Its presumed position now, while its reading's marks
                 // are at hand: a lookahead past the end of its file must
                 // not lose them.
+                token.presumed = crate::lexer::Presumed::Physical;
                 if !state.marks.is_empty() {
                     let line = self.physical_line(token.origin);
-                    if let Some(state) = self.stack.last() {
-                        token.presumed = crate::LineMark::moved(&state.marks, line);
+                    if let Some(state) = self.stack.last()
+                        && let Some((line, name)) = crate::LineMark::moved(&state.marks, line)
+                    {
+                        token.presumed = crate::lexer::Presumed::Moved(line, name);
                     }
                 }
                 return Ok(Some(token));
@@ -747,11 +750,15 @@ impl Preprocessor<'_, '_> {
     }
 
     /// The presumed line of the token `t`, and the name a line mark gave
-    /// its file: the one it was read with, or for a directive's token,
-    /// read with no marks, the reading under way's; `None` when no mark
-    /// did.
+    /// its file: from the reading it was read in, or for a token a
+    /// directive made, never read as text, the reading under way; `None`
+    /// when no mark did.
     fn presumed_of(&mut self, t: &Token) -> Option<(u32, Option<Rc<str>>)> {
-        t.presumed.clone().or_else(|| self.presumed(t.origin))
+        match &t.presumed {
+            crate::lexer::Presumed::Moved(line, name) => Some((*line, name.clone())),
+            crate::lexer::Presumed::Physical => None,
+            crate::lexer::Presumed::Unread => self.presumed(t.origin),
+        }
     }
 
     /// The presumed line of the token at `origin`, and the name a line
@@ -1489,7 +1496,7 @@ impl Preprocessor<'_, '_> {
                 from: None,
                 comment: true,
                 kept: None,
-                presumed: None,
+                presumed: crate::lexer::Presumed::Unread,
             })
             .collect();
         let mut steps: Vec<BridgeStep> = needed

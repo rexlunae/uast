@@ -318,7 +318,7 @@ impl Reader {
                     },
                     end: node.span.end as u32,
                     kept: None,
-                    presumed: None,
+                    presumed: crate::lexer::Presumed::Unread,
                     hide: None,
                     from: None,
                     comment: false,

@@ -337,6 +337,30 @@ fn layout_pragmas_reach_the_compiler_on_lines_of_their_own() {
     );
 }
 
+/// A token read where no mark of its reading came before keeps where it
+/// was written, even when emitted while another reading of its file, one
+/// with a mark, is open.
+#[test]
+fn a_token_read_without_a_mark_keeps_its_place_in_another_reading() {
+    let source = "#ifdef INNER\n#line 100 \"inner.h\"\n;\n#else\n#define F() 0\n#define INNER\nF\n#include \"main.c\"\n#endif\n";
+    let out = run_with(&[("main.c", source)], &Config::default()).unwrap();
+    assert_eq!(out.text, "F\n;");
+    let body = out.tree.body().unwrap();
+    let children = &out.tree.node(body).children;
+    let f = out.tree.node(children[0]);
+    assert_eq!(f.attribute("line"), None);
+    assert_eq!(f.attribute("line_name"), None);
+    let semicolon = out.tree.node(children[1]);
+    assert_eq!(
+        semicolon.attribute("line"),
+        Some(&AttributeValue::Integer(100))
+    );
+    assert_eq!(
+        semicolon.attribute("line_name"),
+        Some(&AttributeValue::Text("inner.h".into()))
+    );
+}
+
 /// A layout pragma, emitted by its directive and not read as text, has
 /// the position a `#line` before it gives.
 #[test]

@@ -2,11 +2,13 @@
 mod kept;
 mod kind;
 mod origin;
+mod presumed;
 mod token;
 
 pub(crate) use kept::Kept;
 pub(crate) use kind::Kind;
 pub(crate) use origin::Origin;
+pub(crate) use presumed::Presumed;
 use std::rc::Rc;
 pub(crate) use token::Token;
 
@@ -200,7 +202,7 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
             from: None,
             comment: false,
             kept: None,
-            presumed: None,
+            presumed: Presumed::Unread,
         });
         space = false;
         line_start = false;
