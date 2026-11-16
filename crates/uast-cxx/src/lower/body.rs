@@ -68,6 +68,11 @@ pub(crate) struct Body<'p, 's> {
     /// Where the call being lowered begins (its callee's first token),
     /// which `__builtin_COLUMN()` and the like name.
     pub(crate) call_begin: Option<usize>,
+    /// The tokens of the throw-expression lowered last, from its `throw`
+    /// to the token after it: what a conditional's operand is checked
+    /// against to know it is a throw-expression, and not a comma
+    /// expression or larger one starting with one.
+    pub(crate) last_throw: Option<(usize, usize)>,
 }
 
 /// The binding of the address a class result is built at.
@@ -103,6 +108,7 @@ impl<'p, 's> Body<'p, 's> {
             leave_virtual_bases: false,
             call_site: None,
             call_begin: None,
+            last_throw: None,
         }
     }
 

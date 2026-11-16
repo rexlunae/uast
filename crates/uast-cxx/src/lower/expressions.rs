@@ -117,13 +117,15 @@ impl Body<'_, '_> {
         let condition = self.truth(condition, at, out)?;
         let mark = self.temporaries.len();
         let mut then_out = vec![];
-        let a_throws = self.throw_operand(self.pos);
+        let a_start = self.pos;
         let a = self.expression(&mut then_out)?;
+        let a_throws = self.throw_operand(a_start, self.pos);
         let middle = self.temporaries.len();
         self.expect(":")?;
         let mut else_out = vec![];
-        let b_throws = self.throw_operand(self.pos);
+        let b_start = self.pos;
         let b = self.assignment(&mut else_out)?;
+        let b_throws = self.throw_operand(b_start, self.pos);
         let end = self.temporaries.len();
         self.guard_branch(mark..middle, &mut then_out, at, out)?;
         self.guard_branch(middle..end, &mut else_out, at, out)?;
@@ -1305,21 +1307,21 @@ impl Body<'_, '_> {
         Ok(Operand::Object(place, t, Category::PRValue))
     }
 
-    /// Whether the operand at `pos` is a throw-expression, possibly
-    /// parenthesized: `throw x`, `(throw x)`, `((throw x))`.
-    fn throw_operand(&mut self, pos: usize) -> bool {
-        let mut p = pos;
-        while self.text(p) == "(" {
-            p += 1;
+    /// Whether the operand just lowered from the tokens `start..end` is
+    /// a throw-expression, possibly parenthesized: `throw x`, `(throw x)`,
+    /// `((throw x))`, but not `(throw x, y)` or `(throw x), y`, comma
+    /// expressions of `y`'s type. Decided from what was lowered: the
+    /// tokens, their enclosing parentheses taken off, are the last
+    /// throw-expression's.
+    fn throw_operand(&self, mut start: usize, mut end: usize) -> bool {
+        while start + 1 < end
+            && self.text(start) == "("
+            && self.matching(start).is_ok_and(|close| close + 1 == end)
+        {
+            start += 1;
+            end -= 1;
         }
-        if self.text(p) != "throw" {
-            return false;
-        }
-        // The parentheses close around the throw alone.
-        p == pos
-            || self.matching(pos).is_ok_and(|close| {
-                matches!(self.text(close + 1), ")" | "," | ":" | ";" | "]" | "}" | "")
-            })
+        self.last_throw == Some((start, end))
     }
 
     /// Calls, subscripts, member accesses and postfix `++` after an

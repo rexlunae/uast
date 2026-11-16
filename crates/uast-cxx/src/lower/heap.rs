@@ -128,6 +128,7 @@ impl Body<'_, '_> {
         }
         let abort = self.c_library("abort", &[], ValueType::Unit, vec![], at);
         out.push(Statement::Evaluate { value: abort });
+        self.last_throw = Some((at, self.pos));
         let void = self.void_type();
         Ok(Operand::Value(
             Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),

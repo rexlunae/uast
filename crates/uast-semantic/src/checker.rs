@@ -644,6 +644,10 @@ impl<'a> Checker<'a> {
                     }
                     (T::Boolean | T::Integer | T::Pointer, T::Fixed { .. }) => true,
                     (T::Integer, T::Boolean) => true,
+                    // Between integers and floats: the value rounded to a
+                    // float, or a float's truncated and cut to the width.
+                    (T::Boolean | T::Integer | T::Fixed { .. }, T::Float) => true,
+                    (T::Float, T::Integer | T::Fixed { .. }) => true,
                     _ => false,
                 };
                 if !allowed {

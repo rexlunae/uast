@@ -18,6 +18,7 @@ pub mod lower;
 mod parse_error;
 mod parser;
 pub mod sema;
+mod source_file;
 mod string_literal;
 mod suffix;
 pub mod syntax;
@@ -29,6 +30,7 @@ pub use parser::{Parser, is_keyword};
 
 pub use file_id::FileId;
 use function_suffix::FunctionSuffix;
+pub use source_file::SourceFile;
 use suffix::Suffix;
 pub use token::{Token, tokens};
 pub use token_kind::TokenKind;
@@ -45,29 +47,6 @@ pub struct Unit {
     /// The files its tokens were read from, by [`FileId`]: empty for a
     /// unit read from tokens alone.
     pub files: Rc<[SourceFile]>,
-}
-
-/// A file a unit's tokens were read from: its path as the preprocessor
-/// found it, which `__FILE__` names, and its text, whose lines a token's
-/// offset is counted in.
-#[derive(Debug, Clone)]
-pub struct SourceFile {
-    pub path: Rc<str>,
-    pub bytes: Rc<[u8]>,
-}
-
-impl SourceFile {
-    /// The line and column, from 1, of the byte at `offset`.
-    pub fn position(&self, offset: usize) -> (usize, usize) {
-        let before = &self.bytes[..offset.min(self.bytes.len())];
-        let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
-        let column = before
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(before.len(), |n| before.len() - n - 1)
-            + 1;
-        (line, column)
-    }
 }
 
 /// The files a preprocessed unit read, by [`FileId`].

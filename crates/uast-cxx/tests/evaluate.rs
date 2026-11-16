@@ -3610,7 +3610,45 @@ fn a_parenthesized_throw_operand_gives_the_other_operand() {
         r#"
 int pick(bool ok) { return ok ? 7 : (throw 1); }
 int pick2(bool ok) { return ok ? ((throw 1)) : 8; }
-int main() { return pick(true) + pick2(false) * 10; }
+struct E { int code; };
+int pick3(bool fail) { return fail ? (throw E{2}) : 9; }
+int main() { return pick(true) + pick2(false) * 10 + pick3(false) * 3; }
+"#,
+    );
+}
+
+/// A comma expression starting with a throw is not a throw-expression:
+/// it has the type of its right side, and the conditional converts to it.
+#[test]
+fn a_comma_expression_starting_with_a_throw_keeps_its_type() {
+    same(
+        "comma_after_throw",
+        r#"
+int a() { return int(((true ? 3 : (throw 1, 2.5)) / 2) * 10); }
+int b() { return int(((false ? (throw 1, 2.5) : 3) / 2) * 10); }
+int c() { return int(((false ? throw 1, 2.5 : 3) / 2) * 10); }
+int d() { return int(((false ? (throw 1), 2.5 : 3) / 2) * 10); }
+int e() { return int(((true ? 3 : ((throw 1), 2.5)) / 2) * 10); }
+int f() { return int(((true ? 3 : ((throw 1))) / 2) * 10); }
+int main() { return a() + b() + c() + d() + e() + f() * 3; }
+"#,
+    );
+}
+
+#[test]
+fn integers_and_doubles_convert_both_ways() {
+    same(
+        "int_double_conversions",
+        r#"
+int main() {
+  double d = 7u;
+  int i = -2.7;
+  bool b = 0.5;
+  unsigned u = 3.9;
+  double t = true;
+  long long big = 1e15;
+  return int(d * 2) + i * 10 + b * 100 + int(u + t) * 1000 + int(big / 1000000000000);
+}
 "#,
     );
 }
@@ -3654,4 +3692,18 @@ int main() {
 }
 "#,
     );
+}
+
+/// The line clang gives a call whose name and `(` are on different lines:
+/// the name's (g++ gives the parenthesis's).
+#[test]
+fn source_location_lines_are_where_the_call_begins() {
+    let source = "unsigned ln(unsigned l = __builtin_LINE()) { return l; }
+int main() {
+  unsigned a = ln
+    ();
+  return a;
+}
+";
+    assert_eq!(evaluated(source), Ok(3));
 }
