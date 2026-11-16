@@ -901,7 +901,10 @@ fn bridge_headers_are_read_from_their_rust_files() {
             "#[cxx::bridge(namespace = \"base::ffi\")]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(\"base/json/context.h\");\n    }\n    extern \"Rust\" { fn decode(json: &str) -> bool; }\n}\n",
         ),
         ("base/plain.rs", "fn main() {}\n"),
-        ("rust/cxx.h", "#pragma once\nnamespace rust { class Str; }\n"),
+        (
+            "rust/cxx.h",
+            "#pragma once\nnamespace rust { class Str; }\n",
+        ),
         ("base/json/context.h", "#pragma once\nstruct Context;\n"),
     ];
     let config = Config {
@@ -910,7 +913,9 @@ fn bridge_headers_are_read_from_their_rust_files() {
         cplusplus: true,
         ..Config::default()
     };
-    let mut host = Bridges(Memory(files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect()));
+    let mut host = Bridges(Memory(
+        files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect(),
+    ));
     let unit = preprocess(Path::new(files[0].0), &config, &mut host).unwrap();
     assert_eq!(
         unit.text.trim(),
@@ -921,7 +926,10 @@ fn bridge_headers_are_read_from_their_rust_files() {
         .iter()
         .map(|b| (b.header.as_str(), b.source.as_path()))
         .collect();
-    assert_eq!(bridged, [("base/json/reader.rs.h", Path::new("base/json/reader.rs"))]);
+    assert_eq!(
+        bridged,
+        [("base/json/reader.rs.h", Path::new("base/json/reader.rs"))]
+    );
     let missing: Vec<&str> = unit.unexpanded.iter().map(|u| u.header.as_str()).collect();
     assert_eq!(missing, ["base/plain.rs.h"]);
 }
