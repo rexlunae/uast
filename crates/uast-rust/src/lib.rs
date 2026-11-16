@@ -21,8 +21,8 @@ mod syntax;
 pub use bridges::bridges;
 pub use error::Error;
 pub use library::{
-    Finished, Metadata, Ran, RealSystem, Run, RustHost, System, default_cfg, run, run_crates,
-    run_source, run_source_with,
+    BridgeCrate, Finished, Metadata, Ran, RealSystem, Run, RustHost, RustLibrary, System,
+    bridged_functions, default_cfg, run, run_crates, run_source, run_source_with,
 };
 pub use lowering::{Dependency, lower_crate, lower_crate_for, lower_crates};
 pub use rust_ast::RustAst;

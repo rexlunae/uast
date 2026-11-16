@@ -26,14 +26,19 @@ use crate::syntax::*;
 use crate::{ParseError, Token, TokenKind};
 use std::rc::Rc;
 use uast_semantic::bridge::{
-    Bridge, BridgeFunction, BridgeItem, BridgeName, BridgeSide, BridgeType,
+    Bridge, BridgeFunction, BridgeItem, BridgeName, BridgeSide, BridgeTarget, BridgeType,
 };
+
+/// The namespace of the attribute a function Rust defines for a bridge is
+/// declared with, whose name is the [`BridgeTarget::symbol`] it calls.
+pub(crate) const BRIDGE_TARGET: &str = "uast::bridge_target";
 
 impl Parser<'_> {
     /// The declarations of `bridges`, at the token `at`: for each item, in
     /// its namespace, what the generated header would have declared.
     pub(crate) fn bridge_declarations(
         &mut self,
+        file: &str,
         bridges: &[Bridge],
         at: usize,
     ) -> Vec<Declaration> {
@@ -139,7 +144,22 @@ impl Parser<'_> {
                             && f.receiver.is_none()
                             && f.of_type.is_none() =>
                     {
-                        let (ty, declarator) = self.bridge_function(bridge, f, &f.name.foreign, at);
+                        let (ty, mut declarator) =
+                            self.bridge_function(bridge, f, &f.name.foreign, at);
+                        // What it calls: the function Rust lowers from the
+                        // bridge's file.
+                        let mut path = bridge.scope.clone();
+                        path.push(f.name.declaring.clone());
+                        let target = BridgeTarget {
+                            file: file.to_string(),
+                            path,
+                        };
+                        declarator.attributes.push(Attribute {
+                            namespace: Some(Rc::from(BRIDGE_TARGET)),
+                            name: Rc::from(target.symbol()),
+                            arguments: None,
+                            at,
+                        });
                         self.scopes
                             .declare(&Rc::from(f.name.foreign.as_str()), |m| m.value = true);
                         Some(simple_declarator(Specifiers::default(), ty, declarator, at))

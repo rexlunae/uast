@@ -163,6 +163,7 @@ const MODULES: &[&str] = &[
     "io",
     "mem",
     "panic",
+    "pin",
     "cmp",
     "iter",
     "str",

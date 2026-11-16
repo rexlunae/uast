@@ -9,7 +9,10 @@ use std::rc::Rc;
 use uast_core::Span;
 use uast_preprocessor::{Config, Files, preprocess};
 use uast_semantic::bridge::Bridge;
+
 use uast_semantic::{Expression, ExpressionKind, Statement};
+
+mod bridged;
 
 /// Files in memory, whose Rust files' bridges are read with uast-rust.
 struct Tree {
@@ -423,4 +426,185 @@ int main() {
         run_for(&files(on_windows), Some(&setting("windows"))),
         Ok(8161)
     );
+}
+
+/// What `main` of `main.cc` among `files` gives, its calls across bridges
+/// into Rust run in the Rust interpreter: each bridge's file is the root
+/// of its crate.
+fn run_bridged(files: &[(&str, &str)]) -> Result<i128, String> {
+    run_bridged_in(files, &[])
+}
+
+/// As [`run_bridged`], a bridge's file listed in `crates` being the module
+/// of the crate whose root is given (file, root, module path).
+fn run_bridged_in(
+    files: &[(&str, &str)],
+    crates: &[(&str, &str, &[&str])],
+) -> Result<i128, String> {
+    let unit = parse(files)?;
+    if !unit.errors.is_empty() {
+        return Err(format!("{:?}", unit.errors));
+    }
+    bridged::run(unit, files, crates)
+}
+
+const LOGGER: &str = r#"
+use std::sync::atomic::{AtomicI32, Ordering};
+
+#[cxx::bridge(namespace = "logging::internal")]
+mod ffi {
+    extern "Rust" {
+        fn init_rust_logging();
+        fn update_rust_log_level(min_log_level: i32);
+        fn rust_log_level() -> i32;
+        fn initialized() -> i32;
+    }
+}
+
+static LEVEL: AtomicI32 = AtomicI32::new(-1);
+static INITIALIZED: AtomicI32 = AtomicI32::new(0);
+
+fn init_rust_logging() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        INITIALIZED.fetch_add(1, Ordering::Relaxed);
+        LEVEL.store(0, Ordering::Relaxed);
+    });
+}
+
+fn update_rust_log_level(min_log_level: i32) {
+    LEVEL.store(min_log_level * 10 + 2, Ordering::Relaxed);
+}
+
+fn rust_log_level() -> i32 {
+    LEVEL.load(Ordering::Relaxed)
+}
+
+fn initialized() -> i32 {
+    INITIALIZED.load(Ordering::Relaxed)
+}
+"#;
+
+/// A call of a function Rust defines for a bridge runs that function, in
+/// the crate lowered from the bridge's file, which keeps its state from
+/// one call to the next.
+#[test]
+fn a_call_across_a_bridge_runs_the_rust_function() {
+    let main = r#"
+#include "base/logging/rust_logger/lib.rs.h"
+int main() {
+    int before = logging::internal::rust_log_level();
+    logging::internal::init_rust_logging();
+    logging::internal::init_rust_logging();
+    int after_init = logging::internal::rust_log_level();
+    logging::internal::update_rust_log_level(3);
+    return (before + 1) * 1000 + after_init * 100 + logging::internal::rust_log_level()
+        + logging::internal::initialized() * 10000;
+}
+"#;
+    let got = run_bridged(&[
+        ("main.cc", main),
+        ("base/logging/rust_logger/lib.rs", LOGGER),
+        ("rust/cxx.h", CXX_H),
+    ]);
+    // Initialized once, -1 before, 0 after, then 3 * 10 + 2.
+    assert_eq!(got, Ok(10032));
+}
+
+/// A panic cannot unwind out of a function a bridge calls: the program
+/// stops there, with the panic's message.
+#[test]
+fn a_panic_across_a_bridge_stops_the_program() {
+    let rust = r#"
+#[cxx::bridge]
+mod ffi {
+    extern "Rust" {
+        fn check(n: i32) -> i32;
+    }
+}
+
+fn check(n: i32) -> i32 {
+    if n > 2 {
+        panic!("{n} is too many");
+    }
+    n
+}
+"#;
+    let main = r#"
+#include "check.rs.h"
+int main() { return check(1) + check(5); }
+"#;
+    let got = run_bridged(&[("main.cc", main), ("check.rs", rust), ("rust/cxx.h", CXX_H)]);
+    let error = got.expect_err("the panic stops the program");
+    assert!(
+        error.contains("check panicked (`5 is too many`)") && error.contains("aborts"),
+        "{error}"
+    );
+}
+
+/// Bridges in two files of one crate call into the one crate: what a
+/// function of one bridge stores, a function of the other reads.
+#[test]
+fn bridges_in_two_files_of_a_crate_share_its_statics() {
+    let lib = r#"
+mod reader;
+mod writer;
+use std::sync::atomic::AtomicI32;
+pub static VALUE: AtomicI32 = AtomicI32::new(0);
+"#;
+    let writer = r#"
+use std::sync::atomic::Ordering;
+#[cxx::bridge]
+mod ffi {
+    extern "Rust" {
+        fn store(v: i32);
+    }
+}
+fn store(v: i32) {
+    crate::VALUE.store(v, Ordering::Relaxed);
+}
+"#;
+    let reader = r#"
+use std::sync::atomic::Ordering;
+#[cxx::bridge]
+mod ffi {
+    extern "Rust" {
+        fn load() -> i32;
+    }
+}
+fn load() -> i32 {
+    crate::VALUE.load(Ordering::Relaxed)
+}
+"#;
+    let main = r#"
+#include "shared/writer.rs.h"
+#include "shared/reader.rs.h"
+int main() { store(7); return load(); }
+"#;
+    // The crate is read from disk, as the Rust interpreter reads a
+    // crate's module files.
+    let dir = std::env::temp_dir().join(format!("uast-cxx-shared-crate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in [
+        ("lib.rs", lib),
+        ("writer.rs", writer),
+        ("reader.rs", reader),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let root = dir.join("lib.rs").to_string_lossy().into_owned();
+    let got = run_bridged_in(
+        &[
+            ("main.cc", main),
+            ("shared/writer.rs", writer),
+            ("shared/reader.rs", reader),
+            ("rust/cxx.h", CXX_H),
+        ],
+        &[
+            ("shared/writer.rs", &root, &["writer"]),
+            ("shared/reader.rs", &root, &["reader"]),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(got, Ok(7));
 }

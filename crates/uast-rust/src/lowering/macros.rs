@@ -445,6 +445,89 @@ impl Lowering<'_> {
         }
     }
 
+    /// Whether `n` invokes Chromium's `chromium::import!`.
+    pub fn is_chromium_import(&self, n: NodeId) -> bool {
+        let t = self.t;
+        t.required(n, "macro")
+            .ok()
+            .and_then(|m| self.segments(m).ok())
+            .is_some_and(|s| s == ["chromium", "import"])
+    }
+
+    /// Binds what `chromium::import! { "//dir:target" as name; ... }`
+    /// brings in, when `n` is one; whether it was. Chromium's prelude
+    /// macro names a crate by the build target that makes it, and binds
+    /// it as `name` (or as the target's name); the crate is the
+    /// dependency the build names by that target's label.
+    pub fn chromium_import(&mut self, n: NodeId) -> R<bool> {
+        if !self.is_chromium_import(n) {
+            return Ok(false);
+        }
+        let t = self.t;
+        let tokens = t
+            .children(n)
+            .into_iter()
+            .find(|c| t.kind(*c) == "token_tree")
+            .ok_or_else(|| self.error(n, "chromium::import! without its targets"))?;
+        let text = t.text(tokens);
+        let trees = super::macro_rules::tokenize(&text[1..text.len() - 1])
+            .map_err(|e| self.error(n, &format!("chromium::import!: {e}")))?;
+        use super::macro_rules::Tree;
+        for entry in trees.split(|tree| matches!(tree, Tree::Punct(';', _))) {
+            // Attributes and visibility before the target are the `use`'s.
+            let Some(at) = entry
+                .iter()
+                .position(|tree| matches!(tree, Tree::Literal(l) if l.starts_with('"')))
+            else {
+                if entry.is_empty() {
+                    continue;
+                }
+                return Err(self.error(n, "chromium::import! with an entry that names no target"));
+            };
+            let Tree::Literal(literal) = &entry[at] else {
+                continue;
+            };
+            // `#[cfg(...)]` before the target: an entry configured out
+            // binds nothing; `pub` makes the name the module's member too.
+            let mut predicates = vec![];
+            let mut public = false;
+            for (k, tree) in entry[..at].iter().enumerate() {
+                match tree {
+                    Tree::Group('[', inner)
+                        if k > 0 && matches!(entry[k - 1], Tree::Punct('#', _)) =>
+                    {
+                        if let [Tree::Ident(cfg), Tree::Group('(', predicate)] = inner.as_slice()
+                            && cfg == "cfg"
+                        {
+                            predicates.push(super::macro_rules::render(predicate));
+                        }
+                    }
+                    Tree::Ident(word) if word == "pub" => public = true,
+                    _ => {}
+                }
+            }
+            if self.configured_out(&predicates) {
+                continue;
+            }
+            let label = literal.trim_matches('"').to_string();
+            let alias = match &entry[at + 1..] {
+                [Tree::Ident(r#as), Tree::Ident(alias)] if r#as == "as" => alias.clone(),
+                [] => {
+                    // `//dir/name` is `//dir/name:name`.
+                    let target = label.rsplit(':').next().unwrap_or(&label);
+                    target.rsplit('/').next().unwrap_or(target).to_string()
+                }
+                _ => return Err(self.error(n, "chromium::import! with an entry it cannot read")),
+            };
+            let outer = std::mem::replace(&mut self.s.reexports, public.then(Vec::new));
+            self.bind_alias(&alias, vec![label]);
+            if let Some(reexported) = std::mem::replace(&mut self.s.reexports, outer) {
+                self.s.reexported.extend(reexported);
+            }
+        }
+        Ok(true)
+    }
+
     /// A macro invoked where items are: its expansion's items.
     pub fn item_macro(
         &mut self,
