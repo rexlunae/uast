@@ -52,7 +52,7 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                     }
                 }
                 let family = ExceptionFamily::of(&o.class);
-                if let Some(shown) = family.and_then(|family| unicode_error(o, family)) {
+                if let Some(shown) = family.and_then(|family| unicode_error(i, o, family)) {
                     return Ok(shown);
                 }
                 // An ImportError says its message, where that is text.
@@ -83,7 +83,11 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
 
 /// What a Unicode error given its parts says, as CPython words it: the
 /// one character or byte it is about, or the positions of several.
-fn unicode_error(o: &uast_eval::Object, family: ExceptionFamily) -> Option<String> {
+fn unicode_error(
+    i: &mut Interpreter,
+    o: &uast_eval::Object,
+    family: ExceptionFamily,
+) -> Option<String> {
     if family.unicode_fields().is_empty() {
         return None;
     }
@@ -95,6 +99,11 @@ fn unicode_error(o: &uast_eval::Object, family: ExceptionFamily) -> Option<Strin
         return None;
     };
     let object = held("object")?;
+    // A subclass's object is read for what it holds.
+    let object = match object {
+        Value::Str(_) | Value::Bytes(_) => object,
+        other => i.host().unwrap(&other).unwrap_or(other),
+    };
     let encoding = match (family, held("encoding")) {
         (ExceptionFamily::UnicodeTranslate, _) => String::new(),
         (_, Some(Value::Str(encoding))) => format!("'{encoding}' codec "),

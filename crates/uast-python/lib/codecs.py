@@ -371,6 +371,13 @@ def _bounds(exc):
     return start, end
 
 
+def _part(exc, start, end):
+    # The object's own characters or bytes, whatever a subclass says its
+    # items are.
+    kind = str if isinstance(exc.object, str) else bytes
+    return kind.__getitem__(exc.object, slice(start, end))
+
+
 def strict_errors(exc):
     if isinstance(exc, BaseException):
         raise exc
@@ -396,7 +403,7 @@ def replace_errors(exc):
 def xmlcharrefreplace_errors(exc):
     if isinstance(exc, UnicodeEncodeError):
         start, end = _bounds(exc)
-        return (''.join('&#%d;' % ord(c) for c in exc.object[start:end]), end)
+        return (''.join('&#%d;' % ord(c) for c in _part(exc, start, end)), end)
     raise _refused(exc)
 
 
@@ -412,10 +419,10 @@ def _escaped(c):
 def backslashreplace_errors(exc):
     if isinstance(exc, UnicodeDecodeError):
         start, end = _bounds(exc)
-        return (''.join('\\x%02x' % b for b in exc.object[start:end]), end)
+        return (''.join('\\x%02x' % b for b in _part(exc, start, end)), end)
     if isinstance(exc, (UnicodeEncodeError, UnicodeTranslateError)):
         start, end = _bounds(exc)
-        return (''.join(_escaped(c) for c in exc.object[start:end]), end)
+        return (''.join(_escaped(c) for c in _part(exc, start, end)), end)
     raise _refused(exc)
 
 
@@ -424,7 +431,7 @@ def namereplace_errors(exc):
         import unicodedata
         out = []
         start, end = _bounds(exc)
-        for c in exc.object[start:end]:
+        for c in _part(exc, start, end):
             name = unicodedata.name(c, None)
             out.append('\\N{%s}' % name if name is not None else _escaped(c))
         return (''.join(out), end)

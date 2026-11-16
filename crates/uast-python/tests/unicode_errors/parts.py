@@ -48,3 +48,20 @@ data = Data(b'ab')
 data.tag = 'kept'
 kept = UnicodeDecodeError('utf-8', data, 0, 1, 'r')
 print(kept.object is data, type(kept.object).__name__, kept.object.tag)
+print(UnicodeDecodeError('utf8', Data(b'\xff'), 0, 1, 'r'))
+
+# The parts are checked as CPython checks them; the error itself is no
+# bytes to decode.
+e = UnicodeDecodeError('utf8', b'x', 0, 1, 'r')
+for call in (lambda: e.__init__('utf8', e, 0, 1, 'r'),
+             lambda: UnicodeDecodeError('utf8', 3, 0, 1, 'r'),
+             lambda: UnicodeDecodeError(1, b'x', 0, 1, 'r'),
+             lambda: UnicodeDecodeError('u', b'x', 'a', 1, 'r'),
+             lambda: UnicodeDecodeError('u', b'x', 0, 1, 2),
+             lambda: UnicodeEncodeError('u', b'x', 0, 1, 'r'),
+             lambda: UnicodeTranslateError(b'x', 0, 1, 'r')):
+    try:
+        call()
+    except TypeError as x:
+        print('TypeError', x)
+print(e.object, e.start)

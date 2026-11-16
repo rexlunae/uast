@@ -307,27 +307,62 @@ fn initialized_by(
         // One raised with a message alone (as this interpreter's own
         // codecs still do) holds its message only.
         family if args.len() == family.unicode_fields().len() => {
-            for (&name, value) in family.unicode_fields().iter().zip(args) {
-                fields.insert_str(name, value.clone());
+            // Checking the parts may ask the program (an index, a buffer),
+            // and the object may be among them: nothing of it is held.
+            // As in CPython, what it held besides its positions is let go
+            // before the new parts are checked, and stays so if they fail.
+            for held in ["encoding", "object", "reason"] {
+                fields.insert_str(held, Value::None);
             }
-            // A decode error keeps a buffer that may change after (a
-            // bytearray) as the bytes it held then.
-            // Bytes, and an object of a subclass of bytes, are kept as given.
-            let wraps_bytes = |i: &mut Interpreter, v: &Value| {
-                matches!(v, Value::Bytes(_)) || matches!(i.host().unwrap(v), Some(Value::Bytes(_)))
-            };
-            if family == ExceptionFamily::UnicodeDecode && !wraps_bytes(i, &args[1]) {
-                let given = args[1].clone();
-                drop(fields);
-                if let Some(bytes) = crate::library::bytes_methods::bytes_like(i, &given)? {
-                    let mut fields = object.fields.borrow_mut();
-                    fields.insert_str("object", Value::Bytes(bytes));
-                }
+            drop(fields);
+            let parts = unicode_parts(i, family, args)?;
+            let mut fields = object.fields.borrow_mut();
+            for (&name, value) in family.unicode_fields().iter().zip(parts) {
+                fields.insert_str(name, value);
             }
         }
         _ => {}
     }
     Ok(Value::None)
+}
+
+/// The parts a Unicode error of `family` is given, checked as CPython
+/// checks them: text where text is asked, integers for the positions, and
+/// for a decode error bytes (kept as given, a subclass's object too) or a
+/// buffer, kept as the bytes it holds now.
+fn unicode_parts(
+    i: &mut Interpreter,
+    family: ExceptionFamily,
+    args: &[Value],
+) -> Result<Vec<Value>, Exception> {
+    let names = family.unicode_fields();
+    let mut parts = Vec::with_capacity(args.len());
+    for (at, (&name, given)) in names.iter().zip(args).enumerate() {
+        let position = at + 1;
+        let is_text = |i: &mut Interpreter, v: &Value| {
+            matches!(v, Value::Str(_)) || matches!(i.host().unwrap(v), Some(Value::Str(_)))
+        };
+        let part = match name {
+            "start" | "end" => Value::Int(crate::library::sys_module::index(i, given)?),
+            "object" if family == ExceptionFamily::UnicodeDecode => {
+                let wraps_bytes = matches!(given, Value::Bytes(_))
+                    || matches!(i.host().unwrap(given), Some(Value::Bytes(_)));
+                if wraps_bytes {
+                    given.clone()
+                } else {
+                    Value::Bytes(crate::library::bytes_methods::bytes_required(i, given)?)
+                }
+            }
+            _ if is_text(i, given) => given.clone(),
+            _ => {
+                let kind = crate::library::sys_module::class_name(i, given);
+                let message = format!("argument {position} must be str, not {kind}");
+                return Err(i.error(ErrorKind::Type, &message));
+            }
+        };
+        parts.push(part);
+    }
+    Ok(parts)
 }
 
 /// Sets what the initializer of `family`, one that holds something by

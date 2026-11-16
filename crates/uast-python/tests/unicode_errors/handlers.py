@@ -42,3 +42,19 @@ class Text(str):
 
 
 print(codecs.replace_errors(UnicodeEncodeError('ascii', Text('abc'), 0, 3, 'r')))
+
+
+class Items(bytes):
+    def __getitem__(self, key):
+        return b'!!'
+
+
+print(codecs.backslashreplace_errors(UnicodeDecodeError('utf-8', Items(b'\xff\xfe'), 0, 2, 'r')))
+
+
+class Chars(str):
+    def __getitem__(self, key):
+        return 'zz'
+
+
+print(codecs.xmlcharrefreplace_errors(UnicodeEncodeError('ascii', Chars('\xe9'), 0, 1, 'r')))

@@ -17,3 +17,12 @@ True plain
 bytes b'ab'
 plain message | v
 True Data kept
+'utf8' codec can't decode byte 0xff in position 0: r
+TypeError a bytes-like object is required, not 'UnicodeDecodeError'
+TypeError a bytes-like object is required, not 'int'
+TypeError argument 1 must be str, not int
+TypeError 'str' object cannot be interpreted as an integer
+TypeError argument 5 must be str, not int
+TypeError argument 2 must be str, not bytes
+TypeError argument 1 must be str, not bytes
+None 0
