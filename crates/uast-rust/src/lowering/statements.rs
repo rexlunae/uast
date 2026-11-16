@@ -343,7 +343,13 @@ impl Lowering<'_> {
                 self.unit_into(target, out, span);
             }
             _ => {
-                let (pre, value) = self.isolated(|l| l.expr(n))?;
+                // What a function gives is wanted as its return type.
+                let hint = match &target {
+                    Target::Return => self.s.returns.last().cloned().flatten(),
+                    Target::Assign(name) => self.s.wanted.get(name).cloned(),
+                    Target::Discard => None,
+                };
+                let (pre, value) = self.isolated(|l| l.expr_hinted(n, hint.as_deref()))?;
                 out.extend(pre);
                 match target {
                     Target::Discard => {
@@ -595,10 +601,13 @@ impl Lowering<'_> {
             not(name(&done, span), span),
             vec![evaluate(call(
                 "$panic",
-                vec![string(
-                    &format!("no match arm took the value, at {}", self.place(n)),
-                    span,
-                )],
+                vec![
+                    string(
+                        &format!("no match arm took the value, at {}", self.place(n)),
+                        span,
+                    ),
+                    string(&self.place(n), span),
+                ],
                 span,
             ))],
             vec![],

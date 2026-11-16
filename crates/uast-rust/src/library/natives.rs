@@ -80,6 +80,11 @@ pub(crate) fn native(name: &str) -> Option<Value> {
             Ok(Value::None)
         },
         "char" => |_, a| Ok(deref(&arg(&a, 0))),
+        // `c"..."`: its bytes, the NUL the literal ends with left off.
+        "cstr" => |i, a| match bytes_of(&arg(&a, 0)) {
+            Some(b) => Ok(crate::library::c_strings::c_str(&b)),
+            None => Err(wrong(i, "a C string of no bytes")),
+        },
         "cast" => numbers::cast,
         "compare" => compare_values,
         "add" => numbers::add,
@@ -114,7 +119,7 @@ pub(crate) fn native(name: &str) -> Option<Value> {
         },
         "panic" => |i, a| {
             let message = format::display(i, &arg(&a, 0))?;
-            Err(panic(message))
+            Err(panic_at(message, text(&arg(&a, 1))))
         },
         "print" => print,
         "format" => format::format,

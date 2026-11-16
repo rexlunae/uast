@@ -29,6 +29,7 @@ fn impl_keys(v: &Value) -> Vec<&'static str> {
         Value::Tuple(_) => vec!["tuple"],
         Value::Opaque(o) if o.is::<RustString>() => vec!["String", "str"],
         Value::Opaque(o) if o.is::<PathValue>() => vec!["PathBuf", "Path"],
+        Value::Opaque(o) if o.is::<CStrValue>() => vec!["CStr", "CString"],
         Value::Opaque(o) if o.is::<RustMap>() => vec!["HashMap", "BTreeMap", "HashSet", "BTreeSet"],
         _ => vec![],
     }
@@ -237,6 +238,8 @@ fn by_kind(i: &mut Interpreter, v: &Value, name: &str, a: Arguments) -> Outcome 
                 range_method(i, &v, name, a)
             } else if o.is::<PathValue>() {
                 os::path_method(i, &v, name, a)
+            } else if let Some(s) = o.downcast_ref::<CStrValue>() {
+                crate::library::c_strings::method(i, s, &v, name)
             } else if o.is::<CommandValue>() {
                 os::command_method(i, &v, name, a)
             } else if o.is::<FileValue>() || o.is::<StdStream>() || o.is::<os::ChildStdin>() {

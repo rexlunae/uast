@@ -38,6 +38,8 @@ pub struct RustHost {
     pub(crate) impls: HashMap<String, Map>,
     /// The traits the program declares, by name: their default methods.
     pub(crate) traits: HashMap<String, Value>,
+    /// The hook `std::panic::set_hook` set, if any.
+    pub(crate) panic_hook: Option<Value>,
 }
 
 impl Default for RustHost {
@@ -62,6 +64,7 @@ impl RustHost {
             globals: HashMap::new(),
             impls: HashMap::new(),
             traits: HashMap::new(),
+            panic_hook: None,
         }
     }
 

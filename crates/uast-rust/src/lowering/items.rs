@@ -261,8 +261,19 @@ impl Lowering<'_> {
                 let hint = t.field(item, "type").map(|ty| t.text(ty).to_string());
                 if let Some(value) = t.field(item, "value") {
                     let (pre, value) = self.isolated(|l| l.expr_hinted(value, hint.as_deref()))?;
-                    body.extend(pre);
-                    body.push(let_(&name, value, span));
+                    if t.kind(item) == "static_item" && !self.s.returns.is_empty() {
+                        // A static in a function is one object for every
+                        // call: made with the module, under a name of its
+                        // own, which its name here stands for.
+                        self.s.counter += 1;
+                        let unique = format!("{name}$static${}", self.s.counter);
+                        self.s.statics.extend(pre);
+                        self.s.statics.push(let_(&unique, value, span));
+                        self.bind_alias(&name, vec![unique]);
+                    } else {
+                        body.extend(pre);
+                        body.push(let_(&name, value, span));
+                    }
                 }
             }
             "struct_item" | "union_item" => {

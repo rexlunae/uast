@@ -10,6 +10,8 @@ mod reference;
 pub use reference::Reference;
 mod path_value;
 pub use path_value::PathValue;
+mod c_str_value;
+pub use c_str_value::CStrValue;
 mod panic;
 pub use panic::Panic;
 mod exit;

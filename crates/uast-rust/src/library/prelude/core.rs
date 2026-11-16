@@ -475,3 +475,82 @@ impl Duration {
         self.secs as f64 + self.nanos as f64 / 1e9
     }
 }
+
+// `std::sync::Once`: runs its closure the first time only. The evaluator
+// runs one thread, so no other caller waits on it.
+pub struct Once {
+    done: std::cell::Cell<bool>,
+}
+
+impl Once {
+    pub const fn new() -> Once {
+        Once { done: std::cell::Cell::new(false) }
+    }
+    pub fn call_once<F: FnOnce()>(&self, f: F) {
+        if !self.done.get() {
+            self.done.set(true);
+            f();
+        }
+    }
+    pub fn is_completed(&self) -> bool {
+        self.done.get()
+    }
+}
+
+// `std::panic::Location`: where a panic happened. (A field and a method
+// may not share a name here.)
+pub struct Location {
+    at_file: String,
+    at_line: u32,
+    at_column: u32,
+}
+
+impl Location {
+    pub fn file(&self) -> &str {
+        &self.at_file
+    }
+    pub fn file_as_c_str(&self) -> &std::ffi::CStr {
+        std::ffi::CString::new(self.at_file.clone()).unwrap()
+    }
+    pub fn line(&self) -> u32 {
+        self.at_line
+    }
+    pub fn column(&self) -> u32 {
+        self.at_column
+    }
+}
+
+impl std::fmt::Display for Location {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.at_file, self.at_line, self.at_column)
+    }
+}
+
+// `std::panic::PanicHookInfo`: what a panic hook is given.
+pub struct PanicHookInfo {
+    message: String,
+    place: Location,
+}
+
+impl PanicHookInfo {
+    pub fn location(&self) -> Option<&Location> {
+        Some(&self.place)
+    }
+    pub fn payload_as_str(&self) -> Option<&str> {
+        Some(&self.message)
+    }
+}
+
+impl std::fmt::Display for PanicHookInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "panicked at {}:\n{}", self.place, self.message)
+    }
+}
+
+// The information a panic hook is given, as the evaluator makes it.
+pub fn __panic_hook_info(message: String, file: String, line: u32, column: u32) -> PanicHookInfo {
+    PanicHookInfo {
+        message,
+        place: Location { at_file: file, at_line: line, at_column: column },
+    }
+}

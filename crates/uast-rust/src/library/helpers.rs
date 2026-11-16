@@ -23,7 +23,12 @@ pub(crate) fn wrong(i: &mut Interpreter, message: impl AsRef<str>) -> Exception 
 
 /// A panic with `message`, unwinding.
 pub(crate) fn panic(message: impl Into<String>) -> Exception {
-    Exception::raised(Value::Opaque(Rc::new(Panic(message.into()))))
+    Exception::raised(Value::Opaque(Rc::new(Panic(message.into(), None))))
+}
+
+/// A panic with `message` raised at `place` (`file:line:column`).
+pub(crate) fn panic_at(message: impl Into<String>, place: Option<String>) -> Exception {
+    Exception::raised(Value::Opaque(Rc::new(Panic(message.into(), place))))
 }
 
 /// The value a reference reaches, or the value itself.
