@@ -549,3 +549,100 @@ fn the_address_past_an_array_stays_an_address() {
     );
     assert_eq!(reference(&program, "read", 0), None);
 }
+
+/// A name a function binds in a nested block, which a global has too,
+/// stands for the global once the block is over: the two are not one
+/// variable, so the local pointer is left an address and the read after
+/// the block still goes through the global.
+#[test]
+fn a_local_that_shadows_a_global_is_not_taken_for_it() {
+    let f = function(
+        "f",
+        &[("c", I32)],
+        I32,
+        vec![
+            bind("x", I32, int(1, 32)),
+            Statement::If {
+                condition: binary(BinaryOp::NotEqual, name("c"), int(0, 32)),
+                then_body: vec![
+                    bind("kept", POINTER, address("x")),
+                    store(name("kept"), int(5, 32)),
+                ],
+                else_body: vec![],
+            },
+            ret(load(I32, name("kept"))),
+        ],
+    );
+    let (program, _) = infer(vec![f], &[]);
+    let Some(Statement::Return { value }) = program.functions[0].body.last() else {
+        panic!("`f` ends with a return");
+    };
+    assert!(
+        matches!(&value.kind, ExpressionKind::Load { address, .. }
+            if matches!(&address.kind, ExpressionKind::Name(n) if n == "kept")),
+        "{value:?}"
+    );
+    let Statement::If { then_body, .. } = &program.functions[0].body[1] else {
+        panic!("`f` tests `c`");
+    };
+    assert!(
+        matches!(then_body[1], Statement::Store { .. }),
+        "{then_body:?}"
+    );
+}
+
+/// A scalar bound to an owner's name in a nested block is another
+/// variable: using it after the owner moved is no use of the owner. The
+/// value it is bound to is computed before it exists, and names the owner.
+#[test]
+fn a_scalar_that_shadows_a_moved_owner_is_not_the_owner() {
+    let owned = ValueType::Reference(TypeId(0));
+    let moved = || {
+        evaluate(e(ExpressionKind::Move {
+            place: Place {
+                root: "p".into(),
+                path: vec![],
+            },
+        }))
+    };
+    let program = |first: Expression| Program {
+        functions: vec![function(
+            "g",
+            &[],
+            I32,
+            vec![
+                bind(
+                    "p",
+                    owned,
+                    e(ExpressionKind::Own {
+                        value: Box::new(int(3, 32)),
+                        value_type: owned,
+                    }),
+                ),
+                moved(),
+                Statement::If {
+                    condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+                    then_body: vec![bind("p", I32, first), ret(name("p"))],
+                    else_body: vec![],
+                },
+                ret(int(0, 32)),
+            ],
+        )],
+        types: vec![TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Owned,
+            nullable: false,
+        }],
+        ..Program::default()
+    };
+    program(int(5, 32))
+        .check()
+        .expect("the scalar is not the owner");
+    let reads_owner = e(ExpressionKind::Target {
+        reference: Box::new(name("p")),
+    });
+    assert!(
+        program(reads_owner).check().is_err(),
+        "the value of the new binding reads the owner that was moved"
+    );
+}

@@ -35,22 +35,15 @@ impl LifeWalk<'_> {
             }
             // A `Let` of the owner's name here binds a new variable: the
             // rest of this block names that one, not the owner, so the
-            // owner can neither be moved nor used in it.
-            if let Statement::Let { name, .. } = statement
-                && (self.named)(name)
-            {
-                break;
-            }
+            // owner can neither be moved nor used in it. The value it is
+            // bound to is computed first, and still names the owner.
+            let shadows = matches!(statement, Statement::Let { name, .. } if (self.named)(name));
             let (mut moved, mut used) = (0, 0);
             for expression in crate::names::expressions(statement) {
                 self.count(expression, &mut moved, &mut used);
             }
             match statement {
-                Statement::Let { name, .. } | Statement::Assign { name, .. }
-                    if (self.named)(name) =>
-                {
-                    used += 1
-                }
+                Statement::Assign { name, .. } if (self.named)(name) => used += 1,
                 Statement::Set { place, .. } if (self.named)(&place.root) => used += 1,
                 _ => {}
             }
@@ -62,6 +55,9 @@ impl LifeWalk<'_> {
             }
             if moved == 1 {
                 life = Life::Moved;
+            }
+            if shadows {
+                break;
             }
             match statement {
                 Statement::Return { .. } | Statement::Break { .. } | Statement::Continue { .. } => {

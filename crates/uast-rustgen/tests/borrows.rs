@@ -1402,3 +1402,56 @@ fn an_owner_that_may_hold_nothing_is_given_and_taken() {
     }
     assert!(!main.contains("unsafe fn"), "{main}");
 }
+
+/// A role names the arguments it speaks of by where they are: the size
+/// need not come first, nor the count before the size.
+#[test]
+fn a_role_names_its_arguments_by_index() {
+    let owned = |arguments: [i64; 2], role: MemoryRole| {
+        let (mut program, mut claims) = with_an_allocation(
+            16,
+            Statement::Evaluate {
+                value: call("dispose", vec![name("p")]),
+            },
+        );
+        program.functions[1].body.push(ret(name("result")));
+        program.declarations[0] = declared("obtain", &[("a", U64), ("b", U64)], POINTER);
+        let Statement::Let { value, .. } = &mut program.functions[1].body[0] else {
+            panic!("`run` binds `p` first");
+        };
+        *value = call(
+            "obtain",
+            arguments
+                .iter()
+                .map(|n| {
+                    e(ExpressionKind::Literal(Literal::Fixed {
+                        value: n.to_string(),
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    }))
+                })
+                .collect(),
+        );
+        claims.roles.insert("obtain".into(), role);
+        program.check().expect("checks");
+        program.infer_references(&claims);
+        program.check().expect("still checks");
+        bound_type(&program, "run", "p") != Some(POINTER)
+    };
+    assert!(owned([0, 16], MemoryRole::Allocates { size: 1 }));
+    assert!(!owned([16, 0], MemoryRole::Allocates { size: 1 }));
+    assert!(owned(
+        [16, 1],
+        MemoryRole::AllocatesZeroed { count: 1, size: 0 }
+    ));
+    assert!(owned(
+        [2, 8],
+        MemoryRole::AllocatesZeroed { count: 0, size: 1 }
+    ));
+    assert!(!owned(
+        [2, 16],
+        MemoryRole::AllocatesZeroed { count: 0, size: 1 }
+    ));
+    // An index the call has no argument at says nothing.
+    assert!(!owned([16, 1], MemoryRole::Allocates { size: 2 }));
+}

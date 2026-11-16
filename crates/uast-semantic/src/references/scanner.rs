@@ -87,6 +87,19 @@ impl Scanner<'_> {
                 });
             }
         });
+        // A name the function binds that a variable outside it has too
+        // stands for either, by where it is read: it is not one variable.
+        let outside = self
+            .program
+            .globals
+            .iter()
+            .map(|g| &g.name)
+            .chain(self.program.declarations.iter().map(|d| &d.name));
+        for name in outside {
+            if let Some(count) = self.facts.bound.get_mut(name) {
+                *count += 1;
+            }
+        }
         let claimed = claims.targets.get(&function.name);
         for (index, parameter) in function.parameters.iter().enumerate() {
             if parameter.value_type != ValueType::Pointer {
