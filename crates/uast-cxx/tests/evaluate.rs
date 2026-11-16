@@ -3653,6 +3653,25 @@ int main() {
     );
 }
 
+/// An unsigned 128-bit integer above the signed range is positive as a
+/// double, and a double that large converts back.
+#[test]
+fn wide_unsigned_integers_and_doubles_convert_both_ways() {
+    same(
+        "wide_unsigned_double",
+        r#"
+int main() {
+  unsigned __int128 top = (unsigned __int128)1 << 127;
+  unsigned __int128 below = top - 1;
+  double d = top;
+  double e = below;
+  unsigned __int128 back = d;
+  return (d > 0.0) + (e > 0.0) * 2 + (back == top) * 4 + (d == e) * 8;
+}
+"#,
+    );
+}
+
 #[test]
 fn a_thrown_local_is_moved_from() {
     same(

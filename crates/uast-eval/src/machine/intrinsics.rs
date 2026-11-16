@@ -175,20 +175,35 @@ impl Interpreter {
                 Value::None
             }
             O::Wrap => {
+                let bits = int(self, 1)? as u16;
+                let signed = matches!(values.get(2), Some(Value::Bool(true)));
                 let value = match values.first() {
                     Some(Value::Float(f)) => {
-                        if !f.is_finite() || f.abs() >= 1.7e38 {
+                        // Truncated; an unsigned 128-bit integer holds up
+                        // to 2^128, its bits kept in the signed reading.
+                        let f = f.trunc();
+                        if !signed && bits >= 128 && (0.0..3.402_823_669_209_385e38).contains(&f) {
+                            f as u128 as i128
+                        } else if f.is_finite() && f.abs() < 1.7e38 {
+                            f as i128
+                        } else {
                             return Err(
                                 self.error(ErrorKind::Overflow, &format!("{f} as an integer"))
                             );
                         }
-                        f.trunc() as i128
                     }
                     _ => int(self, 0)?,
                 };
-                let bits = int(self, 1)? as u16;
-                let signed = matches!(values.get(2), Some(Value::Bool(true)));
                 Value::Int(wrap(value, bits, signed))
+            }
+            O::ToFloat => {
+                let value = int(self, 0)?;
+                let (bits, signed) = width(self, 1)?;
+                Value::Float(if !signed && bits >= 128 {
+                    value as u128 as f64
+                } else {
+                    value as f64
+                })
             }
             O::Narrow => {
                 let value = int(self, 0)?;

@@ -32,6 +32,9 @@ pub(crate) enum Operation {
     Wrap,
     /// A mathematical integer converted to a width it must fit.
     Narrow,
+    /// A `Fixed` integer as a float, read as its width and signedness
+    /// say: an unsigned 128-bit one above the signed range is positive.
+    ToFloat,
     /// `Fixed` addition, wrapping.
     Add,
     /// `Fixed` subtraction, wrapping.
@@ -111,7 +114,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 48] = [
+    const ALL: [Self; 49] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -125,6 +128,7 @@ impl Operation {
         Self::Zero,
         Self::Wrap,
         Self::Narrow,
+        Self::ToFloat,
         Self::Add,
         Self::Subtract,
         Self::Multiply,
@@ -178,6 +182,7 @@ impl Operation {
             Self::Zero => "zero",
             Self::Wrap => "wrap",
             Self::Narrow => "narrow",
+            Self::ToFloat => "to_float",
             Self::Add => "add",
             Self::Subtract => "subtract",
             Self::Multiply => "multiply",

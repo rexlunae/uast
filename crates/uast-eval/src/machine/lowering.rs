@@ -756,6 +756,16 @@ impl Lowering {
                     ValueType::Fixed { bits, signedness } => fit(value, bits, signedness),
                     ValueType::Pointer => fit(value, 64, Signedness::Unsigned),
                     ValueType::Vector { .. } => unsupported("a vector", span),
+                    // A `Fixed` source read as its signedness says.
+                    ValueType::Float => match from {
+                        Some(ValueType::Fixed { bits, signedness }) => {
+                            fixed(O::ToFloat, vec![value], bits, signedness, span)
+                        }
+                        _ => rebuilt(K::Convert {
+                            to: ValueType::Float,
+                            value: Box::new(value),
+                        }),
+                    },
                     to => rebuilt(K::Convert {
                         to,
                         value: Box::new(value),
