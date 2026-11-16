@@ -152,6 +152,19 @@ impl Memory {
         }
     }
 
+    /// Moves the block at `address` to the innermost frame, which ends it
+    /// unless it is kept or moved on; whether there is such a block.
+    pub(crate) fn adopt(&mut self, address: u64) -> bool {
+        if !self.blocks.contains_key(&address) {
+            return false;
+        }
+        let frame = self.frames.len() - 1;
+        if self.owner.insert(address, frame) != Some(frame) {
+            self.frames[frame].push(address);
+        }
+        true
+    }
+
     /// The `length` bytes at `address`, when they lie in one live block.
     pub(crate) fn read(&self, address: u64, length: u64) -> Option<&[u8]> {
         let (start, at) = self.locate(address, length)?;

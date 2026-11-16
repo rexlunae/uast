@@ -295,6 +295,11 @@ impl Interpreter {
                 self.memory.persist(at);
                 Value::Int(i128::from(at))
             }
+            O::Adopt => {
+                let at = address(self, 0)?;
+                self.memory.adopt(at);
+                Value::Int(i128::from(at))
+            }
             O::Index => {
                 let index = int(self, 0)?;
                 let length = int(self, 1)?;

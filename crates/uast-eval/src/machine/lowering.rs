@@ -205,6 +205,13 @@ impl Lowering {
                 });
                 self.bind(&p.name, Variable::Value(ty));
             } else {
+                // The block of an owner passed in is this function's to
+                // end now.
+                if self.owns(ty) {
+                    body.push(Statement::Evaluate {
+                        value: call(O::Adopt, vec![value], p.span),
+                    });
+                }
                 self.bind(&p.name, Variable::Value(ty));
             }
         }
@@ -220,8 +227,9 @@ impl Lowering {
         match guarded {
             Some(result) => {
                 // The record or array returned outlives the frame.
-                let kept =
-                    matches!(f.return_type, ValueType::Aggregate(_)).then(|| name(&result, f.span));
+                let kept = (matches!(f.return_type, ValueType::Aggregate(_))
+                    || self.owns(f.return_type))
+                .then(|| name(&result, f.span));
                 opened.push(Statement::Let {
                     name: result.clone(),
                     value_type: None,
@@ -387,6 +395,9 @@ impl Lowering {
                     Some(ty @ ValueType::Aggregate(_)) => {
                         (self.owned(value, ty, fresh, span), true)
                     }
+                    // The owner returned holds its block on, in the
+                    // caller's frame.
+                    Some(ty) if self.owns(ty) => (value, true),
                     _ => (value, false),
                 };
                 if let Some(result) = self.guarded.clone() {
@@ -492,8 +503,7 @@ impl Lowering {
                 condition: self.expression(&condition).0,
             },
             // A move evaluated for nothing ends the life of the owner, so
-            // its block goes with it: `Own` persisted that block, which no
-            // frame ends, so nothing else would free it.
+            // its block goes with it, there and not when its frame ends.
             S::Evaluate { value } if is_release(&value) => {
                 let (address, _, _) = self.released(&value).expect("just checked for it");
                 S::Evaluate {
@@ -654,6 +664,14 @@ impl Lowering {
             TypeDefinition::Access { target, .. } => Some(*target),
             _ => None,
         }
+    }
+
+    /// Whether `ty` is a reference that owns what it reaches.
+    fn owns(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Reference(id) if matches!(
+            self.shape.definition(id),
+            Some(TypeDefinition::Access { hold: uast_semantic::Hold::Owned, .. })
+        ))
     }
 
     /// A place the lowering does not hold in memory, its indices lowered.
@@ -947,17 +965,16 @@ impl Lowering {
                 let held = Expression::new(K::Name(place.root.clone()), span);
                 self.expression(&held)
             }
-            // A new value an owner holds is a block of its own that no
-            // frame ends.
+            // A new value an owner holds is a block of its own, in the
+            // frame of the owner: it ends with that frame, as the value
+            // ends with the owner's scope, unless the owner is moved out
+            // to a caller (`Return` keeps it) or into a call (the function
+            // called adopts it) or released first.
             K::Own { value, value_type } => {
                 let (value, _, _) = self.expression(value);
                 match self.access_target(*value_type) {
                     Some(target) => (
-                        call(
-                            O::Persist,
-                            vec![self.build(target, vec![(0, target, value)], span)],
-                            span,
-                        ),
+                        self.build(target, vec![(0, target, value)], span),
                         Some(*value_type),
                         false,
                     ),

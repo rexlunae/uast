@@ -66,6 +66,9 @@ pub(crate) enum Operation {
     /// Moves a block to the outermost frame, which never ends: a value
     /// stored where the frames do not reach.
     Persist,
+    /// Moves a block to the innermost frame, which then ends it: an owner
+    /// passed to the function that now holds it.
+    Adopt,
     /// Raises an unsupported-construct error naming the construct.
     Unsupported,
     /// C's `malloc`: a block no frame ends, or null.
@@ -114,7 +117,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 49] = [
+    const ALL: [Self; 50] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -143,6 +146,7 @@ impl Operation {
         Self::Depth,
         Self::Leave,
         Self::Persist,
+        Self::Adopt,
         Self::Unsupported,
         Self::Malloc,
         Self::Calloc,
@@ -197,6 +201,7 @@ impl Operation {
             Self::Depth => "depth",
             Self::Leave => "leave",
             Self::Persist => "persist",
+            Self::Adopt => "adopt",
             Self::Unsupported => "unsupported",
             Self::Malloc => "malloc",
             Self::Calloc => "calloc",
