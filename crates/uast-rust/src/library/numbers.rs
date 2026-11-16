@@ -75,6 +75,12 @@ fn scalar(wanted: &str) -> Option<String> {
 /// one, an integer, else a float.
 pub(crate) fn parse(i: &mut Interpreter, s: &str, wanted: Option<&str>) -> Outcome {
     let kind = wanted.and_then(scalar);
+    if kind.is_none()
+        && let Some(wanted) = wanted
+        && let Some(parsed) = parsed_by_program(i, s, wanted)?
+    {
+        return Ok(parsed);
+    }
     let parsed: Result<Value, String> = match kind.as_deref() {
         Some(t) if int_type(t).is_some() => {
             let (bits, signed) = int_type(t).unwrap_or((64, true));
@@ -125,6 +131,31 @@ pub(crate) fn parse(i: &mut Interpreter, s: &str, wanted: Option<&str>) -> Outco
             err(i, e)
         }
     })
+}
+
+/// What the `FromStr` of the program's own type gives for `s`, when the
+/// type written `wanted` is one of the program's: the type itself, or
+/// what a `Result` or an `Option` of it holds.
+fn parsed_by_program(
+    i: &mut Interpreter,
+    s: &str,
+    wanted: &str,
+) -> Result<Option<Value>, Exception> {
+    let Some(scope) = i.current_scope() else {
+        return Ok(None);
+    };
+    let named = wanted
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .find(|w| !w.is_empty() && !matches!(*w, "Result" | "Option"));
+    let Some(named) = named else {
+        return Ok(None);
+    };
+    let found = scope.lookup(named).or_else(|| i.host().global(named));
+    let Some(class @ Value::Class(_)) = found else {
+        return Ok(None);
+    };
+    let from_str = i.member(&class, "from_str")?;
+    i.call(&from_str, Arguments::new(vec![string(s)])).map(Some)
 }
 
 /// `Default::default()` of the type written `ty`.
@@ -519,6 +550,16 @@ fn add_shared(m: &mut Map, name: &str) {
     m.insert_str(
         "default",
         Native::value("default", move |i, _| default_of(i, &ty)),
+    );
+    // `FromStr::from_str` by the type's path: what `str::parse` gives for
+    // the type.
+    let ty = name.to_string();
+    m.insert_str(
+        "from_str",
+        Native::value("from_str", move |i, a| {
+            let s = text(&arg(&a, 0)).unwrap_or_default();
+            parse(i, &s, Some(&ty))
+        }),
     );
 }
 

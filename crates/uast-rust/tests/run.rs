@@ -326,3 +326,16 @@ fn main() {
         ("keep", "new", 2)
     );
 }
+
+/// `tests/programs/from_str.out` is what the program prints compiled by
+/// rustc.
+#[test]
+fn from_str_by_a_types_path_is_what_parse_gives() {
+    let (status, out) = run(include_str!("programs/from_str.rs"));
+    let rustc = include_str!("programs/from_str.out");
+    assert_eq!(status, 0);
+    for (line, (ours, rustc)) in out.lines().zip(rustc.lines()).enumerate() {
+        assert_eq!(ours, rustc, "line {}", line + 1);
+    }
+    assert_eq!(out.lines().count(), rustc.lines().count());
+}

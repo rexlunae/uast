@@ -1,0 +1,12 @@
+Ok("82")
+Some(82) None None
+Ok(-128) true
+Ok(2.5) Ok(true)
+x true
+Ok("text") Ok("a/b")
+Err("cannot parse integer from empty string")
+Ok(7)
+3 4
+Err("no minor")
+5 6
+Err("invalid digit found in string")
