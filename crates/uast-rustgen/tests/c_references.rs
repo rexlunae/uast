@@ -112,13 +112,18 @@ fn pointers_to_one_value_are_references() {
         "fn maybe ( mut p : Option < & mut pair > , mut k : i32 )",
         "fn clear ( mut c : & mut crate_ )",
         "fn first ( mut xs : Option < & i32 > ) -> i32",
+        "fn b_or ( mut p : Option < & pair > , mut otherwise : i64 ) -> i64",
+        "p . unwrap ( ) . b",
         "fn swap ( mut a : & mut i32 , mut b : & mut i32 )",
         "fn reset ( mut p : & mut pair , mut from : & pair )",
         "fn twice ( mut p : & mut pair ) -> i64",
         // A null check proves the reference reaches a value where it is
         // passed on, so the callee's stays a plain `&mut`.
         "bump ( & mut * p . as_deref_mut ( ) . unwrap ( ) , k )",
-        "bump ( & mut ( * c ) . inner , 2i32 )",
+        "bump ( & mut c . inner , 2i32 )",
+        // A field of what a reference reaches is read as Rust reads it.
+        "return ( p . a as i64 ) . wrapping_add ( p . b ) ;",
+        "p . b = p . b . wrapping_add ( k as i64 ) ;",
         "maybe ( Some ( & mut x ) , 4i32 )",
         "maybe ( None , 4i32 )",
         "swap ( & mut n , & mut m )",

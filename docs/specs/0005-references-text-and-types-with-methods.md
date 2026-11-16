@@ -294,7 +294,8 @@ field by field at run time stays a record of addresses.
 | … `mutable: true` | `&mut T` |
 | … `nullable: true` | `Option<&T>`, `Option<&mut T>` |
 | `Target { r }` | `*r`; nullable: `*r.unwrap()`, `*r.as_deref().unwrap()` |
-| `Set` through `Projection::Target` | `(*r).field = v`; nullable: through `as_deref_mut().unwrap()` |
+| a field or element of `Target { r }` | `r.field`, `r[i]`; nullable: `r.unwrap().field` |
+| `Set` through `Projection::Target` | `*r = v`, `r.field = v`; nullable: through `as_deref_mut().unwrap()` |
 | `Borrow { place }` | `&place`, `&mut place`; nullable: `Some(..)` |
 | `Zero` of a nullable access | `None` |
 | `r == Zero`, `r != Zero` | `r.is_none()`, `r.is_some()` |

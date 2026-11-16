@@ -37,6 +37,9 @@ static void clear(struct crate *c) {
 
 static int first(const int *xs) { return xs ? *xs : -1; }
 
+/* A field of what an optional reference reaches. */
+static int64_t b_or(const struct pair *p, int64_t otherwise) { return p ? p->b : otherwise; }
+
 static void swap(int *a, int *b) {
     int t = *a;
     *a = *b;
@@ -71,6 +74,6 @@ int main(void) {
     const char *text = "abc";
     advance(&text);
     int64_t result = total(&x) + total(&c.inner) + c.cells[2] + c.cells[0] + n + m
-        + first(NULL) + first(&m) + twice(&y) + text[0] + c.tag;
+        + first(NULL) + first(&m) + twice(&y) + text[0] + c.tag + b_or(&x, 1) + b_or(NULL, 3);
     return (int)(result % 251);
 }

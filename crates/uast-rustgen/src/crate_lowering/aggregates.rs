@@ -367,12 +367,16 @@ impl Lowerer<'_> {
             ),
         };
         let mut union = false;
-        for step in &place.path {
+        for (at, step) in place.path.iter().enumerate() {
             if let Projection::Target = step {
                 let Some((target, _, nullable)) = self.access(ty)? else {
                     bail!("{ty:?} is not a reference to an access");
                 };
-                node = self.reached(node, ty, nullable, true);
+                let part = matches!(
+                    place.path.get(at + 1),
+                    Some(Projection::Field(_) | Projection::Index(_))
+                );
+                node = self.reached(node, ty, nullable, true, part);
                 ty = target;
                 continue;
             }
@@ -473,8 +477,10 @@ impl Lowerer<'_> {
 
     /// `*reference`, the value a reference to an access reaches, to read or
     /// (`write`) to write. One that may be null is unwrapped first: null
-    /// stops the program, where C leaves the behavior undefined.
-    fn reached(&self, reference: S, ty: ValueType, nullable: bool, write: bool) -> S {
+    /// stops the program, where C leaves the behavior undefined. When a
+    /// field or element of the value is taken next (`part`), the reference
+    /// stands for the value, as Rust reads `reference.field`.
+    fn reached(&self, reference: S, ty: ValueType, nullable: bool, write: bool, part: bool) -> S {
         let mutable = matches!(
             self.access(ty),
             Ok(Some((_, Hold::Borrowed { mutable: true }, _)))
@@ -491,7 +497,23 @@ impl Lowerer<'_> {
             };
             method(held, "unwrap", vec![])
         };
+        if part {
+            return reference;
+        }
         S::node("unary_expression", vec![tok("*"), operand(reference)])
+    }
+
+    /// The value a field or element is taken from: the reference itself
+    /// where the value is what a reference reaches.
+    fn whole(&self, value: &Expression) -> Result<S> {
+        let K::Target { reference } = &value.kind else {
+            return self.expression(value);
+        };
+        let ty = self.type_of(reference)?;
+        let Some((_, _, nullable)) = self.access(ty)? else {
+            bail!("{ty:?} is not a reference to an access");
+        };
+        Ok(self.reached(self.expression(reference)?, ty, nullable, false, true))
     }
 
     /// The value of `ty` whose bytes are all zero.
@@ -534,7 +556,7 @@ impl Lowerer<'_> {
                 let access = S::node(
                     "field_expression",
                     vec![
-                        operand(self.expression(value)?).at("value"),
+                        operand(self.whole(value)?).at("value"),
                         tok("."),
                         S::leaf("field_identifier", identifier(field)?).at("field"),
                     ],
@@ -548,7 +570,7 @@ impl Lowerer<'_> {
             K::Index { value, index } => S::node(
                 "index_expression",
                 vec![
-                    operand(self.expression(value)?),
+                    operand(self.whole(value)?),
                     tok("["),
                     self.index(index)?,
                     tok("]"),
@@ -671,7 +693,7 @@ impl Lowerer<'_> {
                 let Some((_, _, nullable)) = self.access(ty)? else {
                     bail!("{ty:?} is not a reference to an access");
                 };
-                self.reached(self.expression(reference)?, ty, nullable, false)
+                self.reached(self.expression(reference)?, ty, nullable, false, false)
             }
             K::Borrow { place, value_type } => {
                 let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
