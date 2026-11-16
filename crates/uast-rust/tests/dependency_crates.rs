@@ -370,3 +370,35 @@ fn main() {
     assert_eq!(out, "7\n7\n8\n18\n19\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_use_or_reexport_that_names_itself_is_an_error_not_a_walk_without_end() {
+    // Each is refused by rustc (E0432); the first of each pair grows the
+    // path on every step, the second goes round at one length.
+    let cases = [
+        (
+            "mod a { pub use crate::a::X::Y as X; }\nfn main() { a::X::caller(); }\n",
+            "the `pub use` of `a::X` names itself",
+        ),
+        (
+            "mod a { pub use crate::b::X; }\nmod b { pub use crate::a::X; }\nfn main() { a::X::caller(); }\n",
+            "the `pub use` of `a::X` names itself",
+        ),
+        (
+            "use b::q as a;\nuse a::q as b;\nfn main() { a::z(); }\n",
+            "the `use` of `a` names itself",
+        ),
+        (
+            "use b as a;\nuse a as b;\nfn main() { a::z(); }\n",
+            "the `use` of `a` names itself",
+        ),
+    ];
+    for (n, (source, message)) in cases.iter().enumerate() {
+        let dir = written(&format!("cycle{n}"), &[("main.rs", source)]);
+        let error = run_crates(&dir.join("main.rs"), &[], RustHost::default())
+            .err()
+            .unwrap_or_else(|| panic!("case {n} ran"));
+        assert!(error.to_string().contains(message), "case {n}: {error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

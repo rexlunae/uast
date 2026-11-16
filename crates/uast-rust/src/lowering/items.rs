@@ -414,7 +414,9 @@ impl Lowering<'_> {
     fn reexported_value(&mut self, path: &[String], span: Span) -> Expression {
         // `use std as rust_std; pub use rust_std::string::String;`: the
         // path through the module's own `use`s first.
-        let path = &self.through_uses(path);
+        // A `use` that names itself is reported where a call goes through
+        // it; here the path is read as written.
+        let path = &self.through_uses(path).unwrap_or_else(|_| path.to_vec());
         if matches!(
             path.first().map(String::as_str),
             Some("std" | "core" | "alloc")
@@ -987,7 +989,7 @@ impl Lowering<'_> {
     /// standard library brings traits, which a dynamic program does not
     /// need.
     fn glob(&mut self, path: Vec<String>) {
-        let through = self.through_uses(&path);
+        let through = self.through_uses(&path).unwrap_or_else(|_| path.clone());
         if matches!(
             through.first().map(String::as_str),
             Some("std" | "core" | "alloc")

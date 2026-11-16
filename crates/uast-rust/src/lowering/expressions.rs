@@ -495,7 +495,10 @@ impl Lowering<'_> {
                 let wanted = wanted.unwrap_or_default();
                 return Ok(call("$default", vec![string(&wanted, span)], span));
             }
-            if self.names_location_caller(segments) {
+            if self
+                .names_location_caller(segments)
+                .map_err(|m| self.error(n, &m))?
+            {
                 return Ok(self.caller_location(n));
             }
         }
@@ -511,9 +514,13 @@ impl Lowering<'_> {
             callee_value
         };
         let mut arguments = self.arguments(arguments_node)?;
-        if let Some(segments) = &segments
-            && self.calls_tracked(segments)
-        {
+        let tracked = match &segments {
+            Some(segments) => self
+                .calls_tracked(segments)
+                .map_err(|m| self.error(n, &m))?,
+            None => false,
+        };
+        if tracked {
             arguments.push(Argument::Keyword("$caller".into(), self.caller_location(n)));
         }
         if let Some(segments) = &segments

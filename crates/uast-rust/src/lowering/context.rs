@@ -50,20 +50,24 @@ impl Lowering<'_> {
 
     /// `segments` with the `use`s its first segment stands for followed:
     /// `loc` for `use log::__private_api::loc` is the path it brings in.
-    /// A `use` met again (a cycle, which rustc refuses) ends the walk.
-    pub fn through_uses(&self, segments: &[String]) -> Vec<String> {
+    /// Each `use` is followed once: one met again names itself through
+    /// others (`use b::q as a; use a::q as b;`), which rustc refuses, and
+    /// is the error.
+    pub fn through_uses(&self, segments: &[String]) -> Result<Vec<String>, String> {
         let mut path = segments.to_vec();
-        let mut seen = std::collections::HashSet::new();
+        let mut followed = std::collections::HashSet::new();
         while let Some(first) = path.first().cloned()
             && let Some(super::Binding::Alias(alias)) = self.binding(&first)
             && alias.first() != Some(&first)
-            && seen.insert(path.clone())
         {
+            if !followed.insert(first.clone()) {
+                return Err(format!("the `use` of `{first}` names itself"));
+            }
             let mut whole = alias.clone();
             whole.extend(path[1..].iter().cloned());
             path = whole;
         }
-        path
+        Ok(path)
     }
 
     /// `path` with the modules' `pub use`s it goes through followed:
@@ -71,13 +75,15 @@ impl Lowering<'_> {
     /// is `std::panic::Location`. A name the path starts with is what the
     /// scope makes it (a `use` there is followed by [`Self::through_uses`]),
     /// so a re-export is followed only where the path goes through the
-    /// module that makes it. A path met again ends the walk.
-    pub fn through_reexports(&self, path: Vec<String>) -> Vec<String> {
+    /// module that makes it. Each re-export is followed once: one met
+    /// again names itself (`mod a { pub use crate::a::X::Y as X; }`), which
+    /// rustc refuses, and is the error.
+    pub fn through_reexports(&self, path: Vec<String>) -> Result<Vec<String>, String> {
         let mut path = path;
         // Whether the path is from the crate root, as a re-export's target is.
         let mut rooted = false;
-        let mut seen = std::collections::HashSet::new();
-        'follow: while seen.insert(path.clone()) {
+        let mut followed = std::collections::HashSet::new();
+        'follow: loop {
             let plain = !matches!(
                 path.first().map(String::as_str),
                 Some("crate" | "self" | "super")
@@ -101,9 +107,16 @@ impl Lowering<'_> {
             }
             for (from, least) in forms {
                 for k in (least.max(1)..=from.len()).rev() {
-                    if let Some(target) = self.s.public_uses.get(&from[..k])
-                        && target.as_slice() != &from[..k]
+                    let at = &from[..k];
+                    if let Some(target) = self.s.public_uses.get(at)
+                        && target.as_slice() != at
                     {
+                        if !followed.insert(at.to_vec()) {
+                            return Err(format!(
+                                "the `pub use` of `{}` names itself",
+                                at.join("::")
+                            ));
+                        }
                         let mut whole = target.clone();
                         whole.extend(from[k..].iter().cloned());
                         path = whole;
@@ -112,15 +125,14 @@ impl Lowering<'_> {
                     }
                 }
             }
-            break;
+            return Ok(path);
         }
-        path
     }
 
     /// Whether `segments` name `std::panic::Location::caller`: through the
     /// `use`s in scope, the modules' `pub use`s, and, for a name nothing
     /// in scope binds, a glob of the standard library's.
-    pub fn names_location_caller(&self, segments: &[String]) -> bool {
+    pub fn names_location_caller(&self, segments: &[String]) -> Result<bool, String> {
         let is_caller = |path: &[String]| {
             matches!(
                 path.iter()
@@ -130,17 +142,18 @@ impl Lowering<'_> {
                 ["std" | "core", "panic", "Location", "caller"]
             )
         };
-        let path = self.through_reexports(self.through_uses(segments));
+        let path = self.through_reexports(self.through_uses(segments)?)?;
         if is_caller(&path) {
-            return true;
+            return Ok(true);
         }
         let Some(first) = segments.first() else {
-            return false;
+            return Ok(false);
         };
         if self.binding(first).is_some() {
-            return false;
+            return Ok(false);
         }
-        self.s
+        Ok(self
+            .s
             .scopes
             .iter()
             .rev()
@@ -152,26 +165,26 @@ impl Lowering<'_> {
                 let mut whole = glob.clone();
                 whole.extend(segments.iter().cloned());
                 is_caller(&whole)
-            })
+            }))
     }
 
     /// Whether the function a call names by `segments` is marked
     /// `#[track_caller]`: the path read from the module being lowered, as
     /// a path in Rust is.
-    pub fn calls_tracked(&self, segments: &[String]) -> bool {
+    pub fn calls_tracked(&self, segments: &[String]) -> Result<bool, String> {
         if self.s.track_caller.is_empty() {
-            return false;
+            return Ok(false);
         }
-        let segments = self.through_uses(segments);
+        let segments = self.through_uses(segments)?;
         let segments = segments.as_slice();
         let Some(first) = segments.first() else {
-            return false;
+            return Ok(false);
         };
         match first.as_str() {
             "crate" => {
                 let mut at: Vec<String> = self.s.krate.iter().cloned().collect();
                 at.extend(segments[1..].iter().cloned());
-                return self.s.track_caller.contains(&at);
+                return Ok(self.s.track_caller.contains(&at));
             }
             "self" | "super" => {
                 let mut at = self.s.module.clone();
@@ -187,22 +200,22 @@ impl Lowering<'_> {
                     rest = tail;
                 }
                 at.extend(rest.iter().cloned());
-                return self.s.track_caller.contains(&at);
+                return Ok(self.s.track_caller.contains(&at));
             }
             _ => {}
         }
         if self.s.dependencies.iter().any(|(name, _)| name == first) {
-            return self.s.track_caller.contains(segments);
+            return Ok(self.s.track_caller.contains(segments));
         }
         let mut module = self.s.module.clone();
         loop {
             let mut at = module.clone();
             at.extend(segments.iter().cloned());
             if self.s.track_caller.contains(&at) {
-                return true;
+                return Ok(true);
             }
             if module.pop().is_none() {
-                return false;
+                return Ok(false);
             }
         }
     }
