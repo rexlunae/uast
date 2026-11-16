@@ -50,35 +50,64 @@ impl Lowering<'_> {
 
     /// `segments` with the `use`s its first segment stands for followed:
     /// `loc` for `use log::__private_api::loc` is the path it brings in.
+    /// A `use` met again (a cycle, which rustc refuses) ends the walk.
     pub fn through_uses(&self, segments: &[String]) -> Vec<String> {
         let mut path = segments.to_vec();
-        for _ in 0..16 {
-            match path.first().and_then(|first| self.binding(first)) {
-                Some(super::Binding::Alias(alias)) if alias.first() != path.first() => {
-                    let mut whole = alias.clone();
-                    whole.extend(path[1..].iter().cloned());
-                    path = whole;
-                }
-                _ => break,
-            }
+        let mut seen = std::collections::HashSet::new();
+        while let Some(first) = path.first().cloned()
+            && let Some(super::Binding::Alias(alias)) = self.binding(&first)
+            && alias.first() != Some(&first)
+            && seen.insert(path.clone())
+        {
+            let mut whole = alias.clone();
+            whole.extend(path[1..].iter().cloned());
+            path = whole;
         }
         path
     }
 
     /// `path` with the modules' `pub use`s it goes through followed:
     /// `facade::Location` for `mod facade { pub use std::panic::Location; }`
-    /// is `std::panic::Location`.
+    /// is `std::panic::Location`. A name the path starts with is what the
+    /// scope makes it (a `use` there is followed by [`Self::through_uses`]),
+    /// so a re-export is followed only where the path goes through the
+    /// module that makes it. A path met again ends the walk.
     pub fn through_reexports(&self, path: Vec<String>) -> Vec<String> {
         let mut path = path;
-        'follow: for _ in 0..16 {
-            for from in [self.absolute(&path), path.clone()] {
-                for k in (1..=from.len()).rev() {
+        // Whether the path is from the crate root, as a re-export's target is.
+        let mut rooted = false;
+        let mut seen = std::collections::HashSet::new();
+        'follow: while seen.insert(path.clone()) {
+            let plain = !matches!(
+                path.first().map(String::as_str),
+                Some("crate" | "self" | "super")
+            );
+            let mut forms = vec![];
+            if rooted {
+                forms.push((path.clone(), 1));
+            } else {
+                let absolute = self.absolute(&path);
+                // The shortest prefix that goes through a module: past the
+                // first written segment when that is a name of the scope's.
+                let least = if plain {
+                    (absolute.len() + 2).saturating_sub(path.len())
+                } else {
+                    1
+                };
+                forms.push((absolute, least));
+                if plain {
+                    forms.push((path.clone(), 2));
+                }
+            }
+            for (from, least) in forms {
+                for k in (least.max(1)..=from.len()).rev() {
                     if let Some(target) = self.s.public_uses.get(&from[..k])
                         && target.as_slice() != &from[..k]
                     {
                         let mut whole = target.clone();
                         whole.extend(from[k..].iter().cloned());
                         path = whole;
+                        rooted = true;
                         continue 'follow;
                     }
                 }

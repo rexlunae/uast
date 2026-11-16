@@ -333,3 +333,40 @@ fn main() {
     assert_eq!(out, "LR 3\nLR 12\n4\n27\n28\n21\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_reexport_is_followed_only_where_it_is_and_where_the_path_goes() {
+    let dir = written(
+        "shadowed",
+        &[(
+            "main.rs",
+            r#"
+mod a {
+    #[cfg(any())]
+    pub use std::panic::Location;
+    pub struct Location;
+    impl Location { pub fn caller() -> u32 { 7 } }
+    pub fn go() -> u32 { Location::caller() }
+}
+pub use std::panic::Location;
+fn main() {
+    println!("{}", a::go());
+    println!("{}", a::Location::caller());
+    {
+        struct Location;
+        impl Location { fn caller() -> u32 { 8 } }
+        println!("{}", Location::caller());
+    }
+    println!("{}", crate::Location::caller().line());
+    println!("{}", Location::caller().line());
+}
+"#,
+        )],
+    );
+    let (status, out) = run(&dir, &[]);
+    assert_eq!(status, 0);
+    // What rustc's build prints: the configured-out re-export and the
+    // block's own item hide nothing.
+    assert_eq!(out, "7\n7\n8\n18\n19\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

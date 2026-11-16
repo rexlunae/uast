@@ -15,12 +15,39 @@ pub(crate) fn declared(t: SourceTree<'_>, n: NodeId, path: &[String], state: &mu
     let mut names = vec![];
     // Whether the attributes before the item mark it `#[track_caller]`.
     let mut tracked = false;
+    // The `cfg` predicates of the attributes before the item.
+    let mut predicates = vec![];
+    // The settings of the crate the module is in, when they are known: a
+    // dependency's modules are under its name.
+    let cfg = match path
+        .first()
+        .and_then(|first| state.dependencies.iter().find(|(d, _)| d == first))
+    {
+        Some((_, own)) => own.clone(),
+        None => state.cfg.clone(),
+    };
     for item in t.children(n) {
         if t.kind(item) == "attribute_item" {
-            tracked |= t.text(item).contains("track_caller");
+            let text = t.text(item);
+            tracked |= text.contains("track_caller");
+            if let Some(inner) = text
+                .strip_prefix("#[cfg(")
+                .and_then(|r| r.strip_suffix(")]"))
+            {
+                predicates.push(inner.trim().to_string());
+            }
             continue;
         }
         let marked = std::mem::take(&mut tracked);
+        // An item configured out is not there.
+        if let Some(cfg) = &cfg
+            && std::mem::take(&mut predicates)
+                .iter()
+                .any(|p| !crate::library::cfg_holds(p, cfg))
+        {
+            continue;
+        }
+        predicates.clear();
         if t.kind(item) == "use_declaration"
             && t.children(item)
                 .iter()
