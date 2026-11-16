@@ -77,6 +77,28 @@ impl FromStr for Marker {
     }
 }
 
+/// A variable with a type's name hides the type's value, not the type.
+#[allow(non_camel_case_types)]
+type number = u32;
+type Mark = Marker;
+
+struct Other(u32);
+
+impl FromStr for Other {
+    type Err = String;
+    fn from_str(_: &str) -> Result<Self, String> {
+        Ok(Other(1000))
+    }
+}
+
+fn shadowed() {
+    let number = Other(0);
+    let parsed = "7".parse::<number>();
+    println!("{:?} {}", parsed, number.0);
+    let other: Other = "7".parse().unwrap();
+    println!("{} {:?}", other.0, "marker".parse::<Mark>());
+}
+
 /// An impl for every type that parses: `Self` is the receiver's type.
 trait Read: Sized {
     fn read(&self, s: &str) -> Self;
@@ -149,6 +171,7 @@ fn main() {
     println!("{} {}", 0u32.read("82"), 1.5f64.read("2.5"));
     let count: Count = "41".parse::<u32>().unwrap().into();
     println!("{}", count.0 + 1);
+    shadowed();
     let minor: Minor = "82".parse().unwrap();
     let wrapped: Option<Minor> = "83".parse().ok();
     println!("{} {:?} {:?}", minor + 1, wrapped, "x".parse::<Minor>().is_err());

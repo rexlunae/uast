@@ -89,29 +89,32 @@ fn scalar(wanted: &str) -> Option<String> {
 /// one, an integer, else a float.
 /// What `str::parse` gives for `s`: a `Result` of the type wanted. The
 /// type is the one the type written `wanted` holds (`T` of a
-/// `Result<T, E>` or an `Option<T>`), or what `class`, the value that
-/// type's name stands for where the call is written, says it is. A type
-/// of the program's own parses through its `from_str`.
+/// `Result<T, E>` or an `Option<T>`), or what `class` says it is: the
+/// value that type's name stands for where the call is written, and the
+/// name the type was declared under. A type of the program's own parses
+/// through its `from_str`.
 pub(crate) fn parse(
     i: &mut Interpreter,
     s: &str,
     wanted: Option<&str>,
-    class: Option<&Value>,
+    class: Option<(&Value, &str)>,
 ) -> Outcome {
     let target = wanted.map(crate::held_type::held_type);
     // A type of the program's own comes first: it may have the name of a
     // standard one.
-    if let Some(class) = class.and_then(program_type)
+    if let Some((value, named)) = class
+        && let Some(class) = program_type(value, named)
         && let Some(parsed) = parsed_by_program(i, s, &class)?
     {
         return Ok(parsed);
     }
-    let mut kind = target.and_then(scalar_named);
-    if kind.is_none()
-        && let Some(named) = class.and_then(|c| c.opaque::<TypeName>())
-    {
-        // An alias of a standard type.
-        kind = scalar_named(&named.0);
+    let mut kind = match class.and_then(|(value, _)| value.opaque::<TypeName>()) {
+        // The standard type an alias names.
+        Some(named) => scalar_named(&named.0),
+        None => None,
+    };
+    if kind.is_none() {
+        kind = target.and_then(scalar_named);
     }
     if kind.is_none() {
         // A type the lowering did not resolve, by its name where the
@@ -178,12 +181,14 @@ pub(crate) fn parse(
     })
 }
 
-/// The program's own type `value` is, as its class: a struct or an enum,
-/// or a unit struct, whose name stands for its one value.
-fn program_type(value: &Value) -> Option<std::rc::Rc<uast_eval::Class>> {
+/// The program's own type declared as `named` that `value` is, as its
+/// class: a struct or an enum, or a unit struct, whose name stands for
+/// its one value. Any other object is a variable that has the type's
+/// name, not the type.
+fn program_type(value: &Value, named: &str) -> Option<std::rc::Rc<uast_eval::Class>> {
     match value {
         Value::Class(class) => Some(class.clone()),
-        Value::Object(object) => Some(object.class.clone()),
+        Value::Object(object) if &*object.class.name == named => Some(object.class.clone()),
         _ => None,
     }
 }
@@ -197,7 +202,7 @@ fn named_here(i: &mut Interpreter, target: Option<&str>) -> Option<std::rc::Rc<u
     };
     let scope = i.current_scope()?;
     let found = scope.lookup(named).or_else(|| i.host().global(named))?;
-    program_type(&found)
+    program_type(&found, named)
 }
 
 /// What the `FromStr` of the program's own type `class` gives for `s`,

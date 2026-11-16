@@ -21,7 +21,19 @@ impl Lowering<'_> {
         }
     }
 
+    /// Binds an item's name: a value of its scope and, among types, a
+    /// name no variable hides.
+    pub fn bind_item(&mut self, name: &str) {
+        self.bind_local(name);
+        if let Some(types) = self.s.types.last_mut() {
+            types.insert(name.to_string(), Binding::Local);
+        }
+    }
+
     pub fn bind_alias(&mut self, name: &str, path: Vec<String>) {
+        if let Some(types) = self.s.types.last_mut() {
+            types.insert(name.to_string(), Binding::Alias(path.clone()));
+        }
         if let Some(scope) = self.s.scopes.last_mut() {
             scope.insert(name.to_string(), Binding::Alias(path));
         }
@@ -29,8 +41,10 @@ impl Lowering<'_> {
 
     pub fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.s.scopes.push(Default::default());
+        self.s.types.push(Default::default());
         let result = f(self);
         self.s.scopes.pop();
+        self.s.types.pop();
         result
     }
 
@@ -86,23 +100,51 @@ impl Lowering<'_> {
         value
     }
 
-    /// The expression a path stands for when its first segment is one the
-    /// lowering knows (a name bound where it is written, an alias, a
-    /// module, `crate`, `self` and `super`, or `Self` in an impl of one
-    /// type), and `None` for any other: a name that may be bound nowhere
-    /// when the program runs (a type parameter, `Self` in an impl for
-    /// every type, a type of the standard library's).
-    pub fn known_path(&self, segments: &[String], span: Span) -> Option<Expression> {
-        let first = segments.first()?;
-        let known = match first.as_str() {
+    /// The type a path names, when the lowering knows it: the value the
+    /// type's name stands for when the program runs, and the name the
+    /// type was declared under. The path is read among types only (items,
+    /// what `use` and `type` bring in, modules, `crate`, `self`, `super`,
+    /// and `Self` in an impl of one type), through any aliases. `None`
+    /// for any other: a name that may be bound nowhere when the program
+    /// runs (a type parameter, `Self` in an impl for every type, a type
+    /// of the standard library's named in full).
+    pub fn known_type(&self, segments: &[String], span: Span) -> Option<(Expression, String)> {
+        let resolved = self.resolved_type(segments, 0)?;
+        let named = resolved.last()?.clone();
+        Some((self.path(&resolved, span), named))
+    }
+
+    /// The path a type's path stands for once its aliases are followed
+    /// (`depth` of them so far), or `None` when its first segment is no
+    /// type the lowering knows.
+    fn resolved_type(&self, segments: &[String], depth: usize) -> Option<Vec<String>> {
+        let (first, rest) = segments.split_first()?;
+        let aliased = |path: &[String]| {
+            let mut whole = path.to_vec();
+            whole.extend(rest.iter().cloned());
+            // What an alias names is known whatever it is: a type of the
+            // program's or one of the standard library's.
+            Some(self.resolved_type(&whole, depth + 1).unwrap_or(whole))
+        };
+        match first.as_str() {
             // `Self` names a type only in an impl of one: in an impl for
             // every type it is whatever type the call is on, and nothing
             // is bound to it.
-            "Self" => matches!(self.s.self_type.last(), Some(Some(_))),
-            "crate" | "self" | "super" => true,
-            other => self.binding(other).is_some() || self.names_module(other),
-        };
-        known.then(|| self.path(segments, span))
+            "Self" => match self.s.self_type.last() {
+                Some(Some(path)) if depth < 16 => aliased(path),
+                _ => None,
+            },
+            "crate" | "self" | "super" => Some(segments.to_vec()),
+            other => match self.s.types.iter().rev().find_map(|types| types.get(other)) {
+                Some(Binding::Alias(path))
+                    if depth < 16 && path.first().map(String::as_str) != Some(other) =>
+                {
+                    aliased(path)
+                }
+                Some(_) => Some(segments.to_vec()),
+                None => self.names_module(other).then(|| segments.to_vec()),
+            },
+        }
     }
 
     /// Whether `root` names a module declared in the module being lowered

@@ -196,7 +196,7 @@ impl Lowering<'_> {
                 }
                 _ => {
                     if let Some(name) = t.field(*item, "name") {
-                        self.bind_local(&raw(t.text(name)));
+                        self.bind_item(&raw(t.text(name)));
                     }
                 }
             }

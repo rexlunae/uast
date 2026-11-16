@@ -25,4 +25,6 @@ Ok(Marker) Err("not a marker: other")
 Marker 8
 82 2.5
 42
+Ok(7) 0
+1000 Ok(Marker)
 83 Some(83) true
