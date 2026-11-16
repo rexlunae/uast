@@ -829,13 +829,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 && let Some(method) = i.special_member(&o, "__dir__")?
             {
                 let listed = i.call(&method, Arguments::default())?;
-                let mut listed = i.elements(&listed)?;
-                if listed.iter().all(|name| matches!(name, Value::Str(_))) {
-                    listed.sort_by(|a, b| match (a, b) {
-                        (Value::Str(a), Value::Str(b)) => a.cmp(b),
-                        _ => std::cmp::Ordering::Equal,
-                    });
-                }
+                let listed = i.elements(&listed)?;
+                // Sorted as `sorted` sorts them, whatever they are: names
+                // that do not compare are a TypeError.
+                let listed = sort(i, listed, None, false)?;
                 return Ok(Value::list(listed));
             }
             let mut names: Vec<String> = Vec::new();
@@ -1651,7 +1648,7 @@ fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 /// Whether `e` is an AttributeError, raised by the program or the host.
-fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
+pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     if e.kind == Some(ErrorKind::Attribute) {
         return true;
     }

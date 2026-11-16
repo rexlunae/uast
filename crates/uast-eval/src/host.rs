@@ -1,4 +1,4 @@
-use crate::{ErrorKind, FinderTurn, ModuleFinder, ModuleSource, Protocol, Value};
+use crate::{ErrorKind, ModuleSource, Protocol, SearchStep, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -63,15 +63,25 @@ pub trait Host: Any {
         None
     }
 
-    /// The function of the program's to ask for the module `name` at
-    /// `turn`, when the program has given the language finders of its own
-    /// that are asked then: before the host looks for the module itself
-    /// ([`import`](Self::import)), or after it found none. The interpreter
-    /// imports the module that defines the function, calls it with `name`,
-    /// and takes what it gives for the module unless that is the
-    /// language's null.
-    fn module_finder(&mut self, name: &str, turn: FinderTurn) -> Option<ModuleFinder> {
-        let _ = (name, turn);
+    /// What is asked for the module `name` at place `at` (from 0) of the
+    /// ordered search for it, or `None` past its end. The default is one
+    /// place, where the host looks itself ([`import`](Self::import)). A
+    /// language whose programs supply finders of their own (Python's
+    /// `sys.meta_path`) gives each its place: the interpreter asks the
+    /// places in order until one has the module.
+    fn search_step(&mut self, name: &str, at: usize) -> Option<SearchStep> {
+        let _ = name;
+        (at == 0).then_some(SearchStep::Host)
+    }
+
+    /// What the language's own table of modules (Python's `sys.modules`)
+    /// has under `name` now: `Some(None)` when the program took it out,
+    /// so that the module is looked for anew, and `Some` of a value when
+    /// one is there, which is the module whatever the interpreter
+    /// remembers. `None`, the default, when the language keeps no table a
+    /// program can change.
+    fn bound_module(&mut self, name: &str) -> Option<Option<Value>> {
+        let _ = name;
         None
     }
 

@@ -1,6 +1,7 @@
 use crate::{
     Arguments, BareHost, Class, Closure, Code, CompiledBlock, CompiledExpression, CompiledHandlers,
-    ErrorKind, Exception, Fault, FinderTurn, Flow, Host, Map, ModuleSource, Object, Scope, Value,
+    ErrorKind, Exception, Fault, Flow, Host, Map, ModuleFinder, ModuleSource, Object, Scope,
+    SearchStep, Value,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -214,25 +215,58 @@ impl Interpreter {
 
     /// The module `name`, running it the first time.
     pub fn import(&mut self, name: &str) -> Result<Value, Exception> {
-        if let Some(module) = self.modules.get(name) {
-            if let Some(scope) = self.loading.get(name) {
-                publish(scope, module);
+        if let Some(module) = self.modules.get(name).cloned() {
+            match self.host.bound_module(name) {
+                // The program took it out of the language's table of
+                // modules: it is looked for anew.
+                Some(None) if !self.loading.contains_key(name) => {
+                    self.modules.remove(name);
+                }
+                // The program put another there: that is the module.
+                Some(Some(now)) if !now.same(&module) => {
+                    self.modules.insert(name.to_string(), now.clone());
+                    return Ok(now);
+                }
+                _ => {
+                    if let Some(scope) = self.loading.get(name) {
+                        publish(scope, &module);
+                    }
+                    return Ok(module);
+                }
             }
-            return Ok(module.clone());
         }
-        if let Some(found) = self.found_by_program(name, FinderTurn::BeforeHost)? {
-            return Ok(found);
+        // Each place of the search in order, until one has the module.
+        let mut at = 0;
+        while let Some(step) = self.host.search_step(name, at) {
+            at += 1;
+            let found = match step {
+                SearchStep::Nothing => None,
+                SearchStep::Host => self.found_by_host(name)?,
+                // The module that asks the finders is not found through
+                // them, nor is anything it imports while it is loading:
+                // the host looks for those.
+                SearchStep::Program(finder)
+                    if finder.module == name || self.loading.contains_key(&finder.module) =>
+                {
+                    self.found_by_host(name)?
+                }
+                SearchStep::Program(finder) => self.found_by_program(name, finder)?,
+            };
+            if let Some(module) = found {
+                return Ok(module);
+            }
         }
+        Err(self.fault(Fault::Module {
+            name: name.to_string(),
+        }))
+    }
+
+    /// The module `name` as the host finds it ([`Host::import`]), bound
+    /// under the name and run, or `None` when the host has none.
+    fn found_by_host(&mut self, name: &str) -> Result<Option<Value>, Exception> {
         let source = match self.host.import(name) {
             Ok(Some(source)) => source,
-            Ok(None) => {
-                if let Some(found) = self.found_by_program(name, FinderTurn::AfterHost)? {
-                    return Ok(found);
-                }
-                return Err(self.fault(Fault::Module {
-                    name: name.to_string(),
-                }));
-            }
+            Ok(None) => return Ok(None),
             Err(message) => {
                 return Err(self.error(ErrorKind::Import, &format!("{name}: {message}")));
             }
@@ -244,7 +278,7 @@ impl Interpreter {
                 }
                 self.modules.insert(name.to_string(), value.clone());
                 self.host.module_bound(name, Some(&value));
-                return Ok(value);
+                return Ok(Some(value));
             }
             ModuleSource::Program(program) => Code::new(program),
             ModuleSource::Compiled(code) => code,
@@ -261,29 +295,28 @@ impl Interpreter {
             e.open = true;
             return Err(e);
         }
-        Ok(module)
+        // What the module's code put in the language's table under its
+        // own name is the module from then on.
+        if let Some(Some(now)) = self.host.bound_module(name)
+            && !now.same(&module)
+        {
+            self.modules.insert(name.to_string(), now.clone());
+            return Ok(Some(now));
+        }
+        Ok(Some(module))
     }
 
-    /// The module `name` as the program's own finders give it at `turn`,
-    /// when the host says some are asked then
-    /// ([`Host::module_finder`](crate::Host::module_finder)) and they have
-    /// one: bound under the name, as a module the host gave is.
+    /// The module `name` as a finder of the program's gives it, when it
+    /// has one: bound under the name, as a module the host gave is.
     fn found_by_program(
         &mut self,
         name: &str,
-        turn: FinderTurn,
+        finder: ModuleFinder,
     ) -> Result<Option<Value>, Exception> {
-        let Some(finder) = self.host.module_finder(name, turn) else {
-            return Ok(None);
-        };
-        // The module that asks the finders is not found through them, nor
-        // is anything it imports while it is loading.
-        if finder.module == name || self.loading.contains_key(&finder.module) {
-            return Ok(None);
-        }
         let asking = self.import(&finder.module)?;
         let function = self.member(&asking, &finder.function)?;
-        let found = self.call(&function, Arguments::new(vec![Value::str(name)]))?;
+        let arguments = Arguments::new(vec![Value::str(name), finder.finder]);
+        let found = self.call(&function, arguments)?;
         if matches!(found, Value::None) {
             return Ok(None);
         }

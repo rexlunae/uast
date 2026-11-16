@@ -1,0 +1,5 @@
+(<class 'dict'>, <class 'int'>)
+True
+ValueError: not now
+[1, 2, 3] ['a', 'b']
+TypeError: '<' not supported between instances of 'int' and 'str'

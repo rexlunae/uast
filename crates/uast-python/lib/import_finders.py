@@ -1,35 +1,12 @@
-"""The finders a program puts in sys.meta_path, asked for a module in
-their place in it, as CPython's import system asks them.
+"""A finder a program puts in sys.meta_path, asked for a module as
+CPython's import system asks it.
 
 sys.meta_path starts with CPython's own three finders. They stand for the
-interpreter's own search, which runs between the finders ahead of the
-first of them and the others: find_first asks those ahead, find_last the
-rest."""
+interpreter's own search; the interpreter walks the list, looks itself at
+those, and calls find_with for each of the program's in its place."""
 
 import sys
-from _frozen_importlib import BuiltinImporter, FrozenImporter, PathFinder
-
-_STANDARD = (BuiltinImporter, FrozenImporter, PathFinder)
-
-
-def _standard(finder):
-    for standard in _STANDARD:
-        if finder is standard:
-            return True
-    return False
-
-
-def _finders(ahead):
-    """The program's finders ahead of the first standard one, or the
-    others."""
-    found = []
-    passed = False
-    for finder in list(sys.meta_path):
-        if _standard(finder):
-            passed = True
-        elif passed != ahead:
-            found.append(finder)
-    return found
+from importlib.util import module_from_spec
 
 
 def _search_path(name):
@@ -44,26 +21,26 @@ def _search_path(name):
     return path is not None, path
 
 
-def _found(name, finders):
+def find_with(name, finder):
+    """The module `name` as `finder` finds it, loaded, or None when it
+    has none of that name."""
     searched, path = _search_path(name)
     if not searched:
         return None
-    for finder in finders:
-        # A finder with no find_spec is passed over, as CPython 3.12 and
-        # later pass over it.
-        find_spec = getattr(finder, 'find_spec', None)
-        if find_spec is None:
-            continue
-        spec = find_spec(name, path)
-        if spec is not None:
-            return _loaded(spec)
-    return None
+    # A finder with no find_spec is passed over, as CPython 3.12 and
+    # later pass over it.
+    find_spec = getattr(finder, 'find_spec', None)
+    if find_spec is None:
+        return None
+    spec = find_spec(name, path)
+    if spec is None:
+        return None
+    return _loaded(spec)
 
 
 def _loaded(spec):
     """The module of `spec`, made and run by its loader, as CPython's
     _load_unlocked does it."""
-    from importlib.util import module_from_spec
     name = spec.name
     loader = spec.loader
     if loader is not None and not hasattr(loader, 'exec_module'):
@@ -85,11 +62,3 @@ def _loaded(spec):
         raise
     # The loader may have put another object there under the name.
     return sys.modules[name]
-
-
-def find_first(name):
-    return _found(name, _finders(True))
-
-
-def find_last(name):
-    return _found(name, _finders(False))

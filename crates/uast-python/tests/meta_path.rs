@@ -43,3 +43,31 @@ fn a_compatibility_librarys_idioms() {
     let out = run(include_str!("meta_path/idioms.py"));
     same(&out, include_str!("meta_path/idioms.out"));
 }
+
+/// A finder is asked exactly where it stands among CPython's three: one
+/// just ahead of `PathFinder` is asked before a file on `sys.path` is
+/// looked for, but after the built-in and frozen modules. With none of
+/// the three in the list only the program's finders are asked, and a list
+/// bound to `sys.meta_path` anew is the one walked. A load that fails
+/// leaves nothing behind, and `sys.modules` is where an import looks
+/// first: a module taken out of it is imported anew, one put there is the
+/// module. The expected output is what CPython 3.13 prints.
+#[test]
+fn a_finder_is_asked_where_it_stands() {
+    let out = run_with(
+        include_str!("meta_path/places.py"),
+        &[("widget.py", include_str!("meta_path/widget.py"))],
+        &[],
+    )
+    .unwrap();
+    same(&out, include_str!("meta_path/places.out"));
+}
+
+/// `types.resolve_bases` passes on a failure of the `__mro_entries__`
+/// lookup that is no AttributeError, and `dir` sorts what `__dir__` gives
+/// as `sorted` does. The expected output is what CPython 3.13 prints.
+#[test]
+fn lookups_that_fail_and_names_that_are_not_text() {
+    let out = run(include_str!("meta_path/places_idioms.py"));
+    same(&out, include_str!("meta_path/places_idioms.out"));
+}

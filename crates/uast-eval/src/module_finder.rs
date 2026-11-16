@@ -1,10 +1,14 @@
-/// A function of the program's that finds modules the host does not, as
-/// the host's language lets programs supply (Python's `sys.meta_path`):
-/// the module that defines the function, and its name there. Called with
-/// a module's name, it gives the module, or the language's null when it
-/// has none of that name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+use crate::Value;
+
+/// How one finder of the program's is asked for a module, where the
+/// host's language lets programs supply finders (Python's
+/// `sys.meta_path`): the module that defines the asking function, the
+/// function's name there, and the finder. Called with a module's name and
+/// the finder, the function gives the module, or the language's null when
+/// the finder has none of that name.
+#[derive(Debug, Clone)]
 pub struct ModuleFinder {
     pub module: String,
     pub function: String,
+    pub finder: Value,
 }

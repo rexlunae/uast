@@ -553,7 +553,15 @@ pub(crate) fn types() -> Map {
                     for base in &given {
                         let entries = match base {
                             Value::Class(_) | Value::Native(_) => None,
-                            _ => i.member(base, "__mro_entries__").ok(),
+                            // Only a missing one is none: any other
+                            // failure of the lookup is the caller's.
+                            _ => match i.member(base, "__mro_entries__") {
+                                Ok(entries) => Some(entries),
+                                Err(e) if crate::library::builtins::is_attribute_error(i, &e) => {
+                                    None
+                                }
+                                Err(e) => return Err(e),
+                            },
                         };
                         match entries {
                             Some(entries) => {

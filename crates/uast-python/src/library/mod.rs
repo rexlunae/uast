@@ -96,6 +96,7 @@ mod sink;
 mod small_modules;
 mod source_digest;
 mod spec;
+mod standard_finder;
 mod str_methods;
 mod struct_code;
 mod struct_field;

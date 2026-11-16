@@ -4,6 +4,7 @@ use crate::library::found::Found;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::path_module::{join, normpath};
+use crate::library::standard_finder::StandardFinder;
 use crate::library::zip_archive::ZipArchive;
 use crate::library::{
     CompiledModules, Environment, EvaluatedModule, builtins, format, frozen, in_place, members,
@@ -31,7 +32,8 @@ pub struct PythonHost {
     pub(crate) path: Rc<RefCell<Vec<Value>>>,
     /// `sys.modules`: every module bound so far, by name.
     pub(crate) modules: Rc<RefCell<Map>>,
-    /// `sys.meta_path`, shared with the `sys` module: the finders asked
+    /// `sys.meta_path` as it starts, shared with the `sys` module (what
+    /// the program has there now is read from that module): the finders asked
     /// for a module, in order. It starts as [`standard_finders`], which
     /// stand for the host's own search ([`Host::import`]); a program adds
     /// its own before or after them.
@@ -84,19 +86,18 @@ impl PythonHost {
     ) -> Self {
         let exceptions = Rc::new(Exceptions::new());
         let builtins = builtins::builtins(&exceptions);
-        let standard_finders: Vec<Rc<uast_eval::Class>> =
-            ["BuiltinImporter", "FrozenImporter", "PathFinder"]
-                .into_iter()
-                .map(|name| {
-                    Rc::new(uast_eval::Class {
-                        name: name.into(),
-                        bases: vec![],
-                        members: RefCell::new(Map::new()),
-                        constructor: "__init__".into(),
-                        resolution: Default::default(),
-                    })
+        let standard_finders: Vec<Rc<uast_eval::Class>> = StandardFinder::ALL
+            .into_iter()
+            .map(|finder| {
+                Rc::new(uast_eval::Class {
+                    name: finder.class_name().into(),
+                    bases: vec![],
+                    members: RefCell::new(Map::new()),
+                    constructor: "__init__".into(),
+                    resolution: Default::default(),
                 })
-                .collect();
+            })
+            .collect();
         let meta_path = standard_finders.iter().cloned().map(Value::Class).collect();
         Self {
             meta_path: Rc::new(RefCell::new(meta_path)),
@@ -305,6 +306,21 @@ impl PythonHost {
         let archive = Rc::new(ZipArchive::read(self.environment.read(path).ok()?)?);
         self.archives.insert(path.to_string(), archive.clone());
         Some(archive)
+    }
+
+    /// The finder at place `at` of `sys.meta_path` as the program has it
+    /// now: the list it started with, changed in place, or whatever list
+    /// or tuple the program bound to the name since.
+    fn finder_at(&self, at: usize) -> Option<Value> {
+        let bound = match self.natives.get("sys") {
+            Some(Value::Map(sys)) => sys.borrow().get_str("meta_path")?,
+            _ => Value::List(self.meta_path.clone()),
+        };
+        match bound {
+            Value::List(finders) => finders.borrow().get(at).cloned(),
+            Value::Tuple(finders) => finders.get(at).cloned(),
+            _ => None,
+        }
     }
 
     /// The native module `module`, built the first time it is asked for.
@@ -576,46 +592,40 @@ impl Host for PythonHost {
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
     }
 
-    /// The finders a program put in `sys.meta_path` are asked in their
-    /// place in it: those ahead of the first of CPython's own before the
-    /// host looks for the module, the others after it found none. A
-    /// module already in `sys.modules` is not looked for at all.
-    fn module_finder(
-        &mut self,
-        name: &str,
-        turn: uast_eval::FinderTurn,
-    ) -> Option<uast_eval::ModuleFinder> {
+    /// The search for a module walks `sys.meta_path` as it is now. At
+    /// one of CPython's own three finders the host looks itself, when
+    /// the module is one that finder has in CPython
+    /// ([`StandardFinder::of`]); at a finder of the program's, that
+    /// finder is asked. So a finder is asked exactly where CPython asks
+    /// it, and with none of CPython's in the list the host does not look.
+    /// A module already in `sys.modules` is not searched for at all.
+    fn search_step(&mut self, name: &str, at: usize) -> Option<uast_eval::SearchStep> {
         const ASKING: &str = "_import_finders";
-        if name == ASKING {
-            return None;
+        if name == ASKING || self.modules.borrow().get_str(name).is_some() {
+            return (at == 0).then_some(uast_eval::SearchStep::Host);
         }
-        let standard = |finder: &Value| match finder {
-            Value::Class(class) => self.standard_finders.iter().any(|s| Rc::ptr_eq(s, class)),
-            _ => false,
+        let finder = self.finder_at(at)?;
+        let standard = match &finder {
+            Value::Class(class) => self
+                .standard_finders
+                .iter()
+                .position(|s| Rc::ptr_eq(s, class))
+                .map(|at| StandardFinder::ALL[at]),
+            _ => None,
         };
-        let function = {
-            let finders = self.meta_path.borrow();
-            let first = finders.iter().position(standard);
-            match (turn, first) {
-                (uast_eval::FinderTurn::BeforeHost, Some(at)) if at > 0 => "find_first",
-                (uast_eval::FinderTurn::BeforeHost, None) if !finders.is_empty() => "find_first",
-                (uast_eval::FinderTurn::AfterHost, Some(at))
-                    if finders[at..].iter().any(|f| !standard(f)) =>
-                {
-                    "find_last"
-                }
-                _ => return None,
-            }
-        };
-        if turn == uast_eval::FinderTurn::BeforeHost
-            && self.modules.borrow().get_str(name).is_some()
-        {
-            return None;
-        }
-        Some(uast_eval::ModuleFinder {
-            module: ASKING.into(),
-            function: function.into(),
+        Some(match standard {
+            Some(finder) if finder == StandardFinder::of(name) => uast_eval::SearchStep::Host,
+            Some(_) => uast_eval::SearchStep::Nothing,
+            None => uast_eval::SearchStep::Program(uast_eval::ModuleFinder {
+                module: ASKING.into(),
+                function: "find_with".into(),
+                finder,
+            }),
         })
+    }
+
+    fn bound_module(&mut self, name: &str) -> Option<Option<Value>> {
+        Some(self.modules.borrow().get_str(name))
     }
 
     fn module_bound(&mut self, name: &str, module: Option<&Value>) {
