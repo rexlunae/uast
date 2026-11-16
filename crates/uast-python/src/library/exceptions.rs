@@ -310,9 +310,13 @@ fn initialized_by(
             for (&name, value) in family.unicode_fields().iter().zip(args) {
                 fields.insert_str(name, value.clone());
             }
-            // A decode error keeps what it was given to decode as bytes
-            // then, not a buffer that may change after (a bytearray).
-            if family == ExceptionFamily::UnicodeDecode {
+            // A decode error keeps a buffer that may change after (a
+            // bytearray) as the bytes it held then.
+            // Bytes, and an object of a subclass of bytes, are kept as given.
+            let wraps_bytes = |i: &mut Interpreter, v: &Value| {
+                matches!(v, Value::Bytes(_)) || matches!(i.host().unwrap(v), Some(Value::Bytes(_)))
+            };
+            if family == ExceptionFamily::UnicodeDecode && !wraps_bytes(i, &args[1]) {
                 let given = args[1].clone();
                 drop(fields);
                 if let Some(bytes) = crate::library::bytes_methods::bytes_like(i, &given)? {

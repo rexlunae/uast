@@ -38,3 +38,13 @@ class Odd(ValueError):
 o = Odd('plain message')
 o.start, o.end, o.reason, o.object, o.encoding = 0, 1, 'r', 'x', 'ascii'
 print(o, '|', ValueError('v'))
+
+
+class Data(bytes):
+    pass
+
+
+data = Data(b'ab')
+data.tag = 'kept'
+kept = UnicodeDecodeError('utf-8', data, 0, 1, 'r')
+print(kept.object is data, type(kept.object).__name__, kept.object.tag)

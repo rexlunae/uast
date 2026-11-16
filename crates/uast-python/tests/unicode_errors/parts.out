@@ -16,3 +16,4 @@ ab€ 2 3 no map | can't translate character '\u20ac' in position 2: no map | ('
 True plain
 bytes b'ab'
 plain message | v
+True Data kept

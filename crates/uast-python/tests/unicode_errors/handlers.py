@@ -33,3 +33,12 @@ for start, end in [(0, 100), (-1, 1), (5, 9), (1, 0), (-3, -1)]:
           codecs.backslashreplace_errors(x), codecs.ignore_errors(x), codecs.namereplace_errors(x))
     y = UnicodeDecodeError('utf-8', b'\xff\xfe', start, end, 'r')
     print(codecs.replace_errors(y), codecs.backslashreplace_errors(y), codecs.ignore_errors(y))
+
+
+
+class Text(str):
+    def __len__(self):
+        return 0
+
+
+print(codecs.replace_errors(UnicodeEncodeError('ascii', Text('abc'), 0, 3, 'r')))

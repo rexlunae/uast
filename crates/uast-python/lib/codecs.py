@@ -357,7 +357,8 @@ def _refused(exc):
 def _bounds(exc):
     # What a handler takes of the object: its start and end moved into the
     # object, as CPython moves them (the attributes keep what was given).
-    size = len(exc.object)
+    # The object's own length, whatever a subclass says its length is.
+    size = (str if isinstance(exc.object, str) else bytes).__len__(exc.object)
     start, end = exc.start, exc.end
     if start < 0:
         start = 0
