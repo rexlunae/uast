@@ -821,3 +821,94 @@ fn a_field_owns_unless_its_record_is_copied() {
         "{fallbacks:?}"
     );
 }
+
+/// An owner that may hold nothing, moved into a field that may hold
+/// nothing, is moved as it is: the field owns, as it does where the owner
+/// moved in always holds something.
+#[test]
+fn an_owner_that_may_hold_nothing_is_moved_into_a_field() {
+    let four = || {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: "4".into(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let held = || {
+        e(ExpressionKind::Field {
+            value: Box::new(name("a")),
+            field: "inner".into(),
+        })
+    };
+    // Gives memory for one value, or nothing.
+    let maybe = function(
+        "maybe",
+        &[("k", I32)],
+        POINTER,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Less, name("k"), int(0, 32)),
+                then_body: vec![ret(null())],
+                else_body: vec![],
+            },
+            bind("p", POINTER, call("obtain", vec![four()])),
+            store(name("p"), name("k")),
+            ret(name("p")),
+        ],
+    );
+    let mut program = with_a_holder(vec![]);
+    program.functions[0].body = vec![
+        bind("a", ValueType::Aggregate(TypeId(0)), {
+            e(ExpressionKind::Zero(ValueType::Aggregate(TypeId(0))))
+        }),
+        bind("q", POINTER, call("maybe", vec![int(7, 32)])),
+        Statement::Set {
+            place: Place {
+                root: "a".into(),
+                path: vec![Projection::Field("inner".into())],
+            },
+            value: name("q"),
+            span: Span::EMPTY,
+        },
+        bind("r", I32, load(I32, held())),
+        evaluate(call("dispose", vec![held()])),
+        ret(name("r")),
+    ];
+    program.functions.push(maybe);
+    program.claims.targets.insert("maybe".into(), vec![None]);
+    for (function, local) in [("maybe", "p"), ("f", "q")] {
+        program
+            .claims
+            .locals
+            .entry(function.into())
+            .or_default()
+            .insert(local.into(), I32);
+    }
+    program.check().expect("checks before");
+    let fallbacks = program.infer_references();
+    program.check().expect("checks after");
+    assert_eq!(fallbacks, vec![]);
+    let owner = inner_type(&program);
+    let ValueType::Reference(id) = owner else {
+        panic!("the field owns: {owner:?}");
+    };
+    assert_eq!(
+        program.definition(id),
+        Some(&TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Owned,
+            nullable: true,
+        })
+    );
+    let body = &program.functions[0].body;
+    assert!(
+        matches!(&body[1], Statement::Let { value_type, .. } if *value_type == Some(owner)),
+        "{:?}",
+        body[1]
+    );
+    assert!(
+        matches!(&body[2], Statement::Set { value, .. } if matches!(value.kind, ExpressionKind::Move { .. })),
+        "{:?}",
+        body[2]
+    );
+}

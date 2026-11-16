@@ -391,6 +391,12 @@ impl Fields<'_> {
             // An owner the references moved in.
             K::Convert { to, value: moved }
                 if *to == owner && matches!(moved.kind, K::Move { .. }) => {}
+            // One that may hold nothing, as the field may: moved in as it
+            // is. The variable is bound once, so its type is the owner's.
+            K::Move { place }
+                if place.path.is_empty()
+                    && self.facts.types.get(&place.root) == Some(&owner)
+                    && self.facts.bound.get(&place.root) == Some(&1) => {}
             K::Call {
                 function,
                 arguments,
