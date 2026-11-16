@@ -440,7 +440,7 @@ impl Body<'_, '_> {
     fn is_allocation_function(&self, f: EntityId) -> bool {
         let entity = self.p.sema.entity(f);
         entity.parent.is_none_or(|p| {
-            p == EntityId::UNIT || matches!(self.p.sema.entity(p).kind, EntityKind::Linkage)
+            p == EntityId::UNIT || matches!(self.p.sema.entity(p).kind, EntityKind::Linkage(_))
         }) && matches!(
             entity.name.as_ref(),
             "operatornew" | "operatornew[]" | "operatordelete" | "operatordelete[]"
@@ -494,14 +494,7 @@ impl Body<'_, '_> {
 
     /// Whether `f` is declared in an `extern "C"` block or declaration.
     fn c_linkage(&self, f: EntityId) -> bool {
-        let mut current = self.p.sema.entity(f).parent;
-        while let Some(p) = current {
-            if matches!(self.p.sema.entity(p).kind, EntityKind::Linkage) {
-                return true;
-            }
-            current = self.p.sema.entity(p).parent;
-        }
-        false
+        self.p.sema.c_linkage(f)
     }
 
     /// The name a call of the C function `f`, of type `ft`, uses: its own,

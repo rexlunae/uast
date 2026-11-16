@@ -65,14 +65,7 @@ impl ProgramLowering<'_> {
 
     /// Whether `e` is in an `extern "C"` block.
     fn has_c_linkage(&self, e: EntityId) -> bool {
-        let mut current = self.sema.entity(e).parent;
-        while let Some(p) = current {
-            if matches!(self.sema.entity(p).kind, EntityKind::Linkage) {
-                return true;
-            }
-            current = self.sema.entity(p).parent;
-        }
-        false
+        self.sema.c_linkage(e)
     }
 
     /// Whether `e`'s parent is a namespace, the unit, or a linkage block.
@@ -80,7 +73,7 @@ impl ProgramLowering<'_> {
         self.sema.entity(e).parent.is_some_and(|p| {
             matches!(
                 self.sema.entity(p).kind,
-                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
             )
         })
     }
@@ -138,7 +131,7 @@ impl ProgramLowering<'_> {
         }
         let parent = self.sema.entity(e).parent?;
         let external = match self.sema.entity(parent).kind {
-            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => {
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => {
                 // The first declaration gives the linkage, which the later
                 // ones keep: `static`, or `const` (not `volatile`) and
                 // neither `extern` nor `inline`, is the unit's own.
@@ -186,7 +179,7 @@ impl ProgramLowering<'_> {
         let name = self.sema.entity(e).name.clone();
         let mut scope = self.sema.entity(e).parent;
         while let Some(s) = scope
-            && matches!(self.sema.entity(s).kind, EntityKind::Linkage)
+            && matches!(self.sema.entity(s).kind, EntityKind::Linkage(_))
         {
             scope = self.sema.entity(s).parent;
         }

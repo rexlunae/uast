@@ -2058,6 +2058,7 @@ dependencies = [
  "uast-core",
  "uast-eval",
  "uast-preprocessor",
+ "uast-rust",
  "uast-semantic",
 ]
 

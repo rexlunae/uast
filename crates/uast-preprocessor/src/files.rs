@@ -23,8 +23,10 @@ pub trait Files {
     /// header (`base/x.rs.h`) was included but never written: the headers
     /// its `#[cxx::bridge]` declarations need, in order (cxx's own header,
     /// then the bridge's `include!`s), which are read in the header's
-    /// place. `None` when the file holds no bridge, and the include is
-    /// then missing as any other. By default no file is a bridge.
+    /// place, one after another, from the configured directories (a name
+    /// written `<name>` is searched for as `#include <name>` is). `None`
+    /// when the file holds no bridge, and the include is then missing as
+    /// any other. By default no file is a bridge.
     fn bridge_headers(
         &mut self,
         source: &Path,

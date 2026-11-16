@@ -185,7 +185,7 @@ impl<'s> ProgramLowering<'s> {
             // is not a template's specialization, whose members are made
             // only where used.
             let scope = match &self.sema.entity(parent).kind {
-                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage => true,
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => true,
                 EntityKind::Record(r) => {
                     v.is_static && r.template.is_none() && r.parameters.is_none()
                 }

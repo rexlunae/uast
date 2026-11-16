@@ -307,3 +307,17 @@ fn a_value_does_not_hide_a_used_class_before_colons() {
          N::X::Y v;",
     );
 }
+
+#[test]
+fn a_linkage_names_a_language_cxx_knows() {
+    let unit = read("extern \"Rust\" { int f(); } extern R\"(Rust)\" int g();");
+    assert!(
+        unit.errors
+            .iter()
+            .filter(|e| e.to_string().contains("linkage language"))
+            .count()
+            == 2,
+        "{:?}",
+        unit.errors
+    );
+}

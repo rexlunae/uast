@@ -1,0 +1,278 @@
+//! C++ that includes the header a cxx bridge would have been generated
+//! as, which nothing writes: the bridge's items are declared from the Rust
+//! file itself.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use uast_core::Span;
+use uast_preprocessor::{Config, Files, preprocess};
+use uast_semantic::bridge::Bridge;
+use uast_semantic::{Expression, ExpressionKind, Statement};
+
+/// Files in memory, whose Rust files' bridges are read with uast-rust.
+struct Tree {
+    files: HashMap<PathBuf, String>,
+    bridges: HashMap<PathBuf, Rc<[Bridge]>>,
+}
+
+impl Files for Tree {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.files.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+
+    fn bridge_headers(
+        &mut self,
+        source: &Path,
+        bytes: &[u8],
+    ) -> std::io::Result<Option<Vec<String>>> {
+        let text = String::from_utf8_lossy(bytes);
+        let bridges =
+            uast_rust::bridges(&text).map_err(|e| std::io::Error::other(e.to_string()))?;
+        if bridges.is_empty() {
+            return Ok(None);
+        }
+        let mut headers = vec!["rust/cxx.h".to_string()];
+        for b in &bridges {
+            headers.extend(b.includes.iter().map(|i| i.file.clone()));
+        }
+        self.bridges.insert(source.to_path_buf(), Rc::from(bridges));
+        Ok(Some(headers))
+    }
+}
+
+/// `main.cc` among `files`, read with its bridges.
+fn parse(files: &[(&str, &str)]) -> Result<uast_cxx::Unit, String> {
+    let mut tree = Tree {
+        files: files
+            .iter()
+            .map(|(p, s)| (PathBuf::from(p), s.to_string()))
+            .collect(),
+        bridges: HashMap::new(),
+    };
+    let config = Config {
+        cplusplus: true,
+        include_dirs: vec![PathBuf::from("")],
+        ..Default::default()
+    };
+    let preprocessed =
+        preprocess(Path::new("main.cc"), &config, &mut tree).map_err(|e| e.to_string())?;
+    Ok(uast_cxx::parse_bridged(&preprocessed, &tree.bridges))
+}
+
+/// What `main` of `main.cc` among `files` gives.
+fn run(files: &[(&str, &str)]) -> Result<i128, String> {
+    let unit = parse(files)?;
+    if !unit.errors.is_empty() {
+        return Err(format!("{:?}", unit.errors));
+    }
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").map_err(|e| e.to_string())?;
+    let mut program = lowered.program;
+    program
+        .check()
+        .map_err(|e| format!("does not check: {e:?}"))?;
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry,
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .map_err(|e| format!("runs: {:?}", e.value))?;
+    let uast_eval::Value::Map(map) = module else {
+        return Err("not a module".into());
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Ok(n),
+        other => Err(format!("main gave {other:?}")),
+    }
+}
+
+const CXX_H: &str = r#"
+#pragma once
+namespace rust {
+inline namespace cxxbridge1 {
+class Str { const char *ptr; unsigned long len; public: Str() : ptr(""), len(0) {} };
+template <typename T> class Box { T *ptr; };
+template <typename T> class Slice { T *ptr; unsigned long len; };
+}
+}
+"#;
+
+const GLUE: &str = r#"
+#[cxx::bridge(namespace = "base::glue")]
+mod ffi {
+    #[derive(Clone)]
+    struct Point {
+        x: i32,
+        #[cxx_name = "weight"]
+        y: u8,
+    }
+    #[repr(u8)]
+    enum Shade {
+        Light = 3,
+        Dark = 9,
+    }
+    unsafe extern "C++" {
+        include!("base/context.h");
+        type Context;
+    }
+    extern "Rust" {
+        type Parser;
+        fn parse(text: &str, context: &Context) -> Box<Parser>;
+        fn count(self: &Parser) -> usize;
+        #[namespace = "base::other"]
+        fn shift(p: Point, bytes: &[u8]) -> Point;
+    }
+}
+"#;
+
+/// The records and enumerations a bridge shares are declared as C++
+/// reads them, in their namespaces, with the names C++ gives their
+/// members; its functions and opaque types are declared, with cxx's
+/// types, for the calls that name them.
+#[test]
+fn a_bridge_header_is_declared_from_its_rust_file() {
+    let main = r#"
+#include "base/glue.rs.h"
+int main() {
+    base::glue::Point p{4, 200};
+    static_assert(sizeof(base::glue::Shade) == 1);
+    using Parsed = decltype(base::glue::parse(::rust::Str(), *(const base::glue::Context *)nullptr));
+    using Counted = decltype(((const base::glue::Parser *)nullptr)->count());
+    using Shifted = decltype(base::other::shift(base::glue::Point{}, ::rust::Slice<const unsigned char>()));
+    Shifted q = p;
+    return q.x + q.weight + static_cast<int>(base::glue::Shade::Dark) + sizeof(Parsed) + sizeof(Counted) * 2 + sizeof(Shifted) * 4;
+}
+"#;
+    let got = run(&[
+        ("main.cc", main),
+        ("base/glue.rs", GLUE),
+        (
+            "base/context.h",
+            "#pragma once\nnamespace base::glue { struct Context; }\n",
+        ),
+        ("rust/cxx.h", CXX_H),
+    ]);
+    // 4 + 200 + 9, rust::Box 8, size_t 8, Point 8.
+    assert_eq!(got, Ok(4 + 200 + 9 + 8 + 16 + 32));
+}
+
+const NUMBERS: &str = r#"
+#[cxx::bridge]
+mod ffi {
+    #[repr(align(16))]
+    struct Aligned {
+        value: u8,
+    }
+    struct Holder {
+        a: Aligned,
+        b: u8,
+    }
+    #[repr(i64)]
+    enum Wide {
+        Low = -9223372036854775808,
+        High = 9223372036854775807,
+    }
+    #[repr(u64)]
+    enum Unsigned {
+        Top = 18446744073709551615,
+    }
+}
+"#;
+
+/// A record's `repr(align(N))` is its alignment in C++ too, and an
+/// enumeration's values reach the ends of its 64-bit representation.
+#[test]
+fn a_bridge_keeps_alignments_and_extreme_values() {
+    let main = r#"
+#include "numbers.rs.h"
+int main() {
+    Holder h{};
+    long offset = (const char *)&h.b - (const char *)&h;
+    long long low = static_cast<long long>(Wide::Low);
+    long long high = static_cast<long long>(Wide::High);
+    unsigned long long top = static_cast<unsigned long long>(Unsigned::Top);
+    int ends = (low == -9223372036854775807LL - 1) + 2 * (high == 9223372036854775807LL)
+        + 4 * (top == 18446744073709551615ULL);
+    return ends * 1000 + offset * 100 + sizeof(Holder) + alignof(Aligned) * 3;
+}
+"#;
+    let got = run(&[
+        ("main.cc", main),
+        ("numbers.rs", NUMBERS),
+        ("rust/cxx.h", CXX_H),
+    ]);
+    // All three ends, `b` after the 16 bytes of `a`, Holder 32, Aligned 16.
+    assert_eq!(got, Ok(7 * 1000 + 16 * 100 + 32 + 16 * 3));
+}
+
+const GATED: &str = r#"
+#[cxx::bridge]
+mod ffi {
+    #[cfg(target_os = "linux")]
+    struct Pair {
+        x: i32,
+    }
+    #[cfg(not(target_os = "linux"))]
+    struct Pair {
+        x: i64,
+    }
+    struct Fields {
+        always: u8,
+        #[cfg(any())]
+        never: u64,
+    }
+    struct Plain {
+        x: i32,
+    }
+}
+
+#[cfg(windows)]
+#[cxx::bridge]
+mod windows {
+    struct Only {
+        x: i32,
+    }
+}
+"#;
+
+/// What Rust declares under a condition is not declared at all, in any
+/// configuration: each such item, and each bridge under one, is an error,
+/// and what is unconditional is still declared.
+#[test]
+fn a_bridge_item_under_a_condition_is_an_error_not_a_declaration() {
+    let main = r#"
+#include "gated.rs.h"
+int main() { return Plain{5}.x; }
+"#;
+    let unit = parse(&[
+        ("main.cc", main),
+        ("gated.rs", GATED),
+        ("rust/cxx.h", CXX_H),
+    ])
+    .unwrap();
+    let messages: Vec<&str> = unit.errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "Pair in the cxx bridge ffi is declared under cfg(target_os = \"linux\"), which C++ has no declaration for yet",
+            "Pair in the cxx bridge ffi is declared under cfg(not(target_os = \"linux\")), which C++ has no declaration for yet",
+            "Fields in the cxx bridge ffi is declared under cfg(any()), which C++ has no declaration for yet",
+            "the cxx bridge windows is declared under cfg(windows), which C++ has no declaration for yet",
+        ]
+    );
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    assert!(uast_cxx::lower::lower(&mut sema, "main").is_ok());
+}

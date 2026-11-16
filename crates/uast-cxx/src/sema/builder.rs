@@ -77,10 +77,10 @@ impl Builder {
                 }
                 Some(id)
             }
-            DeclarationKind::Linkage { body, .. } => {
+            DeclarationKind::Linkage { body, language } => {
                 let id = new(
                     sema,
-                    EntityKind::Linkage,
+                    EntityKind::Linkage(language),
                     Rc::from(""),
                     parent,
                     Some(at),
