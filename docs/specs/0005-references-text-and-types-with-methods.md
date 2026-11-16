@@ -293,9 +293,9 @@ field by field at run time stays a record of addresses.
 | `Reference` to `Access { Borrowed { mutable: false } }` | `&T` |
 | … `mutable: true` | `&mut T` |
 | … `nullable: true` | `Option<&T>`, `Option<&mut T>` |
-| `Target { r }` | `*r`; nullable: `*r.unwrap()`, `*r.as_deref().unwrap()` |
-| a field or element of `Target { r }` | `r.field`, `r[i]`; nullable: `r.unwrap().field` |
-| `Set` through `Projection::Target` | `*r = v`, `r.field = v`; nullable: through `as_deref_mut().unwrap()` |
+| `Target { r }` | `*r`; nullable: `*r.expect("file:line:col: …")`, `*r.as_deref().expect(…)` |
+| a field or element of `Target { r }` | `r.field`, `r[i]`; nullable: `r.expect(…).field` |
+| `Set` through `Projection::Target` | `*r = v`, `r.field = v`; nullable: through `as_deref_mut().expect(…)` |
 | `Borrow { place }` | `&place`, `&mut place`; nullable: `Some(..)` |
 | `Zero` of a nullable access | `None` |
 | `r == Zero`, `r != Zero` | `r.is_none()`, `r.is_some()` |
@@ -363,6 +363,8 @@ reading both crates, not yet from building it.
 - **Q4. Layout of records that are only ever reached by reference.** They
   are still `#[repr(C)]` and `Copy`. Dropping both is natural Rust and
   needs a proof that no bytes of them are observed.
-- **Q5. Null checks that panic.** A nullable reference dereferenced
-  without a check renders as `unwrap()`. An alternative is to return an
-  error; that changes every signature on the path.
+- **Q5. Null checks that panic.** Decided: a nullable reference
+  dereferenced without a check renders as `expect("file:line:col: a null
+  pointer is used to reach a value")`, so that where the source's behavior
+  was undefined the Rust stops and names the place in the source. A
+  program built without source files has the message without a place.

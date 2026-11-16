@@ -152,6 +152,7 @@ pub fn compile_c_set_crate_with<S: CSourceSet + ?Sized>(
             exported: &lowered.exported,
             entry: lowered.entry.as_deref(),
             simd: SimdBackend::default(),
+            positions: Some(&lowered.positions),
         },
         package,
     )?;
@@ -192,6 +193,7 @@ pub fn compile_program_with(
             exported,
             entry,
             simd,
+            positions: None,
         },
         package,
     )?

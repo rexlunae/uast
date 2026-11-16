@@ -40,7 +40,7 @@ impl Rewriter<'_> {
                     match place {
                         Some(place) => out.push(Statement::Set {
                             place,
-                            span: value.span,
+                            span: address.span,
                             value,
                         }),
                         None => {

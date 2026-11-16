@@ -353,8 +353,13 @@ impl Lowerer<'_> {
     }
 
     /// The Rust place expression for a place, whether it is rooted at a global,
-    /// and whether it reads through a union field.
-    pub(crate) fn place(&self, place: &Place) -> Result<(S, bool, ValueType)> {
+    /// and whether it reads through a union field. `span` is where the
+    /// source names the place.
+    pub(crate) fn place(
+        &self,
+        place: &Place,
+        span: uast_core::Span,
+    ) -> Result<(S, bool, ValueType)> {
         let (mut node, global, mut ty) = match self.global(&place.root) {
             Some((rust, ty)) => (S::leaf("identifier", rust.clone()), true, *ty),
             None => (
@@ -376,7 +381,7 @@ impl Lowerer<'_> {
                     place.path.get(at + 1),
                     Some(Projection::Field(_) | Projection::Index(_))
                 );
-                node = self.reached(node, ty, nullable, true, part);
+                node = self.reached(node, ty, nullable, true, part, span);
                 ty = target;
                 continue;
             }
@@ -439,12 +444,17 @@ impl Lowerer<'_> {
         Ok(false)
     }
 
-    /// `place = value;`.
-    pub(crate) fn set(&self, place: &Place, value: &Expression) -> Result<S> {
+    /// `place = value;`, for the statement at `span`.
+    pub(crate) fn set(
+        &self,
+        place: &Place,
+        value: &Expression,
+        span: uast_core::Span,
+    ) -> Result<S> {
         if self.through_reference(place)? {
             return self.shared_set(place, value);
         }
-        let (target, needs_unsafe, _) = self.place(place)?;
+        let (target, needs_unsafe, _) = self.place(place, span)?;
         let assignment = S::node(
             "assignment_expression",
             vec![
@@ -477,10 +487,20 @@ impl Lowerer<'_> {
 
     /// `*reference`, the value a reference to an access reaches, to read or
     /// (`write`) to write. One that may be null is unwrapped first: null
-    /// stops the program, where C leaves the behavior undefined. When a
+    /// stops the program with a message naming the place in the source
+    /// (`span`) that reads or writes through it, where the source leaves
+    /// the behavior undefined. When a
     /// field or element of the value is taken next (`part`), the reference
     /// stands for the value, as Rust reads `reference.field`.
-    fn reached(&self, reference: S, ty: ValueType, nullable: bool, write: bool, part: bool) -> S {
+    fn reached(
+        &self,
+        reference: S,
+        ty: ValueType,
+        nullable: bool,
+        write: bool,
+        part: bool,
+        span: uast_core::Span,
+    ) -> S {
         let mutable = matches!(
             self.access(ty),
             Ok(Some((_, Hold::Borrowed { mutable: true }, _)))
@@ -495,7 +515,14 @@ impl Lowerer<'_> {
                 (true, false) => method(reference, "as_deref", vec![]),
                 (true, true) => method(reference, "as_deref_mut", vec![]),
             };
-            method(held, "unwrap", vec![])
+            let place = (!span.is_empty())
+                .then(|| self.positions?.at(span.start))
+                .flatten();
+            let message = match place {
+                Some(place) => format!("{place}: a null pointer is used to reach a value"),
+                None => "a null pointer is used to reach a value".to_string(),
+            };
+            method(held, "expect", vec![string_literal(&message)])
         };
         if part {
             return reference;
@@ -513,7 +540,14 @@ impl Lowerer<'_> {
         let Some((_, _, nullable)) = self.access(ty)? else {
             bail!("{ty:?} is not a reference to an access");
         };
-        Ok(self.reached(self.expression(reference)?, ty, nullable, false, true))
+        Ok(self.reached(
+            self.expression(reference)?,
+            ty,
+            nullable,
+            false,
+            true,
+            reference.span,
+        ))
     }
 
     /// The value of `ty` whose bytes are all zero.
@@ -693,14 +727,21 @@ impl Lowerer<'_> {
                 let Some((_, _, nullable)) = self.access(ty)? else {
                     bail!("{ty:?} is not a reference to an access");
                 };
-                self.reached(self.expression(reference)?, ty, nullable, false, false)
+                self.reached(
+                    self.expression(reference)?,
+                    ty,
+                    nullable,
+                    false,
+                    false,
+                    reference.span,
+                )
             }
             K::Borrow { place, value_type } => {
                 let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
                 else {
                     bail!("{value_type:?} is not a borrowed access");
                 };
-                let (target, unchecked, _) = self.place(place)?;
+                let (target, unchecked, _) = self.place(place, e.span)?;
                 if unchecked {
                     bail!(
                         "a reference to `{}`, a global or a part of a union, which Rust does \
@@ -721,7 +762,7 @@ impl Lowerer<'_> {
                 }
             }
             K::Address(place) => {
-                let (target, global, _) = self.place(place)?;
+                let (target, global, _) = self.place(place, e.span)?;
                 let borrow = paren(S::node(
                     "reference_expression",
                     vec![

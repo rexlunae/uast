@@ -113,13 +113,15 @@ fn pointers_to_one_value_are_references() {
         "fn clear ( mut c : & mut crate_ )",
         "fn first ( mut xs : Option < & i32 > ) -> i32",
         "fn b_or ( mut p : Option < & pair > , mut otherwise : i64 ) -> i64",
-        "p . unwrap ( ) . b",
+        // Null stops the program, naming the place in the source that
+        // reads through it.
+        "p . expect ( \"references.c:41:75: a null pointer is used to reach a value\" ) . b",
         "fn swap ( mut a : & mut i32 , mut b : & mut i32 )",
         "fn reset ( mut p : & mut pair , mut from : & pair )",
         "fn twice ( mut p : & mut pair ) -> i64",
         // A null check proves the reference reaches a value where it is
         // passed on, so the callee's stays a plain `&mut`.
-        "bump ( & mut * p . as_deref_mut ( ) . unwrap ( ) , k )",
+        "bump ( & mut * p . as_deref_mut ( ) . expect ( \"",
         "bump ( & mut c . inner , 2i32 )",
         // A field of what a reference reaches is read as Rust reads it.
         "return ( p . a as i64 ) . wrapping_add ( p . b ) ;",

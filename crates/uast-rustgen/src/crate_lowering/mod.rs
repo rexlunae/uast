@@ -20,11 +20,14 @@ use uast_semantic::{
 mod addressed;
 mod aggregates;
 mod lowerer;
+mod position_file;
+mod positions;
 mod references;
 mod shape;
 mod vectors;
 
 use lowerer::Lowerer;
+pub use positions::Positions;
 pub use shape::Shape;
 
 const KEYWORDS: &[&str] = &[
@@ -218,6 +221,18 @@ fn unsafe_block(e: S) -> S {
 
 fn integer(value: &str, suffix: &str) -> S {
     S::leaf("integer_literal", format!("{value}{suffix}"))
+}
+
+/// A string literal whose value is `text`.
+pub(crate) fn string_literal(text: &str) -> S {
+    S::node(
+        "string_literal",
+        vec![
+            tok("\""),
+            S::leaf("string_content", text.escape_default().to_string()),
+            tok("\""),
+        ],
+    )
 }
 
 pub(crate) fn statement(e: S) -> S {
@@ -446,6 +461,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
         addressed: addressed::addressed(program),
+        positions: shape.positions,
     };
     let binary = shape.entry.is_some();
     let mut items = vec![allow_attribute()];

@@ -13,4 +13,6 @@ pub struct Lowered {
     /// is declared to point at, and the functions other code may call (the
     /// exported ones, when the program is a library).
     pub claims: uast_semantic::Claims,
+    /// Where the program's spans lie in the files.
+    pub positions: crate::crate_lowering::Positions,
 }

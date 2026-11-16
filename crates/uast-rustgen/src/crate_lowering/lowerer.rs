@@ -22,6 +22,8 @@ pub(crate) struct Lowerer<'a> {
     /// address calls either alike and an address passed to or from the
     /// system is the function's own.
     pub(crate) addressed: HashSet<String>,
+    /// Where the program's spans lie in its source files, when it has any.
+    pub(crate) positions: Option<&'a super::Positions>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -479,14 +481,15 @@ impl<'a> Lowerer<'a> {
                     ],
                 )
             }
-            Statement::Assign { name, value, .. } => self.set(
+            Statement::Assign { name, value, span } => self.set(
                 &uast_semantic::Place {
                     root: name.clone(),
                     path: vec![],
                 },
                 value,
+                *span,
             )?,
-            Statement::Set { place, value, .. } => self.set(place, value)?,
+            Statement::Set { place, value, span } => self.set(place, value, *span)?,
             Statement::Push { list, value } => self.push(list, value)?,
             Statement::If {
                 condition,

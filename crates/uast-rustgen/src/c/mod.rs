@@ -96,10 +96,12 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
     // maps back to one file. They are known once the first pass has seen
     // every file.
     let mut bases = Vec::with_capacity(files.len());
+    let mut positions = crate::crate_lowering::Positions::default();
     let mut base = 0u64;
     for index in 0..files.len() {
         files.visit(index, &mut |file| {
             bases.push(base);
+            positions.add(file.path, base, file.source);
             base += file.source.len() as u64 + 1;
             Lowering::new(file, bases[index], &mut unit).declarations()
         })?;
@@ -271,6 +273,7 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
         exported: unit.exported,
         entry: unit.entry,
         claims,
+        positions,
     })
 }
 
