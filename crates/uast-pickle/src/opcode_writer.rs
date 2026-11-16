@@ -863,13 +863,18 @@ impl Writer<'_> {
             self.memoize(id);
             return Ok(());
         }
-        // bytearray(b'...'), as CPython's bytearray reduces itself.
+        // bytearray(b'...'), as CPython's pickle spells one, and
+        // bytearray() for one that holds nothing.
         self.global_named("builtins", "bytearray")?;
-        if self.proto < 2 {
-            self.out.op(Opcode::Mark);
+        if data.is_empty() {
+            self.empty_tuple();
+        } else {
+            if self.proto < 2 {
+                self.out.op(Opcode::Mark);
+            }
+            self.bytes_value(&data, latin1)?;
+            self.fresh_tuple1();
         }
-        self.bytes_value(&data, latin1)?;
-        self.fresh_tuple1();
         self.out.op(Opcode::Reduce);
         self.memoize(id);
         Ok(())

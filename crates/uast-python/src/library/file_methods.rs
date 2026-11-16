@@ -725,7 +725,7 @@ fn decode_input(
 /// What CPython's UTF-8 decoder says of the bytes at `at` in `bytes`:
 /// `length` of them cannot begin or continue a character, or (when
 /// `None`) the rest of them are a character cut off by the end.
-fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
+pub(crate) fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
     let byte = bytes[at];
     let count = length.unwrap_or(bytes.len() - at);
     let reason = match length {

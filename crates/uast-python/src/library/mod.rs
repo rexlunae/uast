@@ -6,6 +6,7 @@ mod action;
 mod argparse_module;
 mod argument_spec;
 pub(crate) mod builtins;
+mod bytes_case;
 mod bytes_hex;
 mod bytes_methods;
 mod captured;

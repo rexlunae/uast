@@ -700,6 +700,7 @@ impl<'a> PickleMachine<'a> {
                 let bytes = crate::latin1_bytes(text)?;
                 Some(self.graph.bytes(&bytes))
             }
+            ("builtins", "bytearray", []) => Some(self.graph.byte_array(&[])),
             ("builtins", "bytearray", [data]) => {
                 let vertex = self.graph.vertex(*data);
                 if vertex.kind != PickleNode::Bytes {

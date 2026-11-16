@@ -51,6 +51,7 @@ mod protocol;
 mod resolution;
 mod resume;
 mod resumed;
+mod right_turn;
 mod schedule;
 mod scope;
 mod search_step;
