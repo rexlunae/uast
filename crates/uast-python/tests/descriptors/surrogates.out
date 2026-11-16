@@ -1,0 +1,4 @@
+2 ABC
+SyntaxError "\x4"
+SyntaxError "\u12"
+SyntaxError "\U0011ffff"

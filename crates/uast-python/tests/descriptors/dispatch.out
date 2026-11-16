@@ -1,0 +1,9 @@
+Bound 3 ['a', 'b', 'c']
+a:body:t1 other:body:t2 other:body:t3
+a:body:t4 dflt
+True False ['a', 'b', 'c']
+True Dispatcher
+a:body:t5 True True
+True a:body:t6
+TypeError wrapper __get__() takes no keyword arguments
+TypeError  expected at least 1 argument, got 0
