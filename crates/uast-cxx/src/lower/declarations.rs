@@ -339,7 +339,10 @@ impl Body<'_, '_> {
         let bare = self.p.sema.unqualified(c);
         let v = crate::sema::Value::Integer(crate::sema::convert_value(self.p.sema, v, bare), bare);
         let scope = self.ctx.scope;
-        self.ctx.scope = self.p.sema.local_constant(at, declared.clone(), v, scope);
+        self.ctx.scope = self
+            .p
+            .sema
+            .local_constant(at, declared.clone(), v, None, scope);
     }
 
     /// One declarator of a declaration and its initializer, declared.

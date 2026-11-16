@@ -791,12 +791,15 @@ impl Interpreter<'_> {
             None => Some(self.sema.value_type(value)?),
         };
         let declared = self.written_type(start, name_at, deduced)?;
-        // A `const` or `constexpr` integer is a constant that a template
-        // argument after it reads (`S<n>`), as the lowering has it.
-        if matches!(value, Value::Integer(..)) && self.top_const(declared) {
-            self.ctx.scope = self
-                .sema
-                .local_constant(name_at, name.clone(), value, self.ctx.scope);
+        // A `const` or `constexpr` integer, or a reference to a `const`
+        // one, is a constant that a template argument after it reads
+        // (`S<n>`), as the lowering has it.
+        let reference = self.const_reference(declared);
+        if matches!(value, Value::Integer(..)) && (reference || self.top_const(declared)) {
+            let declared = reference.then_some(declared);
+            self.ctx.scope =
+                self.sema
+                    .local_constant(name_at, name.clone(), value, declared, self.ctx.scope);
             self.locals.push((name, value));
             return Ok(true);
         }
@@ -815,15 +818,13 @@ impl Interpreter<'_> {
         name_at: usize,
         deduced: Option<TypeId>,
     ) -> Result<TypeId> {
+        // `constexpr` among the declaration's specifiers, before the type
+        // or after it (`int constexpr n`), which the type read drops.
+        let constexpr = (start..name_at).any(|i| self.text(i) == "constexpr");
         let mut p = start;
-        let mut constexpr = false;
         loop {
             match self.text(p) {
-                "constexpr" => {
-                    constexpr = true;
-                    p += 1;
-                }
-                "static" | "register" | "inline" => p += 1,
+                "constexpr" | "static" | "register" | "inline" => p += 1,
                 "[" if self.text(p + 1) == "[" => p = self.matching(p)? + 1,
                 _ => break,
             }
@@ -840,6 +841,15 @@ impl Interpreter<'_> {
             }
         };
         Ok(self.sema.qualify(t, constexpr, false))
+    }
+
+    /// Whether `t` is a reference to something `const`.
+    fn const_reference(&mut self, t: TypeId) -> bool {
+        let c = self.sema.canonical(t);
+        match *self.sema.ty(c) {
+            Type::LValueReference(r) | Type::RValueReference(r) => self.top_const(r),
+            _ => false,
+        }
     }
 
     /// Whether `t` is itself `const`, not only what it points to.

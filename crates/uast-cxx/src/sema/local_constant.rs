@@ -9,7 +9,8 @@ use crate::syntax::TypeName;
 
 impl Sema {
     /// A constant named `name` with value `value`, declared at token `at`
-    /// in `scope`: a scope of its own inside `scope`, as a local alias is,
+    /// in `scope`, of the type `declared` (a reference to a constant) or
+    /// else the value's, `const`: a scope of its own inside `scope`, as a local alias is,
     /// so that it is seen only after it in its block. Each lowering of a
     /// body makes its own, as a template's instances give it values of
     /// their own.
@@ -18,13 +19,14 @@ impl Sema {
         at: usize,
         name: Rc<str>,
         value: Value,
+        declared: Option<super::TypeId>,
         scope: EntityId,
     ) -> EntityId {
         let id = self.push(Entity {
             kind: EntityKind::Variable(Box::new(Variable {
                 // The value's type, `const` as `constexpr` makes it.
-                ty: Rc::new(match &value {
-                    Value::Integer(_, t) => TypeName::Resolved(*t),
+                ty: Rc::new(match (value, declared) {
+                    (_, Some(t)) | (Value::Integer(_, t), None) => TypeName::Resolved(t),
                     _ => TypeName::Auto,
                 }),
                 initializer: None,

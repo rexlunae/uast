@@ -3498,6 +3498,21 @@ int main() {
 }
 
 #[test]
+fn constexpr_after_the_type_and_references_to_constants() {
+    same(
+        "constexpr_after_type_and_const_references",
+        r##"
+template <int N> struct S { static constexpr int v = N; };
+constexpr int k = 4;
+constexpr int f() { int constexpr n = 5; return S<n>::v; }
+constexpr int g() { const int& n = k; return S<n>::v; }
+constexpr int h() { int const constexpr m = 6; long constexpr inline_ = 1; return S<m>::v + S<inline_>::v * 0; }
+int main() { return S<f()>::v + S<g()>::v * 10 + S<h()>::v * 30 + sizeof(decltype(k)); }
+"##,
+    );
+}
+
+#[test]
 fn braced_and_static_constant_locals_are_template_arguments() {
     same(
         "constant_locals_braced_static",
