@@ -109,7 +109,12 @@ impl Interpreter {
                 let mut spare = None;
                 while let Some(element) = self.turn(&mut turns)? {
                     let inner = Scope::turn(scope, spare.take(), Some((name, element)));
-                    let flow = self.block(code, body, &inner)?;
+                    // A generator stopped in the body keeps the turn's
+                    // scope where the collector counts it.
+                    turns.keep(&inner);
+                    let flow = self.block(code, body, &inner);
+                    turns.let_go();
+                    let flow = flow?;
                     spare = Scope::spent(inner);
                     match flow {
                         Flow::Normal => {}

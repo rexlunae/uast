@@ -20,11 +20,11 @@ fn watched(shape: &str, count: usize) -> usize {
 /// class derived from it (`abc`), and with it the tree a derived class's
 /// method closes over. A generator stopped part way keeps what its body
 /// is in the middle of on a stack of its own, where the collector cannot
-/// count it: the exception whose handler it stopped in (`gen_handling`)
-/// and the variable of the turn of a loop it stopped in (`gen_deep`),
-/// each of which reaches the tree here. What a loop it stopped in has
-/// yet to go through is kept by the generator itself and is counted.
-const KEPT: &[&str] = &["abc", "gen_handling", "gen_deep"];
+/// count it: the exception whose handler it stopped in (`gen_handling`),
+/// which reaches the tree here. What a loop it stopped in has yet to go
+/// through, and the variables of the turn it stopped in, are kept by the
+/// generator itself and are counted.
+const KEPT: &[&str] = &["abc", "gen_handling"];
 
 /// Every tree is freed once it is let go: what is watched after many of
 /// them is what is watched after a few.
@@ -65,17 +65,18 @@ print(len(held), all(sum(1 for _ in root.walk()) == size for root, size in held)
 print(all(n.outer is c and c.outer is root for root, _ in held for c in root.inner for n in c.inner))
 "#
     ));
-    assert_eq!(out, "73 True\nTrue\n");
+    assert_eq!(out, "75 True\nTrue\n");
 }
 
 /// Generators stopped part way (in a loop, giving another's values, in a
 /// handler, not yet started) go on where they stopped after collections,
-/// and a closure made in one that was itself let go still reads what the
-/// generator's body held.
+/// with what only the variable of a loop's turn held, and a closure made
+/// in one that was itself let go still reads what the generator's body
+/// held.
 #[test]
 fn a_stopped_generator_goes_on_after_collections() {
     let out = run(include_str!("cycles/stopped.py"));
-    assert_eq!(out, "120\n780 40\n780\n780\n120\n40 ['end', 'end']\n");
+    assert_eq!(out, "120\n780 40\n780\n780\n120\n40\n40 ['end', 'end']\n");
 }
 
 /// A program that keeps a lot and then builds one piece after another,

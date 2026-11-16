@@ -1,11 +1,13 @@
 //! A loop's steps, kept by the generator whose body is in the loop.
 
-use crate::{Generator, Steps};
+use crate::{Generator, Scope, Steps};
 use std::rc::{Rc, Weak};
 
 /// The steps of a loop that the generator running the loop keeps: off its
 /// body's stack, where the collector cannot look, so that what the steps
 /// hold is counted while the generator is stopped in the loop's body.
+/// The scope of the turn the body is in is kept with them, and with it
+/// the loop's variable.
 ///
 /// Whoever loops holds this and nothing of the steps themselves. Letting
 /// go of it ends the loop: the generator lets go of the steps, and of
@@ -38,6 +40,14 @@ impl Kept {
     pub(crate) fn give_back(&self, steps: Steps) {
         if let Some(generator) = self.generator.upgrade() {
             generator.return_loop(self.depth, steps);
+        }
+    }
+
+    /// Has the generator keep `scope`, the scope of the turn whose body
+    /// runs now, or let go of the one it kept when the turn is over.
+    pub(crate) fn keep_turn(&self, scope: Option<Rc<Scope>>) {
+        if let Some(generator) = self.generator.upgrade() {
+            generator.keep_turn(self.depth, scope);
         }
     }
 }

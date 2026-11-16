@@ -426,6 +426,22 @@ def t_gen_for_lazy(root):
     next(it)
     items.append(it)
 
+def t_gen_for_variable(root):
+    def each(items):
+        for item in items:
+            yield 0
+    it = each([root, root])
+    next(it)
+    root.extra = it
+
+def t_gen_for_closure(root):
+    def each(items):
+        for item in items:
+            for other in items:
+                yield lambda: (item, other)
+    it = each([root])
+    root.extra = next(it), it
+
 def t_lazy_in_its_source(root):
     items = [root]
     made = zip(items, enumerate(items), map(id, filter(None, items)), reversed(items))

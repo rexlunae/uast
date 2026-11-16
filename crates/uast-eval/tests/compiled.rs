@@ -300,6 +300,7 @@ fn scan(i: &mut Interpreter, code: &Rc<Code>, scope: &Rc<Scope>) -> Ran {
     while let Some(element) = i.turn(&mut turns)? {
         let scope = &Scope::child(scope);
         scope.define("x", element);
+        turns.keep(scope);
         // Nothing handles what the body raises, and nothing follows it
         // when it does not.
         let outcome = scan_try(i, code, scope);
