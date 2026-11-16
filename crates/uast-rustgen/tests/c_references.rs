@@ -530,7 +530,8 @@ fn indexed_pointers_are_slices() {
 /// An allocation of a count of values is an owner of a run: a `Vec` with
 /// as many elements as the bytes asked for hold, computed as the source
 /// computed them, each zero. It is indexed, lent as a slice, returned,
-/// taken by a parameter and dropped where the source freed it.
+/// taken by a parameter and dropped where the source freed it. Where the
+/// source has the allocator resize what it holds, it is resized.
 #[test]
 fn an_allocation_of_a_count_of_values_is_a_vec() {
     let main = same_exit_status("owned_runs", include_str!("c/owned_runs.c"));
@@ -553,10 +554,23 @@ fn an_allocation_of_a_count_of_values_is_a_vec() {
         // Not freed once on every path: as it was.
         "unsafe fn twice ( mut n : i32 , mut flag : i32 ) -> i64",
         "sys :: malloc ( ( n as u64 ) . wrapping_mul ( 4u64 ) )",
+        // Given back its own memory with another size, it is resized
+        // where it is: what it held stays, and each new element is zero.
+        "v . resize ( ( ( n as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize , 0i32 ) ;",
+        "room = room . wrapping_mul ( 2u64 ) ; bytes . resize ( room as usize , 0u8 ) ;",
+        "bytes . resize ( used as usize , 0u8 ) ;",
+        "fn stretch ( mut v : Vec < i32 > , mut n : i32 ) -> i64",
+        "v . resize ( ( ( n . wrapping_add ( 1i32 ) as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize , 0i32 ) ;",
+        "stretch ( three , 3i32 )",
+        // Resized into another variable: as it was.
+        "unsafe fn renamed ( mut n : i32 ) -> i64",
+        "let mut w : * mut u8 = unsafe { sys :: realloc ( v , ( n as u64 ) . wrapping_mul ( 4u64 ) ) } ;",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
-    for safe in ["squares", "zeroed", "iota", "consume", "fixed"] {
+    for safe in [
+        "squares", "zeroed", "iota", "consume", "fixed", "grown", "doubling", "stretch",
+    ] {
         assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
     }
 }

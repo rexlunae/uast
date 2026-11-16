@@ -998,6 +998,33 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            ExpressionKind::Resize {
+                place,
+                count,
+                value,
+            } => {
+                let ty = self.place(place, expression.span)?;
+                let element = match self.access(ty, expression.span) {
+                    Some((target, Hold::Owned, false)) if place.path.is_empty() => self.run(target),
+                    _ => None,
+                };
+                match element {
+                    Some(element) => self.expect(value, element),
+                    None => {
+                        self.error(
+                            expression.span,
+                            "only a variable that owns a run, and always holds one, is resized",
+                        );
+                        self.expression(value);
+                    }
+                }
+                if let Some(counted) = self.expression(count)
+                    && !matches!(counted, T::Fixed { .. })
+                {
+                    self.error(count.span, "a count is a fixed integer");
+                }
+                Some(T::Unit)
+            }
             ExpressionKind::Repeat { value, count, .. } => {
                 self.error(
                     expression.span,
@@ -1384,6 +1411,7 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Target { .. }
         | ExpressionKind::Own { .. }
         | ExpressionKind::Repeat { .. }
+        | ExpressionKind::Resize { .. }
         | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }

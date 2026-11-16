@@ -2319,3 +2319,159 @@ fn an_owner_holds_a_run_it_made() {
         "{errors:?}"
     );
 }
+
+/// The owner of a run gives it another count of elements where it is: the
+/// first stay as they were and each new one is the value given. It is
+/// `resize` on a `Vec` in Rust, and in the evaluator one block still,
+/// which ends when the owner does and is indexed within its new count.
+#[test]
+fn an_owner_resizes_the_run_it_holds() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let read = ValueType::Reference(TypeId(2));
+    let element = |root: &str, index: Expression| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name(root)),
+            })),
+            index: Box::new(index),
+        })
+    };
+    let resize = |root: &str, count: Expression, value: Expression| Statement::Evaluate {
+        value: e(ExpressionKind::Resize {
+            place: Place {
+                root: root.into(),
+                path: vec![],
+            },
+            count: Box::new(count),
+            value: Box::new(value),
+        }),
+    };
+    let last = function(
+        "last",
+        &[("xs", read), ("n", I32)],
+        I32,
+        vec![ret(element(
+            "xs",
+            binary(BinaryOp::Subtract, name("n"), int(1, 32)),
+        ))],
+    );
+    // What is read once the run has one element left.
+    let grown = |after: i64| {
+        function(
+            "grown",
+            &[("n", I32)],
+            I32,
+            vec![
+                bind(
+                    "v",
+                    owner,
+                    e(ExpressionKind::Own {
+                        value: Box::new(e(ExpressionKind::Repeat {
+                            value: Box::new(int(4, 32)),
+                            count: Box::new(int(2, 32)),
+                            value_type: run,
+                        })),
+                        value_type: owner,
+                    }),
+                ),
+                Statement::Set {
+                    place: Place {
+                        root: "v".into(),
+                        path: vec![Projection::Target, Projection::Index(int(1, 32))],
+                    },
+                    value: int(30, 32),
+                    span: Span::EMPTY,
+                },
+                resize("v", name("n"), int(7, 32)),
+                bind(
+                    "r",
+                    I32,
+                    add(
+                        add(element("v", int(0, 32)), element("v", int(1, 32))),
+                        call(
+                            "last",
+                            vec![
+                                e(ExpressionKind::Borrow {
+                                    place: Place {
+                                        root: "v".into(),
+                                        path: vec![Projection::Target],
+                                    },
+                                    value_type: read,
+                                }),
+                                name("n"),
+                            ],
+                        ),
+                    ),
+                ),
+                resize("v", int(1, 32), int(0, 32)),
+                ret(add(name("r"), element("v", int(after, 32)))),
+            ],
+        )
+    };
+    let program = |after: i64| Program {
+        functions: vec![
+            last.clone(),
+            grown(after),
+            function("run", &[], I32, vec![ret(call("grown", vec![int(5, 32)]))]),
+        ],
+        types: vec![
+            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    let built = program(0);
+    built.check().expect("checks");
+    // 4 and 30 stay, the last of five is a new 7, and the 4 is still first.
+    assert_eq!(evaluated(&built), 45);
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before.live_blocks());
+    let (status, main) = compiled(&built, "resized_run");
+    assert_eq!(status, 45, "{main}");
+    for expected in [
+        "v . resize ( n as usize , 7i32 ) ;",
+        "v . resize ( 1i32 as usize , 0i32 ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // An element past the new count is not there to read.
+    let mut past = program(1);
+    past.check().expect("checks");
+    past.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    assert!(interpreter.run(past).is_err());
+
+    // Only an owner of a run is resized, not what borrows one.
+    let mut borrowed = program(0);
+    borrowed.functions[0]
+        .body
+        .insert(0, resize("xs", int(1, 32), int(0, 32)));
+    let errors = borrowed.check().expect_err("a borrowed run resized");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("only a variable that owns a run")),
+        "{errors:?}"
+    );
+}

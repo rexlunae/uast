@@ -280,6 +280,11 @@ impl Inference {
             | ExpressionKind::Own { value_type, .. }
             | ExpressionKind::Repeat { value_type, .. }
             | ExpressionKind::Borrow { value_type, .. } => Some(self.var(Some(*value_type))),
+            ExpressionKind::Resize { count, value, .. } => {
+                self.expression(count);
+                self.expression(value);
+                Some(self.var(Some(ValueType::Unit)))
+            }
             ExpressionKind::New { value_type, fields } => {
                 for (_, value) in fields {
                     self.expression(value);

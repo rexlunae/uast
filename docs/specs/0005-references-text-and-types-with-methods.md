@@ -477,7 +477,7 @@ the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
 
-### 2.4 Views (tranche 3: borrowed views and owned runs implemented; growth proposed)
+### 2.4 Views (tranche 3, implemented)
 
 A pointer used to reach *several* values of one type, one after another,
 is a reference to a **run**: `TypeDefinition::Run { element }`, as many
@@ -537,8 +537,8 @@ arguments over the element's size.
 call that ends the run it is passed and returns one of `size` bytes whose
 first elements are those of the old one. Where its result is assigned to
 the variable it was passed (`p = resize(p, bytes)`), the owned run is
-resized in place: `Statement`-level intent `Resize`, `Vec::resize` in
-Rust, new elements zero. Any other use of the result (bound to another
+resized in place: the intent `ExpressionKind::Resize { place, count,
+value }`, `Vec::resize` in Rust, new elements zero. Any other use of the result (bound to another
 variable, tested before it replaces the first) is not followed, and the
 variable stays an address.
 
@@ -583,6 +583,28 @@ which is what `vec![zero; count]` does, since every file the crate
 renders is parsed again and a macro's arguments do not parse as
 expressions. Not followed, and left an address: a run stored into a
 record's field, and one whose elements hold owners.
+
+**As built (c).** An assignment `v = resize(v, bytes)`, where `resize`
+has the role `MemoryRole::Resizes` and is given the variable itself, no
+longer counts as an assignment of `v`: when `v` is an owner of a run
+that stands (a variable, or a parameter that takes one), the statement
+becomes `Resize` of `v` to the bytes asked for over the element's size,
+each new element zero. The source left the new bytes unspecified and
+reading them undefined, so zero is one of the values it allowed. A
+resize that fails stops the program, as an allocation that fails does
+(§2.3), where the source would have been given null; asking for no
+bytes leaves an empty run. In the evaluator the block is replaced by
+one of the new size that keeps its holder and what it held. What stays
+an address: an owner of one value that is resized (`Assigned`), one that
+may hold nothing (`Assigned`: the call would then allocate, which a
+resize of a run that is not there does not say), one resized after its
+release (`Released`), and any pointer whose resized memory goes to
+another variable (`w = resize(v, n)`, where `v` `Escapes`), which
+includes the common test of the result before it replaces the first.
+A variable that is also assigned anything else is, as before, no
+candidate at all. Addresses of elements taken before a resize are
+indices after the rewrite, so they reach the resized run where the
+source's would have dangled.
 
 ### 2.4b Terminated text (tranche 4, proposed)
 

@@ -837,6 +837,28 @@ impl Lowerer<'_> {
             }
             K::Zero(ty) => self.zero(*ty)?,
             K::Repeat { .. } => bail!("a run is made only where an owner takes it"),
+            // `v.resize(count as usize, value)`.
+            K::Resize {
+                place,
+                count,
+                value,
+            } => {
+                let (owner, _, ty) = self.place(place, e.span)?;
+                let Some(element) = self.run_of(ty)? else {
+                    bail!("{ty:?} is not an owner of a run");
+                };
+                let each = match &value.kind {
+                    K::Zero(ty) => match self.plain_zero(*ty)? {
+                        Some(zero) => zero,
+                        None => self.expression(value)?,
+                    },
+                    _ => self.expression(value)?,
+                };
+                if self.program.holds_owner(element) {
+                    bail!("a run whose elements hold owners is not resized here");
+                }
+                method(owner, "resize", vec![self.index(count)?, each])
+            }
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;
                 let Some((_, _, nullable)) = self.access(ty)? else {
@@ -1034,6 +1056,11 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Target { reference } => mentions(reference, name),
         K::Own { value, .. } => mentions(value, name),
         K::Repeat { value, count, .. } => mentions(value, name) || mentions(count, name),
+        K::Resize {
+            place,
+            value,
+            count,
+        } => place.root == name || mentions(value, name) || mentions(count, name),
         K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {

@@ -159,7 +159,7 @@ pub(crate) fn allocated_bytes(
         MemoryRole::AllocatesZeroed { count, size } => {
             constant(*count)?.checked_mul(constant(*size)?)?
         }
-        MemoryRole::Releases { .. } => return None,
+        MemoryRole::Releases { .. } | MemoryRole::Resizes { .. } => return None,
     };
     arguments.iter().all(literal).then_some(bytes)
 }
@@ -172,20 +172,7 @@ pub(crate) fn allocated_run(
     function: &str,
     arguments: &[Expression],
 ) -> Option<Expression> {
-    let wide = ValueType::Fixed {
-        bits: 64,
-        signedness: crate::Signedness::Unsigned,
-    };
-    let sized = |index: usize| {
-        let argument = arguments.get(index)?;
-        Some(Expression::new(
-            K::Convert {
-                to: wide,
-                value: Box::new(argument.clone()),
-            },
-            argument.span,
-        ))
-    };
+    let sized = |index: usize| arguments.get(index).map(wide);
     let (bytes, counted) = match roles.get(function)? {
         MemoryRole::Allocates { size } => (sized(*size)?, vec![*size]),
         MemoryRole::AllocatesZeroed { count, size } => {
@@ -203,13 +190,57 @@ pub(crate) fn allocated_run(
                 vec![*count, *size],
             )
         }
-        MemoryRole::Releases { .. } => return None,
+        MemoryRole::Releases { .. } | MemoryRole::Resizes { .. } => return None,
     };
     arguments
         .iter()
         .enumerate()
         .all(|(index, argument)| counted.contains(&index) || literal(argument))
         .then_some(bytes)
+}
+
+/// A number of bytes, as the `u64` a count is worked out in.
+fn wide(bytes: &Expression) -> Expression {
+    Expression::new(
+        K::Convert {
+            to: ValueType::Fixed {
+                bits: 64,
+                signedness: crate::Signedness::Unsigned,
+            },
+            value: Box::new(bytes.clone()),
+        },
+        bytes.span,
+    )
+}
+
+/// The bytes the call `value` asks for, as a `u64`, when it is a call of
+/// a function that resizes, given the variable `name` itself as the
+/// memory to resize: with the argument that says how many, as it is
+/// written. Its other arguments are literals.
+pub(crate) fn resized<'a>(
+    roles: &BTreeMap<String, MemoryRole>,
+    name: &str,
+    value: &'a Expression,
+) -> Option<(Expression, &'a Expression)> {
+    let K::Call {
+        function,
+        arguments,
+    } = &value.kind
+    else {
+        return None;
+    };
+    let Some(MemoryRole::Resizes { pointer, size }) = roles.get(function) else {
+        return None;
+    };
+    let given = arguments.get(*pointer)?;
+    let bytes = arguments.get(*size)?;
+    (matches!(&given.kind, K::Name(given) if given == name)
+        && pointer != size
+        && arguments
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| index == *pointer || index == *size || literal(argument)))
+    .then(|| (wide(bytes), bytes))
 }
 
 /// Whether `e` is a literal, or a literal converted to another type, so

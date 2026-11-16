@@ -202,6 +202,17 @@ pub enum ExpressionKind {
         count: Box<Expression>,
         value_type: ValueType,
     },
+    /// Gives the run the owner in the variable `place` holds `count`
+    /// elements (a fixed integer, taken as unsigned): the first are those
+    /// it had, as many as both counts allow, and each new one is `value`.
+    /// It gives no value. It is what growing or shrinking an allocation
+    /// in place is in C, `SetLength` in Pascal, `resize` on a C++ vector
+    /// and on a Rust `Vec`.
+    Resize {
+        place: Place,
+        count: Box<Expression>,
+        value: Box<Expression>,
+    },
     /// The owner the variable `place` holds, taken out of it: the variable
     /// holds nothing after, and is not used again. Evaluated for nothing
     /// else, it ends the life of the value there: what a release is in C

@@ -503,6 +503,53 @@ impl Lowering {
             },
             // A move evaluated for nothing ends the life of the owner, so
             // its block goes with it, there and not when its frame ends.
+            // The run moves to a block of the new count, which the owner
+            // then holds as it held the old one.
+            S::Evaluate { value } if matches!(value.kind, K::Resize { .. }) => {
+                let span = value.span;
+                let K::Resize {
+                    place,
+                    count,
+                    value: each,
+                } = &value.kind
+                else {
+                    return vec![];
+                };
+                let element = match self.variable(&place.root) {
+                    Some(Variable::Value(ty)) if place.path.is_empty() => {
+                        match self.access_target(ty) {
+                            Some(ValueType::Aggregate(id)) => match self.shape.definition(id) {
+                                Some(TypeDefinition::Run { element }) => Some(*element),
+                                _ => None,
+                            },
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(element) = element else {
+                    return vec![S::Evaluate {
+                        value: unsupported("a resize of what is not an owner of a run", span),
+                    }];
+                };
+                let held = name(&self.runtime(&place.root), span);
+                let (count, _, _) = self.expression(count);
+                let (each, _, _) = self.expression(each);
+                let (size, align) = self.layout(element);
+                let kind = match self.scalar(element) {
+                    Some(kind) => kind.name(),
+                    None => format!("c{size}"),
+                };
+                S::Assign {
+                    name: self.runtime(&place.root),
+                    value: call(
+                        O::Resize,
+                        vec![held, count, int(size), int(align), string(&kind), each],
+                        span,
+                    ),
+                    span,
+                }
+            }
             S::Evaluate { value } if is_release(&value) => {
                 let (address, _, _) = self.released(&value).expect("just checked for it");
                 S::Evaluate {
@@ -1102,6 +1149,7 @@ impl Lowering {
                     false,
                 )
             }
+            K::Resize { .. } => (unsupported("a resize used for a value", span), None, false),
             K::Repeat { .. } => (
                 unsupported("a run made where no owner takes it", span),
                 None,
@@ -1558,7 +1606,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Assign { value, .. } => each(value),
-        K::Repeat { value, count, .. } => {
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
             each(value);
             each(count);
         }

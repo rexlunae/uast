@@ -385,6 +385,7 @@ impl Emitter {
             | ExpressionKind::Target { .. }
             | ExpressionKind::Own { .. }
             | ExpressionKind::Repeat { .. }
+            | ExpressionKind::Resize { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

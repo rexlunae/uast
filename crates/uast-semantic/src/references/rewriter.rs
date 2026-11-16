@@ -1,4 +1,4 @@
-use super::slots::{Owning, allocated_run, read, stored};
+use super::slots::{Owning, allocated_run, read, resized, stored};
 use super::{
     Candidate, CandidateKind, FunctionFacts, Indexed, children_mut, element_part, is_null, resolve,
 };
@@ -122,6 +122,20 @@ impl Rewriter<'_> {
                         value.kind = K::Zero(ty);
                     }
                     out.push(statement);
+                    continue;
+                }
+                // The owner given back its own memory, resized, holds its
+                // run with that many elements.
+                Statement::Assign {
+                    ref name,
+                    ref value,
+                    span,
+                } if self.resizes(name, value).is_some() => {
+                    if let Some(value) = self.resizes(name, value) {
+                        out.push(Statement::Evaluate {
+                            value: Expression::new(value, span),
+                        });
+                    }
                     continue;
                 }
                 // The call that released what the owner holds moves it out
@@ -263,13 +277,40 @@ impl Rewriter<'_> {
         else {
             return None;
         };
-        let mut bytes = allocated_run(self.roles, function, arguments)?;
+        let bytes = allocated_run(self.roles, function, arguments)?;
+        Some((self.elements(bytes, element)?, run))
+    }
+
+    /// The resize of the run the owner `name` holds that assigning it
+    /// `value` is, when `name` is an owner of a run that stands and
+    /// `value` a call that resizes what it holds.
+    fn resizes(&self, name: &str, value: &Expression) -> Option<K> {
+        let (candidate, offset) = self.facts.origins.get(name).copied()?;
+        let found = &self.candidates[candidate];
+        if !(found.live() && found.owns() && found.several && found.name == name && offset == 0) {
+            return None;
+        }
+        let element = found.target?;
+        let (bytes, _) = resized(self.roles, name, value)?;
+        Some(K::Resize {
+            place: Place {
+                root: name.to_string(),
+                path: vec![],
+            },
+            count: Box::new(self.elements(bytes, element)?),
+            value: Box::new(Expression::new(K::Zero(element), value.span)),
+        })
+    }
+
+    /// How many `element`s `bytes` bytes hold, as the program computes
+    /// the bytes.
+    fn elements(&self, mut bytes: Expression, element: ValueType) -> Option<Expression> {
         self.expression(&mut bytes);
         let size = self.program.layout(element)?.size;
-        let span = value.span;
+        let span = bytes.span;
         if size == 1 {
             // Every byte is an element.
-            return Some((bytes, run));
+            return Some(bytes);
         }
         let each = Expression::new(
             K::Literal(Literal::Fixed {
@@ -279,16 +320,13 @@ impl Rewriter<'_> {
             }),
             span,
         );
-        Some((
-            Expression::new(
-                K::Binary {
-                    op: BinaryOp::Divide,
-                    left: Box::new(bytes),
-                    right: Box::new(each),
-                },
-                span,
-            ),
-            run,
+        Some(Expression::new(
+            K::Binary {
+                op: BinaryOp::Divide,
+                left: Box::new(bytes),
+                right: Box::new(each),
+            },
+            span,
         ))
     }
 

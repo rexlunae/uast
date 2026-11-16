@@ -635,6 +635,16 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 }
             }
         }
+        // What is resized always holds a run: one that may hold nothing
+        // would be given one by the call, which a resize does not do.
+        for candidate in &mut candidates {
+            if candidate.live()
+                && candidate.nullable
+                && candidate.uses.contains(&PointerUse::Resize)
+            {
+                fell |= candidate.kill(FallbackReason::Assigned);
+            }
+        }
         if !fell {
             break;
         }
@@ -1196,7 +1206,10 @@ fn refuted(
                 if giving.contains_key(&program.functions[candidate.function].name) => {}
             PointerUse::Returned => return Some(FallbackReason::Escapes),
             PointerUse::Release => return Some(FallbackReason::Escapes),
-            PointerUse::Assigned => return Some(FallbackReason::Assigned),
+            // The owner of a run holds the run still, with another count
+            // of elements.
+            PointerUse::Resize if candidate.owns() && candidate.several => {}
+            PointerUse::Resize | PointerUse::Assigned => return Some(FallbackReason::Assigned),
             PointerUse::Escape => return Some(FallbackReason::Escapes),
         }
     }
@@ -1501,7 +1514,7 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
-        K::Repeat { value, count, .. } => vec![value, count],
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => vec![value, count],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter().collect(),
         K::CallAddress {
@@ -1530,7 +1543,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
-        K::Repeat { value, count, .. } => vec![value, count],
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => vec![value, count],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter_mut().collect(),
         K::CallAddress {

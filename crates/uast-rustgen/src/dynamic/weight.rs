@@ -126,7 +126,7 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Field { value, .. }
         | K::Length { value, .. }
         | K::Assign { value, .. } => visit(value),
-        K::Repeat { value, count, .. } => {
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
             visit(value);
             visit(count);
         }

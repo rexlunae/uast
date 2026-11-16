@@ -58,7 +58,10 @@ pub(crate) enum PointerUse {
     Lend { callee: String, index: usize },
     /// Compares it with the null pointer.
     NullTest,
-    /// Assigns the variable.
+    /// Assigns the variable what a call of a function that resizes gives
+    /// for the memory the variable was the address of.
+    Resize,
+    /// Assigns the variable anything else.
     Assigned,
     /// Anything else.
     Escape,

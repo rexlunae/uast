@@ -31,7 +31,8 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
         ExpressionKind::Convert { value, .. } => each(value, visit),
         ExpressionKind::Target { reference } => each(reference, visit),
         ExpressionKind::Own { value, .. } => each(value, visit),
-        ExpressionKind::Repeat { value, count, .. } => {
+        ExpressionKind::Repeat { value, count, .. }
+        | ExpressionKind::Resize { value, count, .. } => {
             each(value, visit);
             each(count, visit);
         }
@@ -192,6 +193,7 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
                 | ExpressionKind::Target { .. }
                 | ExpressionKind::Own { .. }
                 | ExpressionKind::Repeat { .. }
+                | ExpressionKind::Resize { .. }
                 | ExpressionKind::Move { .. }
                 | ExpressionKind::Borrow { .. }
                 | ExpressionKind::New { .. }
@@ -285,6 +287,9 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
         ExpressionKind::Target { reference } => substitute(reference, name, value),
         ExpressionKind::Own { value: owned, .. } => substitute(owned, name, value),
         ExpressionKind::Repeat {
+            value: each, count, ..
+        }
+        | ExpressionKind::Resize {
             value: each, count, ..
         } => {
             substitute(each, name, value);

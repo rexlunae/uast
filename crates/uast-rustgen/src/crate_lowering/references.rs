@@ -65,7 +65,9 @@ fn calls(e: &Expression) -> bool {
         K::Load { address, .. } => calls(address),
         K::Target { reference } => calls(reference),
         K::Own { value, .. } => calls(value),
-        K::Repeat { value, count, .. } => calls(value) || calls(count),
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
+            calls(value) || calls(count)
+        }
         K::Index { value, index } => calls(value) || calls(index),
         K::Record { fields, .. } | K::New { fields, .. } => fields.iter().any(|(_, v)| calls(v)),
         K::Array { elements, .. } => elements.iter().any(|(_, v)| calls(v)),

@@ -201,6 +201,7 @@ impl<'a> Simplifier<'a> {
             ExpressionKind::Borrow { value_type, .. }
             | ExpressionKind::Own { value_type, .. }
             | ExpressionKind::Repeat { value_type, .. } => Some(*value_type),
+            ExpressionKind::Resize { .. } => Some(ValueType::Unit),
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
             | ExpressionKind::Move { .. }
@@ -344,6 +345,7 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Target { .. }
             | ExpressionKind::Own { .. }
             | ExpressionKind::Repeat { .. }
+            | ExpressionKind::Resize { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

@@ -304,6 +304,7 @@ impl<'a> Lowerer<'a> {
             K::Borrow { value_type, .. }
             | K::Own { value_type, .. }
             | K::Repeat { value_type, .. } => *value_type,
+            K::Resize { .. } => ValueType::Unit,
             K::Move { place } => self.place(place, e.span)?.2,
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;
@@ -735,6 +736,7 @@ impl<'a> Lowerer<'a> {
             | K::Target { .. }
             | K::Own { .. }
             | K::Repeat { .. }
+            | K::Resize { .. }
             | K::Move { .. }
             | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,

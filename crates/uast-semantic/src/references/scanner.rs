@@ -1,4 +1,4 @@
-use super::slots::{Owning, allocated_bytes, allocated_run, slot_at, slot_read, stored};
+use super::slots::{Owning, allocated_bytes, allocated_run, resized, slot_at, slot_read, stored};
 use super::{
     ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, ReturnSource,
     children, is_null, offset_of, overlaps, place_type, reordered, within,
@@ -53,8 +53,12 @@ impl Scanner<'_> {
                         self.facts.types.insert(name.clone(), *ty);
                     }
                 }
-                Statement::Assign { name, .. } => {
-                    assigned.insert(name.clone());
+                // A variable given back its own memory, resized, holds
+                // one allocation throughout.
+                Statement::Assign { name, value, .. } => {
+                    if self.resizes(name, value).is_none() {
+                        assigned.insert(name.clone());
+                    }
                 }
                 Statement::Label { .. } => self.labels = true,
                 Statement::ForEach { .. }
@@ -199,10 +203,24 @@ impl Scanner<'_> {
                     }
                 }
                 Statement::Assign { name, value, .. } => {
-                    if let Some((candidate, _)) = self.facts.origins.get(name).copied() {
-                        self.note(candidate, PointerUse::Assigned);
+                    let origin = self.facts.origins.get(name).copied();
+                    let bytes = self.resizes(name, value).filter(|_| {
+                        !assigned.contains(name)
+                            && origin.is_some_and(|(candidate, offset)| {
+                                offset == 0 && self.candidates[candidate].name == *name
+                            })
+                    });
+                    match (origin, bytes) {
+                        (Some((candidate, _)), Some(bytes)) => {
+                            self.note(candidate, PointerUse::Resize);
+                            self.expression(bytes);
+                        }
+                        (Some((candidate, _)), None) => {
+                            self.note(candidate, PointerUse::Assigned);
+                            self.expression(value);
+                        }
+                        (None, _) => self.expression(value),
                     }
-                    self.expression(value);
                 }
                 Statement::Set { place, value, .. } => {
                     self.place(place);
@@ -532,6 +550,18 @@ impl Scanner<'_> {
         allocated_run(&self.claims.roles, function, arguments)
             .filter(|_| !self.program.holds_owner(target))
             .map(|_| (target, None, true))
+    }
+
+    /// The argument that says how many bytes, when `value` is a call of a
+    /// function that resizes, given the variable `name` itself.
+    fn resizes<'e>(&self, name: &str, value: &'e Expression) -> Option<&'e Expression> {
+        let K::Call { function, .. } = &value.kind else {
+            return None;
+        };
+        if self.defined.contains(function.as_str()) {
+            return None;
+        }
+        resized(&self.claims.roles, name, value).map(|(_, bytes)| bytes)
     }
 
     /// The owner `value` releases, when it is a call of a function that

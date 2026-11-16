@@ -60,6 +60,10 @@ pub(crate) enum Operation {
     Element,
     /// A new block of a count of elements, each one value.
     Repeat,
+    /// Moves a run to a new block of a count of elements, held as the old
+    /// one was, which ends: the elements both have are kept, and each new
+    /// one is one value.
+    Resize,
     /// Opens a frame for the blocks a function or a loop's iteration
     /// makes; gives the depth below it.
     Enter,
@@ -134,7 +138,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 56] = [
+    const ALL: [Self; 57] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -161,6 +165,7 @@ impl Operation {
         Self::Index,
         Self::Element,
         Self::Repeat,
+        Self::Resize,
         Self::Enter,
         Self::Depth,
         Self::Leave,
@@ -222,6 +227,7 @@ impl Operation {
             Self::Index => "index",
             Self::Element => "element",
             Self::Repeat => "repeat",
+            Self::Resize => "resize",
             Self::Enter => "enter",
             Self::Depth => "depth",
             Self::Leave => "leave",

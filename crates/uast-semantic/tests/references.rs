@@ -1233,3 +1233,165 @@ fn an_allocation_of_a_count_of_values_owns_a_run() {
         )
     );
 }
+
+/// An owner of a run assigned what the function that resizes gives for
+/// its own memory holds the run still, with another count of elements:
+/// the assignment is a resize of the run where it is. The function is
+/// whichever the program's language has, by its role, and takes its
+/// arguments in whatever order it does.
+#[test]
+fn a_resized_allocation_resizes_the_run_it_owns() {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let wide = |value: u64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: value.to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    let enlarged = || {
+        assign(
+            "v",
+            call(
+                "enlarge",
+                vec![binary(BinaryOp::Multiply, name("m"), wide(4)), name("v")],
+            ),
+        )
+    };
+    let written = || {
+        store(
+            add(name("v"), binary(BinaryOp::Multiply, name("i"), wide(4))),
+            int(9, 32),
+        )
+    };
+    let ended = || {
+        vec![
+            bind("r", I32, load(I32, add(name("v"), int(4, 64)))),
+            evaluate(call("dispose", vec![name("v")])),
+            ret(name("r")),
+        ]
+    };
+    let inferred = |bytes: Expression, rest: Vec<Statement>| {
+        let mut body = vec![bind("v", POINTER, call("obtain", vec![bytes]))];
+        body.extend(rest);
+        let declared = |n: &str, parameters: &[ValueType], returns: ValueType| Declaration {
+            name: n.into(),
+            parameters: parameters
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| Parameter::new(format!("a{index}"), *ty, Span::EMPTY))
+                .collect(),
+            return_type: returns,
+            span: Span::EMPTY,
+            kind: DeclarationKind::Function,
+        };
+        let mut program = Program {
+            functions: vec![function(
+                "f",
+                &[("n", u64_), ("m", u64_), ("i", u64_)],
+                I32,
+                body,
+            )],
+            declarations: vec![
+                declared("obtain", &[u64_], POINTER),
+                declared("enlarge", &[u64_, POINTER], POINTER),
+                declared("dispose", &[POINTER], ValueType::Unit),
+            ],
+            ..Program::default()
+        };
+        program
+            .claims
+            .locals
+            .entry("f".into())
+            .or_default()
+            .insert("v".into(), I32);
+        for (function, role) in [
+            ("obtain", MemoryRole::Allocates { size: 0 }),
+            (
+                "enlarge",
+                MemoryRole::Resizes {
+                    pointer: 1,
+                    size: 0,
+                },
+            ),
+            ("dispose", MemoryRole::Releases { pointer: 0 }),
+        ] {
+            program.claims.roles.insert(function.into(), role);
+        }
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+    let several = || binary(BinaryOp::Multiply, name("n"), wide(4));
+
+    let mut rest = vec![enlarged(), written()];
+    rest.extend(ended());
+    let (program, fallbacks) = inferred(several(), rest);
+    assert_eq!(fallbacks, vec![]);
+    let body = &program.functions[0].body;
+    let Statement::Evaluate { value } = &body[1] else {
+        panic!("a resize: {:?}", body[1]);
+    };
+    let ExpressionKind::Resize {
+        place,
+        count,
+        value: each,
+    } = &value.kind
+    else {
+        panic!("a resize: {value:?}");
+    };
+    assert_eq!((place.root.as_str(), place.path.len()), ("v", 0));
+    assert_eq!(each.kind, ExpressionKind::Zero(I32));
+    // As many as the bytes asked for hold: `(m * 4) / 4`.
+    assert!(
+        matches!(&count.kind, ExpressionKind::Binary { op: BinaryOp::Divide, left, right }
+            if matches!(&left.kind, ExpressionKind::Convert { value, .. }
+                if matches!(&value.kind, ExpressionKind::Binary { op: BinaryOp::Multiply, left, .. }
+                    if matches!(&left.kind, ExpressionKind::Name(n) if n == "m")))
+                && right.kind == wide(4).kind),
+        "{count:?}"
+    );
+    assert!(
+        matches!(&body[2], Statement::Set { place, .. } if place.root == "v"),
+        "{:?}",
+        body[2]
+    );
+
+    // Room for one value is an owner of one, which has no count to change.
+    let mut rest = vec![enlarged()];
+    rest.extend(ended());
+    let (program, fallbacks) = inferred(wide(4), rest);
+    assert_eq!(reasons(&fallbacks, "f"), vec![FallbackReason::Assigned]);
+    assert_eq!(program.functions[0].body[1], enlarged());
+
+    // Assigned anything else as well, it does not hold one run throughout.
+    let mut rest = vec![
+        enlarged(),
+        assign("v", call("obtain", vec![wide(8)])),
+        written(),
+    ];
+    rest.extend(ended());
+    let (program, _) = inferred(several(), rest);
+    assert_eq!(program.functions[0].body[1], enlarged());
+    assert_eq!(program.functions[0].body[3], written());
+
+    // Resized once it is released: the release is not its last use.
+    let (_, fallbacks) = inferred(
+        several(),
+        vec![
+            evaluate(call("dispose", vec![name("v")])),
+            enlarged(),
+            ret(int(0, 32)),
+        ],
+    );
+    assert_eq!(reasons(&fallbacks, "f"), vec![FallbackReason::Released]);
+}
