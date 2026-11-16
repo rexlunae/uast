@@ -166,6 +166,10 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
             format!("{{{}}}", parts.join(", "))
         }
         Value::Function(c) => format!("<function {}>", c.name()),
+        // Python's own types print as classes do.
+        Value::Native(n) if crate::library::builtins::is_builtin_type(n) => {
+            format!("<class '{}'>", n.name)
+        }
         Value::Native(n) => format!("<built-in function {}>", n.name),
         Value::Method(_) => "<bound method>".into(),
         Value::Class(c) => format!("<class '{}'>", c.name),

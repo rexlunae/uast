@@ -1,6 +1,7 @@
 use crate::{
     Arguments, BareHost, Class, Closure, Code, CompiledBlock, CompiledExpression, CompiledHandlers,
-    ErrorKind, Exception, Fault, Flow, Host, Map, ModuleSource, Object, Scope, Value,
+    ErrorKind, Exception, Fault, Flow, Host, Map, ModuleFinder, ModuleSource, Object, Scope,
+    SearchStep, Value,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,6 +17,10 @@ pub struct Interpreter {
     /// The scopes of modules still running, by name, so that a module
     /// imported back while it runs shows what it has bound so far.
     loading: HashMap<String, Rc<Scope>>,
+    /// How many modules of the host's own ([`SearchStep::Own`]) are
+    /// loading now, each inside the one before: while any is, a module is
+    /// looked for by the host alone.
+    own_loading: usize,
     /// The exceptions whose handlers are running, innermost last, for a
     /// `Raise` with no value.
     pub(crate) handling: Vec<Exception>,
@@ -53,6 +58,7 @@ impl Interpreter {
             host: Box::new(host),
             modules: HashMap::new(),
             loading: HashMap::new(),
+            own_loading: 0,
             handling: vec![],
             called: None,
             tracked: vec![],
@@ -214,19 +220,61 @@ impl Interpreter {
 
     /// The module `name`, running it the first time.
     pub fn import(&mut self, name: &str) -> Result<Value, Exception> {
-        if let Some(module) = self.modules.get(name) {
-            if let Some(scope) = self.loading.get(name) {
-                publish(scope, module);
+        if let Some(module) = self.modules.get(name).cloned() {
+            match self.host.bound_module(name) {
+                // The program took it out of the language's table of
+                // modules: it is looked for anew.
+                Some(None) if !self.loading.contains_key(name) => {
+                    self.modules.remove(name);
+                }
+                // The program put another there: that is the module.
+                Some(Some(now)) if !now.same(&module) => {
+                    self.modules.insert(name.to_string(), now.clone());
+                    return Ok(now);
+                }
+                _ => {
+                    if let Some(scope) = self.loading.get(name) {
+                        publish(scope, &module);
+                    }
+                    return Ok(module);
+                }
             }
-            return Ok(module.clone());
         }
+        // Each place of the search in order, until one has the module.
+        // What a module of the host's own imports while it loads is the
+        // host's to find, whatever finders the program has.
+        let mut at = 0;
+        while let Some(step) = match self.own_loading {
+            0 => self.host.search_step(name, at),
+            _ => (at == 0).then_some(SearchStep::Host),
+        } {
+            at += 1;
+            let found = match step {
+                SearchStep::Nothing => None,
+                SearchStep::Host => self.found_by_host(name)?,
+                SearchStep::Own => {
+                    self.own_loading += 1;
+                    let found = self.found_by_host(name);
+                    self.own_loading -= 1;
+                    found?
+                }
+                SearchStep::Program(finder) => self.found_by_program(name, finder)?,
+            };
+            if let Some(module) = found {
+                return Ok(module);
+            }
+        }
+        Err(self.fault(Fault::Module {
+            name: name.to_string(),
+        }))
+    }
+
+    /// The module `name` as the host finds it ([`Host::import`]), bound
+    /// under the name and run, or `None` when the host has none.
+    fn found_by_host(&mut self, name: &str) -> Result<Option<Value>, Exception> {
         let source = match self.host.import(name) {
             Ok(Some(source)) => source,
-            Ok(None) => {
-                return Err(self.fault(Fault::Module {
-                    name: name.to_string(),
-                }));
-            }
+            Ok(None) => return Ok(None),
             Err(message) => {
                 return Err(self.error(ErrorKind::Import, &format!("{name}: {message}")));
             }
@@ -238,7 +286,7 @@ impl Interpreter {
                 }
                 self.modules.insert(name.to_string(), value.clone());
                 self.host.module_bound(name, Some(&value));
-                return Ok(value);
+                return Ok(Some(value));
             }
             ModuleSource::Program(program) => Code::new(program),
             ModuleSource::Compiled(code) => code,
@@ -255,7 +303,34 @@ impl Interpreter {
             e.open = true;
             return Err(e);
         }
-        Ok(module)
+        // What the module's code put in the language's table under its
+        // own name is the module from then on.
+        if let Some(Some(now)) = self.host.bound_module(name)
+            && !now.same(&module)
+        {
+            self.modules.insert(name.to_string(), now.clone());
+            return Ok(Some(now));
+        }
+        Ok(Some(module))
+    }
+
+    /// The module `name` as a finder of the program's gives it, when it
+    /// has one: bound under the name, as a module the host gave is.
+    fn found_by_program(
+        &mut self,
+        name: &str,
+        finder: ModuleFinder,
+    ) -> Result<Option<Value>, Exception> {
+        let asking = self.import(&finder.module)?;
+        let function = self.member(&asking, &finder.function)?;
+        let arguments = Arguments::new(vec![Value::str(name), finder.finder]);
+        let found = self.call(&function, arguments)?;
+        if matches!(found, Value::None) {
+            return Ok(None);
+        }
+        self.modules.insert(name.to_string(), found.clone());
+        self.host.module_bound(name, Some(&found));
+        Ok(Some(found))
     }
 
     /// An exception of `kind`, as the host's language raises it.
@@ -421,6 +496,9 @@ impl Interpreter {
         // A class that makes its objects itself takes what its constructor
         // does not.
         let made_itself = matches!(new, Some(Value::Function(_)));
+        // The class whose constructor runs: this one, or the one the host
+        // says what was made is of.
+        let mut constructs = class.clone();
         let object = match new {
             Some(new) => {
                 let mut given = arguments.clone();
@@ -429,12 +507,18 @@ impl Interpreter {
                 // The constructor runs only on an object of the class.
                 match &made {
                     Value::Object(o) if o.class.derives(class) => made,
-                    _ => return Ok(made),
+                    _ => match self.host.made_by(&made, class) {
+                        Some(own) => {
+                            constructs = own;
+                            made
+                        }
+                        None => return Ok(made),
+                    },
                 }
             }
             None => self.allocate(class),
         };
-        if let Some(constructor) = class.member(&class.constructor) {
+        if let Some(constructor) = constructs.member(&constructs.constructor) {
             let mut arguments = arguments;
             arguments.positional.insert(0, object.clone());
             self.call(&constructor, arguments)?;

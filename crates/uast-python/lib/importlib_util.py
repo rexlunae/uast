@@ -125,8 +125,33 @@ def spec_from_loader(name, loader, *, origin=None, is_package=None):
     return ModuleSpec(name, loader, origin=origin, is_package=is_package)
 
 
+class NamespaceLoader:
+    """The loader of a namespace package: a package with no code of its
+    own, only the directories its modules are searched in."""
+
+    def __init__(self, name, path, path_finder):
+        self._path = path
+
+    def is_package(self, fullname):
+        return True
+
+    def get_source(self, fullname):
+        return ''
+
+    def get_code(self, fullname):
+        return compile('', '<string>', 'exec', dont_inherit=True)
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        pass
+
+
 def module_from_spec(spec):
-    """A new module for `spec`, its code not yet run (exec_module runs it)."""
+    """A new module for `spec`, its code not yet run (exec_module runs it).
+    A module the loader made keeps what it already has of its name, loader,
+    package, path and file, as in CPython."""
     module = None
     if hasattr(spec.loader, "create_module"):
         module = spec.loader.create_module(spec)
@@ -135,15 +160,36 @@ def module_from_spec(spec):
                           "create_module()")
     if module is None:
         module = types.ModuleType(spec.name)
-    module.__spec__ = spec
-    module.__loader__ = spec.loader
-    module.__package__ = spec.parent
+    _set_missing(module, "__name__", spec.name)
+    if spec.loader is None and spec.submodule_search_locations is not None:
+        # A package with no loader is a namespace package: it is given
+        # the loader of one, and a __file__ of None.
+        loader = NamespaceLoader.__new__(NamespaceLoader)
+        loader._path = spec.submodule_search_locations
+        spec.loader = loader
+        module.__file__ = None
+    _set_missing(module, "__loader__", spec.loader)
+    _set_missing(module, "__package__", spec.parent)
+    try:
+        module.__spec__ = spec
+    except AttributeError:
+        pass
     if spec.submodule_search_locations is not None:
-        module.__path__ = spec.submodule_search_locations
-    if spec.has_location and spec.origin is not None:
-        module.__file__ = spec.origin
+        _set_missing(module, "__path__", spec.submodule_search_locations)
+    if spec.has_location:
+        _set_missing(module, "__file__", spec.origin)
         # No bytecode is written here, so a module has no cache file
         # unless its spec names one.
         if spec.cached is not None:
-            module.__cached__ = spec.cached
+            _set_missing(module, "__cached__", spec.cached)
     return module
+
+
+def _set_missing(module, name, value):
+    """Sets an attribute a module does not have yet (or has as None); one
+    that cannot be set is left."""
+    if getattr(module, name, None) is None:
+        try:
+            setattr(module, name, value)
+        except AttributeError:
+            pass

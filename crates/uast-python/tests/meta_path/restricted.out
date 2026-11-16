@@ -1,0 +1,6 @@
+[1, 2]
+['a', 'b', 'c'] ['A', 'B', 'C']
+bytearray(b'abc') b'bc'
+ModuleNotFoundError No module named 'widget'
+widget.py runs
+the file
