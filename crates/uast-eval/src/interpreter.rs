@@ -1,6 +1,6 @@
 use crate::{
     Arguments, BareHost, Class, Closure, Code, CompiledBlock, CompiledExpression, CompiledHandlers,
-    ErrorKind, Exception, Fault, Flow, Host, Map, ModuleSource, Object, Scope, Value,
+    ErrorKind, Exception, Fault, FinderTurn, Flow, Host, Map, ModuleSource, Object, Scope, Value,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -220,9 +220,15 @@ impl Interpreter {
             }
             return Ok(module.clone());
         }
+        if let Some(found) = self.found_by_program(name, FinderTurn::BeforeHost)? {
+            return Ok(found);
+        }
         let source = match self.host.import(name) {
             Ok(Some(source)) => source,
             Ok(None) => {
+                if let Some(found) = self.found_by_program(name, FinderTurn::AfterHost)? {
+                    return Ok(found);
+                }
                 return Err(self.fault(Fault::Module {
                     name: name.to_string(),
                 }));
@@ -256,6 +262,34 @@ impl Interpreter {
             return Err(e);
         }
         Ok(module)
+    }
+
+    /// The module `name` as the program's own finders give it at `turn`,
+    /// when the host says some are asked then
+    /// ([`Host::module_finder`](crate::Host::module_finder)) and they have
+    /// one: bound under the name, as a module the host gave is.
+    fn found_by_program(
+        &mut self,
+        name: &str,
+        turn: FinderTurn,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(finder) = self.host.module_finder(name, turn) else {
+            return Ok(None);
+        };
+        // The module that asks the finders is not found through them, nor
+        // is anything it imports while it is loading.
+        if finder.module == name || self.loading.contains_key(&finder.module) {
+            return Ok(None);
+        }
+        let asking = self.import(&finder.module)?;
+        let function = self.member(&asking, &finder.function)?;
+        let found = self.call(&function, Arguments::new(vec![Value::str(name)]))?;
+        if matches!(found, Value::None) {
+            return Ok(None);
+        }
+        self.modules.insert(name.to_string(), found.clone());
+        self.host.module_bound(name, Some(&found));
+        Ok(Some(found))
     }
 
     /// An exception of `kind`, as the host's language raises it.
@@ -421,6 +455,9 @@ impl Interpreter {
         // A class that makes its objects itself takes what its constructor
         // does not.
         let made_itself = matches!(new, Some(Value::Function(_)));
+        // The class whose constructor runs: this one, or the one the host
+        // says what was made is of.
+        let mut constructs = class.clone();
         let object = match new {
             Some(new) => {
                 let mut given = arguments.clone();
@@ -429,12 +466,18 @@ impl Interpreter {
                 // The constructor runs only on an object of the class.
                 match &made {
                     Value::Object(o) if o.class.derives(class) => made,
-                    _ => return Ok(made),
+                    _ => match self.host.made_by(&made, class) {
+                        Some(own) => {
+                            constructs = own;
+                            made
+                        }
+                        None => return Ok(made),
+                    },
                 }
             }
             None => self.allocate(class),
         };
-        if let Some(constructor) = class.member(&class.constructor) {
+        if let Some(constructor) = constructs.member(&constructs.constructor) {
             let mut arguments = arguments;
             arguments.positional.insert(0, object.clone());
             self.call(&constructor, arguments)?;

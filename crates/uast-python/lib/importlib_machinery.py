@@ -5,6 +5,7 @@ no bytecode or extension module has a loader."""
 import os
 from importlib.abc import FileLoader, SourceLoader
 from importlib.util import ModuleSpec
+from _frozen_importlib import BuiltinImporter, FrozenImporter, PathFinder
 
 SOURCE_SUFFIXES = [".py"]
 BYTECODE_SUFFIXES = []

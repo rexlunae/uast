@@ -126,7 +126,9 @@ def spec_from_loader(name, loader, *, origin=None, is_package=None):
 
 
 def module_from_spec(spec):
-    """A new module for `spec`, its code not yet run (exec_module runs it)."""
+    """A new module for `spec`, its code not yet run (exec_module runs it).
+    A module the loader made keeps what it already has of its name, loader,
+    package, path and file, as in CPython."""
     module = None
     if hasattr(spec.loader, "create_module"):
         module = spec.loader.create_module(spec)
@@ -135,15 +137,29 @@ def module_from_spec(spec):
                           "create_module()")
     if module is None:
         module = types.ModuleType(spec.name)
-    module.__spec__ = spec
-    module.__loader__ = spec.loader
-    module.__package__ = spec.parent
+    _set_missing(module, "__name__", spec.name)
+    _set_missing(module, "__loader__", spec.loader)
+    _set_missing(module, "__package__", spec.parent)
+    try:
+        module.__spec__ = spec
+    except AttributeError:
+        pass
     if spec.submodule_search_locations is not None:
-        module.__path__ = spec.submodule_search_locations
-    if spec.has_location and spec.origin is not None:
-        module.__file__ = spec.origin
+        _set_missing(module, "__path__", spec.submodule_search_locations)
+    if spec.has_location:
+        _set_missing(module, "__file__", spec.origin)
         # No bytecode is written here, so a module has no cache file
         # unless its spec names one.
         if spec.cached is not None:
-            module.__cached__ = spec.cached
+            _set_missing(module, "__cached__", spec.cached)
     return module
+
+
+def _set_missing(module, name, value):
+    """Sets an attribute a module does not have yet (or has as None); one
+    that cannot be set is left."""
+    if getattr(module, name, None) is None:
+        try:
+            setattr(module, name, value)
+        except AttributeError:
+            pass

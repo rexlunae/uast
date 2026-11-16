@@ -540,6 +540,45 @@ pub(crate) fn types() -> Map {
                 "MappingProxyType",
                 native("MappingProxyType", |i, a| arg(i, &a, 0, "mapping")),
             ),
+            // The bases a class statement would use for `bases`: one that
+            // is no class and has `__mro_entries__` gives its own in its
+            // place. With none of those, `bases` itself.
+            (
+                "resolve_bases",
+                native("resolve_bases", |i, a| {
+                    let bases = arg(i, &a, 0, "bases")?;
+                    let given = i.elements(&bases)?;
+                    let mut resolved = vec![];
+                    let mut changed = false;
+                    for base in &given {
+                        let entries = match base {
+                            Value::Class(_) | Value::Native(_) => None,
+                            _ => i.member(base, "__mro_entries__").ok(),
+                        };
+                        match entries {
+                            Some(entries) => {
+                                let given = uast_eval::Arguments::new(vec![bases.clone()]);
+                                let own = i.call(&entries, given)?;
+                                if !matches!(own, Value::Tuple(_)) {
+                                    return Err(fail(
+                                        i,
+                                        ErrorKind::Type,
+                                        "__mro_entries__ must return a tuple",
+                                    ));
+                                }
+                                resolved.extend(i.elements(&own)?);
+                                changed = true;
+                            }
+                            None => resolved.push(base.clone()),
+                        }
+                    }
+                    Ok(if changed {
+                        Value::tuple(resolved)
+                    } else {
+                        bases
+                    })
+                }),
+            ),
             (
                 "ModuleType",
                 native("module", |i, a| {

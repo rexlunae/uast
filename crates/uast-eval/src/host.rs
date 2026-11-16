@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Protocol, Value};
+use crate::{ErrorKind, FinderTurn, ModuleFinder, ModuleSource, Protocol, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -47,6 +47,32 @@ pub trait Host: Any {
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         let _ = module;
         Ok(None)
+    }
+
+    /// The class whose constructor runs on `made`: what a call of `class`
+    /// got from the class's own maker ([`Protocol::New`]) when that is no
+    /// object of `class`. `None`, the default, when it is nothing of the
+    /// class's: the call gives it as it is. A Python class that a call of
+    /// its metaclass made is the metaclass's own.
+    fn made_by(
+        &mut self,
+        made: &Value,
+        class: &std::rc::Rc<crate::Class>,
+    ) -> Option<std::rc::Rc<crate::Class>> {
+        let _ = (made, class);
+        None
+    }
+
+    /// The function of the program's to ask for the module `name` at
+    /// `turn`, when the program has given the language finders of its own
+    /// that are asked then: before the host looks for the module itself
+    /// ([`import`](Self::import)), or after it found none. The interpreter
+    /// imports the module that defines the function, calls it with `name`,
+    /// and takes what it gives for the module unless that is the
+    /// language's null.
+    fn module_finder(&mut self, name: &str, turn: FinderTurn) -> Option<ModuleFinder> {
+        let _ = (name, turn);
+        None
     }
 
     /// Told when module `name` is bound (`Some`, before its code runs) or,

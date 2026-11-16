@@ -823,6 +823,21 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 return Ok(Value::list(names.into_iter().map(Value::str).collect()));
             }
             let o = arg(i, &a, 0, "object")?;
+            // An object whose class has a `__dir__` of its own lists what
+            // that gives, sorted.
+            if let Value::Object(_) = &o
+                && let Some(method) = i.special_member(&o, "__dir__")?
+            {
+                let listed = i.call(&method, Arguments::default())?;
+                let mut listed = i.elements(&listed)?;
+                if listed.iter().all(|name| matches!(name, Value::Str(_))) {
+                    listed.sort_by(|a, b| match (a, b) {
+                        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+                        _ => std::cmp::Ordering::Equal,
+                    });
+                }
+                return Ok(Value::list(listed));
+            }
             let mut names: Vec<String> = Vec::new();
             let mut add = |map: &Map| {
                 for key in map.keys() {
@@ -1750,17 +1765,44 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         given.extend(arguments());
         let mut given = Arguments::new(given);
         given.keywords = a.keywords.clone();
-        i.call(&new, given)?
+        let result = i.call(&new, given)?;
+        // What `__new__` gave is the metaclass's own to go on with only
+        // when it is a class of that metaclass: one it had another
+        // metaclass make (or `type` itself) is left as it was made, as
+        // CPython leaves it.
+        let of_meta = match &result {
+            Value::Class(c) => match c.member("__metaclass__") {
+                Some(Value::Class(own)) => Rc::ptr_eq(&own, &meta) || own.derives(&meta),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !of_meta {
+            return Ok(result);
+        }
+        result
     } else {
         let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
         init_subclass(i, &result, &a.keywords)?;
         result
     };
     if let Value::Class(c) = &result {
-        c.members
-            .borrow_mut()
-            .insert_str("__metaclass__", Value::Class(meta.clone()));
-        if let Some(init @ Value::Function(_)) = meta.member("__init__") {
+        // A class of a metaclass deriving from this one keeps its own.
+        if !matches!(
+            c.members.borrow().get_str("__metaclass__"),
+            Some(Value::Class(_))
+        ) {
+            c.members
+                .borrow_mut()
+                .insert_str("__metaclass__", Value::Class(meta.clone()));
+        }
+        // Its own metaclass's `__init__`, which is this one's or one
+        // deriving from it.
+        let own = match c.members.borrow().get_str("__metaclass__") {
+            Some(Value::Class(own)) => own,
+            _ => meta.clone(),
+        };
+        if let Some(init @ Value::Function(_)) = own.member("__init__") {
             let mut given = vec![result.clone()];
             given.extend(arguments());
             i.call(&init, Arguments::new(given))?;

@@ -63,6 +63,7 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "zlib" => include_str!("../../lib/zlib.py"),
         "zipfile" => include_str!("../../lib/zipfile.py"),
         "importlib.util" => include_str!("../../lib/importlib_util.py"),
+        "_import_finders" => include_str!("../../lib/import_finders.py"),
         "importlib.abc" => include_str!("../../lib/importlib_abc.py"),
         "importlib.machinery" => include_str!("../../lib/importlib_machinery.py"),
         "importlib.metadata" => include_str!("../../lib/importlib_metadata.py"),
