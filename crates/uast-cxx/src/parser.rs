@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod bridge;
+pub(crate) use bridge::BRIDGE_TARGET;
 
 pub type Result<T> = std::result::Result<T, ParseError>;
 
@@ -750,7 +751,7 @@ impl<'t> Parser<'t> {
             let Some(bridges) = self.bridges.get(&path).cloned() else {
                 return Err(self.error(&format!("no cxx bridge was read from {path}")));
             };
-            let body = self.bridge_declarations(&bridges, at);
+            let body = self.bridge_declarations(&path, &bridges, at);
             return Ok(DeclarationKind::Linkage {
                 language: LinkageLanguage::Cxx,
                 body,

@@ -21,6 +21,7 @@ mod bridge_parameter;
 mod bridge_receiver;
 mod bridge_record;
 mod bridge_side;
+mod bridge_target;
 mod bridge_type;
 mod bridge_variant;
 
@@ -37,5 +38,6 @@ pub use bridge_parameter::BridgeParameter;
 pub use bridge_receiver::BridgeReceiver;
 pub use bridge_record::BridgeRecord;
 pub use bridge_side::BridgeSide;
+pub use bridge_target::BridgeTarget;
 pub use bridge_type::BridgeType;
 pub use bridge_variant::BridgeVariant;

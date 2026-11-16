@@ -78,31 +78,8 @@ pub fn run_source_with(
     dependencies: &[Dependency],
     host: RustHost,
 ) -> Result<Finished, Error> {
-    let mut i = Interpreter::new(host);
-    let prelude = lower_crate(
-        &SourceFile {
-            path: "<prelude>/core.rs".into(),
-            text: PRELUDE.into(),
-            owns_directory: true,
-        },
-        &mut |_| None,
-    )?;
-    let module = i
-        .run(prelude)
-        .map_err(|e| Error::new(format!("the prelude: {}", shown(&mut i, &e.value))))?;
-    {
-        let h = rust_host(&mut i);
-        h.prelude = Some(module);
-        h.none = h.prelude_value("None").unwrap_or(Value::None);
-    }
-    let program = {
-        let cfg = rust_host(&mut i).cfg.clone();
-        let mut files = |path: &str| -> Option<String> {
-            let p = PathBuf::from(path);
-            read_text(rust_host(&mut i), &p).ok()
-        };
-        lower_crates(&file, dependencies, &mut files, Some(&cfg))?
-    };
+    let mut i = with_prelude(host)?;
+    let program = lowered(&mut i, &file, dependencies)?;
     let ended = i.run(program).and_then(|module| {
         let main = match &module {
             Value::Map(m) => m.borrow().get_str("main"),
@@ -126,41 +103,7 @@ pub fn run_source_with(
         Err(e) => {
             let value = deref(&e.value);
             if let Some(p) = value.opaque::<Panic>() {
-                // A hook the program set runs in place of the message.
-                // Nothing runs while a panic unwinds here (no `Drop`, no
-                // `catch_unwind`), so it runs as the panic leaves `main`.
-                match rust_host(&mut i).panic_hook.clone() {
-                    Some(hook) => {
-                        let (path, line, col) = panic_place(p, &e.trace, &file);
-                        let made = rust_host(&mut i).prelude_value("__panic_hook_info");
-                        let Some(made) = made else {
-                            return Err(Error::new("the prelude has no panic hook information"));
-                        };
-                        let ran = i
-                            .call(
-                                &made,
-                                Arguments::new(vec![
-                                    Value::str(&p.0),
-                                    Value::str(&path),
-                                    Value::Int(line),
-                                    Value::Int(col),
-                                ]),
-                            )
-                            .and_then(|info| i.call(&hook, Arguments::new(vec![info])));
-                        if let Err(e) = ran {
-                            let shown = shown(&mut i, &e.value);
-                            return Err(Error::new(format!(
-                                "{}: the panic hook, for the panic `{}`: {shown}",
-                                file.path, p.0
-                            )));
-                        }
-                    }
-                    None => {
-                        let place = p.1.as_deref().unwrap_or(&file.path);
-                        let message = format!("thread 'main' panicked at {place}:\n{}\n", p.0);
-                        rust_host(&mut i).out(true, message.as_bytes());
-                    }
-                }
+                panicked(&mut i, p, &e.trace, &file)?;
                 101
             } else if let Some(x) = value.opaque::<Exit>() {
                 x.0
@@ -187,6 +130,86 @@ pub fn run_source_with(
         stdout: std::mem::take(&mut h.stdout),
         stderr: std::mem::take(&mut h.stderr),
     })
+}
+
+/// An interpreter for Rust, with the parts of `core` written in Rust.
+pub(crate) fn with_prelude(host: RustHost) -> Result<Interpreter, Error> {
+    let mut i = Interpreter::new(host);
+    let prelude = lower_crate(
+        &SourceFile {
+            path: "<prelude>/core.rs".into(),
+            text: PRELUDE.into(),
+            owns_directory: true,
+        },
+        &mut |_| None,
+    )?;
+    let module = i
+        .run(prelude)
+        .map_err(|e| Error::new(format!("the prelude: {}", shown(&mut i, &e.value))))?;
+    let h = rust_host(&mut i);
+    h.prelude = Some(module);
+    h.none = h.prelude_value("None").unwrap_or(Value::None);
+    Ok(i)
+}
+
+/// The crate whose root is `file`, lowered with its dependencies, its
+/// module files read through the host.
+pub(crate) fn lowered(
+    i: &mut Interpreter,
+    file: &SourceFile,
+    dependencies: &[Dependency],
+) -> Result<uast_semantic::Program, Error> {
+    let cfg = rust_host(i).cfg.clone();
+    let mut files = |path: &str| -> Option<String> {
+        let p = PathBuf::from(path);
+        read_text(rust_host(i), &p).ok()
+    };
+    lower_crates(file, dependencies, &mut files, Some(&cfg))
+}
+
+/// What a panic leaving the program does: the hook the program set runs,
+/// or the standard error is told where it happened and why. Nothing runs
+/// while a panic unwinds here (no `Drop`, no `catch_unwind`), so it runs
+/// as the panic leaves the program.
+pub(crate) fn panicked(
+    i: &mut Interpreter,
+    p: &Panic,
+    trace: &[(Option<Rc<str>>, u64)],
+    file: &SourceFile,
+) -> Result<(), Error> {
+    match rust_host(i).panic_hook.clone() {
+        Some(hook) => {
+            let (path, line, col) = panic_place(p, trace, file);
+            let made = rust_host(i).prelude_value("__panic_hook_info");
+            let Some(made) = made else {
+                return Err(Error::new("the prelude has no panic hook information"));
+            };
+            let ran = i
+                .call(
+                    &made,
+                    Arguments::new(vec![
+                        Value::str(&p.0),
+                        Value::str(&path),
+                        Value::Int(line),
+                        Value::Int(col),
+                    ]),
+                )
+                .and_then(|info| i.call(&hook, Arguments::new(vec![info])));
+            if let Err(e) = ran {
+                let shown = shown(i, &e.value);
+                return Err(Error::new(format!(
+                    "{}: the panic hook, for the panic `{}`: {shown}",
+                    file.path, p.0
+                )));
+            }
+        }
+        None => {
+            let place = p.1.as_deref().unwrap_or(&file.path);
+            let message = format!("thread 'main' panicked at {place}:\n{}\n", p.0);
+            rust_host(i).out(true, message.as_bytes());
+        }
+    }
+    Ok(())
 }
 
 /// Where a panic was raised: the file, line and column its `panic!`
@@ -216,7 +239,7 @@ fn rust_host(i: &mut Interpreter) -> &mut RustHost {
         .expect("a Rust program runs with the Rust host")
 }
 
-fn shown(i: &mut Interpreter, v: &Value) -> String {
+pub(crate) fn shown(i: &mut Interpreter, v: &Value) -> String {
     match class_name(v) {
         Some(_) => format::debug(i, v, false, 0).unwrap_or_else(|_| "<error>".into()),
         None => format::plain(v),

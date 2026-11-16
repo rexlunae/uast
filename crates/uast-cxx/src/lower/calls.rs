@@ -233,6 +233,10 @@ impl Body<'_, '_> {
                 ));
             }
             None if self.c_linkage(f) => (f, true),
+            // A function Rust defines for a cxx bridge: the one lowered
+            // from the bridge's file, which whatever runs the program
+            // gives the name it is declared under.
+            None if self.bridge_target(f).is_some() => (f, true),
             None => {
                 let spelled = self.p.sema.qualified_spelling(f);
                 let mut e = LowerError::at(
@@ -493,6 +497,18 @@ impl Body<'_, '_> {
     }
 
     /// Whether `f` is declared in an `extern "C"` block or declaration.
+    /// The [`BridgeTarget::symbol`](uast_semantic::bridge::BridgeTarget::symbol)
+    /// of `f` when it is a function Rust defines for a cxx bridge.
+    fn bridge_target(&self, f: EntityId) -> Option<String> {
+        self.p
+            .sema
+            .entity(f)
+            .attributes
+            .iter()
+            .find(|a| a.namespace.as_deref() == Some(crate::parser::BRIDGE_TARGET))
+            .map(|a| a.name.to_string())
+    }
+
     fn c_linkage(&self, f: EntityId) -> bool {
         self.p.sema.c_linkage(f)
     }
@@ -506,7 +522,9 @@ impl Body<'_, '_> {
         callee: &Context,
         at: usize,
     ) -> Result<String> {
-        let name = self.p.sema.entity(f).name.to_string();
+        let name = self
+            .bridge_target(f)
+            .unwrap_or_else(|| self.p.sema.entity(f).name.to_string());
         if self.p.program.declarations.iter().any(|d| d.name == name) {
             return Ok(name);
         }

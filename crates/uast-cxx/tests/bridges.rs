@@ -424,3 +424,170 @@ int main() {
         Ok(8161)
     );
 }
+
+/// A host whose globals are the functions Rust defines for the program's
+/// bridges.
+struct Bridged {
+    globals: HashMap<String, uast_eval::Value>,
+}
+
+impl uast_eval::Host for Bridged {
+    fn global(&mut self, name: &str) -> Option<uast_eval::Value> {
+        self.globals.get(name).cloned()
+    }
+}
+
+/// What `main` of `main.cc` among `files` gives, its calls across bridges
+/// into Rust run in the Rust interpreter: each bridge's file is the root
+/// of its crate.
+fn run_bridged(files: &[(&str, &str)]) -> Result<i128, String> {
+    let unit = parse(files)?;
+    if !unit.errors.is_empty() {
+        return Err(format!("{:?}", unit.errors));
+    }
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").map_err(|e| e.to_string())?;
+    let mut program = lowered.program;
+    program
+        .check()
+        .map_err(|e| format!("does not check: {e:?}"))?;
+    let texts: HashMap<String, String> = files
+        .iter()
+        .map(|(p, s)| (p.to_string(), s.to_string()))
+        .collect();
+    let globals = uast_rust::bridged_functions(
+        &program,
+        &mut |file| {
+            texts.get(file).map(|text| uast_rust::BridgeCrate {
+                root: uast_rust::SourceFile {
+                    path: file.to_string(),
+                    text: text.clone(),
+                    owns_directory: true,
+                },
+                module: vec![],
+                dependencies: vec![],
+            })
+        },
+        Rc::new(uast_rust::RustHost::default),
+    )
+    .map_err(|e| e.to_string())?;
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry,
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(Bridged { globals });
+    let module = interpreter.run(program).map_err(|e| match &e.value {
+        uast_eval::Value::Str(s) => format!("runs: {s}"),
+        other => format!("runs: {other:?}"),
+    })?;
+    let uast_eval::Value::Map(map) = module else {
+        return Err("not a module".into());
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Ok(n),
+        other => Err(format!("main gave {other:?}")),
+    }
+}
+
+const LOGGER: &str = r#"
+use std::sync::atomic::{AtomicI32, Ordering};
+
+#[cxx::bridge(namespace = "logging::internal")]
+mod ffi {
+    extern "Rust" {
+        fn init_rust_logging();
+        fn update_rust_log_level(min_log_level: i32);
+        fn rust_log_level() -> i32;
+        fn initialized() -> i32;
+    }
+}
+
+static LEVEL: AtomicI32 = AtomicI32::new(-1);
+static INITIALIZED: AtomicI32 = AtomicI32::new(0);
+
+fn init_rust_logging() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        INITIALIZED.fetch_add(1, Ordering::Relaxed);
+        LEVEL.store(0, Ordering::Relaxed);
+    });
+}
+
+fn update_rust_log_level(min_log_level: i32) {
+    LEVEL.store(min_log_level * 10 + 2, Ordering::Relaxed);
+}
+
+fn rust_log_level() -> i32 {
+    LEVEL.load(Ordering::Relaxed)
+}
+
+fn initialized() -> i32 {
+    INITIALIZED.load(Ordering::Relaxed)
+}
+"#;
+
+/// A call of a function Rust defines for a bridge runs that function, in
+/// the crate lowered from the bridge's file, which keeps its state from
+/// one call to the next.
+#[test]
+fn a_call_across_a_bridge_runs_the_rust_function() {
+    let main = r#"
+#include "base/logging/rust_logger/lib.rs.h"
+int main() {
+    int before = logging::internal::rust_log_level();
+    logging::internal::init_rust_logging();
+    logging::internal::init_rust_logging();
+    int after_init = logging::internal::rust_log_level();
+    logging::internal::update_rust_log_level(3);
+    return (before + 1) * 1000 + after_init * 100 + logging::internal::rust_log_level()
+        + logging::internal::initialized() * 10000;
+}
+"#;
+    let got = run_bridged(&[
+        ("main.cc", main),
+        ("base/logging/rust_logger/lib.rs", LOGGER),
+        ("rust/cxx.h", CXX_H),
+    ]);
+    // Initialized once, -1 before, 0 after, then 3 * 10 + 2.
+    assert_eq!(got, Ok(10032));
+}
+
+/// A panic cannot unwind out of a function a bridge calls: the program
+/// stops there, with the panic's message.
+#[test]
+fn a_panic_across_a_bridge_stops_the_program() {
+    let rust = r#"
+#[cxx::bridge]
+mod ffi {
+    extern "Rust" {
+        fn check(n: i32) -> i32;
+    }
+}
+
+fn check(n: i32) -> i32 {
+    if n > 2 {
+        panic!("{n} is too many");
+    }
+    n
+}
+"#;
+    let main = r#"
+#include "check.rs.h"
+int main() { return check(1) + check(5); }
+"#;
+    let got = run_bridged(&[("main.cc", main), ("check.rs", rust), ("rust/cxx.h", CXX_H)]);
+    let error = got.expect_err("the panic stops the program");
+    assert!(
+        error.contains("check panicked (`5 is too many`)") && error.contains("aborts"),
+        "{error}"
+    );
+}

@@ -335,6 +335,8 @@ impl Lowering<'_> {
             match t.kind(*item) {
                 "macro_definition" => self.define_macro(*item)?,
                 "use_declaration" => self.use_declaration(*item)?,
+                // Chromium's `use` of a crate by its build target.
+                "macro_invocation" if self.chromium_import(*item)? => {}
                 "type_item" => {
                     let name = raw(t.text(t.required(*item, "name")?));
                     let ty = t.required(*item, "type")?;
@@ -737,6 +739,7 @@ impl Lowering<'_> {
             }
             // Defined before the other items were lowered.
             "macro_definition" => {}
+            "macro_invocation" if self.is_chromium_import(item) => {}
             "macro_invocation" => self.item_macro(item, files, body)?,
             "expression_statement" => {
                 return self.unsupported(item, "the item");
