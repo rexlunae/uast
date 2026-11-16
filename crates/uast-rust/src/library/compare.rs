@@ -104,6 +104,11 @@ pub(crate) fn equal(i: &mut Interpreter, a: &Value, b: &Value) -> Result<bool, E
             ) {
                 return Ok(p == q);
             }
+            if let (Some(p), Some(q)) =
+                (x.downcast_ref::<CStrValue>(), y.downcast_ref::<CStrValue>())
+            {
+                return Ok(p.0 == q.0);
+            }
             if let (Some(p), Some(q)) = (x.downcast_ref::<IoError>(), y.downcast_ref::<IoError>()) {
                 return Ok(p.kind == q.kind && p.message == q.message);
             }
@@ -223,6 +228,11 @@ pub(crate) fn compare(i: &mut Interpreter, a: &Value, b: &Value) -> Result<Order
             {
                 return Ok(p.0.borrow().cmp(&*q.0.borrow()));
             }
+            if let (Some(p), Some(q)) =
+                (x.downcast_ref::<CStrValue>(), y.downcast_ref::<CStrValue>())
+            {
+                return Ok(p.0.cmp(&q.0));
+            }
             Ordering::Equal
         }
         _ => {
@@ -302,6 +312,9 @@ pub(crate) fn hash(v: &Value) -> u64 {
                 if let Some(p) = o.downcast_ref::<PathValue>() {
                     7u8.hash(h);
                     p.0.borrow().hash(h);
+                } else if let Some(c) = o.downcast_ref::<CStrValue>() {
+                    11u8.hash(h);
+                    c.0.hash(h);
                 } else if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
                     10u8.hash(h);
                     v.hash(h);

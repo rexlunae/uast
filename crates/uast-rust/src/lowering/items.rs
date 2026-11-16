@@ -194,6 +194,18 @@ impl Lowering<'_> {
                         self.bind_alias(&name, segments);
                     }
                 }
+                "static_item" if !self.s.returns.is_empty() => {
+                    // A static in a function is one object for every call,
+                    // kept by the module under a name of its own, which
+                    // its name stands for from here on: in the function's
+                    // other items too.
+                    let name = raw(t.text(t.required(*item, "name")?));
+                    let unique = self.fresh(&format!("{name}$static$"));
+                    self.s
+                        .static_names
+                        .insert(self.static_key(*item), unique.clone());
+                    self.bind_alias(&name, vec![unique]);
+                }
                 _ => {
                     if let Some(name) = t.field(*item, "name") {
                         self.bind_item(&raw(t.text(name)));
@@ -241,6 +253,12 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// What tells a static in a function apart from every other: its
+    /// file, where it is written, and the macro it came from.
+    fn static_key(&self, item: NodeId) -> super::state::StaticKey {
+        (self.s.file.clone(), self.s.origin, self.t.span(item).start)
+    }
+
     fn item(
         &mut self,
         item: NodeId,
@@ -261,15 +279,20 @@ impl Lowering<'_> {
                 let hint = t.field(item, "type").map(|ty| t.text(ty).to_string());
                 if let Some(value) = t.field(item, "value") {
                     let (pre, value) = self.isolated(|l| l.expr_hinted(value, hint.as_deref()))?;
-                    if t.kind(item) == "static_item" && !self.s.returns.is_empty() {
-                        // A static in a function is one object for every
-                        // call: made with the module, under a name of its
-                        // own, which its name here stands for.
-                        self.s.counter += 1;
-                        let unique = format!("{name}$static${}", self.s.counter);
-                        self.s.statics.extend(pre);
-                        self.s.statics.push(let_(&unique, value, span));
-                        self.bind_alias(&name, vec![unique]);
+                    if t.kind(item) == "static_item"
+                        && let Some(unique) =
+                            self.s.static_names.get(&self.static_key(item)).cloned()
+                    {
+                        // The module binds it, unmade; the function makes
+                        // it the first time it runs, where the function's
+                        // own items are bound for its value to name.
+                        let made = format!("{unique}made");
+                        self.s.statics.push(let_(&unique, none(span), span));
+                        self.s.statics.push(let_(&made, bool_(false, span), span));
+                        let mut make = pre;
+                        make.push(assign(&unique, value, span));
+                        make.push(assign(&made, bool_(true, span), span));
+                        body.push(if_(not(crate::ir::name(&made, span), span), make, vec![]));
                     } else {
                         body.extend(pre);
                         body.push(let_(&name, value, span));

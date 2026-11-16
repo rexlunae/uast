@@ -621,7 +621,13 @@ impl Lowering<'_> {
         let span = t.span(left);
         match t.kind(left) {
             "identifier" => {
-                let target = crate::lowering::names::raw(t.text(left));
+                let written = crate::lowering::names::raw(t.text(left));
+                // What the name stands for here: a static in a function
+                // is the module's, under a name of its own.
+                let target = match self.path(std::slice::from_ref(&written), span).kind {
+                    K::Name(target) => target,
+                    _ => written,
+                };
                 out.push(assign(&target, value, span));
             }
             "self" => out.push(assign("self", value, span)),

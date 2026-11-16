@@ -147,3 +147,55 @@ fn main() {
     assert_eq!(out, "");
     assert_eq!(err, "thread 'main' panicked at src/main.rs:5:16:\nv is 4\n");
 }
+
+#[test]
+fn a_static_in_a_function_names_the_functions_items_and_keeps_writes() {
+    let (status, out, _) = run(
+        "main.rs",
+        r#"
+static mut G: u32 = 0;
+fn value() -> usize { const INITIAL: usize = 7; static VALUE: usize = INITIAL; VALUE }
+fn next() -> u32 { static mut COUNT: u32 = 0; unsafe { COUNT += 1; COUNT } }
+fn bump() -> u32 { unsafe { G += 1; G } }
+fn outer() -> usize { static VALUE: usize = 7; fn inner() -> usize { VALUE } inner() }
+fn by_reference() -> u32 { static mut N: u32 = 0; unsafe { let r = &mut N; *r += 5; N } }
+mod inline {
+    pub fn count() -> u32 {
+        const START: u32 = 10;
+        static mut C: u32 = START;
+        unsafe { C = C + 1; C }
+    }
+}
+fn main() {
+    println!("{} {} {} {} {}", value(), next(), next(), bump(), bump());
+    println!("{} {} {}", outer(), by_reference(), by_reference());
+    println!("{} {}", inline::count(), inline::count());
+}
+"#,
+    );
+    assert_eq!(status, 0);
+    assert_eq!(out, "7 1 2 1 2\n7 5 10\n11 12\n");
+}
+
+#[test]
+fn c_strings_compare_order_and_hash_by_their_bytes() {
+    let (status, out, _) = run(
+        "main.rs",
+        r#"
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{CStr, CString};
+fn main() {
+    let a = CString::new("abc").unwrap();
+    let b = CString::new("abc").unwrap();
+    println!("{} {} {} {}", a == b, c"a" < c"b", c"b" < c"a", a.as_c_str() == c"abc");
+    let mut m = HashMap::new();
+    m.insert(a.clone(), 1);
+    println!("{:?}", m.get(&b));
+    let s: BTreeSet<&CStr> = [c"b", c"a", c"b"].into_iter().collect();
+    println!("{:?}", s);
+}
+"#,
+    );
+    assert_eq!(status, 0);
+    assert_eq!(out, "true true false true\nSome(1)\n{\"a\", \"b\"}\n");
+}
