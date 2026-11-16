@@ -127,10 +127,9 @@ impl Preprocessor<'_, '_> {
                 // are at hand: a lookahead past the end of its file must
                 // not lose them.
                 if !state.marks.is_empty() {
-                    let marks = state.marks.clone();
                     let line = self.physical_line(token.origin);
-                    if marks.iter().any(|m| m.line < line) {
-                        token.presumed = Some(crate::LineMark::presumed(&marks, line));
+                    if let Some(state) = self.stack.last() {
+                        token.presumed = crate::LineMark::moved(&state.marks, line);
                     }
                 }
                 return Ok(Some(token));
@@ -762,21 +761,14 @@ impl Preprocessor<'_, '_> {
         if self.line_marks.is_empty() {
             return None;
         }
-        let state = self
-            .stack
-            .iter()
-            .rev()
-            .find(|s| s.reader.file == origin.file)?;
-        if state.marks.is_empty() {
+        fn reading<'p>(p: &'p Preprocessor<'_, '_>, file: u32) -> Option<&'p FileState> {
+            p.stack.iter().rev().find(|s| s.reader.file == file)
+        }
+        if reading(self, origin.file)?.marks.is_empty() {
             return None;
         }
         let line = self.physical_line(origin);
-        let state = self
-            .stack
-            .iter()
-            .rev()
-            .find(|s| s.reader.file == origin.file)?;
-        Some(crate::LineMark::presumed(&state.marks, line))
+        crate::LineMark::moved(&reading(self, origin.file)?.marks, line)
     }
 
     fn builtin(&mut self, t: &Token) -> Result<Option<Token>, Error> {
@@ -869,7 +861,9 @@ impl Preprocessor<'_, '_> {
                 self.out.push(' ');
             }
         }
-        if let Some((line, name)) = t.presumed.clone() {
+        // A token read from a file has its position already; one a
+        // directive made (a layout pragma) is looked up.
+        if let Some((line, name)) = self.presumed_of(&t) {
             self.presumed_lines
                 .push((self.emitted.len() as u32, line, name));
         }

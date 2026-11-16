@@ -28,10 +28,15 @@ impl LineMark {
     /// gave the file there (`None`: its own path), from the marks one
     /// reading of a file made, in the order read.
     pub fn presumed(marks: &[LineMark], line: u32) -> (u32, Option<Rc<str>>) {
-        match marks.iter().rev().find(|m| m.line < line) {
-            Some(m) => (m.presumed.wrapping_add(line - m.line - 1), m.name.clone()),
-            None => (line, None),
-        }
+        Self::moved(marks, line).unwrap_or((line, None))
+    }
+
+    /// As [`Self::presumed`], `None` when no mark comes before the line.
+    /// The marks are scanned from the last, so lines read in order find
+    /// theirs at once.
+    pub fn moved(marks: &[LineMark], line: u32) -> Option<(u32, Option<Rc<str>>)> {
+        let m = marks.iter().rev().find(|m| m.line < line)?;
+        Some((m.presumed.wrapping_add(line - m.line - 1), m.name.clone()))
     }
 }
 

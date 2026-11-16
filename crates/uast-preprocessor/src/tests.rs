@@ -337,6 +337,34 @@ fn layout_pragmas_reach_the_compiler_on_lines_of_their_own() {
     );
 }
 
+/// A layout pragma, emitted by its directive and not read as text, has
+/// the position a `#line` before it gives.
+#[test]
+fn a_layout_pragma_after_a_line_directive_has_its_presumed_position() {
+    let out = run_with(
+        &[(
+            "main.c",
+            "#line 100 \"virtual.h\"\n#pragma pack(1)\nint x;\n",
+        )],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "#pragma pack(1)\nint x;");
+    let body = out.tree.body().unwrap();
+    for &id in &out.tree.node(body).children {
+        let node = out.tree.node(id);
+        let line = match node.attribute("text") {
+            Some(AttributeValue::Text(t)) if ["int", "x", ";"].contains(&t.as_str()) => 101,
+            _ => 100,
+        };
+        assert_eq!(node.attribute("line"), Some(&AttributeValue::Integer(line)));
+        assert_eq!(
+            node.attribute("line_name"),
+            Some(&AttributeValue::Text("virtual.h".into()))
+        );
+    }
+}
+
 #[test]
 fn pragmas_that_only_name_or_hint_are_followed() {
     assert_eq!(
