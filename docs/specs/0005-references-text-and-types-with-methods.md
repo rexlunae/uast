@@ -477,7 +477,7 @@ the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
 
-### 2.4 Views (tranche 3: borrowed views implemented; owned runs and growth proposed)
+### 2.4 Views (tranche 3: borrowed views and owned runs implemented; growth proposed)
 
 A pointer used to reach *several* values of one type, one after another,
 is a reference to a **run**: `TypeDefinition::Run { element }`, as many
@@ -544,8 +544,9 @@ variable stays an address.
 
 Rendering: `Borrow` of an array's place typed as a run is `&a[..]` or
 `&mut a[..]`; of one value, `core::slice::from_ref` / `from_mut`; of an
-owned run's target, `&v[..]` / `&mut v[..]`. `Own` of `Repeat { value,
-count }` is `vec![value; count]`. An element is `p[i as usize]`.
+owned run's target, `&*v` / `&mut *v`. `Own` of `Repeat { value,
+count }` is a `Vec` of `count` copies of `value`. An element is
+`p[i as usize]`.
 
 Order of work: (a) the run type and view parameters over arrays and
 single values; (b) owned runs; (c) growth.
@@ -566,6 +567,22 @@ address it starts at and checks each index against the block that
 address lies in: exact for an array or a value that is a variable of its
 own and for an owned run, wider than Rust's check for an array that is a
 part of a record.
+
+**As built (b).** A variable bound once to a call with an allocating
+role, for any number of bytes that is not exactly one value's, owns a
+run: `Own` of `ExpressionKind::Repeat { value, count, value_type }`, a
+new run of `count` zero elements, the count being the bytes asked for
+over the element's size (written out as the source computed the bytes,
+`(n * 4) / 4`, and left undivided for elements of one byte). It is
+indexed, lent to a view parameter, released, returned by a function
+whose every `Return` gives such an owner, and moved into a parameter
+that releases it (`Vec<T>` in both places). An owner of one value is
+lent to a view parameter as a run of one. Rust has no macro here: the
+run is made with `Vec::from_iter(core::iter::repeat_n(zero, count))`,
+which is what `vec![zero; count]` does, since every file the crate
+renders is parsed again and a macro's arguments do not parse as
+expressions. Not followed, and left an address: a run stored into a
+record's field, and one whose elements hold owners.
 
 ### 2.4b Terminated text (tranche 4, proposed)
 

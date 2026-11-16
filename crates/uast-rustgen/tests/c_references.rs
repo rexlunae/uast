@@ -370,7 +370,7 @@ fn main() {
 /// A pointer that holds what one allocation of one value returned, is used
 /// to read, write and lend that value, and is released, owns it: a `Box`,
 /// with no `unsafe`, whose value ends where the owner's scope does. Memory
-/// for several values stays an address.
+/// for several values is an owner of a run of them.
 #[test]
 fn an_allocation_of_one_value_is_owned() {
     let main = same_exit_status("owners", include_str!("c/owners.c"));
@@ -402,9 +402,8 @@ fn an_allocation_of_one_value_is_owned() {
         // Ended on one path only: its caller may hold it after.
         "unsafe fn release_if ( mut p : * mut u8 , mut flag : i32 ) -> i32",
         "release_if ( held , 0i32 )",
-        // Not one value: an address, as before.
-        "unsafe fn several ( ) -> i32",
-        "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
+        // Not one value: an owner of four.
+        "fn several ( ) -> i32 { let mut xs : Vec < i32 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0i32 , ( 4u64 . wrapping_mul ( 4u64 ) / 4u64 ) as usize ) ) ;",
         // A function that returns null on a path gives an owner or none,
         // and the owner it made is wrapped where it is given.
         "fn maybe_make ( mut x : i32 ) -> Option < Box < point > > { if x < 0i32 { return None ; }",
@@ -428,8 +427,8 @@ fn an_allocation_of_one_value_is_owned() {
     // What an owner holds is there, so the test of it for null is settled
     // and the branch for a failed allocation is gone.
     assert!(!main.contains("return - 1i64"), "{main}");
-    assert_eq!(main.matches("sys :: free (").count(), 3, "{main}");
-    assert_eq!(main.matches("drop (").count(), 8, "{main}");
+    assert_eq!(main.matches("sys :: free (").count(), 2, "{main}");
+    assert_eq!(main.matches("drop (").count(), 9, "{main}");
     assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");
@@ -524,6 +523,40 @@ fn indexed_pointers_are_slices() {
         "sum_or",
         "local",
     ] {
+        assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
+    }
+}
+
+/// An allocation of a count of values is an owner of a run: a `Vec` with
+/// as many elements as the bytes asked for hold, computed as the source
+/// computed them, each zero. It is indexed, lent as a slice, returned,
+/// taken by a parameter and dropped where the source freed it.
+#[test]
+fn an_allocation_of_a_count_of_values_is_a_vec() {
+    let main = same_exit_status("owned_runs", include_str!("c/owned_runs.c"));
+    for expected in [
+        "let mut v : Vec < i32 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0i32 , ( ( n as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize ) ) ;",
+        "v [ ( i as i64 ) as usize ] = i . wrapping_mul ( i ) ;",
+        "sum ( & * v , n as u64 )",
+        "drop ( v ) ; return total ; }",
+        // The zeroing allocator, and records.
+        "let mut ps : Vec < point > = Vec :: from_iter ( core :: iter :: repeat_n ( point { x : 0i32 , y : 0i64 } , ( n . wrapping_mul ( 16u64 ) / 16u64 ) as usize ) ) ;",
+        "ps [ 1u64 as usize ] . x = 3i32 ;",
+        // Given and taken.
+        "fn iota ( mut n : i32 ) -> Vec < i32 >",
+        "return v ; }",
+        "fn consume ( mut v : Vec < i32 > , mut n : i32 ) -> i64",
+        "let mut given : Vec < i32 > = iota ( 4i32 ) ;",
+        "consume ( given , 4i32 )",
+        // A constant number of bytes.
+        "let mut bytes : Vec < u8 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0u8 , 16u64 as usize ) ) ;",
+        // Not freed once on every path: as it was.
+        "unsafe fn twice ( mut n : i32 , mut flag : i32 ) -> i64",
+        "sys :: malloc ( ( n as u64 ) . wrapping_mul ( 4u64 ) )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in ["squares", "zeroed", "iota", "consume", "fixed"] {
         assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
     }
 }

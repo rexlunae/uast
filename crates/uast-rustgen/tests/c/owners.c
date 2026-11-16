@@ -37,7 +37,7 @@ static int32_t counted(int flag) {
     return late;
 }
 
-/* Memory for several values is not one value: it stays an address. */
+/* Memory for several values: an owner of a run of them. */
 static int32_t several(void) {
     int32_t *xs = malloc(4 * sizeof(int32_t));
     xs[0] = 7;

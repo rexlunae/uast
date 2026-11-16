@@ -880,13 +880,31 @@ impl Lowerer<'_> {
                             },
                             _ => self.expression(each)?,
                         };
-                        call(
-                            scoped(&["Vec", "from_iter"]),
-                            vec![call(
+                        let element = self.type_of(value).and_then(|run| self.element_type(run));
+                        let made = match element {
+                            // An element that holds an owner is made
+                            // anew for each place.
+                            Ok((element, _)) if self.program.holds_owner(element) => method(
+                                call(
+                                    scoped(&["core", "iter", "repeat_with"]),
+                                    vec![S::node(
+                                        "closure_expression",
+                                        vec![
+                                            S::node("closure_parameters", vec![tok("|"), tok("|")])
+                                                .at("parameters"),
+                                            each.at("body"),
+                                        ],
+                                    )],
+                                ),
+                                "take",
+                                vec![self.index(count)?],
+                            ),
+                            _ => call(
                                 scoped(&["core", "iter", "repeat_n"]),
                                 vec![each, self.index(count)?],
-                            )],
-                        )
+                            ),
+                        };
+                        call(scoped(&["Vec", "from_iter"]), vec![made])
                     }
                     _ => call(scoped(&["Box", "new"]), vec![made]),
                 };

@@ -184,6 +184,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             .and_then(|target| program.layout(target))
             .map_or(0, |layout| layout.size);
         let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
+        // An owner reaches what it was made with: a run where the
+        // allocation was of a count of values, whatever its uses.
+        if candidate.kind.is_owner() {
+            continue;
+        }
         candidate.several = candidate.uses.iter().any(|u| match u {
             PointerUse::ElementRead { .. }
             | PointerUse::ElementWrite { .. }
@@ -198,6 +203,16 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         let mut changed = false;
         for number in 0..candidates.len() {
             let candidate = &candidates[number];
+            // What a function of the program gave is a run where every
+            // owner that function returns is one.
+            if let CandidateKind::Owner { giver: Some(giver) } = &candidate.kind
+                && !candidate.several
+                && gives_run(program, &candidates, &facts, giver)
+            {
+                candidates[number].several = true;
+                changed = true;
+                continue;
+            }
             if candidate.several || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
                 continue;
             }
@@ -395,12 +410,15 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                             if candidates[number].several =>
                         {
                             let from = &candidates[*candidate];
+                            let element = candidates[number].target;
                             from.live()
-                                && !takes
                                 && *offset == 0
-                                && candidates[number]
-                                    .target
-                                    .is_some_and(|element| from.starts_run(element))
+                                && if takes {
+                                    // An owner of a run, moved in whole.
+                                    from.owns() && from.several && from.target == element
+                                } else {
+                                    element.is_some_and(|element| from.starts_run(element))
+                                }
                         }
                         Some(ArgumentSource::Kept { .. }) if candidates[number].several => false,
                         // What takes an owner is passed a whole one.
@@ -408,6 +426,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                             let from = &candidates[*candidate];
                             from.live()
                                 && from.owns()
+                                && !from.several
                                 && *offset == 0
                                 && from.target == candidates[number].target
                         }
@@ -684,6 +703,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .into_iter()
         .map(|(name, target)| {
             let nullable = nullable_givers.contains(&name);
+            let target = if gives_run(program, &candidates, &facts, &name) {
+                run(program, target)
+            } else {
+                target
+            };
             (name, access(program, target, Hold::Owned, nullable))
         })
         .collect();
@@ -849,6 +873,11 @@ fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) ->
             names.insert(name.clone());
         }
     }
+    for (name, (origin, _, _)) in &facts[candidate.function].walked {
+        if family.contains(origin) {
+            names.insert(name.clone());
+        }
+    }
     names
 }
 
@@ -892,6 +921,15 @@ fn givers(
         }) else {
             continue;
         };
+        // One value or a run of them: the same from every `Return`.
+        let several = gives_run(program, candidates, facts, &function.name);
+        let agreed = facts[index].returns.iter().all(|source| match source {
+            ReturnSource::Owner(owner) => candidates[*owner].several == several,
+            _ => true,
+        });
+        if !agreed {
+            continue;
+        }
         let calls: usize = facts
             .iter()
             .filter_map(|of| of.called.get(&function.name))
@@ -902,11 +940,34 @@ fn givers(
                 matches!(&c.kind, CandidateKind::Owner { giver: Some(g) } if *g == function.name)
             })
             .collect();
-        if bound.len() == calls && bound.iter().all(|c| c.live() && c.target == Some(target)) {
+        if bound.len() == calls
+            && bound
+                .iter()
+                .all(|c| c.live() && c.target == Some(target) && c.several == several)
+        {
             giving.insert(function.name.clone(), target);
         }
     }
     giving
+}
+
+/// Whether the function `name` returns an owner of a run: one of its
+/// `Return`s names an owner of its own that holds one.
+fn gives_run(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &[FunctionFacts],
+    name: &str,
+) -> bool {
+    program
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .is_some_and(|index| {
+            facts[index].returns.iter().any(
+                |source| matches!(source, ReturnSource::Owner(owner) if candidates[*owner].several),
+            )
+        })
 }
 
 /// Those of the functions that give an owner (`giving`) which may give
@@ -981,16 +1042,13 @@ fn refuted(
     // What it reaches the elements of, when it reaches a run: its target
     // for a parameter, and for the address of an array the elements.
     let parameter_of_run =
-        candidate.several && matches!(candidate.kind, CandidateKind::Parameter { .. });
+        candidate.several && !matches!(candidate.kind, CandidateKind::Local { .. });
     let element = match (&candidate.kind, &candidate.spans) {
-        (CandidateKind::Parameter { .. }, _) if candidate.several => Some(target),
         (CandidateKind::Local { .. }, Some((_, element))) => Some(*element),
+        (CandidateKind::Local { .. }, None) => None,
+        _ if candidate.several => Some(target),
         _ => None,
     };
-    if parameter_of_run && candidate.takes {
-        // An owner of a run is not followed into a parameter.
-        return Some(FallbackReason::Escapes);
-    }
     let size = program.layout(target).map_or(0, |layout| layout.size);
     for pointer_use in &candidate.uses {
         match pointer_use {
@@ -1058,9 +1116,13 @@ fn refuted(
                 offset,
                 ..
             } if parameter_of_run => {
+                // Lent, or moved by what owns it into what takes it.
                 let whole = parameter(parameters, callee, *index).is_some_and(|to| {
                     let to = &candidates[to];
-                    to.live() && to.several && !to.takes && to.target == Some(target)
+                    to.live()
+                        && to.several
+                        && to.target == Some(target)
+                        && (!to.takes || candidate.owns())
                 });
                 if !whole || *offset != 0 {
                     return Some(FallbackReason::Escapes);
@@ -1076,9 +1138,8 @@ fn refuted(
                     return Some(FallbackReason::Escapes);
                 };
                 // What takes a run is given what starts one.
-                if candidates[to].several && candidates[to].live() {
+                if candidates[to].several && candidates[to].live() && !candidates[to].takes {
                     let starts = *offset == 0
-                        && !candidates[to].takes
                         && candidates[to]
                             .target
                             .is_some_and(|element| candidate.starts_run(element));
@@ -1092,6 +1153,7 @@ fn refuted(
                 // by what holds it.
                 if candidates[to].takes {
                     let whole = candidates[to].live()
+                        && !candidates[to].several
                         && candidate.owns()
                         && *offset == 0
                         && candidates[to].target == Some(target);
@@ -1117,6 +1179,7 @@ fn refuted(
                 field,
                 through,
             } if candidate.owns()
+                && !candidate.several
                 && through.is_none_or(|through| candidates[through].live())
                 && claims
                     .fields

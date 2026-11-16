@@ -1,4 +1,4 @@
-use super::slots::{Owning, allocated_bytes, slot_at, slot_read, stored};
+use super::slots::{Owning, allocated_bytes, allocated_run, slot_at, slot_read, stored};
 use super::{
     ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, ReturnSource,
     children, is_null, offset_of, overlaps, place_type, reordered, within,
@@ -372,7 +372,7 @@ impl Scanner<'_> {
             });
             return true;
         }
-        if let Some((target, giver)) = self.allocated(name, value) {
+        if let Some((target, giver, several)) = self.allocated(name, value) {
             if giver.is_some() {
                 // The call is a call like any other, too.
                 self.expression(value);
@@ -392,7 +392,7 @@ impl Scanner<'_> {
                 mutable: true,
                 nullable: false,
                 takes: false,
-                several: false,
+                several,
                 spans: None,
             });
             return true;
@@ -482,9 +482,15 @@ impl Scanner<'_> {
     }
 
     /// What `name`, bound to `value`, is declared to point at, when `value`
-    /// is a call of a function that allocates, for exactly the bytes of one
-    /// such value.
-    fn allocated(&self, name: &str, value: &Expression) -> Option<(ValueType, Option<String>)> {
+    /// is a call of a function that allocates: for exactly the bytes of one
+    /// such value, or (the last part true) for a count of them the call
+    /// computes; or a call of a function of the program, named, that may
+    /// give an owner.
+    fn allocated(
+        &self,
+        name: &str,
+        value: &Expression,
+    ) -> Option<(ValueType, Option<String>, bool)> {
         let K::Call {
             function,
             arguments,
@@ -511,11 +517,21 @@ impl Scanner<'_> {
                 .return_type;
             let target = declared().filter(|_| returns == ValueType::Pointer)?;
             self.program.layout(target)?;
-            return Some((target, Some(function.clone())));
+            return Some((target, Some(function.clone()), false));
         }
-        let bytes = allocated_bytes(&self.claims.roles, function, arguments)?;
         let target = declared()?;
-        (self.program.layout(target)?.size == bytes && bytes > 0).then_some((target, None))
+        let size = self.program.layout(target)?.size;
+        if size == 0 {
+            return None;
+        }
+        if allocated_bytes(&self.claims.roles, function, arguments) == Some(size) {
+            return Some((target, None, false));
+        }
+        // Any other number of bytes is room for a run of them. One whose
+        // elements hold owners is not followed.
+        allocated_run(&self.claims.roles, function, arguments)
+            .filter(|_| !self.program.holds_owner(target))
+            .map(|_| (target, None, true))
     }
 
     /// The owner `value` releases, when it is a call of a function that

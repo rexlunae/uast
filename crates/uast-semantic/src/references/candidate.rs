@@ -63,15 +63,13 @@ impl Candidate {
     /// whole of what this points into. That is so of a run with the same
     /// elements, of the address of an array of them or of its first
     /// element, of the address of one of them that is no element of an
-    /// array (a run of one), and of the owner of one. It is not so of the
+    /// array (a run of one), and of the owner of one or of a run of them. It is not so of the
     /// address of an element further into an array, which has elements
     /// before it that such a run would not have.
     pub(crate) fn starts_run(&self, element: ValueType) -> bool {
         match &self.kind {
-            CandidateKind::Parameter { .. } => {
-                self.several && !self.takes && self.target == Some(element)
-            }
-            CandidateKind::Owner { .. } => !self.several && self.target == Some(element),
+            CandidateKind::Parameter { .. } => self.several && self.target == Some(element),
+            CandidateKind::Owner { .. } => self.target == Some(element),
             CandidateKind::Local { place } => match &self.spans {
                 Some((_, of)) => *of == element,
                 None => {

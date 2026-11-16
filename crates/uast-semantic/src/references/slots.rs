@@ -164,6 +164,54 @@ pub(crate) fn allocated_bytes(
     arguments.iter().all(literal).then_some(bytes)
 }
 
+/// How many bytes a call of `function` with `arguments` asks for, as an
+/// unsigned 64-bit value computed as the call computes it, when the
+/// function allocates and its other arguments are literals.
+pub(crate) fn allocated_run(
+    roles: &BTreeMap<String, MemoryRole>,
+    function: &str,
+    arguments: &[Expression],
+) -> Option<Expression> {
+    let wide = ValueType::Fixed {
+        bits: 64,
+        signedness: crate::Signedness::Unsigned,
+    };
+    let sized = |index: usize| {
+        let argument = arguments.get(index)?;
+        Some(Expression::new(
+            K::Convert {
+                to: wide,
+                value: Box::new(argument.clone()),
+            },
+            argument.span,
+        ))
+    };
+    let (bytes, counted) = match roles.get(function)? {
+        MemoryRole::Allocates { size } => (sized(*size)?, vec![*size]),
+        MemoryRole::AllocatesZeroed { count, size } => {
+            let (left, right) = (sized(*count)?, sized(*size)?);
+            let span = left.span;
+            (
+                Expression::new(
+                    K::Binary {
+                        op: crate::BinaryOp::Multiply,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                    span,
+                ),
+                vec![*count, *size],
+            )
+        }
+        MemoryRole::Releases { .. } => return None,
+    };
+    arguments
+        .iter()
+        .enumerate()
+        .all(|(index, argument)| counted.contains(&index) || literal(argument))
+        .then_some(bytes)
+}
+
 /// Whether `e` is a literal, or a literal converted to another type, so
 /// that evaluating it does nothing but make a value.
 pub(crate) fn literal(e: &Expression) -> bool {

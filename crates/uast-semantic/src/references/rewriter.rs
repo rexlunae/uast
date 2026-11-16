@@ -1,4 +1,4 @@
-use super::slots::{Owning, read, stored};
+use super::slots::{Owning, allocated_run, read, stored};
 use super::{
     Candidate, CandidateKind, FunctionFacts, Indexed, children_mut, element_part, is_null, resolve,
 };
@@ -87,8 +87,20 @@ impl Rewriter<'_> {
                             // The call gives the owner it made.
                             self.expression(value);
                         } else {
+                            let zero = Expression::new(K::Zero(target), value.span);
+                            let made = match self.count(name, value, target) {
+                                Some((count, run)) => Expression::new(
+                                    K::Repeat {
+                                        value: Box::new(zero),
+                                        count: Box::new(count),
+                                        value_type: run,
+                                    },
+                                    value.span,
+                                ),
+                                None => zero,
+                            };
                             value.kind = K::Own {
-                                value: Box::new(Expression::new(K::Zero(target), value.span)),
+                                value: Box::new(made),
                                 value_type: ty,
                             };
                         }
@@ -224,6 +236,62 @@ impl Rewriter<'_> {
             .flatten()
     }
 
+    /// For the owner `name` of a run of `element`s, bound to the call
+    /// `value` of a function that allocates: how many elements the bytes
+    /// it asks for hold, as the call computes them, and the run's type.
+    fn count(
+        &self,
+        name: &str,
+        value: &Expression,
+        element: ValueType,
+    ) -> Option<(Expression, ValueType)> {
+        let (candidate, _) = self.facts.origins.get(name).copied()?;
+        if !self.candidates[candidate].several {
+            return None;
+        }
+        let run = match self.types[candidate]? {
+            ValueType::Reference(id) => match self.program.definition(id)? {
+                crate::TypeDefinition::Access { target, .. } => *target,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let K::Call {
+            function,
+            arguments,
+        } = &value.kind
+        else {
+            return None;
+        };
+        let mut bytes = allocated_run(self.roles, function, arguments)?;
+        self.expression(&mut bytes);
+        let size = self.program.layout(element)?.size;
+        let span = value.span;
+        if size == 1 {
+            // Every byte is an element.
+            return Some((bytes, run));
+        }
+        let each = Expression::new(
+            K::Literal(Literal::Fixed {
+                value: size.to_string(),
+                bits: 64,
+                signedness: crate::Signedness::Unsigned,
+            }),
+            span,
+        );
+        Some((
+            Expression::new(
+                K::Binary {
+                    op: BinaryOp::Divide,
+                    left: Box::new(bytes),
+                    right: Box::new(each),
+                },
+                span,
+            ),
+            run,
+        ))
+    }
+
     /// Whether `name` is a variable bound to the address of an element of
     /// a run that stands.
     fn walked(&self, name: &str) -> bool {
@@ -248,14 +316,15 @@ impl Rewriter<'_> {
             return None;
         }
         let (mut place, element) = match (&candidate.kind, &candidate.spans) {
-            (CandidateKind::Parameter { .. }, _) if candidate.several => (
+            (CandidateKind::Local { .. }, Some((array, element))) => (array.clone(), *element),
+            (CandidateKind::Local { .. }, None) => return None,
+            _ if candidate.several => (
                 Place {
                     root: candidate.name.clone(),
                     path: vec![Projection::Target],
                 },
                 candidate.target?,
             ),
-            (CandidateKind::Local { .. }, Some((array, element))) => (array.clone(), *element),
             _ => return None,
         };
         let part = element_part(self.program, element, scale, offset, value_type)?;
@@ -341,7 +410,7 @@ impl Rewriter<'_> {
     /// exactly a `value_type`.
     fn place(&self, candidate: usize, offset: u64, value_type: ValueType) -> Option<Place> {
         let candidate = &self.candidates[candidate];
-        if candidate.several && matches!(candidate.kind, CandidateKind::Parameter { .. }) {
+        if candidate.several && !matches!(candidate.kind, CandidateKind::Local { .. }) {
             // The element that many sizes on, and the part of it.
             let target = candidate.target?;
             let size = self.program.layout(target)?.size;
