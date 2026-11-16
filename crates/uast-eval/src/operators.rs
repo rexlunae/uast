@@ -1,6 +1,7 @@
 //! Binary operators.
 
 use crate::number::{Number, number};
+use crate::right_turn::RightTurn;
 use crate::{ErrorKind, Exception, Fault, Interpreter, Value, value::equal};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -273,7 +274,9 @@ impl Interpreter {
     }
 
     /// `left op right` through the operands' classes, or `None` when
-    /// neither defines it (or both decline).
+    /// neither defines it (or both decline). Which of the two is asked
+    /// first, and whether the right one is asked at all, is
+    /// [`RightTurn`]'s to say.
     pub fn overloaded(
         &mut self,
         op: BinaryOp,
@@ -298,12 +301,24 @@ impl Interpreter {
             };
             return Ok(Some(Value::Bool(found == (op == B::In))));
         }
+        let reflected = self.host().operator_method(op, true);
+        let turn = match reflected {
+            Some(name) => RightTurn::of(op, left, right, name),
+            None => RightTurn::After,
+        };
+        if turn == RightTurn::Before
+            && let Some(name) = reflected
+            && let Some(result) = self.operate(right, name, left)?
+        {
+            return Ok(Some(result));
+        }
         if let Some(name) = self.host().operator_method(op, false)
             && let Some(result) = self.operate(left, name, right)?
         {
             return Ok(Some(result));
         }
-        if let Some(name) = self.host().operator_method(op, true)
+        if turn == RightTurn::After
+            && let Some(name) = reflected
             && let Some(result) = self.operate(right, name, left)?
         {
             return Ok(Some(result));

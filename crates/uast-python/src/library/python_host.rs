@@ -4,6 +4,7 @@ use crate::library::found::Found;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::path_module::{join, normpath};
+use crate::library::standard_finder::StandardFinder;
 use crate::library::zip_archive::ZipArchive;
 use crate::library::{
     CompiledModules, Environment, EvaluatedModule, builtins, format, frozen, in_place, members,
@@ -31,6 +32,17 @@ pub struct PythonHost {
     pub(crate) path: Rc<RefCell<Vec<Value>>>,
     /// `sys.modules`: every module bound so far, by name.
     pub(crate) modules: Rc<RefCell<Map>>,
+    /// `sys.meta_path` as it starts, shared with the `sys` module (what
+    /// the program has there now is read from that module): the finders asked
+    /// for a module, in order. It starts as [`standard_finders`], which
+    /// stand for the host's own search ([`Host::import`]); a program adds
+    /// its own before or after them.
+    ///
+    /// [`standard_finders`]: Self::standard_finders
+    pub(crate) meta_path: Rc<RefCell<Vec<Value>>>,
+    /// CPython's own finders, as classes of their names:
+    /// `BuiltinImporter`, `FrozenImporter` and `PathFinder`.
+    pub(crate) standard_finders: Vec<Rc<uast_eval::Class>>,
     /// `sys.argv`.
     pub(crate) argv: Vec<String>,
     /// Modules by name, built natively when first imported.
@@ -74,7 +86,22 @@ impl PythonHost {
     ) -> Self {
         let exceptions = Rc::new(Exceptions::new());
         let builtins = builtins::builtins(&exceptions);
+        let standard_finders: Vec<Rc<uast_eval::Class>> = StandardFinder::ALL
+            .into_iter()
+            .map(|finder| {
+                Rc::new(uast_eval::Class {
+                    name: finder.class_name().into(),
+                    bases: vec![],
+                    members: RefCell::new(Map::new()),
+                    constructor: "__init__".into(),
+                    resolution: Default::default(),
+                })
+            })
+            .collect();
+        let meta_path = standard_finders.iter().cloned().map(Value::Class).collect();
         Self {
+            meta_path: Rc::new(RefCell::new(meta_path)),
+            standard_finders,
             ffi_allocations: Default::default(),
             ffi_finalizers: Default::default(),
             environment: Box::new(environment),
@@ -281,6 +308,21 @@ impl PythonHost {
         Some(archive)
     }
 
+    /// The finder at place `at` of `sys.meta_path` as the program has it
+    /// now: the list it started with, changed in place, or whatever list
+    /// or tuple the program bound to the name since.
+    fn finder_at(&self, at: usize) -> Option<Value> {
+        let bound = match self.natives.get("sys") {
+            Some(Value::Map(sys)) => sys.borrow().get_str("meta_path")?,
+            _ => Value::List(self.meta_path.clone()),
+        };
+        match bound {
+            Value::List(finders) => finders.borrow().get(at).cloned(),
+            Value::Tuple(finders) => finders.get(at).cloned(),
+            _ => None,
+        }
+    }
+
     /// The native module `module`, built the first time it is asked for.
     pub(crate) fn native(&mut self, module: &str) -> Option<Value> {
         if let Some(native) = self.natives.get(module) {
@@ -462,6 +504,24 @@ impl Host for PythonHost {
         }
     }
 
+    /// A class that a call of its metaclass made (`Meta(name, bases,
+    /// namespace)`) is an instance of the metaclass, whose `__init__`
+    /// runs on it: its own metaclass's, when that derives from the one
+    /// called.
+    fn made_by(
+        &mut self,
+        made: &Value,
+        class: &Rc<uast_eval::Class>,
+    ) -> Option<Rc<uast_eval::Class>> {
+        let Value::Class(made) = made else {
+            return None;
+        };
+        match made.member("__metaclass__") {
+            Some(Value::Class(own)) if own.derives(class) => Some(own),
+            _ => None,
+        }
+    }
+
     fn constructed(&mut self, value: &Value) {
         let Value::Object(object) = value else {
             return;
@@ -528,8 +588,57 @@ impl Host for PythonHost {
     }
 
     fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+        // What a class's metaclass defines is read from the class as a
+        // class's member is from its object: a property there runs with
+        // the class.
+        if let Value::Class(class) = value {
+            return class.member("__metaclass__").map(|_| value.clone());
+        }
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
+    }
+
+    /// The search for a module walks `sys.meta_path` as it is now. At
+    /// one of CPython's own three finders the host looks itself, when
+    /// the module is one that finder has in CPython
+    /// ([`StandardFinder::of`]); at a finder of the program's, that
+    /// finder is asked. So a finder is asked exactly where CPython asks
+    /// it, and with none of CPython's in the list the host does not look.
+    /// A module in `sys.modules` is not searched for at all, at whatever
+    /// place it got there (asking a finder can import it), and a module
+    /// of the interpreter's own ([`runtime_own`]) is no finder's.
+    ///
+    /// [`runtime_own`]: crate::library::runtime_own::runtime_own
+    fn search_step(&mut self, name: &str, at: usize) -> Option<uast_eval::SearchStep> {
+        const ASKING: &str = "_import_finders";
+        if crate::library::runtime_own::runtime_own(name) {
+            return (at == 0).then_some(uast_eval::SearchStep::Own);
+        }
+        if self.modules.borrow().get_str(name).is_some() {
+            return Some(uast_eval::SearchStep::Host);
+        }
+        let finder = self.finder_at(at)?;
+        let standard = match &finder {
+            Value::Class(class) => self
+                .standard_finders
+                .iter()
+                .position(|s| Rc::ptr_eq(s, class))
+                .map(|at| StandardFinder::ALL[at]),
+            _ => None,
+        };
+        Some(match standard {
+            Some(finder) if finder == StandardFinder::of(name) => uast_eval::SearchStep::Host,
+            Some(_) => uast_eval::SearchStep::Nothing,
+            None => uast_eval::SearchStep::Program(uast_eval::ModuleFinder {
+                module: ASKING.into(),
+                function: "find_with".into(),
+                finder,
+            }),
+        })
+    }
+
+    fn bound_module(&mut self, name: &str) -> Option<Option<Value>> {
+        Some(self.modules.borrow().get_str(name))
     }
 
     fn module_bound(&mut self, name: &str, module: Option<&Value>) {
@@ -667,6 +776,10 @@ impl Host for PythonHost {
         if let Some(iterator) = value.opaque::<crate::library::py_iter::PyIter>() {
             return Some(iterator.elements.clone());
         }
+        // A match keeps what was searched, which may be an object.
+        if let Some(found) = value.opaque::<crate::library::py_match::PyMatch>() {
+            return Some(vec![found.subject.clone()]);
+        }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![
                 proxy.object.clone(),
@@ -693,6 +806,9 @@ impl Host for PythonHost {
                 .is_some()
             || value.opaque::<Value>().is_some()
             || value.opaque::<crate::library::py_iter::PyIter>().is_some()
+            || value
+                .opaque::<crate::library::py_match::PyMatch>()
+                .is_some_and(|found| matches!(found.subject, Value::Object(_)))
             || value
                 .opaque::<crate::library::super_proxy::SuperProxy>()
                 .is_some()

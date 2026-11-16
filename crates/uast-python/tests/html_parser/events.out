@@ -1,0 +1,287 @@
+convert_charrefs True
+(1, 0) decl 'DOCTYPE html'
+(1, 15) data '\n'
+(2, 0) start 'html' [('lang', 'en')]
+(2, 0)   as written '<html lang="en">'
+(2, 16) data '\n'
+(3, 0) start 'head' []
+(3, 0)   as written '<head>'
+(3, 6) data '\n  '
+(4, 2) start 'meta' [('charset', 'utf-8')]
+(4, 2)   as written '<meta charset=utf-8>'
+(4, 22) data '\n  '
+(5, 2) start 'title' []
+(5, 2)   as written '<title>'
+(5, 9) data 'Trace & view — résumé'
+(5, 52) end 'title'
+(5, 60) data '\n  '
+(6, 2) start 'link' [('rel', 'import'), ('href', '/tracing/base/base.html')]
+(6, 52) data '\n  '
+(7, 2) start 'style' []
+(7, 2)   as written '<style>'
+(7, 9) data '\n    .a > b { color: red; } /* <not a tag> */\n  '
+(9, 2) end 'style'
+(9, 10) data '\n  '
+(10, 2) start 'script' [('src', 'a.js')]
+(10, 2)   as written "<script src='a.js'>"
+(10, 21) end 'script'
+(10, 30) data '\n  '
+(11, 2) start 'script' []
+(11, 2)   as written '<script>'
+(11, 10) data '\n    \'use strict\';\n    if (a < b && c > d) { document.write("</div>"); }\n  '
+(14, 2) end 'script'
+(14, 11) data '\n'
+(15, 0) end 'head'
+(15, 7) data '\n'
+(16, 0) start 'body' [('class', 'one two'), ('data-empty', ''), ('hidden', None)]
+(16, 43) data '\n  '
+(17, 2) comment ' a comment with <b>tags</b> '
+(17, 37) data '\n  '
+(18, 2) start 'p' []
+(18, 2)   as written '<p>'
+(18, 5) data 'Text with <entities>, a bare & and &unknown; one'
+(18, 59) startend 'br' []
+(18, 64) data '\n  '
+(19, 2) start 'img' [('src', 'a.png'), ('alt', 'it\'s "quoted"')]
+(19, 47) data '\n  '
+(20, 2) start 'input' [('disabled', None), ('value', 'unquoted')]
+(20, 2)   as written '<input disabled value = unquoted>'
+(20, 35) data '\n  '
+(21, 2) start 'a' [('href', '?a=1&b=2&c=3')]
+(21, 2)   as written '<a href="?a=1&amp;b=2&c=3">'
+(21, 29) data 'link'
+(21, 33) end 'a'
+(21, 37) data '\n  '
+(22, 2) unknown decl 'CDATA[ raw <data> '
+(22, 26) data '\n  '
+(23, 2) pi 'php echo 1; ?'
+(23, 18) data '\n  '
+(24, 2) start 'template' []
+(24, 2)   as written '<template>'
+(24, 12) start 'polymer-element' [('name', 'x-y'), ('extends', 'div')]
+(24, 54) end 'polymer-element'
+(24, 72) end 'template'
+(24, 83) data '\n  '
+(25, 2) start 'textarea' []
+(25, 2)   as written '<textarea>'
+(25, 12) data '<b>not bold</b>'
+(25, 27) end 'textarea'
+(25, 38) data '\n  '
+(26, 2) end 'p'
+(26, 6) data '\n  '
+(27, 2) start 'div' [('class', 'Upper')]
+(27, 2)   as written '<DIV CLASS=Upper>'
+(27, 19) data 'Mixed Case'
+(27, 29) end 'div'
+(27, 36) data '\n  unclosed '
+(28, 11) start 'b' [('attr', None), ('<', None), ('body', None)]
+(28, 11)   as written '<b attr\n</body>'
+(29, 7) data '\n'
+(30, 0) end 'html'
+(30, 7) data '\n'
+convert_charrefs False
+(1, 0) decl 'DOCTYPE html'
+(1, 15) data '\n'
+(2, 0) start 'html' [('lang', 'en')]
+(2, 0)   as written '<html lang="en">'
+(2, 16) data '\n'
+(3, 0) start 'head' []
+(3, 0)   as written '<head>'
+(3, 6) data '\n  '
+(4, 2) start 'meta' [('charset', 'utf-8')]
+(4, 2)   as written '<meta charset=utf-8>'
+(4, 22) data '\n  '
+(5, 2) start 'title' []
+(5, 2)   as written '<title>'
+(5, 9) data 'Trace '
+(5, 15) entityref 'amp'
+(5, 20) data ' view '
+(5, 26) charref '8212'
+(5, 33) data ' r'
+(5, 35) entityref 'eacute'
+(5, 43) data 'sum'
+(5, 46) charref 'xe9'
+(5, 52) end 'title'
+(5, 60) data '\n  '
+(6, 2) start 'link' [('rel', 'import'), ('href', '/tracing/base/base.html')]
+(6, 52) data '\n  '
+(7, 2) start 'style' []
+(7, 2)   as written '<style>'
+(7, 9) data '\n    .a > b { color: red; } /* <not a tag> */\n  '
+(9, 2) end 'style'
+(9, 10) data '\n  '
+(10, 2) start 'script' [('src', 'a.js')]
+(10, 2)   as written "<script src='a.js'>"
+(10, 21) end 'script'
+(10, 30) data '\n  '
+(11, 2) start 'script' []
+(11, 2)   as written '<script>'
+(11, 10) data '\n    \'use strict\';\n    if (a < b && c > d) { document.write("</div>"); }\n  '
+(14, 2) end 'script'
+(14, 11) data '\n'
+(15, 0) end 'head'
+(15, 7) data '\n'
+(16, 0) start 'body' [('class', 'one two'), ('data-empty', ''), ('hidden', None)]
+(16, 43) data '\n  '
+(17, 2) comment ' a comment with <b>tags</b> '
+(17, 37) data '\n  '
+(18, 2) start 'p' []
+(18, 2)   as written '<p>'
+(18, 5) data 'Text with '
+(18, 15) entityref 'lt'
+(18, 19) data 'entities'
+(18, 27) entityref 'gt'
+(18, 31) data ', a bare '
+(18, 40) data '&'
+(18, 41) data ' and '
+(18, 46) entityref 'unknown'
+(18, 55) data ' one'
+(18, 59) startend 'br' []
+(18, 64) data '\n  '
+(19, 2) start 'img' [('src', 'a.png'), ('alt', 'it\'s "quoted"')]
+(19, 47) data '\n  '
+(20, 2) start 'input' [('disabled', None), ('value', 'unquoted')]
+(20, 2)   as written '<input disabled value = unquoted>'
+(20, 35) data '\n  '
+(21, 2) start 'a' [('href', '?a=1&b=2&c=3')]
+(21, 2)   as written '<a href="?a=1&amp;b=2&c=3">'
+(21, 29) data 'link'
+(21, 33) end 'a'
+(21, 37) data '\n  '
+(22, 2) unknown decl 'CDATA[ raw <data> '
+(22, 26) data '\n  '
+(23, 2) pi 'php echo 1; ?'
+(23, 18) data '\n  '
+(24, 2) start 'template' []
+(24, 2)   as written '<template>'
+(24, 12) start 'polymer-element' [('name', 'x-y'), ('extends', 'div')]
+(24, 54) end 'polymer-element'
+(24, 72) end 'template'
+(24, 83) data '\n  '
+(25, 2) start 'textarea' []
+(25, 2)   as written '<textarea>'
+(25, 12) data '<b>not bold</b>'
+(25, 27) end 'textarea'
+(25, 38) data '\n  '
+(26, 2) end 'p'
+(26, 6) data '\n  '
+(27, 2) start 'div' [('class', 'Upper')]
+(27, 2)   as written '<DIV CLASS=Upper>'
+(27, 19) data 'Mixed Case'
+(27, 29) end 'div'
+(27, 36) data '\n  unclosed '
+(28, 11) start 'b' [('attr', None), ('<', None), ('body', None)]
+(28, 11)   as written '<b attr\n</body>'
+(29, 7) data '\n'
+(30, 0) end 'html'
+(30, 7) data '\n'
+in pieces
+(1, 0) decl 'DOCTYPE html'
+(1, 15) data '\n'
+(2, 0) start 'html' [('lang', 'en')]
+(2, 0)   as written '<html lang="en">'
+(2, 16) data '\n'
+(3, 0) start 'head' []
+(3, 0)   as written '<head>'
+(3, 6) data '\n  '
+(4, 2) start 'meta' [('charset', 'utf-8')]
+(4, 2)   as written '<meta charset=utf-8>'
+(4, 22) data '\n  '
+(5, 2) start 'title' []
+(5, 2)   as written '<title>'
+(5, 9) data 'Trace & view — résumé'
+(5, 52) end 'title'
+(5, 60) data '\n  '
+(6, 2) start 'link' [('rel', 'import'), ('href', '/tracing/base/base.html')]
+(6, 52) data '\n  '
+(7, 2) start 'style' []
+(7, 2)   as written '<style>'
+(7, 9) data '\n    .a > b { color: red; } /* <not a tag> */\n  '
+(9, 2) end 'style'
+(9, 10) data '\n  '
+(10, 2) start 'script' [('src', 'a.js')]
+(10, 2)   as written "<script src='a.js'>"
+(10, 21) end 'script'
+(10, 30) data '\n  '
+(11, 2) start 'script' []
+(11, 2)   as written '<script>'
+(11, 10) data '\n    \'use strict\';\n    if (a < b && c > d) { document.write("</div>"); }\n  '
+(14, 2) end 'script'
+(14, 11) data '\n'
+(15, 0) end 'head'
+(15, 7) data '\n'
+(16, 0) start 'body' [('class', 'one two'), ('data-empty', ''), ('hidden', None)]
+(16, 43) data '\n  '
+(17, 2) comment ' a comment with <b>tags</b> '
+(17, 37) data '\n  '
+(18, 2) start 'p' []
+(18, 2)   as written '<p>'
+(18, 5) data 'Text with <entities>'
+(18, 31) data ', a bar'
+(18, 38) data 'e & and'
+(18, 45) data ' &unknown; one'
+(18, 59) startend 'br' []
+(18, 64) data '\n '
+(19, 1) data ' '
+(19, 2) start 'img' [('src', 'a.png'), ('alt', 'it\'s "quoted"')]
+(19, 47) data '\n  '
+(20, 2) start 'input' [('disabled', None), ('value', 'unquoted')]
+(20, 2)   as written '<input disabled value = unquoted>'
+(20, 35) data '\n  '
+(21, 2) start 'a' [('href', '?a=1&b=2&c=3')]
+(21, 2)   as written '<a href="?a=1&amp;b=2&c=3">'
+(21, 29) data 'link'
+(21, 33) end 'a'
+(21, 37) data '\n  '
+(22, 2) unknown decl 'CDATA[ raw <data> '
+(22, 26) data '\n  '
+(23, 2) pi 'php echo 1; ?'
+(23, 18) data '\n  '
+(24, 2) start 'template' []
+(24, 2)   as written '<template>'
+(24, 12) start 'polymer-element' [('name', 'x-y'), ('extends', 'div')]
+(24, 54) end 'polymer-element'
+(24, 72) end 'template'
+(24, 83) data '\n  '
+(25, 2) start 'textarea' []
+(25, 2)   as written '<textarea>'
+(25, 12) data '<b>not bold</b>'
+(25, 27) end 'textarea'
+(25, 38) data '\n  '
+(26, 2) end 'p'
+(26, 6) data '\n  '
+(27, 2) start 'div' [('class', 'Upper')]
+(27, 2)   as written '<DIV CLASS=Upper>'
+(27, 19) data 'Mixed '
+(27, 25) data 'Case'
+(27, 29) end 'div'
+(27, 36) data '\n  '
+(28, 2) data 'unclose'
+(28, 9) data 'd '
+(28, 11) start 'b' [('attr', None), ('<', None), ('body', None)]
+(28, 11)   as written '<b attr\n</body>'
+(29, 7) data '\n'
+(30, 0) end 'html'
+(30, 7) data '\n'
+reset and odd input
+(1, 0) start 'a' [('b', '1')]
+(1, 0)   as written '<a b="1">'
+(1, 9) data 'x'
+(1, 10) end 'a'
+(1, 14) comment 'open still'
+(1, 31) data '&'
+(1, 39) data '<'
+(1, 40) data '>'
+(1, 41) data '<'
+(1, 42) data ' p>'
+(1, 45) startend 'p' []
+(1, 49) start 'p' [('a', '1'), ('a', '2')]
+(1, 49)   as written '<p a="1" a=2>'
+(1, 62) start 'a' [('b', 'c\nd')]
+(1, 62)   as written "<a b='c\nd'>"
+(2, 3) comment ''
+(2, 6) comment 'x></a b><a\tb\n=\n"c">'
+(1, 0) start 'title' []
+(1, 0)   as written '<title>'
+(1, 7) data 'after reset'
+(1, 18) end 'title'

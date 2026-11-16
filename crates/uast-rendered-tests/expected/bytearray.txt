@@ -1,0 +1,991 @@
+none bytearray(b'')
+text bytearray(b'h\xc3\xa9')
+text errors bytearray(b'h?')
+text kw bytearray(b'hi')
+text alone TypeError string argument without an encoding
+text errors alone TypeError string argument without an encoding
+bytes encoding TypeError encoding without a string argument
+bytes errors TypeError errors without a string argument
+int encoding TypeError encoding without a string argument
+encoding alone TypeError encoding without a string argument
+count (bytearray(b'\x00\x00\x00'), bytearray(b''), bytearray(b'\x00'), bytearray(b'\x00\x00\x00'))
+negative ValueError negative count
+values (bytearray(b'hi'), bytearray(b'\x01\x02'), bytearray(b'\x00\x01\x02'), bytearray(b'\x07\x08'), bytearray(b'\x05'), bytearray(b'\x01\x03'))
+buffers (bytearray(b'ab'), bytearray(b'cd'), bytearray(b'ef'), bytearray(b'ac'), bytearray(b'gh'), bytearray(b'\x01\x02'))
+source kw bytearray(b'ab')
+three TypeError bytearray() takes at most 3 arguments (4 given)
+fromhex (bytearray(b'abc'), Sub(b'a'), 'Sub')
+fromhex bad ValueError non-hexadecimal number found in fromhex() arg at position 1
+bytes count (b'\x00\x00\x00', b'\x00', b'\x00\x00\x00', b'')
+bytes negative ValueError negative count
+bytes values (b'hi', b'\x01\x02', b'\x00\x01\x02', b'\x07\x08', b'\x01\x03')
+bytes NoneType TypeError cannot convert 'NoneType' object to bytes
+bytearray NoneType TypeError cannot convert 'NoneType' object to bytearray
+bytes float TypeError cannot convert 'float' object to bytes
+bytearray float TypeError cannot convert 'float' object to bytearray
+bytes list TypeError 'str' object cannot be interpreted as an integer
+bytearray list TypeError 'str' object cannot be interpreted as an integer
+bytes list TypeError 'float' object cannot be interpreted as an integer
+bytearray list TypeError 'float' object cannot be interpreted as an integer
+bytes list ValueError bytes must be in range(0, 256)
+bytearray list ValueError byte must be in range(0, 256)
+bytes list ValueError bytes must be in range(0, 256)
+bytearray list ValueError byte must be in range(0, 256)
+bytes list TypeError 'NoneType' object cannot be interpreted as an integer
+bytearray list TypeError 'NoneType' object cannot be interpreted as an integer
+bytes object TypeError cannot convert 'object' object to bytes
+bytearray object TypeError cannot convert 'object' object to bytearray
+bytes builtin_function_or_method TypeError cannot convert 'builtin_function_or_method' object to bytes
+bytearray builtin_function_or_method TypeError cannot convert 'builtin_function_or_method' object to bytearray
+bytes str TypeError string argument without an encoding
+bytearray str TypeError string argument without an encoding
+bytes raising TypeError 'generator' object is not iterable
+bytes text (b'h\xc3\xa9', b'hi', b'h')
+bytes encoding alone TypeError encoding without a string argument
+bytes errors alone TypeError errors without a string argument
+get (97, 102, 100, 98, bytearray(b'bc'), bytearray(b'ace'), bytearray(b'fedcba'), bytearray(b'edc'), bytearray(b''), 'bytearray')
+get out IndexError bytearray index out of range
+get out IndexError bytearray index out of range
+get key TypeError bytearray indices must be integers or slices, not str
+get float TypeError bytearray indices must be integers or slices, not float
+get none TypeError bytearray indices must be integers or slices, not NoneType
+set bytearray(b'.A12.D!"')
+set out IndexError bytearray index out of range
+set big ValueError byte must be in range(0, 256)
+set negative ValueError byte must be in range(0, 256)
+set str TypeError 'str' object cannot be interpreted as an integer
+set bytes TypeError 'bytes' object cannot be interpreted as an integer
+set float TypeError 'float' object cannot be interpreted as an integer
+set key TypeError bytearray indices must be integers or slices, not str
+set extended ValueError attempt to assign bytes of size 2 to extended slice of size 3
+set slice str TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+set slice int TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+set slice values ValueError byte must be in range(0, 256)
+del bytearray(b'e')
+del out IndexError bytearray index out of range
+del key TypeError bytearray indices must be integers or slices, not str
+methods [b'<abc\x03defghijk=>', 62, 60, 107, b'abc\x03defghij=', bytearray(b'=jihgfed\x03cb=jihgfed\x03cb'), bytearray(b''), bytearray(b''), bytearray(b'abab'), bytearray(b'ababab'), 22, [97, 98], b'ba']
+append str TypeError 'str' object cannot be interpreted as an integer
+append big ValueError byte must be in range(0, 256)
+append bytes TypeError 'bytes' object cannot be interpreted as an integer
+insert str TypeError 'str' object cannot be interpreted as an integer
+pop empty IndexError pop from empty bytearray
+pop out IndexError pop index out of range
+remove missing ValueError value not found in bytearray
+remove big ValueError byte must be in range(0, 256)
+remove str TypeError 'str' object cannot be interpreted as an integer
+mul str TypeError can't multiply sequence by non-int of type 'str'
+mul float TypeError can't multiply sequence by non-int of type 'float'
+mul negative bytearray(b'')
+hash TypeError unhashable type: 'bytearray'
+repr ('bytearray(b\'a\\x00\\\'"\')', "bytearray(b'a')", "Sub(b'a')", "Sub(b'a')", "bytearray(b'')")
+bool (False, True, True)
+eq (True, True, True, True, True, True, False, False, True, True, True)
+order (True, True, True, False, True, [bytearray(b'a'), bytearray(b'b')])
+order int TypeError '<' not supported between instances of 'bytearray' and 'int'
+order str TypeError '>=' not supported between instances of 'bytearray' and 'str'
+order list TypeError '>' not supported between instances of 'list' and 'bytearray'
+order strided TypeError '<' not supported between instances of 'bytearray' and 'memoryview'
+as bytes (bytearray(b'xAbcabcx'), bytearray(b' XABCABCX '), [bytearray(b'xAbcabcx')], 3, 2, bytearray(b' xA-a-x '), (bytearray(b' x'), bytearray(b'A'), bytearray(b'bcabcx ')), True, ' xAbcabcx ', '20784162636162637820', '2078:41626361:62637820', bytearray(b'** xAbcabcx **'), bytearray(b' Xabcabcx '), False, bytearray(b'1 xAbcabcx 2'), bytearray(b'Abcabcx'), bytearray(b'00 xAbcabcx '), [bytearray(b' xAbcabcx ')], bytearray(b'Abcabc'), bytearray(b'Abcabcx '), [bytearray(b' xAbcab'), bytearray(b'x ')], True, 1, bytearray(b' XaBCABCX '))
+types ['bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytes', 'str', 'str']
+missing AttributeError 'bytearray' object has no attribute 'nothing'
+format ("bytearray(b'a')", "bytearray(b'a')", " bytearray(b'a')", b'a', b'ab|c')
+isinstance (True, False, True, True, True, 'bytearray')
+iter ([32, 120, 65], [120, 65], 120, 32, 152, True, None, True, True, True, True)
+in big ValueError byte must be in range(0, 256)
+in str TypeError a bytes-like object is required, not 'str'
+in none TypeError a bytes-like object is required, not 'NoneType'
+in strided BufferError memoryview: underlying buffer is not C-contiguous
+in index True
+add int TypeError can't concat int to bytearray
+radd int TypeError unsupported operand type(s) for +: 'int' and 'bytearray'
+bytes add int TypeError can't concat int to bytes
+iadd int TypeError can't concat int to bytearray
+extend int TypeError can't extend bytearray with int
+setslice int TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+make int bytearray(b'\x00\x00\x00\x00\x00')
+bytes int b'\x00\x00\x00\x00\x00'
+eq int (False, False)
+in int True
+join int TypeError sequence item 0: expected a bytes-like object, int found
+bjoin int TypeError sequence item 0: expected a bytes-like object, int found
+add str TypeError can't concat str to bytearray
+radd str TypeError can only concatenate str (not "bytearray") to str
+bytes add str TypeError can't concat str to bytes
+iadd str TypeError can't concat str to bytearray
+extend str TypeError expected iterable of integers; got: 'str'
+setslice str TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+make str TypeError string argument without an encoding
+bytes str TypeError string argument without an encoding
+eq str (False, False)
+in str TypeError a bytes-like object is required, not 'str'
+join str TypeError sequence item 0: expected a bytes-like object, str found
+bjoin str TypeError sequence item 0: expected a bytes-like object, str found
+add list TypeError can't concat list to bytearray
+radd list TypeError can only concatenate list (not "bytearray") to list
+bytes add list TypeError can't concat list to bytes
+iadd list TypeError can't concat list to bytearray
+extend list bytearray(b'x\x01\x02')
+setslice list bytearray(b'x\x01\x02z')
+make list bytearray(b'\x01\x02')
+bytes list b'\x01\x02'
+eq list (False, False)
+in list TypeError a bytes-like object is required, not 'list'
+join list TypeError sequence item 0: expected a bytes-like object, list found
+bjoin list TypeError sequence item 0: expected a bytes-like object, list found
+add tuple TypeError can't concat tuple to bytearray
+radd tuple TypeError can only concatenate tuple (not "bytearray") to tuple
+bytes add tuple TypeError can't concat tuple to bytes
+iadd tuple TypeError can't concat tuple to bytearray
+extend tuple bytearray(b'x\x03\x04')
+setslice tuple bytearray(b'x\x03\x04z')
+make tuple bytearray(b'\x03\x04')
+bytes tuple b'\x03\x04'
+eq tuple (False, False)
+in tuple TypeError a bytes-like object is required, not 'tuple'
+join tuple TypeError sequence item 0: expected a bytes-like object, tuple found
+bjoin tuple TypeError sequence item 0: expected a bytes-like object, tuple found
+add NoneType TypeError can't concat NoneType to bytearray
+radd NoneType TypeError unsupported operand type(s) for +: 'NoneType' and 'bytearray'
+bytes add NoneType TypeError can't concat NoneType to bytes
+iadd NoneType TypeError can't concat NoneType to bytearray
+extend NoneType TypeError can't extend bytearray with NoneType
+setslice NoneType TypeError cannot convert 'NoneType' object to bytearray
+make NoneType TypeError cannot convert 'NoneType' object to bytearray
+bytes NoneType TypeError cannot convert 'NoneType' object to bytes
+eq NoneType (False, False)
+in NoneType TypeError a bytes-like object is required, not 'NoneType'
+join NoneType TypeError sequence item 0: expected a bytes-like object, NoneType found
+bjoin NoneType TypeError sequence item 0: expected a bytes-like object, NoneType found
+add float TypeError can't concat float to bytearray
+radd float TypeError unsupported operand type(s) for +: 'float' and 'bytearray'
+bytes add float TypeError can't concat float to bytes
+iadd float TypeError can't concat float to bytearray
+extend float TypeError can't extend bytearray with float
+setslice float TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+make float TypeError cannot convert 'float' object to bytearray
+bytes float TypeError cannot convert 'float' object to bytes
+eq float (False, False)
+in float TypeError a bytes-like object is required, not 'float'
+join float TypeError sequence item 0: expected a bytes-like object, float found
+bjoin float TypeError sequence item 0: expected a bytes-like object, float found
+add bytes bytearray(b'xyz')
+radd bytes b'yzx'
+bytes add bytes b'xyz'
+iadd bytes bytearray(b'xyz')
+extend bytes bytearray(b'xyz')
+setslice bytes bytearray(b'xyzz')
+make bytes bytearray(b'yz')
+bytes bytes b'yz'
+eq bytes (False, False)
+in bytes False
+join bytes bytearray(b'yz')
+bjoin bytes b'yz-yz'
+add bytearray bytearray(b'xq')
+radd bytearray bytearray(b'qx')
+bytes add bytearray b'xq'
+iadd bytearray bytearray(b'xq')
+extend bytearray bytearray(b'xq')
+setslice bytearray bytearray(b'xqz')
+make bytearray bytearray(b'q')
+bytes bytearray b'q'
+eq bytearray (False, False)
+in bytearray False
+join bytearray bytearray(b'q')
+bjoin bytearray b'q-q'
+add memoryview bytearray(b'xmv')
+radd memoryview TypeError unsupported operand type(s) for +: 'memoryview' and 'bytearray'
+bytes add memoryview b'xmv'
+iadd memoryview bytearray(b'xmv')
+extend memoryview bytearray(b'xmv')
+setslice memoryview bytearray(b'xmvz')
+make memoryview bytearray(b'mv')
+bytes memoryview b'mv'
+eq memoryview (False, False)
+in memoryview False
+join memoryview bytearray(b'mv')
+bjoin memoryview b'mv-mv'
+add B bytearray(b'xsub')
+radd B b'subx'
+bytes add B b'xsub'
+iadd B bytearray(b'xsub')
+extend B bytearray(b'xsub')
+setslice B bytearray(b'xsubz')
+make B bytearray(b'sub')
+bytes B b'sub'
+eq B (False, False)
+in B False
+join B bytearray(b'sub')
+bjoin B b'sub-sub'
+add WithBytes TypeError can't concat WithBytes to bytearray
+radd WithBytes TypeError unsupported operand type(s) for +: 'WithBytes' and 'bytearray'
+bytes add WithBytes TypeError can't concat WithBytes to bytes
+iadd WithBytes TypeError can't concat WithBytes to bytearray
+extend WithBytes TypeError can't extend bytearray with WithBytes
+setslice WithBytes TypeError cannot convert 'WithBytes' object to bytearray
+make WithBytes TypeError cannot convert 'WithBytes' object to bytearray
+bytes WithBytes b'wb'
+eq WithBytes (False, False)
+in WithBytes TypeError a bytes-like object is required, not 'WithBytes'
+join WithBytes TypeError sequence item 0: expected a bytes-like object, WithBytes found
+bjoin WithBytes TypeError sequence item 0: expected a bytes-like object, WithBytes found
+add Indexed TypeError can't concat Indexed to bytearray
+radd Indexed TypeError unsupported operand type(s) for +: 'Indexed' and 'bytearray'
+bytes add Indexed TypeError can't concat Indexed to bytes
+iadd Indexed TypeError can't concat Indexed to bytearray
+extend Indexed TypeError can't extend bytearray with Indexed
+setslice Indexed TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+make Indexed bytearray(b'\x00\x00\x00')
+bytes Indexed b'\x00\x00\x00'
+eq Indexed (False, False)
+in Indexed False
+join Indexed TypeError sequence item 0: expected a bytes-like object, Indexed found
+bjoin Indexed TypeError sequence item 0: expected a bytes-like object, Indexed found
+add dict TypeError can't concat dict to bytearray
+radd dict TypeError unsupported operand type(s) for +: 'dict' and 'bytearray'
+bytes add dict TypeError can't concat dict to bytes
+iadd dict TypeError can't concat dict to bytearray
+extend dict bytearray(b'x\x01')
+setslice dict bytearray(b'x\x01z')
+make dict bytearray(b'\x01')
+bytes dict b'\x01'
+eq dict (False, False)
+in dict TypeError a bytes-like object is required, not 'dict'
+join dict TypeError sequence item 0: expected a bytes-like object, dict found
+bjoin dict TypeError sequence item 0: expected a bytes-like object, dict found
+add set TypeError can't concat set to bytearray
+radd set TypeError unsupported operand type(s) for +: 'set' and 'bytearray'
+bytes add set TypeError can't concat set to bytes
+iadd set TypeError can't concat set to bytearray
+extend set bytearray(b'x\t')
+setslice set bytearray(b'x\tz')
+make set bytearray(b'\t')
+bytes set b'\t'
+eq set (False, False)
+in set TypeError a bytes-like object is required, not 'set'
+join set TypeError sequence item 0: expected a bytes-like object, set found
+bjoin set TypeError sequence item 0: expected a bytes-like object, set found
+add list TypeError can't concat list to bytearray
+radd list TypeError can only concatenate list (not "bytearray") to list
+bytes add list TypeError can't concat list to bytes
+iadd list TypeError can't concat list to bytearray
+extend list ValueError byte must be in range(0, 256)
+setslice list ValueError byte must be in range(0, 256)
+make list ValueError byte must be in range(0, 256)
+bytes list ValueError bytes must be in range(0, 256)
+eq list (False, False)
+in list TypeError a bytes-like object is required, not 'list'
+join list TypeError sequence item 0: expected a bytes-like object, list found
+bjoin list TypeError sequence item 0: expected a bytes-like object, list found
+add list TypeError can't concat list to bytearray
+radd list TypeError can only concatenate list (not "bytearray") to list
+bytes add list TypeError can't concat list to bytes
+iadd list TypeError can't concat list to bytearray
+extend list ValueError byte must be in range(0, 256)
+setslice list ValueError byte must be in range(0, 256)
+make list ValueError byte must be in range(0, 256)
+bytes list ValueError bytes must be in range(0, 256)
+eq list (False, False)
+in list TypeError a bytes-like object is required, not 'list'
+join list TypeError sequence item 0: expected a bytes-like object, list found
+bjoin list TypeError sequence item 0: expected a bytes-like object, list found
+add list TypeError can't concat list to bytearray
+radd list TypeError can only concatenate list (not "bytearray") to list
+bytes add list TypeError can't concat list to bytes
+iadd list TypeError can't concat list to bytearray
+extend list TypeError 'str' object cannot be interpreted as an integer
+setslice list TypeError 'str' object cannot be interpreted as an integer
+make list TypeError 'str' object cannot be interpreted as an integer
+bytes list TypeError 'str' object cannot be interpreted as an integer
+eq list (False, False)
+in list TypeError a bytes-like object is required, not 'list'
+join list TypeError sequence item 0: expected a bytes-like object, list found
+bjoin list TypeError sequence item 0: expected a bytes-like object, list found
+add list TypeError can't concat list to bytearray
+radd list TypeError can only concatenate list (not "bytearray") to list
+bytes add list TypeError can't concat list to bytes
+iadd list TypeError can't concat list to bytearray
+extend list TypeError 'float' object cannot be interpreted as an integer
+setslice list TypeError 'float' object cannot be interpreted as an integer
+make list TypeError 'float' object cannot be interpreted as an integer
+bytes list TypeError 'float' object cannot be interpreted as an integer
+eq list (False, False)
+in list TypeError a bytes-like object is required, not 'list'
+join list TypeError sequence item 0: expected a bytes-like object, list found
+bjoin list TypeError sequence item 0: expected a bytes-like object, list found
+add bool TypeError can't concat bool to bytearray
+radd bool TypeError unsupported operand type(s) for +: 'bool' and 'bytearray'
+bytes add bool TypeError can't concat bool to bytes
+iadd bool TypeError can't concat bool to bytearray
+extend bool TypeError can't extend bytearray with bool
+setslice bool TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+make bool bytearray(b'\x00')
+bytes bool b'\x00'
+eq bool (False, False)
+in bool False
+join bool TypeError sequence item 0: expected a bytes-like object, bool found
+bjoin bool TypeError sequence item 0: expected a bytes-like object, bool found
+fromhex '6162' b'ab'
+fromhex '61 62' b'ab'
+fromhex ' 61\t62\n' b'ab'
+fromhex '6g' ValueError non-hexadecimal number found in fromhex() arg at position 1
+fromhex 'g6' ValueError non-hexadecimal number found in fromhex() arg at position 0
+fromhex '616' ValueError non-hexadecimal number found in fromhex() arg at position 3
+fromhex '61 6' ValueError non-hexadecimal number found in fromhex() arg at position 4
+fromhex '6 1' ValueError non-hexadecimal number found in fromhex() arg at position 1
+fromhex '' b''
+fromhex '  ' b''
+fromhex '61  62' b'ab'
+fromhex 'é1' ValueError non-hexadecimal number found in fromhex() arg at position 0
+fromhex '61é' ValueError non-hexadecimal number found in fromhex() arg at position 2
+fromhex 'zz' ValueError non-hexadecimal number found in fromhex() arg at position 0
+fromhex '6162 6' ValueError non-hexadecimal number found in fromhex() arg at position 6
+fromhex bytes TypeError fromhex() argument must be str, not bytes
+fromhex int TypeError fromhex() argument must be str, not int
+case b'hello world' (b'Hello world', b'Hello World', b'HELLO WORLD', True, False, False)
+case b'HELLO' (b'Hello', b'Hello', b'hello', False, True, False)
+case b'hELLO wORLD' (b'Hello world', b'Hello World', b'Hello World', False, False, False)
+case b"they're bill's" (b"They're bill's", b"They'Re Bill'S", b"THEY'RE BILL'S", True, False, False)
+case b'' (b'', b'', b'', False, False, False)
+case b'123' (b'123', b'123', b'123', False, False, False)
+case b'a1b2' (b'A1b2', b'A1B2', b'A1B2', True, False, False)
+case b'Hello World' (b'Hello world', b'Hello World', b'hELLO wORLD', False, False, True)
+case b'A' (b'A', b'A', b'a', False, True, True)
+case b'a' (b'A', b'A', b'A', True, False, False)
+case b'\xe9cole \xc9' (b'\xe9cole \xc9', b'\xe9Cole \xc9', b'\xe9COLE \xc9', True, False, False)
+case b'1a' (b'1a', b'1A', b'1A', True, False, False)
+case b'A1a' (b'A1a', b'A1A', b'a1A', False, False, False)
+kept get (98, 102, bytearray(b'bc'), bytearray(b'bd'), bytearray(b'ab'))
+get slice text TypeError slice indices must be integers or None or have an __index__ method
+get slice no whole TypeError __index__ returned non-int (type str)
+get no whole TypeError __index__ returned non-int (type str)
+kept set (bytearray(b'3c012'), 89, 52, bytearray(b'3c01253c0125'), bytearray(b'33'), bytearray(b'\x00\x00'), True, 1, 5, 5, None, bytearray(b'3c012'))
+set no whole TypeError __index__ returned non-int (type str)
+set slice text TypeError slice indices must be integers or None or have an __index__ method
+del slice text TypeError slice indices must be integers or None or have an __index__ method
+pop text TypeError 'str' object cannot be interpreted as an integer
+pop none TypeError 'NoneType' object cannot be interpreted as an integer
+pop float TypeError 'float' object cannot be interpreted as an integer
+insert text TypeError 'str' object cannot be interpreted as an integer
+insert none TypeError 'NoneType' object cannot be interpreted as an integer
+insert far bytearray(b'1a2')
+mul no whole TypeError __index__ returned non-int (type str)
+imul (bytearray(b''), bytearray(b''), bytearray(b''))
+count no whole TypeError cannot convert 'NoWhole' object to bytearray
+find index (1, 1, 2, -1)
+find index big ValueError byte must be in range(0, 256)
+find no whole TypeError __index__ returned non-int (type str)
+find float TypeError argument should be integer or bytes-like object, not 'float'
+sub (0, 'mine', [1], b'abc', bytearray(b'abc'), bytearray(b'abcd'), b'zabc', True, True, bytearray(b'ABC'), 2, '616263', 'abc', b'abc', b'abc', bytearray(b'abc'), bytearray(b'abcabc'), True, True, True, "Over(b'abc')")
+sub types ['bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'Over', 'Over', 'Over', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray', 'bytearray']
+reversed ([99, 98, 97], [97, 98, 99], (97, 98), {97}, [(0, 97), (1, 98)], {97: 'x', 98: 'y'})
+copy (bytearray(b'ab'), bytearray(b'ab'), False, True, 'Over')
+pickle 0 (bytearray(b'a\xffb'), 'bytearray')
+pickle 1 (bytearray(b'a\xffb'), 'bytearray')
+pickle 2 (bytearray(b'a\xffb'), 'bytearray')
+pickle 3 (bytearray(b'a\xffb'), 'bytearray')
+pickle 4 (bytearray(b'a\xffb'), 'bytearray')
+pickle 5 (bytearray(b'a\xffb'), 'bytearray')
+pickle in list [bytearray(b'ab'), b'cd']
+readinto (4, bytearray(b'abcd'))
+pack_into (bytearray(b'\x00BAC\x00\x00'), (16706, 67), (16896, 17217, 0), 3)
+pack_into short error pack_into requires a buffer of at least 4 bytes for packing 4 bytes at offset 0 (actual buffer size is 2)
+pack_into bytes TypeError argument must be read-write bytes-like object, not bytes
+json ([1, 'a'], {'a': 1})
+base64 (b'YWI=', b'ab', b'61')
+re (b'aa', b'xbx', [b'a', b'b'], [b'a', b'c'])
+str ('ab', "bytearray(b'ab')", 'hé', '�', 'ab', 12, 1.5)
+operator (98, True, bytearray(b'ab'), 2, 97)
+slices (bytearray(b'<q'), bytearray(b'<q'), bytearray(b'<q'), bytearray(b'<q'), bytearray(b'<q'))
+self BufferError Existing exports of data: object cannot be re-sized
+methods kw ([bytearray(b'a'), bytearray(b'b')], [bytearray(b'a\n'), bytearray(b'b')], bytearray(b'a   b'), [bytearray(b'a'), bytearray(b'b')], [bytearray(b'a'), bytearray(b'b')], '61:62:63', 'ab')
+down (bytearray(b'fedcba'), bytearray(b'fdb'), bytearray(b'edc'), bytearray(b''), bytearray(b'fedcba'), bytearray(b''), bytearray(b'cba'), bytearray(b'fedcba'), bytearray(b'eca'), bytearray(b''))
+set down (bytearray(b'654321'), bytearray(b'a3c2e1'), bytearray(b'abzyxf'), bytearray(b'abcdef'), bytearray(b'aef'), bytearray(b'abcdXYef'), bytearray(b'aZef'))
+set down short ValueError attempt to assign bytes of size 2 to extended slice of size 6
+set down nothing ValueError attempt to assign bytes of size 1 to extended slice of size 0
+del down (bytearray(b''), bytearray(b'ace'), bytearray(b'abf'), bytearray(b'abcdef'), bytearray(b'abcdef'), bytearray(b'abcdef'))
+order (bytearray(b'c'), 3)
+order del (bytearray(b'ab'), 2)
+zero step ValueError slice step cannot be zero
+zero step set ValueError slice step cannot be zero
+zero step del ValueError slice step cannot be zero
+set step one (bytearray(b'12345cdef'), bytearray(b'cdef'), bytearray(b'q'))
+bytes no whole TypeError cannot convert 'NoWhole' object to bytes
+bytes raises ValueError mine
+bytes raises type TypeError cannot convert 'RaisesType' object to bytes
+bytearray no whole TypeError cannot convert 'NoWhole' object to bytearray
+bytearray raises ValueError mine
+bytearray raises type TypeError cannot convert 'RaisesType' object to bytearray
+bytes [no whole] TypeError __index__ returned non-int (type str)
+bytes [raises] ValueError mine
+bytes [raises type] TypeError mine
+from_bytes no whole TypeError cannot convert 'NoWhole' object to bytes
+mod (bytearray(b'5-x'), 'bytearray', b'a')
+dumps 0 (b'c__builtin__\nbytearray\np0\n(c_codecs\nencode\np1\n(Va\xffb\np2\nVlatin1\np3\ntp4\nRp5\ntp6\nRp7\n.', b'c__builtin__\nbytearray\np0\n(tRp1\n.')
+dumps sub 0 Sub(b'ab')
+dumps 1 (b'c__builtin__\nbytearray\nq\x00(c_codecs\nencode\nq\x01(X\x04\x00\x00\x00a\xc3\xbfbq\x02X\x06\x00\x00\x00latin1q\x03tq\x04Rq\x05tq\x06Rq\x07.', b'c__builtin__\nbytearray\nq\x00)Rq\x01.')
+dumps sub 1 Sub(b'ab')
+dumps 2 (b'\x80\x02c__builtin__\nbytearray\nq\x00c_codecs\nencode\nq\x01X\x04\x00\x00\x00a\xc3\xbfbq\x02X\x06\x00\x00\x00latin1q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07.', b'\x80\x02c__builtin__\nbytearray\nq\x00)Rq\x01.')
+dumps sub 2 Sub(b'ab')
+dumps 3 (b'\x80\x03cbuiltins\nbytearray\nq\x00C\x03a\xffbq\x01\x85q\x02Rq\x03.', b'\x80\x03cbuiltins\nbytearray\nq\x00)Rq\x01.')
+dumps sub 3 Sub(b'ab')
+dumps 4 (b'\x80\x04\x95$\x00\x00\x00\x00\x00\x00\x00\x8c\x08builtins\x94\x8c\tbytearray\x94\x93\x94C\x03a\xffb\x94\x85\x94R\x94.', b'\x80\x04\x95\x1d\x00\x00\x00\x00\x00\x00\x00\x8c\x08builtins\x94\x8c\tbytearray\x94\x93\x94)R\x94.')
+dumps sub 4 Sub(b'ab')
+dumps 5 (b'\x80\x05\x95\x0e\x00\x00\x00\x00\x00\x00\x00\x96\x03\x00\x00\x00\x00\x00\x00\x00a\xffb\x94.', b'\x80\x05\x95\x0b\x00\x00\x00\x00\x00\x00\x00\x96\x00\x00\x00\x00\x00\x00\x00\x00\x94.')
+dumps sub 5 Sub(b'ab')
+kept ('Sub', Sub(b'ab'), 'kept', Sub(b'ab'), 'kept', 'kept', (('ab', 'latin-1'), {'tag': 'kept'}), ((b'ab',), {'tag': 'kept'}), ((b'a',), None), (('ÿ', 'latin-1'), None))
+re (b'aa', b'xbx', [b'a', b'b'], [b'a', b'c'], (1, 2), b'xbx', b'<a>b<a>', 'xbx', True)
+re types ['bytes', 'bytes', 'bytes', 'bytes']
+re mixed TypeError cannot use a string pattern on a bytes-like object
+re strided TypeError expected string or bytes-like object, got 'memoryview'
+re none TypeError expected string or bytes-like object, got 'NoneType'
+re int TypeError expected string or bytes-like object, got 'int'
+extend strided TypeError can't set bytearray slice from memoryview
+iadd strided TypeError can't concat memoryview to bytearray
+add strided TypeError can't concat memoryview to bytearray
+set strided bytearray(b'acbcdef')
+made strided bytearray(b'ac')
+join strided TypeError sequence item 0: expected a bytes-like object, memoryview found
+in no whole TypeError a bytes-like object is required, not 'NoWhole'
+in raises TypeError a bytes-like object is required, not 'Raises'
+bytes in raises TypeError a bytes-like object is required, not 'Raises'
+set order TypeError slice indices must be integers or None or have an __index__ method
+set order text TypeError slice indices must be integers or None or have an __index__ method
+set order values TypeError slice indices must be integers or None or have an __index__ method
+set zero step values ValueError slice step cannot be zero
+set index order TypeError bytearray indices must be integers or slices, not str
+set index out order TypeError 'str' object cannot be interpreted as an integer
+set index out big ValueError byte must be in range(0, 256)
+insert order TypeError 'str' object cannot be interpreted as an integer
+pop order TypeError 'str' object cannot be interpreted as an integer
+array (bytearray(b'xA'), bytearray(b'\x01\x00'), bytearray(b'abcdefB'), True, True)
+remove no whole TypeError __index__ returned non-int (type str)
+count no whole TypeError __index__ returned non-int (type str)
+append raises ValueError mine
+mul raises ValueError mine
+get raises ValueError mine
+get once (98, 1)
+set once (bytearray(b'a\x02cdef'), 2)
+del once (bytearray(b'acdef'), 1)
+insert once (bytearray(b'a\x02bcdef'), 2)
+pop once (bytearray(b'acdef'), 1)
+append once (bytearray(b'abcdefa'), 97)
+remove once (bytearray(b'bcdef'), 97)
+in once (True, 97)
+count once (2, 97)
+find once (0, 97)
+index once (0, 97)
+mul once (bytearray(b'ab'), 1)
+rmul once (bytearray(b'ab'), 1)
+imul once (bytearray(b'abcdef'), 1)
+made once (bytearray(b'\x00'), 1)
+made list once (bytearray(b'AB'), 66)
+extend once (bytearray(b'abcdefAB'), 66)
+set slice once (bytearray(b'ABbcdef'), 66)
+kept (99, bytearray(b'\x00\x00\x00'), bytearray(b'F'), bytearray(b'abab'), True, 1)
+neg mul (bytearray(b''), bytearray(b''), bytearray(b''))
+neg made ValueError negative count
+neg made int ValueError negative count
+neg in ValueError byte must be in range(0, 256)
+big in ValueError byte must be in range(0, 256)
+neg pop (bytearray(b'abcde'), bytearray(b'bcdef'))
+pop out IndexError pop index out of range
+pop out neg IndexError pop index out of range
+pop empty IndexError pop from empty bytearray
+pop empty at IndexError pop from empty bytearray
+insert far (bytearray(b'abcdefA'), bytearray(b'Aabcdef'), bytearray(b'abcdeAf'))
+insert big ValueError byte must be in range(0, 256)
+insert neg ValueError byte must be in range(0, 256)
+remove missing ValueError value not found in bytearray
+remove big ValueError byte must be in range(0, 256)
+remove text TypeError 'str' object cannot be interpreted as an integer
+remove bytes TypeError 'bytes' object cannot be interpreted as an integer
+append text TypeError 'str' object cannot be interpreted as an integer
+append bytes TypeError 'bytes' object cannot be interpreted as an integer
+append float TypeError 'float' object cannot be interpreted as an integer
+extend text TypeError expected iterable of integers; got: 'str'
+extend int TypeError can't extend bytearray with int
+extend none TypeError can't extend bytearray with NoneType
+extend big ValueError byte must be in range(0, 256)
+extend partial (bytearray(b'a'), 'byte must be in range(0, 256)')
+extend gen bytearray(b'abcdefAB')
+extend self bytearray(b'abcdefabcdef')
+set self bytearray(b'abcdefcdef')
+set self stepped bytearray(b'fedcba')
+iadd text TypeError can't concat str to bytearray
+iadd list TypeError can't concat list to bytearray
+add list TypeError can't concat list to bytearray
+radd (b'ab', 'bytes', 'bytearray')
+radd list TypeError can only concatenate list (not "bytearray") to list
+radd text TypeError can only concatenate str (not "bytearray") to str
+radd view TypeError unsupported operand type(s) for +: 'memoryview' and 'bytearray'
+mul float TypeError can't multiply sequence by non-int of type 'float'
+mul text TypeError can't multiply sequence by non-int of type 'str'
+mul self TypeError can't multiply sequence by non-int of type 'bytearray'
+compare (True, True, True, True, True, False, True, False, False, True, True)
+compare text TypeError '<' not supported between instances of 'bytearray' and 'str'
+compare int TypeError '<' not supported between instances of 'bytearray' and 'int'
+compare list TypeError '>=' not supported between instances of 'bytearray' and 'list'
+compare none TypeError '>' not supported between instances of 'bytearray' and 'NoneType'
+hash TypeError unhashable type: 'bytearray'
+dict key TypeError unhashable type: 'bytearray'
+set member TypeError unhashable type: 'bytearray'
+bool (False, True, True)
+len (5, 0, 6)
+iter ([97, 98], [98, 97], [97, 98], 98, 195, (97, 98), {97}, [(0, 97), (1, 98)], [97, 98], b'ab', b'ab', bytearray(b'a-b'))
+join type ('bytearray', 'bytes')
+join text TypeError sequence item 0: expected a bytes-like object, str found
+join int TypeError sequence item 0: expected a bytes-like object, int found
+join self TypeError sequence item 0: expected a bytes-like object, int found
+str ('bytearray(b\'a\\n\\xff"\\\'\')', "bytearray(b'')", "bytearray(b'a')", "bytearray(b'a')", "bytearray(b'a')", "bytearray(b'a')", "bytearray(b'\\xff')")
+format spec TypeError unsupported format string passed to bytearray.__format__
+decode ('aé', 'aé', '�', 'ab', 'a')
+decode bad UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+made text (bytearray(b'a\xc3\xa9'), bytearray(b'ab'), bytearray(b'a?'), bytearray(b'a\x00b\x00'), bytearray(b'a'), bytearray(b'a'))
+made text bare TypeError string argument without an encoding
+made enc no text TypeError encoding without a string argument
+made errors only TypeError errors without a string argument
+made three TypeError bytearray() takes at most 3 arguments (4 given)
+made kw TypeError bytearray() got an unexpected keyword argument 'nope'
+made float TypeError cannot convert 'float' object to bytearray
+made none TypeError cannot convert 'NoneType' object to bytearray
+made object TypeError cannot convert 'object' object to bytearray
+made big ValueError byte must be in range(0, 256)
+made neg item ValueError byte must be in range(0, 256)
+made text item TypeError 'str' object cannot be interpreted as an integer
+made float item TypeError 'float' object cannot be interpreted as an integer
+made dict (bytearray(b'A'), bytearray(b'\x00\x01\x02'), bytearray(b'AB'), bytearray(b'A'), bytearray(b'A'), bytearray(b'A'), bytearray(b'a'), bytearray(b'ab'), bytearray(b'\x00'), bytearray(b''))
+bytes UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+bytes mid UnicodeDecodeError 'utf-8' codec can't decode byte 0xc3 in position 2: unexpected end of data
+bytes cont UnicodeDecodeError 'utf-8' codec can't decode byte 0xc3 in position 1: invalid continuation byte
+bytes ascii UnicodeDecodeError 'ascii' codec can't decode byte 0xff in position 1: ordinal not in range(128)
+str UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+bytearray UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+bytearray ascii UnicodeDecodeError 'ascii' codec can't decode byte 0xff in position 1: ordinal not in range(128)
+view UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+cut UnicodeDecodeError 'utf-8' codec can't decode bytes in position 2-3: unexpected end of data
+cut four UnicodeDecodeError 'utf-8' codec can't decode bytes in position 0-2: unexpected end of data
+over UnicodeDecodeError 'utf-8' codec can't decode byte 0xc0 in position 0: invalid start byte
+surrogate UnicodeDecodeError 'utf-8' codec can't decode byte 0xed in position 0: invalid continuation byte
+high UnicodeDecodeError 'utf-8' codec can't decode byte 0xf5 in position 0: invalid start byte
+sig UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte
+ascii replace 'a�'
+lone cont UnicodeDecodeError 'utf-8' codec can't decode byte 0x80 in position 1: invalid start byte
+e0 short UnicodeDecodeError 'utf-8' codec can't decode byte 0xe0 in position 0: invalid continuation byte
+f4 over UnicodeDecodeError 'utf-8' codec can't decode byte 0xf4 in position 0: invalid continuation byte
+call array b'zbz'
+call bytes b'zbz'
+call str 'called'
+call subn ('calledcalled', 2)
+call compiled b'zbz'
+mul rmul ('rmul', bytearray(b'ab'))
+rmul mul ('mul', bytearray(b'ab'))
+add radd ('radd', bytearray(b'ab'))
+radd add ('add', bytearray(b'ab'))
+mod rmod TypeError not all arguments converted during bytes formatting
+imul op ('rmul', bytearray(b'ab'))
+iadd op ('radd', bytearray(b'ab'))
+eq TypeError '<=' not supported between instances of 'bytearray' and 'Repeat'
+mul text TypeError can't multiply sequence by non-int of type 'str'
+text mul TypeError can't multiply sequence by non-int of type 'bytearray'
+mul none TypeError can't multiply sequence by non-int of type 'NoneType'
+mul float TypeError can't multiply sequence by non-int of type 'float'
+mul list TypeError can't multiply sequence by non-int of type 'list'
+list mul TypeError can't multiply sequence by non-int of type 'bytearray'
+add text TypeError can't concat str to bytearray
+add int TypeError can't concat int to bytearray
+int add TypeError unsupported operand type(s) for +: 'int' and 'bytearray'
+mutated (True, b'zy', b'y', (b'y',), b'zy', (0, 2), 0, 2, b'<y>')
+viewed (True, b'z')
+kept text ('abc', b'abc', 'bytes')
+sub mutated (b'abababa', [True, True])
+dup source TypeError argument for bytearray() given by name ('source') and position (1)
+dup encoding TypeError argument for bytearray() given by name ('encoding') and position (2)
+dup errors TypeError bytearray() takes at most 3 arguments (4 given)
+dup init TypeError argument for bytearray() given by name ('source') and position (1)
+kw only encoding TypeError encoding without a string argument
+kw only errors TypeError errors without a string argument
+kw source none TypeError cannot convert 'NoneType' object to bytearray
+kw unknown TypeError bytearray() got an unexpected keyword argument 'nope'
+kw unknown two TypeError bytearray() got an unexpected keyword argument 'nope'
+empty iadd self bytearray(b'')
+iadd self BufferError Existing exports of data: object cannot be re-sized
+extend self empty bytearray(b'')
+imul self bytearray(b'abcdefabcdef')
+sub mixed array TypeError sequence item 0: expected str instance, bytearray found
+sub mixed view TypeError sequence item 0: expected str instance, memoryview found
+sub mixed bytes TypeError sequence item 0: expected str instance, bytes found
+sub mixed text TypeError sequence item 0: expected a bytes-like object, str found
+sub mixed call TypeError sequence item 0: expected str instance, bytes found
+sub mixed call array b'xbx'
+sub mixed call text TypeError sequence item 0: expected a bytes-like object, str found
+sub mixed call none b'b'
+sub mixed call int TypeError sequence item 0: expected a bytes-like object, int found
+sub mixed nomatch 'aba'
+sub int TypeError decoding to str: need a bytes-like object, int found
+sub none TypeError decoding to str: need a bytes-like object, NoneType found
+extended empty (bytearray(b'bdf'), bytearray(b''), bytearray(b'acdf'), bytearray(b'bdf'), bytearray(b'ace'))
+extended empty self bytearray(b'')
+extended one ValueError attempt to assign bytes of size 1 to extended slice of size 3
+extended none of bytearray(b'abcdef')
+extended none of one ValueError attempt to assign bytes of size 1 to extended slice of size 0
+state None ('State', State(b'ab'), 'serialized', None)
+shaped None ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state None ('NoState', NoState(b'ab'), None, None)
+state 0 ('State', State(b'ab'), 'serialized', None)
+shaped 0 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 0 ('NoState', NoState(b'ab'), None, None)
+state 2 ('State', State(b'ab'), 'serialized', None)
+shaped 2 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 2 ('NoState', NoState(b'ab'), None, None)
+state 4 ('State', State(b'ab'), 'serialized', None)
+shaped 4 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 4 ('NoState', NoState(b'ab'), None, None)
+state 5 ('State', State(b'ab'), 'serialized', None)
+shaped 5 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 5 ('NoState', NoState(b'ab'), None, None)
+reduce state ((('a', 'latin-1'), {'tag': 'serialized'}), ((b'a',), ('shape', 5)), ((b'a',), None), (('a', 'latin-1'), {'tag': 'serialized'}), (('a', 'latin-1'), None), None)
+copy state (State(b'a'), 'serialized')
+declines add TypeError can't concat Declines to bytearray
+declines mul TypeError can't multiply sequence by non-int of type 'Declines'
+both mul 'rmul first'
+both rmul 'mul first'
+int both 'int rmul'
+dup unknown TypeError argument for bytearray() given by name ('source') and position (1)
+dup both TypeError bytearray() takes at most 3 arguments (4 given)
+dup over TypeError bytearray() takes at most 3 arguments (4 given)
+kw errors dup TypeError bytearray() takes at most 3 arguments (4 given)
+kw mixed (bytearray(b'a'), bytearray(b'?'), bytearray(b'a'))
+reduce empty (((), None), ((), None), ((), None), ((), None), ((b'a',), None))
+falsy None ('Falsy', Falsy(b'ab'), None, None)
+slotted None ('Slotted', Slotted(b'ab'), 'slot', None)
+sub None ('Sub', Sub(b'ab'), 'original', None)
+empty sub None ('Sub', Sub(b''))
+falsy 2 ('Falsy', Falsy(b'ab'), None, None)
+slotted 2 ('Slotted', Slotted(b'ab'), 'slot', None)
+sub 2 ('Sub', Sub(b'ab'), 'original', None)
+empty sub 2 ('Sub', Sub(b''))
+falsy 5 ('Falsy', Falsy(b'ab'), None, None)
+slotted 5 ('Slotted', Slotted(b'ab'), 'slot', None)
+sub 5 ('Sub', Sub(b'ab'), 'original', None)
+empty sub 5 ('Sub', Sub(b''))
+shrunk (b'a', (b'a', b'', b''), (2, 5), b'', {}, True)
+grown (b'z', b'z', {'n': b'z'}, 1, b'[z]')
+over array (True, b'z')
+over text (True, 'S', True, 'abc')
+over bytes (True, 'B', b'b', 'bytes')
+found all ([b'9', b'2'], [b'9', b'2'], [True, True])
+full (True, True, True, True, True)
+calls all ([b'a', b'a'], 'sequence item 0: expected a bytes-like object, int found')
+item one TypeError sequence item 1: expected str instance, bytes found
+item one call TypeError sequence item 1: expected str instance, int found
+item later TypeError sequence item 2: expected str instance, bytes found
+item later none TypeError sequence item 1: expected str instance, int found
+item later prefix TypeError sequence item 2: expected str instance, int found
+item group TypeError sequence item 1: expected a bytes-like object, str found
+item group first TypeError sequence item 1: expected a bytes-like object, str found
+item escape TypeError sequence item 0: expected str instance, bytes found
+item text group TypeError sequence item 1: expected str instance, bytes found
+call view b'xbx'
+call array b'xbx'
+call sub ('xbx', b'xbx', 'str')
+call empty ('b', b'b', (b'b', 2))
+call float TypeError sequence item 0: expected str instance, float found
+call list TypeError sequence item 0: expected a bytes-like object, list found
+call raises ZeroDivisionError integer division or modulo by zero
+template none bytes TypeError decoding to str: need a bytes-like object, NoneType found
+template list TypeError unhashable type: 'list'
+template float nomatch TypeError decoding to str: need a bytes-like object, float found
+template bad subject TypeError decoding to str: need a bytes-like object, int found
+template then subject TypeError expected string or bytes-like object, got 'int'
+template kw ('xbx', 'yba', 'zbz')
+expand kinds ('<a>', b'<a>', b'<a>')
+expand mixed TypeError sequence item 1: expected a bytes-like object, str found
+expand mixed text TypeError sequence item 1: expected str instance, bytes found
+expand int TypeError decoding to str: need a bytes-like object, int found
+extended (bytearray(b'bcef'), bytearray(b'abde'), bytearray(b'acef'), bytearray(b'bdf'), bytearray(b'bdf'), bytearray(b'abcdef'))
+extended zero TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+extended self bytearray(b'abcdef')
+iadd empty other bytearray(b'abcdef')
+empty ops (bytearray(b''), bytearray(b''), bytearray(b''), bytearray(b'ababab'), bytearray(b'a'))
+empty matches ('-a-b--d-', '-a-b-c-', b'ab', ('-a-b--d-', 5), 'ZbZZZbZ')
+empty bad TypeError sequence item 0: expected str instance, bytes found
+empty later TypeError sequence item 2: expected str instance, int found
+empty later 2 TypeError sequence item 4: expected str instance, int found
+empty later none TypeError sequence item 2: expected str instance, int found
+empty end TypeError sequence item 1: expected str instance, int found
+count ('xxa', 'xaa', ('xxa', 2))
+count bad later 'xxa'
+escapes ('\n', 'ba', '[a]', 'a0', '\\', b'aa')
+g only 'g'
+str kinds ('xbx', b'xbx', b'xbx', b'xbx', b'xbx')
+types ['bytes', 'bytes', 'str', 'bytes']
+nomatch bad ('aba', b'aba', 'aba')
+nomatch group 'aba'
+span text (b'\xe9b', (2, 4), 3, bytearray(b'a\xff\xe9bc'))
+span text mutated ((b'\xe9', b'b', b'\xfe'), b'\xe9b\xff\xfe', (5, 6))
+count sub (bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'))
+count sub left TypeError can't multiply sequence by non-int of type 'bytearray'
+count sub both (bytearray(b'qq'), bytearray(b'qqq'), bytearray(b'qqq'), bytearray(b'ab'))
+count sub float TypeError can't multiply sequence by non-int of type 'float'
+float count sub TypeError can't multiply sequence by non-int of type 'float'
+plain sub TypeError can't multiply sequence by non-int of type 'Sub'
+plain sub imul TypeError can't multiply sequence by non-int of type 'Sub'
+plain both TypeError can't multiply sequence by non-int of type 'bytearray'
+own rmul ('mine rmul', 'mine rmul', 'mine twice rmul', 'mine twice rmul', 'mine rmul', 'mine rmul')
+own radd ('mine radd', 'mine radd', 'mine radd', 'mine radd', 'mine rmul', 'mine rmul')
+own left (bytearray(b'xa'), bytearray(b'xx'), 'bytearray')
+shy mul TypeError can't multiply sequence by non-int of type 'Shy'
+shy imul TypeError can't multiply sequence by non-int of type 'Shy'
+shy count (bytearray(b'aa'), bytearray(b'aa'))
+shy add (bytearray(b'ax'), bytearray(b'ax'))
+sequence counts (bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'), bytearray(b'aa'))
+sequence first bytes TypeError can't multiply sequence by non-int of type 'bytearray'
+sequence first list TypeError can't multiply sequence by non-int of type 'bytearray'
+sequence first text TypeError can't multiply sequence by non-int of type 'bytearray'
+sequence by count (b'aa', [1, 1], 'aa', (1, 1), b'ax', b'ax', 'bytes')
+sequence by plain TypeError can't multiply sequence by non-int of type 'Sub'
+forward only TypeError 'bytearray' object cannot be interpreted as an integer
+forward only imul TypeError 'bytearray' object cannot be interpreted as an integer
+forward only count TypeError 'bytearray' object cannot be interpreted as an integer
+forward only by count (bytearray(b'xx'), bytearray(b'xyxy'), 'forward mul', bytearray(b'xx'))
+forward only bytes TypeError 'bytes' object cannot be interpreted as an integer
+forward only bytes count TypeError 'bytes' object cannot be interpreted as an integer
+add only (bytearray(b'ax'), bytearray(b'ax'), b'ax', 'adds add')
+bytes own ('bytes radd', 'bytes radd', 'bytes rmul', 'bytes rmul', bytearray(b'ax'), bytearray(b'ax'))
+user mul TypeError can't multiply sequence by non-int of type 'UserMul'
+user mul count (bytearray(b'aa'), bytearray(b'aa'), 'user mul')
+views (bytearray(b'ax'), bytearray(b'aA'), bytearray(b'ax'))
+view count TypeError can't multiply sequence by non-int of type 'memoryview'
+view first TypeError can't multiply sequence by non-int of type 'memoryview'
+view first count TypeError can't multiply sequence by non-int of type 'memoryview'
+sub index (99, bytearray(b'c'), 99)
+pattern bytearray TypeError unhashable type: 'bytearray'
+pattern bytearray sub TypeError unhashable type: 'bytearray'
+pattern bytearray search TypeError unhashable type: 'bytearray'
+pattern view TypeError first argument must be string or compiled pattern
+pattern view sub TypeError first argument must be string or compiled pattern
+pattern view of bytearray ValueError cannot hash writable memoryview object
+pattern hashed TypeError first argument must be string or compiled pattern
+pattern list TypeError unhashable type: 'list'
+pattern dict TypeError unhashable type: 'dict'
+pattern set TypeError unhashable type: 'set'
+pattern tuple TypeError first argument must be string or compiled pattern
+pattern tuple of list TypeError unhashable type: 'list'
+pattern int TypeError first argument must be string or compiled pattern
+pattern none TypeError first argument must be string or compiled pattern
+pattern float TypeError first argument must be string or compiled pattern
+pattern subclasses (b'a', 'a', b'xbx', 'xbx', 'a')
+pattern subclass mixed TypeError cannot use a bytes pattern on a string-like object
+escape kinds ('a\\.b', b'a\\.b', b'a\\.b', b'a\\.b', b'a\\.', 'a\\.')
+escape list TypeError decoding to str: need a bytes-like object, list found
+escape int TypeError decoding to str: need a bytes-like object, int found
+escape none TypeError decoding to str: need a bytes-like object, NoneType found
+escape tuple TypeError decoding to str: need a bytes-like object, tuple found
+template escape view TypeError sequence item 0: expected str instance, bytes found
+template escape bytearray TypeError sequence item 0: expected str instance, bytes found
+template escape bytes TypeError sequence item 0: expected str instance, bytes found
+template escape text TypeError sequence item 0: expected a bytes-like object, str found
+template escape text sub TypeError sequence item 0: expected a bytes-like object, str found
+template plain text sub TypeError sequence item 0: expected a bytes-like object, S found
+template escape bytes sub TypeError sequence item 0: expected str instance, bytes found
+template plain bytes sub TypeError sequence item 0: expected str instance, B found
+template escape ok (b'\nb\n', b'\\b\\', b'<a>b<a>')
+template tuple of list TypeError unhashable type: 'list'
+template set TypeError unhashable type: 'set'
+template tuple TypeError decoding to str: need a bytes-like object, tuple found
+template hashed (b'xbx', b'<a>b<a>')
+left own same (bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'), bytearray(b'ax'))
+left own deeper ('deep radd', 'deep rmul', (False, 'deep rmul', Mine(b'a')))
+left own count (bytearray(b'aa'), 'bytearray', bytearray(b'aa'), 'mine rmul', 'mine radd', 'mine radd', 'mine rmul')
+left own times same TypeError 'Mine' object cannot be interpreted as an integer
+left own times kin TypeError 'Same' object cannot be interpreted as an integer
+left own times above TypeError 'Mine' object cannot be interpreted as an integer
+left own times plain TypeError 'Sub' object cannot be interpreted as an integer
+left own times text TypeError 'str' object cannot be interpreted as an integer
+left own times other TypeError 'Repeat' object cannot be interpreted as an integer
+left own imul other TypeError 'Repeat' object cannot be interpreted as an integer
+left own plus other TypeError can't concat Repeat to Mine
+left own plus text TypeError can't concat str to Mine
+left own iadd other TypeError can't concat Repeat to Mine
+left plain (('rmul', Sub(b'a')), ('radd', Sub(b'a')), (False, ('rmul', Sub(b'a')), Sub(b'a')), (False, 'mine rmul', Sub(b'a')))
+left plain iadd other TypeError can't concat Repeat to Sub
+imul kept ((True, bytearray(b'aa'), bytearray(b'aa')), (True, Sub(b'aa'), Sub(b'aa')), (True, bytearray(b'a'), bytearray(b'a')), (False, bytearray(b'aa'), Mine(b'a')), (False, 'forward mul', Forward(b'a')))
+iadd kept ((True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'ax'), bytearray(b'ax')), (True, bytearray(b'aA'), bytearray(b'aA')), (True, bytearray(b'aA\x00'), bytearray(b'aA\x00')))
+iadd kept sub ((True, Sub(b'aA'), Sub(b'aA')), (True, Sub(b'ax'), Sub(b'ax')), (True, Sub(b'ax'), Sub(b'ax')), (True, Mine(b'ax'), Mine(b'ax')), (True, Mine(b'ax'), Mine(b'ax')), (True, Mine(b'ax'), Mine(b'ax')), (True, Forward(b'ax'), Forward(b'ax')), (True, Adds(b'ax'), Adds(b'ax')), (True, Adds(b'ax'), Adds(b'ax')), (True, Sub(b''), Sub(b'')))
+iadd asked ((False, 'mine radd', bytearray(b'a')), (False, 'bytes radd', bytearray(b'a')))
+add buffers (bytearray(b'aA'), 'bytearray', bytearray(b'aA\x00'))
+add text TypeError can't concat str to bytearray
+add list TypeError can't concat list to Sub
+add none TypeError can't concat NoneType to bytearray
+compiled flags ('a', 'xbx', 'a')
+compiled flags given ValueError cannot process flags argument with a compiled pattern
+compiled flags sub ValueError cannot process flags argument with a compiled pattern
+compiled flags search ValueError cannot process flags argument with a compiled pattern
+array own ('array rmul', (False, 'array rmul', bytearray(b'x')), 'array twice rmul', (False, 'array twice rmul', bytearray(b'x')), 'array radd', (False, 'array radd', bytearray(b'x')))
+array own bytes ('array radd', 'array rmul', b'xA', b'xA', b'xy')
+array plain (bytearray(b'xA'), (True, bytearray(b'xA'), bytearray(b'xA')), bytearray(b'xx'), bytearray(b'xA'), (True, bytearray(b'xA'), bytearray(b'xA')), (True, Sub(b'xA'), Sub(b'xA')))
+array plain times TypeError can't multiply sequence by non-int of type 'ArrayPlain'
+array shy times TypeError can't multiply sequence by non-int of type 'ArrayShy'
+declined imul ((True, Declining(b'xx'), Declining(b'xx')), ['declining mul'])
+declined imul more (((True, Declining(b'xxx'), Declining(b'xxx')), ['declining mul']), ((True, Declining(b'x'), Declining(b'x')), ['declining mul']), ((True, DecliningBoth(b'xx'), DecliningBoth(b'xx')), ['both mul']), ((True, Declining(b'xx'), Declining(b'xx')), ['declining mul']), ((True, Declining(b'xx'), Declining(b'xx')), ['declining mul', 'quiet twice rmul']))
+declined mul TypeError unsupported operand type(s) for *: 'Declining' and 'int'
+declined rmul ((bytearray(b'xx'), []), (bytearray(b'yzyz'), []), (bytearray(b'yyy'), []))
+declined both mul TypeError unsupported operand type(s) for *: 'DecliningBoth' and 'int'
+declined both rmul TypeError unsupported operand type(s) for *: 'int' and 'DecliningBoth'
+declined both same TypeError unsupported operand type(s) for *: 'DecliningBoth' and 'DecliningBoth'
+declined asked (((False, 'asked rmul', Declining(b'x')), ['declining mul', 'asked rmul']), ('asked rmul', ['declining mul', 'asked rmul']))
+declined imul text TypeError can't multiply sequence by non-int of type 'str'
+declined mul text TypeError can't multiply sequence by non-int of type 'Declining'
+declined mul same TypeError unsupported operand type(s) for *: 'Declining' and 'Declining'
+declined imul same TypeError can't multiply sequence by non-int of type 'Declining'
+declined imul float TypeError can't multiply sequence by non-int of type 'float'
+declined imul quiet TypeError can't multiply sequence by non-int of type 'Quiet'
+declined imul plain TypeError can't multiply sequence by non-int of type 'Sub'
+declined imul answers TypeError 'Declining' object cannot be interpreted as an integer
+declined mul count TypeError can't multiply sequence by non-int of type 'Declining'
+declined deeper ((False, 'deep rmul', Declining(b'x')), ['deep rmul'])
+declined deeper shy TypeError can't multiply sequence by non-int of type 'DecliningDeepShy'
+declined after TypeError 'bytearray' object cannot be interpreted as an integer
+declined after bytes TypeError 'bytes' object cannot be interpreted as an integer
+declined add TypeError unsupported operand type(s) for +: 'DecliningAdd' and 'bytes'
+declined add same TypeError unsupported operand type(s) for +: 'DecliningAdd' and 'DecliningAdd'
+declined iadd (((True, DecliningAdd(b'xy'), DecliningAdd(b'xy')), []), ('asked radd', ['declining add', 'asked radd']))
+answers imul (((False, 'answers mul', Answers(b'x')), ['answers mul']), ((False, 'answers mul', Answers(b'x')), ['answers mul']))
+quiet imul TypeError can't multiply sequence by non-int of type 'Quiet'
+quiet count imul ((True, bytearray(b'xx'), bytearray(b'xx')), ['quiet twice rmul'])
+text declined TypeError can't multiply sequence by non-int of type 'TextMul'
+text declined plain TypeError can't multiply sequence by non-int of type 'TextMul'
+text answers (('intercepted', ['text mul']), ('abab', []), ('abab', []), ('abab', []), (bytearray(b'xxx'), ['text count mul']))
+list declined TypeError can't multiply sequence by non-int of type 'ListMul'
+bytes declined TypeError can't multiply sequence by non-int of type 'BytesMul'
+text after TypeError 'bytearray' object cannot be interpreted as an integer
+text after imul TypeError 'bytearray' object cannot be interpreted as an integer
+text count after TypeError 'bytearray' object cannot be interpreted as an integer
+int declined ((bytearray(b'xx'), []), ((True, bytearray(b'xx'), bytearray(b'xx')), []), (bytearray(b'xx'), ['int mul']), ('int own mul', ['int own mul']), (bytearray(b'xx'), []))
+passes imul deep (False, bytearray(b'xx'), Passes(b'x')) ['passes deep rmul', 'passes mul']
+passes imul deeper (False, bytearray(b'xx'), Passes(b'x')) ['passes deep rmul', 'passes mul']
+passes imul answers (False, 'passes answers', Passes(b'x')) ['passes answers rmul']
+passes imul back (False, bytearray(b'xx'), Passes(b'x')) ['passes back rmul', 'passes deep rmul', 'passes mul']
+passes imul plain (False, bytearray(b'xx'), Passes(b'x')) ['passes mul']
+passes imul count (False, bytearray(b'xx'), Passes(b'x')) ['passes mul']
+passes imul same TypeError 'Passes' object cannot be interpreted as an integer ['passes mul']
+passes imul asked TypeError 'Asked' object cannot be interpreted as an integer ['passes mul']
+passes imul quiet (False, bytearray(b'xx'), Passes(b'x')) ['passes mul']
+passes mul (bytearray(b'xx'), bytearray(b'xx'), bytearray(b'xx'), bytearray(b'xx')) ['passes mul', 'passes mul', 'passes mul']
+passes deep imul (False, bytearray(b'xx'), PassesDeep(b'x')) ['passes mul']
+passes deep imul answers (False, 'passes answers', PassesDeep(b'x')) ['passes answers rmul']
+passes deep imul above TypeError 'Passes' object cannot be interpreted as an integer ['passes mul']
+passes deeper imul (False, bytearray(b'xx'), PassesDeeper(b'x')) ['passes mul']
+passes deep imul same (False, bytearray(b'xx'), PassesDeep(b'x')) ['passes mul']
+passes deep imul count (False, bytearray(b'xxx'), PassesDeep(b'x')) ['passes mul']
+both passes imul deep (False, bytearray(b'xxx'), PassesBoth(b'x')) ['both passes deep rmul', 'both passes mul']
+both passes imul count (False, bytearray(b'xx'), PassesBoth(b'x')) ['both passes mul']
+both passes rmul TypeError 'bytearray' object cannot be interpreted as an integer ['both passes rmul', 'both passes rmul']
+both passes after imul (True, bytearray(b'xxx'), bytearray(b'xxx')) ['both passes deep rmul']
+passes twice imul deep (False, bytearray(b'xx'), PassesTwice(b'x')) ['passes twice deep rmul', 'passes twice mul']
+passes twice imul count (False, bytearray(b'xx'), PassesTwice(b'x')) ['passes twice mul']
+catches imul deep TypeError can't multiply sequence by non-int of type 'CatchesDeep' ['catches deep rmul', 'catches mul']
+catches imul count (False, bytearray(b'xxx'), Catches(b'x')) ['catches count rmul', 'catches mul']
+catches imul quiet TypeError can't multiply sequence by non-int of type 'Quiet' ['catches mul', 'quiet rmul']
+catches imul quiet count (False, bytearray(b'xx'), Catches(b'x')) ['catches mul']
+catches imul float TypeError can't multiply sequence by non-int of type 'float' ['catches mul']
+catches imul same TypeError can't multiply sequence by non-int of type 'Catches' ['catches mul']
+declining imul deep shy TypeError can't multiply sequence by non-int of type 'DecliningDeepShy' ['deep shy rmul', 'declining mul']
+after imul deep (False, bytearray(b'xx'), After(b'x')) ['after deep rmul']
+after imul plain (False, bytearray(b'xx'), After(b'x')) []
+after imul quiet count (False, bytearray(b'xx'), After(b'x')) []
+after imul quiet TypeError 'Quiet' object cannot be interpreted as an integer []
+after imul same TypeError 'After' object cannot be interpreted as an integer []
+after imul count (False, bytearray(b'xx'), After(b'x')) []
+after deep imul above TypeError 'After' object cannot be interpreted as an integer []
+after deep imul same (False, bytearray(b'xx'), AfterDeep(b'x')) []
+after mul deep bytearray(b'xx') ['after deep rmul']
+throws imul deep ValueError no ['throws deep rmul', 'throws mul']
+after mul deep again bytearray(b'xx') ['after deep rmul']
+thrice imul deep (False, bytearray(b'xxx'), Thrice(b'x')) ['thrice deep rmul', 'thrice mul']
+thrice imul count (False, bytearray(b'xxx'), Thrice(b'x')) ['thrice mul']
+anew imul deep (False, bytearray(b'xx'), Anew(b'x')) ['anew deep rmul', 'anew mul', 'anew deep rmul']
+plain imul deeper (True, bytearray(b'xx'), bytearray(b'xx')) ['passes deep rmul']
+plain imul answers (False, 'passes answers', bytearray(b'x')) ['passes answers rmul']
+plain imul catches deep TypeError can't multiply sequence by non-int of type 'CatchesDeep' ['catches deep rmul']
+plain imul after plain (True, bytearray(b'xx'), bytearray(b'xx')) ['after rmul']
+passes add (bytearray(b'xy'), bytearray(b'xy'), (True, PassesAdd(b'xy'), PassesAdd(b'xy'))) ['passes add', 'passes add']
+going catches (False, b'ab', [98]) ['catches count rmul', 'catches mul']
+going passes (False, b'ab', [98]) ['passes deep rmul', 'passes mul']
+going after (False, b'ab', [98]) ['after deep rmul']
+passes mul deep bytearray(b'xx') ['passes deep rmul', 'passes mul']
+passes mul deeper bytearray(b'xx') ['passes deep rmul', 'passes mul']
+passes mul answers 'passes answers' ['passes answers rmul']
+passes mul back bytearray(b'xx') ['passes back rmul', 'passes deep rmul', 'passes mul']
+passes deep mul above TypeError 'Passes' object cannot be interpreted as an integer ['passes mul']
+passes deep mul same bytearray(b'xx') ['passes mul']
+both passes mul deep bytearray(b'xxx') ['both passes deep rmul', 'both passes mul']
+passes twice mul deep bytearray(b'xx') ['passes twice deep rmul', 'passes twice mul']
+catches mul deep TypeError unsupported operand type(s) for *: 'Catches' and 'CatchesDeep' ['catches deep rmul', 'catches mul']
+catches mul count bytearray(b'xxx') ['catches count rmul', 'catches mul']
+catches mul quiet TypeError unsupported operand type(s) for *: 'Catches' and 'Quiet' ['catches mul', 'quiet rmul']
+declining mul deep shy TypeError unsupported operand type(s) for *: 'Declining' and 'DecliningDeepShy' ['deep shy rmul', 'declining mul']
+declining mul deep 'deep rmul' ['deep rmul']
+throws mul deep ValueError no ['throws deep rmul', 'throws mul']
+thrice mul deep bytearray(b'xxx') ['thrice deep rmul', 'thrice mul']
+anew mul deep bytearray(b'xx') ['anew deep rmul', 'anew mul', 'anew deep rmul']
+passes add deep bytearray(b'xy') ['passes add deep radd', 'passes add']
+passes add answers 'passes add answers' ['passes add answers radd']
+passes add above bytearray(b'xy') ['passes add']
+wraps mul 'deep' ['wraps deep rmul']
+wraps add 'deep' ['wraps deep radd']
+wraps mul shy ('wrapped', bytearray(b'xx')) ['wraps shy rmul', 'wraps mul']
+wraps add shy ('wrapped', bytearray(b'xy')) ['wraps shy radd', 'wraps add']
+wraps imul (False, 'deep', Wraps(b'x')) ['wraps deep rmul']
+wraps imul shy (False, ('wrapped', bytearray(b'xx')), Wraps(b'x')) ['wraps shy rmul', 'wraps mul']
+wraps iadd (True, Wraps(b'xy'), Wraps(b'xy')) []
+wraps said (bytearray(b'xx'), bytearray(b'xx'), bytearray(b'xy'), bytearray(b'xy')) []
+plain mul wraps shy bytearray(b'xx') ['wraps shy rmul']
+plain mul wraps deep 'deep' ['wraps deep rmul']
+plain add wraps shy bytearray(b'xy') ['wraps shy radd']
+plain add wraps deep 'deep' ['wraps deep radd']
+plain imul wraps shy (True, bytearray(b'xx'), bytearray(b'xx')) ['wraps shy rmul']
+plain iadd wraps shy (True, bytearray(b'xy'), bytearray(b'xy')) ['wraps shy radd']
+plain iadd wraps deep (False, 'deep', bytearray(b'x')) ['wraps deep radd']
+again imul (False, 'second answer', Again(b'x')) ['again deep rmul 1', 'again mul', 'again deep rmul 2']
+again mul 'second answer' ['again deep rmul 1', 'again mul', 'again deep rmul 2']
+again imul count (False, bytearray(b'xx'), Again(b'x')) ['again mul', 'again mul']
+closed deep imul TypeError 'NoneType' object is not callable []
+closed deep mul TypeError 'NoneType' object is not callable []
+closed deep add TypeError 'NoneType' object is not callable []
+closed deep iadd (True, PassesAdd(b'xy'), PassesAdd(b'xy')) []
+closed after imul TypeError 'NoneType' object is not callable []
+closed after mul TypeError 'NoneType' object is not callable []
+closed after above TypeError 'After' object cannot be interpreted as an integer []
+closed after same bytearray(b'xx') []
+closed after count bytearray(b'xx') []
+closed after counted TypeError 'NoneType' object is not callable []
+plain closed deep mul TypeError 'NoneType' object is not callable []
+plain closed deep imul TypeError 'NoneType' object is not callable []
+plain closed deep add TypeError 'NoneType' object is not callable []
+plain closed deep iadd TypeError 'NoneType' object is not callable []
+closed mul TypeError 'NoneType' object is not callable []
+closed mul imul TypeError 'NoneType' object is not callable []
+closed mul counted bytearray(b'xx') []
+closed mul after TypeError 'bytearray' object cannot be interpreted as an integer []
+closed add TypeError 'NoneType' object is not callable []
+closed add iadd (True, ClosedAdd(b'xy'), ClosedAdd(b'xy')) []
+closed add after bytes b'yx' []
+closed add after bytearray(b'xy') []
+closed both TypeError 'NoneType' object is not callable []
+closed both counted TypeError 'NoneType' object is not callable []
+closed both imul TypeError 'NoneType' object is not callable []
+closed right mul TypeError 'NoneType' object is not callable []
+closed right imul TypeError 'NoneType' object is not callable []
+closed right add TypeError 'NoneType' object is not callable []
+closed right iadd TypeError 'NoneType' object is not callable []
+closed right passes bytearray(b'xx') ['passes mul']
+closed right passes imul (False, bytearray(b'xx'), Passes(b'x')) ['passes mul']
+closed right sub imul TypeError 'NoneType' object is not callable []
+closed text TypeError 'bytearray' object cannot be interpreted as an integer []
+closed text first TypeError 'NoneType' object is not callable []
+closed right text TypeError 'NoneType' object is not callable []
+closed right text first TypeError 'bytearray' object cannot be interpreted as an integer []
+closed right text count 'abab' []
+text right first TypeError 'bytearray' object cannot be interpreted as an integer []

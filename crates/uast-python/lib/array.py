@@ -211,6 +211,8 @@ class array:
             return NotImplemented
         return self._items == other._items
 
+    __hash__ = None
+
     def __add__(self, other):
         if not isinstance(other, array) or other.typecode != self.typecode:
             raise TypeError("can only append array (not \"%s\") to array" % type(other).__name__)

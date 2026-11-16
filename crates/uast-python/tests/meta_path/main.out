@@ -1,0 +1,25 @@
+['BuiltinImporter', 'FrozenImporter', 'PathFinder']
+1 _MovedImporter
+StringIO 6
+a/b Module_shelf
+OrderedDict ['OrderedDict', '__doc__', '__name__', 'join']
+True moved.moves.shelf
+queue_like 1 2
+True True True
+a
+b
+['moved', 'moved.moves', 'moved.moves.queue', 'moved.moves.shelf', 'moved.moves.shelf_again']
+moved.moves [] moved.moves True moved.moves
+True
+missing RAISED ModuleNotFoundError No module named 'moved.moves.nothing'
+missing from RAISED ModuleNotFoundError No module named 'moved.nothing'
+missing top RAISED ModuleNotFoundError No module named 'no_such_module_anywhere'
+ImportError ImportError
+from Ahead 1 made_up [] made_up True
+Module from Ahead made_up True
+True 1
+failing RAISED ValueError cannot run
+False
+old Module
+[1] True True True 1
+['x', 'y'] False

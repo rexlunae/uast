@@ -460,10 +460,21 @@ pub(crate) fn type_member(h: &mut RustHost, ty: &str, name: &str) -> Option<Valu
         ("String" | "OsString" | "CString", "new" | "with_capacity" | "default") => {
             Some(|_, _, _| Ok(string("")))
         }
-        ("String" | "OsString", "from" | "from_str") => Some(|i, _, a| {
+        ("String" | "OsString", "from") => Some(|i, _, a| {
             let v = arg(&a, 0);
             let t = crate::library::format::display(i, &v)?;
             Ok(string(t))
+        }),
+        // `FromStr` of a string cannot fail, and still gives a `Result`.
+        ("String" | "OsString" | "PathBuf", "from_str") => Some(|i, ty, a| {
+            let v = arg(&a, 0);
+            let t = crate::library::format::display(i, &v)?;
+            let made = if ty == "PathBuf" {
+                path_value(&t)
+            } else {
+                string(t)
+            };
+            Ok(ok(i, made))
         }),
         ("String", "from_utf8") => Some(|i, _, a| {
             let bytes = bytes_of(&arg(&a, 0)).unwrap_or_default();
