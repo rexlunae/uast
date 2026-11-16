@@ -336,7 +336,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if let Value::Object(o) = &v
                 && let Some(f @ Value::Function(_)) = o.class.member("__len__")
             {
-                return i.call(&f, Arguments::new(vec![v.clone()]));
+                let said = i.call(&f, Arguments::new(vec![v.clone()]))?;
+                return Ok(Value::Int(said_length(i, &said)?));
             }
             // An iterator has no length: counting would use it up.
             if v.opaque::<Lazy>().is_some()
@@ -358,33 +359,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "enumerate",
         native("enumerate", |i, a| {
-            let given = a.positional.len() + a.keywords.len();
-            if given > 2 {
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("enumerate() takes at most 2 arguments ({given} given)"),
-                ));
-            }
-            if let Some((name, _)) = a
-                .keywords
-                .iter()
-                .find(|(name, _)| !matches!(&**name, "iterable" | "start"))
-            {
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("'{name}' is an invalid keyword argument for enumerate()"),
-                ));
-            }
-            let Some(it) = opt(&a, 0, "iterable") else {
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    "enumerate() missing required argument 'iterable'",
-                ));
-            };
-            let start = match opt(&a, 1, "start") {
+            let (it, start) = enumerated(i, &a)?;
+            let start = match start {
                 Some(s) => crate::library::sys_module::index(i, &s)?,
                 None => 0,
             };
@@ -1437,6 +1413,67 @@ pub(crate) fn lazy_name(value: &Value) -> Option<&'static str> {
     value.opaque::<Lazy>().and_then(lazy_type)
 }
 
+/// The iterable and the start `enumerate` was given, as CPython reads
+/// them: one or two arguments, and by name only `iterable` alone, `start`
+/// after the iterable, or the two in either order.
+fn enumerated(i: &mut Interpreter, a: &Arguments) -> Result<(Value, Option<Value>), Exception> {
+    let invalid = |i: &mut Interpreter, name: &str| {
+        fail(
+            i,
+            ErrorKind::Type,
+            format!("'{name}' is an invalid keyword argument for enumerate()"),
+        )
+    };
+    let named: Vec<(&str, &Value)> = a.keywords.iter().map(|(k, v)| (&**k, v)).collect();
+    match (a.positional.as_slice(), named.as_slice()) {
+        ([it], []) => Ok((it.clone(), None)),
+        ([it, start], []) => Ok((it.clone(), Some(start.clone()))),
+        ([], [("iterable", it)]) => Ok(((*it).clone(), None)),
+        ([], [(other, _)]) => Err(invalid(i, other)),
+        ([it], [("start", start)]) => Ok((it.clone(), Some((*start).clone()))),
+        ([_], [(other, _)]) => Err(invalid(i, other)),
+        ([], [("start", start), ("iterable", it)]) | ([], [("iterable", it), ("start", start)]) => {
+            Ok(((*it).clone(), Some((*start).clone())))
+        }
+        // The first name that is out of place.
+        ([], [("start", _), (other, _)]) | ([], [("iterable", _), (other, _)]) => {
+            Err(invalid(i, other))
+        }
+        ([], [(other, _), _]) => Err(invalid(i, other)),
+        ([], _) => Err(fail(
+            i,
+            ErrorKind::Type,
+            "enumerate() missing required argument 'iterable'",
+        )),
+        (given, named) => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!(
+                "enumerate() takes at most 2 arguments ({} given)",
+                given.len() + named.len()
+            ),
+        )),
+    }
+}
+
+/// The length an object's `__len__` said, as CPython takes it: a whole
+/// number (its `__index__` is asked), not below zero, and no more than
+/// an index holds.
+fn said_length(i: &mut Interpreter, said: &Value) -> Result<i128, Exception> {
+    let length = crate::library::sys_module::index(i, said)?;
+    if length < 0 {
+        return Err(fail(i, ErrorKind::Value, "__len__() should return >= 0"));
+    }
+    if length > i128::from(i64::MAX) {
+        return Err(fail(
+            i,
+            ErrorKind::Overflow,
+            "cannot fit 'int' into an index-sized integer",
+        ));
+    }
+    Ok(length)
+}
+
 /// Refuses arguments given by name to `name`, which takes none so.
 fn no_keywords(i: &mut Interpreter, a: &Arguments, name: &str) -> Result<(), Exception> {
     match a.keywords.is_empty() {
@@ -1528,6 +1565,7 @@ fn reversed(i: &mut Interpreter, a: Arguments) -> Outcome {
                 ));
             };
             let length = i.call(&length, Arguments::new(vec![sequence.clone()]))?;
+            let length = Value::Int(said_length(i, &length)?);
             let module = i.import("_sequence_iteration")?;
             let class = i.member(&module, "reversed")?;
             i.call(&class, Arguments::new(vec![sequence.clone(), length]))

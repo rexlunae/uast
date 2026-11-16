@@ -98,7 +98,19 @@ impl Interpreter {
     }
 
     /// The next element `lazy` makes, or `None` when it has no more.
+    ///
+    /// What is raised while the element is made to say that an iterator
+    /// has no more (by a function it calls, or a test) says so of this
+    /// one too: whoever asked cannot tell the two apart.
     pub fn advance(&mut self, lazy: &Lazy) -> Result<Option<Value>, Exception> {
+        match self.made(lazy) {
+            Err(e) if self.host().exhausted(&e.value) => Ok(None),
+            made => made,
+        }
+    }
+
+    /// The next element `lazy` makes, with whatever making it raises.
+    fn made(&mut self, lazy: &Lazy) -> Result<Option<Value>, Exception> {
         match lazy {
             Lazy::Numbered { source, next } => {
                 let Some(element) = self.next_of(source)? else {

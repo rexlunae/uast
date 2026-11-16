@@ -344,3 +344,112 @@ show('unpack', lambda s: [(g.more(), g.n)[1] for g in [*s]])
 show('extend', lambda s: (lambda t: (t.extend(s), len(t))[1])([]))
 show('join', lambda s: ','.join(str(g.n) for g in s))
 show('dict update', lambda s: (lambda d: (d.update((g, 1) for g in s), d)[1])({}))
+
+
+def say(label, f):
+    try:
+        print(label, repr(f()))
+    except Exception as e:
+        print(label, type(e).__name__, e)
+
+# A length is a whole number, not below zero, that an index holds.
+class S:
+    def __init__(self, n): self.n = n
+    def __len__(self): return self.n
+    def __getitem__(self, k): return k
+say("rev neg", lambda: list(reversed(S(-1))))
+say("rev str len", lambda: list(reversed(S("2"))))
+say("rev float len", lambda: list(reversed(S(2.0))))
+say("rev bool len", lambda: list(reversed(S(True))))
+class Ix:
+    def __index__(self): return 2
+say("rev index len", lambda: list(reversed(S(Ix()))))
+say("rev big", lambda: reversed(S(2**70)) is not None)
+say("rev ok", lambda: list(reversed(S(3))))
+say("len neg", lambda: len(S(-1)))
+
+# What is looked for in an iterator is compared, never hashed.
+class X:
+    __hash__ = None
+    def __eq__(self, other): return self is other
+x = X()
+say("in map", lambda: x in map(lambda y: y, [x]))
+say("in filter", lambda: x in filter(None, [1, x]))
+say("in zip", lambda: (x, 1) in zip([x], [1]))
+say("in enumerate", lambda: [1] in enumerate([[1]]))
+say("list in map", lambda: [1] in map(list, [(1,)]))
+say("in reversed", lambda: x in reversed([x]))
+say("in iter", lambda: x in iter([x]))
+say("in gen", lambda: x in (y for y in [x]))
+say("dict in map", lambda: {} in map(dict, [()]))
+say("in list", lambda: x in [x])
+say("in set", lambda: x in {1})
+
+# What enumerate takes by name.
+say("enum twice", lambda: list(enumerate("ab", iterable="cd")))
+say("enum start twice", lambda: list(enumerate("ab", 1, start=2)))
+say("enum kw both", lambda: list(enumerate(start=1, iterable="ab")))
+say("enum none", lambda: list(enumerate()))
+say("enum start only", lambda: list(enumerate(start=1)))
+say("enum 3", lambda: list(enumerate("a", 1, 2)))
+say("enum bad start", lambda: list(enumerate("a", "x")))
+say("enum float start", lambda: list(enumerate("a", 1.0)))
+
+# StopIteration raised while an element is made ends the iterator.
+def stop_at_one(n):
+    if n == 1:
+        raise StopIteration
+    return n
+m = map(stop_at_one, [0, 1, 2])
+say("map 0", lambda: next(m))
+say("map stop default", lambda: next(m, "end"))
+say("map after", lambda: next(m))
+say("map list", lambda: list(map(stop_at_one, [0, 1, 2])))
+f = filter(stop_at_one, [2, 1, 3])
+say("filter 0", lambda: next(f))
+say("filter stop default", lambda: next(f, "end"))
+say("filter after", lambda: next(f))
+say("filter for", lambda: [v for v in filter(stop_at_one, [2, 1, 3])])
+class T:
+    def __bool__(self): raise StopIteration
+say("filter truth", lambda: list(filter(None, [1, T(), 2])))
+say("filter truth next", lambda: next(filter(None, [T(), 2]), "end"))
+say("zip of map", lambda: list(zip(map(stop_at_one, [0, 1, 2]), "abc")))
+say("enumerate of map", lambda: list(enumerate(map(stop_at_one, [0, 1, 2]))))
+say("in map stop", lambda: 2 in map(stop_at_one, [0, 1, 2]))
+say("any stop", lambda: any(map(stop_at_one, [0, 1, 2])))
+say("sum stop", lambda: sum(map(stop_at_one, [0, 1, 2])))
+say("set stop", lambda: set(map(stop_at_one, [0, 1, 2])))
+say("dict stop", lambda: dict(map(lambda n: (stop_at_one(n), n), [0, 1, 2])))
+say("max stop", lambda: max(map(stop_at_one, [0, 1, 2])))
+say("sorted stop", lambda: sorted(map(stop_at_one, [2, 0, 1, 5])))
+say("join stop", lambda: "".join(map(lambda n: str(stop_at_one(n)), [0, 1, 2])))
+def gen():
+    yield from map(stop_at_one, [0, 1, 2])
+say("yield from stop", lambda: list(gen()))
+def gen2():
+    for v in map(stop_at_one, [0, 1, 2]):
+        yield v
+say("for in gen stop", lambda: list(gen2()))
+def gen3():
+    yield stop_at_one(1)
+say("gen raising stop", lambda: list(gen3()))
+say("map over gen raising", lambda: list(map(str, gen3())))
+def key_stop(v):
+    raise StopIteration
+say("min key stop", lambda: min([1, 2], key=key_stop))
+say("sorted key stop", lambda: sorted([1, 2], key=key_stop))
+class It:
+    def __iter__(self): return self
+    def __next__(self): raise StopIteration("done", 5)
+say("map over It", lambda: list(map(str, It())))
+say("unpack stop", lambda: (lambda a, b, c: a)(*map(stop_at_one, [0, 1, 2])))
+def keyerr(n):
+    raise KeyError(n)
+say("map keyerror", lambda: next(map(keyerr, [1]), "end"))
+
+# A generator is gone through as far as what is looked for.
+say("int in gen", lambda: 1 in (y for y in [1]))
+g = (y for y in [1, 2, 3])
+say("gen partial", lambda: (2 in g, list(g)))
+say("not in gen", lambda: x not in (y for y in [1]))

@@ -88,6 +88,15 @@ impl Interpreter {
                         left.clone()
                     }
                     Value::Map(map) => self.key_in(left, map)?,
+                    // What is gone through an element at a time is
+                    // compared with each: nothing is looked up.
+                    Value::Opaque(any)
+                        if any.is::<crate::Lazy>()
+                            || any.is::<crate::Cursor>()
+                            || any.is::<crate::Generator>() =>
+                    {
+                        left.clone()
+                    }
                     other => match self.host().key_map(other) {
                         Some(map) => self.key_in(left, &map)?,
                         None => {
@@ -690,12 +699,13 @@ impl Interpreter {
             }
             return Ok(Some(false));
         }
-        // One that makes its elements when asked makes them as far as
-        // the first equal one.
+        // One that makes its elements when asked, and a generator, make
+        // them as far as the first equal one.
         if let Value::Opaque(any) = container
-            && let Ok(lazy) = any.clone().downcast::<crate::Lazy>()
+            && (any.is::<crate::Lazy>() || any.is::<crate::Generator>())
         {
-            while let Some(v) = self.advance(&lazy)? {
+            let mut steps = self.steps(container)?;
+            while let Some(v) = self.step(&mut steps)? {
                 if self.element_equal(&v, element)? {
                     return Ok(Some(true));
                 }
