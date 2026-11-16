@@ -2161,7 +2161,7 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 /// Whether `v` can be called, as `callable()` says.
-fn callable(v: &Value) -> bool {
+pub(crate) fn callable(v: &Value) -> bool {
     match v {
         Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_) => true,
         Value::Object(o) => o.class.member("__call__").is_some(),

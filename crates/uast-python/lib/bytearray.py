@@ -96,6 +96,26 @@ def _of(values):
     return made
 
 
+_PLAIN = (str, bytes, int, bool, float, complex, list, tuple, dict, set, frozenset, range, slice,
+          type(None))
+
+
+def _reflected(other, name, value):
+    # What `other` says, from its own side, an operator with `value`
+    # before it gives: asked before a bytearray says what it makes of
+    # `other`, as CPython asks. NotImplemented when it is of a plain type,
+    # or its class does not say.
+    if type(other) in _PLAIN:
+        return NotImplemented
+    try:
+        method = getattr(type(other), name, None)
+    except Exception:
+        return NotImplemented
+    if method is None:
+        return NotImplemented
+    return method(other, value)
+
+
 def _number(value):
     return isinstance(value, (int, float)) or any(
         hasattr(type(value), name) for name in ('__index__', '__int__', '__float__'))
@@ -107,6 +127,10 @@ class bytearray:
         if count > 3:
             raise TypeError('bytearray() takes at most 3 arguments (%d given)' % count)
         source, encoding, errors = (given + (_UNSET, _UNSET, _UNSET))[:3]
+        for place, name in enumerate(('source', 'encoding', 'errors')[:len(given)]):
+            if name in named:
+                raise TypeError("argument for bytearray() given by name ('%s') and position (%d)"
+                                % (name, place + 1))
         for name in named:
             if name not in ('source', 'encoding', 'errors'):
                 raise TypeError("bytearray() got an unexpected keyword argument '%s'" % name)
@@ -183,6 +207,10 @@ class bytearray:
         else:
             values = _made(value)
         if step != 1:
+            if not values:
+                # Nothing put in the places a step picks takes them out.
+                del self._b[_plain(start, stop, step)]
+                return
             count = len(range(start, stop, step))
             if count != len(values):
                 raise ValueError('attempt to assign bytes of size %d to extended slice of size %d'
@@ -240,6 +268,10 @@ class bytearray:
         return list(held)
 
     def __add__(self, other):
+        if _buffer(other) is None:
+            result = _reflected(other, '__radd__', self)
+            if result is not NotImplemented:
+                return result
         return _of(self._b + self._after(other))
 
     def __radd__(self, other):
@@ -249,9 +281,13 @@ class bytearray:
         return NotImplemented
 
     def __iadd__(self, other):
-        if other is self:
+        if other is self and self._b:
             # It is read as a buffer while it is made longer.
             raise BufferError('Existing exports of data: object cannot be re-sized')
+        if _buffer(other) is None:
+            result = _reflected(other, '__radd__', self)
+            if result is not NotImplemented:
+                return result
         self._b.extend(self._after(other))
         return self
 
@@ -262,11 +298,27 @@ class bytearray:
         return self._b * whole
 
     def __mul__(self, count):
+        # What is multiplied by says first what the product is, if its
+        # class says: even a count.
+        result = _reflected(count, '__rmul__', self)
+        if result is not NotImplemented:
+            return result
         return _of(self._times(count))
 
-    __rmul__ = __mul__
+    def __rmul__(self, count):
+        whole = _whole(count)
+        if whole is None:
+            # A sequence was asked first, and could not be multiplied by
+            # this; anything else is what this cannot be multiplied by.
+            sequence = isinstance(count, (str, bytes, list, tuple, bytearray))
+            raise TypeError("can't multiply sequence by non-int of type '%s'"
+                            % _name(self if sequence else count))
+        return _of(self._b * whole)
 
     def __imul__(self, count):
+        result = _reflected(count, '__rmul__', self)
+        if result is not NotImplemented:
+            return result
         # The same list, for what is going through it.
         self._b[:] = self._times(count)
         return self
@@ -351,14 +403,26 @@ class bytearray:
             raise TypeError('bytearray.%s() takes no keyword arguments' % name)
         return getattr(bytes(self._b), name)(*given)
 
+    def __getstate__(self):
+        # What an object of a class deriving from this keeps besides its
+        # bytes.
+        kept = {name: value for name, value in vars(self).items() if name != '_b'}
+        return kept or None
+
     def __reduce_ex__(self, protocol):
         # What it is made of again: its bytes, as text of one character
-        # a byte for the protocols that keep no bytes.
-        kept = {name: value for name, value in vars(self).items() if name != '_b'}
+        # a byte for the protocols that keep no bytes, and the state its
+        # class says it has.
+        state = self.__getstate__()
         held = bytes(self._b)
+        if not held:
+            return type(self), (), state
         if protocol < 3:
-            return type(self), (held.decode('latin-1'), 'latin-1'), kept or None
-        return type(self), (held,), kept or None
+            return type(self), (held.decode('latin-1'), 'latin-1'), state
+        return type(self), (held,), state
+
+    def __reduce__(self):
+        return self.__reduce_ex__(2)
 
     def __getattr__(self, name):
         # The methods of bytes, run on the bytes this holds now, giving a

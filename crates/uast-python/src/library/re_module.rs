@@ -381,9 +381,9 @@ fn subject(
     p: &PyPattern,
     a: &Arguments,
     at: usize,
-) -> Result<(Rc<str>, usize, usize), Exception> {
-    let s = arg(i, a, at, "string")?;
-    let s = subject_of(i, p, &s)?;
+) -> Result<(Value, Rc<str>, usize, usize), Exception> {
+    let given = arg(i, a, at, "string")?;
+    let s = subject_of(i, p, &given)?;
     let length = s.chars().count();
     let window = |v: Option<Value>, i: &mut Interpreter, default: usize| match v {
         Some(v) => integer(i, &v).map(|n| n.clamp(0, length as i128) as usize),
@@ -391,14 +391,24 @@ fn subject(
     };
     let pos = window(opt(a, at + 1, "pos"), i, 0)?;
     let endpos = window(opt(a, at + 2, "endpos"), i, length)?;
-    Ok((s.clone(), byte_of(&s, pos), byte_of(&s, endpos.max(pos))))
+    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos.max(pos)));
+    Ok((given, s, pos, endpos))
 }
 
-fn make(p: &PyPattern, s: &Rc<str>, spans: Spans, pos: usize, endpos: usize) -> Value {
+/// The match of `p` at `spans` of `s`, the text of the subject `given`.
+fn make(
+    p: &PyPattern,
+    given: &Value,
+    s: &Rc<str>,
+    spans: Spans,
+    pos: usize,
+    endpos: usize,
+) -> Value {
     let regex = &p.regex;
     Value::Opaque(Rc::new(PyMatch {
         bytes: p.bytes,
         string: s.clone(),
+        subject: given.clone(),
         last: regex.last_index(&spans),
         groups: spans,
         names: regex.names().to_vec(),
@@ -413,7 +423,7 @@ fn whole(spans: &Spans) -> (usize, usize) {
 }
 
 fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: Anchor) -> Outcome {
-    let (s, pos, endpos) = subject(i, p, a, at)?;
+    let (given, s, pos, endpos) = subject(i, p, a, at)?;
     let haystack = &s[..endpos];
     let found = match anchor {
         Anchor::Anywhere => spans_at(i, &p.regex, haystack, pos)?,
@@ -425,11 +435,11 @@ fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: An
     let Some(spans) = found else {
         return Ok(Value::None);
     };
-    Ok(make(p, &s, spans, pos, endpos))
+    Ok(make(p, &given, &s, spans, pos, endpos))
 }
 
 fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate: bool) -> Outcome {
-    let (s, pos, endpos) = subject(i, p, a, at)?;
+    let (given, s, pos, endpos) = subject(i, p, a, at)?;
     let haystack = &s[..endpos];
     let mut out = vec![];
     let mut start = pos;
@@ -439,7 +449,7 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
         };
         let (from, to) = whole(&spans);
         if iterate {
-            out.push(make(p, &s, spans, pos, endpos));
+            out.push(make(p, &given, &s, spans, pos, endpos));
         } else {
             let group = |n: usize| piece(p.bytes, spans[n].map_or("", |(a, b)| &haystack[a..b]));
             out.push(match spans.len() {
@@ -458,22 +468,87 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
     Ok(Value::list(out))
 }
 
+/// A replacement that is not called, as the text of its template and
+/// whether it was bytes: text, bytes, an object of a class deriving from
+/// either, or a buffer of bytes as it is now.
+fn template_of(i: &mut Interpreter, v: &Value) -> Result<(Rc<str>, bool), Exception> {
+    if let Some(bytes) = crate::library::bytes_methods::bytes_like(i, v)? {
+        return Ok((latin1(&bytes).into(), true));
+    }
+    match i.host().unwrap(v).as_ref().unwrap_or(v) {
+        Value::Str(text) => Ok((text.clone(), false)),
+        // A template is looked up by what it is, which what can change
+        // cannot be.
+        Value::List(_) | Value::Map(_) => {
+            let class = crate::library::sys_module::class_name(i, v);
+            let message = format!("unhashable type: '{class}'");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+        _ => {
+            let class = crate::library::sys_module::class_name(i, v);
+            let message = format!("decoding to str: need a bytes-like object, {class} found");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+    }
+}
+
+/// Whether a template puts a group of the match in (`\1`, `\g<name>`).
+fn refers(template: &str) -> bool {
+    let mut chars = template.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.next().is_some_and(|d| d.is_ascii_digit() || d == 'g') {
+            return true;
+        }
+    }
+    false
+}
+
+/// The refusal of a template that is bytes (`bytes`) for a match in text,
+/// or text for a match in bytes, and puts a group in: the group is what
+/// does not go with the rest of the template.
+fn mixed(i: &mut Interpreter, bytes: bool) -> Exception {
+    let message = match bytes {
+        true => "sequence item 1: expected a bytes-like object, str found",
+        false => "sequence item 1: expected str instance, bytes found",
+    };
+    fail(i, ErrorKind::Type, message)
+}
+
+/// What a replacement that was called gave for a match of `p`: its text,
+/// `None` for nothing (None), or `Err` with the class of what is neither
+/// text for a text pattern nor a buffer of bytes for a bytes one.
+fn called_piece(
+    i: &mut Interpreter,
+    p: &PyPattern,
+    v: &Value,
+) -> Result<Result<Option<String>, String>, Exception> {
+    if let Value::None = v {
+        return Ok(Ok(None));
+    }
+    let found = match p.bytes {
+        true => crate::library::bytes_methods::bytes_like(i, v)?.map(|bytes| latin1(&bytes)),
+        false => match i.host().unwrap(v).as_ref().unwrap_or(v) {
+            Value::Str(text) => Some(text.to_string()),
+            _ => None,
+        },
+    };
+    Ok(match found {
+        Some(text) => Ok(Some(text)),
+        None => Err(crate::library::sys_module::class_name(i, v)),
+    })
+}
+
 fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bool) -> Outcome {
     let replacement = arg(i, a, at, "repl")?;
-    // A template is text or bytes: an object of a class deriving from
-    // either is what it keeps, and a buffer of bytes what it holds now.
-    let replacement = match &replacement {
-        Value::Object(_) => match crate::library::bytes_methods::bytes_like(i, &replacement)? {
-            Some(bytes) => Value::Bytes(bytes),
-            None => match i.host().unwrap(&replacement) {
-                Some(kept @ Value::Str(_)) => kept,
-                _ => replacement,
-            },
-        },
-        _ => replacement,
+    // What can be called is called for each match, whatever else it is
+    // (a class deriving from str may be both); anything else is a
+    // template.
+    let template = match crate::library::builtins::callable(&replacement) {
+        true => None,
+        false => Some(template_of(i, &replacement)?),
     };
-    let s = arg(i, a, at + 1, "string")?;
-    let s = subject_of(i, p, &s)?;
+    let given = arg(i, a, at + 1, "string")?;
+    let s = subject_of(i, p, &given)?;
     let limit = match opt(a, at + 2, "count") {
         Some(v) => integer(i, &v)?,
         None => 0,
@@ -482,32 +557,54 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
     let mut last = 0;
     let mut made = 0i128;
     let mut start = 0;
+    // The pieces the result is joined from, counted as CPython counts
+    // them (what lies between matches, and what is put in place of each),
+    // and the first that is of the wrong kind: text for a bytes pattern
+    // or bytes for a text one. It is refused when the pieces are joined,
+    // after every match has had its replacement.
+    let mut pieces = 0usize;
+    let mut end = 0;
+    let mut refused: Option<(usize, String)> = None;
     while start <= s.len() && (limit == 0 || made < limit) {
         let Some(spans) = spans_at(i, &p.regex, &s, start)? else {
             break;
         };
         let (from, to) = whole(&spans);
         out.push_str(&s[last..from]);
-        let found = make(p, &s, spans, 0, s.len());
-        let piece = match &replacement {
-            Value::Str(template) => {
+        if from > end {
+            pieces += 1;
+        }
+        end = to;
+        let found = make(p, &given, &s, spans, 0, s.len());
+        let piece = match &template {
+            Some((template, bytes)) => {
+                if *bytes != p.bytes && refers(template) {
+                    return Err(mixed(i, *bytes));
+                }
+                if *bytes != p.bytes && refused.is_none() {
+                    let class = crate::library::sys_module::class_name(i, &replacement);
+                    refused = Some((pieces, class));
+                }
                 let Some(m) = found.opaque::<PyMatch>() else {
                     unreachable!()
                 };
-                expand(i, m, template)?
+                Some(expand(i, m, template)?)
             }
-            Value::Bytes(template) => {
-                let Some(m) = found.opaque::<PyMatch>() else {
-                    unreachable!()
-                };
-                expand(i, m, &latin1(template))?
-            }
-            callable => {
-                let v = i.call(callable, Arguments::new(vec![found.clone()]))?;
-                text_or_bytes(i, &v)?.0.to_string()
+            None => {
+                let v = i.call(&replacement, Arguments::new(vec![found.clone()]))?;
+                match called_piece(i, p, &v)? {
+                    Ok(piece) => piece,
+                    Err(class) => {
+                        refused.get_or_insert((pieces, class));
+                        Some(String::new())
+                    }
+                }
             }
         };
-        out.push_str(&piece);
+        if let Some(piece) = piece {
+            out.push_str(&piece);
+            pieces += 1;
+        }
         last = to;
         made += 1;
         if to == from {
@@ -518,6 +615,14 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
         } else {
             start = to;
         }
+    }
+    if let Some((at, class)) = refused {
+        let wanted = match p.bytes {
+            true => "a bytes-like object",
+            false => "str instance",
+        };
+        let message = format!("sequence item {at}: expected {wanted}, {class} found");
+        return Err(fail(i, ErrorKind::Type, message));
     }
     if last < s.len() {
         out.push_str(&s[last..]);
@@ -637,9 +742,25 @@ fn group_number(i: &mut Interpreter, m: &PyMatch, g: &Value) -> Result<usize, Ex
     }
 }
 
+/// What lies between the places `a` and `b` of the text a match was
+/// found in. A buffer of the library's that can change (a bytearray, a
+/// view, an array) is read as it is now, as CPython reads it: as much of
+/// the span as it still has.
+fn span_text(i: &mut Interpreter, m: &PyMatch, a: usize, b: usize) -> Result<String, Exception> {
+    if m.bytes
+        && let Some(held) = crate::library::bytes_methods::buffer_bytes(i, &m.subject)?
+    {
+        let a = chars_before(&m.string, a).min(held.len());
+        let b = chars_before(&m.string, b).clamp(a, held.len());
+        return Ok(latin1(&held[a..b]));
+    }
+    Ok(m.string[a..b].to_string())
+}
+
 fn group_text(i: &mut Interpreter, m: &PyMatch, n: usize) -> Result<String, Exception> {
     match m.groups.get(n) {
-        Some(group) => Ok(group.map_or(String::new(), |(a, b)| m.string[a..b].to_string())),
+        Some(Some((a, b))) => span_text(i, m, *a, *b),
+        Some(None) => Ok(String::new()),
         None => Err(fail(
             i,
             ErrorKind::Value,
@@ -648,17 +769,17 @@ fn group_text(i: &mut Interpreter, m: &PyMatch, n: usize) -> Result<String, Exce
     }
 }
 
-fn group_value(m: &PyMatch, n: usize, default: &Value) -> Value {
+fn group_value(i: &mut Interpreter, m: &PyMatch, n: usize, default: &Value) -> Outcome {
     match m.groups[n] {
-        Some((a, b)) => piece(m.bytes, &m.string[a..b]),
-        None => default.clone(),
+        Some((a, b)) => Ok(piece(m.bytes, &span_text(i, m, a, b)?)),
+        None => Ok(default.clone()),
     }
 }
 
 /// The methods and attributes of a match.
 pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Value> {
     match name {
-        "string" => return Some(piece(m.bytes, &m.string)),
+        "string" => return Some(m.subject.clone()),
         "pos" => return Some(Value::Int(chars_before(&m.string, m.pos) as i128)),
         "endpos" => return Some(Value::Int(chars_before(&m.string, m.endpos) as i128)),
         "lastindex" => {
@@ -673,12 +794,12 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
     let body: fn(&mut Interpreter, &PyMatch, Arguments) -> Outcome = match name {
         "group" | "__getitem__" => |i, m, a| {
             if a.positional.is_empty() {
-                return Ok(group_value(m, 0, &Value::None));
+                return group_value(i, m, 0, &Value::None);
             }
             let mut out = vec![];
             for g in &a.positional {
                 let n = group_number(i, m, g)?;
-                out.push(group_value(m, n, &Value::None));
+                out.push(group_value(i, m, n, &Value::None)?);
             }
             Ok(if out.len() == 1 {
                 out.remove(0)
@@ -686,20 +807,20 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
                 Value::tuple(out)
             })
         },
-        "groups" => |_, m, a| {
+        "groups" => |i, m, a| {
             let default = a.get(0, "default").cloned().unwrap_or(Value::None);
-            Ok(Value::tuple(
-                (1..m.groups.len())
-                    .map(|n| group_value(m, n, &default))
-                    .collect(),
-            ))
+            let mut out = Vec::with_capacity(m.groups.len().saturating_sub(1));
+            for n in 1..m.groups.len() {
+                out.push(group_value(i, m, n, &default)?);
+            }
+            Ok(Value::tuple(out))
         },
-        "groupdict" => |_, m, a| {
+        "groupdict" => |i, m, a| {
             let default = a.get(0, "default").cloned().unwrap_or(Value::None);
             let mut out = Map::data();
             for (n, name) in m.names.iter().enumerate() {
                 if let Some(name) = name {
-                    out.insert_str(name, group_value(m, n, &default));
+                    out.insert_str(name, group_value(i, m, n, &default)?);
                 }
             }
             Ok(Value::map(out))
@@ -707,8 +828,13 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
         "start" | "end" | "span" => |_, _, _| unreachable!(),
         "expand" => |i, m, a| {
             let t = arg(i, &a, 0, "template")?;
-            let t = text(i, &t)?;
-            Ok(piece(m.bytes, &expand(i, m, &t)?))
+            // A template with no group in it is given back as the kind
+            // it is, whatever was matched.
+            let (t, bytes) = template_of(i, &t)?;
+            if bytes != m.bytes && refers(&t) {
+                return Err(mixed(i, bytes));
+            }
+            Ok(piece(bytes, &expand(i, m, &t)?))
         },
         _ => return None,
     };

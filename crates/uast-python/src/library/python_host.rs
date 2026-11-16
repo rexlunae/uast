@@ -667,6 +667,10 @@ impl Host for PythonHost {
         if let Some(iterator) = value.opaque::<crate::library::py_iter::PyIter>() {
             return Some(iterator.elements.clone());
         }
+        // A match keeps what was searched, which may be an object.
+        if let Some(found) = value.opaque::<crate::library::py_match::PyMatch>() {
+            return Some(vec![found.subject.clone()]);
+        }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![
                 proxy.object.clone(),
@@ -693,6 +697,9 @@ impl Host for PythonHost {
                 .is_some()
             || value.opaque::<Value>().is_some()
             || value.opaque::<crate::library::py_iter::PyIter>().is_some()
+            || value
+                .opaque::<crate::library::py_match::PyMatch>()
+                .is_some_and(|found| matches!(found.subject, Value::Object(_)))
             || value
                 .opaque::<crate::library::super_proxy::SuperProxy>()
                 .is_some()

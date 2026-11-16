@@ -573,3 +573,154 @@ ascii replace 'a�'
 lone cont UnicodeDecodeError 'utf-8' codec can't decode byte 0x80 in position 1: invalid start byte
 e0 short UnicodeDecodeError 'utf-8' codec can't decode byte 0xe0 in position 0: invalid continuation byte
 f4 over UnicodeDecodeError 'utf-8' codec can't decode byte 0xf4 in position 0: invalid continuation byte
+call array b'zbz'
+call bytes b'zbz'
+call str 'called'
+call subn ('calledcalled', 2)
+call compiled b'zbz'
+mul rmul ('rmul', bytearray(b'ab'))
+rmul mul ('mul', bytearray(b'ab'))
+add radd ('radd', bytearray(b'ab'))
+radd add ('add', bytearray(b'ab'))
+mod rmod TypeError not all arguments converted during bytes formatting
+imul op ('rmul', bytearray(b'ab'))
+iadd op ('radd', bytearray(b'ab'))
+eq TypeError '<=' not supported between instances of 'bytearray' and 'Repeat'
+mul text TypeError can't multiply sequence by non-int of type 'str'
+text mul TypeError can't multiply sequence by non-int of type 'bytearray'
+mul none TypeError can't multiply sequence by non-int of type 'NoneType'
+mul float TypeError can't multiply sequence by non-int of type 'float'
+mul list TypeError can't multiply sequence by non-int of type 'list'
+list mul TypeError can't multiply sequence by non-int of type 'bytearray'
+add text TypeError can't concat str to bytearray
+add int TypeError can't concat int to bytearray
+int add TypeError unsupported operand type(s) for +: 'int' and 'bytearray'
+mutated (True, b'zy', b'y', (b'y',), b'zy', (0, 2), 0, 2, b'<y>')
+viewed (True, b'z')
+kept text ('abc', b'abc', 'bytes')
+sub mutated (b'abababa', [True, True])
+dup source TypeError argument for bytearray() given by name ('source') and position (1)
+dup encoding TypeError argument for bytearray() given by name ('encoding') and position (2)
+dup errors TypeError bytearray() takes at most 3 arguments (4 given)
+dup init TypeError argument for bytearray() given by name ('source') and position (1)
+kw only encoding TypeError encoding without a string argument
+kw only errors TypeError errors without a string argument
+kw source none TypeError cannot convert 'NoneType' object to bytearray
+kw unknown TypeError bytearray() got an unexpected keyword argument 'nope'
+kw unknown two TypeError bytearray() got an unexpected keyword argument 'nope'
+empty iadd self bytearray(b'')
+iadd self BufferError Existing exports of data: object cannot be re-sized
+extend self empty bytearray(b'')
+imul self bytearray(b'abcdefabcdef')
+sub mixed array TypeError sequence item 0: expected str instance, bytearray found
+sub mixed view TypeError sequence item 0: expected str instance, memoryview found
+sub mixed bytes TypeError sequence item 0: expected str instance, bytes found
+sub mixed text TypeError sequence item 0: expected a bytes-like object, str found
+sub mixed call TypeError sequence item 0: expected str instance, bytes found
+sub mixed call array b'xbx'
+sub mixed call text TypeError sequence item 0: expected a bytes-like object, str found
+sub mixed call none b'b'
+sub mixed call int TypeError sequence item 0: expected a bytes-like object, int found
+sub mixed nomatch 'aba'
+sub int TypeError decoding to str: need a bytes-like object, int found
+sub none TypeError decoding to str: need a bytes-like object, NoneType found
+extended empty (bytearray(b'bdf'), bytearray(b''), bytearray(b'acdf'), bytearray(b'bdf'), bytearray(b'ace'))
+extended empty self bytearray(b'')
+extended one ValueError attempt to assign bytes of size 1 to extended slice of size 3
+extended none of bytearray(b'abcdef')
+extended none of one ValueError attempt to assign bytes of size 1 to extended slice of size 0
+state None ('State', State(b'ab'), 'serialized', None)
+shaped None ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state None ('NoState', NoState(b'ab'), None, None)
+state 0 ('State', State(b'ab'), 'serialized', None)
+shaped 0 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 0 ('NoState', NoState(b'ab'), None, None)
+state 2 ('State', State(b'ab'), 'serialized', None)
+shaped 2 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 2 ('NoState', NoState(b'ab'), None, None)
+state 4 ('State', State(b'ab'), 'serialized', None)
+shaped 4 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 4 ('NoState', NoState(b'ab'), None, None)
+state 5 ('State', State(b'ab'), 'serialized', None)
+shaped 5 ('Shaped', Shaped(b'ab'), None, ('shape', 5))
+no state 5 ('NoState', NoState(b'ab'), None, None)
+reduce state ((('a', 'latin-1'), {'tag': 'serialized'}), ((b'a',), ('shape', 5)), ((b'a',), None), (('a', 'latin-1'), {'tag': 'serialized'}), (('a', 'latin-1'), None), None)
+copy state (State(b'a'), 'serialized')
+declines add TypeError can't concat Declines to bytearray
+declines mul TypeError can't multiply sequence by non-int of type 'Declines'
+both mul 'rmul first'
+both rmul 'mul first'
+int both 'int rmul'
+dup unknown TypeError argument for bytearray() given by name ('source') and position (1)
+dup both TypeError bytearray() takes at most 3 arguments (4 given)
+dup over TypeError bytearray() takes at most 3 arguments (4 given)
+kw errors dup TypeError bytearray() takes at most 3 arguments (4 given)
+kw mixed (bytearray(b'a'), bytearray(b'?'), bytearray(b'a'))
+reduce empty (((), None), ((), None), ((), None), ((), None), ((b'a',), None))
+falsy None ('Falsy', Falsy(b'ab'), None, None)
+slotted None ('Slotted', Slotted(b'ab'), 'slot', None)
+sub None ('Sub', Sub(b'ab'), 'original', None)
+empty sub None ('Sub', Sub(b''))
+falsy 2 ('Falsy', Falsy(b'ab'), None, None)
+slotted 2 ('Slotted', Slotted(b'ab'), 'slot', None)
+sub 2 ('Sub', Sub(b'ab'), 'original', None)
+empty sub 2 ('Sub', Sub(b''))
+falsy 5 ('Falsy', Falsy(b'ab'), None, None)
+slotted 5 ('Slotted', Slotted(b'ab'), 'slot', None)
+sub 5 ('Sub', Sub(b'ab'), 'original', None)
+empty sub 5 ('Sub', Sub(b''))
+shrunk (b'a', (b'a', b'', b''), (2, 5), b'', {}, True)
+grown (b'z', b'z', {'n': b'z'}, 1, b'[z]')
+over array (True, b'z')
+over text (True, 'S', True, 'abc')
+over bytes (True, 'B', b'b', 'bytes')
+found all ([b'9', b'2'], [b'9', b'2'], [True, True])
+full (True, True, True, True, True)
+calls all ([b'a', b'a'], 'sequence item 0: expected a bytes-like object, int found')
+item one TypeError sequence item 1: expected str instance, bytes found
+item one call TypeError sequence item 1: expected str instance, int found
+item later TypeError sequence item 2: expected str instance, bytes found
+item later none TypeError sequence item 1: expected str instance, int found
+item later prefix TypeError sequence item 2: expected str instance, int found
+item group TypeError sequence item 1: expected a bytes-like object, str found
+item group first TypeError sequence item 1: expected a bytes-like object, str found
+item escape TypeError sequence item 0: expected str instance, bytes found
+item text group TypeError sequence item 1: expected str instance, bytes found
+call view b'xbx'
+call array b'xbx'
+call sub ('xbx', b'xbx', 'str')
+call empty ('b', b'b', (b'b', 2))
+call float TypeError sequence item 0: expected str instance, float found
+call list TypeError sequence item 0: expected a bytes-like object, list found
+call raises ZeroDivisionError integer division or modulo by zero
+template none bytes TypeError decoding to str: need a bytes-like object, NoneType found
+template list TypeError unhashable type: 'list'
+template float nomatch TypeError decoding to str: need a bytes-like object, float found
+template bad subject TypeError decoding to str: need a bytes-like object, int found
+template then subject TypeError expected string or bytes-like object, got 'int'
+template kw ('xbx', 'yba', 'zbz')
+expand kinds ('<a>', b'<a>', b'<a>')
+expand mixed TypeError sequence item 1: expected a bytes-like object, str found
+expand mixed text TypeError sequence item 1: expected str instance, bytes found
+expand int TypeError decoding to str: need a bytes-like object, int found
+extended (bytearray(b'bcef'), bytearray(b'abde'), bytearray(b'acef'), bytearray(b'bdf'), bytearray(b'bdf'), bytearray(b'abcdef'))
+extended zero TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+extended self bytearray(b'abcdef')
+iadd empty other bytearray(b'abcdef')
+empty ops (bytearray(b''), bytearray(b''), bytearray(b''), bytearray(b'ababab'), bytearray(b'a'))
+empty matches ('-a-b--d-', '-a-b-c-', b'ab', ('-a-b--d-', 5), 'ZbZZZbZ')
+empty bad TypeError sequence item 0: expected str instance, bytes found
+empty later TypeError sequence item 2: expected str instance, int found
+empty later 2 TypeError sequence item 4: expected str instance, int found
+empty later none TypeError sequence item 2: expected str instance, int found
+empty end TypeError sequence item 1: expected str instance, int found
+count ('xxa', 'xaa', ('xxa', 2))
+count bad later 'xxa'
+escapes ('\n', 'ba', '[a]', 'a0', '\\', b'aa')
+g only 'g'
+str kinds ('xbx', b'xbx', b'xbx', b'xbx', b'xbx')
+types ['bytes', 'bytes', 'str', 'bytes']
+nomatch bad ('aba', b'aba', 'aba')
+nomatch group 'aba'
+span text (b'\xe9b', (2, 4), 3, bytearray(b'a\xff\xe9bc'))
+span text mutated ((b'\xe9', b'b', b'\xfe'), b'\xe9b\xff\xfe', (5, 6))

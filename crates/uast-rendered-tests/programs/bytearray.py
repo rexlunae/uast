@@ -557,3 +557,364 @@ attempt('ascii replace', lambda: b'a\xff'.decode('ascii', 'replace'))
 attempt('lone cont', lambda: b'a\x80'.decode())
 attempt('e0 short', lambda: b'\xe0\x80\x80'.decode())
 attempt('f4 over', lambda: b'\xf4\x90\x80\x80'.decode())
+
+
+# What the reviews of the change found: replacements that are called,
+# kinds that do not go together, a match that keeps what was searched,
+# operators the other side answers, and the state a class says it has.
+class CallArray(bytearray):
+    def __call__(self, match):
+        return b'z'
+
+
+class CallBytes(bytes):
+    def __call__(self, match):
+        return b'z'
+
+
+class CallStr(str):
+    def __call__(self, match):
+        return 'called'
+
+
+class Repeat:
+    def __rmul__(self, other):
+        return ('rmul', other)
+
+    def __mul__(self, other):
+        return ('mul', other)
+
+    def __radd__(self, other):
+        return ('radd', other)
+
+    def __add__(self, other):
+        return ('add', other)
+
+    def __rmod__(self, other):
+        return ('rmod', other)
+
+    def __eq__(self, other):
+        return 'eq'
+
+    def __lt__(self, other):
+        return 'lt'
+
+    def __gt__(self, other):
+        return 'gt'
+
+
+class State(bytearray):
+    def __getstate__(self):
+        return {'tag': 'serialized'}
+
+
+class Shaped(bytearray):
+    def __getstate__(self):
+        return ('shape', 5)
+
+    def __setstate__(self, state):
+        self.got = state
+
+
+class NoState(bytearray):
+    def __getstate__(self):
+        return None
+
+
+class Declines:
+    def __radd__(self, other):
+        return NotImplemented
+
+    def __rmul__(self, other):
+        return NotImplemented
+
+
+class Either:
+    def __index__(self):
+        return 2
+
+    def __rmul__(self, other):
+        return 'rmul first'
+
+    def __mul__(self, other):
+        return 'mul first'
+
+
+class IntBoth(int):
+    def __rmul__(self, other):
+        return 'int rmul'
+
+
+class Falsy(bytearray):
+    def __getstate__(self):
+        return {}
+
+
+class Slotted(bytearray):
+    def __getstate__(self):
+        return (None, {'tag': 'slot'})
+
+
+def state(cls, protocol=None):
+    s = cls(b'ab')
+    s.tag = 'original'
+    t = pickle.loads(pickle.dumps(s, protocol)) if protocol is not None else copy.deepcopy(s)
+    return type(t).__name__, t, getattr(t, 'tag', None), getattr(t, 'got', None)
+
+
+def mutated():
+    b = bytearray(b'abc')
+    m = re.search(b'a(b)', b)
+    b[0] = 122
+    b[1] = 121
+    return m.string is b, m.group(), m.group(1), m.groups(), m[0], m.span(), m.start(), m.end(), m.expand(b'<\\1>')
+
+
+def viewed():
+    b = bytearray(b'abc')
+    v = memoryview(b)
+    m = re.search(b'a', v)
+    b[0] = 122
+    return m.string is v, m.group()
+
+
+def kept_text():
+    m = re.search('a', 'abc')
+    n = re.search(b'a', b'abc')
+    return m.string, n.string, type(n.string).__name__
+
+
+def sub_mutated():
+    b = bytearray(b'aba')
+    return re.sub(b'a', lambda m: bytes(m.string), b), [m.string is b for m in re.finditer(b'a', b)]
+
+
+def imul_op():
+    c = bytearray(b'ab')
+    c *= Repeat()
+    return c
+
+
+def iadd_op():
+    c = bytearray(b'ab')
+    c += Repeat()
+    return c
+
+
+def empty_iadd():
+    b = bytearray()
+    b += b
+    return b
+
+
+def self_iadd():
+    b = bytearray(b'a')
+    b += b
+    return b
+
+
+def shrunk():
+    b = bytearray(b'xxabc')
+    m = re.search(b'(a)(b)(c)', b)
+    del b[3:]
+    return m.group(), m.groups(), m.span(), m[2], m.groupdict(), m.string is b
+
+
+def grown():
+    b = bytearray(b'abc')
+    m = re.search(b'(?P<n>b)', b)
+    b[0:0] = b'zz'
+    return m.group(), m.group('n'), m.groupdict(), m.start('n'), m.expand(b'[\\g<n>]')
+
+
+def over_array():
+    a = array.array('B', b'abc')
+    m = re.search(b'b', a)
+    a[1] = 122
+    return m.string is a, m.group()
+
+
+def over_text():
+    s = S('abc')
+    m = re.search('b', s)
+    plain = 'abc'
+    n = re.search('b', plain)
+    return m.string is s, type(m.string).__name__, n.string is plain, n.string
+
+
+def over_bytes():
+    s = B(b'abc')
+    m = re.search(b'b', s)
+    return m.string is s, type(m.string).__name__, m.group(), type(m.group()).__name__
+
+
+def found_all():
+    b = bytearray(b'a1a2')
+    found = list(re.finditer(b'a(.)', b))
+    b[1] = 57
+    return [m.group(1) for m in found], re.findall(b'a(.)', b), [m.string is b for m in found]
+
+
+def full():
+    b = bytearray(b'ab')
+    return (re.fullmatch(b'ab', b).string is b, re.match(b'a', b).string is b, re.compile(b'a').search(b).string is b, re.compile(b'b').match(b, 1).string is b, re.compile(b'b').fullmatch(b, 1, 2).string is b)
+
+
+def calls_all():
+    seen = []
+
+    def repl(m):
+        seen.append(m.group())
+        return 5 if len(seen) == 1 else b'x'
+
+    try:
+        re.sub(b'a', repl, b'aba')
+    except TypeError as e:
+        return seen, str(e)
+
+
+attempt('call array', lambda: re.sub(b'a', CallArray(b'x'), b'aba'))
+attempt('call bytes', lambda: re.sub(b'a', CallBytes(b'x'), b'aba'))
+attempt('call str', lambda: re.sub('a', CallStr('literal'), 'a'))
+attempt('call subn', lambda: re.subn('a', CallStr('literal'), 'aa'))
+attempt('call compiled', lambda: re.compile(b'a').sub(CallArray(b'x'), b'aba'))
+attempt('mul rmul', lambda: bytearray(b'ab') * Repeat())
+attempt('rmul mul', lambda: Repeat() * bytearray(b'ab'))
+attempt('add radd', lambda: bytearray(b'ab') + Repeat())
+attempt('radd add', lambda: Repeat() + bytearray(b'ab'))
+attempt('mod rmod', lambda: bytearray(b'ab') % Repeat())
+attempt('imul op', lambda: imul_op())
+attempt('iadd op', lambda: iadd_op())
+attempt('eq', lambda: (bytearray(b'a') == Repeat(), bytearray(b'a') != Repeat(), bytearray(b'a') < Repeat(), bytearray(b'a') > Repeat(), bytearray(b'a') <= Repeat()))
+attempt('mul text', lambda: bytearray(b'a') * 'x')
+attempt('text mul', lambda: 'x' * bytearray(b'a'))
+attempt('mul none', lambda: bytearray(b'a') * None)
+attempt('mul float', lambda: bytearray(b'a') * 1.5)
+attempt('mul list', lambda: bytearray(b'a') * [1])
+attempt('list mul', lambda: [1] * bytearray(b'a'))
+attempt('add text', lambda: bytearray(b'a') + 'x')
+attempt('add int', lambda: bytearray(b'a') + 5)
+attempt('int add', lambda: 5 + bytearray(b'a'))
+attempt('mutated', mutated)
+attempt('viewed', viewed)
+attempt('kept text', kept_text)
+attempt('sub mutated', sub_mutated)
+attempt('dup source', lambda: bytearray(b'a', source=b'b'))
+attempt('dup encoding', lambda: bytearray('a', 'ascii', encoding='utf-16-le'))
+attempt('dup errors', lambda: bytearray('a', 'ascii', 'strict', errors='replace'))
+attempt('dup init', lambda: bytearray.__init__(bytearray(), b'a', source=b'b'))
+attempt('kw only encoding', lambda: bytearray(encoding='ascii'))
+attempt('kw only errors', lambda: bytearray(errors='strict'))
+attempt('kw source none', lambda: bytearray(source=None))
+attempt('kw unknown', lambda: bytearray(b'a', nope=1))
+attempt('kw unknown two', lambda: bytearray(b'a', nope=1, other=2))
+attempt('empty iadd self', lambda: empty_iadd())
+attempt('iadd self', lambda: self_iadd())
+attempt('extend self empty', lambda: changed(lambda c: (c.clear(), c.extend(c))))
+attempt('imul self', lambda: changed(lambda c: c.__imul__(2)))
+attempt('sub mixed array', lambda: re.sub('a', bytearray(b'x'), 'aba'))
+attempt('sub mixed view', lambda: re.sub('a', memoryview(b'x'), 'aba'))
+attempt('sub mixed bytes', lambda: re.sub('a', b'x', 'aba'))
+attempt('sub mixed text', lambda: re.sub(b'a', 'x', b'aba'))
+attempt('sub mixed call', lambda: re.sub('a', lambda m: b'x', 'aba'))
+attempt('sub mixed call array', lambda: re.sub(b'a', lambda m: bytearray(b'x'), b'aba'))
+attempt('sub mixed call text', lambda: re.sub(b'a', lambda m: 'x', b'aba'))
+attempt('sub mixed call none', lambda: re.sub(b'a', lambda m: None, b'aba'))
+attempt('sub mixed call int', lambda: re.sub(b'a', lambda m: 5, b'aba'))
+attempt('sub mixed nomatch', lambda: re.sub('q', bytearray(b'x'), 'aba'))
+attempt('sub int', lambda: re.sub('a', 5, 'aba'))
+attempt('sub none', lambda: re.sub('a', None, 'aba'))
+attempt('extended empty', lambda: (changed(lambda c: c.__setitem__(slice(None, None, 2), b'')), changed(lambda c: c.__setitem__(slice(None, None, -1), b'')), changed(lambda c: c.__setitem__(slice(1, None, 3), [])), changed(lambda c: c.__setitem__(slice(None, None, 2), bytearray())), changed(lambda c: c.__setitem__(slice(5, 0, -2), ''.encode()))))
+attempt('extended empty self', lambda: changed(lambda c: (c.clear(), c.__setitem__(slice(None, None, 2), c))))
+attempt('extended one', lambda: changed(lambda c: c.__setitem__(slice(None, None, 2), b'x')))
+attempt('extended none of', lambda: changed(lambda c: c.__setitem__(slice(10, None, 2), b'')))
+attempt('extended none of one', lambda: changed(lambda c: c.__setitem__(slice(10, None, 2), b'x')))
+for protocol in (None, 0, 2, 4, 5):
+    attempt('state %s' % protocol, lambda: state(State, protocol))
+    attempt('shaped %s' % protocol, lambda: state(Shaped, protocol))
+    attempt('no state %s' % protocol, lambda: state(NoState, protocol))
+attempt('reduce state', lambda: (State(b'a').__reduce_ex__(2)[1:], Shaped(b'a').__reduce_ex__(4)[1:], NoState(b'a').__reduce_ex__(4)[1:], State(b'a').__reduce__()[1:], bytearray(b'a').__reduce__()[1:], bytearray(b'a').__getstate__()))
+attempt('copy state', lambda: (lambda t: (t, t.tag))(copy.copy(State(b'a'))))
+attempt('declines add', lambda: bytearray(b'a') + Declines())
+attempt('declines mul', lambda: bytearray(b'a') * Declines())
+attempt('both mul', lambda: bytearray(b'a') * Either())
+attempt('both rmul', lambda: Either() * bytearray(b'a'))
+attempt('int both', lambda: bytearray(b'a') * IntBoth(2))
+attempt('dup unknown', lambda: bytearray(b'a', source=b'b', nope=1))
+attempt('dup both', lambda: bytearray('a', 'ascii', source='b', encoding='utf-8'))
+attempt('dup over', lambda: bytearray('a', 'ascii', 'strict', source='b'))
+attempt('kw errors dup', lambda: bytearray('a', 'ascii', 'strict', errors='x'))
+attempt('kw mixed', lambda: (bytearray('a', encoding='ascii'), bytearray('\xff', 'ascii', errors='replace'), bytearray('a', errors='strict', encoding='ascii')))
+attempt('reduce empty', lambda: (Sub(b'').__reduce_ex__(4)[1:], bytearray().__reduce_ex__(2)[1:], bytearray().__reduce_ex__(5)[1:], Sub().__reduce__()[1:], bytearray(b'a').__reduce_ex__(3)[1:]))
+for protocol in (None, 2, 5):
+    attempt('falsy %s' % protocol, lambda: state(Falsy, protocol))
+    attempt('slotted %s' % protocol, lambda: state(Slotted, protocol))
+    attempt('sub %s' % protocol, lambda: state(Sub, protocol))
+    attempt('empty sub %s' % protocol, lambda: (lambda t: (type(t).__name__, t))(pickle.loads(pickle.dumps(Sub(), protocol)) if protocol is not None else copy.deepcopy(Sub())))
+attempt('shrunk', shrunk)
+attempt('grown', grown)
+attempt('over array', over_array)
+attempt('over text', over_text)
+attempt('over bytes', over_bytes)
+attempt('found all', found_all)
+attempt('full', full)
+attempt('calls all', calls_all)
+attempt('item one', lambda: re.sub('b', b'x', 'aba'))
+attempt('item one call', lambda: re.sub('b', lambda m: 5, 'aba'))
+attempt('item later', lambda: re.sub('a', lambda m: 'x' if m.start() == 0 else b'y', 'aba'))
+attempt('item later none', lambda: re.sub('a', lambda m: None if m.start() == 0 else 5, 'aba'))
+attempt('item later prefix', lambda: re.sub('b', lambda m: None if m.start() == 1 else 5, 'abab'))
+attempt('item group', lambda: re.sub('(a)', b'<\\1>', 'aba'))
+attempt('item group first', lambda: re.sub('(a)', b'\\1>', 'aba'))
+attempt('item escape', lambda: re.sub('a', b'\\n', 'aba'))
+attempt('item text group', lambda: re.sub(b'(a)', '<\\1>', b'aba'))
+attempt('call view', lambda: re.sub(b'a', lambda m: memoryview(b'x'), b'aba'))
+attempt('call array', lambda: re.sub(b'a', lambda m: array.array('B', b'x'), b'aba'))
+attempt('call sub', lambda: (re.sub('a', lambda m: S('x'), 'aba'), re.sub(b'a', lambda m: B(b'x'), b'aba'), type(re.sub('a', lambda m: S('x'), 'aba')).__name__))
+attempt('call empty', lambda: (re.sub('a', lambda m: '', 'aba'), re.sub(b'a', lambda m: b'', b'aba'), re.subn(b'a', lambda m: None, b'aba')))
+attempt('call float', lambda: re.sub('a', lambda m: 1.5, 'aba'))
+attempt('call list', lambda: re.sub(b'a', lambda m: [120], b'aba'))
+attempt('call raises', lambda: re.sub('a', lambda m: 1 // 0, 'aba'))
+attempt('template none bytes', lambda: re.sub(b'a', None, b'aba'))
+attempt('template list', lambda: re.sub('a', ['x'], 'aba'))
+attempt('template float nomatch', lambda: re.sub('q', 1.5, 'aba'))
+attempt('template bad subject', lambda: re.sub('a', 5, 5))
+attempt('template then subject', lambda: re.sub('a', 'x', 5))
+attempt('template kw', lambda: (re.sub('a', repl='x', string='aba'), re.sub(pattern='a', repl=lambda m: 'y', string='aba', count=1), re.compile('a').sub(repl='z', string='aba')))
+attempt('expand kinds', lambda: (re.match('(a)', 'a').expand('<\\1>'), re.match(b'(a)', b'a').expand(b'<\\1>'), re.match(b'(a)', b'a').expand(bytearray(b'<\\1>'))))
+attempt('expand mixed', lambda: re.match('(a)', 'a').expand(b'<\\1>'))
+attempt('expand mixed text', lambda: re.match(b'(a)', b'a').expand('<\\1>'))
+attempt('expand int', lambda: re.match('(a)', 'a').expand(5))
+attempt('extended', lambda: (changed(lambda c: c.__setitem__(slice(None, None, 3), b'')), changed(lambda c: c.__setitem__(slice(-1, None, -3), b'')), changed(lambda c: c.__setitem__(slice(1, 5, 2), bytearray())), changed(lambda c: c.__setitem__(slice(None, None, 2), ())), changed(lambda c: c.__setitem__(slice(None, None, 2), iter(()))), changed(lambda c: c.__setitem__(slice(0, 0, 2), b''))))
+attempt('extended zero', lambda: changed(lambda c: c.__setitem__(slice(None, None, 2), 0)))
+attempt('extended self', lambda: changed(lambda c: c.__setitem__(slice(None, None, 1), c)))
+attempt('iadd empty other', lambda: changed(lambda c: c.__iadd__(b'')))
+attempt('empty ops', lambda: (bytearray() + bytearray(), bytearray() * 5, bytearray(b'a') * 0, 3 * bytearray(b'ab'), True * bytearray(b'a')))
+
+
+# Substitution counts the pieces it joins as CPython does, and a match
+# over a buffer reads its groups where they now are.
+def live():
+    b = bytearray(b'\xff\xffab\xffc')
+    m = re.search(b'(a)(b)\xff(c)', b)
+    b[2] = 0xe9
+    b[5] = 0xfe
+    return m.groups(), m.group(), m.span(3)
+
+
+attempt('empty matches', lambda: (re.sub('x*', '-', 'abxd'), re.sub('', '-', 'abc'), re.sub(b'', lambda m: None, b'ab'), re.subn('x*', '-', 'abxd'), re.sub('a|', 'Z', 'baab')))
+attempt('empty bad', lambda: re.sub('', b'-', 'abc'))
+attempt('empty later', lambda: re.sub('x*', lambda m: 5 if m.start() else '', 'abxd'))
+attempt('empty later 2', lambda: re.sub('x*', lambda m: 5 if m.start() > 1 else '', 'abxd'))
+attempt('empty later none', lambda: re.sub('x*', lambda m: 5 if m.start() > 1 else None, 'abxd'))
+attempt('empty end', lambda: re.sub('$', lambda m: 5, 'ab'))
+attempt('count', lambda: (re.sub('a', 'x', 'aaa', 2), re.sub('a', 'x', 'aaa', count=1), re.subn('a', 'x', 'aaa', 2)))
+attempt('count bad later', lambda: re.sub('a', lambda m: 'x' if m.start() < 2 else 5, 'aaa', 2))
+attempt('escapes', lambda: (re.sub('a', '\\n', 'a'), re.sub('(a)(b)', '\\2\\1', 'ab'), re.sub('(?P<x>a)', '[\\g<x>]', 'a'), re.sub('(a)', '\\g<1>0', 'a'), re.sub('a', '\\\\', 'a'), re.sub(b'(a)', b'\\1\\1', b'a')))
+attempt('g only', lambda: re.sub('a', 'g', 'a'))
+attempt('str kinds', lambda: (re.sub('a', 'x', 'aba'), re.sub(b'a', b'x', b'aba'), re.sub(b'a', b'x', bytearray(b'aba')), re.sub(b'a', bytearray(b'x'), bytearray(b'aba')), re.sub(b'a', memoryview(b'x'), b'aba')))
+attempt('types', lambda: [type(x).__name__ for x in (re.sub(b'a', b'x', bytearray(b'aba')), re.sub(b'q', b'x', bytearray(b'aba')), re.sub('q', 'x', 'aba'), re.subn(b'a', bytearray(b'x'), bytearray(b'a'))[0])])
+attempt('nomatch bad', lambda: (re.sub('q', b'x', 'aba'), re.sub(b'q', 'x', b'aba'), re.sub('q', lambda m: 5, 'aba')))
+attempt('nomatch group', lambda: re.sub('(q)', b'\\1', 'aba'))
+attempt('span text', lambda: (lambda m: (m.group(), m.span(), m.start(1), m.string))(re.search(b'\xe9(b)', bytearray(b'a\xff\xe9bc'))))
+attempt('span text mutated', lambda: live())
