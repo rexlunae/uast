@@ -277,6 +277,14 @@ fn bytes_like_objects_are_taken_where_bytes_are() {
 }
 
 #[test]
+fn a_bytearray_is_made_changed_and_compared_as_cpythons_is() {
+    // What a bytearray is made of, indexed and sliced by, set to and
+    // extended with, what it takes beside it and refuses, the methods
+    // of bytes on it, and how it is copied and pickled.
+    assert_eq!(prints_as_python("bytearray.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

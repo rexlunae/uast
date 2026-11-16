@@ -1,0 +1,559 @@
+# bytearray: bytes that can change, made, indexed, changed and compared
+# as CPython's is, and refusing what it refuses.
+import array
+import base64
+import copy
+import io
+import json
+import operator
+import pickle
+import re
+import struct
+
+
+def attempt(name, f):
+    try:
+        print(name, repr(f()))
+    except Exception as e:
+        print(name, type(e).__name__, e)
+
+
+class Indexed:
+    def __init__(self, n=3):
+        self.n = n
+
+    def __index__(self):
+        return self.n
+
+
+class NoWhole:
+    def __index__(self):
+        return 'x'
+
+
+class Raises:
+    def __index__(self):
+        raise ValueError('mine')
+
+
+class RaisesType:
+    def __index__(self):
+        raise TypeError('mine')
+
+
+class Kept(int):
+    def __int__(self):
+        return 0
+
+    def __index__(self):
+        return 0
+
+
+class Over(bytearray):
+    def __len__(self):
+        return 0
+
+    def __getitem__(self, index):
+        return 'mine'
+
+    def __iter__(self):
+        return iter([1])
+
+
+class S(str):
+    pass
+
+
+class Sub(bytearray):
+    pass
+
+
+class B(bytes):
+    pass
+
+
+class WithBytes:
+    def __bytes__(self):
+        return b'wb'
+
+
+# Made.
+attempt('none', lambda: bytearray())
+attempt('text', lambda: bytearray('h\xe9', 'utf-8'))
+attempt('text errors', lambda: bytearray('h\xe9', 'ascii', 'replace'))
+attempt('text kw', lambda: bytearray('hi', encoding='ascii', errors='strict'))
+attempt('text alone', lambda: bytearray('hi'))
+attempt('text errors alone', lambda: bytearray('hi', errors='strict'))
+attempt('bytes encoding', lambda: bytearray(b'hi', 'ascii'))
+attempt('bytes errors', lambda: bytearray(b'hi', errors='strict'))
+attempt('int encoding', lambda: bytearray(3, 'ascii'))
+attempt('encoding alone', lambda: bytearray(encoding='ascii'))
+attempt('count', lambda: (bytearray(3), bytearray(0), bytearray(True), bytearray(Indexed())))
+attempt('negative', lambda: bytearray(-1))
+attempt('values', lambda: (bytearray([104, 105]), bytearray((1, 2)), bytearray(range(3)), bytearray(n for n in (7, 8)), bytearray({5}), bytearray([True, Indexed()])))
+attempt('buffers', lambda: (bytearray(b'ab'), bytearray(bytearray(b'cd')), bytearray(memoryview(b'ef')), bytearray(memoryview(b'abcd')[::2]), bytearray(B(b'gh')), bytearray(array.array('B', [1, 2]))))
+attempt('source kw', lambda: bytearray(source=b'ab'))
+attempt('three', lambda: bytearray('a', 'ascii', 'strict', 1))
+attempt('fromhex', lambda: (bytearray.fromhex('6162 63'), Sub.fromhex('61'), type(Sub.fromhex('61')).__name__))
+attempt('fromhex bad', lambda: bytearray.fromhex('6g'))
+# bytes() of the same.
+attempt('bytes count', lambda: (bytes(3), bytes(True), bytes(Indexed()), bytes()))
+attempt('bytes negative', lambda: bytes(-1))
+attempt('bytes values', lambda: (bytes([104, 105]), bytes((1, 2)), bytes(range(3)), bytes(n for n in (7, 8)), bytes([True, Indexed()])))
+for bad in (None, 2.5, ['a'], [1.0], [256], [-1], [None], object(), len, 'ab'):
+    attempt('bytes %s' % type(bad).__name__, lambda: bytes(bad))
+    attempt('bytearray %s' % type(bad).__name__, lambda: bytearray(bad))
+def raising():
+    yield 1
+    raise TypeError("'generator' object is not iterable")
+attempt('bytes raising', lambda: bytes(raising()))
+attempt('bytes text', lambda: (bytes('h\xe9', 'utf-8'), bytes('hi', encoding='ascii'), bytes('h\xe9', 'ascii', 'ignore')))
+attempt('bytes encoding alone', lambda: bytes(b'hi', 'ascii'))
+attempt('bytes errors alone', lambda: bytes(b'hi', errors='strict'))
+# Indexed and sliced.
+b = bytearray(b'abcdef')
+attempt('get', lambda: (b[0], b[-1], b[Indexed()], b[True], b[1:3], b[::2], b[::-1], b[4:1:-1], b[10:], type(b[1:3]).__name__))
+attempt('get out', lambda: b[6])
+attempt('get out', lambda: b[-7])
+attempt('get key', lambda: b['a'])
+attempt('get float', lambda: b[1.0])
+attempt('get none', lambda: b[None])
+def sets():
+    c = bytearray(b'abcdef')
+    c[0] = 65; c[-1] = 70; c[Indexed()] = 68
+    c[1:3] = b'XY'; c[1:2] = bytearray(b'12'); c[5:] = [33, 34]; c[0:0] = memoryview(b'<'); c[::4] = b'..'
+    return c
+attempt('set', sets)
+attempt('set out', lambda: b.__setitem__(6, 1))
+attempt('set big', lambda: b.__setitem__(0, 256))
+attempt('set negative', lambda: b.__setitem__(0, -1))
+attempt('set str', lambda: b.__setitem__(0, 'a'))
+attempt('set bytes', lambda: b.__setitem__(0, b'a'))
+attempt('set float', lambda: b.__setitem__(0, 1.5))
+attempt('set key', lambda: b.__setitem__('a', 1))
+attempt('set extended', lambda: b.__setitem__(slice(0, 6, 2), b'xy'))
+attempt('set slice str', lambda: b.__setitem__(slice(0, 1), 'a'))
+attempt('set slice int', lambda: b.__setitem__(slice(0, 1), 5))
+attempt('set slice values', lambda: b.__setitem__(slice(0, 1), [300]))
+def deletes():
+    c = bytearray(b'abcdef')
+    del c[0]; del c[-1]; del c[1:3]; del c[::2]
+    return c
+attempt('del', deletes)
+attempt('del out', lambda: b.__delitem__(6))
+attempt('del key', lambda: b.__delitem__('a'))
+# Its own methods.
+def methods():
+    c = bytearray(b'ab')
+    c.append(99); c.append(Indexed()); c.extend(b'de'); c.extend([102, 103]); c.extend(bytearray(b'h')); c.extend(memoryview(b'i')); c.extend(n for n in (106,)); c.extend(array.array('B', [107]))
+    c.insert(0, 60); c.insert(100, 62); c.insert(-1, 61)
+    out = [bytes(c), c.pop(), c.pop(0), c.pop(-2), bytes(c)]
+    c.remove(97); c.reverse()
+    d = c.copy(); d.clear()
+    c *= 2
+    return out + [c, d, c * 0, 2 * bytearray(b'ab'), bytearray(b'ab') * Indexed(), len(c), list(bytearray(b'ab')), bytes(reversed(bytearray(b'ab')))]
+attempt('methods', methods)
+attempt('append str', lambda: bytearray().append('a'))
+attempt('append big', lambda: bytearray().append(256))
+attempt('append bytes', lambda: bytearray().append(b'a'))
+attempt('insert str', lambda: bytearray().insert(0, 'a'))
+attempt('pop empty', lambda: bytearray().pop())
+attempt('pop out', lambda: bytearray(b'a').pop(5))
+attempt('remove missing', lambda: bytearray(b'a').remove(98))
+attempt('remove big', lambda: bytearray(b'a').remove(256))
+attempt('remove str', lambda: bytearray(b'a').remove('a'))
+attempt('mul str', lambda: bytearray(b'a') * 'b')
+attempt('mul float', lambda: bytearray(b'a') * 1.5)
+attempt('mul negative', lambda: bytearray(b'a') * -1)
+attempt('hash', lambda: hash(bytearray(b'a')))
+attempt('repr', lambda: (repr(bytearray(b'a\x00\'"')), str(bytearray(b'a')), repr(Sub(b'a')), str(Sub(b'a')), repr(bytearray())))
+attempt('bool', lambda: (bool(bytearray()), bool(bytearray(1)), not bytearray()))
+# Compared.
+attempt('eq', lambda: (bytearray(b'a') == b'a', b'a' == bytearray(b'a'), bytearray(b'a') == bytearray(b'a'), bytearray(b'a') != b'b', bytearray(b'a') == memoryview(b'a'), bytearray(b'ac') == memoryview(b'abc')[::2], bytearray(b'a') == 'a', bytearray(b'a') == [97], bytearray(b'a') != None, bytearray(b'a') == B(b'a'), Sub(b'a') == bytearray(b'a')))
+attempt('order', lambda: (bytearray(b'a') < b'b', bytearray(b'b') <= bytearray(b'b'), bytearray(b'b') > memoryview(b'a'), bytearray(b'a') >= B(b'b'), b'a' < bytearray(b'b'), sorted([bytearray(b'b'), bytearray(b'a')])))
+attempt('order int', lambda: bytearray(b'a') < 5)
+attempt('order str', lambda: bytearray(b'a') >= 'a')
+attempt('order list', lambda: [97] > bytearray(b'a'))
+attempt('order strided', lambda: bytearray(b'a') < memoryview(b'abc')[::2])
+# What bytes do, as a bytearray.
+c = bytearray(b' xAbcabcx ')
+attempt('as bytes', lambda: (c.strip(), c.upper(), c.split(), c.find(b'bc'), c.count(bytearray(b'c')), c.replace(b'bc', bytearray(b'-')), c.partition(b'A'), c.startswith(b' x'), c.decode(), c.hex(), c.hex(':', 4), c.center(14, b'*'), c.title(), c.isalpha(), c.join([b'1', bytearray(b'2')]), c.strip().removeprefix(b'x'), c.zfill(12), c.splitlines(), c.translate(None, b' x'), c.lstrip(bytearray(b' x')), c.rsplit(b'c', 1), c.endswith((b'x ', bytearray(b'q'))), c.index(120), c.swapcase() if hasattr(bytes, 'swapcase') else None))
+attempt('types', lambda: [type(x).__name__ for x in (c.strip(), c.split()[0], c.partition(b'A')[1], c.join([b'1']), c + b'x', c[:1], c.copy(), c * 2, bytes(c), c.decode(), c.hex())])
+attempt('missing', lambda: c.nothing)
+attempt('format', lambda: ('%s' % bytearray(b'a'), '{}'.format(bytearray(b'a')), '{!r:>16}'.format(bytearray(b'a')), b'%s' % bytearray(b'a'), b'%b|%c' % (bytearray(b'ab'), bytearray(b'c'))))
+attempt('isinstance', lambda: (isinstance(c, bytearray), isinstance(c, bytes), isinstance(Sub(), bytearray), issubclass(Sub, bytearray), type(c) is bytearray, bytearray.__name__))
+attempt('iter', lambda: (list(c[:3]), [x for x in c[1:3]], max(c), min(c), sum(c[:2]), 120 in c, 300 in c if False else None, b'bc' in c, bytearray(b'cx') in c, memoryview(b'Ab') in c, B(b' x') in c))
+attempt('in big', lambda: 256 in c)
+attempt('in str', lambda: 'a' in c)
+attempt('in none', lambda: None in c)
+attempt('in strided', lambda: memoryview(b'xAx')[::2] in c)
+attempt('in index', lambda: Indexed() in bytearray(b'\x03'))
+
+# What it takes after it, in it and as what it is made of, and what it
+# refuses, next to what bytes do with the same.
+for value in (5, 'ab', [1, 2], (3, 4), None, 2.5, b'yz', bytearray(b'q'), memoryview(b'mv'), B(b'sub'), WithBytes(), Indexed(), {1: 2}, {9}, [256], [-1], ['a'], [1.0], True):
+    name = type(value).__name__
+    attempt('add %s' % name, lambda: bytearray(b'x') + value)
+    attempt('radd %s' % name, lambda: value + bytearray(b'x'))
+    attempt('bytes add %s' % name, lambda: b'x' + value)
+    attempt('iadd %s' % name, lambda: bytearray(b'x').__iadd__(value))
+    def extend():
+        b = bytearray(b'x')
+        b.extend(value)
+        return b
+    attempt('extend %s' % name, extend)
+    def setslice():
+        b = bytearray(b'xyz')
+        b[1:2] = value
+        return b
+    attempt('setslice %s' % name, setslice)
+    attempt('make %s' % name, lambda: bytearray(value))
+    attempt('bytes %s' % name, lambda: bytes(value))
+    attempt('eq %s' % name, lambda: (bytearray(b'\x01\x02') == value, value == bytearray(b'\x01\x02')))
+    attempt('in %s' % name, lambda: value in bytearray(b'ab\x05'))
+    attempt('join %s' % name, lambda: bytearray(b'-').join([value]))
+    attempt('bjoin %s' % name, lambda: b'-'.join([value, value]))
+
+# bytes.fromhex says where what is no hexadecimal digit is, and the
+# methods of case that bytes have of their own.
+for text in ('6162', '61 62', ' 61\t62\n', '6g', 'g6', '616', '61 6', '6 1', '', '  ', '61  62', 'é1', '61é', 'zz', '6162 6'):
+    attempt('fromhex %r' % text, lambda: bytes.fromhex(text))
+attempt('fromhex bytes', lambda: bytes.fromhex(b'61'))
+attempt('fromhex int', lambda: bytes.fromhex(5))
+for b in (b'hello world', b'HELLO', b'hELLO wORLD', b"they're bill's", b'', b'123', b'a1b2', b'Hello World', b'A', b'a', b'\xe9cole \xc9', b'1a', b'A1a'):
+    attempt('case %r' % b, lambda: (b.capitalize(), b.title(), b.swapcase(), b.islower(), b.isupper(), b.istitle()))
+
+# Indexed, set and searched by whole numbers of any kind, and read past
+# what a class deriving from it says of itself.
+b = bytearray(b'abcdef')
+attempt('kept get', lambda: (b[Kept(1)], b[Kept(-1)], b[Kept(1):Kept(3)], b[Indexed(1):Indexed(4):Indexed(2)], b[:Indexed(2)]))
+attempt('get slice text', lambda: b['a':])
+attempt('get slice no whole', lambda: b[NoWhole():])
+attempt('get no whole', lambda: b[NoWhole()])
+
+
+def kept_set():
+    c = bytearray(b'abcdef')
+    c[Kept(0)] = Kept(65)
+    c[Indexed(1):Indexed(2)] = b'XY'
+    c[Kept(4):] = [Kept(48), Indexed(49)]
+    del c[Indexed(0)]
+    del c[Kept(0):Indexed(1)]
+    c.append(Kept(50))
+    c.insert(Indexed(1), Kept(51))
+    c.insert(Kept(0), 52)
+    c.extend([Kept(53)])
+    return c, c.pop(Indexed(1)), c.pop(Kept(0)), c * Kept(2), Kept(2) * c[:1], bytearray(Kept(2)), Kept(53) in c, c.count(Kept(53)), c.find(Indexed(53)), c.index(Kept(53)), c.remove(Kept(53)), c
+
+
+attempt('kept set', kept_set)
+attempt('set no whole', lambda: b.__setitem__(0, NoWhole()))
+attempt('set slice text', lambda: b.__setitem__(slice('a', None), b'x'))
+attempt('del slice text', lambda: b.__delitem__(slice('a', None)))
+attempt('pop text', lambda: bytearray(b'a').pop('a'))
+attempt('pop none', lambda: bytearray(b'a').pop(None))
+attempt('pop float', lambda: bytearray(b'a').pop(0.0))
+attempt('insert text', lambda: bytearray(b'a').insert('a', 1))
+attempt('insert none', lambda: bytearray(b'a').insert(None, 1))
+attempt('insert far', lambda: (lambda c: (c.insert(-100, 49), c.insert(100, 50), c)[2])(bytearray(b'a')))
+attempt('mul no whole', lambda: bytearray(b'a') * NoWhole())
+attempt('imul', lambda: (lambda c: (c.__imul__(Indexed(2)), c.__imul__(0), c))(bytearray(b'ab')))
+attempt('count no whole', lambda: bytearray(NoWhole()))
+attempt('find index', lambda: (b'abc'.find(Indexed(98)), b'abc'.count(Kept(98)), b'abc'.index(Indexed(99)), b'abc'.rfind(True)))
+attempt('find index big', lambda: b'abc'.find(Indexed(256)))
+attempt('find no whole', lambda: b'abc'.find(NoWhole()))
+attempt('find float', lambda: b'abc'.find(98.0))
+
+# Read past what a class deriving from it says.
+s = Over(b'abc')
+attempt('sub', lambda: (len(s), s[0], list(s), bytes(s), bytearray(s), s + b'd', b'z' + s, s == b'abc', b'abc' == s, s.upper(), s.find(b'c'), s.hex(), s.decode(), bytes(memoryview(s)), b'-'.join([s]), s.copy(), s * 2, s < b'abd', b'b' in s, 98 in s, repr(s)))
+attempt('sub types', lambda: [type(x).__name__ for x in (s + b'd', s.copy(), s * 2, s.upper(), s.strip(), bytearray.__getitem__(s, slice(0, 1)), s.__iadd__(b''), s.__imul__(1), Over.fromhex('61'), s.split()[0], s.partition(b'b')[0], s.join([b'a']), s.replace(b'a', b'b'), s.center(5), s.translate(None))])
+
+
+
+attempt('reversed', lambda: (list(reversed(bytearray(b'abc'))), sorted(bytearray(b'cab')), tuple(bytearray(b'ab')), set(bytearray(b'aa')), list(enumerate(bytearray(b'ab'))), dict(zip(bytearray(b'ab'), 'xy'))))
+
+# Copied and kept.
+attempt('copy', lambda: (lambda c: (copy.copy(c), copy.deepcopy(c), copy.copy(c) is c, copy.copy(c) == c, type(copy.copy(Over(b'a'))).__name__))(bytearray(b'ab')))
+for protocol in range(0, 6):
+    attempt('pickle %d' % protocol, lambda: (pickle.loads(pickle.dumps(bytearray(b'a\xffb'), protocol)), type(pickle.loads(pickle.dumps(bytearray(b'ab'), protocol))).__name__))
+attempt('pickle in list', lambda: pickle.loads(pickle.dumps([bytearray(b'ab'), b'cd'])))
+
+# Filled by what reads into it.
+def filled():
+    c = bytearray(4)
+    n = io.BytesIO(b'abcdef').readinto(c)
+    return n, c
+
+
+attempt('readinto', filled)
+
+
+def packed():
+    c = bytearray(6)
+    struct.pack_into('<HB', c, 1, 0x4142, 67)
+    return c, struct.unpack_from('<HB', c, 1), struct.unpack('<3H', c), struct.calcsize('<HB')
+
+
+attempt('pack_into', packed)
+attempt('pack_into short', lambda: struct.pack_into('<I', bytearray(2), 0, 1))
+attempt('pack_into bytes', lambda: struct.pack_into('<B', b'ab', 0, 1))
+attempt('json', lambda: (json.loads(bytearray(b'[1, "a"]')), json.loads(b'{"a": 1}')))
+attempt('base64', lambda: (base64.b64encode(bytearray(b'ab')), base64.b64decode(bytearray(b'YWI=')), base64.b16encode(bytearray(b'a'))))
+attempt('re', lambda: (re.match(b'a+', bytearray(b'aab')).group(), re.sub(b'a', b'x', bytearray(b'aba')), re.findall(b'.', bytearray(b'ab')), re.split(b'b', bytearray(b'abc'))))
+attempt('str', lambda: (str(bytearray(b'ab'), 'ascii'), str(bytearray(b'ab')), bytearray(b'h\xc3\xa9').decode(), bytearray(b'\xff').decode('utf-8', 'replace'), bytearray(b'ab').decode(errors='ignore'), int(bytearray(b'12')), float(bytearray(b'1.5'))))
+attempt('operator', lambda: (operator.getitem(bytearray(b'ab'), 1), operator.contains(bytearray(b'ab'), 97), operator.concat(bytearray(b'a'), b'b'), operator.length_hint(bytearray(b'ab')), operator.index(bytearray(b'ab')[0])))
+attempt('slices', lambda: (lambda c: (c.__setitem__(slice(None), b''), c, c.__setitem__(slice(len(c), None), b'xy'), c, c.__delitem__(slice(None)), c, c.__setitem__(slice(5, 9), b'q'), c, c.__setitem__(slice(0, 0), bytearray(b'<')), c)[1::2])(bytearray(b'abc')))
+attempt('self', lambda: (lambda c: (c.extend(c), c.__iadd__(c), c.__setitem__(slice(1, 2), c), c)[-1])(bytearray(b'ab')))
+attempt('methods kw', lambda: (bytearray(b'a b').split(maxsplit=1), bytearray(b'a\nb').splitlines(keepends=True), bytearray(b'a\tb').expandtabs(4), bytearray(b'a b').split(sep=None), bytearray(b'aXb').split(b'X', maxsplit=1), bytearray(b'abc').hex(sep=':'), bytearray(b'ab').decode(encoding='ascii')))
+
+# Sliced going down, and by bounds asked which numbers they are in
+# CPython's order.
+class Counter:
+    def __init__(self, n=0):
+        self.n = n
+
+    def __index__(self):
+        self.n += 1
+        return self.n
+
+
+def changed(change):
+    c = bytearray(b'abcdef')
+    change(c)
+    return c
+
+
+b = bytearray(b'abcdef')
+attempt('down', lambda: (b[::-1], b[::-2], b[4:1:-1], b[-10::-1], b[10::-1], b[:10:-1], b[2::-1], b[:-10:-1], b[Indexed(4)::Indexed(-2)], bytearray()[::-1]))
+attempt('set down', lambda: (changed(lambda c: c.__setitem__(slice(None, None, -1), b'123456')), changed(lambda c: c.__setitem__(slice(None, None, -2), b'123')), changed(lambda c: c.__setitem__(slice(4, 1, -1), b'xyz')), changed(lambda c: c.__setitem__(slice(-10, None, -1), b'')), changed(lambda c: c.__setitem__(slice(1, 4, 1), b'')), changed(lambda c: c.__setitem__(slice(4, 1), b'XY')), changed(lambda c: c.__setitem__(slice(1, 4, None), b'Z'))))
+attempt('set down short', lambda: changed(lambda c: c.__setitem__(slice(None, None, -1), b'12')))
+attempt('set down nothing', lambda: changed(lambda c: c.__setitem__(slice(-10, None, -1), b'1')))
+attempt('del down', lambda: (changed(lambda c: c.__delitem__(slice(None, None, -1))), changed(lambda c: c.__delitem__(slice(None, None, -2))), changed(lambda c: c.__delitem__(slice(4, 1, -1))), changed(lambda c: c.__delitem__(slice(-10, None, -1))), changed(lambda c: c.__delitem__(slice(10, None))), changed(lambda c: c.__delitem__(slice(4, 1)))))
+c = Counter()
+attempt('order', lambda: (bytearray(b'abcdefghi')[c:c:c], c.n))
+c = Counter()
+attempt('order del', lambda: (changed(lambda d: d.__delitem__(slice(c, None, c))), c.n))
+attempt('zero step', lambda: b[::0])
+attempt('zero step set', lambda: b.__setitem__(slice(None, None, 0), b''))
+attempt('zero step del', lambda: b.__delitem__(slice(None, None, 0)))
+attempt('set step one', lambda: (changed(lambda c: c.__setitem__(slice(0, 2, 1), b'12345')), changed(lambda c: c.__setitem__(slice(0, 2, Indexed(1)), b'')), changed(lambda c: c.__setitem__(slice(None, None, True), b'q'))))
+
+# What cannot say which number it is is made of its values, if it has
+# any, and `%` is that of bytes.
+attempt('bytes no whole', lambda: bytes(NoWhole()))
+attempt('bytes raises', lambda: bytes(Raises()))
+attempt('bytes raises type', lambda: bytes(RaisesType()))
+attempt('bytearray no whole', lambda: bytearray(NoWhole()))
+attempt('bytearray raises', lambda: bytearray(Raises()))
+attempt('bytearray raises type', lambda: bytearray(RaisesType()))
+attempt('bytes [no whole]', lambda: bytes([NoWhole()]))
+attempt('bytes [raises]', lambda: bytes([Raises()]))
+attempt('bytes [raises type]', lambda: bytes([RaisesType()]))
+attempt('from_bytes no whole', lambda: int.from_bytes(NoWhole(), 'big'))
+attempt('mod', lambda: (bytearray(b'%d-%s') % (5, b'x'), type(bytearray(b'%d') % 5).__name__, b'%s' % bytearray(b'a')))
+
+# Pickled as CPython pickles one, byte for byte, and copied.
+for protocol in range(0, 6):
+    attempt('dumps %d' % protocol, lambda: (pickle.dumps(bytearray(b'a\xffb'), protocol), pickle.dumps(bytearray(), protocol)))
+    attempt('dumps sub %d' % protocol, lambda: pickle.loads(pickle.dumps(Sub(b'ab'), protocol)))
+
+
+def kept():
+    s = Sub(b'ab')
+    s.tag = 'kept'
+    t = pickle.loads(pickle.dumps(s))
+    u = copy.deepcopy(s)
+    return type(t).__name__, t, t.tag, u, u.tag, copy.copy(s).tag, s.__reduce_ex__(2)[1:], s.__reduce_ex__(4)[1:], bytearray(b'a').__reduce_ex__(3)[1:], bytearray(b'\xff').__reduce_ex__(0)[1:]
+
+
+attempt('kept', kept)
+attempt('re', lambda: (re.match(b'a+', bytearray(b'aab')).group(), re.sub(b'a', b'x', bytearray(b'aba')), re.findall(b'.', bytearray(b'ab')), re.split(b'b', bytearray(b'abc')), re.search(b'b', memoryview(b'abc')).span(), re.sub(b'a', bytearray(b'x'), b'aba'), re.sub(b'(a)', bytearray(b'<\\1>'), bytearray(b'aba')), re.sub('a', S('x'), 'aba'), re.fullmatch(b'abc', bytearray(b'abc')) is not None))
+attempt('re types', lambda: [type(x).__name__ for x in (re.match(b'a', bytearray(b'a')).group(), re.sub(b'a', b'x', bytearray(b'a')), re.findall(b'a', bytearray(b'a'))[0], re.split(b'b', bytearray(b'abc'))[0])])
+attempt('re mixed', lambda: re.match('a', bytearray(b'a')))
+attempt('re strided', lambda: re.match(b'a', memoryview(b'abc')[::2]))
+attempt('re none', lambda: re.match(b'a', None))
+attempt('re int', lambda: re.match(b'a', 5))
+
+# The order things are asked in: an index before the byte, a slice's bounds
+# before the value; and what a view that steps over bytes may be given to.
+strided = memoryview(b'abcd')[::2]
+attempt('extend strided', lambda: changed(lambda c: c.extend(strided)))
+attempt('iadd strided', lambda: changed(lambda c: c.__iadd__(strided)))
+attempt('add strided', lambda: bytearray(b'x') + strided)
+attempt('set strided', lambda: changed(lambda c: c.__setitem__(slice(0, 1), strided)))
+attempt('made strided', lambda: bytearray(strided))
+attempt('join strided', lambda: bytearray(b'-').join([strided]))
+attempt('in no whole', lambda: NoWhole() in bytearray(b'abc'))
+attempt('in raises', lambda: Raises() in bytearray(b'abc'))
+attempt('bytes in raises', lambda: Raises() in b'abc')
+attempt('set order', lambda: bytearray(b'abc').__setitem__(slice('a', None), 5))
+attempt('set order text', lambda: bytearray(b'abc').__setitem__(slice('a', None), 'x'))
+attempt('set order values', lambda: bytearray(b'abc').__setitem__(slice('a', None), [300]))
+attempt('set zero step values', lambda: bytearray(b'abc').__setitem__(slice(None, None, 0), [300]))
+attempt('set index order', lambda: bytearray(b'abc').__setitem__('a', 'x'))
+attempt('set index out order', lambda: bytearray(b'abc').__setitem__(9, 'x'))
+attempt('set index out big', lambda: bytearray(b'abc').__setitem__(9, 300))
+attempt('insert order', lambda: bytearray(b'abc').insert('a', 'x'))
+attempt('pop order', lambda: bytearray().pop('a'))
+attempt('array', lambda: (bytearray(b'x') + array.array('B', [65]), bytearray(array.array('H', [1])), changed(lambda c: c.extend(array.array('B', [66]))), bytearray(b'A') == array.array('B', [65]), array.array('B', [65]) in bytearray(b'A')))
+attempt('remove no whole', lambda: bytearray(b'a').remove(NoWhole()))
+attempt('count no whole', lambda: bytearray(b'a').count(NoWhole()))
+attempt('append raises', lambda: bytearray(b'a').append(Raises()))
+attempt('mul raises', lambda: bytearray(b'a') * Raises())
+attempt('get raises', lambda: bytearray(b'a')[Raises()])
+
+
+# Each index, count and byte is asked for once, and what a number may
+# not be is said as CPython says it.
+class Both(int):
+    def __index__(self):
+        return 1
+
+    def __int__(self):
+        return 2
+
+
+class Neg:
+    def __index__(self):
+        return -1
+
+
+def partial():
+    d = bytearray(b'a')
+    try:
+        d.extend([66, 300, 67])
+    except ValueError as e:
+        return d, str(e)
+
+
+c = Counter()
+attempt('get once', lambda: (bytearray(b'abcdef')[c], c.n))
+c = Counter()
+attempt('set once', lambda: (changed(lambda d: d.__setitem__(c, c)), c.n))
+c = Counter()
+attempt('del once', lambda: (changed(lambda d: d.__delitem__(c)), c.n))
+c = Counter()
+attempt('insert once', lambda: (changed(lambda d: d.insert(c, c)), c.n))
+c = Counter()
+attempt('pop once', lambda: (changed(lambda d: d.pop(c)), c.n))
+c = Counter(96)
+attempt('append once', lambda: (changed(lambda d: d.append(c)), c.n))
+c = Counter(96)
+attempt('remove once', lambda: (changed(lambda d: d.remove(c)), c.n))
+c = Counter(96)
+attempt('in once', lambda: (c in bytearray(b'abc'), c.n))
+c = Counter(96)
+attempt('count once', lambda: (bytearray(b'abca').count(c), c.n))
+c = Counter(96)
+attempt('find once', lambda: (bytearray(b'abca').find(c), c.n))
+c = Counter(96)
+attempt('index once', lambda: (bytearray(b'abca').index(c), c.n))
+c = Counter()
+attempt('mul once', lambda: (bytearray(b'ab') * c, c.n))
+c = Counter()
+attempt('rmul once', lambda: (c * bytearray(b'ab'), c.n))
+c = Counter()
+attempt('imul once', lambda: (changed(lambda d: d.__imul__(c)), c.n))
+c = Counter()
+attempt('made once', lambda: (bytearray(c), c.n))
+c = Counter(64)
+attempt('made list once', lambda: (bytearray([c, c]), c.n))
+c = Counter(64)
+attempt('extend once', lambda: (changed(lambda d: d.extend([c, c])), c.n))
+c = Counter(64)
+attempt('set slice once', lambda: (changed(lambda d: d.__setitem__(slice(0, 1), [c, c])), c.n))
+attempt('kept', lambda: (bytearray(b'abc')[Both(2)], bytearray(Both(3)), bytearray([Both(70)]), bytearray(b'ab') * Both(2), Both(98) in bytearray(b'abc'), bytearray(b'abc').count(Both(98))))
+attempt('neg mul', lambda: (bytearray(b'ab') * Neg(), bytearray(b'ab') * -3, bytearray(b'ab') * 0))
+attempt('neg made', lambda: bytearray(Neg()))
+attempt('neg made int', lambda: bytearray(-1))
+attempt('neg in', lambda: Neg() in bytearray(b'a'))
+attempt('big in', lambda: 256 in bytearray(b'a'))
+attempt('neg pop', lambda: (changed(lambda d: d.pop(Neg())), changed(lambda d: d.pop(-6))))
+attempt('pop out', lambda: bytearray(b'abc').pop(3))
+attempt('pop out neg', lambda: bytearray(b'abc').pop(-4))
+attempt('pop empty', lambda: bytearray().pop())
+attempt('pop empty at', lambda: bytearray().pop(5))
+attempt('insert far', lambda: (changed(lambda d: d.insert(100, 65)), changed(lambda d: d.insert(-100, 65)), changed(lambda d: d.insert(-1, 65))))
+attempt('insert big', lambda: bytearray(b'a').insert(0, 256))
+attempt('insert neg', lambda: bytearray(b'a').insert(0, -1))
+attempt('remove missing', lambda: bytearray(b'a').remove(98))
+attempt('remove big', lambda: bytearray(b'a').remove(256))
+attempt('remove text', lambda: bytearray(b'a').remove('a'))
+attempt('remove bytes', lambda: bytearray(b'a').remove(b'a'))
+attempt('append text', lambda: bytearray(b'a').append('a'))
+attempt('append bytes', lambda: bytearray(b'a').append(b'a'))
+attempt('append float', lambda: bytearray(b'a').append(1.0))
+attempt('extend text', lambda: bytearray(b'a').extend('a'))
+attempt('extend int', lambda: bytearray(b'a').extend(5))
+attempt('extend none', lambda: bytearray(b'a').extend(None))
+attempt('extend big', lambda: bytearray(b'a').extend([1, 256]))
+attempt('extend partial', lambda: partial())
+attempt('extend gen', lambda: changed(lambda d: d.extend(x for x in (65, 66))))
+attempt('extend self', lambda: changed(lambda d: d.extend(d)))
+attempt('set self', lambda: changed(lambda d: d.__setitem__(slice(0, 2), d)))
+attempt('set self stepped', lambda: changed(lambda d: d.__setitem__(slice(None, None, -1), d)))
+attempt('iadd text', lambda: bytearray(b'a').__iadd__('a'))
+attempt('iadd list', lambda: bytearray(b'a').__iadd__([1]))
+attempt('add list', lambda: bytearray(b'a') + [1])
+attempt('radd', lambda: (b'a' + bytearray(b'b'), type(b'a' + bytearray(b'b')).__name__, type(bytearray(b'a') + b'b').__name__))
+attempt('radd list', lambda: [1] + bytearray(b'a'))
+attempt('radd text', lambda: 'a' + bytearray(b'a'))
+attempt('radd view', lambda: memoryview(b'a') + bytearray(b'a'))
+attempt('mul float', lambda: bytearray(b'a') * 1.5)
+attempt('mul text', lambda: bytearray(b'a') * 'a')
+attempt('mul self', lambda: bytearray(b'a') * bytearray(b'a'))
+attempt('compare', lambda: (bytearray(b'a') < b'b', bytearray(b'a') < bytearray(b'b'), b'a' < bytearray(b'b'), bytearray(b'a') <= memoryview(b'a'), bytearray(b'b') > array.array('B', [97]), bytearray(b'a') == 'a', bytearray(b'a') != 'a', bytearray(b'a') == 97, bytearray() == [], bytearray(b'a') == memoryview(b'a'), memoryview(b'a') == bytearray(b'a')))
+attempt('compare text', lambda: bytearray(b'a') < 'a')
+attempt('compare int', lambda: bytearray(b'a') < 5)
+attempt('compare list', lambda: bytearray(b'a') >= [97])
+attempt('compare none', lambda: bytearray(b'a') > None)
+attempt('hash', lambda: hash(bytearray(b'a')))
+attempt('dict key', lambda: {bytearray(b'a'): 1})
+attempt('set member', lambda: bytearray(b'a') in {b'a'})
+attempt('bool', lambda: (bool(bytearray()), bool(bytearray(b'\0')), not bytearray()))
+attempt('len', lambda: (len(bytearray(5)), len(bytearray()), len(bytearray(b'ab') * 3)))
+attempt('iter', lambda: (list(bytearray(b'ab')), list(reversed(bytearray(b'ab'))), sorted(bytearray(b'ba')), max(bytearray(b'ab')), sum(bytearray(b'ab')), tuple(bytearray(b'ab')), set(bytearray(b'aa')), list(enumerate(bytearray(b'ab'))), [x for x in bytearray(b'ab')], bytes(bytearray(b'ab')), b''.join([bytearray(b'a'), b'b']), bytearray(b'-').join([b'a', bytearray(b'b')])))
+attempt('join type', lambda: (type(bytearray(b'-').join([b'a'])).__name__, type(b'-'.join([bytearray(b'a')])).__name__))
+attempt('join text', lambda: bytearray(b'-').join(['a']))
+attempt('join int', lambda: bytearray(b'-').join([1]))
+attempt('join self', lambda: bytearray(b'-').join(bytearray(b'ab')))
+attempt('str', lambda: (str(bytearray(b'a\n\xff"\'')), repr(bytearray()), '%s' % bytearray(b'a'), '%r' % bytearray(b'a'), '{}'.format(bytearray(b'a')), f'{bytearray(b"a")!r}', ascii(bytearray(b'\xff'))))
+attempt('format spec', lambda: format(bytearray(b'a'), '>5'))
+attempt('decode', lambda: (bytearray(b'a\xc3\xa9').decode(), bytearray(b'a\xe9').decode('latin-1'), bytearray(b'\xff').decode('utf-8', 'replace'), str(bytearray(b'ab'), 'ascii'), bytearray(b'a').decode(encoding='ascii', errors='strict')))
+attempt('decode bad', lambda: bytearray(b'\xff').decode())
+attempt('made text', lambda: (bytearray('a\xe9', 'utf-8'), bytearray('ab', 'ascii'), bytearray('a\xe9', 'ascii', 'replace'), bytearray('ab', encoding='utf-16-le'), bytearray(source=b'a'), bytearray(source='a', encoding='ascii')))
+attempt('made text bare', lambda: bytearray('a'))
+attempt('made enc no text', lambda: bytearray(b'a', 'ascii'))
+attempt('made errors only', lambda: bytearray(b'a', errors='strict'))
+attempt('made three', lambda: bytearray('a', 'ascii', 'strict', 1))
+attempt('made kw', lambda: bytearray(nope=1))
+attempt('made float', lambda: bytearray(1.5))
+attempt('made none', lambda: bytearray(None))
+attempt('made object', lambda: bytearray(object()))
+attempt('made big', lambda: bytearray([256]))
+attempt('made neg item', lambda: bytearray([-1]))
+attempt('made text item', lambda: bytearray(['a']))
+attempt('made float item', lambda: bytearray([1.0]))
+attempt('made dict', lambda: (bytearray({65: 1}), bytearray(range(3)), bytearray((65, 66)), bytearray({65}), bytearray(iter([65])), bytearray(x for x in [65]), bytearray(bytearray(b'a')), bytearray(memoryview(b'ab')), bytearray(True), bytearray(False)))
+
+
+# What cannot be decoded is refused with where it is and why.
+attempt('bytes', lambda: b'\xff'.decode())
+attempt('bytes mid', lambda: b'ab\xc3'.decode())
+attempt('bytes cont', lambda: b'a\xc3(b'.decode())
+attempt('bytes ascii', lambda: b'a\xff'.decode('ascii'))
+attempt('str', lambda: str(b'\xff', 'utf-8'))
+attempt('bytearray', lambda: bytearray(b'\xff').decode())
+attempt('bytearray ascii', lambda: bytearray(b'a\xff').decode('ascii'))
+attempt('view', lambda: str(memoryview(b'\xff'), 'utf-8'))
+attempt('cut', lambda: b'ab\xe2\x82'.decode())
+attempt('cut four', lambda: b'\xf0\x9f\x98'.decode())
+attempt('over', lambda: b'\xc0\x80'.decode())
+attempt('surrogate', lambda: b'\xed\xa0\x80'.decode())
+attempt('high', lambda: b'\xf5\x80\x80\x80'.decode())
+attempt('sig', lambda: b'\xef\xbb\xbfa\xff'.decode('utf-8-sig'))
+attempt('ascii replace', lambda: b'a\xff'.decode('ascii', 'replace'))
+attempt('lone cont', lambda: b'a\x80'.decode())
+attempt('e0 short', lambda: b'\xe0\x80\x80'.decode())
+attempt('f4 over', lambda: b'\xf4\x90\x80\x80'.decode())

@@ -106,6 +106,8 @@ CASES = {
     'setter': WithSetter(),
     'big': ['z' * 70000, b'w' * 70000, list(range(30000))],
     'bytearray': bytearray(b'abc'),
+    # One that holds nothing is made of nothing: `bytearray()`.
+    'empty_bytearray': bytearray(),
     # Nested names, which protocols 0 to 3 spell as getattr(parent, name).
     'nested': [Outer.Inner.Deep, Outer.Inner, Outer.Inner.Deep, Outer],
     # Two objects with one state setter, and a setter named before its

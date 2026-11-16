@@ -121,17 +121,22 @@ fn latin1(bytes: &[u8]) -> String {
 
 /// A pattern's or subject's text, and whether it was bytes.
 fn text_or_bytes(i: &mut Interpreter, v: &Value) -> Result<(Rc<str>, bool), Exception> {
-    let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
-    match &v {
-        Value::Bytes(b) => Ok((latin1(b).into(), true)),
-        other => Ok((text(i, other)?, false)),
+    // Bytes, or what a buffer of them holds now (a bytearray, a view).
+    match crate::library::bytes_methods::bytes_like(i, v)? {
+        Some(bytes) => Ok((latin1(&bytes).into(), true)),
+        None => Ok((text(i, v)?, false)),
     }
 }
 
 /// The subject `v` a pattern is matched against, which must be bytes for
 /// a bytes pattern and text for a text one.
 fn subject_of(i: &mut Interpreter, p: &PyPattern, v: &Value) -> Result<Rc<str>, Exception> {
-    let (s, bytes) = text_or_bytes(i, v)?;
+    // What is neither text nor one run of bytes is refused as neither.
+    let Ok((s, bytes)) = text_or_bytes(i, v) else {
+        let class = crate::library::sys_module::class_name(i, v);
+        let message = format!("expected string or bytes-like object, got '{class}'");
+        return Err(fail(i, ErrorKind::Type, message));
+    };
     if bytes != p.bytes {
         let message = if p.bytes {
             "cannot use a bytes pattern on a string-like object"
@@ -455,6 +460,18 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
 
 fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bool) -> Outcome {
     let replacement = arg(i, a, at, "repl")?;
+    // A template is text or bytes: an object of a class deriving from
+    // either is what it keeps, and a buffer of bytes what it holds now.
+    let replacement = match &replacement {
+        Value::Object(_) => match crate::library::bytes_methods::bytes_like(i, &replacement)? {
+            Some(bytes) => Value::Bytes(bytes),
+            None => match i.host().unwrap(&replacement) {
+                Some(kept @ Value::Str(_)) => kept,
+                _ => replacement,
+            },
+        },
+        _ => replacement,
+    };
     let s = arg(i, a, at + 1, "string")?;
     let s = subject_of(i, p, &s)?;
     let limit = match opt(a, at + 2, "count") {
