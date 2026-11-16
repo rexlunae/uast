@@ -9,6 +9,7 @@ pub(crate) fn is_package(name: &str) -> bool {
             | "ctypes"
             | "urllib"
             | "html"
+            | "http"
             | "pathlib"
             | "json"
             | "unittest"
@@ -46,6 +47,10 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "urllib" => include_str!("../../lib/urllib.py"),
         "urllib.parse" => include_str!("../../lib/urllib_parse.py"),
         "urllib.request" => include_str!("../../lib/urllib_request.py"),
+        "urllib.response" => include_str!("../../lib/urllib_response.py"),
+        "urllib.error" => include_str!("../../lib/cpython/urllib/error.py"),
+        "http" => include_str!("../../lib/http_init.py"),
+        "http.client" => include_str!("../../lib/http_client.py"),
         "threading" => include_str!("../../lib/threading.py"),
         "typing" => include_str!("../../lib/typing.py"),
         "weakref" => include_str!("../../lib/weakref.py"),
@@ -132,6 +137,8 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "unittest.async_case" => include_str!("../../lib/cpython/unittest/async_case.py"),
         "html" => include_str!("../../lib/cpython/html/__init__.py"),
         "html.entities" => include_str!("../../lib/cpython/html/entities.py"),
+        "html.parser" => include_str!("../../lib/cpython/html/parser.py"),
+        "_markupbase" => include_str!("../../lib/cpython/_markupbase.py"),
         "xml" => include_str!("../../lib/xml/xml_init.py"),
         "xml.parsers" => include_str!("../../lib/xml/xml_init.py"),
         "xml.parsers.expat" => include_str!("../../lib/xml/parsers_expat.py"),

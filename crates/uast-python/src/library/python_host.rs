@@ -528,6 +528,12 @@ impl Host for PythonHost {
     }
 
     fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+        // What a class's metaclass defines is read from the class as a
+        // class's member is from its object: a property there runs with
+        // the class.
+        if let Value::Class(class) = value {
+            return class.member("__metaclass__").map(|_| value.clone());
+        }
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
     }
