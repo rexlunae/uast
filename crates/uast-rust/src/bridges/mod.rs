@@ -29,6 +29,6 @@ pub fn bridges(source: &str) -> Result<Vec<Bridge>, Error> {
     };
     let mut found = Vec::new();
     let root = tree.body().unwrap_or(tree.root());
-    reader.bridges_in(root, &mut Vec::new(), &mut found)?;
+    reader.bridges_in(root, &mut Vec::new(), None, &mut found)?;
     Ok(found)
 }

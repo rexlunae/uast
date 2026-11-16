@@ -9,6 +9,7 @@
 //! function is a call of the function the defining side lowered, found by
 //! the names the bridge gives it on each side.
 mod bridge_declaration;
+mod bridge_derive;
 mod bridge_enumeration;
 mod bridge_field;
 mod bridge_function;
@@ -24,6 +25,7 @@ mod bridge_type;
 mod bridge_variant;
 
 pub use bridge_declaration::Bridge;
+pub use bridge_derive::BridgeDerive;
 pub use bridge_enumeration::BridgeEnumeration;
 pub use bridge_field::BridgeField;
 pub use bridge_function::BridgeFunction;

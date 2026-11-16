@@ -1,6 +1,7 @@
 use crate::Error;
 use crate::source_tree::SourceTree;
 use uast_core::NodeId;
+use uast_semantic::bridge::BridgeDerive;
 
 /// What the attributes before an item of a bridge say of it.
 #[derive(Default)]
@@ -16,8 +17,8 @@ pub(crate) struct ItemAttributes {
     pub rust_name: Option<String>,
     /// `Self = "…"`: the type a function belongs to.
     pub of_type: Option<String>,
-    /// `derive(…)`'s names, as written.
-    pub derives: Vec<String>,
+    /// `derive(…)` operations supported by CXX.
+    pub derives: Vec<BridgeDerive>,
     /// `repr(…)`'s argument.
     pub repr: Option<String>,
     /// `cfg(…)`'s argument; several are joined in `all(…)`.
@@ -45,17 +46,33 @@ impl ItemAttributes {
                             .ok_or_else(|| t.error(item, "a bridge takes `namespace = …` only"))?,
                     });
                 }
-                ("namespace", Some(value), _) => read.namespace = Some(path_of(&written(t, value))),
-                ("cxx_name", Some(value), _) => read.cxx_name = Some(written(t, value)),
-                ("rust_name", Some(value), _) => read.rust_name = Some(written(t, value)),
-                ("Self", Some(value), _) => read.of_type = Some(written(t, value)),
-                ("derive", _, Some(arguments)) => read.derives.extend(
-                    arguments
+                ("namespace", Some(value), _) => {
+                    read.namespace = Some(path_of(&written(t, value)?));
+                }
+                ("cxx_name", Some(value), _) => read.cxx_name = Some(written(t, value)?),
+                ("rust_name", Some(value), _) => read.rust_name = Some(written(t, value)?),
+                ("Self", Some(value), _) => read.of_type = Some(written(t, value)?),
+                ("derive", _, Some(arguments)) => {
+                    for name in arguments
                         .split(',')
                         .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_string),
-                ),
+                        .filter(|n| !n.is_empty())
+                    {
+                        let derive = match name {
+                            "Clone" => BridgeDerive::Clone,
+                            "Debug" => BridgeDerive::Debug,
+                            "PartialEq" => BridgeDerive::PartialEq,
+                            "Eq" => BridgeDerive::Eq,
+                            _ => {
+                                return Err(t.error(
+                                    item,
+                                    "CXX supports Clone, Debug, PartialEq, and Eq derives",
+                                ));
+                            }
+                        };
+                        read.derives.push(derive);
+                    }
+                }
                 ("repr", _, Some(arguments)) => read.repr = Some(arguments.to_string()),
                 ("cfg", _, Some(arguments)) => {
                     read.condition = both(read.condition.take(), Some(arguments.to_string()));
@@ -93,23 +110,50 @@ pub(crate) fn inside(tree: &str) -> &str {
 }
 
 /// An attribute's value: a string's contents, or a path as written.
-fn written(t: &SourceTree, value: NodeId) -> String {
-    unquoted(t.text(value)).to_string()
+fn written(t: &SourceTree, value: NodeId) -> Result<String, Error> {
+    let text = t.text(value).trim();
+    if is_string_literal(text) {
+        return syn::parse_str::<syn::LitStr>(text)
+            .map(|literal| literal.value())
+            .map_err(|_| {
+                t.error(
+                    value,
+                    "an attribute's string value is a Rust string literal",
+                )
+            });
+    }
+    Ok(normalize_path(text))
 }
 
-fn unquoted(text: &str) -> &str {
-    let text = text.trim();
-    text.strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'))
-        .unwrap_or(text)
+fn is_string_literal(text: &str) -> bool {
+    text.starts_with('"')
+        || (text.starts_with('r') && text[1..].trim_start_matches('#').starts_with('"'))
+}
+
+fn normalize_path(text: &str) -> String {
+    text.split("::")
+        .map(|part| part.trim().strip_prefix("r#").unwrap_or(part.trim()))
+        .collect::<Vec<_>>()
+        .join("::")
 }
 
 /// The namespace of `namespace = "a::b"` (or `namespace = a::b`), the
 /// one argument a bridge takes.
 fn bridge_namespace(arguments: &str) -> Option<Vec<String>> {
+    let arguments = arguments
+        .trim()
+        .strip_suffix(',')
+        .unwrap_or(arguments.trim())
+        .trim();
     let value = arguments
         .strip_prefix("namespace")?
         .trim_start()
         .strip_prefix('=')?;
-    Some(path_of(unquoted(value)))
+    let value = value.trim();
+    let value = if is_string_literal(value) {
+        syn::parse_str::<syn::LitStr>(value).ok()?.value()
+    } else {
+        normalize_path(value)
+    };
+    Some(path_of(&value))
 }

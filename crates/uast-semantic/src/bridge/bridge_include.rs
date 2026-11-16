@@ -9,4 +9,6 @@ pub struct BridgeInclude {
     /// Whether it is named as one of the system's (`include!(<memory>)`)
     /// rather than one of the program's.
     pub system: bool,
+    /// The condition under which the declaring block includes this file.
+    pub condition: Option<String>,
 }

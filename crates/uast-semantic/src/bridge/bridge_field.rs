@@ -9,4 +9,6 @@ pub struct BridgeField {
     /// Its name on the foreign side.
     pub foreign: String,
     pub value_type: BridgeType,
+    /// The condition under which Rust includes this field.
+    pub condition: Option<String>,
 }

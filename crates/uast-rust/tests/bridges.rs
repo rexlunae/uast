@@ -47,6 +47,7 @@ fn spelled(value: &BridgeType) -> String {
         BridgeType::Function {
             parameters,
             returns,
+            ..
         } => format!(
             "fn({}){}",
             parameters
@@ -205,6 +206,7 @@ fn the_files_a_bridge_names() {
     let include = |file: &str, system| BridgeInclude {
         file: file.to_string(),
         system,
+        condition: None,
     };
     assert_eq!(
         shapes()[0].includes,
@@ -269,7 +271,7 @@ fn the_types_both_sides_know() {
         lines,
         [
             "record Point = shapes::glue::Point {x = x: f64, y = y: f64, \
-             label = labelText: text} [\"Clone\", \"Debug\", \"PartialEq\"]",
+             label = labelText: text} [Clone, Debug, PartialEq]",
             "enumeration Kind = shapes::Kind: u8 {Round = Round = 0, Square = Square = 4, \
              Triangle = ThreeSided = 5}",
             "opaque Declaring Parser = shapes::glue::Parser",
@@ -340,5 +342,112 @@ fn what_a_bridge_cannot_say_is_an_error_at_its_place() {
             .expect_err("the bridge is refused")
             .to_string(),
         "1:1: a bridge takes `namespace = …` only"
+    );
+}
+
+#[test]
+fn bridge_configuration_and_rust_identifiers_are_preserved() {
+    use uast_semantic::bridge::{BridgeDerive, BridgeItem};
+
+    let source = r##"
+#[cfg(unix)]
+mod r#gen {
+    #[cxx::bridge(namespace = r#"one::two"#,)]
+    mod ffi {
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        #[repr(C, align(16))]
+        struct r#Record {
+            #[cfg(feature = "extra")]
+            r#type: u64,
+        }
+        enum Choice {
+            #[cfg(feature = "a")]
+            A = 0,
+            #[cfg(feature = "b")]
+            B = 1,
+            C = 2,
+        }
+        extern "Rust" {
+            type Canvas;
+            fn pinned(self: Pin<&mut Self>);
+            fn callback(f: unsafe fn(*mut u8));
+            #[cfg(windows)]
+            include!(r#"headers\\draw.h"#);
+        }
+    }
+}
+"##;
+    let bridges = bridges(source).unwrap();
+    let bridge = &bridges[0];
+    assert_eq!(bridge.scope, ["gen"]);
+    assert_eq!(bridge.namespace, ["one", "two"]);
+    assert_eq!(bridge.condition.as_deref(), Some("unix"));
+
+    let record = bridge
+        .items
+        .iter()
+        .find_map(|item| match item {
+            BridgeItem::Record(record) => Some(record),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(record.name.declaring, "Record");
+    assert_eq!(record.name.foreign_path(), "one::two::Record");
+    assert_eq!(record.alignment, Some(16));
+    assert_eq!(
+        record.derives,
+        [
+            BridgeDerive::Clone,
+            BridgeDerive::Debug,
+            BridgeDerive::PartialEq,
+            BridgeDerive::Eq
+        ]
+    );
+    assert_eq!(record.fields[0].name, "type");
+    assert_eq!(
+        record.fields[0].condition.as_deref(),
+        Some("all(unix, feature = \"extra\")")
+    );
+
+    let enumeration = bridge
+        .items
+        .iter()
+        .find_map(|item| match item {
+            BridgeItem::Enumeration(enumeration) => Some(enumeration),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        enumeration.variants[0].condition.as_deref(),
+        Some("all(unix, feature = \"a\")")
+    );
+    assert_eq!(enumeration.variants[2].value, 2);
+
+    let functions: Vec<_> = bridge.functions_of(BridgeSide::Declaring).collect();
+    assert_eq!(functions[0].receiver.as_ref().unwrap().type_name, "Canvas");
+    let BridgeType::Function { is_unsafe, .. } = &functions[1].parameters[0].value_type else {
+        panic!("callback type")
+    };
+    assert!(*is_unsafe);
+    assert_eq!(bridge.includes[0].file, "headers\\\\draw.h");
+    assert_eq!(
+        bridge.includes[0].condition.as_deref(),
+        Some("all(unix, windows)")
+    );
+}
+
+#[test]
+fn implicit_enum_values_after_cfg_variants_are_rejected() {
+    assert!(
+        refused("enum E {\n        A,\n        #[cfg(unix)]\n        B,\n        C,\n    }")
+            .contains("a variant after a cfg-gated variant must write its value explicitly")
+    );
+}
+
+#[test]
+fn unsupported_bridge_derives_are_rejected() {
+    assert!(
+        refused("#[derive(Serialize)]\n    struct S { value: u8 }")
+            .contains("CXX supports Clone, Debug, PartialEq, and Eq derives")
     );
 }

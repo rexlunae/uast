@@ -1,4 +1,4 @@
-use crate::bridge::{BridgeName, BridgeType, BridgeVariant};
+use crate::bridge::{BridgeDerive, BridgeName, BridgeType, BridgeVariant};
 use serde::{Deserialize, Serialize};
 use uast_core::Span;
 
@@ -12,7 +12,7 @@ pub struct BridgeEnumeration {
     pub repr: BridgeType,
     pub variants: Vec<BridgeVariant>,
     /// The operations the declaration asks both sides to have for it.
-    pub derives: Vec<String>,
+    pub derives: Vec<BridgeDerive>,
     /// The condition it is declared under, as written, when it has one.
     pub condition: Option<String>,
     pub span: Span,

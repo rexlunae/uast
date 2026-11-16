@@ -9,4 +9,6 @@ pub struct BridgeVariant {
     pub foreign: String,
     /// Its value: the one written, or one more than the variant before.
     pub value: i128,
+    /// The condition under which Rust includes this variant.
+    pub condition: Option<String>,
 }

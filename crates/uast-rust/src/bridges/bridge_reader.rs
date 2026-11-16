@@ -22,6 +22,7 @@ impl BridgeReader<'_> {
         &self,
         parent: NodeId,
         scope: &mut Vec<String>,
+        inherited_condition: Option<String>,
         found: &mut Vec<Bridge>,
     ) -> Result<(), Error> {
         for (attributes, item) in self.items(parent) {
@@ -30,10 +31,16 @@ impl BridgeReader<'_> {
             }
             let attributes = ItemAttributes::read(&self.t, &attributes)?;
             if attributes.bridge.is_some() {
-                found.push(self.bridge(item, attributes, scope)?);
+                found.push(self.bridge(item, attributes, scope, inherited_condition.clone())?);
             } else if let Some(body) = self.t.field(item, "body") {
-                scope.push(self.t.text(self.t.required(item, "name")?).to_string());
-                self.bridges_in(body, scope, found)?;
+                scope
+                    .push(rust_identifier(self.t.text(self.t.required(item, "name")?)).to_string());
+                self.bridges_in(
+                    body,
+                    scope,
+                    both(inherited_condition.clone(), attributes.condition),
+                    found,
+                )?;
                 scope.pop();
             }
         }
@@ -60,18 +67,19 @@ impl BridgeReader<'_> {
         module: NodeId,
         attributes: ItemAttributes,
         scope: &[String],
+        inherited_condition: Option<String>,
     ) -> Result<Bridge, Error> {
         let body = self.t.field(module, "body").ok_or_else(|| {
             self.t
                 .error(module, "a bridge's module is written where it is declared")
         })?;
         let mut bridge = Bridge {
-            name: self.t.text(self.t.required(module, "name")?).to_string(),
+            name: rust_identifier(self.t.text(self.t.required(module, "name")?)).to_string(),
             scope: scope.to_vec(),
             namespace: attributes.bridge.unwrap_or_default(),
             includes: Vec::new(),
             items: Vec::new(),
-            condition: attributes.condition,
+            condition: both(inherited_condition, attributes.condition),
             span: self.t.span(module),
         };
         for (attributes, item) in self.items(body) {
@@ -105,11 +113,11 @@ impl BridgeReader<'_> {
             declaring: attributes
                 .rust_name
                 .clone()
-                .unwrap_or_else(|| written.to_string()),
+                .unwrap_or_else(|| rust_identifier(written).to_string()),
             foreign: attributes
                 .cxx_name
                 .clone()
-                .unwrap_or_else(|| written.to_string()),
+                .unwrap_or_else(|| rust_identifier(written).to_string()),
             namespace: attributes
                 .namespace
                 .clone()
@@ -133,6 +141,9 @@ impl BridgeReader<'_> {
                 .t
                 .error(item, "a bridge's record names its fields in braces"));
         }
+        let condition = both(bridge.condition.clone(), attributes.condition.clone());
+        let alignment = repr_alignment(attributes.repr.as_deref())
+            .map_err(|message| self.t.error(item, message))?;
         let mut fields = Vec::new();
         for (field_attributes, field) in self.items(body) {
             let field_attributes = ItemAttributes::read(&self.t, &field_attributes)?;
@@ -145,13 +156,15 @@ impl BridgeReader<'_> {
                 name: name.declaring,
                 foreign: name.foreign,
                 value_type: self.value_type(self.t.required(field, "type")?)?,
+                condition: both(condition.clone(), field_attributes.condition),
             });
         }
         Ok(BridgeRecord {
             name: Self::name(written, &attributes, &bridge.namespace),
             fields,
+            alignment,
             derives: attributes.derives,
-            condition: both(bridge.condition.clone(), attributes.condition),
+            condition,
             span: self.t.span(item),
         })
     }
@@ -174,6 +187,7 @@ impl BridgeReader<'_> {
         let mut repr = attributes.repr.as_deref().map(held_as).transpose()?;
         let mut variants = Vec::new();
         let mut next = 0i128;
+        let mut needs_explicit_after_cfg = false;
         for (variant_attributes, variant) in self.items(body) {
             let variant_attributes = ItemAttributes::read(&self.t, &variant_attributes)?;
             if self.t.kind(variant) != "enum_variant" || self.t.children(variant).len() > 2 {
@@ -182,7 +196,14 @@ impl BridgeReader<'_> {
                     "a bridge's enumeration has variants without fields",
                 ));
             }
-            let value = match self.t.field(variant, "value") {
+            let explicit = self.t.field(variant, "value");
+            if explicit.is_none() && needs_explicit_after_cfg {
+                return Err(self.t.error(
+                    variant,
+                    "a variant after a cfg-gated variant must write its value explicitly",
+                ));
+            }
+            let value = match explicit {
                 None => next,
                 Some(value) => {
                     let written = self.t.text(value);
@@ -198,6 +219,7 @@ impl BridgeReader<'_> {
                 }
             };
             next = value + 1;
+            needs_explicit_after_cfg = variant_attributes.condition.is_some();
             let name = Self::name(
                 self.t.text(self.t.required(variant, "name")?),
                 &variant_attributes,
@@ -207,6 +229,10 @@ impl BridgeReader<'_> {
                 name: name.declaring,
                 foreign: name.foreign,
                 value,
+                condition: both(
+                    both(bridge.condition.clone(), attributes.condition.clone()),
+                    variant_attributes.condition,
+                ),
             });
         }
         let repr = match repr {
@@ -330,7 +356,10 @@ impl BridgeReader<'_> {
                     let function = self.function(declared, attributes, &block)?;
                     bridge.items.push(BridgeItem::Function(function));
                 }
-                "macro_invocation" => bridge.includes.push(self.include(declared)?),
+                "macro_invocation" => bridge.includes.push(self.include(
+                    declared,
+                    both(block.condition.clone(), attributes.condition),
+                )?),
                 kind => {
                     return Err(self.t.error(
                         declared,
@@ -343,7 +372,11 @@ impl BridgeReader<'_> {
     }
 
     /// `include!("a/b.h")` or `include!(<memory>)`.
-    fn include(&self, invocation: NodeId) -> Result<BridgeInclude, Error> {
+    fn include(
+        &self,
+        invocation: NodeId,
+        condition: Option<String>,
+    ) -> Result<BridgeInclude, Error> {
         let named = |name: &str| {
             self.t
                 .field(invocation, "macro")
@@ -362,20 +395,26 @@ impl BridgeReader<'_> {
                 )
             })?;
         let written = inside(self.t.text(arguments));
-        let quoted = written
-            .strip_prefix('"')
-            .and_then(|rest| rest.strip_suffix('"'));
+        let quoted = if is_string_literal(written) {
+            syn::parse_str::<syn::LitStr>(written)
+                .ok()
+                .map(|literal| literal.value())
+        } else {
+            None
+        };
         let angled = written
             .strip_prefix('<')
             .and_then(|rest| rest.strip_suffix('>'));
         match (quoted, angled) {
             (Some(file), _) => Ok(BridgeInclude {
-                file: file.to_string(),
+                file,
                 system: false,
+                condition,
             }),
             (_, Some(file)) => Ok(BridgeInclude {
                 file: file.split_whitespace().collect(),
                 system: true,
+                condition,
             }),
             _ => Err(self
                 .t
@@ -439,9 +478,17 @@ impl BridgeReader<'_> {
                             mutable,
                             pinned,
                         } if matches!(*to, BridgeType::Named(_)) => {
-                            let BridgeType::Named(type_name) = *to else {
+                            let BridgeType::Named(mut type_name) = *to else {
                                 unreachable!("matched as a named type")
                             };
+                            if type_name == "Self" {
+                                type_name = block.sole_type.clone().ok_or_else(|| {
+                                    self.t.error(
+                                        parameter,
+                                        "`Self` needs a block that declares exactly one type",
+                                    )
+                                })?;
+                            }
                             BridgeReceiver {
                                 type_name,
                                 mutable,
@@ -556,7 +603,7 @@ impl BridgeReader<'_> {
         let boxed = |node: NodeId| self.value_type(node).map(Box::new);
         Ok(match self.t.kind(node) {
             "primitive_type" => Self::number_type(self.t.text(node)).ok_or_else(unknown)?,
-            "type_identifier" => match self.t.text(node) {
+            "type_identifier" => match rust_identifier(self.t.text(node)) {
                 "String" => BridgeType::Text { owned: true },
                 "CxxString" => BridgeType::ForeignText,
                 "c_char" => BridgeType::CChar,
@@ -619,7 +666,9 @@ impl BridgeReader<'_> {
                     },
                     // A type of the program's with lifetimes only
                     // (`Reader<'a>`).
-                    name if arguments.is_empty() => BridgeType::Named(name.to_string()),
+                    name if arguments.is_empty() => {
+                        BridgeType::Named(rust_identifier(name).to_string())
+                    }
                     _ => return Err(unknown()),
                 }
             }
@@ -638,9 +687,42 @@ impl BridgeReader<'_> {
                 BridgeType::Function {
                     parameters,
                     returns,
+                    is_unsafe: self.t.all_children(node).into_iter().any(|child| {
+                        self.t.kind(child) == "function_modifiers"
+                            && self
+                                .t
+                                .text(child)
+                                .split_whitespace()
+                                .any(|word| word == "unsafe")
+                    }),
                 }
             }
             _ => return Err(unknown()),
         })
     }
+}
+
+fn rust_identifier(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
+fn is_string_literal(text: &str) -> bool {
+    text.starts_with('"')
+        || (text.starts_with('r') && text[1..].trim_start_matches('#').starts_with('"'))
+}
+
+fn repr_alignment(repr: Option<&str>) -> Result<Option<u64>, &'static str> {
+    let Some(repr) = repr else {
+        return Ok(None);
+    };
+    let Some(start) = repr.find("align(") else {
+        return Ok(None);
+    };
+    let value = repr[start + "align(".len()..]
+        .split(')')
+        .next()
+        .and_then(|digits| digits.trim().parse::<u64>().ok())
+        .filter(|alignment| *alignment != 0 && alignment.is_power_of_two())
+        .ok_or("`repr(align(N))` requires a positive power-of-two alignment")?;
+    Ok(Some(value))
 }

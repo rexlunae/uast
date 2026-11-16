@@ -72,5 +72,6 @@ pub enum BridgeType {
     Function {
         parameters: Vec<BridgeType>,
         returns: Option<Box<BridgeType>>,
+        is_unsafe: bool,
     },
 }
