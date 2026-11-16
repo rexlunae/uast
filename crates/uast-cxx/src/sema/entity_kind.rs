@@ -13,8 +13,8 @@ pub enum EntityKind {
         /// members of all of them.
         first: super::EntityId,
     },
-    /// `extern "C" { ... }`.
-    Linkage,
+    /// `extern "C" { ... }` or `extern "C++" { ... }`.
+    Linkage(crate::syntax::LinkageLanguage),
     Record(Box<Record>),
     Enumeration(Box<Enumeration>),
     Enumerator {

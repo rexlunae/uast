@@ -975,7 +975,7 @@ impl Preprocessor<'_, '_> {
                     // A cxx bridge's unwritten header is there when its
                     // bridge is.
                     let found = self.find(&header, angled, next)?.is_some()
-                        || self.bridge_of(&header, angled, next)?.is_some();
+                        || self.bridge_of(&header, angled, next, true)?.is_some();
                     if !found && self.config.keep_missing_includes {
                         // Where the header's name is written, from its
                         // `<` or `"`.
@@ -1238,7 +1238,7 @@ impl Preprocessor<'_, '_> {
         };
         let next = kind == "include_next";
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
-            if self.bridge(&header, angled, next, directive.origin)? {
+            if self.bridge(&header, angled, next, true, directive.origin)? {
                 return Ok(());
             }
             if self.config.keep_missing_includes {
@@ -1266,17 +1266,19 @@ impl Preprocessor<'_, '_> {
     /// Where `#include` of `header` finds it, and in which search directory.
     /// The cxx bridge `header` stands for, when it is `x.rs.h` and `x.rs`
     /// is found and holds one: the Rust file, and the headers its
-    /// declarations need.
+    /// declarations need. `x.rs` is looked for beside the file being read
+    /// only when `here`, as [`Self::find_in`] does.
     pub(crate) fn bridge_of(
         &mut self,
         header: &str,
         angled: bool,
         next: bool,
+        here: bool,
     ) -> Result<Option<(PathBuf, Vec<String>)>, Error> {
         let Some(source) = header.strip_suffix(".h").filter(|s| s.ends_with(".rs")) else {
             return Ok(None);
         };
-        let Some((rust, _)) = self.find(source, angled, next)? else {
+        let Some((rust, _)) = self.find_in(source, angled, next, here)? else {
             return Ok(None);
         };
         let Some(bytes) = self
@@ -1310,9 +1312,10 @@ impl Preprocessor<'_, '_> {
         header: &str,
         angled: bool,
         next: bool,
+        here: bool,
         origin: Origin,
     ) -> Result<bool, Error> {
-        let Some((rust, needed)) = self.bridge_of(header, angled, next)? else {
+        let Some((rust, needed)) = self.bridge_of(header, angled, next, here)? else {
             return Ok(false);
         };
         if !self.bridges_read.insert(rust.clone()) {
@@ -1389,7 +1392,9 @@ impl Preprocessor<'_, '_> {
             self.enter(path, found_in)?;
             return Ok(());
         }
-        if self.bridge(name, angled, false, origin)? {
+        // Not beside the file being read, either: the bridge's generated
+        // header would not have been there.
+        if self.bridge(name, angled, false, false, origin)? {
             return Ok(());
         }
         if self.config.keep_missing_includes {

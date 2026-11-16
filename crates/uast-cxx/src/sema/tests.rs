@@ -916,3 +916,25 @@ fn a_pure_destructor_makes_only_its_own_class_abstract_and_a_shared_base_is_over
         "size=6 align=1 a@0:char[2] b@16:char[1] d@24:char[1] n@32:char[2]"
     );
 }
+
+#[test]
+fn a_written_cxx_linkage_is_not_c_linkage() {
+    let s = sema(
+        "extern \"C\" int c_function();
+         extern \"C++\" int cxx_function();
+         extern \"C\" { extern \"C++\" { int inner_cxx(); } int inner_c(); }
+         int plain();",
+    );
+    let linkage = |name: &str| {
+        let id = (0..s.entities.len())
+            .map(|i| EntityId(i as u32))
+            .find(|id| &*s.entity(*id).name == name)
+            .unwrap_or_else(|| panic!("no {name}"));
+        s.c_linkage(id)
+    };
+    assert!(linkage("c_function"));
+    assert!(!linkage("cxx_function"));
+    assert!(!linkage("inner_cxx"));
+    assert!(linkage("inner_c"));
+    assert!(!linkage("plain"));
+}

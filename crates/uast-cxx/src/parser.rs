@@ -649,7 +649,12 @@ impl<'t> Parser<'t> {
             }
             "extern" if self.token(1).is_some_and(|t| t.kind == TokenKind::String) => {
                 self.bump();
-                let language: Rc<str> = self.tokens[self.pos].text.clone();
+                let Some(language) = LinkageLanguage::from_literal(&self.tokens[self.pos].text)
+                else {
+                    return Err(
+                        self.error("expected a linkage language C++ knows, \"C\" or \"C++\"")
+                    );
+                };
                 self.bump();
                 let body = if self.eat("{") {
                     self.declarations_until_close()?
@@ -742,7 +747,7 @@ impl<'t> Parser<'t> {
             };
             let body = self.bridge_declarations(&bridges, at);
             return Ok(DeclarationKind::Linkage {
-                language: Rc::from("C++"),
+                language: LinkageLanguage::Cxx,
                 body,
             });
         }

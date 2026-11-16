@@ -42,8 +42,8 @@ impl Files for Tree {
     }
 }
 
-/// What `main` of `main.cc` among `files` gives.
-fn run(files: &[(&str, &str)]) -> Result<i128, String> {
+/// `main.cc` among `files`, read with its bridges.
+fn parse(files: &[(&str, &str)]) -> Result<uast_cxx::Unit, String> {
     let mut tree = Tree {
         files: files
             .iter()
@@ -58,7 +58,12 @@ fn run(files: &[(&str, &str)]) -> Result<i128, String> {
     };
     let preprocessed =
         preprocess(Path::new("main.cc"), &config, &mut tree).map_err(|e| e.to_string())?;
-    let unit = uast_cxx::parse_bridged(&preprocessed, &tree.bridges);
+    Ok(uast_cxx::parse_bridged(&preprocessed, &tree.bridges))
+}
+
+/// What `main` of `main.cc` among `files` gives.
+fn run(files: &[(&str, &str)]) -> Result<i128, String> {
+    let unit = parse(files)?;
     if !unit.errors.is_empty() {
         return Err(format!("{:?}", unit.errors));
     }
@@ -162,4 +167,112 @@ int main() {
     ]);
     // 4 + 200 + 9, rust::Box 8, size_t 8, Point 8.
     assert_eq!(got, Ok(4 + 200 + 9 + 8 + 16 + 32));
+}
+
+const NUMBERS: &str = r#"
+#[cxx::bridge]
+mod ffi {
+    #[repr(align(16))]
+    struct Aligned {
+        value: u8,
+    }
+    struct Holder {
+        a: Aligned,
+        b: u8,
+    }
+    #[repr(i64)]
+    enum Wide {
+        Low = -9223372036854775808,
+        High = 9223372036854775807,
+    }
+    #[repr(u64)]
+    enum Unsigned {
+        Top = 18446744073709551615,
+    }
+}
+"#;
+
+/// A record's `repr(align(N))` is its alignment in C++ too, and an
+/// enumeration's values reach the ends of its 64-bit representation.
+#[test]
+fn a_bridge_keeps_alignments_and_extreme_values() {
+    let main = r#"
+#include "numbers.rs.h"
+int main() {
+    Holder h{};
+    long offset = (const char *)&h.b - (const char *)&h;
+    long long low = static_cast<long long>(Wide::Low);
+    long long high = static_cast<long long>(Wide::High);
+    unsigned long long top = static_cast<unsigned long long>(Unsigned::Top);
+    int ends = (low == -9223372036854775807LL - 1) + 2 * (high == 9223372036854775807LL)
+        + 4 * (top == 18446744073709551615ULL);
+    return ends * 1000 + offset * 100 + sizeof(Holder) + alignof(Aligned) * 3;
+}
+"#;
+    let got = run(&[
+        ("main.cc", main),
+        ("numbers.rs", NUMBERS),
+        ("rust/cxx.h", CXX_H),
+    ]);
+    // All three ends, `b` after the 16 bytes of `a`, Holder 32, Aligned 16.
+    assert_eq!(got, Ok(7 * 1000 + 16 * 100 + 32 + 16 * 3));
+}
+
+const GATED: &str = r#"
+#[cxx::bridge]
+mod ffi {
+    #[cfg(target_os = "linux")]
+    struct Pair {
+        x: i32,
+    }
+    #[cfg(not(target_os = "linux"))]
+    struct Pair {
+        x: i64,
+    }
+    struct Fields {
+        always: u8,
+        #[cfg(any())]
+        never: u64,
+    }
+    struct Plain {
+        x: i32,
+    }
+}
+
+#[cfg(windows)]
+#[cxx::bridge]
+mod windows {
+    struct Only {
+        x: i32,
+    }
+}
+"#;
+
+/// What Rust declares under a condition is not declared at all, in any
+/// configuration: each such item, and each bridge under one, is an error,
+/// and what is unconditional is still declared.
+#[test]
+fn a_bridge_item_under_a_condition_is_an_error_not_a_declaration() {
+    let main = r#"
+#include "gated.rs.h"
+int main() { return Plain{5}.x; }
+"#;
+    let unit = parse(&[
+        ("main.cc", main),
+        ("gated.rs", GATED),
+        ("rust/cxx.h", CXX_H),
+    ])
+    .unwrap();
+    let messages: Vec<&str> = unit.errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "Pair in the cxx bridge ffi is declared under cfg(target_os = \"linux\"), which C++ has no declaration for yet",
+            "Pair in the cxx bridge ffi is declared under cfg(not(target_os = \"linux\")), which C++ has no declaration for yet",
+            "Fields in the cxx bridge ffi is declared under cfg(any()), which C++ has no declaration for yet",
+            "the cxx bridge windows is declared under cfg(windows), which C++ has no declaration for yet",
+        ]
+    );
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    assert!(uast_cxx::lower::lower(&mut sema, "main").is_ok());
 }

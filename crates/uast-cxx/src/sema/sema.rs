@@ -281,8 +281,8 @@ impl Sema {
     pub(crate) fn c_linkage(&self, e: EntityId) -> bool {
         let mut current = self.entity(e).parent;
         while let Some(p) = current {
-            if matches!(self.entity(p).kind, EntityKind::Linkage) {
-                return &*self.entity(p).name != "C++";
+            if let EntityKind::Linkage(language) = self.entity(p).kind {
+                return language == crate::syntax::LinkageLanguage::C;
             }
             current = self.entity(p).parent;
         }
@@ -295,7 +295,9 @@ impl Sema {
     pub(crate) fn scope_key(&self, id: EntityId) -> EntityId {
         match &self.entity(id).kind {
             EntityKind::Namespace { first, .. } => *first,
-            EntityKind::Linkage => self.scope_key(self.entity(id).parent.unwrap_or(EntityId::UNIT)),
+            EntityKind::Linkage(_) => {
+                self.scope_key(self.entity(id).parent.unwrap_or(EntityId::UNIT))
+            }
             _ => id,
         }
     }

@@ -440,7 +440,7 @@ impl Body<'_, '_> {
     fn is_allocation_function(&self, f: EntityId) -> bool {
         let entity = self.p.sema.entity(f);
         entity.parent.is_none_or(|p| {
-            p == EntityId::UNIT || matches!(self.p.sema.entity(p).kind, EntityKind::Linkage)
+            p == EntityId::UNIT || matches!(self.p.sema.entity(p).kind, EntityKind::Linkage(_))
         }) && matches!(
             entity.name.as_ref(),
             "operatornew" | "operatornew[]" | "operatordelete" | "operatordelete[]"

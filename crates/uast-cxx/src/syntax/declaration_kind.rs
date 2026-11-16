@@ -13,7 +13,7 @@ pub enum DeclarationKind {
     },
     /// `extern "C" { ... }` or `extern "C" declaration`.
     Linkage {
-        language: Rc<str>,
+        language: super::LinkageLanguage,
         body: Vec<Declaration>,
     },
     /// `template <...> declaration`; `template <>` (no parameters) for an

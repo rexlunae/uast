@@ -24,7 +24,7 @@ impl TranslationUnit {
         match &self.sema.entity(e).kind {
             EntityKind::Unit => CursorKind::TranslationUnit,
             EntityKind::Namespace { .. } => CursorKind::Namespace,
-            EntityKind::Linkage => CursorKind::LinkageSpec,
+            EntityKind::Linkage(_) => CursorKind::LinkageSpec,
             EntityKind::Record(r) => match (&r.parameters, &r.written_arguments) {
                 (Some(_), None) => CursorKind::ClassTemplate,
                 (Some(_), Some(_)) => CursorKind::ClassTemplatePartialSpecialization,
@@ -117,11 +117,6 @@ impl TranslationUnit {
     }
 
     fn entity_spelling(&mut self, e: EntityId) -> String {
-        // A linkage specification has no name; its entity holds its
-        // language.
-        if matches!(self.sema.entity(e).kind, EntityKind::Linkage) {
-            return String::new();
-        }
         let name = self.sema.entity(e).name.clone();
         if let EntityKind::Function(f) = &self.sema.entity(e).kind {
             return self.function_spelling(e, f.kind, &name);
@@ -427,7 +422,7 @@ impl TranslationUnit {
                 }
                 out.extend(self.members(e));
             }
-            EntityKind::Namespace { .. } | EntityKind::Linkage | EntityKind::Enumeration(_) => {
+            EntityKind::Namespace { .. } | EntityKind::Linkage(_) | EntityKind::Enumeration(_) => {
                 out.extend(self.members(e))
             }
             EntityKind::Field(_) | EntityKind::Alias(_) | EntityKind::Variable(_) => {
@@ -635,7 +630,7 @@ impl TranslationUnit {
             | EntityKind::Enumerator { .. }
             | EntityKind::Alias(_)
             | EntityKind::Namespace { .. }
-            | EntityKind::Linkage
+            | EntityKind::Linkage(_)
             | EntityKind::TemplateParameter(_)
             | EntityKind::NamespaceAlias(_)
             | EntityKind::Concept => Some(c),
@@ -647,7 +642,7 @@ impl TranslationUnit {
     /// namespace reopened being the one first declared.
     fn home(&self, e: EntityId) -> Option<EntityId> {
         let mut scope = self.sema.entity(e).parent?;
-        while let EntityKind::Linkage = self.sema.entity(scope).kind {
+        while let EntityKind::Linkage(_) = self.sema.entity(scope).kind {
             scope = self.sema.entity(scope).parent?;
         }
         Some(match self.sema.entity(scope).kind {

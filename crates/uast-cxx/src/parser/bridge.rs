@@ -10,11 +10,18 @@
 //! types with their methods, and the records and enumerations both sides
 //! share. What C++ defines is already declared by the headers the bridge
 //! includes, which were read before this point.
+//!
+//! What Rust declares under a `cfg` condition is not declared: C++ has no
+//! way yet to hold a declaration under a Rust condition, and declaring it
+//! anyway would put mutually exclusive declarations side by side (and
+//! give a record a field it may not have). Each such item, or bridge, is
+//! an error at the marker, so nothing is silently taken for one
+//! configuration.
 
 use super::Parser;
 use crate::lookup::ScopeKind;
 use crate::syntax::*;
-use crate::{Token, TokenKind};
+use crate::{ParseError, Token, TokenKind};
 use std::rc::Rc;
 use uast_semantic::bridge::{
     Bridge, BridgeFunction, BridgeItem, BridgeName, BridgeSide, BridgeType,
@@ -30,7 +37,28 @@ impl Parser<'_> {
     ) -> Vec<Declaration> {
         let mut out = vec![];
         for bridge in bridges {
+            if let Some(condition) = &bridge.condition {
+                self.errors.push(ParseError {
+                    at,
+                    message: format!(
+                        "the cxx bridge {} is declared under cfg({condition}), which C++ has no declaration for yet",
+                        bridge.name
+                    ),
+                });
+                continue;
+            }
             for item in &bridge.items {
+                if let Some(condition) = condition_in(item) {
+                    self.errors.push(ParseError {
+                        at,
+                        message: format!(
+                            "{} in the cxx bridge {} is declared under cfg({condition}), which C++ has no declaration for yet",
+                            item.name().declaring,
+                            bridge.name
+                        ),
+                    });
+                    continue;
+                }
                 // The parser's scopes learn each name in its namespace.
                 let before = self.scopes.current;
                 for ns in &item.name().namespace {
@@ -50,7 +78,18 @@ impl Parser<'_> {
                             ));
                         }
                         members.extend(self.methods_of(bridge, &r.name.declaring, at));
-                        Some(self.record(&r.name, members, at))
+                        let mut record = self.record(&r.name, members, at);
+                        // `repr(align(N))`, as cxx writes it: `alignas(N)`.
+                        if let Some(n) = r.alignment {
+                            let arguments = self.number(i128::from(n), at);
+                            record.attributes.push(Attribute {
+                                namespace: None,
+                                name: Rc::from("alignas"),
+                                arguments: Some(arguments),
+                                at,
+                            });
+                        }
+                        Some(record)
                     }
                     BridgeItem::Enumeration(e) => {
                         let underlying = self.bridge_type(bridge, &e.repr, at);
@@ -155,6 +194,10 @@ impl Parser<'_> {
         for f in bridge.functions_of(BridgeSide::Declaring) {
             let receiver = f.receiver.as_ref().map(|r| r.type_name.as_str());
             if receiver != Some(declaring) && f.of_type.as_deref() != Some(declaring) {
+                continue;
+            }
+            // Its own item reports it ([`condition_in`]).
+            if f.condition.is_some() {
                 continue;
             }
             let (ty, mut declarator) = self.bridge_function(bridge, f, &f.name.foreign, at);
@@ -341,13 +384,48 @@ impl Parser<'_> {
             file: like.as_ref().map_or(crate::FileId(0), |t| t.file),
             at: like.as_ref().map_or(0, |t| t.at),
         };
-        if value < 0 {
-            self.synthetic.push(token(TokenKind::Punctuator, "-"));
+        let magnitude = value.unsigned_abs();
+        if value < 0 && magnitude > i64::MAX as u128 {
+            // No signed literal holds it (`i64::MIN`): one less, less one,
+            // as `<climits>` writes `LLONG_MIN`.
+            for (kind, text) in [
+                (TokenKind::Punctuator, "(".to_string()),
+                (TokenKind::Punctuator, "-".to_string()),
+                (TokenKind::Number, (magnitude - 1).to_string()),
+                (TokenKind::Punctuator, "-".to_string()),
+                (TokenKind::Number, "1".to_string()),
+                (TokenKind::Punctuator, ")".to_string()),
+            ] {
+                self.synthetic.push(token(kind, &text));
+            }
+        } else {
+            if value < 0 {
+                self.synthetic.push(token(TokenKind::Punctuator, "-"));
+            }
+            self.synthetic
+                .push(token(TokenKind::Number, &magnitude.to_string()));
         }
-        self.synthetic
-            .push(token(TokenKind::Number, &value.unsigned_abs().to_string()));
         start..self.tokens.len() + self.synthetic.len()
     }
+}
+
+/// The `cfg` condition `item` or any of its parts is declared under, when
+/// there is one: a field or variant under one changes its record's layout
+/// or its enumeration's values, so the whole item has it.
+fn condition_in(item: &BridgeItem) -> Option<&str> {
+    let condition = match item {
+        BridgeItem::Record(r) => r
+            .condition
+            .as_ref()
+            .or_else(|| r.fields.iter().find_map(|f| f.condition.as_ref())),
+        BridgeItem::Enumeration(e) => e
+            .condition
+            .as_ref()
+            .or_else(|| e.variants.iter().find_map(|v| v.condition.as_ref())),
+        BridgeItem::Opaque(o) => o.condition.as_ref(),
+        BridgeItem::Function(f) => f.condition.as_ref(),
+    };
+    condition.map(String::as_str)
 }
 
 fn ident(name: &str, at: usize) -> Name {

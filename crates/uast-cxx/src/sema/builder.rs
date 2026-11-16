@@ -78,11 +78,10 @@ impl Builder {
                 Some(id)
             }
             DeclarationKind::Linkage { body, language } => {
-                // Named by its language, which `Sema::c_linkage` reads.
                 let id = new(
                     sema,
-                    EntityKind::Linkage,
-                    language,
+                    EntityKind::Linkage(language),
+                    Rc::from(""),
                     parent,
                     Some(at),
                     attributes,

@@ -1003,3 +1003,28 @@ fn bridges_name_other_bridges_and_are_read_once() {
     let read: Vec<&str> = unit.bridged.iter().map(|b| b.header.as_str()).collect();
     assert_eq!(read, ["a.rs.h", "b.rs.h"]);
 }
+
+/// A bridge one bridge's headers name is found as that unwritten header
+/// would be, in the configured directories, not beside the file that
+/// included the first bridge.
+#[test]
+fn a_bridge_named_by_a_bridge_is_found_on_the_search_path() {
+    let files = [
+        ("app/main.cc", "#include \"glue.rs.h\"\nint after;\n"),
+        (
+            "src/glue.rs",
+            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(\"b.rs.h\");\n    }\n}\n",
+        ),
+        // Beside the including file: never read.
+        ("app/b.rs", "#[cxx::bridge]\nmod ffi {}\n"),
+        ("src/b.rs", "#[cxx::bridge]\nmod ffi {}\n"),
+        ("src/rust/cxx.h", "#pragma once\nint cxx;\n"),
+    ];
+    let unit = bridged(&files, &["src"]).unwrap();
+    assert_eq!(
+        unit.text.trim(),
+        "int cxx;\n#pragma uast_bridge \"src/b.rs\"\n#pragma uast_bridge \"src/glue.rs\"\nint after;"
+    );
+    let sources: Vec<&Path> = unit.bridged.iter().map(|b| b.source.as_path()).collect();
+    assert_eq!(sources, [Path::new("src/glue.rs"), Path::new("src/b.rs")]);
+}
