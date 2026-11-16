@@ -408,6 +408,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     })),
                     _ => None,
                 }
+            } else if value.opaque::<uast_eval::Lazy>().is_some() {
+                match name {
+                    "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    "__next__" => Some(method(name, value, |i, r, _| {
+                        let next = match r.opaque::<uast_eval::Lazy>() {
+                            Some(made) => i.advance(made)?,
+                            None => None,
+                        };
+                        next.ok_or_else(|| {
+                            crate::library::builtins::raise(i, "StopIteration", vec![])
+                        })
+                    })),
+                    _ => None,
+                }
             } else if value.opaque::<StructIter>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),

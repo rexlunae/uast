@@ -213,6 +213,7 @@ pub(crate) fn iterator_of(i: &mut Interpreter, value: &Value) -> Result<Value, E
             i.call(&class, Arguments::new(vec![value]))?
         }
         Steps::List(cursor) => Value::Opaque(cursor),
+        Steps::Lazy(made) => Value::Opaque(made),
         Steps::Elements(elements) => Value::Opaque(Rc::new(Cursor::over(elements.collect()))),
     })
 }

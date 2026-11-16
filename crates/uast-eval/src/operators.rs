@@ -690,6 +690,18 @@ impl Interpreter {
             }
             return Ok(Some(false));
         }
+        // One that makes its elements when asked makes them as far as
+        // the first equal one.
+        if let Value::Opaque(any) = container
+            && let Ok(lazy) = any.clone().downcast::<crate::Lazy>()
+        {
+            while let Some(v) = self.advance(&lazy)? {
+                if self.element_equal(&v, element)? {
+                    return Ok(Some(true));
+                }
+            }
+            return Ok(Some(false));
+        }
         Ok(Some(match container {
             // The key is worked out before the map is borrowed: a module
             // is a key by its namespace, which may be this very map.

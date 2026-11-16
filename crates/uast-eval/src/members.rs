@@ -945,7 +945,7 @@ impl Interpreter {
             Value::Object(_) | Value::Class(_) => {
                 return self.object_elements(value);
             }
-            Value::Opaque(any) if any.is::<crate::Generator>() => {
+            Value::Opaque(any) if any.is::<crate::Generator>() || any.is::<crate::Lazy>() => {
                 let mut steps = self.steps(value)?;
                 let mut elements = vec![];
                 while let Some(element) = self.step(&mut steps)? {

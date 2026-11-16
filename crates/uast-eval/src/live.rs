@@ -133,6 +133,12 @@ impl Live {
                         out(host, edge);
                     });
                 }
+                if let Some(lazy) = o.downcast_ref::<crate::Lazy>() {
+                    lazy.held(&mut |value| {
+                        out(host, Edge::Value(value));
+                    });
+                    return Some(());
+                }
                 if let Some(cursor) = o.downcast_ref::<Cursor>() {
                     if let Some(list) = cursor.list() {
                         out(host, Edge::Value(&Value::List(list)));
