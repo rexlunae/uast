@@ -1,0 +1,780 @@
+//! Finds the pointers a program uses as references to one value, and makes
+//! them references ([`Program::infer_references`]).
+//!
+//! A pointer says only where a byte is. Most pointers in a program written
+//! in C, C++, Pascal or Go, or lifted from machine code, are used far more
+//! narrowly: to read and write one value another variable holds, for the
+//! length of a call. That narrower intent is an
+//! [`Access`](crate::TypeDefinition::Access), and it is what a `ref`
+//! parameter, an `inout` argument or a Rust `&mut` says outright.
+//!
+//! Nothing here guesses. A pointer becomes a reference only when every use
+//! of it in the program is one a reference allows, and every pointer left
+//! as it was is reported with the evidence that was missing
+//! ([`Fallback`]).
+mod argument_source;
+mod call_site;
+mod candidate;
+mod candidate_kind;
+mod flow;
+mod function_facts;
+mod pointer_use;
+mod rewriter;
+mod scanner;
+
+use argument_source::ArgumentSource;
+use call_site::CallSite;
+use candidate::Candidate;
+use candidate_kind::CandidateKind;
+use flow::Flow;
+use function_facts::FunctionFacts;
+use pointer_use::PointerUse;
+use rewriter::Rewriter;
+use scanner::Scanner;
+
+use crate::{
+    Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Hold, Literal, Program,
+    Projection, TypeDefinition, TypeId, ValueType,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use uast_core::Span;
+
+/// See [`Program::infer_references`].
+pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    let mut addressed = HashSet::new();
+    let mut note = |e: &Expression| {
+        crate::names::each(e, &mut |part| {
+            if let K::FunctionAddress { name } = &part.kind {
+                addressed.insert(name.clone());
+            }
+        });
+    };
+    for global in &program.globals {
+        note(&global.value);
+    }
+    for function in &program.functions {
+        crate::names::each_statement(&function.body, &mut |statement| {
+            crate::names::expressions(statement)
+                .into_iter()
+                .for_each(&mut note);
+        });
+    }
+    crate::names::each_statement(&program.body, &mut |statement| {
+        crate::names::expressions(statement)
+            .into_iter()
+            .for_each(&mut note);
+    });
+
+    let defined: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    let mut candidates: Vec<Candidate> = vec![];
+    let mut facts: Vec<FunctionFacts> = vec![];
+    let mut calls: Vec<CallSite> = vec![];
+    let mut shared: Vec<BTreeSet<String>> = vec![];
+    // Functions called from where the arguments are not looked into.
+    let mut outside: Vec<String> = vec![];
+    for (index, function) in program.functions.iter().enumerate() {
+        let mut scanner = Scanner {
+            program,
+            index,
+            function,
+            defined: &defined,
+            facts: FunctionFacts::default(),
+            candidates: &mut candidates,
+            calls: vec![],
+            shared: BTreeSet::new(),
+            unknown_calls: vec![],
+            checked: vec![],
+        };
+        scanner.run(claims, &addressed);
+        calls.extend(scanner.calls);
+        outside.extend(scanner.unknown_calls);
+        shared.push(scanner.shared);
+        facts.push(scanner.facts);
+    }
+    // The top-level body calls functions too, with addresses that are not
+    // looked into.
+    crate::names::each_statement(&program.body, &mut |statement| {
+        for expression in crate::names::expressions(statement) {
+            crate::names::each(expression, &mut |part| {
+                if let K::Call { function, .. } = &part.kind {
+                    outside.push(function.clone());
+                }
+            });
+        }
+    });
+
+    // The candidate each pointer parameter is, by function name and index.
+    let mut parameters: Parameters = HashMap::new();
+    for (number, candidate) in candidates.iter().enumerate() {
+        if let CandidateKind::Parameter { index } = candidate.kind {
+            parameters
+                .entry(program.functions[candidate.function].name.clone())
+                .or_default()
+                .insert(index, number);
+        }
+    }
+    for callee in &outside {
+        for number in parameters
+            .get(callee)
+            .into_iter()
+            .flat_map(|of| of.values())
+        {
+            candidates[*number].kill(FallbackReason::CallerAddress);
+        }
+    }
+    // A variable is passed once to a call and named nowhere else in it:
+    // two references to one value, or a reference and a use of the value,
+    // are what a reference rules out.
+    for call in &calls {
+        for (index, source) in call.sources.iter().enumerate() {
+            let ArgumentSource::Candidate { candidate, .. } = *source else {
+                continue;
+            };
+            let names = names_of(&candidates, &facts, candidate);
+            let clash =
+                call.mentions.iter().enumerate().any(|(other, named)| {
+                    other != index && named.iter().any(|n| names.contains(n))
+                });
+            if clash && let Some(number) = parameter(&parameters, &call.callee, index) {
+                candidates[number].kill(FallbackReason::Aliased);
+            }
+        }
+    }
+
+    // The parameters whose address is used for the length of the call and
+    // no longer: the greatest set whose every use loads, stores, tests for
+    // null or passes the address on to another of the set.
+    for candidate in &mut candidates {
+        candidate.leaks |= candidate
+            .uses
+            .iter()
+            .any(|u| matches!(u, PointerUse::Escape | PointerUse::Assigned));
+    }
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            if candidates[number].leaks {
+                continue;
+            }
+            let leaks = candidates[number].uses.iter().any(|u| match u {
+                PointerUse::Pass { callee, index, .. } => {
+                    parameter(&parameters, callee, *index).is_none_or(|to| candidates[to].leaks)
+                }
+                _ => false,
+            });
+            if leaks {
+                candidates[number].leaks = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // What is left standing when nothing more falls: the greatest set of
+    // candidates whose every use is a reference's.
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            if !candidates[number].live() {
+                continue;
+            }
+            if let Some(reason) = refuted(
+                program,
+                &candidates,
+                &parameters,
+                &shared,
+                &candidates[number],
+            ) {
+                changed |= candidates[number].kill(reason);
+            }
+        }
+        for call in &calls {
+            let arity = program
+                .functions
+                .iter()
+                .find(|f| f.name == call.callee)
+                .map_or(0, |f| f.parameters.len());
+            for index in 0..arity {
+                let Some(number) = parameter(&parameters, &call.callee, index) else {
+                    continue;
+                };
+                let known = match call.sources.get(index) {
+                    Some(ArgumentSource::Candidate { candidate, offset }) => {
+                        let from = &candidates[*candidate];
+                        from.live()
+                            && from.target.zip(candidates[number].target).is_some_and(
+                                |(have, want)| resolve(program, have, *offset, want).is_some(),
+                            )
+                    }
+                    Some(ArgumentSource::Null) => true,
+                    Some(ArgumentSource::Other) | None => false,
+                };
+                if !known {
+                    changed |= candidates[number].kill(FallbackReason::CallerAddress);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // The parameters their functions read or write through on every path,
+    // before anything a caller could observe: the least set, grown from
+    // the functions that do so themselves by those that first hand the
+    // pointer to one that does.
+    let returning = returning(program);
+    let mut entered: Vec<bool> = vec![false; candidates.len()];
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            let candidate = &candidates[number];
+            if entered[number] || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
+                continue;
+            }
+            let function = candidate.function;
+            let known = |callee: &str, index: usize| {
+                parameter(&parameters, callee, index).is_some_and(|to| entered[to])
+            };
+            let flow = Flow::block(
+                &program.functions[function].body,
+                &facts[function],
+                number,
+                &known,
+                &returning,
+            );
+            if flow == Flow::Derefs {
+                entered[number] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Whether each is written through, and whether each may be null: the
+    // least that the uses require.
+    for number in 0..candidates.len() {
+        if !candidates[number].live() {
+            continue;
+        }
+        let function = candidates[number].function;
+        let candidate = &candidates[number];
+        let mutable = candidate
+            .uses
+            .iter()
+            .any(|u| matches!(u, PointerUse::Write { .. }));
+        let tested = candidate
+            .uses
+            .iter()
+            .any(|u| matches!(u, PointerUse::NullTest));
+        let exported = claims.exported.contains(&program.functions[function].name);
+        let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
+        let unproven = parameter && exported && !entered[number];
+        candidates[number].mutable = mutable;
+        candidates[number].nullable = tested || unproven;
+    }
+    for call in &calls {
+        for (index, source) in call.sources.iter().enumerate() {
+            if *source == ArgumentSource::Null
+                && let Some(number) = parameter(&parameters, &call.callee, index)
+            {
+                candidates[number].nullable = true;
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            if !candidates[number].live() {
+                continue;
+            }
+            for pointer_use in candidates[number].uses.clone() {
+                let PointerUse::Pass {
+                    callee,
+                    index,
+                    offset,
+                    checked,
+                } = pointer_use
+                else {
+                    continue;
+                };
+                let Some(to) = parameter(&parameters, &callee, index) else {
+                    continue;
+                };
+                let parameter = matches!(candidates[number].kind, CandidateKind::Parameter { .. });
+                if !parameter {
+                    continue;
+                }
+                if candidates[to].mutable && !candidates[number].mutable {
+                    candidates[number].mutable = true;
+                    changed = true;
+                }
+                if candidates[number].nullable && offset == 0 && !checked {
+                    if !candidates[to].nullable {
+                        candidates[to].nullable = true;
+                        changed = true;
+                    }
+                    // A reference that may be null is handed on as it is,
+                    // so both sides hold it the same way.
+                    if candidates[number].mutable && !candidates[to].mutable {
+                        candidates[to].mutable = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let fallbacks = |candidates: &[Candidate], program: &Program| -> Vec<Fallback> {
+        candidates
+            .iter()
+            .filter_map(|c| {
+                Some(Fallback {
+                    function: program.functions[c.function].name.clone(),
+                    name: c.root().unwrap_or(&c.name).to_string(),
+                    reason: c.dead?,
+                })
+            })
+            .collect()
+    };
+    if candidates.iter().all(|c| !c.live()) {
+        return fallbacks(&candidates, program);
+    }
+
+    // The functions that change, kept as they were until the result checks.
+    let mut touched: BTreeSet<usize> = candidates
+        .iter()
+        .filter(|c| c.live())
+        .map(|c| c.function)
+        .collect();
+    for (index, function) in program.functions.iter().enumerate() {
+        let passes_null = |callee: &str| {
+            parameters
+                .get(callee)
+                .is_some_and(|of| of.values().any(|number| candidates[*number].live()))
+        };
+        crate::names::each_statement(&function.body, &mut |statement| {
+            for expression in crate::names::expressions(statement) {
+                crate::names::each(expression, &mut |part| {
+                    if let K::Call { function, .. } = &part.kind
+                        && passes_null(function)
+                    {
+                        touched.insert(index);
+                    }
+                });
+            }
+        });
+    }
+    let saved: Vec<(usize, crate::Function)> = touched
+        .iter()
+        .map(|index| (*index, program.functions[*index].clone()))
+        .collect();
+    let types_before = program.types.len();
+
+    let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
+    for (number, candidate) in candidates.iter().enumerate() {
+        if !candidate.live() || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
+            continue;
+        }
+        let Some(target) = candidate.target else {
+            continue;
+        };
+        types[number] = Some(access(
+            program,
+            target,
+            Hold::Borrowed {
+                mutable: candidate.mutable,
+            },
+            candidate.nullable,
+        ));
+    }
+    let parameter_types: HashMap<(String, usize), ValueType> = parameters
+        .iter()
+        .flat_map(|(name, of)| of.iter().map(move |(index, number)| (name, index, number)))
+        .filter_map(|(name, index, number)| Some(((name.clone(), *index), types[*number]?)))
+        .collect();
+    for index in &touched {
+        let mut function = std::mem::replace(
+            &mut program.functions[*index],
+            crate::Function {
+                name: String::new(),
+                parameters: vec![],
+                return_type: ValueType::Unit,
+                body: vec![],
+                span: Span::EMPTY,
+            },
+        );
+        let rewriter = Rewriter {
+            program,
+            candidates: &candidates,
+            facts: &facts[*index],
+            types: &types,
+            parameters: &parameter_types,
+        };
+        function.body = rewriter.block(std::mem::take(&mut function.body));
+        for (at, parameter) in function.parameters.iter_mut().enumerate() {
+            if let Some(ty) = parameter_types.get(&(function.name.clone(), at)) {
+                parameter.value_type = *ty;
+            }
+        }
+        program.functions[*index] = function;
+    }
+    if program.check().is_err() {
+        for (index, function) in saved {
+            program.functions[index] = function;
+        }
+        program.types.truncate(types_before);
+        return vec![Fallback {
+            function: String::new(),
+            name: String::new(),
+            reason: FallbackReason::Unchecked,
+        }];
+    }
+    fallbacks(&candidates, program)
+}
+
+/// The functions that return whenever they are called: those with no
+/// loop and no jump that call only such functions. A function that calls
+/// itself, directly or not, is not known to be one.
+fn returning(program: &Program) -> HashSet<String> {
+    let mut found: HashSet<String> = HashSet::new();
+    loop {
+        let before = found.len();
+        for function in &program.functions {
+            if found.contains(&function.name) {
+                continue;
+            }
+            let mut returns = true;
+            crate::names::each_statement(&function.body, &mut |statement| {
+                returns &= matches!(
+                    statement,
+                    crate::Statement::Let { .. }
+                        | crate::Statement::Assign { .. }
+                        | crate::Statement::Set { .. }
+                        | crate::Statement::Store { .. }
+                        | crate::Statement::Evaluate { .. }
+                        | crate::Statement::If { .. }
+                        | crate::Statement::Return { .. }
+                );
+                for expression in crate::names::expressions(statement) {
+                    crate::names::each(expression, &mut |part| match &part.kind {
+                        K::Call { function, .. } => returns &= found.contains(function),
+                        K::CallAddress { .. } | K::Invoke { .. } => returns = false,
+                        _ => {}
+                    });
+                }
+            });
+            if returns {
+                found.insert(function.name.clone());
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+/// The candidate each pointer parameter is, by function name and index.
+type Parameters = HashMap<String, HashMap<usize, usize>>;
+
+fn parameter(parameters: &Parameters, function: &str, index: usize) -> Option<usize> {
+    parameters.get(function)?.get(&index).copied()
+}
+
+/// The names in its function that stand for what a candidate reaches: its
+/// own, those of pointers a constant number of bytes on from it, and, for
+/// the address of a variable, the variable's and every other pointer's to it.
+fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) -> BTreeSet<String> {
+    let candidate = &candidates[number];
+    let mut family = vec![number];
+    let mut names = BTreeSet::new();
+    if let Some(root) = candidate.root() {
+        names.insert(root.to_string());
+        family = (0..candidates.len())
+            .filter(|n| {
+                candidates[*n].function == candidate.function && candidates[*n].root() == Some(root)
+            })
+            .collect();
+    }
+    for (name, (origin, _)) in &facts[candidate.function].origins {
+        if family.contains(origin) {
+            names.insert(name.clone());
+        }
+    }
+    names
+}
+
+/// The evidence against `candidate` being a reference, when there is some.
+fn refuted(
+    program: &Program,
+    candidates: &[Candidate],
+    parameters: &Parameters,
+    shared: &[BTreeSet<String>],
+    candidate: &Candidate,
+) -> Option<FallbackReason> {
+    let target = candidate.target?;
+    let local = candidate.root();
+    if let Some(root) = local {
+        if shared[candidate.function].contains(root) {
+            return Some(FallbackReason::SharedVariable);
+        }
+        let sibling_fell = candidates
+            .iter()
+            .any(|c| c.function == candidate.function && c.root() == Some(root) && !c.live());
+        if sibling_fell {
+            return Some(FallbackReason::SharedVariable);
+        }
+    }
+    for pointer_use in &candidate.uses {
+        match pointer_use {
+            PointerUse::Read { offset, value_type } => {
+                if resolve(program, target, *offset, *value_type).is_none() {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
+            PointerUse::Write { offset, value_type } => {
+                let found = value_type.and_then(|ty| resolve(program, target, *offset, ty));
+                if found.is_none() {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
+            PointerUse::Pass {
+                callee,
+                index,
+                offset,
+                ..
+            } => {
+                let Some(to) = parameter(parameters, callee, *index) else {
+                    return Some(FallbackReason::Escapes);
+                };
+                let part = candidates[to]
+                    .target
+                    .filter(|_| candidates[to].live())
+                    .and_then(|ty| resolve(program, target, *offset, ty));
+                // The address of a variable may be lent, as an address, to
+                // a parameter that does not keep it.
+                let lent = local.is_some() && !candidates[to].leaks;
+                if part.is_none() && !lent {
+                    return Some(FallbackReason::Escapes);
+                }
+            }
+            PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
+            PointerUse::NullTest => {}
+            PointerUse::Assigned => return Some(FallbackReason::Assigned),
+            PointerUse::Escape => return Some(FallbackReason::Escapes),
+        }
+    }
+    None
+}
+
+/// The reference type for an access, defined once in `program`.
+fn access(program: &mut Program, target: ValueType, hold: Hold, nullable: bool) -> ValueType {
+    let wanted = TypeDefinition::Access {
+        target,
+        hold,
+        nullable,
+    };
+    let index = match program.types.iter().position(|t| *t == wanted) {
+        Some(index) => index,
+        None => {
+            program.types.push(wanted);
+            program.types.len() - 1
+        }
+    };
+    ValueType::Reference(TypeId(index as u32))
+}
+
+/// The path from a value of type `from` to the part of it that starts
+/// `offset` bytes in and is exactly a `wanted`: fields of records whose
+/// fields do not overlap, and elements of arrays. None when those bytes are
+/// not one such part.
+pub(crate) fn resolve(
+    program: &Program,
+    from: ValueType,
+    offset: u64,
+    wanted: ValueType,
+) -> Option<Vec<Projection>> {
+    let mut path = vec![];
+    let mut ty = from;
+    let mut offset = offset;
+    loop {
+        if ty == wanted && offset == 0 {
+            return Some(path);
+        }
+        let ValueType::Aggregate(id) = ty else {
+            return None;
+        };
+        match program.definition(id)? {
+            TypeDefinition::Record {
+                fields,
+                overlapping: false,
+                ..
+            } => {
+                let mut found = None;
+                for field in fields {
+                    let (start, field_type) = program.field_offset(id, &field.name)?;
+                    let size = program.layout(field_type)?.size;
+                    if offset >= start && offset - start < size {
+                        found = Some((field.name.clone(), start, field_type));
+                        break;
+                    }
+                }
+                let (name, start, field_type) = found?;
+                path.push(Projection::Field(name));
+                offset -= start;
+                ty = field_type;
+            }
+            TypeDefinition::Array { element, length } => {
+                let size = program.layout(*element)?.size;
+                if size == 0 {
+                    return None;
+                }
+                let index = offset / size;
+                if index >= *length {
+                    return None;
+                }
+                path.push(Projection::Index(Expression::new(
+                    K::Literal(Literal::Fixed {
+                        value: index.to_string(),
+                        bits: 64,
+                        signedness: crate::Signedness::Unsigned,
+                    }),
+                    Span::EMPTY,
+                )));
+                offset -= index * size;
+                ty = *element;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The type of the part of a value of type `root` that `path` reaches,
+/// through fields of records and elements of arrays.
+pub(crate) fn place_type(
+    program: &Program,
+    root: ValueType,
+    path: &[Projection],
+) -> Option<ValueType> {
+    let mut ty = root;
+    for step in path {
+        let ValueType::Aggregate(id) = ty else {
+            return None;
+        };
+        ty = match (program.definition(id)?, step) {
+            (TypeDefinition::Record { fields, .. }, Projection::Field(name)) => {
+                fields.iter().find(|f| f.name == *name)?.value_type
+            }
+            (TypeDefinition::Array { element, .. }, Projection::Index(_)) => *element,
+            _ => return None,
+        };
+    }
+    Some(ty)
+}
+
+/// How many bytes into a value of type `root` the part `path` reaches
+/// starts, for a path of fields and constant indices.
+pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection]) -> Option<u64> {
+    let mut ty = root;
+    let mut offset = 0u64;
+    for step in path {
+        let ValueType::Aggregate(id) = ty else {
+            return None;
+        };
+        match (program.definition(id)?, step) {
+            (TypeDefinition::Record { .. }, Projection::Field(name)) => {
+                let (at, field_type) = program.field_offset(id, name)?;
+                offset = offset.checked_add(at)?;
+                ty = field_type;
+            }
+            (TypeDefinition::Array { element, .. }, Projection::Index(index)) => {
+                let K::Literal(Literal::Fixed { value, .. }) = &index.kind else {
+                    return None;
+                };
+                let index: u64 = value.parse().ok()?;
+                let size = program.layout(*element)?.size;
+                offset = offset.checked_add(index.checked_mul(size)?)?;
+                ty = *element;
+            }
+            _ => return None,
+        }
+    }
+    Some(offset)
+}
+
+/// Whether `e` is the null pointer: zero as a pointer.
+pub(crate) fn is_null(e: &Expression) -> bool {
+    match &e.kind {
+        K::Zero(ValueType::Pointer) => true,
+        K::Convert {
+            to: ValueType::Pointer,
+            value,
+        } => matches!(&value.kind, K::Literal(Literal::Fixed { value, .. }) if value == "0"),
+        _ => false,
+    }
+}
+
+/// The expressions `e` is made of directly, for the kinds a checked
+/// program holds.
+pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
+    match &e.kind {
+        K::Binary { left, right, .. } => vec![left, right],
+        K::Unary { operand: value, .. }
+        | K::Convert { value, .. }
+        | K::Load { address: value, .. }
+        | K::Field { value, .. }
+        | K::Target { reference: value }
+        | K::Length { value, .. } => vec![value],
+        K::Index { value, index } => vec![value, index],
+        K::Call { arguments, .. } => arguments.iter().collect(),
+        K::CallAddress {
+            address, arguments, ..
+        } => std::iter::once(&**address).chain(arguments).collect(),
+        K::Record { fields, .. } | K::New { fields, .. } => {
+            fields.iter().map(|(_, value)| value).collect()
+        }
+        K::Array { elements, .. } => elements.iter().map(|(_, value)| value).collect(),
+        K::Sequence { elements, .. } => elements.iter().collect(),
+        K::Address(place) | K::Borrow { place, .. } => crate::names::indices(place).collect(),
+        _ => vec![],
+    }
+}
+
+/// [`children`], to change.
+pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
+    match &mut e.kind {
+        K::Binary { left, right, .. } => vec![left, right],
+        K::Unary { operand: value, .. }
+        | K::Convert { value, .. }
+        | K::Load { address: value, .. }
+        | K::Field { value, .. }
+        | K::Target { reference: value }
+        | K::Length { value, .. } => vec![value],
+        K::Index { value, index } => vec![value, index],
+        K::Call { arguments, .. } => arguments.iter_mut().collect(),
+        K::CallAddress {
+            address, arguments, ..
+        } => std::iter::once(&mut **address).chain(arguments).collect(),
+        K::Record { fields, .. } | K::New { fields, .. } => {
+            fields.iter_mut().map(|(_, value)| value).collect()
+        }
+        K::Array { elements, .. } => elements.iter_mut().map(|(_, value)| value).collect(),
+        K::Sequence { elements, .. } => elements.iter_mut().collect(),
+        K::Address(place) | K::Borrow { place, .. } => place
+            .path
+            .iter_mut()
+            .filter_map(|step| match step {
+                Projection::Index(index) => Some(index),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    }
+}

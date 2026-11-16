@@ -1,0 +1,434 @@
+//! `Program::infer_references`: which pointers become references, and the
+//! evidence each one that stays an address was missing.
+use uast_core::{ByteOrder, Span};
+use uast_semantic::*;
+
+fn e(kind: ExpressionKind) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+fn int(value: i64, bits: u16) -> Expression {
+    e(ExpressionKind::Literal(Literal::Fixed {
+        value: value.to_string(),
+        bits,
+        signedness: Signedness::Signed,
+    }))
+}
+fn name(n: &str) -> Expression {
+    e(ExpressionKind::Name(n.into()))
+}
+fn binary(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    e(ExpressionKind::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+fn add(left: Expression, right: Expression) -> Expression {
+    binary(BinaryOp::Add, left, right)
+}
+fn null() -> Expression {
+    e(ExpressionKind::Zero(ValueType::Pointer))
+}
+fn load(value_type: ValueType, address: Expression) -> Expression {
+    e(ExpressionKind::Load {
+        value_type,
+        address: Box::new(address),
+        order: match value_type {
+            ValueType::Fixed { bits: 8, .. } => None,
+            _ => Some(ByteOrder::Little),
+        },
+    })
+}
+fn store(address: Expression, value: Expression) -> Statement {
+    Statement::Store {
+        address,
+        value,
+        order: Some(ByteOrder::Little),
+    }
+}
+fn call(function: &str, arguments: Vec<Expression>) -> Expression {
+    e(ExpressionKind::Call {
+        function: function.into(),
+        arguments,
+    })
+}
+fn evaluate(value: Expression) -> Statement {
+    Statement::Evaluate { value }
+}
+fn bind(n: &str, ty: ValueType, value: Expression) -> Statement {
+    Statement::Let {
+        name: n.into(),
+        value_type: Some(ty),
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn address(root: &str) -> Expression {
+    e(ExpressionKind::Address(Place {
+        root: root.into(),
+        path: vec![],
+    }))
+}
+fn ret(value: Expression) -> Statement {
+    Statement::Return { value }
+}
+fn function(
+    n: &str,
+    parameters: &[(&str, ValueType)],
+    returns: ValueType,
+    body: Vec<Statement>,
+) -> Function {
+    Function {
+        name: n.into(),
+        parameters: parameters
+            .iter()
+            .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
+            .collect(),
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    }
+}
+
+const U8: ValueType = ValueType::Fixed {
+    bits: 8,
+    signedness: Signedness::Unsigned,
+};
+const I32: ValueType = ValueType::Fixed {
+    bits: 32,
+    signedness: Signedness::Signed,
+};
+const POINTER: ValueType = ValueType::Pointer;
+
+/// A program of `functions`, where every pointer parameter is claimed to
+/// point at an `i32` and the functions in `exported` may be called from
+/// outside. It must check before and after.
+fn infer(functions: Vec<Function>, exported: &[&str]) -> (Program, Vec<Fallback>) {
+    let mut claims = Claims::default();
+    for f in &functions {
+        claims.targets.insert(
+            f.name.clone(),
+            f.parameters
+                .iter()
+                .map(|p| (p.value_type == POINTER).then_some(I32))
+                .collect(),
+        );
+    }
+    claims.exported = exported.iter().map(|n| n.to_string()).collect();
+    let mut program = Program {
+        functions,
+        globals: vec![Global {
+            name: "kept".into(),
+            value_type: POINTER,
+            value: null(),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        ..Program::default()
+    };
+    program.check().expect("checks before");
+    let fallbacks = program.infer_references(&claims);
+    program.check().expect("checks after");
+    (program, fallbacks)
+}
+
+/// What the parameter at `index` of `function` is: `(mutable, nullable)`
+/// for a reference, `None` for an address.
+fn reference(program: &Program, function: &str, index: usize) -> Option<(bool, bool)> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    let ValueType::Reference(id) = f.parameters[index].value_type else {
+        return None;
+    };
+    match program.definition(id)? {
+        TypeDefinition::Access {
+            hold: Hold::Borrowed { mutable },
+            nullable,
+            ..
+        } => Some((*mutable, *nullable)),
+        _ => None,
+    }
+}
+
+fn reasons(fallbacks: &[Fallback], function: &str) -> Vec<FallbackReason> {
+    fallbacks
+        .iter()
+        .filter(|f| f.function == function)
+        .map(|f| f.reason)
+        .collect()
+}
+
+/// `fn read(p) -> i32 { return *p }` and `fn write(p) { *p = 1 }`.
+fn read() -> Function {
+    function(
+        "read",
+        &[("p", POINTER)],
+        I32,
+        vec![ret(load(I32, name("p")))],
+    )
+}
+fn write() -> Function {
+    function(
+        "write",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![store(name("p"), int(1, 32))],
+    )
+}
+/// `fn main() -> i32 { let x = 0; let px = &x; <body>; return 0 }`.
+fn caller(body: Vec<Statement>) -> Function {
+    let mut statements = vec![
+        bind("x", I32, int(0, 32)),
+        bind("px", POINTER, address("x")),
+    ];
+    statements.extend(body);
+    statements.push(ret(int(0, 32)));
+    function("main", &[], I32, statements)
+}
+
+#[test]
+fn reads_and_writes_decide_whether_a_reference_writes() {
+    let (program, fallbacks) = infer(
+        vec![
+            read(),
+            write(),
+            caller(vec![
+                evaluate(call("write", vec![name("px")])),
+                evaluate(call("read", vec![name("px")])),
+            ]),
+        ],
+        &[],
+    );
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(reference(&program, "read", 0), Some((false, false)));
+    assert_eq!(reference(&program, "write", 0), Some((true, false)));
+    // The variable is used in place: nothing holds its address.
+    let main = &program.functions[2];
+    assert!(
+        !main
+            .body
+            .iter()
+            .any(|s| matches!(s, Statement::Let { name, .. } if name == "px")),
+        "{main:?}"
+    );
+}
+
+/// A function other code may call takes a plain reference only when it
+/// reads or writes through the pointer on every path first: then a call
+/// with null had no meaning. Otherwise a caller may pass null.
+#[test]
+fn an_exported_function_takes_null_unless_it_always_dereferences() {
+    let guarded = function(
+        "guarded",
+        &[("p", POINTER), ("flag", ValueType::Boolean)],
+        ValueType::Unit,
+        vec![Statement::If {
+            condition: name("flag"),
+            then_body: vec![store(name("p"), int(1, 32))],
+            else_body: vec![],
+        }],
+    );
+    // Hands its pointer to a function that always dereferences it.
+    let forwards = function(
+        "forwards",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![evaluate(call("write", vec![name("p")]))],
+    );
+    // Calls a function that may not return before it dereferences.
+    let late = function(
+        "late",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![evaluate(call("spin", vec![])), store(name("p"), int(1, 32))],
+    );
+    let spin = function(
+        "spin",
+        &[],
+        ValueType::Unit,
+        vec![Statement::While {
+            condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+            body: vec![],
+            label: None,
+        }],
+    );
+    let (program, fallbacks) = infer(
+        vec![read(), write(), guarded, forwards, late, spin],
+        &["read", "write", "guarded", "forwards", "late"],
+    );
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(reference(&program, "read", 0), Some((false, false)));
+    assert_eq!(reference(&program, "write", 0), Some((true, false)));
+    assert_eq!(reference(&program, "guarded", 0), Some((true, true)));
+    assert_eq!(reference(&program, "forwards", 0), Some((true, false)));
+    assert_eq!(reference(&program, "late", 0), Some((true, true)));
+}
+
+#[test]
+fn a_pointer_that_is_kept_returned_or_computed_with_stays_an_address() {
+    let keep = function(
+        "keep",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![Statement::Assign {
+            name: "kept".into(),
+            value: name("p"),
+            span: Span::EMPTY,
+        }],
+    );
+    let give = function("give", &[("p", POINTER)], POINTER, vec![ret(name("p"))]);
+    let walk = function(
+        "walk",
+        &[("p", POINTER), ("n", I32)],
+        I32,
+        vec![
+            Statement::Assign {
+                name: "p".into(),
+                value: add(name("p"), int(4, 64)),
+                span: Span::EMPTY,
+            },
+            ret(load(I32, name("p"))),
+        ],
+    );
+    let bytes = function(
+        "bytes",
+        &[("p", POINTER)],
+        U8,
+        vec![ret(load(U8, add(name("p"), int(1, 64))))],
+    );
+    let beyond = function(
+        "beyond",
+        &[("p", POINTER)],
+        I32,
+        vec![ret(load(I32, add(name("p"), int(4, 64))))],
+    );
+    let (program, fallbacks) = infer(vec![keep, give, walk, bytes, beyond], &[]);
+    for (function, reason) in [
+        ("keep", FallbackReason::Escapes),
+        ("give", FallbackReason::Escapes),
+        ("walk", FallbackReason::Assigned),
+        ("bytes", FallbackReason::OutsideTarget),
+        ("beyond", FallbackReason::OutsideTarget),
+    ] {
+        assert_eq!(reasons(&fallbacks, function), vec![reason], "{function}");
+        assert_eq!(reference(&program, function, 0), None, "{function}");
+    }
+}
+
+/// A reference needs every call of its function to be known and to pass
+/// the address of a variable used for nothing else.
+#[test]
+fn callers_decide_too() {
+    // The function's address is taken.
+    let (program, fallbacks) = infer(
+        vec![
+            read(),
+            caller(vec![bind(
+                "f",
+                POINTER,
+                e(ExpressionKind::FunctionAddress {
+                    name: "read".into(),
+                }),
+            )]),
+        ],
+        &[],
+    );
+    assert_eq!(
+        reasons(&fallbacks, "read"),
+        vec![FallbackReason::FunctionAddressed]
+    );
+    assert_eq!(reference(&program, "read", 0), None);
+
+    // A caller passes an address it got from elsewhere.
+    let (program, fallbacks) = infer(
+        vec![
+            read(),
+            caller(vec![evaluate(call("read", vec![name("kept")]))]),
+        ],
+        &[],
+    );
+    assert_eq!(
+        reasons(&fallbacks, "read"),
+        vec![FallbackReason::CallerAddress]
+    );
+    assert_eq!(reference(&program, "read", 0), None);
+
+    // A caller passes one variable twice.
+    let both = function(
+        "both",
+        &[("a", POINTER), ("b", POINTER)],
+        ValueType::Unit,
+        vec![store(name("a"), int(1, 32)), store(name("b"), int(2, 32))],
+    );
+    let (program, fallbacks) = infer(
+        vec![
+            both,
+            caller(vec![evaluate(call("both", vec![name("px"), name("px")]))]),
+        ],
+        &[],
+    );
+    assert_eq!(
+        reasons(&fallbacks, "both"),
+        vec![FallbackReason::Aliased, FallbackReason::Aliased]
+    );
+    assert_eq!(reference(&program, "both", 0), None);
+    // The variable is still used in place: its address is lent to `both`
+    // for the call, which does not keep it.
+    assert_eq!(reasons(&fallbacks, "main"), vec![]);
+}
+
+/// A variable whose address is kept somewhere is not used in place, and
+/// the functions it is passed to then take an address.
+#[test]
+fn a_variable_reached_some_other_way_stays_in_memory() {
+    let keep = function(
+        "keep",
+        &[("p", POINTER)],
+        ValueType::Unit,
+        vec![Statement::Assign {
+            name: "kept".into(),
+            value: name("p"),
+            span: Span::EMPTY,
+        }],
+    );
+    let (program, fallbacks) = infer(
+        vec![
+            read(),
+            keep,
+            caller(vec![
+                evaluate(call("keep", vec![name("px")])),
+                evaluate(call("read", vec![name("px")])),
+            ]),
+        ],
+        &[],
+    );
+    assert_eq!(reasons(&fallbacks, "main"), vec![FallbackReason::Escapes]);
+    assert_eq!(
+        reasons(&fallbacks, "read"),
+        vec![FallbackReason::CallerAddress]
+    );
+    assert_eq!(reference(&program, "read", 0), None);
+}
+
+/// With no claim of what a pointer points at, nothing is inferred.
+#[test]
+fn a_pointer_with_no_stated_target_stays_an_address() {
+    let mut program = Program {
+        functions: vec![read()],
+        ..Program::default()
+    };
+    let before = program.clone();
+    let fallbacks = program.infer_references(&Claims::default());
+    assert_eq!(
+        fallbacks,
+        vec![Fallback {
+            function: "read".into(),
+            name: "p".into(),
+            reason: FallbackReason::NoTarget,
+        }]
+    );
+    assert_eq!(program, before);
+    assert_eq!(
+        fallbacks[0].to_string(),
+        "`p` in `read` stays an address: what it points at is not stated"
+    );
+}

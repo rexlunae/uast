@@ -1,0 +1,54 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Why [`Program::infer_references`](crate::Program::infer_references) left
+/// a pointer as the address it was: the evidence that it is a reference to
+/// one value was missing, in this way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FallbackReason {
+    /// The frontend did not say what it points at, or what it points at has
+    /// no layout.
+    NoTarget,
+    /// Its name is bound more than once in its function, so a use of the
+    /// name is not known to be a use of it.
+    Rebound,
+    /// It is assigned, so it does not reach one value throughout.
+    Assigned,
+    /// It is used as a number or as an address in its own right: stored,
+    /// returned, compared, moved by an amount that is not a constant, or
+    /// passed where an address is expected.
+    Escapes,
+    /// It reads or writes bytes that are not exactly one part of its target.
+    OutsideTarget,
+    /// The function's own address is taken, so calls of it are not all known.
+    FunctionAddressed,
+    /// A call passes it an address that is not known to be of one variable
+    /// of the caller, used for nothing else.
+    CallerAddress,
+    /// A call passes the variable it reaches a second time, or uses that
+    /// variable in another argument.
+    Aliased,
+    /// It is the address of a variable whose address is also used some
+    /// other way, so the variable is not reached through references alone.
+    SharedVariable,
+    /// The program with the references in place did not pass its check, so
+    /// nothing was changed.
+    Unchecked,
+}
+
+impl fmt::Display for FallbackReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoTarget => "what it points at is not stated",
+            Self::Rebound => "its name is bound more than once",
+            Self::Assigned => "it is assigned",
+            Self::Escapes => "it is used as an address in its own right",
+            Self::OutsideTarget => "it reaches bytes that are not one part of its target",
+            Self::FunctionAddressed => "the address of its function is taken",
+            Self::CallerAddress => "a call passes an address not known to be of one variable",
+            Self::Aliased => "a call uses the variable it reaches twice",
+            Self::SharedVariable => "the variable it reaches is reached some other way too",
+            Self::Unchecked => "the program with references did not pass its check",
+        })
+    }
+}

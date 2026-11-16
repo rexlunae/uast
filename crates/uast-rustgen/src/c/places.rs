@@ -314,6 +314,9 @@ impl Lowering<'_, '_> {
                                 value: Box::new(value),
                                 index: Box::new(index.clone()),
                             },
+                            Projection::Target => K::Target {
+                                reference: Box::new(value),
+                            },
                         },
                         span,
                     );
@@ -412,6 +415,7 @@ impl Lowering<'_, '_> {
                     )?;
                     ty = *element;
                 }
+                Projection::Target => bail!("the address of what a reference reaches"),
             }
         }
         Ok(address)

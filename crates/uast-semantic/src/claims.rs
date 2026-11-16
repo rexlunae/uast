@@ -1,0 +1,19 @@
+use crate::ValueType;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a frontend states about a program's addresses that a
+/// [`Pointer`](ValueType::Pointer) does not say. Nothing here is trusted:
+/// [`Program::infer_references`](crate::Program::infer_references) checks
+/// every claim against the program before acting on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claims {
+    /// The functions that code outside the program may call, so that not
+    /// every call of them is in the program.
+    pub exported: BTreeSet<String>,
+    /// For each function named, what each of its parameters, in order, is
+    /// declared to point at: the type of the one value its address is the
+    /// address of. `None` for a parameter that is not a pointer, or whose
+    /// declaration does not say.
+    pub targets: BTreeMap<String, Vec<Option<ValueType>>>,
+}

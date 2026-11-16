@@ -1,0 +1,367 @@
+# UAST Specification 0005 — References, Text and Types with Methods in the Semantic Layer
+
+| | |
+|---|---|
+| **Number** | 0005 |
+| **Title** | References, text and types with methods in the semantic layer |
+| **Status** | Draft — tranche 1 implemented; the rest proposed |
+| **Spec version** | 1.0.0-draft.1 |
+| **Requires** | [0001](0001-universal-ast-specification.md) |
+| **Obsoletes** | — |
+| **Obsoleted by** | — |
+
+## 0. Summary
+
+The semantic layer (`uast-semantic`) can say that a value is an address
+(`ValueType::Pointer`), read and written through `Load` and `Store`. That is
+all a C pointer promises, and it is far less than most pointers mean. A
+program that takes `struct point *p` and reads `p->x` does not mean "a
+byte address"; it means "the point my caller has". A `char *` walked to a
+NUL means "text". A `malloc` matched by a `free` means "a value I own".
+A struct of function pointers, or a class with virtual functions, means "an
+interface".
+
+This specification adds those meanings to the semantic layer as
+**intents**: constructs named for what the program means, not for the
+language that wrote it. It also fixes the **analyses** that find an intent
+in a program that only has addresses, the **evidence** each analysis
+requires, and how `uast-rustgen` renders each intent as Rust.
+
+Three rules govern all of it.
+
+1. **The capability is in the semantic layer.** A frontend lowers source
+   constructs to the neutral form: addresses where the source has addresses,
+   stated intents where the source states them (`ref`, `inout`, `class`,
+   `interface`). The analyses run on the semantic program, so every
+   frontend gets them: C, C++, Pascal, Go, Zig, lifted machine code.
+2. **No guessing.** An analysis is sound or it does not act. Each intent
+   has evidence rules below; a pointer that does not meet them stays a
+   `Pointer`, rendered as today, and is reported with the rule it missed
+   (`Fallback`). Nothing is decided by a name's spelling, a comment, a
+   frequency or a model.
+3. **Meaning over layout, behavior preserved.** A reference need not be
+   the bytes of an address, and a text value need not be NUL-terminated
+   bytes, as long as every program that had defined behavior behaves the
+   same. Where the source's behavior was undefined (a null dereference), the
+   translation stops the program.
+
+## 1. Intents
+
+Each intent below names the semantic construct, the Rust it renders as, and
+the constructs of other languages that lower to it.
+
+### 1.1 Access: a reference to one value held elsewhere
+
+`TypeDefinition::Access { target, hold, nullable }`, reached through
+`ValueType::Reference`. `ExpressionKind::Target` reads the value,
+`Projection::Target` in a place writes it or a part of it,
+`ExpressionKind::Borrow` makes a reference to a place, and the `Zero` of a
+`nullable` access is the reference that reaches nothing. A reference is
+compared only with that zero.
+
+`hold` (`Hold`) says who else may reach the value and who ends its life:
+
+| `Hold` | Meaning | Rust | Status |
+|---|---|---|---|
+| `Borrowed { mutable: false }` | lent for reading; nothing writes it meanwhile | `&T` | tranche 1 |
+| `Borrowed { mutable: true }` | lent for writing; nothing else reaches it meanwhile | `&mut T` | tranche 1 |
+| `Owned` | the reference is the value's only owner; the value ends with it | `Box<T>` | tranche 2 |
+| `Shared { atomic }` | counted owners; the value ends with the last | `Rc<T>` / `Arc<T>` | tranche 6 |
+
+`nullable` wraps the Rust type in `Option`.
+
+What lowers to it directly, with no inference: C++ references (`T&`,
+`const T&`); C# `ref`/`in`/`out`; Swift `inout`; Pascal and Ada `var` /
+`in out` parameters; Fortran dummy arguments; Rust `&T`/`&mut T`/`Box<T>`;
+C++ `unique_ptr` (`Owned`), `shared_ptr` and Chromium `scoped_refptr`
+(`Shared`); Swift and Objective-C strong references under ARC (`Shared`);
+Kotlin, Swift and C# nullable references (`nullable`).
+
+What reaches it by inference (§2): pointers in C, C++, Pascal (`^T`), Go
+(`*T`), Zig, D, and lifted machine code.
+
+**Relation to `Object` and `List`.** `TypeDefinition::Object` and
+`List`, built for Python, are already references of this family: an
+`Object` is an access with `hold: Shared`, never null, to a record whose
+fields are reached without an explicit `Target`; a `List` is a shared,
+growable view. They are kept as they are (they are frozen in programs that
+exist), and this spec does not add a second model beside them: when
+`Hold::Shared` lands (tranche 6), `Object { name, fields }` is defined as
+shorthand for `Access { target: Record { name, fields }, hold: Shared,
+nullable: false }` and rendered by the same code. The one difference to
+keep is that a field of an `Object` is read through the reference with
+`Field` directly, while an `Access` is read with an explicit `Target`.
+
+### 1.2 View: a run of elements held elsewhere (tranche 3)
+
+`TypeDefinition::View { element, hold }`, reached through
+`ValueType::Reference`: a reference to *N* elements that knows *N*.
+`Index` reads an element, `Length` gives *N*, and both stop the program
+outside the run. Rust: `&[T]`, `&mut [T]`, and with `hold: Owned`,
+`Vec<T>`.
+
+Direct lowering: Go slices; Zig and D slices; Rust slices; C++
+`std::span` and `string_view`; Swift `UnsafeBufferPointer` and
+`ArraySlice`; Fortran assumed-shape arrays; Pascal open array parameters.
+By inference: a C pointer and a length that travel together.
+
+`List` is the shared, growable member of this family, as `Object` is of
+`Access`.
+
+### 1.3 Text and bytes (tranche 4)
+
+`ValueType::String` and `ValueType::Bytes` exist. What is missing is how a
+pointer becomes one. Two view forms are added rather than new scalar
+types: a `View` of 8-bit elements is bytes (`&[u8]`, `Vec<u8>`), and a
+`View` whose definition is marked `terminated` ends at its first zero
+element (`&CStr`, `CString`). A value is `String` only where UTF-8 is
+*proven* (it is built from literals that are valid UTF-8 and from other
+`String`s only); otherwise it is bytes. Nothing is assumed to be text
+because its type is spelled `char`.
+
+Direct lowering: Pascal and Fortran strings that carry their length; Go
+`string` (bytes, by its definition) and `[]byte`; Swift, Kotlin, Java, C#
+strings (text). By inference: C `char *`.
+
+### 1.4 Type with methods (tranche 5)
+
+A record gains **methods**: functions whose first parameter is an access
+to the record, grouped with it. The semantic form is a table in the type
+definition naming existing `Function`s and their roles
+(`Method`, `Constructor`, `Finalizer`), not a new kind of function: a
+method is a function, callable as one. Rust: `impl T { fn m(&self) }`,
+with the receiver `&self` or `&mut self` as §2 finds for that parameter,
+a constructor as `fn new(..) -> T`, and a finalizer as `impl Drop`.
+
+Direct lowering: classes and structs with member functions in C++, Java,
+C#, Swift, Kotlin, Objective-C, Pascal/Delphi, Python (static subset), Go
+(methods with receivers), Rust `impl` blocks. Constructors: C++
+constructors, Java/C#/Kotlin constructors, Swift `init`, Python
+`__init__`. Finalizers: C++ destructors, Swift `deinit`, C# `Dispose`.
+By inference: none at first. A C function taking `struct T *` first is not
+called a method on that evidence alone; see §5.
+
+Base-class data is composition: a record whose first field is the base
+record. A call of an inherited method passes a `Borrow` of that field,
+which tranche 1 already renders.
+
+**Relation to the dynamic `Class` expression.** `ExpressionKind::Class`
+builds a class at run time whose members are a map; it is the right model
+for dynamically typed programs and stays. A type with methods is the
+static form of the same intent: a frontend that can prove the member set
+of a Python class is fixed lowers it to the static form (as
+`uast-to-rust`'s Python frontend already does for fields, with `Object`).
+
+### 1.5 Interface (tranche 6)
+
+`TypeDefinition::Interface { name, methods }` is a set of method
+signatures; a type with methods *implements* it by naming a method for
+each. A reference to "some value that implements I" is an access whose
+target is the interface. Rust: `trait I`, `impl I for T`, and `&dyn I` /
+`Box<dyn I>` where the implementing type is not known where the call is
+made, a type parameter where it is.
+
+Direct lowering: C++ classes with virtual functions (the interface is the
+set of virtuals; data stays in the record, by composition); Java, C#,
+Kotlin and Go interfaces; Swift and Objective-C protocols; Rust traits;
+Pascal/Delphi interfaces; abstract base classes in Python. By inference: a
+C struct of function pointers every initializer of which is constant
+(§2.5).
+
+## 2. Analyses and their evidence
+
+Every analysis is a method of `Program`, takes the program checked and
+leaves it checked, and reports what it left alone. None reads source text.
+
+### 2.1 What a frontend states: `Claims`
+
+`Pointer` is untyped, so two facts a frontend knows are not in a program:
+what each pointer parameter is declared to point at, and which functions
+code outside the program may call. A frontend passes them as `Claims`.
+Claims are **not trusted**: a target is only the type the analysis tries,
+and every use must agree with it.
+
+Undecided: whether declared targets should instead be part of the program
+(a `Pointer` that names its target). That is the better home, and it is a
+breaking change to `ValueType`; see §5.
+
+### 2.2 Borrowed references (tranche 1, implemented)
+
+`Program::infer_references(&Claims) -> Vec<Fallback>`.
+
+**Candidates.** A parameter of type `Pointer` with a claimed target that
+has a layout; and a variable bound once to the `Address` of a variable of
+the same function, or of a part of one at constant indices.
+
+**A candidate is a reference when all of these hold.**
+
+- *Bound once, never assigned.* Its name has one binding in its function.
+  (`Rebound`, `Assigned`)
+- *Every use is a reference's.* Each use is a `Load` or `Store` at a
+  constant offset of bytes that are exactly one part of the target (a
+  field of a record that is not a union, an element, or the whole, with
+  the type loaded or stored); a comparison with null; or a pass of it (or
+  of the address of such a part) to a parameter that is itself a
+  reference. (`OutsideTarget`, `Escapes`)
+- *Every call is known.* The function's address is never taken, the
+  top-level body does not call it, and each call passes the parameter a
+  reference candidate that stands, or null. (`FunctionAddressed`,
+  `CallerAddress`)
+- *No aliasing at a call.* The variable a call passes is not passed a
+  second time, nor named in another argument of the same call.
+  (`Aliased`)
+- *The variable is reached no other way.* For the address of a variable:
+  no other `Address` of it exists, and every candidate to it stands.
+  (`SharedVariable`)
+
+These are solved as a greatest fixed point: all candidates stand, and one
+falls when a rule fails, until none does.
+
+**Lending an address.** A variable used in place may still be passed to a
+parameter that stays an address, if that parameter *does not keep it*:
+all its uses are loads, stores, null tests, and passes to parameters that
+do not keep theirs. The call then takes the address for the call only
+(`&raw mut x`). This is what stops one unprovable pointer from turning
+every variable near it back into memory.
+
+**Mutable.** A reference writes exactly when a `Store` goes through it or
+it is passed to one that writes (least fixed point).
+
+**Nullable.** A reference is nullable when it is compared with null, when
+a call passes it null or a nullable reference outside a null check, or
+when its function is in `Claims::exported` and does not *enter* it:
+read or write through it on every path before anything a caller could
+observe. A function enters a parameter when its body does so directly
+before any jump, loop, or call that may not return, or when it first
+passes it to a function that enters it. A call "may not return" unless the
+callee is known to: a function with no loops or jumps that calls only such
+functions. If a function enters its parameter, a call with null had no
+defined behavior, so `&T` loses nothing. Otherwise null was a legal
+argument and the parameter is `Option<&T>`.
+
+**Rewrite.** Loads and stores through a reference become `Target` reads
+and `Set`s; the variable a reference reaches is read and written in place
+and the variables that held its address are removed; arguments become
+`Borrow`s. The result is checked; if it fails, nothing is changed
+(`Unchecked`).
+
+### 2.3 Owned references (tranche 2, proposed)
+
+A pointer is `Owned` when it comes from an allocation of exactly one
+target and no copy of it outlives it. Evidence: its only source is a call
+of an *allocator* with the target's size (or `New`); every use is a
+reference's use, a pass to a borrowing parameter, a move into an owning
+parameter, field or return, or its release; on every path it is released
+exactly once or moved exactly once; it is not used after either.
+"Allocator" and "release" are roles a frontend or the library catalog
+assigns to **names not defined in the program** (`malloc`, `calloc`,
+`free`, `operator new`); the analysis never reads a system header and
+never matches a spelling itself.
+
+The library catalog (`ExpressionKind::Library`, intents for library
+functions) has **not landed** in this checkout. Tranche 2 needs only
+three roles from it (allocate, allocate zeroed, release). Until it lands
+they are carried in `Claims`; they move to the catalog when it exists.
+
+### 2.4 Views and text (tranches 3 and 4, proposed)
+
+A pointer parameter `p` and an integer parameter `n` are a view when
+every access through `p` is at an index proven less than `n` (an index
+that is the variable of a loop bounded by `n`, or a constant below a
+checked `n`) and every call passes an array or view with its own length,
+or a pointer with a length the same rules connect. The evidence is a
+bounds proof, not a naming pattern (`len`, `size`, `count` mean nothing
+to the analysis).
+
+A pointer to 8-bit elements is a terminated view when the program reads
+it only up to and including its first zero and every source is a
+terminated literal or view.
+
+### 2.5 Interfaces from tables of functions (tranche 6, proposed)
+
+A record whose fields are function addresses, of which every value in the
+program is a constant `Record` of `FunctionAddress`es, is an interface;
+each such constant is an implementation. A table that is ever written
+field by field at run time stays a record of addresses.
+
+## 3. Rendering
+
+`uast-rustgen` renders what the semantic program says; it infers nothing.
+
+| Semantic | Rust |
+|---|---|
+| `Reference` to `Access { Borrowed { mutable: false } }` | `&T` |
+| … `mutable: true` | `&mut T` |
+| … `nullable: true` | `Option<&T>`, `Option<&mut T>` |
+| `Target { r }` | `*r`; nullable: `*r.unwrap()`, `*r.as_deref().unwrap()` |
+| `Set` through `Projection::Target` | `(*r).field = v`; nullable: through `as_deref_mut().unwrap()` |
+| `Borrow { place }` | `&place`, `&mut place`; nullable: `Some(..)` |
+| `Zero` of a nullable access | `None` |
+| `r == Zero`, `r != Zero` | `r.is_none()`, `r.is_some()` |
+| a nullable mutable reference passed on | `r.as_deref_mut()` |
+| `Pointer` | `*mut u8`, as before |
+
+A function that only takes and uses references is not `unsafe fn`.
+Lifetimes are elided: tranche 1 makes references only of parameters and
+never returns one. A `Borrow` of a global or of a union's field is
+refused, since Rust does not lend those safely; the analysis never
+produces one.
+
+Constant-time properties carried through rustgen are untouched: tranche 1
+changes how a value is reached, not which operations compute on it, and
+adds no branch except the null check `unwrap` performs where the source
+dereferenced a possibly-null pointer.
+
+## 4. Tranches
+
+Each lands complete, with differential tests against `cc` and tests on
+programs built directly in the semantic IR.
+
+| | Tranche | Visible in generated Rust |
+|---|---|---|
+| 1 | Access with borrowed holds; `infer_references`; variables used in place | `&T`, `&mut T`, `Option<&T>`; safe `fn`; no `&raw mut` for locals |
+| 2 | `Hold::Owned`; allocator and release roles; owned locals, fields, returns | `Box<T>`, `Option<Box<T>>`, `drop` |
+| 3 | `View`; pointer-and-length inference; owned views | `&[T]`, `&mut [T]`, `Vec<T>` |
+| 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
+| 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |
+| 6 | Interfaces; `Hold::Shared` | `trait`, `dyn`, `Rc`, `Arc` |
+
+The order differs from "strings before classes" only in putting owned
+references second: views of owned storage (`Vec`) and class members that
+own (`unique_ptr` fields, destructors that free) both need `Owned`
+first.
+
+**Where C++ class information comes from.** `uast-cxx` already has a C++
+parser and a sema that resolves names, overloads, templates, special
+members, base classes and virtual functions; its `lower` module turns
+them into a machine program (bytes at Itanium offsets, vtables as data)
+for the host-tool interpreter, which erases exactly the intents this spec
+adds. The tree-sitter frontend in `uast-rustgen/src/c` has no sema for
+C++ beyond namespaces. Tranche 5 should therefore add a second lowering
+in `uast-cxx` that keeps classes as types with methods, rather than grow a
+second C++ sema inside the C frontend. This is a recommendation from
+reading both crates, not yet from building it.
+
+## 5. Open questions
+
+- **Q1. Narrowing an exported signature.** `void f(T *p)` that always
+  dereferences `p` becomes `fn f(p: &mut T)`. Calls that were undefined in
+  C (null, or two arguments reaching one value) can no longer be written.
+  That is the intent, but it changes the crate's public interface from
+  the raw-pointer one, and existing harnesses that call the raw interface
+  must change. There is no switch to turn the inference off in
+  `COptions`, because adding a field there breaks callers that build it
+  field by field.
+- **Q2. Declared targets in the program.** `Claims` is outside the
+  `Program`, so it is not serialized with it. Making `Pointer` name its
+  target is the durable form and breaks every match on `ValueType`.
+- **Q3. Methods by inference.** Whether a C function whose first
+  parameter is a reference to a record defined in the same file should be
+  grouped as a method of it. The grouping changes no behavior, so it is
+  sound; whether it is wanted is a matter of taste.
+- **Q4. Layout of records that are only ever reached by reference.** They
+  are still `#[repr(C)]` and `Copy`. Dropping both is natural Rust and
+  needs a proof that no bytes of them are observed.
+- **Q5. Null checks that panic.** A nullable reference dereferenced
+  without a check renders as `unwrap()`. An alternative is to return an
+  error; that changes every signature on the path.

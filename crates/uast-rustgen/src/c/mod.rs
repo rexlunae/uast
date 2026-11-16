@@ -238,10 +238,39 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             messages.join("\n")
         );
     }
+    let mut claims = uast_semantic::Claims::default();
+    for function in &program.functions {
+        let c_name = match &unit.entry {
+            Some(entry) if *entry == function.name => "main",
+            _ => function.name.as_str(),
+        };
+        if let Some(signature) = unit.signatures.get(c_name) {
+            let targets = signature
+                .parameters
+                .iter()
+                .map(|parameter| match parameter {
+                    CType::Pointer(target) => match &**target {
+                        CType::Int { .. }
+                        | CType::Pointer(_)
+                        | CType::Record(_)
+                        | CType::Array { .. } => Some(target.value_type()),
+                        CType::Bool | CType::Void | CType::Truth | CType::Unsized(_) => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            claims.targets.insert(function.name.clone(), targets);
+        }
+    }
+    // A program with `main` is a binary: nothing outside it calls into it.
+    if unit.entry.is_none() {
+        claims.exported = unit.exported.iter().cloned().collect();
+    }
     Ok(Lowered {
         program,
         exported: unit.exported,
         entry: unit.entry,
+        claims,
     })
 }
 
@@ -528,8 +557,13 @@ pointers are 64 bits; plain `char` is signed.\n\n\
 undefined in C; wrapping is one of its allowed outcomes.\n\
 - Division by zero, shifts by the operand width or more, and other undefined behavior panic \
 instead of continuing.\n\
-- A pointer is `*mut u8`; loads and stores read and write bytes in little-endian order \
-without alignment requirements. Functions that take pointers or touch memory are `unsafe fn`.\n\
+- A pointer parameter that the whole program uses only to read or write one value (a \
+variable of its caller, or a part of one) is a reference: `&T`, or `&mut T` when it is written \
+through, or an `Option` of one when it may be null. A null pointer where C required a value \
+stops the program. The variable such references reach is read and written in place.\n\
+- Any other pointer is `*mut u8`; loads and stores through it read and write bytes in \
+little-endian order without alignment requirements. Functions that take such pointers or touch \
+memory through them are `unsafe fn`.\n\
 - A struct or union is a `#[repr(C)]` struct or union with the same layout; an array is \
 `[T; N]`; a global or `static` local is a `static mut`; a string literal is a `static mut` byte \
 array. A variable whose address is taken is reached only through that address.\n\

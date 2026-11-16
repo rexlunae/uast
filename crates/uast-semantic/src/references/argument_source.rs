@@ -1,0 +1,10 @@
+/// Where the argument of a call comes from, as far as references go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArgumentSource {
+    /// The address `offset` bytes on from the candidate numbered `candidate`.
+    Candidate { candidate: usize, offset: u64 },
+    /// The null pointer.
+    Null,
+    /// Any other value.
+    Other,
+}

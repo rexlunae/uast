@@ -164,12 +164,16 @@ impl<'a> Checker<'a> {
             ValueType::Reference(id)
                 if !matches!(
                     self.program.definition(id),
-                    Some(TypeDefinition::Object { .. } | TypeDefinition::List { .. })
+                    Some(
+                        TypeDefinition::Object { .. }
+                            | TypeDefinition::List { .. }
+                            | TypeDefinition::Access { .. }
+                    )
                 ) =>
             {
                 self.error(
                     span,
-                    &format!("type {} is not a defined object or list", id.0),
+                    &format!("type {} is not a defined object, list or access", id.0),
                 );
             }
             _ => {}
@@ -200,6 +204,18 @@ impl<'a> Checker<'a> {
                 }
                 TypeDefinition::List { element } => {
                     self.check_type(*element, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Access { target, .. } => {
+                    self.check_type(*target, Span::EMPTY);
+                    if self.program.layout(*target).is_none() {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} reaches a {target:?}, which no variable holds in place"
+                            ),
+                        );
+                    }
                     continue;
                 }
                 TypeDefinition::Record {
@@ -334,9 +350,65 @@ impl<'a> Checker<'a> {
             ty = match step {
                 Projection::Field(name) => self.field(ty, name, span)?,
                 Projection::Index(index) => self.element(ty, index, span)?,
+                Projection::Target => self.access(ty, span)?.0,
             };
         }
         Some((ty, shared))
+    }
+    /// The target of `ty`, a reference to an access, how it is held and
+    /// whether it may reach nothing.
+    fn access(&mut self, ty: ValueType, span: Span) -> Option<(ValueType, Hold, bool)> {
+        if let ValueType::Reference(id) = ty
+            && let Some(TypeDefinition::Access {
+                target,
+                hold,
+                nullable,
+            }) = self.program.definition(id)
+        {
+            return Some((*target, *hold, *nullable));
+        }
+        self.error(span, &format!("{ty:?} is not a reference to an access"));
+        None
+    }
+    /// Whether a write to `place` goes through a reference that only reads.
+    fn read_only(&self, place: &Place) -> bool {
+        let Some(mut ty) = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&place.root))
+            .map(|symbol| self.analysis.symbols[symbol.0 as usize].value_type)
+        else {
+            return false;
+        };
+        for step in &place.path {
+            let next = match (step, ty) {
+                (Projection::Target, ValueType::Reference(id)) => {
+                    match self.program.definition(id) {
+                        Some(TypeDefinition::Access { target, hold, .. }) => {
+                            if !hold.writes() {
+                                return true;
+                            }
+                            Some(*target)
+                        }
+                        _ => None,
+                    }
+                }
+                (Projection::Field(name), _) => self
+                    .record(ty)
+                    .and_then(|(fields, _)| fields.iter().find(|f| f.name == *name))
+                    .map(|f| f.value_type),
+                (Projection::Index(_), _) => self
+                    .list(ty)
+                    .or_else(|| self.array(ty).map(|(element, _)| element)),
+                _ => None,
+            };
+            match next {
+                Some(next) => ty = next,
+                None => return false,
+            }
+        }
+        false
     }
     /// Gathers the labels of one body, so a `Goto` may jump forward.
     fn collect_labels(&mut self, body: &[Statement], span: Span) {
@@ -445,6 +517,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Statement::Set { place, value, span } => {
+                    if self.read_only(place) {
+                        self.error(*span, "writes through a reference that only reads");
+                    }
                     if let Some(ty) = self.place(place, *span) {
                         self.expect(value, ty);
                     } else {
@@ -731,6 +806,33 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            ExpressionKind::Target { reference } => {
+                let ty = self.expression(reference)?;
+                Some(self.access(ty, expression.span)?.0)
+            }
+            ExpressionKind::Borrow { place, value_type } => {
+                self.check_type(*value_type, expression.span);
+                let read_only = self.read_only(place);
+                let ty = self.place(place, expression.span);
+                let (target, hold, _) = self.access(*value_type, expression.span)?;
+                let Hold::Borrowed { mutable } = hold;
+                if mutable && read_only {
+                    self.error(
+                        expression.span,
+                        "borrows to write through a reference that only reads",
+                    );
+                }
+                if let Some(ty) = ty
+                    && ty != target
+                {
+                    self.error(
+                        expression.span,
+                        &format!("borrows a {ty:?} as a {target:?}"),
+                    );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Zero(value_type) if self.nullable(*value_type) => Some(*value_type),
             ExpressionKind::Zero(value_type) => {
                 self.check_type(*value_type, expression.span);
                 if self.program.layout(*value_type).is_none() && *value_type != T::Boolean {
@@ -886,6 +988,16 @@ impl<'a> Checker<'a> {
                     (B::Add, T::Fixed { .. }, T::Pointer) => return Some(b),
                     _ => {}
                 }
+                // Whether a reference reaches nothing: it is compared with
+                // the zero of its type, and with nothing else.
+                if a == b
+                    && matches!(op, B::Equal | B::NotEqual)
+                    && self.nullable(a)
+                    && (matches!(left.kind, ExpressionKind::Zero(_))
+                        || matches!(right.kind, ExpressionKind::Zero(_)))
+                {
+                    return Some(T::Boolean);
+                }
                 if a != b {
                     self.error(
                         expression.span,
@@ -964,6 +1076,13 @@ fn wider_than_a_byte(ty: ValueType) -> bool {
 }
 
 impl Checker<'_> {
+    /// Whether `ty` is a reference that may reach nothing.
+    fn nullable(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Reference(id) if matches!(
+            self.program.definition(id),
+            Some(TypeDefinition::Access { nullable: true, .. })
+        ))
+    }
     /// Whether loads and stores move values of this type: numbers, pointers, and
     /// records and arrays memory can hold.
     fn storable(&self, ty: ValueType) -> bool {
@@ -997,6 +1116,7 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
                 && place.path.iter().all(|step| match step {
                     Projection::Index(index) => constant(index, false, named),
                     Projection::Field(_) => true,
+                    Projection::Target => false,
                 })
         }
         ExpressionKind::Convert { to, value } => constant(value, *to == ValueType::Pointer, named),
@@ -1024,6 +1144,8 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Load { .. }
         | ExpressionKind::Field { .. }
         | ExpressionKind::Index { .. }
+        | ExpressionKind::Target { .. }
+        | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }
         | ExpressionKind::Length { .. }

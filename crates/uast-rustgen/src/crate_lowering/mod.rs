@@ -3,7 +3,8 @@
 //! Each semantic construct maps to Rust with the same meaning: `Fixed`
 //! arithmetic wraps (`wrapping_*`), division and remainder truncate, and
 //! loads and stores move bytes in the stated order through raw pointers.
-//! A pointer is `*mut u8` (an address of a byte). Functions that touch memory
+//! A pointer is `*mut u8` (an address of a byte); a reference to an access
+//! is `&T`, `&mut T` or an `Option` of one. Functions that touch memory
 //! through pointers, or take one, are `unsafe fn`. A construct with no exact
 //! Rust form here is an error; nothing is approximated.
 use crate::bail;
@@ -255,7 +256,9 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             } => u.contains(function) || arguments.iter().any(|a| expression(a, u)),
             K::Binary { left, right, .. } => expression(left, u) || expression(right, u),
             K::Unary { operand, .. } => expression(operand, u),
-            K::Convert { value, .. } | K::Length { value, .. } => expression(value, u),
+            K::Convert { value, .. }
+            | K::Length { value, .. }
+            | K::Target { reference: value } => expression(value, u),
             K::New { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Sequence { elements, .. } => elements.iter().any(|v| expression(v, u)),
             K::Literal(_) | K::Name(_) | K::Zero(_) => false,
@@ -263,7 +266,7 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Index { value, index } => expression(value, u) || expression(index, u),
             K::Record { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Array { elements, .. } => elements.iter().any(|(_, v)| expression(v, u)),
-            K::Address(place) => place.path.iter().any(|step| {
+            K::Address(place) | K::Borrow { place, .. } => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),
             // `check` rejects dynamic expressions before lowering; assume the worst.
