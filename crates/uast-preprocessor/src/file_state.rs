@@ -1,4 +1,4 @@
-use crate::{lexer::Token, syntax::Reader};
+use crate::{bridge_step::BridgeStep, lexer::Token, syntax::Reader};
 use std::{collections::VecDeque, rc::Rc};
 use uast_core::NodeId;
 
@@ -11,4 +11,7 @@ pub(crate) struct FileState {
     pub(crate) frames: Vec<(NodeId, usize)>,
     /// Tokens of the current text line not yet read.
     pub(crate) ready: VecDeque<Token>,
+    /// What is left of the cxx bridges included here, read before the
+    /// file's next line.
+    pub(crate) bridge: VecDeque<BridgeStep>,
 }

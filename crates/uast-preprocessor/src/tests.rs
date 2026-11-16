@@ -876,8 +876,9 @@ impl Files for Bridges {
             return Ok(None);
         }
         let mut headers = vec!["rust/cxx.h".to_string()];
-        for piece in text.split("include!(\"").skip(1) {
-            headers.extend(piece.split('"').next().map(str::to_string));
+        for piece in text.split("include!(").skip(1) {
+            let piece = piece.split(')').next().unwrap_or_default();
+            headers.push(piece.trim_matches('"').to_string());
         }
         Ok(Some(headers))
     }
@@ -932,4 +933,73 @@ fn bridge_headers_are_read_from_their_rust_files() {
     );
     let missing: Vec<&str> = unit.unexpanded.iter().map(|u| u.header.as_str()).collect();
     assert_eq!(missing, ["base/plain.rs.h"]);
+}
+
+fn bridged(files: &[(&str, &'static str)], include_dirs: &[&str]) -> Result<Preprocessed, Error> {
+    let config = Config {
+        include_dirs: include_dirs.iter().map(PathBuf::from).collect(),
+        keep_missing_includes: true,
+        cplusplus: true,
+        ..Config::default()
+    };
+    let mut host = Bridges(Memory(
+        files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect(),
+    ));
+    preprocess(Path::new(files[0].0), &config, &mut host)
+}
+
+/// A bridge's headers are found as its unwritten header would find them:
+/// in the configured directories, never beside the file that included the
+/// bridge or beside another of the bridge's headers. They are read one
+/// after another, so one that an earlier one already read under
+/// `#pragma once` is not read again.
+#[test]
+fn bridge_headers_are_read_in_turn_from_the_search_path() {
+    let files = [
+        ("app/main.cc", "#include \"glue.rs.h\"\nint after;\n"),
+        (
+            "src/glue.rs",
+            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(\"types/a.h\");\n        include!(\"types/b.h\");\n        include!(<memory>);\n    }\n}\n",
+        ),
+        ("src/rust/cxx.h", "#pragma once\nint cxx;\n"),
+        // Beside the including file and beside `types/a.h`: never read.
+        ("app/types/a.h", "int wrong_a;\n"),
+        ("src/types/rust/cxx.h", "int wrong_cxx;\n"),
+        ("src/types/a.h", "#pragma once\n#include \"b.h\"\nint a;\n"),
+        ("src/types/b.h", "#pragma once\nint b;\n"),
+        ("sys/memory", "#pragma once\nint memory;\n"),
+    ];
+    let unit = bridged(&files, &["src", "sys"]).unwrap();
+    assert_eq!(
+        unit.text.trim(),
+        "int cxx;\nint b;\nint a;\nint memory;\n#pragma uast_bridge \"src/glue.rs\"\nint after;"
+    );
+}
+
+/// A header one bridge needs that is another bridge's unwritten header is
+/// read as that bridge, before the first's marker; a bridge included
+/// again is not read again; and `__has_include` finds a bridge's header.
+#[test]
+fn bridges_name_other_bridges_and_are_read_once() {
+    let files = [
+        (
+            "main.cc",
+            "#if __has_include(\"a.rs.h\") && !__has_include(\"plain.rs.h\")\n\
+             #include \"a.rs.h\"\n#include \"a.rs.h\"\n#endif\nint after;\n",
+        ),
+        (
+            "a.rs",
+            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(\"b.rs.h\");\n    }\n}\n",
+        ),
+        ("b.rs", "#[cxx::bridge]\nmod ffi {}\n"),
+        ("plain.rs", "fn main() {}\n"),
+        ("rust/cxx.h", "#pragma once\nint cxx;\n"),
+    ];
+    let unit = bridged(&files, &[""]).unwrap();
+    assert_eq!(
+        unit.text.trim(),
+        "int cxx;\n#pragma uast_bridge \"b.rs\"\n#pragma uast_bridge \"a.rs\"\nint after;"
+    );
+    let read: Vec<&str> = unit.bridged.iter().map(|b| b.header.as_str()).collect();
+    assert_eq!(read, ["a.rs.h", "b.rs.h"]);
 }

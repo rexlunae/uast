@@ -1,3 +1,4 @@
+use crate::bridge_step::BridgeStep;
 use crate::{
     CFamilyLanguage, Config, Error, Files, expr,
     file_state::FileState,
@@ -47,6 +48,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) unexpanded: Vec<crate::UnexpandedInclude>,
     /// Each include of a cxx bridge's header read as the bridge, in order.
     pub(crate) bridged: Vec<crate::BridgedInclude>,
+    /// The Rust files whose bridges have been read, each once.
+    pub(crate) bridges_read: HashSet<PathBuf>,
     /// While above 0, a directive's tokens are being expanded for their
     /// value (`#if`, a computed `#include`): no constant is kept.
     pub(crate) evaluating: usize,
@@ -108,6 +111,18 @@ impl Preprocessor<'_, '_> {
             };
             if let Some(token) = state.ready.pop_front() {
                 return Ok(Some(token));
+            }
+            if let Some(step) = state.bridge.pop_front() {
+                match step {
+                    BridgeStep::Marker(tokens) => state.ready.extend(tokens),
+                    BridgeStep::Header {
+                        name,
+                        angled,
+                        source,
+                        origin,
+                    } => self.bridge_header(&name, angled, &source, origin)?,
+                }
+                continue;
             }
             let reader = state.reader.clone();
             let Some((group, next)) = state.frames.last_mut() else {
@@ -957,7 +972,10 @@ impl Preprocessor<'_, '_> {
                         return Err(self.error(t.origin, "`__has_include` without a header name"));
                     };
                     let next = &*t.text == "__has_include_next";
-                    let found = self.find(&header, angled, next)?.is_some();
+                    // A cxx bridge's unwritten header is there when its
+                    // bridge is.
+                    let found = self.find(&header, angled, next)?.is_some()
+                        || self.bridge_of(&header, angled, next)?.is_some();
                     if !found && self.config.keep_missing_includes {
                         // Where the header's name is written, from its
                         // `<` or `"`.
@@ -1220,7 +1238,7 @@ impl Preprocessor<'_, '_> {
         };
         let next = kind == "include_next";
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
-            if self.bridge(&header, angled, next, directive)? {
+            if self.bridge(&header, angled, next, directive.origin)? {
                 return Ok(());
             }
             if self.config.keep_missing_includes {
@@ -1246,31 +1264,28 @@ impl Preprocessor<'_, '_> {
     }
 
     /// Where `#include` of `header` finds it, and in which search directory.
-    /// Reads `header`, not found, as the cxx bridge it would have been
-    /// generated from, when it is `x.rs.h` and `x.rs` is found and holds a
-    /// bridge: the headers the bridge needs are read in its place, then a
-    /// `#pragma uast_bridge "x.rs"` line marks where its items are
-    /// declared. Whether it was.
-    fn bridge(
+    /// The cxx bridge `header` stands for, when it is `x.rs.h` and `x.rs`
+    /// is found and holds one: the Rust file, and the headers its
+    /// declarations need.
+    pub(crate) fn bridge_of(
         &mut self,
         header: &str,
         angled: bool,
         next: bool,
-        directive: &Token,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<(PathBuf, Vec<String>)>, Error> {
         let Some(source) = header.strip_suffix(".h").filter(|s| s.ends_with(".rs")) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some((rust, _)) = self.find(source, angled, next)? else {
-            return Ok(false);
+            return Ok(None);
         };
-        let bytes = self
+        let Some(bytes) = self
             .read
             .iter()
             .find(|(p, _)| *p == rust)
-            .map(|(_, b)| b.clone());
-        let Some(bytes) = bytes else {
-            return Ok(false);
+            .map(|(_, b)| b.clone())
+        else {
+            return Ok(None);
         };
         let needed = self
             .files
@@ -1281,61 +1296,118 @@ impl Preprocessor<'_, '_> {
                 column: 0,
                 message: e.to_string(),
             })?;
-        let Some(needed) = needed else {
+        Ok(needed.map(|needed| (rust, needed)))
+    }
+
+    /// Reads `header`, not found, as the cxx bridge it would have been
+    /// generated from ([`Self::bridge_of`]): the headers the bridge needs
+    /// are read in its place, one after another, then a
+    /// `#pragma uast_bridge "x.rs"` line marks where its items are
+    /// declared. A bridge already read is not read again, as its header's
+    /// guard would have it. Whether it was a bridge.
+    fn bridge(
+        &mut self,
+        header: &str,
+        angled: bool,
+        next: bool,
+        origin: Origin,
+    ) -> Result<bool, Error> {
+        let Some((rust, needed)) = self.bridge_of(header, angled, next)? else {
             return Ok(false);
         };
+        if !self.bridges_read.insert(rust.clone()) {
+            return Ok(true);
+        }
         self.bridged.push(crate::BridgedInclude {
             header: header.to_string(),
             source: rust.clone(),
-            file: directive.origin.file,
-            offset: directive.origin.offset,
+            file: origin.file,
+            offset: origin.offset,
         });
-        // The marker, read once the headers below have been: passed on
-        // as written, as an assembly comment is, so nothing in it expands.
+        // The marker is passed on as written, as an assembly comment is,
+        // so nothing in it expands.
         let quoted = format!("\"{}\"", rust.display().to_string().replace('\\', "\\\\"));
-        let mut marker = vec![
-            tok(Kind::Punct, "#", directive),
-            tok(Kind::Ident, "pragma", directive),
-            tok(Kind::Ident, "uast_bridge", directive),
-            tok(Kind::Str, &quoted, directive),
+        let words = [
+            (Kind::Punct, "#"),
+            (Kind::Ident, "pragma"),
+            (Kind::Ident, "uast_bridge"),
+            (Kind::Str, quoted.as_str()),
         ];
-        for (i, t) in marker.iter_mut().enumerate() {
-            t.line_start = i == 0;
-            t.space = i > 1;
-            t.comment = true;
-            t.hide = None;
-            t.from = None;
-        }
+        let marker = words
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, text))| Token {
+                kind: *kind,
+                text: Rc::from(*text),
+                space: i > 1,
+                line_start: i == 0,
+                origin,
+                end: origin.offset,
+                hide: None,
+                from: None,
+                comment: true,
+                kept: None,
+            })
+            .collect();
+        let mut steps: Vec<BridgeStep> = needed
+            .into_iter()
+            .map(|h| {
+                let (name, angled) = match h.strip_prefix('<').and_then(|h| h.strip_suffix('>')) {
+                    Some(inner) => (inner.to_string(), true),
+                    None => (h, false),
+                };
+                BridgeStep::Header {
+                    name,
+                    angled,
+                    source: rust.clone(),
+                    origin,
+                }
+            })
+            .collect();
+        steps.push(BridgeStep::Marker(marker));
+        // Before whatever else is left to read here: a bridge one of
+        // another bridge's headers names comes before that bridge's next.
         if let Some(state) = self.stack.last_mut() {
-            state.ready.extend(marker);
-        }
-        self.break_line = true;
-        // Read first-to-last: the last entered is read first.
-        for h in needed.iter().rev() {
-            match self.find(h, false, false)? {
-                Some((path, found_in)) => {
-                    self.enter(path, found_in)?;
-                }
-                None if self.config.keep_missing_includes => {
-                    self.unexpanded.push(crate::UnexpandedInclude {
-                        header: h.clone(),
-                        angled: false,
-                        file: directive.origin.file,
-                        offset: directive.origin.offset,
-                    })
-                }
-                None => {
-                    return Err(self.error(
-                        directive.origin,
-                        &format!(
-                            "cannot find {h}, which the cxx bridge in {} includes",
-                            rust.display()
-                        ),
-                    ));
-                }
+            for step in steps.into_iter().rev() {
+                state.bridge.push_front(step);
             }
         }
         Ok(true)
+    }
+
+    /// Includes `name`, a header a bridge's declarations need, as the
+    /// bridge's unwritten header would: searched for in the configured
+    /// directories, or read as another bridge.
+    fn bridge_header(
+        &mut self,
+        name: &str,
+        angled: bool,
+        source: &Path,
+        origin: Origin,
+    ) -> Result<(), Error> {
+        if let Some((path, found_in)) = self.find_in(name, angled, false, false)? {
+            self.enter(path, found_in)?;
+            return Ok(());
+        }
+        if self.bridge(name, angled, false, origin)? {
+            return Ok(());
+        }
+        if self.config.keep_missing_includes {
+            self.unexpanded.push(crate::UnexpandedInclude {
+                header: name.to_string(),
+                angled,
+                file: origin.file,
+                offset: origin.offset,
+            });
+            return Ok(());
+        }
+        Err(self.error(
+            origin,
+            &format!(
+                "cannot find {name}, which the cxx bridge in {} includes",
+                source.display()
+            ),
+        ))
     }
 
     pub(crate) fn find(
@@ -1343,6 +1415,18 @@ impl Preprocessor<'_, '_> {
         header: &str,
         angled: bool,
         next: bool,
+    ) -> Result<Option<(PathBuf, Option<usize>)>, Error> {
+        self.find_in(header, angled, next, true)
+    }
+
+    /// Finds `header` as [`Self::find`] does, looking first beside the
+    /// file being read only when `here`.
+    fn find_in(
+        &mut self,
+        header: &str,
+        angled: bool,
+        next: bool,
+        here: bool,
     ) -> Result<Option<(PathBuf, Option<usize>)>, Error> {
         let config = self.config;
         let dirs: Vec<&PathBuf> = config
@@ -1359,6 +1443,7 @@ impl Preprocessor<'_, '_> {
         };
         if !angled
             && !next
+            && here
             && Path::new(header).is_relative()
             && let Some((file, found_in)) = current
         {
@@ -1479,6 +1564,7 @@ impl Preprocessor<'_, '_> {
             found_in,
             frames: vec![(body, 0)],
             ready: VecDeque::new(),
+            bridge: VecDeque::new(),
         });
         Ok(())
     }

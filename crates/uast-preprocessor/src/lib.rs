@@ -22,6 +22,7 @@
 //! [`Config`] and the [`Files`] host. A construct the preprocessor cannot
 //! carry out faithfully, such as a `#pragma` that changes how code is
 //! compiled, is an error.
+mod bridge_step;
 mod bridged_include;
 mod condition_on_missing;
 mod config;
@@ -120,6 +121,7 @@ fn preprocess_keeping(
         break_line: false,
         unexpanded: vec![],
         bridged: vec![],
+        bridges_read: Default::default(),
         evaluating: 0,
         not_kept: not_kept.clone(),
         probing: 0,
