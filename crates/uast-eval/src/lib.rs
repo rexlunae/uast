@@ -33,6 +33,7 @@ mod host;
 mod index_of;
 mod interned;
 mod interpreter;
+mod kept;
 mod key;
 mod key_ref;
 mod key_view;
@@ -66,6 +67,7 @@ mod text_index;
 mod text_indexes;
 mod traced;
 mod tracked;
+mod turns;
 mod value;
 mod vars;
 
@@ -90,6 +92,7 @@ pub use flow::Flow;
 pub use generator::Generator;
 pub use host::Host;
 pub use interpreter::Interpreter;
+pub use kept::Kept;
 pub use key::Key;
 pub use map::Map;
 pub use module_finder::ModuleFinder;
@@ -106,6 +109,7 @@ pub use set::Set;
 pub use slice_value::SliceValue;
 pub use steps::Steps;
 pub use traced::Traced;
+pub use turns::Turns;
 pub use value::{Value, bytes_repr, equal};
 
 /// The operators and kinds the evaluator's operations are told, for code

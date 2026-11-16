@@ -58,9 +58,11 @@ fn yield_from(i: &mut Interpreter, a: Arguments) -> Outcome {
     let iterable = arg(i, &a, 0, "iterable")?;
     drop(a);
     if generator_of(&iterable).is_none() {
-        let mut steps = i.steps(&iterable)?;
-        drop(iterable);
-        while let Some(value) = i.step(&mut steps)? {
+        // The generator running keeps the steps, not this stack: what
+        // they hold (a list gone through as it is) is then counted by
+        // the collector while the generator is stopped here.
+        let mut turns = i.turns(iterable)?;
+        while let Some(value) = i.turn(&mut turns)? {
             i.suspend(value)?;
         }
         return Ok(Value::None);

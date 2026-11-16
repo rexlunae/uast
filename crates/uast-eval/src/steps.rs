@@ -1,5 +1,6 @@
 //! How a loop goes through what it iterates.
 
+use crate::edge::Edge;
 use crate::{Cursor, Generator, Value};
 use std::rc::Rc;
 
@@ -18,4 +19,21 @@ pub enum Steps {
         value: Value,
         index: i128,
     },
+}
+
+impl Steps {
+    /// What the steps hold that the collector can follow, each given to
+    /// `out`: the elements yet to come, or what gives them.
+    pub(crate) fn edges(&self, out: &mut dyn FnMut(Edge)) {
+        match self {
+            Steps::Elements(rest) => {
+                for element in rest.as_slice() {
+                    out(Edge::Value(element));
+                }
+            }
+            Steps::List(cursor) => out(Edge::Value(&Value::Opaque(cursor.clone()))),
+            Steps::Generator(generator) => out(Edge::Value(&Value::Opaque(generator.clone()))),
+            Steps::Iterator(value) | Steps::Sequence { value, .. } => out(Edge::Value(value)),
+        }
+    }
 }

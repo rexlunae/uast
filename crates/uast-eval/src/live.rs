@@ -178,6 +178,14 @@ impl Live {
                 );
                 drop(c.kept.try_borrow_mut().map(|mut k| std::mem::take(&mut *k)));
             }
+            // A stopped generator nothing reaches is never resumed: the
+            // loops its body is in can hold the generator itself with
+            // nothing between that is cleared (the rest of a tuple).
+            Live::Opaque(o) if o.is::<Generator>() => {
+                if let Some(generator) = o.downcast_ref::<Generator>() {
+                    generator.end_loop(0);
+                }
+            }
             // Immutable; a cycle through one also runs through something
             // that is cleared.
             // A host value: what it holds is emptied through what else
