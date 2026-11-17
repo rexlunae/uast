@@ -281,7 +281,11 @@ impl Sema {
             if text == "["
                 && i > tokens.start
                 && !matches!(&*self.tokens[i - 1].text, ")" | "]")
-                && self.tokens[i - 1].kind != crate::TokenKind::Identifier
+                // After a keyword (`else [&] { ... }`, `return [] { ... }`)
+                // as after punctuation; after a name, a subscript.
+                && (self.tokens[i - 1].kind != crate::TokenKind::Identifier
+                    || crate::is_keyword(&self.tokens[i - 1].text)
+                        && &*self.tokens[i - 1].text != "this")
                 && let Some(close) = self.matching_token(i, tokens.end)
             {
                 // A lambda: its body is a function of its own.

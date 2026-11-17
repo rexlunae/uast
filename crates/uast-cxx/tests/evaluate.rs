@@ -3833,3 +3833,63 @@ int main() {
 "#,
     );
 }
+
+/// A class template's specialization naming its template with other
+/// arguments inside itself, the way `base::span`'s dynamic-extent partial
+/// specialization returns `span<element_type>` from `first()`, and an
+/// `auto` result deduced past a lambda that a check's `else` holds (as
+/// `CHECK` expands), whose own `return` is not the function's.
+#[test]
+fn a_specialization_names_its_template_and_auto_skips_a_lambda_s_return() {
+    same(
+        "specialization_names_template",
+        r#"
+typedef unsigned long size_t;
+struct Failure { int code; };
+inline constexpr size_t dyn = static_cast<size_t>(-1);
+template <typename T, size_t N = dyn, typename P = T*> class sp;
+template <typename T, size_t N, typename P> class sp {
+ public:
+  T* p_;
+};
+template <typename T, typename P> class sp<T, dyn, P> {
+ public:
+  using element_type = T;
+  constexpr sp(T* p, size_t n) : p_(p), n_(n) {}
+  constexpr sp(const sp&) noexcept = default;
+  constexpr sp(sp&&) noexcept = default;
+  constexpr sp& operator=(const sp&) noexcept = default;
+  constexpr sp& operator=(sp&&) noexcept = default;
+  constexpr auto first(size_t c) const {
+    if (c <= n_) ; else [&]() { return Failure{1}; }();
+    return sp<element_type>(p_, c);
+  }
+  constexpr auto rest(size_t c) const {
+    if (c <= n_) ; else [&]() { return Failure{2}; }();
+    return sp<element_type, dyn, element_type*>(p_ + c, n_ - c);
+  }
+  size_t size() const { return n_; }
+  T* p_;
+  size_t n_;
+};
+template <typename T> struct box {
+  T v;
+  auto again() const { return box<T>{v + 1}; }
+};
+int walk(sp<const unsigned char> data) {
+  int n = 0;
+  while (data.size() > 2) {
+    data = data.first(data.size() - 1);
+    n += data.p_[data.size() - 1];
+  }
+  data = data.rest(1);
+  return n * 10 + data.p_[0];
+}
+int main() {
+  const unsigned char d[6] = {1, 2, 3, 4, 5, 6};
+  box<int> b{3};
+  return walk(sp<const unsigned char>(d, 6)) + b.again().again().v;
+}
+"#,
+    );
+}

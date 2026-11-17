@@ -1113,7 +1113,12 @@ impl Evaluator<'_> {
             .into_iter()
             .flat_map(|f| self.sema.follow(f))
             .collect();
-        followed.iter().any(|f| self.sema.is_template_entity(*f))
+        // A class template's specialization, named inside itself, is its
+        // template's name too: `span<T>` inside `span<U, N>`.
+        followed.iter().any(|f| {
+            self.sema.is_template_entity(*f)
+                || self.sema.record(*f).is_some_and(|r| r.template.is_some())
+        })
     }
 
     /// A call of a constant function: `f()`, `T::max()`, `bit_ceil(n)`.
