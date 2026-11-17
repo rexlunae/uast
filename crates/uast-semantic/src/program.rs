@@ -25,6 +25,10 @@ pub struct Program {
     /// [`infer_references`](Self::infer_references) to check.
     #[serde(default)]
     pub claims: crate::Claims,
+    /// The functions that belong to a record, and as what: its methods,
+    /// its constructors and its finalizer.
+    #[serde(default)]
+    pub members: Vec<crate::Member>,
 }
 
 impl Program {

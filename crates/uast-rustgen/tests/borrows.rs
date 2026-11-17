@@ -3338,3 +3338,266 @@ fn text_that_is_utf8_is_a_string() {
         "{errors:?}"
     );
 }
+
+/// `record counter { count: i32; step: i32 }`, with a shared and a
+/// writing borrow of it as types 1 and 2.
+fn counter_types() -> Vec<TypeDefinition> {
+    vec![
+        TypeDefinition::Record {
+            name: "counter".into(),
+            fields: vec![
+                Field {
+                    name: "count".into(),
+                    value_type: I32,
+                },
+                Field {
+                    name: "step".into(),
+                    value_type: I32,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+        TypeDefinition::Access {
+            target: ValueType::Aggregate(TypeId(0)),
+            hold: Hold::Borrowed { mutable: false },
+            nullable: false,
+        },
+        TypeDefinition::Access {
+            target: ValueType::Aggregate(TypeId(0)),
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        },
+    ]
+}
+
+fn member(function: &str, name: &str, role: MemberRole) -> Member {
+    Member {
+        of: TypeId(0),
+        function: function.into(),
+        name: name.into(),
+        role,
+    }
+}
+
+/// A borrow of the variable `root`, or of what it reaches.
+fn lend(root: &str, path: Vec<Projection>, value_type: ValueType) -> Expression {
+    e(ExpressionKind::Borrow {
+        place: Place {
+            root: root.into(),
+            path,
+        },
+        value_type,
+    })
+}
+
+/// The field `field` of the record the reference `root` reaches.
+fn reached_field(root: &str, field: &str) -> Expression {
+    e(ExpressionKind::Field {
+        value: Box::new(e(ExpressionKind::Target {
+            reference: Box::new(name(root)),
+        })),
+        field: field.into(),
+    })
+}
+
+/// A program whose functions belong to `counter`, as a frontend whose
+/// language has methods (C++, Java, Swift, Go, Rust) states them.
+fn with_members() -> Program {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let shared = ValueType::Reference(TypeId(1));
+    let writing = ValueType::Reference(TypeId(2));
+    Program {
+        functions: vec![
+            function(
+                "counter_new",
+                &[("step", I32)],
+                counter,
+                vec![ret(e(ExpressionKind::Record {
+                    value_type: counter,
+                    fields: vec![("count".into(), int(0, 32)), ("step".into(), name("step"))],
+                }))],
+            ),
+            function(
+                "counter_get",
+                &[("c", shared)],
+                I32,
+                vec![ret(reached_field("c", "count"))],
+            ),
+            function(
+                "counter_bump",
+                &[("c", writing)],
+                ValueType::Unit,
+                vec![Statement::Set {
+                    place: Place {
+                        root: "c".into(),
+                        path: vec![Projection::Target, Projection::Field("count".into())],
+                    },
+                    value: add(reached_field("c", "count"), reached_field("c", "step")),
+                    span: Span::EMPTY,
+                }],
+            ),
+            // Calls its own type's methods on what it was lent.
+            function(
+                "counter_twice",
+                &[("c", writing)],
+                I32,
+                vec![
+                    Statement::Evaluate {
+                        value: call(
+                            "counter_bump",
+                            vec![lend("c", vec![Projection::Target], writing)],
+                        ),
+                    },
+                    Statement::Evaluate {
+                        value: call(
+                            "counter_bump",
+                            vec![lend("c", vec![Projection::Target], writing)],
+                        ),
+                    },
+                    ret(call(
+                        "counter_get",
+                        vec![lend("c", vec![Projection::Target], shared)],
+                    )),
+                ],
+            ),
+            function("counter_zero", &[], I32, vec![ret(int(0, 32))]),
+            // Assigns its receiver: no `self`.
+            function(
+                "counter_again",
+                &[("c", shared)],
+                I32,
+                vec![
+                    Statement::Assign {
+                        name: "c".into(),
+                        value: name("c"),
+                        span: Span::EMPTY,
+                    },
+                    ret(call("counter_get", vec![name("c")])),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("k", counter, call("counter_new", vec![int(3, 32)])),
+                    Statement::Evaluate {
+                        value: call("counter_bump", vec![lend("k", vec![], writing)]),
+                    },
+                    bind(
+                        "twice",
+                        I32,
+                        call("counter_twice", vec![lend("k", vec![], writing)]),
+                    ),
+                    ret(add(
+                        add(
+                            name("twice"),
+                            call("counter_get", vec![lend("k", vec![], shared)]),
+                        ),
+                        add(
+                            call("counter_zero", vec![]),
+                            call("counter_again", vec![lend("k", vec![], shared)]),
+                        ),
+                    )),
+                ],
+            ),
+        ],
+        types: counter_types(),
+        members: vec![
+            member("counter_new", "new", MemberRole::Constructor),
+            member("counter_get", "get", MemberRole::Method),
+            member("counter_bump", "bump", MemberRole::Method),
+            member("counter_twice", "twice", MemberRole::Method),
+            member("counter_zero", "zero", MemberRole::Associated),
+            member("counter_again", "again", MemberRole::Method),
+        ],
+        ..Program::default()
+    }
+}
+
+/// The functions a frontend states to belong to a record are written in
+/// its `impl`, under their names there: a method takes `&self` or `&mut
+/// self` and is called on a value, a constructor and an associated
+/// function are called on the type. What the program computes is what it
+/// computed as functions.
+#[test]
+fn members_are_written_with_their_type() {
+    let program = with_members();
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "members");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "impl counter { fn new ( mut step : i32 ) -> counter",
+        "fn get ( & self ) -> i32 { return self . count ; }",
+        "fn bump ( & mut self ) { self . count = self . count . wrapping_add ( self . step ) ; }",
+        "fn twice ( & mut self ) -> i32 { self . bump ( ) ; self . bump ( ) ; return self . get ( ) ; }",
+        "fn zero ( ) -> i32",
+        "fn again ( mut c : & counter ) -> i32 { c = c ; return c . get ( ) ; }",
+        "let mut k : counter = counter :: new ( 3i32 ) ;",
+        "k . bump ( ) ;",
+        "k . twice ( )",
+        "k . get ( )",
+        "counter :: zero ( )",
+        "counter :: again ( & k )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    // Without the table the same program is functions.
+    let mut plain = program.clone();
+    plain.members.clear();
+    let (status, main) = compiled(&plain, "members_plain");
+    assert_eq!(status, 27, "{main}");
+    assert!(!main.contains("impl "), "{main}");
+}
+
+/// What is stated of a member is checked: it is a function of the
+/// program, of a record, under a name of its own there, and its
+/// parameters and result are those of its role.
+#[test]
+fn members_are_held_to_their_roles() {
+    let refused = |change: &dyn Fn(&mut Program)| {
+        let mut program = with_members();
+        change(&mut program);
+        let errors = program.check().expect_err("refused");
+        errors
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    for (change, expected) in [
+        (
+            (&|p: &mut Program| p.members[1].of = TypeId(1)) as &dyn Fn(&mut Program),
+            "belongs to what is not a record",
+        ),
+        (
+            &|p: &mut Program| p.members[1].name = "new".into(),
+            "duplicate member name",
+        ),
+        (
+            &|p: &mut Program| p.members[1].function = "absent".into(),
+            "is no function of the program",
+        ),
+        (
+            &|p: &mut Program| p.members[1].function = "counter_bump".into(),
+            "is a member more than once",
+        ),
+        (
+            &|p: &mut Program| p.members[4].role = MemberRole::Method,
+            "a method's first parameter is a borrow of its record",
+        ),
+        (
+            &|p: &mut Program| p.members[1].role = MemberRole::Constructor,
+            "a constructor gives its record",
+        ),
+        (
+            &|p: &mut Program| p.members[1].role = MemberRole::Finalizer,
+            "a finalizer takes one borrow of its record that writes",
+        ),
+    ] {
+        let errors = refused(change);
+        assert!(errors.contains(expected), "`{expected}` not in: {errors}");
+    }
+}

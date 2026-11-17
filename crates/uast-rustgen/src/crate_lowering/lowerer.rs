@@ -27,6 +27,13 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) addressed: HashSet<String>,
     /// Where the program's spans lie in its source files, when it has any.
     pub(crate) positions: Option<&'a super::Positions>,
+    /// The functions that belong to a record, by name.
+    pub(crate) members: HashMap<&'a str, &'a uast_semantic::Member>,
+    /// The methods whose first parameter is written `self`.
+    pub(crate) receivers: HashSet<String>,
+    /// The name of the parameter written `self` in the function being
+    /// lowered.
+    pub(crate) receiver: Option<String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -170,7 +177,10 @@ impl<'a> Lowerer<'a> {
 
     /// The path that names `function`: its own item when this program
     /// defines it, else the system's.
-    fn callee(&self, function: &str) -> Result<S> {
+    pub(crate) fn callee(&self, function: &str) -> Result<S> {
+        if let Some(path) = self.member_path(function)? {
+            return Ok(path);
+        }
         Ok(if self.signatures.contains_key(function) {
             ident(function)?
         } else {
@@ -183,7 +193,7 @@ impl<'a> Lowerer<'a> {
     /// which a variadic function cannot be called as.
     fn addressed(&self, function: &str) -> Result<S> {
         if self.signatures.contains_key(function) {
-            return ident(function);
+            return self.callee(function);
         }
         let Some(declaration) = self.declared.get(function) else {
             bail!("the address of `{function}`, which is not defined");
@@ -412,10 +422,16 @@ impl<'a> Lowerer<'a> {
         }
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
+        self.receiver = None;
         let mut parameters = vec![tok("(")];
         for (i, p) in f.parameters.iter().enumerate() {
             if i > 0 {
                 parameters.push(tok(","));
+            }
+            if i == 0 && self.receivers.contains(&f.name) {
+                parameters.push(self.self_parameter(p.value_type)?);
+                self.receiver = Some(p.name.clone());
+                continue;
             }
             parameters.push(S::node(
                 "parameter",
@@ -742,9 +758,9 @@ impl<'a> Lowerer<'a> {
                 None if matches!(self.type_of(e)?, ValueType::Reference(_))
                     && self.access(self.type_of(e)?)?.is_none() =>
                 {
-                    method(ident(n)?, "clone", vec![])
+                    method(self.local(n)?, "clone", vec![])
                 }
-                None => ident(n)?,
+                None => self.local(n)?,
             },
             K::New { .. } | K::Sequence { .. } => self.allocation(e)?,
             K::Length { value, value_type } => self.length(value, *value_type)?,
@@ -787,11 +803,21 @@ impl<'a> Lowerer<'a> {
                 function,
                 arguments: args,
             } => {
-                let args = args
-                    .iter()
-                    .map(|a| self.argument(a))
-                    .collect::<Result<_>>()?;
-                let c = call(self.callee(function)?, args);
+                let lowered = |args: &[Expression]| {
+                    args.iter()
+                        .map(|a| self.argument(a))
+                        .collect::<Result<Vec<_>>>()
+                };
+                let on = match args.split_first() {
+                    Some((receiver, rest)) => {
+                        self.method_call(function, receiver, lowered(rest)?)?
+                    }
+                    None => None,
+                };
+                let c = match on {
+                    Some(c) => c,
+                    None => call(self.callee(function)?, lowered(args)?),
+                };
                 if self.unsafe_functions.contains(function) {
                     unsafe_block(c)
                 } else {

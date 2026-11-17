@@ -52,6 +52,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         }
         c.check_type(f.return_type, f.span);
     }
+    c.members();
     for d in &program.declarations {
         let mut names = HashSet::new();
         for p in &d.parameters {
@@ -764,6 +765,100 @@ impl<'a> Checker<'a> {
         }
         if scoped {
             self.scopes.pop();
+        }
+    }
+
+    /// Checks that each member is a function of the program that belongs
+    /// to one record, under a name no other member of that record has,
+    /// with the parameters and result its role says.
+    fn members(&mut self) {
+        let mut functions = HashSet::new();
+        let mut names = HashSet::new();
+        let mut finalized = HashSet::new();
+        for member in &self.program.members {
+            let record = matches!(
+                self.program.definition(member.of),
+                Some(TypeDefinition::Record { .. })
+            );
+            if !record {
+                self.error(
+                    Span::EMPTY,
+                    &format!("member {:?} belongs to what is not a record", member.name),
+                );
+                continue;
+            }
+            if member.name.is_empty() || !names.insert((member.of, member.name.as_str())) {
+                self.error(
+                    Span::EMPTY,
+                    &format!("empty or duplicate member name {:?}", member.name),
+                );
+            }
+            let Some(function) = self
+                .program
+                .functions
+                .iter()
+                .find(|f| f.name == member.function)
+            else {
+                self.error(
+                    Span::EMPTY,
+                    &format!("member {:?} is no function of the program", member.function),
+                );
+                continue;
+            };
+            if !functions.insert(member.function.as_str()) {
+                self.error(
+                    function.span,
+                    &format!("{:?} is a member more than once", member.function),
+                );
+            }
+            let of = ValueType::Aggregate(member.of);
+            // The hold of the borrow of the record a parameter is.
+            let borrow = |ty: ValueType| match ty {
+                ValueType::Reference(id) => match self.program.definition(id) {
+                    Some(TypeDefinition::Access {
+                        target,
+                        hold: Hold::Borrowed { mutable },
+                        nullable,
+                    }) if *target == of => Some((*mutable, *nullable)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let first = function.parameters.first().map(|p| p.value_type);
+            let fits = match member.role {
+                MemberRole::Method => first
+                    .is_some_and(|first| first == ValueType::Pointer || borrow(first).is_some()),
+                MemberRole::Associated => true,
+                MemberRole::Constructor => {
+                    function.return_type == of
+                        || matches!(function.return_type, ValueType::Reference(id) if matches!(
+                            self.program.definition(id),
+                            Some(TypeDefinition::Access { target, hold: Hold::Owned, .. })
+                                if *target == of
+                        ))
+                }
+                MemberRole::Finalizer => {
+                    function.parameters.len() == 1
+                        && first.and_then(borrow) == Some((true, false))
+                        && function.return_type == ValueType::Unit
+                }
+            };
+            if !fits {
+                let wanted = match member.role {
+                    MemberRole::Method => "a method's first parameter is a borrow of its record",
+                    MemberRole::Associated => "",
+                    MemberRole::Constructor => {
+                        "a constructor gives its record, or a new owner of it"
+                    }
+                    MemberRole::Finalizer => {
+                        "a finalizer takes one borrow of its record that writes, and gives nothing"
+                    }
+                };
+                self.error(function.span, wanted);
+            }
+            if member.role == MemberRole::Finalizer && !finalized.insert(member.of) {
+                self.error(function.span, "a record has one finalizer");
+            }
         }
     }
 

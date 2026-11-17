@@ -288,7 +288,7 @@ impl Lowerer<'_> {
     /// anything else is computed first.
     fn receiver(&self, e: &Expression) -> Result<S> {
         match &e.kind {
-            K::Name(n) if self.global(n).is_none() => ident(n),
+            K::Name(n) if self.global(n).is_none() => self.local(n),
             _ => self.expression(e),
         }
     }
@@ -424,7 +424,7 @@ impl Lowerer<'_> {
     pub(crate) fn push(&self, list: &Expression, value: &Expression) -> Result<S> {
         let mut statements = vec![];
         let target = match &list.kind {
-            K::Name(n) if self.global(n).is_none() => ident(n)?,
+            K::Name(n) if self.global(n).is_none() => self.local(n)?,
             _ => {
                 let name = fresh("list", &[value]);
                 statements.push(let_binding(&name, self.expression(list)?));
@@ -498,7 +498,7 @@ impl Lowerer<'_> {
         // before it borrow and let go), so it is the only one borrowed while
         // the assignment runs, even when the path passes through it twice.
         let mut target = if last_reference == 0 {
-            ident(&place.root)?
+            self.local(&place.root)?
         } else {
             let mut reach = Expression::new(K::Name(place.root.clone()), uast_core::Span::EMPTY);
             for step in &place.path[..last_reference] {
