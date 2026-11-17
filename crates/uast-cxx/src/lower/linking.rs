@@ -215,6 +215,30 @@ impl ProgramLowering<'_> {
         }
     }
 
+    /// Whether variable `e` is one at namespace scope with external C++
+    /// linkage that this unit only declares (`extern int n;`, with no
+    /// declaration of it here that defines it): another unit has to
+    /// define it. One with C linkage is the C library's, as a function
+    /// with C linkage is.
+    pub(crate) fn declared_only(&mut self, e: EntityId) -> bool {
+        let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+            return false;
+        };
+        if !self.at_namespace_scope(e)
+            || !v.is_extern
+            || v.constexpr
+            || self.has_c_linkage(e)
+            || self.unit_local(e)
+            || self.sema.in_template_pattern(e)
+        {
+            return false;
+        }
+        let redeclarations = self.variable_redeclarations(e);
+        !std::iter::once(e)
+            .chain(redeclarations)
+            .any(|d| self.defines_here(d))
+    }
+
     /// Whether this unit defines variable `e`: it has an initializer or a
     /// definition outside its class or namespace, or, at namespace scope,
     /// it is not declared `extern`. A redeclaration that defines it is
