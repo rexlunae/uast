@@ -2,7 +2,7 @@ use crate::Expression;
 
 /// An address that is an element of a run: a candidate's address, plus an
 /// index times a number of bytes, plus a constant.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Indexed {
     /// The candidate whose address it starts from.
     pub(crate) candidate: usize,

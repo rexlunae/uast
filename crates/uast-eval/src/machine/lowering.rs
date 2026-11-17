@@ -501,8 +501,6 @@ impl Lowering {
             S::Assert { condition } => S::Assert {
                 condition: self.expression(&condition).0,
             },
-            // A move evaluated for nothing ends the life of the owner, so
-            // its block goes with it, there and not when its frame ends.
             // The run moves to a block of the new count, which the owner
             // then holds as it held the old one.
             S::Evaluate { value } if matches!(value.kind, K::Resize { .. }) => {
@@ -550,6 +548,8 @@ impl Lowering {
                     span,
                 }
             }
+            // A move evaluated for nothing ends the life of the owner, so
+            // its block goes with it, there and not when its frame ends.
             S::Evaluate { value } if is_release(&value) => {
                 let (address, _, _) = self.released(&value).expect("just checked for it");
                 S::Evaluate {
@@ -1132,8 +1132,9 @@ impl Lowering {
                 let Some(element) = element else {
                     return (unsupported("a run of no element type", span), None, false);
                 };
-                let (count, _, _) = self.expression(count);
+                // The value first, then the count, as the two are written.
                 let (each, _, _) = self.expression(each);
+                let (count, _, _) = self.expression(count);
                 let (size, align) = self.layout(element);
                 let kind = match self.scalar(element) {
                     Some(kind) => kind.name(),
@@ -1142,7 +1143,7 @@ impl Lowering {
                 (
                     call(
                         O::Repeat,
-                        vec![count, int(size), int(align), string(&kind), each],
+                        vec![each, count, int(size), int(align), string(&kind)],
                         span,
                     ),
                     Some(*value_type),

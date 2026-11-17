@@ -606,6 +606,19 @@ candidate at all. Addresses of elements taken before a resize are
 indices after the rewrite, so they reach the resized run where the
 source's would have dangled.
 
+**Rules of the intents.** `Repeat` evaluates its value once and then
+its count; `Resize` its count and then its value; both backends keep
+that order. The one value is copied to each element, so where an
+element holds an owner the value is the element's `Zero` (each element
+holds nothing, and is given its owner after): the checker refuses any
+other. `Resize` gives no value and is found only as what a statement
+evaluates. The element of a run has a size: a run of elements that take
+no room is refused, since its elements would not be told apart by where
+they are. The evaluator still checks an index against the block a run
+starts in, not against a count kept with the reference, so for an array
+that is a part of a record it accepts indices Rust refuses; a count
+kept with every reference to a run would close that, and is not built.
+
 ### 2.4b Terminated text (tranche 4, proposed)
 
 A pointer to 8-bit elements is a terminated view when the program reads

@@ -855,9 +855,28 @@ impl Lowerer<'_> {
                     _ => self.expression(value)?,
                 };
                 if self.program.holds_owner(element) {
-                    bail!("a run whose elements hold owners is not resized here");
+                    // An element that holds an owner is made anew for
+                    // each place.
+                    let count = self.index(count)?;
+                    method(
+                        owner,
+                        "resize_with",
+                        vec![
+                            count,
+                            S::node(
+                                "closure_expression",
+                                vec![
+                                    S::node("closure_parameters", vec![tok("|"), tok("|")])
+                                        .at("parameters"),
+                                    each.at("body"),
+                                ],
+                            ),
+                        ],
+                    )
+                } else {
+                    let count = self.index(count)?;
+                    method(owner, "resize", vec![count, each])
                 }
-                method(owner, "resize", vec![self.index(count)?, each])
             }
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;

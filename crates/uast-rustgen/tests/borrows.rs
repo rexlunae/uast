@@ -2475,3 +2475,363 @@ fn an_owner_resizes_the_run_it_holds() {
         "{errors:?}"
     );
 }
+
+/// Elements of `run`, a variable that owns a run: the one at `index`.
+fn element_of(run: &str, index: i64) -> Expression {
+    e(ExpressionKind::Index {
+        value: Box::new(e(ExpressionKind::Target {
+            reference: Box::new(name(run)),
+        })),
+        index: Box::new(int(index, 32)),
+    })
+}
+
+fn resize_of(run: &str, count: Expression, value: Expression) -> Statement {
+    Statement::Evaluate {
+        value: e(ExpressionKind::Resize {
+            place: Place {
+                root: run.into(),
+                path: vec![],
+            },
+            count: Box::new(count),
+            value: Box::new(value),
+        }),
+    }
+}
+
+/// Whether `program`, run for nothing, leaves no block behind.
+fn leaves_no_block(program: &Program) -> bool {
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let mut running = program.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    interpreter.live_blocks() == before.live_blocks()
+}
+
+/// What makes and what resizes a run evaluate their operands in the
+/// order their definitions give, in the evaluator and in Rust alike: a
+/// new run's value and then its count, a resize's count and then its
+/// value.
+#[test]
+fn a_run_evaluates_its_value_and_count_in_one_order() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    // Counts its calls: 1, 2, 3, ...
+    let next = function(
+        "next",
+        &[],
+        I32,
+        vec![
+            Statement::Assign {
+                name: "ticks".into(),
+                value: add(name("ticks"), int(1, 32)),
+                span: Span::EMPTY,
+            },
+            ret(name("ticks")),
+        ],
+    );
+    let program = Program {
+        globals: vec![Global {
+            name: "ticks".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            next,
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    // Two elements, each 1.
+                    bind(
+                        "v",
+                        owner,
+                        e(ExpressionKind::Own {
+                            value: Box::new(e(ExpressionKind::Repeat {
+                                value: Box::new(call("next", vec![])),
+                                count: Box::new(call("next", vec![])),
+                                value_type: run,
+                            })),
+                            value_type: owner,
+                        }),
+                    ),
+                    // Three elements, the new one 4.
+                    resize_of("v", call("next", vec![]), call("next", vec![])),
+                    ret(add(
+                        binary(BinaryOp::Multiply, element_of("v", 1), int(10, 32)),
+                        element_of("v", 2),
+                    )),
+                ],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 14);
+    let (status, main) = compiled(&program, "ordered_run");
+    assert_eq!(status, 14, "{main}");
+}
+
+/// A run whose elements hold owners is made, and grown, with elements
+/// that hold nothing: each element then takes an owner of its own, the
+/// run is returned whole and all of it ends with the run. A value that
+/// holds an owner is not copied to each element.
+#[test]
+fn a_run_of_elements_that_hold_owners_starts_holding_nothing() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let inner = ValueType::Reference(TypeId(2));
+    let holder = ValueType::Aggregate(TypeId(3));
+    let own = |value: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(value, 32)),
+            value_type: inner,
+        })
+    };
+    let fill = |index: i64, value: i64| Statement::Set {
+        place: Place {
+            root: "v".into(),
+            path: vec![
+                Projection::Target,
+                Projection::Index(int(index, 32)),
+                Projection::Field("inner".into()),
+            ],
+        },
+        value: own(value),
+        span: Span::EMPTY,
+    };
+    let held = |index: i64| {
+        e(ExpressionKind::Target {
+            reference: Box::new(e(ExpressionKind::Field {
+                value: Box::new(element_of("v", index)),
+                field: "inner".into(),
+            })),
+        })
+    };
+    let made = |each: Expression| {
+        bind(
+            "v",
+            owner,
+            e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Repeat {
+                    value: Box::new(each),
+                    count: Box::new(name("n")),
+                    value_type: run,
+                })),
+                value_type: owner,
+            }),
+        )
+    };
+    let moved = || {
+        e(ExpressionKind::Move {
+            place: Place {
+                root: "v".into(),
+                path: vec![],
+            },
+        })
+    };
+    let program = |each: Expression| Program {
+        functions: vec![
+            function(
+                "make",
+                &[("n", I32)],
+                owner,
+                vec![made(each), fill(0, 7), fill(1, 30), ret(moved())],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("v", owner, call("make", vec![int(3, 32)])),
+                    resize_of("v", int(4, 32), e(ExpressionKind::Zero(holder))),
+                    fill(3, 5),
+                    bind("r", I32, add(add(held(0), held(1)), held(3))),
+                    Statement::Evaluate { value: moved() },
+                    ret(name("r")),
+                ],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run { element: holder },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            TypeDefinition::Record {
+                name: "holder".into(),
+                fields: vec![
+                    Field {
+                        name: "inner".into(),
+                        value_type: inner,
+                    },
+                    Field {
+                        name: "tag".into(),
+                        value_type: I32,
+                    },
+                ],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let built = program(e(ExpressionKind::Zero(holder)));
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 42);
+    assert!(leaves_no_block(&built));
+    let (status, main) = compiled(&built, "run_of_owners");
+    assert_eq!(status, 42, "{main}");
+    for expected in ["repeat_with", "resize_with"] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // One owner is not what each of several elements holds.
+    let copied = program(e(ExpressionKind::Record {
+        value_type: holder,
+        fields: vec![("inner".into(), own(1)), ("tag".into(), int(0, 32))],
+    }));
+    let errors = copied.check().expect_err("an owner for each element");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("is the element's zero")),
+        "{errors:?}"
+    );
+}
+
+/// A resize gives no value and stands only as a statement; a run has
+/// elements that take room, so that each index is one place; and an
+/// index a run has no element for stops the program, in an empty run as
+/// in any other.
+#[test]
+fn a_resize_is_a_statement_and_a_run_has_elements_with_a_size() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let made = |count: i64| {
+        bind(
+            "v",
+            owner,
+            e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Repeat {
+                    value: Box::new(int(4, 32)),
+                    count: Box::new(int(count, 32)),
+                    value_type: run,
+                })),
+                value_type: owner,
+            }),
+        )
+    };
+    let program = |element: ValueType, functions: Vec<Function>| Program {
+        functions,
+        types: vec![
+            TypeDefinition::Run { element },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Record {
+                name: "nothing".into(),
+                fields: vec![],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+
+    // Returned as a value, a resize is refused.
+    let valued = program(
+        I32,
+        vec![function(
+            "shrink",
+            &[],
+            ValueType::Unit,
+            vec![
+                made(2),
+                Statement::Return {
+                    value: e(ExpressionKind::Resize {
+                        place: Place {
+                            root: "v".into(),
+                            path: vec![],
+                        },
+                        count: Box::new(int(1, 32)),
+                        value: Box::new(int(0, 32)),
+                    }),
+                },
+            ],
+        )],
+    );
+    let errors = valued.check().expect_err("a resize for a value");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("a statement of its own")),
+        "{errors:?}"
+    );
+
+    // Elements of no size are refused.
+    let sizeless = program(ValueType::Aggregate(TypeId(2)), vec![]);
+    let errors = sizeless.check().expect_err("a run of nothing");
+    assert!(
+        errors.iter().any(|d| d.message.contains("has no size")),
+        "{errors:?}"
+    );
+
+    // An empty run has no first element, and one of two no third.
+    for (count, index, package) in [(0, 0, "empty_run"), (2, 2, "short_run")] {
+        let past = program(
+            I32,
+            vec![function(
+                "run",
+                &[],
+                I32,
+                vec![made(count), ret(element_of("v", index))],
+            )],
+        );
+        past.check().expect("checks");
+        let mut running = past.clone();
+        running.body.push(Statement::Evaluate {
+            value: call("run", vec![]),
+        });
+        let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+        assert!(interpreter.run(running).is_err(), "{package}");
+        let (status, main) = compiled(&past, package);
+        assert_eq!(status, 101, "{main}");
+    }
+    // The last element of two is there.
+    let within = program(
+        I32,
+        vec![function(
+            "run",
+            &[],
+            I32,
+            vec![made(2), ret(element_of("v", 1))],
+        )],
+    );
+    assert_eq!(evaluated(&within), 4);
+    assert_eq!(compiled(&within, "whole_run").0, 4);
+}

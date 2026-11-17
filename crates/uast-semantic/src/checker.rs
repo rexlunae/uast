@@ -215,13 +215,23 @@ impl<'a> Checker<'a> {
                 }
                 TypeDefinition::Run { element } => {
                     self.check_type(*element, Span::EMPTY);
-                    if self.program.layout(*element).is_none() {
-                        self.error(
+                    match self.program.layout(*element) {
+                        None => self.error(
                             Span::EMPTY,
                             &format!(
                                 "type {index} is a run of {element:?}, which no variable holds in place"
                             ),
-                        );
+                        ),
+                        // Elements that take no room are not told apart
+                        // by where they are, nor counted by the room a
+                        // run takes.
+                        Some(layout) if layout.size == 0 => self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} is a run of {element:?}, which has no size"
+                            ),
+                        ),
+                        Some(_) => {}
                     }
                     continue;
                 }
@@ -664,6 +674,12 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Statement::Assert { condition } => self.expect(condition, ValueType::Boolean),
+                // A resize gives no value: it is a statement of its own.
+                Statement::Evaluate { value }
+                    if matches!(value.kind, ExpressionKind::Resize { .. }) =>
+                {
+                    self.resize(value);
+                }
                 Statement::Evaluate { value } => {
                     self.expression(value);
                 }
@@ -704,6 +720,58 @@ impl<'a> Checker<'a> {
             self.scopes.pop();
         }
     }
+
+    /// Checks a [`Resize`](ExpressionKind::Resize), which stands where a
+    /// statement evaluates it for nothing.
+    fn resize(&mut self, expression: &Expression) {
+        let ExpressionKind::Resize {
+            place,
+            count,
+            value,
+        } = &expression.kind
+        else {
+            return;
+        };
+        let Some(ty) = self.place(place, expression.span) else {
+            return;
+        };
+        let element = match self.access(ty, expression.span) {
+            Some((target, Hold::Owned, false)) if place.path.is_empty() => self.run(target),
+            _ => None,
+        };
+        match element {
+            Some(element) => self.each(value, element),
+            None => {
+                self.error(
+                    expression.span,
+                    "only a variable that owns a run, and always holds one, is resized",
+                );
+                self.expression(value);
+            }
+        }
+        if let Some(counted) = self.expression(count)
+            && !matches!(counted, ValueType::Fixed { .. })
+        {
+            self.error(count.span, "a count is a fixed integer");
+        }
+    }
+
+    /// Checks `value`, what each new element of a run of `element`s is.
+    /// It is one value, copied to each; an element that holds an owner
+    /// has one holder and is not copied, so each is then the element's
+    /// zero, which holds nothing.
+    fn each(&mut self, value: &Expression, element: ValueType) {
+        if self.program.holds_owner(element)
+            && !matches!(value.kind, ExpressionKind::Zero(ty) if ty == element)
+        {
+            self.error(
+                value.span,
+                "each new element of a run whose elements hold owners is the element's zero",
+            );
+        }
+        self.expect(value, element);
+    }
+
     fn expression(&mut self, expression: &Expression) -> Option<ValueType> {
         use ValueType as T;
         match &expression.kind {
@@ -972,7 +1040,7 @@ impl<'a> Checker<'a> {
                         value_type: made,
                     } => {
                         match self.run(*made) {
-                            Some(element) if *made == target => self.expect(each, element),
+                            Some(element) if *made == target => self.each(each, element),
                             _ => {
                                 self.error(
                                     value.span,
@@ -998,31 +1066,12 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
-            ExpressionKind::Resize {
-                place,
-                count,
-                value,
-            } => {
-                let ty = self.place(place, expression.span)?;
-                let element = match self.access(ty, expression.span) {
-                    Some((target, Hold::Owned, false)) if place.path.is_empty() => self.run(target),
-                    _ => None,
-                };
-                match element {
-                    Some(element) => self.expect(value, element),
-                    None => {
-                        self.error(
-                            expression.span,
-                            "only a variable that owns a run, and always holds one, is resized",
-                        );
-                        self.expression(value);
-                    }
-                }
-                if let Some(counted) = self.expression(count)
-                    && !matches!(counted, T::Fixed { .. })
-                {
-                    self.error(count.span, "a count is a fixed integer");
-                }
+            ExpressionKind::Resize { .. } => {
+                self.error(
+                    expression.span,
+                    "a resize is a statement of its own, evaluated for no value",
+                );
+                self.resize(expression);
                 Some(T::Unit)
             }
             ExpressionKind::Repeat { value, count, .. } => {

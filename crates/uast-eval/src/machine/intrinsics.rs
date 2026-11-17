@@ -196,21 +196,21 @@ impl Interpreter {
                 Value::Int(i128::from(at))
             }
             O::Repeat => {
-                let count = address(self, 0)?;
-                let size = address(self, 1)?;
-                let align = address(self, 2)?;
-                let kind = match values.get(3) {
+                let count = address(self, 1)?;
+                let size = address(self, 2)?;
+                let align = address(self, 3)?;
+                let kind = match values.get(4) {
                     Some(Value::Str(s)) => s.to_string(),
                     _ => String::new(),
                 };
                 let each = if kind.starts_with('c') {
-                    let from = address(self, 4)?;
+                    let from = address(self, 0)?;
                     self.bytes(from, size)?
                 } else {
                     let Some(kind) = Scalar::from_name(&kind) else {
                         return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
                     };
-                    let value = values.get(4).cloned().unwrap_or(Value::None);
+                    let value = values.first().cloned().unwrap_or(Value::None);
                     self.scalar_bytes(kind, &value)?
                 };
                 let Some(total) = count.checked_mul(size) else {
