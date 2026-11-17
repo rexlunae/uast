@@ -12,6 +12,7 @@ use crate::library::helpers::{Outcome, arg, fail, native, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::os_module::variables;
 use crate::library::popen_run::Ran;
+use crate::library::prepared::Prepared;
 use crate::library::py_file::PyFile;
 use crate::library::sink::Sink;
 use crate::library::{RunRequest, RunResult};
@@ -161,18 +162,6 @@ fn sink(v: Option<&Value>) -> Sink {
         Some(other) if other.opaque::<PyFile>().is_some() => Sink::File(other.clone()),
         Some(_) => Sink::Through,
     }
-}
-
-/// A program ready to run: what runs, and where its output goes.
-pub(crate) struct Prepared {
-    args: Value,
-    request: RunRequest,
-    /// Whether its errors go where its output does.
-    merged: bool,
-    stdout: Sink,
-    stderr: Sink,
-    /// How text is read and written, unless its streams are bytes.
-    decoding: Option<(Encoding, Handler)>,
 }
 
 /// What a program is given to read: bytes as they are, text encoded as
