@@ -2487,6 +2487,16 @@ impl Typer<'_> {
                 };
                 Ok(Operand::Value(t, Category::PRValue))
             }
+            "__builtin_return_address"
+            | "__builtin_frame_address"
+            | "__builtin_extract_return_addr"
+            | "__builtin_frob_return_addr" => {
+                self.skip_call();
+                let s = self.sema();
+                let void = s.builtin(Builtin::Void);
+                let t = s.intern(Type::Pointer(void));
+                Ok(Operand::Value(t, Category::PRValue))
+            }
             "__builtin_clear_padding" => {
                 self.skip_call();
                 let void = self.sema().builtin(Builtin::Void);
