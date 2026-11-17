@@ -90,7 +90,8 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         },
         "update" => |i, s, a| {
             for other in &a.positional {
-                for v in i.elements(other)? {
+                let mut steps = i.steps(other)?;
+                while let Some(v) = i.step(&mut steps)? {
                     insert_in(i, &s.elements, v)?;
                 }
             }
@@ -98,7 +99,8 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         },
         "difference_update" => |i, s, a| {
             for other in &a.positional {
-                for v in i.elements(other)? {
+                let mut steps = i.steps(other)?;
+                while let Some(v) = i.step(&mut steps)? {
                     let v = i.key_in(&v, &s.elements)?;
                     s.elements.borrow_mut().remove(&v).ok();
                 }
@@ -125,15 +127,35 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         },
         "issuperset" => |i, s, a| {
             let other = arg(i, &a, 0, "other")?;
-            let other = elements_of(i, &other, &s.elements.borrow().clone())?;
-            Ok(Value::Bool(subset(&other, &s.elements.borrow())))
+            if let Some(other) = other.opaque::<PySet>() {
+                let other = other.elements.borrow().clone();
+                return Ok(Value::Bool(subset(&other, &s.elements.borrow())));
+            }
+            // No further than the first element the set has not.
+            let mut steps = i.steps(&other)?;
+            while let Some(element) = i.step(&mut steps)? {
+                if !holds(i, s, &element)? {
+                    return Ok(Value::Bool(false));
+                }
+            }
+            Ok(Value::Bool(true))
         },
         "isdisjoint" => |i, s, a| {
             let other = arg(i, &a, 0, "other")?;
-            let other = elements_of(i, &other, &s.elements.borrow().clone())?;
-            Ok(Value::Bool(
-                combine(&s.elements.borrow(), &other, BinaryOp::BitAnd).is_empty(),
-            ))
+            if let Some(other) = other.opaque::<PySet>() {
+                let other = other.elements.borrow().clone();
+                return Ok(Value::Bool(
+                    combine(&s.elements.borrow(), &other, BinaryOp::BitAnd).is_empty(),
+                ));
+            }
+            // No further than the first element the set has too.
+            let mut steps = i.steps(&other)?;
+            while let Some(element) = i.step(&mut steps)? {
+                if holds(i, s, &element)? {
+                    return Ok(Value::Bool(false));
+                }
+            }
+            Ok(Value::Bool(true))
         },
         "copy" => |_, s, _| Ok(make(s.elements.borrow().clone(), s.frozen)),
         _ => return None,
@@ -169,6 +191,15 @@ fn insert(i: &mut Interpreter, elements: &mut Map, v: Value) -> Result<(), Excep
         .map_err(|_| i.fault(Fault::NoKey { key: v }))
 }
 
+/// Whether `set` has an element equal to `v`.
+fn holds(i: &mut Interpreter, set: &PySet, v: &Value) -> Result<bool, Exception> {
+    let v = i.key_in(v, &set.elements)?;
+    match v.key() {
+        Some(key) => Ok(set.elements.borrow().contains_key(&key)),
+        None => Err(i.fault(Fault::NoKey { key: v })),
+    }
+}
+
 /// Adds `v` to a set's shared map, comparing it with the elements there
 /// before the map is borrowed to change it.
 fn insert_in(i: &mut Interpreter, elements: &RefCell<Map>, v: Value) -> Result<(), Exception> {
@@ -184,7 +215,8 @@ fn elements_of(i: &mut Interpreter, v: &Value, like: &Map) -> Result<Map, Except
         Some(s) => s.elements.borrow().clone(),
         None => {
             let mut out = Map::new();
-            for e in i.elements(v)? {
+            let mut steps = i.steps(v)?;
+            while let Some(e) = i.step(&mut steps)? {
                 insert(i, &mut out, e)?;
             }
             out

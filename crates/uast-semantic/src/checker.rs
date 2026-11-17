@@ -213,7 +213,10 @@ impl<'a> Checker<'a> {
                     self.check_type(*element, Span::EMPTY);
                     continue;
                 }
-                TypeDefinition::Run { element } => {
+                TypeDefinition::Run {
+                    element,
+                    terminated,
+                } => {
                     self.check_type(*element, Span::EMPTY);
                     match self.program.layout(*element) {
                         None => self.error(
@@ -233,9 +236,27 @@ impl<'a> Checker<'a> {
                         ),
                         Some(_) => {}
                     }
+                    if *terminated && !matches!(element, ValueType::Fixed { .. }) {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} is a run of {element:?} that ends at a zero, which only a fixed integer is"
+                            ),
+                        );
+                    }
                     continue;
                 }
-                TypeDefinition::Access { target, .. } if self.run(*target).is_some() => continue,
+                TypeDefinition::Access { target, hold, .. } if self.run(*target).is_some() => {
+                    if self.terminated(*target) && *hold != (Hold::Borrowed { mutable: false }) {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} writes or owns a run that ends at its first zero, which is only read"
+                            ),
+                        );
+                    }
+                    continue;
+                }
                 TypeDefinition::Access { target, .. } => {
                     self.check_type(*target, Span::EMPTY);
                     if self.program.layout(*target).is_none() {
@@ -322,11 +343,18 @@ impl<'a> Checker<'a> {
     fn run(&self, ty: ValueType) -> Option<ValueType> {
         match ty {
             ValueType::Aggregate(id) => match self.program.definition(id)? {
-                TypeDefinition::Run { element } => Some(*element),
+                TypeDefinition::Run { element, .. } => Some(*element),
                 _ => None,
             },
             _ => None,
         }
+    }
+    /// Whether `ty` is a run that ends at its first zero.
+    fn terminated(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if matches!(
+            self.program.definition(id),
+            Some(TypeDefinition::Run { terminated: true, .. })
+        ))
     }
     /// The element type of `ty`, a reference to a list.
     fn list(&self, ty: ValueType) -> Option<ValueType> {
@@ -1113,13 +1141,15 @@ impl<'a> Checker<'a> {
                 }
                 // A run is lent as it is, and so are the elements of an
                 // array, and one value as a run of one.
-                let several = self.run(target).is_some_and(|element| {
-                    ty.is_some_and(|ty| {
-                        ty == element
-                            || (matches!(ty, ValueType::Aggregate(_))
-                                && self.array(ty).is_some_and(|(of, _)| of == element))
-                    })
-                });
+                // What ends at a zero is lent only as what is known to.
+                let several = !self.terminated(target)
+                    && self.run(target).is_some_and(|element| {
+                        ty.is_some_and(|ty| {
+                            ty == element
+                                || (matches!(ty, ValueType::Aggregate(_))
+                                    && self.array(ty).is_some_and(|(of, _)| of == element))
+                        })
+                    });
                 if let Some(ty) = ty
                     && ty != target
                     && !several
@@ -1128,6 +1158,47 @@ impl<'a> Checker<'a> {
                         expression.span,
                         &format!("borrows a {ty:?} as a {target:?}"),
                     );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Text { bytes, value_type } => {
+                self.check_type(*value_type, expression.span);
+                let reached = match self.access(*value_type, expression.span) {
+                    Some((target, Hold::Borrowed { mutable: false }, false)) => {
+                        self.run(target).map(|element| (target, element))
+                    }
+                    _ => None,
+                };
+                match reached {
+                    Some((target, ValueType::Fixed { bits: 8, .. })) => {
+                        if self.terminated(target) && bytes.contains(&0) {
+                            self.error(
+                                expression.span,
+                                "text with a zero in it does not end at its first zero",
+                            );
+                        }
+                    }
+                    _ => self.error(
+                        expression.span,
+                        "text is a borrow that only reads of a run of 8-bit elements",
+                    ),
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Measure { place, value_type } => {
+                let ty = self.place(place, expression.span);
+                let element = ty.and_then(|ty| {
+                    self.run(ty)
+                        .or_else(|| self.array(ty).map(|(element, _)| element))
+                });
+                if ty.is_some() && !matches!(element, Some(ValueType::Fixed { .. })) {
+                    self.error(
+                        expression.span,
+                        "only a run or an array of fixed integers is measured to its first zero",
+                    );
+                }
+                if !matches!(value_type, T::Fixed { bits: 1.., .. }) {
+                    self.error(expression.span, "a measure is a fixed integer");
                 }
                 Some(*value_type)
             }
@@ -1474,6 +1545,8 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Own { .. }
         | ExpressionKind::Repeat { .. }
         | ExpressionKind::Resize { .. }
+        | ExpressionKind::Text { .. }
+        | ExpressionKind::Measure { .. }
         | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }

@@ -43,3 +43,27 @@ class CallableIterator:
             self.exhausted = True
             raise StopIteration
         return value
+
+
+class reversed:
+    """reversed(sequence) for what has a length and takes whole numbers."""
+
+    def __init__(self, sequence, length):
+        self.sequence = sequence
+        self.index = length - 1
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.index >= 0:
+            try:
+                value = self.sequence[self.index]
+            except (IndexError, StopIteration):
+                self.index = -1
+                self.sequence = None
+                raise StopIteration
+            self.index -= 1
+            return value
+        self.sequence = None
+        raise StopIteration

@@ -272,6 +272,8 @@ impl Inference {
             }
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
+            | ExpressionKind::Text { .. }
+            | ExpressionKind::Measure { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Target { .. } => Some(self.var(None)),
             ExpressionKind::Record { value_type, .. }

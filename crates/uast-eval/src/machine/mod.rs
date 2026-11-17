@@ -76,6 +76,8 @@ fn needs(program: &Program) -> bool {
                     | K::Own { .. }
                     | K::Repeat { .. }
                     | K::Resize { .. }
+                    | K::Text { .. }
+                    | K::Measure { .. }
                     | K::Move { .. }
                     | K::FunctionAddress { .. }
                     | K::CallAddress { .. }

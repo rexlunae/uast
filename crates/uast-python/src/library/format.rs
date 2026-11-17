@@ -285,6 +285,18 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                     (true, Some(elements)) => format!("frozenset({elements})"),
                 });
             }
+            // An iterator of one of Python's own types, and a generator,
+            // are named by their type and where they are.
+            if let Some(name) = crate::library::builtins::lazy_name(v) {
+                return Ok(format!("<{name} object at {:#x}>", v.identity()));
+            }
+            if let Some(generator) = v.opaque::<uast_eval::Generator>() {
+                return Ok(format!(
+                    "<generator object {} at {:#x}>",
+                    generator.name,
+                    v.identity()
+                ));
+            }
             "<object>".into()
         }
     })

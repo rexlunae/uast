@@ -45,6 +45,9 @@ pub(crate) struct Lowering {
     /// Whether the program takes a function's address, so that the table
     /// is made.
     addressed: bool,
+    /// The program's constant text, each made once before anything runs
+    /// and there until the program ends.
+    texts: Vec<Vec<u8>>,
 }
 
 /// Where the addresses of the program's functions start: far above any
@@ -58,6 +61,8 @@ const TABLE: &str = "$functions";
 /// What a global's storage is bound to when the program runs, apart from
 /// any variable the top level declares.
 const GLOBAL: &str = "$global.";
+/// What the binding of each constant text starts with.
+const TEXT: &str = "$text.";
 
 impl Lowering {
     pub(crate) fn new(program: &Program) -> Self {
@@ -94,6 +99,7 @@ impl Lowering {
                 .map(|(i, f)| (f.name.clone(), i as u64))
                 .collect(),
             addressed: false,
+            texts: vec![],
         }
     }
 
@@ -136,6 +142,28 @@ impl Lowering {
             .into_iter()
             .map(|f| self.function(f))
             .collect();
+        // Each text: its bytes and then a zero.
+        let byte = Scalar::of(ValueType::Fixed {
+            bits: 8,
+            signedness: uast_semantic::Signedness::Unsigned,
+        })
+        .map(|kind| kind.name())
+        .unwrap_or_default();
+        for (at, bytes) in std::mem::take(&mut self.texts).iter().enumerate() {
+            let mut arguments = vec![int(bytes.len() as u64 + 1), int(1)];
+            for (offset, value) in bytes.iter().enumerate() {
+                arguments.extend([int(offset as u64), string(&byte), int(u64::from(*value))]);
+            }
+            program.body.insert(
+                at,
+                Statement::Let {
+                    name: format!("{TEXT}{at}"),
+                    value_type: Some(ValueType::Pointer),
+                    value: call(O::Build, arguments, Span::EMPTY),
+                    span: Span::EMPTY,
+                },
+            );
+        }
         // The table a function's address indexes, made before anything
         // runs.
         if self.addressed {
@@ -517,7 +545,7 @@ impl Lowering {
                     Some(Variable::Value(ty)) if place.path.is_empty() => {
                         match self.access_target(ty) {
                             Some(ValueType::Aggregate(id)) => match self.shape.definition(id) {
-                                Some(TypeDefinition::Run { element }) => Some(*element),
+                                Some(TypeDefinition::Run { element, .. }) => Some(*element),
                                 _ => None,
                             },
                             _ => None,
@@ -834,7 +862,7 @@ impl Lowering {
             }
             // A run starts where its reference says, and has the elements
             // that lie in the block it starts in.
-            (TypeDefinition::Run { element }, Projection::Index(index)) => {
+            (TypeDefinition::Run { element, .. }, Projection::Index(index)) => {
                 let (index, _, _) = self.expression(index);
                 let (size, _) = self.layout(element);
                 Some((
@@ -1138,7 +1166,7 @@ impl Lowering {
                 };
                 let element = match run {
                     ValueType::Aggregate(id) => match self.shape.definition(*id) {
-                        Some(TypeDefinition::Run { element }) => Some(*element),
+                        Some(TypeDefinition::Run { element, .. }) => Some(*element),
                         _ => None,
                     },
                     _ => None,
@@ -1192,6 +1220,43 @@ impl Lowering {
                     None => (
                         unsupported("the target of a value that is not a reference", span),
                         None,
+                        false,
+                    ),
+                }
+            }
+            // A run that is never written, there for as long as the
+            // program runs: one block for each text, made before anything
+            // else is.
+            K::Text { bytes, value_type } => {
+                let at = match self.texts.iter().position(|text| text == bytes) {
+                    Some(at) => at,
+                    None => {
+                        self.texts.push(bytes.clone());
+                        self.texts.len() - 1
+                    }
+                };
+                (name(&format!("{TEXT}{at}"), span), Some(*value_type), false)
+            }
+            K::Measure { place, value_type } => {
+                let measured = self.place(place, span).and_then(|(address, ty)| {
+                    let ValueType::Aggregate(id) = ty else {
+                        return None;
+                    };
+                    let (element, within) = match self.shape.definition(id)? {
+                        TypeDefinition::Run { element, .. } => (*element, None),
+                        TypeDefinition::Array { element, length } => (*element, Some(*length)),
+                        _ => return None,
+                    };
+                    let (size, _) = self.layout(element);
+                    let mut arguments = vec![address, int(size)];
+                    arguments.extend(within.map(int));
+                    Some(call(O::Measure, arguments, span))
+                });
+                match measured {
+                    Some(measured) => (measured, Some(*value_type), false),
+                    None => (
+                        unsupported("a measure of what is not a run or an array in memory", span),
+                        Some(*value_type),
                         false,
                     ),
                 }
@@ -1533,7 +1598,8 @@ fn cells_of(body: &[Statement]) -> HashSet<String> {
     let mut found = HashSet::new();
     let mut walk = |e: &Expression| {
         visit_expression(e, &mut |e| {
-            if let K::Address(place) | K::Borrow { place, .. } = &e.kind {
+            if let K::Address(place) | K::Borrow { place, .. } | K::Measure { place, .. } = &e.kind
+            {
                 found.insert(place.root.clone());
             }
         })
@@ -1642,7 +1708,10 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         }
         K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
         K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
-        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
+        K::Address(place)
+        | K::Measure { place, .. }
+        | K::Move { place }
+        | K::Borrow { place, .. } => {
             for step in &place.path {
                 if let Projection::Index(i) = step {
                     each(i);
@@ -1699,6 +1768,7 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         K::Literal(_)
         | K::Name(_)
         | K::Zero(_)
+        | K::Text { .. }
         | K::Function { .. }
         | K::FunctionAddress { .. }
         | K::Import { .. }

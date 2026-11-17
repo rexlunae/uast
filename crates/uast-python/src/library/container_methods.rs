@@ -263,11 +263,28 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             }
         },
         "update" => |i, m, a| {
-            // Gathered first (reading the source may run the program), then
-            // set in place, so a module's namespace stays linked to it.
+            // Set in place, so a module's namespace stays linked to it.
+            // Pairs are set as each is given: hashing a key may change
+            // what is yet to come. A mapping's entries are gathered first
+            // (reading them may run the program).
             let mut added = Map::new();
-            if let Some(source) = a.positional.first() {
-                merge(i, &mut added, source)?;
+            match a.positional.first() {
+                Some(source @ Value::Map(_)) => merge(i, &mut added, source)?,
+                Some(source @ Value::Object(_)) if i.member(source, "keys").is_ok() => {
+                    merge(i, &mut added, source)?;
+                }
+                Some(pairs) => {
+                    let mut steps = i.steps(pairs)?;
+                    while let Some(pair) = i.step(&mut steps)? {
+                        let (k, v) = crate::library::builtins::pair(i, &pair)?;
+                        let k = i.key_in(&k, m)?;
+                        match k.key() {
+                            Some(key) => m.borrow_mut().insert_keyed(key, k, v),
+                            None => return Err(i.fault(uast_eval::Fault::NoKey { key: k })),
+                        };
+                    }
+                }
+                None => {}
             }
             for (k, v) in &a.keywords {
                 added.insert_str(k, v.clone());

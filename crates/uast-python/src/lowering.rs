@@ -125,16 +125,27 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         body.push(let_("__path__", folders, span));
         names.push("__path__".to_string());
     }
-    names.extend(Locals::of(t, &statements).assigned);
+    // A module that assigns one of the names above (`__doc__ = ...`) reads
+    // what was set here until it does, so those names are not made unbound.
+    // `__path__` is among them only for a package.
+    let preset = names.clone();
+    let assigned = Locals::of(t, &statements).assigned;
+    for name in &assigned {
+        if !preset.contains(name) {
+            body.extend(declare(name, span));
+        }
+    }
+    names.extend(assigned);
     lowering.namespaces.push(NamespaceNames {
         names,
         ..NamespaceNames::default()
     });
-    body.extend(lowering.predeclare(&statements, span));
     // A name a function declares `global` is the module's, though only the
     // function assigns it.
     for global in Locals::globals(t, &statements) {
-        body.extend(declare(&global, span));
+        if !preset.contains(&global) {
+            body.extend(declare(&global, span));
+        }
     }
     body.extend(lowering.statements(&statements)?);
     Ok(Program {
@@ -261,16 +272,6 @@ impl<'a> Lowering<'a> {
             }
             _ => name.to_string(),
         }
-    }
-
-    /// Binds every name `body` assigns in a nested block, so the block's
-    /// assignment reaches the body's scope.
-    pub fn predeclare(&self, body: &[NodeId], span: Span) -> Vec<Statement> {
-        Locals::of(self.t, body)
-            .assigned
-            .iter()
-            .flat_map(|n| declare(n, span))
-            .collect()
     }
 
     pub fn error(&self, n: NodeId, message: &str) -> Error {

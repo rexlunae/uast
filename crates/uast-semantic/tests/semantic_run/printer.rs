@@ -96,6 +96,8 @@ impl Printer {
             | ExpressionKind::Own { .. }
             | ExpressionKind::Repeat { .. }
             | ExpressionKind::Resize { .. }
+            | ExpressionKind::Text { .. }
+            | ExpressionKind::Measure { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

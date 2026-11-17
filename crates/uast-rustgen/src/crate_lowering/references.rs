@@ -58,7 +58,9 @@ fn share(value: S) -> S {
 fn calls(e: &Expression) -> bool {
     match &e.kind {
         K::Call { .. } | K::CallAddress { .. } => true,
-        K::Literal(_) | K::Name(_) | K::Zero(_) | K::FunctionAddress { .. } => false,
+        K::Literal(_) | K::Name(_) | K::Zero(_) | K::Text { .. } | K::FunctionAddress { .. } => {
+            false
+        }
         K::Binary { left, right, .. } => calls(left) || calls(right),
         K::Unary { operand, .. } => calls(operand),
         K::Convert { value, .. } | K::Field { value, .. } | K::Length { value, .. } => calls(value),
@@ -84,12 +86,13 @@ fn calls(e: &Expression) -> bool {
         | K::Class { .. }
         | K::Bound { .. }
         | K::Assign { .. } => true,
-        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
-            place.path.iter().any(|step| match step {
-                Projection::Index(index) => calls(index),
-                Projection::Field(_) | Projection::Target => false,
-            })
-        }
+        K::Address(place)
+        | K::Measure { place, .. }
+        | K::Move { place }
+        | K::Borrow { place, .. } => place.path.iter().any(|step| match step {
+            Projection::Index(index) => calls(index),
+            Projection::Field(_) | Projection::Target => false,
+        }),
     }
 }
 
@@ -223,7 +226,7 @@ impl Lowerer<'_> {
                 // with: a `Vec<T>`.
                 let owner = match target {
                     ValueType::Aggregate(run) => match self.definition(*run)? {
-                        TypeDefinition::Run { element } => generic("Vec", self.ty(*element)?),
+                        TypeDefinition::Run { element, .. } => generic("Vec", self.ty(*element)?),
                         _ => generic("Box", self.ty(*target)?),
                     },
                     _ => generic("Box", self.ty(*target)?),

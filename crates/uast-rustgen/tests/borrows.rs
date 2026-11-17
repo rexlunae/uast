@@ -2086,7 +2086,10 @@ fn with_runs(last: Expression) -> Program {
                 element: I32,
                 length: 4,
             },
-            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+            },
             access(false, false),
             access(true, false),
             access(false, true),
@@ -2258,7 +2261,10 @@ fn an_owner_holds_a_run_it_made() {
             function("run", &[], I32, vec![ret(call("filled", vec![int(3, 32)]))]),
         ],
         types: vec![
-            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+            },
             TypeDefinition::Access {
                 target: run,
                 hold: Hold::Owned,
@@ -2416,7 +2422,10 @@ fn an_owner_resizes_the_run_it_holds() {
             function("run", &[], I32, vec![ret(call("grown", vec![int(5, 32)]))]),
         ],
         types: vec![
-            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+            },
             TypeDefinition::Access {
                 target: run,
                 hold: Hold::Owned,
@@ -2573,7 +2582,10 @@ fn a_run_evaluates_its_value_and_count_in_one_order() {
             ),
         ],
         types: vec![
-            TypeDefinition::Run { element: I32 },
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+            },
             TypeDefinition::Access {
                 target: run,
                 hold: Hold::Owned,
@@ -2669,7 +2681,10 @@ fn a_run_of_elements_that_hold_owners_starts_holding_nothing() {
             ),
         ],
         types: vec![
-            TypeDefinition::Run { element: holder },
+            TypeDefinition::Run {
+                element: holder,
+                terminated: false,
+            },
             TypeDefinition::Access {
                 target: run,
                 hold: Hold::Owned,
@@ -2747,7 +2762,10 @@ fn a_resize_is_a_statement_and_a_run_has_elements_with_a_size() {
     let program = |element: ValueType, functions: Vec<Function>| Program {
         functions,
         types: vec![
-            TypeDefinition::Run { element },
+            TypeDefinition::Run {
+                element,
+                terminated: false,
+            },
             TypeDefinition::Access {
                 target: run,
                 hold: Hold::Owned,
@@ -2834,4 +2852,305 @@ fn a_resize_is_a_statement_and_a_run_has_elements_with_a_size() {
     );
     assert_eq!(evaluated(&within), 4);
     assert_eq!(compiled(&within, "whole_run").0, 4);
+}
+
+/// Text is a run that is never written, its bytes and then a zero. Where
+/// no byte of it is zero it ends at its first zero, which its type may
+/// say: `CStr` in Rust, read by its bytes. A run or an array is measured
+/// up to its first zero, and one that has none stops the program.
+#[test]
+fn text_is_a_run_that_ends_at_its_first_zero() {
+    let i8_ = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let ended = ValueType::Reference(TypeId(1));
+    let bytes = ValueType::Reference(TypeId(3));
+    let four = ValueType::Aggregate(TypeId(4));
+    let text = |of: &[u8], value_type: ValueType| {
+        e(ExpressionKind::Text {
+            bytes: of.to_vec(),
+            value_type,
+        })
+    };
+    let reached = |root: &str| Place {
+        root: root.into(),
+        path: vec![Projection::Target],
+    };
+    let measure = |place: Place| {
+        e(ExpressionKind::Measure {
+            place,
+            value_type: I32,
+        })
+    };
+    let element = |root: &str, index: Expression| {
+        convert(
+            I32,
+            e(ExpressionKind::Index {
+                value: Box::new(e(ExpressionKind::Target {
+                    reference: Box::new(name(root)),
+                })),
+                index: Box::new(index),
+            }),
+        )
+    };
+    let array = |of: &[i64]| {
+        e(ExpressionKind::Array {
+            value_type: four,
+            elements: of
+                .iter()
+                .enumerate()
+                .map(|(at, value)| (at as u64, int(*value, 8)))
+                .collect(),
+        })
+    };
+    let whole = |root: &str| Place {
+        root: root.into(),
+        path: vec![],
+    };
+    let program = |held: &[i64]| Program {
+        functions: vec![
+            function(
+                "at",
+                &[("s", ended), ("i", I32)],
+                I32,
+                vec![ret(element("s", name("i")))],
+            ),
+            function(
+                "length",
+                &[("s", ended)],
+                I32,
+                vec![ret(measure(reached("s")))],
+            ),
+            function(
+                "plain",
+                &[("xs", bytes)],
+                I32,
+                vec![ret(add(measure(reached("xs")), element("xs", int(0, 32))))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("a", four, array(held)),
+                    ret(add(
+                        add(
+                            add(
+                                call("length", vec![text(b"hello", ended)]),
+                                // The byte 0xff, read as the element it is.
+                                call("at", vec![text(b"A\xff\"", ended), int(1, 32)]),
+                            ),
+                            // Text with a zero in it is bytes: 2 and 'a'.
+                            call("plain", vec![text(b"ab\0cd", bytes)]),
+                        ),
+                        add(
+                            measure(whole("a")),
+                            call(
+                                "plain",
+                                vec![e(ExpressionKind::Borrow {
+                                    place: whole("a"),
+                                    value_type: bytes,
+                                })],
+                            ),
+                        ),
+                    )),
+                ],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: i8_,
+                terminated: true,
+            },
+            TypeDefinition::Access {
+                target: ValueType::Aggregate(TypeId(0)),
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+            TypeDefinition::Run {
+                element: i8_,
+                terminated: false,
+            },
+            TypeDefinition::Access {
+                target: ValueType::Aggregate(TypeId(2)),
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+            TypeDefinition::Array {
+                element: i8_,
+                length: 4,
+            },
+        ],
+        ..Program::default()
+    };
+    let built = program(&[104, 105]);
+    built.check().expect("checks");
+    // 5, -1, 2 + 97, 2, 2 + 104.
+    assert_eq!(evaluated(&built), 211);
+    // Each text is there until the program ends, and nothing else is.
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost).live_blocks();
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before + 3);
+    let (status, main) = compiled(&built, "text");
+    assert_eq!(status, 211, "{main}");
+    for expected in [
+        "fn at ( mut s : & core :: ffi :: CStr , mut i : i32 ) -> i32",
+        "( s . to_bytes_with_nul ( ) [ i as usize ] as i8 ) as i32",
+        "s . to_bytes ( ) . len ( ) as i32",
+        "fn plain ( mut xs : & [ i8 ] ) -> i32",
+        "length ( c\"hello\" )",
+        "at ( c\"A\\xff\\\"\" , 1i32 )",
+        "plain ( & [ 97i8 , 98i8 , 0i8 , 99i8 , 100i8 , 0i8 ] )",
+        "a . iter ( ) . position ( | each | ( * each ) == 0i8 ) . expect ( \"no zero ends what is measured\" ) as i32",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // An array with no zero in it has no end to measure to.
+    let endless = program(&[1, 2, 3, 4]);
+    endless.check().expect("checks");
+    let mut running = endless.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    assert!(interpreter.run(running).is_err());
+    assert_eq!(compiled(&endless, "endless_text").0, 101);
+
+    // Text with a zero in it does not end at its first zero.
+    let mut early = program(&[104, 105]);
+    early.functions[3].body.insert(
+        0,
+        Statement::Evaluate {
+            value: call("length", vec![text(b"a\0b", ended)]),
+        },
+    );
+    let errors = early.check().expect_err("a zero inside");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("does not end at its first zero")),
+        "{errors:?}"
+    );
+
+    // What ends at a zero is only read, and is lent only as what it is.
+    let mut written = program(&[104, 105]);
+    written.types[1] = TypeDefinition::Access {
+        target: ValueType::Aggregate(TypeId(0)),
+        hold: Hold::Borrowed { mutable: true },
+        nullable: false,
+    };
+    let errors = written.check().expect_err("a write to text");
+    assert!(
+        errors.iter().any(|d| d.message.contains("is only read")),
+        "{errors:?}"
+    );
+    let mut widened = program(&[104, 105]);
+    widened.functions[3].body.insert(
+        1,
+        Statement::Evaluate {
+            value: call(
+                "length",
+                vec![e(ExpressionKind::Borrow {
+                    place: whole("a"),
+                    value_type: ended,
+                })],
+            ),
+        },
+    );
+    let errors = widened.check().expect_err("an array lent as text");
+    assert!(
+        errors.iter().any(|d| d.message.contains("borrows a")),
+        "{errors:?}"
+    );
+}
+
+/// Text is there for as long as the program runs: a function that gives
+/// a reference to it gives one its caller can read, each time.
+#[test]
+fn text_a_function_returns_outlives_the_call() {
+    let ended = ValueType::Reference(TypeId(1));
+    let program = Program {
+        functions: vec![
+            function(
+                "make",
+                &[],
+                ended,
+                vec![ret(e(ExpressionKind::Text {
+                    bytes: b"hi".to_vec(),
+                    value_type: ended,
+                }))],
+            ),
+            function(
+                "length",
+                &[],
+                I32,
+                vec![
+                    bind("s", ended, call("make", vec![])),
+                    ret(e(ExpressionKind::Measure {
+                        place: Place {
+                            root: "s".into(),
+                            path: vec![Projection::Target],
+                        },
+                        value_type: I32,
+                    })),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(add(call("length", vec![]), call("length", vec![])))],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: ValueType::Fixed {
+                    bits: 8,
+                    signedness: Signedness::Unsigned,
+                },
+                terminated: true,
+            },
+            TypeDefinition::Access {
+                target: ValueType::Aggregate(TypeId(0)),
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 4);
+    // Made once, however often it is reached.
+    let blocks = |program: &Program| {
+        let mut running = program.clone();
+        running.body.push(Statement::Evaluate {
+            value: call("run", vec![]),
+        });
+        let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+        interpreter
+            .run(running)
+            .unwrap_or_else(|e| panic!("{:?}", e.value));
+        interpreter.live_blocks()
+    };
+    let mut twice = program.clone();
+    twice.functions[2].body = vec![ret(add(
+        add(call("length", vec![]), call("length", vec![])),
+        add(call("length", vec![]), call("length", vec![])),
+    ))];
+    assert_eq!(blocks(&program), blocks(&twice));
+    let (status, main) = compiled(&program, "returned_text");
+    assert_eq!(status, 4, "{main}");
+    assert!(
+        main.contains("fn make ( ) -> & 'static core :: ffi :: CStr { return c\"hi\" ; }"),
+        "{main}"
+    );
 }

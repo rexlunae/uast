@@ -11,6 +11,8 @@ use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, native, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::os_module::variables;
+use crate::library::popen_run::Ran;
+use crate::library::prepared::Prepared;
 use crate::library::py_file::PyFile;
 use crate::library::sink::Sink;
 use crate::library::{RunRequest, RunResult};
@@ -162,8 +164,63 @@ fn sink(v: Option<&Value>) -> Sink {
     }
 }
 
+/// What a program is given to read: bytes as they are, text encoded as
+/// its streams are (UTF-8 when they are bytes).
+fn input_bytes(
+    i: &mut Interpreter,
+    input: &Value,
+    decoding: Option<&(Encoding, Handler)>,
+) -> Result<Vec<u8>, Exception> {
+    match (input, decoding) {
+        (Value::Bytes(b), _) => Ok(b.to_vec()),
+        (v, Some((encoding, errors))) => {
+            let s = text(i, v)?;
+            bytes_methods::encode_with(i, &s, *encoding, errors)
+        }
+        (v, None) => Ok(text(i, v)?.as_bytes().to_vec()),
+    }
+}
+
+/// What a program is given to read, from what was written to it in
+/// turn: text written in pieces is encoded as one stream, so that an
+/// encoding that starts with a byte-order mark gives one.
+fn joined_input(
+    i: &mut Interpreter,
+    pieces: &[Value],
+    decoding: Option<&(Encoding, Handler)>,
+) -> Result<Vec<u8>, Exception> {
+    if decoding.is_some() && pieces.iter().all(|p| matches!(p, Value::Str(_))) {
+        let mut whole = String::new();
+        for piece in pieces {
+            whole.push_str(&text(i, piece)?);
+        }
+        // Nothing written is nothing. Text that comes to nothing is
+        // nothing too, but for utf-8-sig, whose first write (even of
+        // nothing) gives its mark, as in CPython.
+        if whole.is_empty() {
+            return Ok(match decoding {
+                Some((Encoding::Utf8Sig, _)) if !pieces.is_empty() => b"\xef\xbb\xbf".to_vec(),
+                _ => vec![],
+            });
+        }
+        return input_bytes(i, &Value::str(whole), decoding);
+    }
+    let mut out = vec![];
+    for piece in pieces {
+        out.extend(input_bytes(i, piece, decoding)?);
+    }
+    Ok(out)
+}
+
 /// Runs the program the arguments describe.
 fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
+    let prepared = prepare(i, a)?;
+    let result = prepared.execute(i)?;
+    prepared.deliver(i, result)
+}
+
+/// Reads what the arguments say of the program to run, running nothing.
+fn prepare(i: &mut Interpreter, a: &Arguments) -> Result<Prepared, Exception> {
     let args = arg(i, a, 0, "args")?;
     let shell = a.keyword("shell").is_some_and(Value::truthy);
     let mut argv = vec![];
@@ -185,11 +242,6 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     let cwd = match a.keyword("cwd") {
         Some(Value::None) | None => None,
         Some(v) => Some(py_str(i, v)?),
-    };
-    let input = match a.keyword("input") {
-        Some(Value::None) | None => None,
-        Some(Value::Bytes(b)) => Some(b.to_vec()),
-        Some(v) => Some(text(i, v)?.as_bytes().to_vec()),
     };
     let variables = match a.keyword("env") {
         Some(Value::Map(m)) => {
@@ -244,42 +296,60 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     } else {
         None
     };
-    let request = RunRequest {
-        argv,
-        program: None,
-        cwd,
-        input: input.into(),
-        variables,
+    let input = match a.keyword("input") {
+        Some(Value::None) | None => None,
+        Some(v) => Some(input_bytes(i, v, decoding.as_ref())?),
     };
-    let result = with_environment(i, |e| e.run(&request))?;
-    // The program may have written any file an open handle holds.
-    if let Some(host) = i.host_as::<crate::library::python_host::PythonHost>() {
-        host.changes.ran();
-    }
-    let RunResult {
-        status,
-        stdout: out,
-        stderr: err,
-    } = match result {
-        Ok(r) => r,
-        Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
-    };
-    let (mut out, mut err) = (out, err);
-    if merged {
-        out.append(&mut err);
-    }
-    let stdout = deliver(i, stdout, out, false, decoding.as_ref())?;
-    let stderr = if merged {
-        Value::None
-    } else {
-        deliver(i, stderr, err, true, decoding.as_ref())?
-    };
-    Ok(Done {
+    Ok(Prepared {
         args,
-        status,
+        request: RunRequest {
+            argv,
+            program: None,
+            cwd,
+            input: input.into(),
+            variables,
+        },
+        merged,
         stdout,
         stderr,
+        decoding,
     })
+}
+
+impl Prepared {
+    /// Runs the program to its end.
+    fn execute(&self, i: &mut Interpreter) -> Result<RunResult, Exception> {
+        let result = with_environment(i, |e| e.run(&self.request))?;
+        // The program may have written any file an open handle holds.
+        if let Some(host) = i.host_as::<crate::library::python_host::PythonHost>() {
+            host.changes.ran();
+        }
+        result.map_err(|e| os_error(i, &e, self.request.argv.first().map_or("", |s| s)))
+    }
+
+    /// Sends what the program wrote where it goes.
+    fn deliver(self, i: &mut Interpreter, result: RunResult) -> Result<Done, Exception> {
+        let RunResult {
+            status,
+            stdout: mut out,
+            stderr: mut err,
+        } = result;
+        if self.merged {
+            out.append(&mut err);
+        }
+        let stdout = deliver(i, self.stdout, out, false, self.decoding.as_ref())?;
+        let stderr = if self.merged {
+            Value::None
+        } else {
+            deliver(i, self.stderr, err, true, self.decoding.as_ref())?
+        };
+        Ok(Done {
+            args: self.args,
+            status,
+            stdout,
+            stderr,
+        })
+    }
 }
 
 /// Sends a stream where it goes; what was captured, or `None`. Captured
@@ -315,10 +385,157 @@ fn deliver(
     }
 }
 
-/// `Popen`: the program runs to completion when made; its piped output is
-/// there to read, and `communicate` and `wait` give what it did.
+/// `Popen`: the program runs to completion when made, unless its input is
+/// a pipe: then it runs when `communicate` gives that input (or `wait` or
+/// `poll` gives none), in the directory and with the environment there
+/// were when it was made. Its piped output is there to read once it has
+/// run, and `communicate` and `wait` give what it did.
 fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let done = launch(i, &a)?;
+    let object = Rc::new(RefCell::new(Map::new()));
+    let piped_input = matches!(a.keyword("stdin"), Some(Value::Int(PIPE)));
+    let mut prepared = prepare(i, &a)?;
+    let decoding = prepared.decoding.clone();
+    let ran = if piped_input {
+        // It runs later where it would have run now.
+        let here = with_environment(i, |e| e.current_dir())?;
+        prepared.request.cwd = Some(match prepared.request.cwd.take() {
+            Some(cwd) if cwd.starts_with('/') => cwd,
+            Some(cwd) => format!("{here}/{cwd}"),
+            None => here,
+        });
+        let mut m = object.borrow_mut();
+        m.insert_str("args", prepared.args.clone());
+        for name in ["returncode", "stdout", "stderr"] {
+            m.insert_str(name, Value::None);
+        }
+        Ran::Pending(Box::new(prepared))
+    } else {
+        let result = prepared.execute(i)?;
+        let done = prepared.deliver(i, result)?;
+        finish(&object, done)
+    };
+    let ran = Rc::new(RefCell::new(ran));
+    let written = Rc::new(RefCell::new(Vec::<Value>::new()));
+    // The program's object holds these functions, so they hold it weakly.
+    let finished = {
+        let ran = ran.clone();
+        let written = written.clone();
+        let object = Rc::downgrade(&object);
+        let decoding = decoding.clone();
+        move |i: &mut Interpreter, input: Option<Value>| -> Result<(Value, Value, i32), Exception> {
+            if let Ran::Done(out, err, status) = &*ran.borrow() {
+                return Ok((out.clone(), err.clone(), *status));
+            }
+            // What was written to its `stdin` comes before what
+            // `communicate` gives, which is encoded on its own, as CPython
+            // encodes it (with a byte-order mark of its own).
+            let pieces = written.borrow().clone();
+            let mut given = joined_input(i, &pieces, decoding.as_ref())?;
+            // Empty input is not written at all, as in CPython.
+            if let Some(input) = input.filter(Value::truthy) {
+                given.extend(joined_input(i, &[input], decoding.as_ref())?);
+            }
+            let input = given;
+            let nothing = Ran::Done(Value::None, Value::None, 0);
+            let Ran::Pending(mut prepared) = std::mem::replace(&mut *ran.borrow_mut(), nothing)
+            else {
+                unreachable!("a program that has run was returned above")
+            };
+            written.borrow_mut().clear();
+            prepared.request.input = Some(input).into();
+            let result = match prepared.execute(i) {
+                Ok(result) => result,
+                // It did not run, and may yet.
+                Err(e) => {
+                    *ran.borrow_mut() = Ran::Pending(prepared);
+                    return Err(e);
+                }
+            };
+            // It has run, whatever becomes of its output: it never runs
+            // again.
+            let status = result.status;
+            *ran.borrow_mut() = Ran::Done(Value::None, Value::None, status);
+            let object = object.upgrade();
+            if let Some(object) = &object {
+                object
+                    .borrow_mut()
+                    .insert_str("returncode", Value::Int(status.into()));
+            }
+            let done = prepared.deliver(i, result)?;
+            let done = match &object {
+                Some(object) => finish(object, done),
+                None => Ran::Done(done.stdout, done.stderr, done.status),
+            };
+            let Ran::Done(out, err, status) = &done else {
+                unreachable!("a program that ran is done")
+            };
+            let result = (out.clone(), err.clone(), *status);
+            *ran.borrow_mut() = done;
+            Ok(result)
+        }
+    };
+    let finished = Rc::new(finished);
+    let mut m = object.borrow_mut();
+    m.insert_str("pid", Value::Int(1));
+    let run = finished.clone();
+    m.insert_str(
+        "communicate",
+        native("communicate", move |i, a| {
+            let input = match a.positional.first().or_else(|| a.keyword("input")) {
+                None | Some(Value::None) => None,
+                Some(v) => Some(v.clone()),
+            };
+            let (out, err, _) = run(i, input)?;
+            Ok(Value::tuple(vec![out, err]))
+        }),
+    );
+    for name in ["wait", "poll"] {
+        let run = finished.clone();
+        m.insert_str(
+            name,
+            native(name, move |i, _| Ok(Value::Int(run(i, None)?.2.into()))),
+        );
+    }
+    for name in ["kill", "terminate"] {
+        m.insert_str(name, native(name, |_, _| Ok(Value::None)));
+    }
+    if piped_input {
+        // Its input pipe: what is written is the program's input, and
+        // closing it runs the program, whose output is then there to read.
+        let mut pipe = Map::new();
+        pipe.insert_str(
+            "write",
+            native("write", move |i, a| {
+                let data = arg(i, &a, 0, "data")?;
+                // What cannot be encoded fails here, where it was written.
+                input_bytes(i, &data, decoding.as_ref())?;
+                // As a file says: the characters of text, the bytes of bytes.
+                let count = match &data {
+                    Value::Str(s) => s.chars().count(),
+                    Value::Bytes(b) => b.len(),
+                    other => text(i, other)?.len(),
+                };
+                written.borrow_mut().push(data);
+                Ok(Value::Int(count as i128))
+            }),
+        );
+        pipe.insert_str("flush", native("flush", |_, _| Ok(Value::None)));
+        let run = finished.clone();
+        pipe.insert_str(
+            "close",
+            native("close", move |i, _| {
+                run(i, None)?;
+                Ok(Value::None)
+            }),
+        );
+        m.insert_str("stdin", Value::map(pipe));
+    }
+    drop(m);
+    Ok(Value::Map(object))
+}
+
+/// Puts on a `Popen` what its program did.
+fn finish(object: &Rc<RefCell<Map>>, done: Done) -> Ran {
     let pipe = |binary: bool, buffer: String| {
         Value::Opaque(Rc::new(PyFile {
             path: "<pipe>".into(),
@@ -355,28 +572,13 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
         Value::Bytes(b) => pipe(true, b.iter().map(|&c| char::from(c)).collect()),
         _ => Value::None,
     };
-    let mut m = Map::new();
-    m.insert_str("args", done.args.clone());
+    let mut m = object.borrow_mut();
+    m.insert_str("args", done.args);
     m.insert_str("returncode", Value::Int(done.status.into()));
-    m.insert_str("pid", Value::Int(1));
     m.insert_str("stdout", reader(&done.stdout));
     m.insert_str("stderr", reader(&done.stderr));
-    m.insert_str("stdin", Value::None);
-    let (out, err, status) = (done.stdout, done.stderr, done.status);
-    m.insert_str(
-        "communicate",
-        native("communicate", move |_, _| {
-            Ok(Value::tuple(vec![out.clone(), err.clone()]))
-        }),
-    );
-    for name in ["wait", "poll"] {
-        m.insert_str(
-            name,
-            native(name, move |_, _| Ok(Value::Int(status.into()))),
-        );
+    if m.get_str("stdin").is_none() {
+        m.insert_str("stdin", Value::None);
     }
-    for name in ["kill", "terminate"] {
-        m.insert_str(name, native(name, |_, _| Ok(Value::None)));
-    }
-    Ok(Value::map(m))
+    Ran::Done(done.stdout, done.stderr, done.status)
 }

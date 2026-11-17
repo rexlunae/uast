@@ -56,6 +56,9 @@ pub(crate) enum PointerUse {
     /// Passes what a field of what it reaches owns as the argument at
     /// `index` of a call of `callee`.
     Lend { callee: String, index: usize },
+    /// Passes it, whole, to a function that reads its elements up to
+    /// the first zero and gives how many came before.
+    Measure,
     /// Compares it with the null pointer.
     NullTest,
     /// Assigns the variable what a call of a function that resizes gives

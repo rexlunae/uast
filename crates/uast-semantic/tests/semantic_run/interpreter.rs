@@ -54,7 +54,7 @@ fn initial(program: &Program, value: &Expression, at: u64, memory: &mut HashMap<
                 initial(program, element, at + index * size, memory);
             }
         }
-        ExpressionKind::Zero(_) => {}
+        ExpressionKind::Zero(_) | ExpressionKind::Text { .. } => {}
         other => panic!("no initial value {other:?} in a translation"),
     }
 }
@@ -269,6 +269,8 @@ impl<'a> Interpreter<'a> {
             | ExpressionKind::Own { .. }
             | ExpressionKind::Repeat { .. }
             | ExpressionKind::Resize { .. }
+            | ExpressionKind::Text { .. }
+            | ExpressionKind::Measure { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

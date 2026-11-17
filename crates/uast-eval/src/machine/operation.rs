@@ -62,6 +62,10 @@ pub(crate) enum Operation {
     Element,
     /// A new block of a count of elements, each one value.
     Repeat,
+    /// How many elements of a size, from an address, come before the
+    /// first that is zero, within the block the address lies in and
+    /// within a count of elements when one is given.
+    Measure,
     /// Moves a run to a new block of a count of elements, held as the old
     /// one was, which ends: the elements both have are kept, and each new
     /// one is one value.
@@ -168,6 +172,7 @@ impl Operation {
         Self::Index,
         Self::Element,
         Self::Repeat,
+        Self::Measure,
         Self::Resize,
         Self::Enter,
         Self::Depth,
@@ -231,6 +236,7 @@ impl Operation {
             Self::Index => "index",
             Self::Element => "element",
             Self::Repeat => "repeat",
+            Self::Measure => "measure",
             Self::Resize => "resize",
             Self::Enter => "enter",
             Self::Depth => "depth",

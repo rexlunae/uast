@@ -1,0 +1,237 @@
+enumerate True True True True
+zip True True True True
+map True True True True
+filter True True True True
+True True True True
+True False False True True
+len zip TypeError object of type 'zip' has no len()
+len map TypeError object of type 'map' has no len()
+len filter TypeError object of type 'filter' has no len()
+len enumerate TypeError object of type 'enumerate' has no len()
+index zip TypeError 'zip' object is not subscriptable
+index map TypeError 'map' object is not subscriptable
+index enumerate TypeError 'enumerate' object is not subscriptable
+index filter TypeError 'filter' object is not subscriptable
+[('m', 1), ('m', 2), ('m', 3)] 1 [('m', 1), ('m', 2), ('m', 3)] [2, 3] [] [('m', 1), ('m', 2), ('m', 3)]
+1 [('f', 0), ('f', 1), ('f', 0), ('f', 2)] 2 [('f', 0), ('f', 1), ('f', 0), ('f', 2)] none none
+(5, 'a') [(6, 'b'), (7, 'c')] [] none
+('a', 1) [('b', 2)] []
+next done StopIteration 
+next map done StopIteration 
+next filter done StopIteration 
+next enumerate done StopIteration 
+[(0, 'a'), (1, 'b'), (2, 'c')] [('a', 0), ('b', 1), ('c', 2)]
+[0, 1, 4, 9, 16]
+[0, 3, 6, 9]
+[(10, 0), (11, 1), (12, 2)]
+11 1
+True False
+True
+0 x 1 y 2 z 
+[(1, 'x'), (2, 'y')] [] []
+[('x', 1), ('y', 2)] [] [3]
+[(1, 'x'), (2, 'y')] [] []
+[(1, 2), (3, 4)] [('a', 'b', 'c'), ('d', 'e', 'f')]
+strict even [('a', 1), ('b', 2)]
+strict short 2 ValueError zip() argument 2 is shorter than argument 1
+strict long 2 ValueError zip() argument 2 is longer than argument 1
+strict short 3 ValueError zip() argument 3 is shorter than arguments 1-2
+strict long 3 ValueError zip() argument 3 is longer than arguments 1-2
+strict long 2 of 3 ValueError zip() argument 2 is longer than argument 1
+strict one [('a',), ('b',)]
+strict none []
+strict false [('a', 1)]
+strict odd [('a', 1)]
+[] [('a',), ('b',)] [('a', 'c', 'e'), ('b', 'd', 'f')]
+[8, 9] ['A', 'B'] [1, 2]
+[1, 'a', [0]] ['1', '2']
+['a', 'c'] [] [(-1, 'a'), (0, 'b')]
+[(3, 'a'), (4, 'b')] [(0, 'a'), (1, 'b')]
+{'a': 1, 'b': 2} {0: 'a', 1: 'b'} [(1, 'b'), (2, 'a')]
+3 6 1,2
+1 2 ['1', '2'] (('a', 'c'), ('b', 'd'))
+[(0, 'a', 'c'), (1, 'b', 'd')]
+[(1, 2), ('a', 'b')] (['a', 'c'], ['b', 'd'])
+[0, 1] [('1', 3), ('2', 4)]
+True [(0, ('a', 97)), (1, ('b', 98))]
+zip int TypeError 'int' object is not iterable
+zip second int TypeError 'int' object is not iterable
+enumerate int TypeError 'int' object is not iterable
+map int TypeError 'int' object is not iterable
+filter int TypeError 'int' object is not iterable
+map one TypeError map() must have at least two arguments.
+map none TypeError map() must have at least two arguments.
+filter one TypeError filter expected 2 arguments, got 1
+enumerate none TypeError enumerate() missing required argument 'iterable'
+enumerate start TypeError 'str' object cannot be interpreted as an integer
+enumerate float TypeError 'float' object cannot be interpreted as an integer
+map not callable TypeError 'int' object is not callable
+filter not callable TypeError 'int' object is not callable
+map raises ZeroDivisionError integer division or modulo by zero
+zip word TypeError zip() takes at most 1 keyword argument (2 given)
+1
+map source raises KeyError 'k'
+map after none
+1
+map function raises ZeroDivisionError integer division or modulo by zero
+0 none
+[(7, 'a')] [(1, 'a')]
+4 True True
+3 2
+[1] 1 none
+none []
+[] []
+3
+['two', 'one'] []
+['c', 'b', 'a']
+[2, 3, 9] [9, 3, 1, 2]
+[] [1] [1, 2] True
+[3, 2, 1] ['c', 'b', 'a'] [98, 97] [3, 2, 1, 0]
+['b', 'a'] ['b', 'a'] [2, 1] [('b', 2), ('a', 1)]
+cba (1,) [] [7, 4, 1]
+2 1 none True
+['b', 'a'] [3, 2, 1]
+[99, 98, 97] [98, 97]
+['o', 'w', 'n'] 5
+refuses TypeError 'Refuses' object is not reversible
+[2, 1, 0] 20 [2, 1, 0] [10, 0] [2, 1, 0] [] [2, 1, 0] reversed True
+[2] [2, 1] [] [2, 1]
+only len TypeError 'OnlyLen' object is not reversible
+only item TypeError object of type 'OnlyItem' has no len()
+[3, 2, 1] ['mine'] ['b', 'a'] [2, 1]
+set TypeError 'set' object is not reversible
+frozenset TypeError 'frozenset' object is not reversible
+generator TypeError 'generator' object is not reversible
+zip TypeError 'zip' object is not reversible
+map TypeError 'map' object is not reversible
+enumerate TypeError 'enumerate' object is not reversible
+int TypeError 'int' object is not reversible
+none TypeError 'NoneType' object is not reversible
+function TypeError 'builtin_function_or_method' object is not reversible
+set list [0, 1, 2, 3] 4
+set iter [0, 1, 2, 3] 4
+frozenset list [0, 1, 2, 3] 4
+frozenset iter [0, 1, 2, 3] 4
+set.update list [0, 1, 2, 3] 4
+set.update iter [0, 1, 2, 3] 4
+set.union list [0, 1, 2, 3] 4
+set.union iter [0, 1, 2, 3] 4
+set.intersection list [] 4
+set.intersection iter [] 4
+set.difference list [] 4
+set.difference iter [] 4
+set.issuperset list False 2
+set.issuperset iter False 2
+set.isdisjoint list True 4
+set.isdisjoint iter True 4
+dict.fromkeys list [0, 1, 2, 3] 4
+dict.fromkeys iter [0, 1, 2, 3] 4
+dict pairs list [0, 1, 2, 3] 4
+dict pairs iter [0, 1, 2, 3] 4
+any list False 4
+any iter False 4
+all list True 4
+all iter True 4
+sum list 6 4
+sum iter 6 4
+min list 0 1
+min iter 0 1
+max list 0 1
+max iter 0 1
+min key list 0 4
+min key iter 0 4
+max key list 3 4
+max key iter 3 4
+sorted list [G0] 1
+sorted iter [G0] 1
+sorted key list [G0] 2
+sorted key iter [G0] 2
+list list [G0] 1
+list iter [G0] 1
+tuple list (G0,) 1
+tuple iter (G0,) 1
+bytes list b'\x00\x01\x02\x03' 4
+bytes iter b'\x00\x01\x02\x03' 4
+bytearray list bytearray(b'\x00\x01\x02\x03') 4
+bytearray iter bytearray(b'\x00\x01\x02\x03') 4
+in list False 1
+in iter False 1
+count list 0 1
+count iter None 1
+filter list [G0, G1, G2, G3] 4
+filter iter [G0, G1, G2, G3] 4
+map list [0, 1, 2, 3] 4
+map iter [0, 1, 2, 3] 4
+enumerate list [(0, 0), (1, 1), (2, 2), (3, 3)] 4
+enumerate iter [(0, 0), (1, 1), (2, 2), (3, 3)] 4
+zip list [0, 1, 2, 3] 4
+zip iter [0, 1, 2, 3] 4
+reduce list 6 4
+reduce iter 6 4
+unpack list [0] 2
+unpack iter [0] 2
+extend list 1 1
+extend iter 1 1
+join list 0 1
+join iter 0 1
+dict update list [0, 1, 2, 3] 4
+dict update iter [0, 1, 2, 3] 4
+rev neg ValueError __len__() should return >= 0
+rev str len TypeError 'str' object cannot be interpreted as an integer
+rev float len TypeError 'float' object cannot be interpreted as an integer
+rev bool len [0]
+rev index len [1, 0]
+rev big OverflowError cannot fit 'int' into an index-sized integer
+rev ok [2, 1, 0]
+len neg ValueError __len__() should return >= 0
+in map True
+in filter True
+in zip True
+in enumerate False
+list in map True
+in reversed True
+in iter True
+in gen True
+dict in map True
+in list True
+in set TypeError unhashable type: 'X'
+enum twice TypeError 'iterable' is an invalid keyword argument for enumerate()
+enum start twice TypeError enumerate() takes at most 2 arguments (3 given)
+enum kw both [(1, 'a'), (2, 'b')]
+enum none TypeError enumerate() missing required argument 'iterable'
+enum start only TypeError 'start' is an invalid keyword argument for enumerate()
+enum 3 TypeError enumerate() takes at most 2 arguments (3 given)
+enum bad start TypeError 'str' object cannot be interpreted as an integer
+enum float start TypeError 'float' object cannot be interpreted as an integer
+map 0 0
+map stop default 'end'
+map after 2
+map list [0]
+filter 0 2
+filter stop default 'end'
+filter after 3
+filter for [2]
+filter truth [1]
+filter truth next 'end'
+zip of map [(0, 'a')]
+enumerate of map [(0, 0)]
+in map stop False
+any stop False
+sum stop 0
+set stop {0}
+dict stop {0: 0}
+max stop 0
+sorted stop [0, 2]
+join stop '0'
+yield from stop [0]
+for in gen stop [0]
+gen raising stop RuntimeError generator raised StopIteration
+map over gen raising RuntimeError generator raised StopIteration
+min key stop StopIteration 
+sorted key stop StopIteration 
+map over It []
+unpack stop TypeError <lambda>.<locals>.<lambda>() missing 2 required positional arguments: 'b' and 'c'
+map keyerror KeyError 1
+int in gen True
+gen partial (True, [3])
+not in gen True

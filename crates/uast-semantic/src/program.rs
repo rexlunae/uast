@@ -52,7 +52,9 @@ impl Program {
                     .any(|field| holds(program, field.value_type, depth)),
                 (
                     ValueType::Aggregate(_),
-                    Some(TypeDefinition::Array { element, .. } | TypeDefinition::Run { element }),
+                    Some(
+                        TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. },
+                    ),
                 ) => holds(program, *element, depth),
                 _ => false,
             }

@@ -27,4 +27,9 @@ pub struct Claims {
     /// What the functions the program calls but does not define do with
     /// memory, by name.
     pub roles: BTreeMap<String, MemoryRole>,
+    /// The globals the source language does not let the program write,
+    /// by name: reading one, through any address, reads its initial
+    /// value. A string literal's array in C is one.
+    #[serde(default)]
+    pub constants: BTreeSet<String>,
 }

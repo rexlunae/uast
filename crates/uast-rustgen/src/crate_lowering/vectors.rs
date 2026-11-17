@@ -698,7 +698,7 @@ impl Lowerer<'_> {
                     *lane = bit_field(&whole, index as u64 * u64::from(bits), bits);
                 }
             }
-            K::Zero(_) => {}
+            K::Zero(_) | K::Text { .. } => {}
             K::Array { elements, .. } => {
                 for (index, element) in elements {
                     let Some(lane) = usize::try_from(*index)

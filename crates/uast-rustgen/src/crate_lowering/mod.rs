@@ -189,6 +189,19 @@ pub(crate) fn scoped(path: &[&str]) -> S {
     node
 }
 
+/// `path::Name` for a type reached by a path of identifiers.
+pub(crate) fn scoped_type(path: &[&str]) -> S {
+    let (name, before) = path.split_last().expect("a type has a name");
+    S::node(
+        "scoped_type_identifier",
+        vec![
+            scoped(before).at("path"),
+            tok("::"),
+            S::leaf("type_identifier", *name).at("name"),
+        ],
+    )
+}
+
 pub(crate) fn call(function: S, args: Vec<S>) -> S {
     S::node(
         "call_expression",
@@ -282,12 +295,13 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             }
             K::New { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Sequence { elements, .. } => elements.iter().any(|v| expression(v, u)),
-            K::Literal(_) | K::Name(_) | K::Zero(_) => false,
+            K::Literal(_) | K::Name(_) | K::Zero(_) | K::Text { .. } => false,
             K::Field { value, .. } => expression(value, u),
             K::Index { value, index } => expression(value, u) || expression(index, u),
             K::Record { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Array { elements, .. } => elements.iter().any(|(_, v)| expression(v, u)),
-            K::Address(place) | K::Move { place } | K::Borrow { place, .. } => place.path.iter().any(|step| {
+            K::Address(place) | K::Measure { place, .. }
+        | K::Move { place } | K::Borrow { place, .. } => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),
             // `check` rejects dynamic expressions before lowering; assume the worst.

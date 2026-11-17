@@ -219,6 +219,25 @@ pub enum ExpressionKind {
         count: Box<Expression>,
         value: Box<Expression>,
     },
+    /// A reference, good for as long as the program runs, to a run that
+    /// is never written and holds `bytes` as elements of 8 bits and then
+    /// a zero: `value_type` is a borrow that does not write of such a
+    /// [`Run`](crate::TypeDefinition::Run), one that is terminated only
+    /// when no byte of `bytes` is zero. It is what a string literal is in
+    /// C, and a string constant in Pascal or Go passed where its bytes
+    /// are read.
+    Text {
+        bytes: Vec<u8>,
+        value_type: ValueType,
+    },
+    /// How many elements of the run or array `place`, of fixed integers,
+    /// come before its first zero, as a `value_type` (a fixed integer).
+    /// With no zero among them the program stops. It is what `strlen` is
+    /// in C and `StrLen` in Pascal.
+    Measure {
+        place: Place,
+        value_type: ValueType,
+    },
     /// The owner the variable `place` holds, taken out of it: the variable
     /// holds nothing after, and is not used again. Evaluated for nothing
     /// else, it ends the life of the value there: what a release is in C

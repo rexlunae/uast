@@ -204,6 +204,8 @@ impl<'a> Simplifier<'a> {
             ExpressionKind::Resize { .. } => Some(ValueType::Unit),
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
+            | ExpressionKind::Text { .. }
+            | ExpressionKind::Measure { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Target { .. } => None,
             ExpressionKind::Bound { .. } => Some(ValueType::Boolean),
@@ -346,6 +348,8 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Own { .. }
             | ExpressionKind::Repeat { .. }
             | ExpressionKind::Resize { .. }
+            | ExpressionKind::Text { .. }
+            | ExpressionKind::Measure { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

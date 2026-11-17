@@ -107,12 +107,12 @@ fn write_json(
                 markers.pop();
                 return Ok(());
             }
+            let class = class_name(i, other);
             return Err(raise(
                 i,
                 "TypeError",
                 vec![Value::str(format!(
-                    "Object of type {} is not JSON serializable",
-                    class_name(other)
+                    "Object of type {class} is not JSON serializable"
                 ))],
             ));
         }
@@ -174,10 +174,10 @@ fn close(depth: usize, options: &Options, out: &mut String) {
 }
 
 /// The name of the class of `v`, as CPython's errors give it.
-fn class_name(v: &Value) -> String {
+fn class_name(i: &mut Interpreter, v: &Value) -> String {
     match v {
         Value::Object(o) => o.class.name.to_string(),
-        _ => v.kind_name().to_string(),
+        _ => crate::library::sys_module::class_name(i, v),
     }
 }
 
@@ -218,12 +218,12 @@ fn key_text(
         // The class named is the key's own, a subclass of bytes or tuple
         // included.
         _ => {
+            let class = class_name(i, k);
             return Err(raise(
                 i,
                 "TypeError",
                 vec![Value::str(format!(
-                    "keys must be str, int, float, bool or None, not {}",
-                    class_name(k)
+                    "keys must be str, int, float, bool or None, not {class}"
                 ))],
             ));
         }
