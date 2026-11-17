@@ -26,6 +26,11 @@ pub(crate) fn not(e: Expression) -> Expression {
     )
 }
 
+/// What a label of the function is named in its body.
+fn label_binding(label: &str) -> String {
+    format!("{label}__label")
+}
+
 /// `while true` with a label.
 pub(crate) fn forever(label: &str, body: Vec<Statement>) -> Statement {
     Statement::While {
@@ -122,7 +127,25 @@ impl Body<'_, '_> {
                 self.pos = self.find_from(";", at, self.end)? + 1;
                 Ok(())
             }
-            "goto" | "try" | "asm" | "__asm__" | "co_return" | "co_yield" => {
+            "goto" => {
+                if !self.p.sema.tokens[at + 1].is_identifier() {
+                    return Err(self.unsupported(at, "a computed goto"));
+                }
+                self.pos = at + 2;
+                self.expect(";")?;
+                // The objects a goto leaves would need destroying, and a
+                // forward one cannot know which it leaves.
+                if self.scopes.iter().any(|s| !s.cleanups.is_empty()) {
+                    return Err(
+                        self.unsupported(at, "a goto out of a scope with objects to destroy")
+                    );
+                }
+                out.push(Statement::Goto {
+                    label: label_binding(self.text(at + 1)),
+                });
+                Ok(())
+            }
+            "try" | "asm" | "__asm__" | "co_return" | "co_yield" => {
                 Err(self.unsupported(at, &format!("`{}`", self.peek())))
             }
             "case" | "default" => Err(LowerError::at(at, "a case label outside a switch's body")),
@@ -137,7 +160,15 @@ impl Body<'_, '_> {
             }
             _ => {
                 if self.peek_at(1) == ":" && self.p.sema.tokens[at].is_identifier() {
-                    return Err(self.unsupported(at, "a label"));
+                    out.push(Statement::Label {
+                        name: label_binding(self.text(at)),
+                    });
+                    self.pos = at + 2;
+                    // A label may end a block.
+                    if self.pos < self.end && self.peek() != "}" {
+                        self.statement(out)?;
+                    }
+                    return Ok(());
                 }
                 if self.is_declaration()? {
                     return self.declaration(out);
