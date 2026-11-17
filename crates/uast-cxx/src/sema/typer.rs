@@ -199,18 +199,31 @@ impl Sema {
         element: TypeId,
         items: &[Tokens],
         widths: &[u64],
-    ) -> u64 {
+    ) -> Option<u64> {
         let c = self.canonical(element);
         let u = self.unqualified(c);
         if !matches!(self.ty(u), Type::ConstantArray { .. }) {
-            return widths.iter().sum();
+            return Some(widths.iter().sum());
         }
+        // Each item as many times as it stands for: a pack expansion's
+        // elements, none for an empty pack.
+        let flat: Vec<Tokens> = items
+            .iter()
+            .zip(widths)
+            .flat_map(|(r, &w)| std::iter::repeat_n(r.clone(), w as usize))
+            .collect();
         let (mut i, mut n) = (0, 0);
-        while i < items.len() {
-            self.elided_consume(element, items, &mut i);
+        while i < flat.len() {
+            let before = i;
+            self.elided_consume(element, &flat, &mut i);
+            // An element that takes no item, `int[][0]` from `{1}`: the
+            // list has more initializers than the array takes.
+            if i == before {
+                return None;
+            }
             n += 1;
         }
-        n
+        Some(n)
     }
 
     /// Moves `i` past the items one `t` takes from a brace-elided list.
@@ -288,7 +301,7 @@ impl Sema {
                     .filter(|item| !item.is_empty())
                     .collect();
                 let widths = vec![1; items.len()];
-                self.elided_count(element, &items, &widths)
+                self.elided_count(element, &items, &widths)?
             }
             None if init
                 .clone()

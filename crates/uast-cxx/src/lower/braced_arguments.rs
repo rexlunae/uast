@@ -85,7 +85,13 @@ impl Body<'_, '_> {
                 // `T[]` takes the list's length.
                 Type::IncompleteArray(element) => {
                     let widths = self.expanded_widths(&items)?;
-                    let size = self.p.sema.elided_count(element, &items, &widths);
+                    let size = self
+                        .p
+                        .sema
+                        .elided_count(element, &items, &widths)
+                        .ok_or_else(|| {
+                            LowerError::at(at, "more initializers than the array has elements")
+                        })?;
                     self.p.sema.intern(Type::ConstantArray { element, size })
                 }
                 _ => t,

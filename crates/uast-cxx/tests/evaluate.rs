@@ -4213,6 +4213,30 @@ int main() {
     );
 }
 
+/// A pack expansion stands for its elements in a brace-elided list, an
+/// empty one for none.
+#[test]
+fn an_array_s_bound_counts_a_pack_s_elements() {
+    same(
+        "array_bound_pack_elision",
+        r#"
+template <int... N> int rows() {
+    int a[][2] = { { 1, 2 }, N... };
+    return sizeof(a) / sizeof(a[0]) * 10 + a[0][1];
+}
+int main() { return rows<>() + rows<3, 4, 5>() * 3; }
+"#,
+    );
+}
+
+/// An element that takes no initializer, `int[][0]` from `{1}`, leaves
+/// the list more initializers than the array has.
+#[test]
+fn an_array_of_empty_rows_takes_no_initializer() {
+    let got = evaluated("int main() { int a[][0] = { 1 }; return sizeof(a); }");
+    assert!(got.is_err(), "{got:?}");
+}
+
 /// A constant function's parameter hides a function of its name, even
 /// when it is called in parentheses: `(comp)(0)`.
 #[test]

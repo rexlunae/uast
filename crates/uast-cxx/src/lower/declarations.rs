@@ -822,7 +822,12 @@ impl Body<'_, '_> {
         match init {
             Init::Braced(items) => {
                 let widths = self.expanded_widths(items)?;
-                Ok(self.p.sema.elided_count(element, items, &widths))
+                self.p
+                    .sema
+                    .elided_count(element, items, &widths)
+                    .ok_or_else(|| {
+                        LowerError::at(at, "more initializers than the array has elements")
+                    })
             }
             // A string literal, or adjacent ones, which are one.
             Init::Expression(r)
@@ -1265,11 +1270,19 @@ impl Body<'_, '_> {
     ) -> Result<()> {
         let c = self.p.sema.canonical(t);
         let u = self.p.sema.unqualified(c);
-        if let Init::Expression(r) = &init
-            && let Type::ConstantArray { element, size } = self.p.sema.ty(u).clone()
-            && !self.p.sema.string_for_array(r.clone(), element)
-        {
-            return self.initialize_elided_array(target, element, size, init, items, at, out);
+        if let Type::ConstantArray { element, size } = self.p.sema.ty(u).clone() {
+            let elided = match &init {
+                Init::Expression(r) => !self.p.sema.string_for_array(r.clone(), element),
+                // A pack's element, `N...`: a scalar begins the elements.
+                Init::Operand(Operand::Value(_, t) | Operand::Object(_, t, _), _) => {
+                    let c = self.p.sema.canonical(*t);
+                    !matches!(self.p.sema.ty(c), Type::ConstantArray { .. })
+                }
+                _ => false,
+            };
+            if elided {
+                return self.initialize_elided_array(target, element, size, init, items, at, out);
+            }
         }
         self.initialize(target, t, init, at, out)
     }
