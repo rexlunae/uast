@@ -187,6 +187,8 @@ int main(int argc, char** argv) {
     if (fd < 0) return 11;
     write(fd, buffer, n);
     close(fd);
+    // An empty path is no file, not the directory.
+    if (open("", 0) >= 0 || *__errno_location() != 2) return 12;
     printf("copied %ld\n", n);
     return 0;
 }

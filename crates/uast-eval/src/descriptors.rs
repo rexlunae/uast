@@ -81,7 +81,10 @@ impl Descriptors {
     /// `errno`.
     pub fn open(&mut self, path: &[u8], flags: i32, mode: u32) -> Result<i32, i32> {
         let path = match (path_of(path)?, &self.directory) {
-            (path, Some(directory)) if path.is_relative() => directory.join(path),
+            // An empty path names no file, wherever it is opened from.
+            (path, Some(directory)) if path.is_relative() && !path.as_os_str().is_empty() => {
+                directory.join(path)
+            }
             (path, _) => path,
         };
         let read_only = !matches!(flags & flags::ACCESS, flags::WRITE_ONLY | flags::READ_WRITE);
