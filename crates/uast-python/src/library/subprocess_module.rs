@@ -193,8 +193,8 @@ fn input_bytes(
 }
 
 /// What a program is given to read, from what was written to it in
-/// turn: text written in pieces is encoded as one, so that an encoding
-/// that starts with a byte-order mark gives one.
+/// turn: text written in pieces is encoded as one stream, so that an
+/// encoding that starts with a byte-order mark gives one.
 fn joined_input(
     i: &mut Interpreter,
     pieces: &[Value],
@@ -204,6 +204,10 @@ fn joined_input(
         let mut whole = String::new();
         for piece in pieces {
             whole.push_str(&text(i, piece)?);
+        }
+        // Nothing written is nothing, not a byte-order mark alone.
+        if whole.is_empty() {
+            return Ok(vec![]);
         }
         return input_bytes(i, &Value::str(whole), decoding);
     }
@@ -429,10 +433,14 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
                 return Ok((out.clone(), err.clone(), *status));
             }
             // What was written to its `stdin` comes before what
-            // `communicate` gives.
-            let mut pieces = written.borrow().clone();
-            pieces.extend(input);
-            let input = joined_input(i, &pieces, decoding.as_ref())?;
+            // `communicate` gives, which is encoded on its own, as CPython
+            // encodes it (with a byte-order mark of its own).
+            let pieces = written.borrow().clone();
+            let mut given = joined_input(i, &pieces, decoding.as_ref())?;
+            if let Some(input) = input {
+                given.extend(joined_input(i, &[input], decoding.as_ref())?);
+            }
+            let input = given;
             let nothing = Ran::Done(Value::None, Value::None, 0);
             let Ran::Pending(mut prepared) = std::mem::replace(&mut *ran.borrow_mut(), nothing)
             else {
@@ -504,6 +512,8 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             "write",
             native("write", move |i, a| {
                 let data = arg(i, &a, 0, "data")?;
+                // What cannot be encoded fails here, where it was written.
+                input_bytes(i, &data, decoding.as_ref())?;
                 // As a file says: the characters of text, the bytes of bytes.
                 let count = match &data {
                     Value::Str(s) => s.chars().count(),

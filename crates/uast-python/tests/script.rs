@@ -5745,11 +5745,23 @@ p.stdin.close()
 print(repr(p.stdout.read()))
 p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="latin-1")
 print(p.communicate("é")[0].split())
-# Text written in pieces is one stream: one byte-order mark.
+# Text written in pieces is one stream, with one byte-order mark;
+# what communicate gives is encoded on its own, as CPython does.
 p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8-sig")
 p.stdin.write("a")
 p.stdin.write("b")
 print(p.communicate("c")[0].split())
+# Nothing written is nothing, with no mark.
+p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8-sig")
+print(p.communicate("")[0].split())
+# What cannot be encoded fails where it is written.
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="ascii")
+try:
+    p.stdin.write("\u00e9")
+except UnicodeEncodeError:
+    print("unencodable")
+p.stdin.write("ok")
+print(p.communicate()[0])
 "#,
     )
     .unwrap();
@@ -5763,6 +5775,6 @@ print(p.communicate("c")[0].split())
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n['ef', 'bb', 'bf', '61', '62', '63']\n"
+        "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n['ef', 'bb', 'bf', '61', '62', 'ef', 'bb', 'bf', '63']\n[]\nunencodable\nok\n"
     );
 }
