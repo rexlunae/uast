@@ -191,6 +191,63 @@ impl ProgramLowering<'_> {
         external.then_some(())
     }
 
+    /// Whether a template argument names a class, enumeration or template
+    /// of the unit's own, at any depth: one reached only through an
+    /// anonymous namespace or a function. An unnamed class given a name by
+    /// a typedef is not, unless it is reached so.
+    pub(crate) fn arguments_unit_local(&mut self, args: &[crate::sema::Arg]) -> bool {
+        use crate::sema::Arg;
+        args.iter().any(|a| match a {
+            Arg::Type(t) => self.type_unit_local(*t),
+            Arg::Template(e) => self.unit_local(*e),
+            Arg::Pack(items) => self.arguments_unit_local(items),
+            _ => false,
+        })
+    }
+
+    /// [`arguments_unit_local`](Self::arguments_unit_local) for type `t`.
+    fn type_unit_local(&mut self, t: crate::sema::TypeId) -> bool {
+        use crate::sema::Type;
+        match self.sema.ty(t).clone() {
+            Type::Qualified { inner: t, .. }
+            | Type::Pointer(t)
+            | Type::LValueReference(t)
+            | Type::RValueReference(t)
+            | Type::ConstantArray { element: t, .. }
+            | Type::IncompleteArray(t)
+            | Type::Atomic(t)
+            | Type::Typedef { underlying: t, .. }
+            | Type::Elaborated { named: t, .. }
+            | Type::Substituted { replacement: t, .. } => self.type_unit_local(t),
+            Type::MemberPointer { class, pointee } => {
+                self.type_unit_local(class) || self.type_unit_local(pointee)
+            }
+            Type::Function {
+                result, parameters, ..
+            } => {
+                self.type_unit_local(result) || parameters.iter().any(|p| self.type_unit_local(*p))
+            }
+            Type::Record(e) => {
+                let arguments = match &self.sema.entity(e).kind {
+                    EntityKind::Record(r) => r.arguments.clone(),
+                    _ => None,
+                };
+                self.unit_local(e) || arguments.is_some_and(|args| self.arguments_unit_local(&args))
+            }
+            Type::Enum(e) => self.unit_local(e),
+            Type::Specialization {
+                template,
+                arguments,
+                aliased,
+            } => {
+                self.unit_local(template)
+                    || self.arguments_unit_local(&arguments)
+                    || aliased.is_some_and(|t| self.type_unit_local(t))
+            }
+            _ => false,
+        }
+    }
+
     /// The other declarations of namespace-scope variable `e` in its
     /// namespace.
     fn variable_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {

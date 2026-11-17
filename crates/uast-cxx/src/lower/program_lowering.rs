@@ -4,6 +4,7 @@ use std::rc::Rc;
 use uast_core::Span;
 use uast_semantic::{Program, Signedness, TypeDefinition, ValueType};
 
+use super::initial::Initial;
 use super::{Body, FunctionKey, LowerError, Lowered, Pending, PendingKind};
 use crate::sema::{Builtin, EntityId, EntityKind, Env, Sema, Type, TypeId};
 
@@ -701,10 +702,10 @@ impl<'s> ProgramLowering<'s> {
         // A specialization is one object in the program, whichever unit
         // names it, when its template has external linkage and no argument
         // names a type of the unit's own (a closure's, or one in an
-        // anonymous namespace).
+        // anonymous namespace or a function).
         let linkage = self
             .specialization_linkage(template)
-            .filter(|_| !spelling.contains("(lambda") && !spelling.contains("(anonymous"))
+            .filter(|_| !spelling.contains("(lambda") && !self.arguments_unit_local(arguments))
             .map(|_| format!("var {spelling}"));
         if let Some(linkage) = &linkage
             && let Some(name) = self.linked_globals.get(linkage).cloned()
@@ -825,17 +826,4 @@ impl<'s> ProgramLowering<'s> {
             Err(_) => Initial::Dynamic,
         }
     }
-}
-
-/// How a scalar global's initializer sets its value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Initial {
-    /// No initializer, or an empty one: zero.
-    Zero,
-    /// A constant.
-    Constant(i128),
-    /// A constant address, set before any other initializer runs.
-    Address,
-    /// Worked out when the program starts.
-    Dynamic,
 }

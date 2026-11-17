@@ -521,3 +521,43 @@ int read_other() { return own_slot<int> == 0 && hidden_slot<int> == 0; }
         ],
     );
 }
+
+/// An unnamed class a typedef names is the same type in every unit, so a
+/// variable template's specialization for it is one object; one in an
+/// anonymous namespace, even as a pointer, is each unit's own.
+#[test]
+fn a_specialization_for_a_typedef_named_class_is_shared() {
+    const HEADER: &str = r#"
+#pragma once
+typedef struct { int unused; } Tag;
+template <class T> int slot = 0;
+int bump_other();
+"#;
+    const FIRST: &str = r#"
+#include "tags.h"
+namespace { struct Local {}; }
+int main() {
+    slot<Tag> += 1;
+    slot<Local*> += 2;
+    int other = bump_other();
+    return slot<Tag> + slot<Local*> * 4 + other * 16;
+}
+"#;
+    const SECOND: &str = r#"
+#include "tags.h"
+namespace { struct Local {}; }
+int bump_other() {
+    slot<Tag> += 2;
+    slot<Local*> += 1;
+    return slot<Local*>;
+}
+"#;
+    same(
+        "typedef_named_specialization",
+        &[
+            ("tags.h", HEADER),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND),
+        ],
+    );
+}
