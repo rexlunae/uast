@@ -298,6 +298,9 @@ impl Lowerer<'_> {
             if let Some(members) = members.remove(&index) {
                 items.push(self.impl_item(index, members)?);
             }
+            if let Some(finalizer) = self.program.finalizer(TypeId(index as u32)) {
+                items.push(self.drop_item(index, &finalizer.function)?);
+            }
         }
         Ok(items)
     }

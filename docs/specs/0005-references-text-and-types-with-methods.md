@@ -816,7 +816,7 @@ shown to be UTF-8, and no element written singly unless the value
 written is shown to keep the run well-formed. That is a tranche of its
 own.
 
-### 2.4d Types with methods (tranche 5)
+### 2.4d Types with methods (tranche 5; members and finalizers of variables implemented)
 
 Nothing here is inferred: a frontend states which functions belong to
 which type, and the checker holds it to what it states. A function that
@@ -850,14 +850,29 @@ function neither assigns nor binds its name again; otherwise it stays
 an ordinary first parameter, and the function is still in the `impl`.
 
 **Finalizers.** A value of a type with a finalizer is not copied: like
-a record that holds an owner it has one holder and is moved. The
-finalizer runs once, when the holder's life ends: at the end of the
-scope of the variable that holds it (variables of one scope in the
-reverse of the order they were bound, after the value a `Return` gives
-is computed), and when what owns it is released. A frontend lowers a
-C++ destructor, a Swift `deinit` or a Rust `Drop` to it and does not
-call it itself. First built for values held by a variable that is never
-moved out of; a function with a jump to a label holds none.
+a record that holds an owner it has one holder (`Program::holds_owner`).
+The finalizer runs once, when the holder's life ends. A frontend lowers
+a C++ destructor, a Swift `deinit` or a Rust `Drop` to it and does not
+call it itself.
+
+Built so far: a value held by a variable of a function, from where it
+is made to the end of the variable's scope. The finalizers of a scope's
+variables run in the reverse of the order they were bound, at the end
+of the scope and before a `Return`, `Break` or `Continue` that leaves
+it, after the value a `Return` gives is computed. The checker refuses
+the rest, so that nothing ends a different number of times in the
+evaluator and in Rust: a value with a finalizer is made only as what a
+`Let` in a function binds or a `Return` gives (so one made for nothing,
+which Rust would end at once, is not written); it is not moved; its
+type is no field, element, parameter or global and nothing owns it; and
+a function with a label holds none. The evaluator writes the calls out
+before it runs the program (`uast-eval`, `machine::finalizers`). In
+Rust the finalizer is a method of the `impl` like any other, and
+`impl Drop for T { fn drop(&mut self) { self.name() } }` calls it.
+
+Not built: a value with a finalizer that is moved, passed by value,
+held in a field or an element, or owned (`Box<T>`, `Vec<T>`), where the
+finalizer must run when the holder is released or written over.
 
 **Base records.** A record whose first field is its base record states
 that with `Member`s of the base called on a borrow of that field; no new

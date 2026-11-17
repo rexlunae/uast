@@ -3601,3 +3601,305 @@ fn members_are_held_to_their_roles() {
         assert!(errors.contains(expected), "`{expected}` not in: {errors}");
     }
 }
+
+/// A program whose record `tag { id: i32 }` has a finalizer that adds
+/// its `id` as a digit to the global `log`. `run` gives the log after
+/// `body`, its own statements, has run and every variable it binds has
+/// ended.
+fn with_a_finalizer(body: Vec<Statement>) -> Program {
+    let tag = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(1));
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    Program {
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            function(
+                "tag_new",
+                &[("id", I32)],
+                tag,
+                vec![ret(e(ExpressionKind::Record {
+                    value_type: tag,
+                    fields: vec![("id".into(), name("id"))],
+                }))],
+            ),
+            function(
+                "tag_end",
+                &[("t", writing)],
+                ValueType::Unit,
+                vec![assign(
+                    "log",
+                    add(
+                        binary(BinaryOp::Multiply, name("log"), int(10, 32)),
+                        reached_field("t", "id"),
+                    ),
+                )],
+            ),
+            function("body", &[], ValueType::Unit, body),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    Statement::Evaluate {
+                        value: call("body", vec![]),
+                    },
+                    ret(name("log")),
+                ],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Record {
+                name: "tag".into(),
+                fields: vec![Field {
+                    name: "id".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: tag,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        members: vec![
+            member("tag_new", "new", MemberRole::Constructor),
+            member("tag_end", "end", MemberRole::Finalizer),
+        ],
+        ..Program::default()
+    }
+}
+
+/// A variable bound to a new `tag` with the `id` given.
+fn tagged(n: &str, id: i64) -> Statement {
+    bind(
+        n,
+        ValueType::Aggregate(TypeId(0)),
+        call("tag_new", vec![int(id, 32)]),
+    )
+}
+
+/// The finalizer of a record runs once for each variable that holds
+/// one, where the variable ends: at the end of its scope, the last bound
+/// first; when a `Return` leaves, after its value is computed; and when
+/// a `Break` or `Continue` leaves an iteration. The evaluator and the
+/// Rust, where it is `impl Drop`, run them in the same order.
+#[test]
+fn a_finalizer_runs_where_its_variable_ends() {
+    let unit = || e(ExpressionKind::Literal(Literal::Unit));
+    let less = |left, right| binary(BinaryOp::Less, left, right);
+    let equal = |left, right| binary(BinaryOp::Equal, left, right);
+    let cases: Vec<(&str, Vec<Statement>, i128)> = vec![
+        // The last bound ends first; an inner scope ends before the
+        // rest of the outer one runs.
+        (
+            "scopes",
+            vec![
+                tagged("a", 1),
+                tagged("b", 2),
+                Statement::If {
+                    condition: less(int(0, 32), int(1, 32)),
+                    then_body: vec![tagged("c", 3), tagged("d", 4)],
+                    else_body: vec![],
+                },
+                tagged("f", 5),
+            ],
+            43521,
+        ),
+        // A return ends every scope it leaves, innermost first.
+        (
+            "returns",
+            vec![
+                tagged("a", 1),
+                Statement::If {
+                    condition: less(int(0, 32), int(1, 32)),
+                    then_body: vec![tagged("b", 2), ret(unit())],
+                    else_body: vec![],
+                },
+                tagged("c", 3),
+            ],
+            21,
+        ),
+        // Each iteration's variable ends with it, however it is left.
+        (
+            "loops",
+            vec![
+                bind("i", I32, int(0, 32)),
+                tagged("a", 9),
+                Statement::While {
+                    condition: less(name("i"), int(8, 32)),
+                    body: vec![
+                        Statement::Assign {
+                            name: "i".into(),
+                            value: add(name("i"), int(1, 32)),
+                            span: Span::EMPTY,
+                        },
+                        bind(
+                            "t",
+                            ValueType::Aggregate(TypeId(0)),
+                            call("tag_new", vec![name("i")]),
+                        ),
+                        Statement::If {
+                            condition: equal(name("i"), int(2, 32)),
+                            then_body: vec![tagged("u", 7), Statement::Continue { label: None }],
+                            else_body: vec![],
+                        },
+                        Statement::If {
+                            condition: equal(name("i"), int(3, 32)),
+                            then_body: vec![Statement::Break { label: None }],
+                            else_body: vec![],
+                        },
+                    ],
+                    label: None,
+                },
+            ],
+            17239,
+        ),
+    ];
+    for (case, body, expected) in cases {
+        let program = with_a_finalizer(body);
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        assert_eq!(evaluated(&program), expected, "{case}");
+        let (status, main) = compiled(&program, &format!("finalizer_{case}"));
+        assert_eq!(
+            i128::from(status),
+            expected.rem_euclid(256),
+            "{case}: {main}"
+        );
+        for expected in [
+            "pub struct tag { pub id : i32 } impl tag { fn new ( mut id : i32 ) -> tag",
+            "impl Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }",
+        ] {
+            assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+        }
+        assert!(!main.contains("derive"), "{main}");
+    }
+}
+
+/// A change made to a program before it is checked.
+type Change = Box<dyn Fn(&mut Program)>;
+
+/// A value with a finalizer is held by a variable of a function from
+/// where it is made: it is not copied, moved, made for nothing, kept in
+/// a part of another value or a global, or held where a jump to a label
+/// could pass its end.
+#[test]
+fn a_value_with_a_finalizer_has_one_place() {
+    let tag = ValueType::Aggregate(TypeId(0));
+    let refused = |change: &dyn Fn(&mut Program)| {
+        let mut program = with_a_finalizer(vec![tagged("a", 1)]);
+        change(&mut program);
+        let errors = program.check().expect_err("refused");
+        errors
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let body = |statements: Vec<Statement>| {
+        move |p: &mut Program| p.functions[2].body = statements.clone()
+    };
+    let made = "a value with a finalizer is made where a variable";
+    let part = "a record with a finalizer is held by a variable";
+    let cases: Vec<(Change, &str)> = vec![
+        // Made and held by nothing.
+        (
+            Box::new(body(vec![Statement::Evaluate {
+                value: call("tag_new", vec![int(1, 32)]),
+            }])),
+            made,
+        ),
+        // Copied.
+        (
+            Box::new(body(vec![tagged("a", 1), bind("b", tag, name("a"))])),
+            "an owner is not copied",
+        ),
+        // Moved.
+        (
+            Box::new(body(vec![
+                tagged("a", 1),
+                bind(
+                    "b",
+                    tag,
+                    e(ExpressionKind::Move {
+                        place: Place {
+                            root: "a".into(),
+                            path: vec![],
+                        },
+                    }),
+                ),
+            ])),
+            made,
+        ),
+        // Held by the top level, which no function ends.
+        (
+            Box::new(|p: &mut Program| p.body = vec![tagged("a", 1)]),
+            made,
+        ),
+        // A part of another record.
+        (
+            Box::new(|p: &mut Program| {
+                p.types.push(TypeDefinition::Record {
+                    name: "pair".into(),
+                    fields: vec![Field {
+                        name: "first".into(),
+                        value_type: ValueType::Aggregate(TypeId(0)),
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                })
+            }),
+            part,
+        ),
+        // A parameter.
+        (
+            Box::new(|p: &mut Program| {
+                p.functions.push(function(
+                    "takes",
+                    &[("t", ValueType::Aggregate(TypeId(0)))],
+                    ValueType::Unit,
+                    vec![],
+                ))
+            }),
+            part,
+        ),
+        // Where a jump could pass its end.
+        (
+            Box::new(body(vec![
+                tagged("a", 1),
+                Statement::Label {
+                    name: "again".into(),
+                },
+            ])),
+            "a function with a jump to a label holds no value with a finalizer",
+        ),
+        // Two finalizers.
+        (
+            Box::new(|p: &mut Program| {
+                let mut second = p.functions[1].clone();
+                second.name = "tag_end_again".into();
+                p.functions.push(second);
+                p.members
+                    .push(member("tag_end_again", "again", MemberRole::Finalizer));
+            }),
+            "a record has one finalizer",
+        ),
+    ];
+    for (change, expected) in cases {
+        let errors = refused(&*change);
+        assert!(errors.contains(expected), "`{expected}` not in: {errors}");
+    }
+}

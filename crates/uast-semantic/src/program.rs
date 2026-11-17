@@ -32,9 +32,21 @@ pub struct Program {
 }
 
 impl Program {
+    /// The finalizer of the record `of`, when it has one.
+    pub fn finalizer(&self, of: crate::TypeId) -> Option<&crate::Member> {
+        self.members
+            .iter()
+            .find(|m| m.of == of && m.role == crate::MemberRole::Finalizer)
+    }
+
+    /// Whether a value of type `ty` is a record with a finalizer.
+    pub fn finalized(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if self.finalizer(id).is_some())
+    }
+
     /// Whether a value of type `ty` is, or has as a part, a reference
-    /// that owns what it reaches: such a value has one holder and is
-    /// moved, never copied.
+    /// that owns what it reaches or a record with a finalizer: such a
+    /// value has one holder and is moved, never copied.
     pub fn holds_owner(&self, ty: ValueType) -> bool {
         fn holds(program: &Program, ty: ValueType, depth: usize) -> bool {
             let Some(depth) = depth.checked_sub(1) else {
@@ -51,9 +63,12 @@ impl Program {
                         ..
                     }),
                 ) => true,
-                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => fields
-                    .iter()
-                    .any(|field| holds(program, field.value_type, depth)),
+                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => {
+                    program.finalizer(id).is_some()
+                        || fields
+                            .iter()
+                            .any(|field| holds(program, field.value_type, depth))
+                }
                 (
                     ValueType::Aggregate(_),
                     Some(

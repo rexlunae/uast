@@ -223,4 +223,55 @@ impl Lowerer<'_> {
             ],
         ))
     }
+
+    /// `impl Drop for T { fn drop(&mut self) { self.finalizer() } }`: the
+    /// finalizer of a record runs where a value of it ends.
+    pub(crate) fn drop_item(&self, of: usize, finalizer: &str) -> Result<S> {
+        let name = self.names.types[of]
+            .clone()
+            .context("a member's record has a name")?;
+        let this = S::leaf("self", "self");
+        let mut run = if self.receivers.contains(finalizer) {
+            method(this, &identifier(&self.members[finalizer].name)?, vec![])
+        } else {
+            call(self.callee(finalizer)?, vec![this])
+        };
+        if self.unsafe_functions.contains(finalizer) {
+            run = unsafe_block(run);
+        }
+        let drop = S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                S::leaf("identifier", "drop").at("name"),
+                S::node(
+                    "parameters",
+                    vec![
+                        tok("("),
+                        S::node(
+                            "self_parameter",
+                            vec![
+                                tok("&"),
+                                S::leaf("mutable_specifier", "mut"),
+                                S::leaf("self", "self"),
+                            ],
+                        ),
+                        tok(")"),
+                    ],
+                )
+                .at("parameters"),
+                block(vec![statement(run)]).at("body"),
+            ],
+        );
+        Ok(S::node(
+            "impl_item",
+            vec![
+                tok("impl"),
+                S::leaf("type_identifier", "Drop").at("trait"),
+                tok("for"),
+                S::leaf("type_identifier", name).at("type"),
+                S::node("declaration_list", vec![tok("{"), drop, tok("}")]).at("body"),
+            ],
+        ))
+    }
 }
