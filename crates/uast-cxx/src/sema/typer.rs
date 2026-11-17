@@ -139,12 +139,19 @@ impl Sema {
     /// A variable's or data member's type as declared, `auto` worked out
     /// from its initializer.
     pub fn declared_type(&mut self, e: EntityId) -> TypeId {
+        let ctx = self.context_of(e);
+        self.declared_type_in(e, &ctx)
+    }
+
+    /// [`declared_type`](Self::declared_type), read in `ctx`: a variable
+    /// template's for its specialization's arguments.
+    pub fn declared_type_in(&mut self, e: EntityId, ctx: &Context) -> TypeId {
         let (ty, init) = match &self.entity(e).kind {
             EntityKind::Variable(v) => (v.ty.clone(), v.initializer.clone()),
             EntityKind::Field(f) => (f.ty.clone(), None),
             _ => return self.type_of_entity(e),
         };
-        let ctx = self.context_of(e);
+        let ctx = ctx.clone();
         let (auto, constant) = match &*ty {
             TypeName::Auto => (true, false),
             TypeName::Qualified(q, inner) if matches!(**inner, TypeName::Auto) => {
@@ -2312,6 +2319,21 @@ impl Typer<'_> {
             return Err(EvalError::Unknown);
         }
         let token = self.ev.sema.tokens[self.ev.pos].clone();
+        // A lambda that captures nothing, as `decltype([] {})` names it: a
+        // closure type of its own. One that captures is the lowering's to
+        // make, which knows what it captures.
+        if &*token.text == "["
+            && let Some(lambda) =
+                crate::Parser::lambda_in(&self.ev.sema.tokens, self.ev.pos, self.ev.end)
+            && lambda.captures.is_empty()
+        {
+            let at = self.ev.pos;
+            let ctx = self.ev.ctx.clone();
+            let record = self.sema().closure(at, &lambda, &ctx, &[]);
+            self.ev.pos = lambda.body.end;
+            let t = self.sema().type_of_entity(record);
+            return Ok(Operand::Value(t, Category::PRValue));
+        }
         match token.kind {
             TokenKind::Number => {
                 self.ev.pos += 1;

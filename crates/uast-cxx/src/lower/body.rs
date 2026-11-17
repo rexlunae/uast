@@ -352,10 +352,16 @@ impl<'p, 's> Body<'p, 's> {
         let tokens = v
             .initializer
             .ok_or_else(|| LowerError::at(at, "a global with no initializer"))?;
-        let ty = p.sema.declared_type(def);
-        let global = p.global(def, at)?;
         let ctx = p.sema.context_of(def);
         let ctx = Context::new(ctx.scope, pending.env.clone().or(ctx.env));
+        // A variable template's specialization, made for its arguments.
+        let (ty, global) = match (&v.parameters, &pending.env) {
+            (Some(_), Some(env)) => (
+                p.sema.declared_type_in(def, &ctx),
+                p.specialization_global(def, env.clone(), at)?,
+            ),
+            _ => (p.sema.declared_type(def), p.global(def, at)?),
+        };
         let mut body = Body::new(p, ctx, None, Returns::Nothing);
         // `x{...}` and `x(...)` hold what is inside their brackets; `= e`
         // holds `e`, which may be a braced list.

@@ -655,59 +655,7 @@ impl Builder {
         written: Vec<TemplateParameter>,
         parent: EntityId,
     ) -> Vec<EntityId> {
-        let mut out = vec![];
-        for (index, p) in written.into_iter().enumerate() {
-            let name = p.name().cloned().unwrap_or_else(|| Rc::from(""));
-            let at = p.at();
-            let constraint = match &p {
-                TemplateParameter::Type { constraint, .. } => constraint.clone(),
-                _ => None,
-            };
-            let param = match p {
-                TemplateParameter::Type { pack, default, .. } => Parameter {
-                    kind: ParameterKind::Type,
-                    index,
-                    pack,
-                    ty: None,
-                    default_type: default.map(Rc::new),
-                    default_value: None,
-                    default_template: None,
-                },
-                TemplateParameter::Value {
-                    ty, pack, default, ..
-                } => Parameter {
-                    kind: ParameterKind::Value,
-                    index,
-                    pack,
-                    ty: Some(Rc::new(ty)),
-                    default_type: None,
-                    default_value: default,
-                    default_template: None,
-                },
-                TemplateParameter::Template { pack, default, .. } => Parameter {
-                    kind: ParameterKind::Template,
-                    index,
-                    pack,
-                    ty: None,
-                    default_type: None,
-                    default_value: None,
-                    default_template: default.map(Rc::new),
-                },
-            };
-            let id = new(
-                sema,
-                EntityKind::TemplateParameter(Box::new(param)),
-                name,
-                parent,
-                Some(at),
-                Rc::from(Vec::<Attribute>::new()),
-            );
-            if let Some(c) = constraint {
-                sema.type_constraints.insert(id, c);
-            }
-            out.push(id);
-        }
-        out
+        template_parameter_entities(sema, written, parent)
     }
 
     fn record(
@@ -1166,4 +1114,66 @@ fn names_header(
             .iter()
             .zip(header)
             .all(|(a, p)| named(sema, a).is_some_and(|n| *n == *sema.entity(*p).name))
+}
+
+/// The entities for a template's parameters as written, declared in
+/// `parent`.
+pub(crate) fn template_parameter_entities(
+    sema: &mut Sema,
+    written: Vec<TemplateParameter>,
+    parent: EntityId,
+) -> Vec<EntityId> {
+    let mut out = vec![];
+    for (index, p) in written.into_iter().enumerate() {
+        let name = p.name().cloned().unwrap_or_else(|| Rc::from(""));
+        let at = p.at();
+        let constraint = match &p {
+            TemplateParameter::Type { constraint, .. } => constraint.clone(),
+            _ => None,
+        };
+        let param = match p {
+            TemplateParameter::Type { pack, default, .. } => Parameter {
+                kind: ParameterKind::Type,
+                index,
+                pack,
+                ty: None,
+                default_type: default.map(Rc::new),
+                default_value: None,
+                default_template: None,
+            },
+            TemplateParameter::Value {
+                ty, pack, default, ..
+            } => Parameter {
+                kind: ParameterKind::Value,
+                index,
+                pack,
+                ty: Some(Rc::new(ty)),
+                default_type: None,
+                default_value: default,
+                default_template: None,
+            },
+            TemplateParameter::Template { pack, default, .. } => Parameter {
+                kind: ParameterKind::Template,
+                index,
+                pack,
+                ty: None,
+                default_type: None,
+                default_value: None,
+                default_template: default.map(Rc::new),
+            },
+        };
+        let id = new(
+            sema,
+            EntityKind::TemplateParameter(Box::new(param)),
+            name,
+            parent,
+            Some(at),
+            Rc::from(Vec::<Attribute>::new()),
+        );
+        if let Some(c) = constraint {
+            sema.type_constraints.insert(id, c);
+        }
+        out.push(id);
+    }
+    out
 }

@@ -930,17 +930,7 @@ impl Evaluator<'_> {
                 at,
             };
             if self.at("<") && self.part_is_template(&name, &part) {
-                let (close, next) = self.closing_angle(self.pos + 1).ok_or(EvalError::Unknown)?;
-                let pieces = self.split(self.pos + 1, close);
-                let mut args = vec![];
-                for p in pieces {
-                    match Parser::type_in(&self.sema.tokens, p.clone()) {
-                        Some(t) if self.names_a_type(&t) => args.push(TemplateArgument::Type(t)),
-                        _ => args.push(TemplateArgument::Expression(p)),
-                    }
-                }
-                part.arguments = Some(args);
-                self.pos = next;
+                part.arguments = Some(self.template_arguments()?);
             }
             name.parts.push(part);
             if self.at("::") && self.pos + 1 < self.end {
@@ -950,6 +940,22 @@ impl Evaluator<'_> {
             break;
         }
         Ok(name)
+    }
+
+    /// The template arguments written from the `<` at the position through
+    /// its `>`, each a type where it names one.
+    pub(crate) fn template_arguments(&mut self) -> Result<Vec<TemplateArgument>> {
+        let (close, next) = self.closing_angle(self.pos + 1).ok_or(EvalError::Unknown)?;
+        let pieces = self.split(self.pos + 1, close);
+        let mut args = vec![];
+        for p in pieces {
+            match Parser::type_in(&self.sema.tokens, p.clone()) {
+                Some(t) if self.names_a_type(&t) => args.push(TemplateArgument::Type(t)),
+                _ => args.push(TemplateArgument::Expression(p)),
+            }
+        }
+        self.pos = next;
+        Ok(args)
     }
 
     /// The operator an `operator` names, read after it: `new[]`, `()`,

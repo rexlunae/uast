@@ -3972,6 +3972,86 @@ int main() {
     );
 }
 
+/// Lambdas with a template parameter list: called with the arguments
+/// written (`.template operator()<3>()`), with arguments deduced, with a
+/// parameter of a namespace's enumeration type, and right where made.
+#[test]
+fn a_lambda_with_template_parameters_is_called_with_arguments() {
+    same(
+        "template_lambdas",
+        r#"
+namespace base { enum FeatureState { A, B }; }
+template <int N> struct K { static constexpr int v = N; };
+int extra() { return ([]<base::FeatureState kD>() { return static_cast<int>(kD) + 2; }.template operator()<(base::B)>()); }
+int main() {
+  auto f = []<int N>() { return N * 2; };
+  auto g = []<typename T>(T x) { return x + 1; };
+  int a = f.template operator()<3>();
+  int b = g(4);
+  int c = ([]<int M>() { return K<M>::v; }.template operator()<(5)>());
+  return a + b + c + extra();
+}
+"#,
+    );
+}
+
+/// base::Feature's state storage, as `BASE_FEATURE` makes it: a lambda
+/// with a template parameter called where it is made, `decltype([] {})`
+/// a type of its own each time, and the variable template's
+/// specialization for it an object of its own, initialized when the
+/// program starts.
+#[test]
+fn each_feature_s_state_storage_is_its_own_object() {
+    same(
+        "feature_state_storage",
+        r#"
+typedef unsigned int uint32_t;
+enum FeatureState { FEATURE_DISABLED_BY_DEFAULT, FEATURE_ENABLED_BY_DEFAULT };
+struct Storage { uint32_t tags[4]; };
+template <typename Tag, uint32_t initial>
+inline constinit Storage storage{{initial, 0, 0, 0}};
+template <uint32_t k>
+constexpr void* Tagged(Storage& s) { return &s.tags[k]; }
+struct Feature {
+  const char* name;
+  void* state;
+  constexpr Feature(const char* n, void* s) : name(n), state(s) {}
+};
+#define STATE(d)                                                   \
+  ([]<FeatureState kD>() {                                         \
+    static_assert(kD <= FEATURE_ENABLED_BY_DEFAULT);               \
+    return Tagged<static_cast<uint32_t>(kD)>(                      \
+        storage<decltype([] {}), 7>);                              \
+  }.template operator()<(d)>())
+constinit const Feature kA("A", STATE(FEATURE_ENABLED_BY_DEFAULT));
+constinit const Feature kB("B", STATE(FEATURE_DISABLED_BY_DEFAULT));
+int main() {
+  uint32_t* a = static_cast<uint32_t*>(kA.state);
+  uint32_t* b = static_cast<uint32_t*>(kB.state);
+  *b += 1;
+  return (a[-1] == 7) + (*b == 8) * 2 + (a - 1 != b) * 4 + (kA.name[0] == 'A') * 8;
+}
+"#,
+    );
+}
+
+/// `?:` choosing between class prvalues, one of them a comma expression
+/// (as libc++'s `string_view::substr` writes it).
+#[test]
+fn a_conditional_chooses_between_class_objects() {
+    same(
+        "conditional_class_objects",
+        r#"
+struct P { int a; int b; };
+static int n = 0;
+void f() { ++n; }
+P g(int c) { return c > 2 ? (f(), P{1, 2}) : P{c, 3}; }
+P h() { P p = (f(), P{4, 5}); return p; }
+int main() { P x = g(5); P y = g(1); P z = h(); return x.a + x.b * 2 + y.a * 4 + y.b * 8 + z.a + n * 16; }
+"#,
+    );
+}
+
 /// What the return and frame address builtins give when the program runs
 /// as no machine code: null for an address, and the address given back
 /// by the two that adjust one. Not compared with a native build, whose

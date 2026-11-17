@@ -234,6 +234,23 @@ impl Sema {
         args: &[Arg],
         ctx: &Context,
     ) -> Result<Value, EvalError> {
+        let (pattern, env) = self.variable_specialization(var, args, ctx)?;
+        let EntityKind::Variable(v) = self.entity(pattern).kind.clone() else {
+            return Err(EvalError::Unknown);
+        };
+        let init = v.initializer.ok_or(EvalError::Unknown)?;
+        self.evaluate(init, &Context::new(pattern, Some(env)))
+    }
+
+    /// The declaration a variable template's specialization for `args` is
+    /// made from (the template's, a partial specialization's, or an
+    /// explicit specialization's) and the parameters' values for it.
+    pub fn variable_specialization(
+        &mut self,
+        var: EntityId,
+        args: &[Arg],
+        ctx: &Context,
+    ) -> Result<(EntityId, Rc<super::Env>), EvalError> {
         if args.iter().any(|a| self.arg_is_dependent(a)) {
             return Err(EvalError::Dependent);
         }
@@ -262,11 +279,7 @@ impl Sema {
                 }
             },
         };
-        let EntityKind::Variable(v) = self.entity(pattern).kind.clone() else {
-            return Err(EvalError::Unknown);
-        };
-        let init = v.initializer.ok_or(EvalError::Unknown)?;
-        self.evaluate(init, &Context::new(pattern, Some(Rc::new(env))))
+        Ok((pattern, Rc::new(env)))
     }
 
     /// Whether class `derived` has `base` among its bases, at any depth.

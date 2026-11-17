@@ -39,6 +39,9 @@ pub(crate) struct ProgramLowering<'s> {
     /// The global holding each variable at namespace scope or static
     /// member, by its unit and declaration.
     globals: HashMap<(usize, EntityId), String>,
+    /// The global holding each variable template's specialization, by its
+    /// unit, the declaration it is made from and its arguments' spelling.
+    specialization_globals: HashMap<(usize, EntityId, String), String>,
     /// The functions running globals' initializers, each with where its
     /// variable is declared: run before the entry function, in that
     /// order, as one translation unit runs them, the units in the order
@@ -94,6 +97,7 @@ impl<'s> ProgramLowering<'s> {
             queue: vec![],
             bytes: HashMap::new(),
             globals: HashMap::new(),
+            specialization_globals: HashMap::new(),
             initializers: vec![],
             names: HashSet::new(),
             tags: vec![],
@@ -275,6 +279,19 @@ impl<'s> ProgramLowering<'s> {
     /// Queues the function running the initializer of the global variable
     /// `def`, whose storage starts zeroed.
     fn initialize_at_start(&mut self, def: EntityId, spelling: &str, dynamic: bool) {
+        let env = self.sema.env_of(def);
+        self.initialize_at_start_in(def, env, spelling, dynamic);
+    }
+
+    /// [`initialize_at_start`](Self::initialize_at_start), with `env`
+    /// giving its template's parameters their values.
+    fn initialize_at_start_in(
+        &mut self,
+        def: EntityId,
+        env: Option<Rc<Env>>,
+        spelling: &str,
+        dynamic: bool,
+    ) {
         let name = self.fresh(&format!("{spelling}::initializer"));
         // Where its definition is: outside its class, for a member
         // defined there.
@@ -285,7 +302,6 @@ impl<'s> ProgramLowering<'s> {
         .unwrap_or(0);
         self.initializers
             .push((dynamic, self.unit, at, name.clone()));
-        let env = self.sema.env_of(def);
         self.queue.push(Pending {
             name,
             unit: self.unit,
@@ -682,6 +698,93 @@ impl<'s> ProgramLowering<'s> {
         }
         if dynamic || constant_address {
             self.initialize_at_start(def, &spelling, dynamic);
+        }
+        Ok(name)
+    }
+
+    /// The global holding the specialization of a variable template that
+    /// the declaration `pattern` makes for `env`: one object for each
+    /// distinct set of arguments, made when first named and initialized
+    /// when the program starts unless its value is a constant.
+    pub(crate) fn specialization_global(
+        &mut self,
+        pattern: EntityId,
+        env: Rc<Env>,
+        at: usize,
+    ) -> Result<String> {
+        let arguments = self.arguments_spelling(Some(&env));
+        let key = (self.unit, pattern, arguments.clone());
+        if let Some(name) = self.specialization_globals.get(&key) {
+            return Ok(name.clone());
+        }
+        let spelling = format!("{}<{arguments}>", self.sema.qualified_spelling(pattern));
+        // A specialization is one object in the program, whichever unit
+        // names it; one whose arguments name a closure type is its unit's
+        // own, as the closure is.
+        let linked = !spelling.contains("(lambda");
+        if linked && let Some(name) = self.linked_globals.get(&spelling).cloned() {
+            self.specialization_globals.insert(key, name.clone());
+            return Ok(name);
+        }
+        let ctx = crate::sema::Context::new(pattern, Some(env.clone()));
+        let ty = self.sema.declared_type_in(pattern, &ctx);
+        let initializer = match &self.sema.entity(pattern).kind {
+            EntityKind::Variable(v) => v.initializer.clone(),
+            _ => return Err(LowerError::at(at, "not a variable template")),
+        };
+        let name = self.fresh(&spelling);
+        let mut dynamic = false;
+        let value = match self.scalar(ty) {
+            Some(vt) => {
+                let constant = initializer.clone().and_then(|tokens| {
+                    let tokens = self.sema.unbraced(tokens);
+                    let calls = self.sema.nonconstant_calls;
+                    let v = self.sema.evaluate(tokens, &ctx).ok()?;
+                    (self.sema.nonconstant_calls == calls).then_some(v.integer()?)
+                });
+                match constant {
+                    Some(i) => (vt, super::conversions::constant(i, vt, at)?),
+                    None => {
+                        dynamic = initializer.is_some();
+                        (
+                            vt,
+                            uast_semantic::Expression::new(
+                                uast_semantic::ExpressionKind::Zero(vt),
+                                Span::EMPTY,
+                            ),
+                        )
+                    }
+                }
+            }
+            None => {
+                let empty = initializer
+                    .clone()
+                    .is_some_and(|tokens| self.sema.unbraced(tokens).is_empty());
+                dynamic =
+                    initializer.is_some() && !(empty && self.sema.trivially_constructible(ty, &[]));
+                let vt = self.storage(ty, at)?;
+                (
+                    vt,
+                    uast_semantic::Expression::new(
+                        uast_semantic::ExpressionKind::Zero(vt),
+                        Span::EMPTY,
+                    ),
+                )
+            }
+        };
+        self.program.globals.push(uast_semantic::Global {
+            name: name.clone(),
+            value_type: value.0,
+            value: value.1,
+            span: Span::EMPTY,
+            constant: false,
+        });
+        self.specialization_globals.insert(key, name.clone());
+        if linked {
+            self.linked_globals.insert(spelling.clone(), name.clone());
+        }
+        if dynamic {
+            self.initialize_at_start_in(pattern, Some(env), &spelling, true);
         }
         Ok(name)
     }

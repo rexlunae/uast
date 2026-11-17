@@ -9,7 +9,7 @@ use super::{
     Context, Entity, EntityId, EntityKind, Field, Function, FunctionKind, Record, ScopeTable, Sema,
     TypeId,
 };
-use crate::syntax::{Attribute, Definition, Lambda, RecordKind, TypeName};
+use crate::syntax::{Attribute, Definition, Lambda, RecordKind, TemplateParameter, TypeName};
 
 impl Sema {
     /// The closure class of the lambda at `at`, read in `ctx`, whose
@@ -100,11 +100,122 @@ impl Sema {
             children: vec![],
             pattern: None,
         });
+        // A generic lambda's template parameters are its call operator's.
+        if let Some(range) = lambda.template_parameters.clone()
+            && let Some(written) = self.lambda_template_parameters(range, ctx)
+        {
+            let params = super::builder::template_parameter_entities(self, written, function);
+            if let EntityKind::Function(f) = &mut self.entity_mut(function).kind {
+                f.parameters = Some(params);
+            }
+        }
         table.add(&call, function);
         children.push(function);
         self.entity_mut(record).children = children;
         self.scopes.insert(record, table);
         self.closures.insert(key, record);
         record
+    }
+
+    /// A lambda's template parameters, from the tokens inside its angles,
+    /// read where the lambda is: which names are types and which concepts
+    /// is known here, as it is not to the parser that kept the tokens.
+    fn lambda_template_parameters(
+        &mut self,
+        range: crate::syntax::Tokens,
+        ctx: &Context,
+    ) -> Option<Vec<TemplateParameter>> {
+        let mut out = vec![];
+        for piece in self.top_level_pieces(range) {
+            let text = |i: usize| self.tokens[i].text.clone();
+            let first = text(piece.start);
+            // `= default`, read as written.
+            let equals = (piece.start..piece.end).find(|i| &*text(*i) == "=");
+            let declared_end = equals.unwrap_or(piece.end);
+            let default = equals.map(|e| e + 1..piece.end);
+            let named = declared_end > piece.start
+                && self.tokens[declared_end - 1].kind == crate::TokenKind::Identifier
+                && !crate::is_keyword(&text(declared_end - 1));
+            let name_at = if named {
+                declared_end - 1
+            } else {
+                declared_end
+            };
+            let name = named.then(|| text(name_at));
+            let pack = name_at > piece.start && &*text(name_at - 1) == "...";
+            let type_end = if pack { name_at - 1 } else { name_at };
+            if &*first == "template" {
+                return None;
+            }
+            if matches!(&*first, "class" | "typename") && type_end == piece.start + 1 {
+                let default = match default {
+                    Some(d) => Some(crate::Parser::type_in(&self.tokens, d)?),
+                    None => None,
+                };
+                out.push(TemplateParameter::Type {
+                    name,
+                    at: name_at,
+                    pack,
+                    default,
+                    constraint: None,
+                });
+                continue;
+            }
+            let ty = crate::Parser::type_in(&self.tokens, piece.start..type_end)?;
+            // `C T`: a type constrained by the concept `C`.
+            let concept = match &ty {
+                TypeName::Named(n) => self.resolve_name(n, ctx).is_some_and(|(f, _)| {
+                    matches!(f, super::Found::Entity(e)
+                            if matches!(self.entity(e).kind, EntityKind::Concept))
+                }),
+                _ => false,
+            };
+            if concept {
+                let default = match default {
+                    Some(d) => Some(crate::Parser::type_in(&self.tokens, d)?),
+                    None => None,
+                };
+                out.push(TemplateParameter::Type {
+                    name,
+                    at: name_at,
+                    pack,
+                    default,
+                    constraint: Some(piece.start..type_end),
+                });
+            } else {
+                out.push(TemplateParameter::Value {
+                    name,
+                    at: name_at,
+                    ty,
+                    pack,
+                    default,
+                });
+            }
+        }
+        Some(out)
+    }
+
+    /// The comma-separated pieces of `range`, commas inside brackets or
+    /// angles not separating.
+    fn top_level_pieces(&self, range: crate::syntax::Tokens) -> Vec<crate::syntax::Tokens> {
+        let mut out = vec![];
+        let mut depth = 0i32;
+        let mut start = range.start;
+        for i in range.clone() {
+            match &*self.tokens[i].text {
+                "(" | "[" | "{" | "<" => depth += 1,
+                ")" | "]" | "}" | ">" => depth -= 1,
+                ">>" => depth -= 2,
+                "," if depth == 0 => {
+                    out.push(start..i);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if start < range.end {
+            out.push(start..range.end);
+        }
+        out
     }
 }

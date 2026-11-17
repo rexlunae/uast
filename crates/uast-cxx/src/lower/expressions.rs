@@ -180,6 +180,34 @@ impl Body<'_, '_> {
                 Category::LValue,
             ));
         }
+        // Objects of one class, not both lvalues: a prvalue initialized
+        // from whichever operand the condition chooses.
+        if let (Operand::Object(_, ta, _), Operand::Object(_, tb, _)) = (&a, &b)
+            && self.p.is_class(*ta)
+            && self.bare(*ta) == self.bare(*tb)
+        {
+            let ty = self.bare(*ta);
+            let storage = self.p.storage(ty, at)?;
+            let result = self.temporary();
+            out.push(Statement::Let {
+                name: result.clone(),
+                value_type: Some(storage),
+                value: Expression::new(K::Zero(storage), Span::EMPTY),
+                span: self.span(at),
+            });
+            let place = Lvalue::Memory(address_of_binding(&result));
+            let mut then_out = then_out;
+            let mut else_out = else_out;
+            self.initialize(&place, ty, Init::Operand(a, a_start), at, &mut then_out)?;
+            self.initialize(&place, ty, Init::Operand(b, b_start), at, &mut else_out)?;
+            out.push(Statement::If {
+                condition,
+                then_body: then_out,
+                else_body: else_out,
+            });
+            self.temporary_made(address_of_binding(&result), ty);
+            return Ok(Operand::Object(place, ty, Category::PRValue));
+        }
         if self.is_void_operand(&a) || self.is_void_operand(&b) {
             out.push(Statement::If {
                 condition,
@@ -1643,7 +1671,12 @@ impl Body<'_, '_> {
         category: Category,
         at: usize,
     ) -> Result<Operand> {
-        if self.at("template") || self.at("~") {
+        // `o.template f<T>()`: `template` only says that `<` begins
+        // arguments.
+        if self.at("template") {
+            self.pos += 1;
+        }
+        if self.at("~") {
             return Err(self.unsupported(self.pos, "this kind of member name"));
         }
         // `o.operator->()`: the operator's function, named.
@@ -1743,8 +1776,11 @@ impl Body<'_, '_> {
                 format!("`{spelled}` has no member `{member}`"),
             ));
         };
+        // `o.f<T>()`: a member function template given its arguments.
         let explicit = if self.at("<") && self.p.sema.is_template_entity(first) {
-            return Err(self.unsupported(self.pos, "a member template called with its arguments"));
+            let written = self.template_arguments_written()?;
+            let ctx = self.ctx.clone();
+            Some(Rc::from(self.p.sema.resolve_arguments(&written, &ctx)))
         } else {
             None
         };
@@ -2121,6 +2157,36 @@ impl Body<'_, '_> {
                             .class_definition(class)
                             .ok_or_else(|| LowerError::at(at, "a member function of no class"))?;
                         self.field_operand(def, e, object, Category::LValue, at)
+                    }
+                    // A variable template's specialization that is not a
+                    // constant: an object of its own.
+                    EntityKind::Variable(v)
+                        if v.parameters.is_some()
+                            && !v.constexpr
+                            && name.last().arguments.is_some() =>
+                    {
+                        let written = name.last().arguments.clone().expect("arguments");
+                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let (pattern, env) = self
+                            .p
+                            .sema
+                            .variable_specialization(e, &args, &ctx)
+                            .map_err(|err| {
+                                self.unsupported(
+                                    at,
+                                    &format!("a variable template's specialization ({err:?})"),
+                                )
+                            })?;
+                        let ty = self.p.sema.declared_type_in(
+                            pattern,
+                            &crate::sema::Context::new(pattern, Some(env.clone())),
+                        );
+                        let global = self.p.specialization_global(pattern, env, at)?;
+                        Ok(Operand::Object(
+                            Lvalue::Memory(address_of_binding(&global)),
+                            ty,
+                            Category::LValue,
+                        ))
                     }
                     // A variable template's specialization, a constant.
                     EntityKind::Variable(v)
