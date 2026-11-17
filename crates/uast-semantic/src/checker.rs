@@ -908,8 +908,10 @@ impl<'a> Checker<'a> {
                     (T::Integer, T::Boolean) => true,
                     // Between integers and floats: the value rounded to a
                     // float, or a float's truncated and cut to the width.
-                    (T::Boolean | T::Integer | T::Fixed { .. }, T::Float) => true,
-                    (T::Float, T::Integer | T::Fixed { .. }) => true,
+                    (T::Boolean | T::Integer | T::Fixed { .. }, T::Float | T::Float32) => true,
+                    (T::Float | T::Float32, T::Integer | T::Fixed { .. }) => true,
+                    // Between the two widths of float: rounded, or exact.
+                    (T::Float, T::Float32) | (T::Float32, T::Float) => true,
                     // A reference that is never null, as one that may be.
                     (T::Reference(from), T::Reference(to)) => matches!(
                         (self.program.definition(from), self.program.definition(to)),
@@ -1314,7 +1316,7 @@ impl<'a> Checker<'a> {
                     (op, ty),
                     (
                         UnaryOp::Negate,
-                        T::Integer | T::Float | T::Fixed { .. } | T::Vector { .. }
+                        T::Integer | T::Float | T::Float32 | T::Fixed { .. } | T::Vector { .. }
                     ) | (UnaryOp::Not, T::Boolean)
                         | (UnaryOp::BitNot, T::Fixed { .. } | T::Vector { .. })
                 ) {
@@ -1402,16 +1404,27 @@ impl<'a> Checker<'a> {
                 }
                 let fixed = matches!(a, T::Fixed { .. });
                 let ty = match op {
-                    B::Add if matches!(a, T::Integer | T::Float | T::String) || fixed => a,
-                    B::Subtract | B::Multiply if matches!(a, T::Integer | T::Float) || fixed => a,
-                    B::Divide if a == T::Float || fixed => a,
+                    B::Add
+                        if matches!(a, T::Integer | T::Float | T::Float32 | T::String) || fixed =>
+                    {
+                        a
+                    }
+                    B::Subtract | B::Multiply
+                        if matches!(a, T::Integer | T::Float | T::Float32) || fixed =>
+                    {
+                        a
+                    }
+                    B::Divide if matches!(a, T::Float | T::Float32) || fixed => a,
                     B::FloorDivide | B::Modulo if a == T::Integer => a,
                     B::Remainder | B::BitAnd | B::BitOr | B::BitXor if fixed => a,
                     B::Equal | B::NotEqual if !matches!(a, T::Aggregate(_) | T::Reference(_)) => {
                         T::Boolean
                     }
                     B::Less | B::LessEqual | B::Greater | B::GreaterEqual
-                        if matches!(a, T::Integer | T::Float | T::String | T::Pointer) || fixed =>
+                        if matches!(
+                            a,
+                            T::Integer | T::Float | T::Float32 | T::String | T::Pointer
+                        ) || fixed =>
                     {
                         T::Boolean
                     }
@@ -1462,7 +1475,7 @@ impl Checker<'_> {
         match ty {
             ValueType::Fixed { bits, .. } => bits > 0,
             ValueType::Vector { .. } => self.program.layout(ty).is_some(),
-            ValueType::Pointer | ValueType::Float => true,
+            ValueType::Pointer | ValueType::Float | ValueType::Float32 => true,
             ValueType::Aggregate(_) => self.program.layout(ty).is_some(),
             _ => false,
         }

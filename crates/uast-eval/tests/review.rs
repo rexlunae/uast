@@ -570,3 +570,37 @@ fn a_class_sees_its_bases_members_as_they_are_now() {
     assert_eq!(int(b.member("y")), Some(6));
     assert!(d.derives(&a) && d.derives(&c) && !b.derives(&c));
 }
+
+/// A program whose only machine construct is binary32 arithmetic still
+/// rounds each result to binary32: 2^24 + 1 is 2^24 in a `float`, and a
+/// `float` compared with its own zero is a truth value.
+#[test]
+fn binary32_arithmetic_alone_rounds_each_result() {
+    let float32 = |text: &str| {
+        e(K::Convert {
+            to: ValueType::Float32,
+            value: Box::new(e(K::Literal(Literal::Float(text.into())))),
+        })
+    };
+    let sum = e(K::Binary {
+        op: uast_semantic::BinaryOp::Add,
+        left: Box::new(float32("16777216.0")),
+        right: Box::new(float32("1.0")),
+    });
+    let nonzero = e(K::Binary {
+        op: uast_semantic::BinaryOp::NotEqual,
+        left: Box::new(float32("0.5")),
+        right: Box::new(e(K::Zero(ValueType::Float32))),
+    });
+    let mut interpreter = Interpreter::default();
+    let m = module(
+        &mut interpreter,
+        program(vec![], vec![let_("sum", sum), let_("nonzero", nonzero)]),
+    );
+    assert!(
+        matches!(m.get_str("sum"), Some(Value::Float(f)) if f == 16777216.0),
+        "{:?}",
+        m.get_str("sum")
+    );
+    assert!(matches!(m.get_str("nonzero"), Some(Value::Bool(true))));
+}

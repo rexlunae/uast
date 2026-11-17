@@ -128,6 +128,7 @@ impl Program {
                 _ => None,
             },
             ValueType::Boolean => scalar(1),
+            ValueType::Float32 => scalar(4),
             ValueType::Pointer | ValueType::Float => scalar(8),
             // A reference to an access is held as the address of what it
             // reaches.

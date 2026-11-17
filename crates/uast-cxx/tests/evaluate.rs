@@ -3758,3 +3758,187 @@ int main() {
 ";
     assert_eq!(evaluated(source), Ok(3));
 }
+
+/// GNU statement expressions, as Chromium's `HANDLE_EINTR` writes them:
+/// the last statement's value, locals of their own, loops inside, a
+/// `void` one, and one whose value outlives a destructor run at its end.
+#[test]
+fn statement_expressions_give_their_last_statement_s_value() {
+    same(
+        "statement_expressions",
+        r#"
+static int calls = 0;
+int attempt(int n) { ++calls; return calls < n ? -1 : calls * 10; }
+struct Noisy { int* p; ~Noisy() { *p += 100; } };
+#define RETRY(x)                                  \
+  ({                                              \
+    int counter = 0;                              \
+    decltype(x) result;                           \
+    do {                                          \
+      result = (x);                               \
+    } while (result == -1 && counter++ < 100);    \
+    result;                                       \
+  })
+int main() {
+    int a = RETRY(attempt(3));
+    int b = ({ int x = 4; int y = 5; x * y; }) + 1;
+    int c = 0;
+    ({ c += 7; (void)0; });
+    ({ for (int i = 0; i < 3; ++i) c += i; });
+    int d = ({ Noisy n{&c}; c + 1; });
+    long e = ({ long v = 2; v << 3; });
+    return a + b + c + d + (int)e;
+}
+"#,
+    );
+}
+
+/// `float`: four bytes, each result rounded to binary32, globals with a
+/// `float` initializer (as skia's `g_text_contrast`), conversions both
+/// ways, `float` literals, and a `float` passed to `...` as a `double`.
+#[test]
+fn floats_are_binary32_and_round_each_result() {
+    same(
+        "floats",
+        r#"
+extern "C" int snprintf(char*, unsigned long, const char*, ...);
+extern "C" unsigned long strlen(const char*);
+namespace { float g_contrast = 0.2; float g_gamma = 1.2f; }
+struct Pixel { float r; float g; char tag; };
+float scale(float x, int n) { return x * n / 3; }
+int main() {
+    int score = 0;
+    float a = 0.1f, b = 0.2f;
+    double sum_d = 0.1 + 0.2;
+    float sum_f = a + b;
+    if (sum_f != (float)sum_d) score += 1;
+    if ((double)sum_f != sum_d) score += 2;
+    if (sizeof(float) == 4 && sizeof(Pixel) == 12) score += 4;
+    Pixel p{1.5f, g_contrast, 'x'};
+    p.r *= 3;
+    if (p.r == 4.5f) score += 8;
+    if (g_contrast == 0.2f && g_contrast != 0.2) score += 16;
+    float big = 16777217;  // rounds to 2^24
+    if ((long)big == 16777216) score += 32;
+    int back = (int)(g_gamma * 10.0f);
+    score += back;  // 12
+    char text[32];
+    snprintf(text, sizeof text, "%.9g", scale(g_contrast, 7));
+    score += (int)strlen(text);
+    float acc = 0;
+    for (int i = 0; i < 10; ++i) acc += 0.1f;
+    if (acc != 1.0f) score += 64;
+    return score;
+}
+"#,
+    );
+}
+
+/// A class template's specialization naming its template with other
+/// arguments inside itself, the way `base::span`'s dynamic-extent partial
+/// specialization returns `span<element_type>` from `first()`, and an
+/// `auto` result deduced past a lambda that a check's `else` holds (as
+/// `CHECK` expands), whose own `return` is not the function's.
+#[test]
+fn a_specialization_names_its_template_and_auto_skips_a_lambda_s_return() {
+    same(
+        "specialization_names_template",
+        r#"
+typedef unsigned long size_t;
+struct Failure { int code; };
+inline constexpr size_t dyn = static_cast<size_t>(-1);
+template <typename T, size_t N = dyn, typename P = T*> class sp;
+template <typename T, size_t N, typename P> class sp {
+ public:
+  T* p_;
+};
+template <typename T, typename P> class sp<T, dyn, P> {
+ public:
+  using element_type = T;
+  constexpr sp(T* p, size_t n) : p_(p), n_(n) {}
+  constexpr sp(const sp&) noexcept = default;
+  constexpr sp(sp&&) noexcept = default;
+  constexpr sp& operator=(const sp&) noexcept = default;
+  constexpr sp& operator=(sp&&) noexcept = default;
+  constexpr auto first(size_t c) const {
+    if (c <= n_) ; else [&]() { return Failure{1}; }();
+    return sp<element_type>(p_, c);
+  }
+  constexpr auto rest(size_t c) const {
+    if (c <= n_) ; else [&]() { return Failure{2}; }();
+    return sp<element_type, dyn, element_type*>(p_ + c, n_ - c);
+  }
+  size_t size() const { return n_; }
+  T* p_;
+  size_t n_;
+};
+template <typename T> struct box {
+  T v;
+  auto again() const { return box<T>{v + 1}; }
+};
+int walk(sp<const unsigned char> data) {
+  int n = 0;
+  while (data.size() > 2) {
+    data = data.first(data.size() - 1);
+    n += data.p_[data.size() - 1];
+  }
+  data = data.rest(1);
+  return n * 10 + data.p_[0];
+}
+int main() {
+  const unsigned char d[6] = {1, 2, 3, 4, 5, 6};
+  box<int> b{3};
+  return walk(sp<const unsigned char>(d, 6)) + b.again().again().v;
+}
+"#,
+    );
+}
+
+/// A `float` as a condition, negated and converted to `bool`: compared
+/// with a zero of its own width.
+#[test]
+fn a_float_is_a_condition() {
+    same(
+        "float_conditions",
+        r#"
+int main() {
+    float x = 1.5f;
+    float z = 0.0f;
+    int r = 0;
+    if (x) r += 1;
+    if (z) r += 2;
+    if (!z) r += 4;
+    bool b = x;
+    r += b ? 8 : 0;
+    r += static_cast<bool>(z) ? 16 : 32;
+    while (x) { x = 0.0f; r += 64; }
+    return r;
+}
+"#,
+    );
+}
+
+/// A statement expression that returns from inside an enclosing
+/// expression with a temporary still to destroy: the temporary is
+/// destroyed on the way out, and once more only where the return is not
+/// taken.
+#[test]
+fn a_statement_expression_returns_past_an_enclosing_temporary() {
+    same(
+        "statement_expression_returns",
+        r#"
+static int destroyed = 0;
+struct N { int v; ~N() { destroyed += v; } };
+int f(int k) { return (N{1}, ({ ({ if (k > 0) return 7; 0; }); }) + 3); }
+int g() { return (N{4}, ({ ({ return 5; 0; }); })); }
+int main() {
+    int a = f(1);
+    int d1 = destroyed;
+    int b = f(0);
+    int d2 = destroyed;
+    int c = g();
+    return a + b * 2 + d1 * 10 + d2 * 20 + c + (destroyed - d2) * 3;
+}
+"#,
+    );
+}

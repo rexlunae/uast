@@ -285,6 +285,16 @@ impl Body<'_, '_> {
         }
     }
 
+    /// Destroys every pending temporary on a path that leaves them, a
+    /// `return`, while they stay pending for the path that goes on.
+    pub(crate) fn leave_temporaries(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        let pending: Vec<Cleanup> = self.temporaries.iter().rev().cloned().collect();
+        for c in pending {
+            self.destroy_cleanup(c, out)?;
+        }
+        Ok(())
+    }
+
     /// Ends a full-expression: the temporaries made since `mark` are
     /// destroyed, the last made first.
     pub(crate) fn end_temporaries(&mut self, mark: usize, out: &mut Vec<Statement>) -> Result<()> {

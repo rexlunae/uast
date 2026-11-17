@@ -80,6 +80,7 @@ fn rust_type(t: ValueType) -> Result<S> {
         ),
         ValueType::Unit => S::node("unit_type", vec![tok("("), tok(")")]),
         ValueType::Float => S::leaf("primitive_type", "f64"),
+        ValueType::Float32 => S::leaf("primitive_type", "f32"),
         ValueType::Integer
         | ValueType::String
         | ValueType::Bytes
@@ -117,6 +118,7 @@ fn bytes(t: ValueType) -> Result<u64> {
         ValueType::Fixed { bits, .. } if holder(bits)? == bits => u64::from(bits) / 8,
         ValueType::Fixed { bits, .. } => bail!("a {bits}-bit integer is not held in memory"),
         ValueType::Pointer | ValueType::Float => 8,
+        ValueType::Float32 => 4,
         _ => bail!("{t:?} values are not held in memory"),
     })
 }

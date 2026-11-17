@@ -35,6 +35,8 @@ pub(crate) enum Operation {
     /// A `Fixed` integer as a float, read as its width and signedness
     /// say: an unsigned 128-bit one above the signed range is positive.
     ToFloat,
+    /// A `Fixed` integer as a binary32 float, rounded once.
+    ToFloat32,
     /// `Fixed` addition, wrapping.
     Add,
     /// `Fixed` subtraction, wrapping.
@@ -142,7 +144,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 58] = [
+    const ALL: [Self; 59] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -157,6 +159,7 @@ impl Operation {
         Self::Wrap,
         Self::Narrow,
         Self::ToFloat,
+        Self::ToFloat32,
         Self::Add,
         Self::Subtract,
         Self::Multiply,
@@ -220,6 +223,7 @@ impl Operation {
             Self::Wrap => "wrap",
             Self::Narrow => "narrow",
             Self::ToFloat => "to_float",
+            Self::ToFloat32 => "to_float32",
             Self::Add => "add",
             Self::Subtract => "subtract",
             Self::Multiply => "multiply",

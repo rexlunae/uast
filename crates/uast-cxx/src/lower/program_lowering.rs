@@ -462,6 +462,7 @@ impl<'s> ProgramLowering<'s> {
                 Builtin::Int128 => fixed(128, true),
                 Builtin::UnsignedInt128 => fixed(128, false),
                 Builtin::Double => ValueType::Float,
+                Builtin::Float => ValueType::Float32,
                 Builtin::NullPtr => ValueType::Pointer,
                 _ => return None,
             }),

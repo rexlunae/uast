@@ -977,8 +977,20 @@ impl Lowering {
                         Some(ValueType::Fixed { bits, signedness }) => {
                             fixed(O::ToFloat, vec![value], bits, signedness, span)
                         }
+                        // A binary32 float is held as its binary64 value.
+                        Some(ValueType::Float32) => value,
                         _ => rebuilt(K::Convert {
                             to: ValueType::Float,
+                            value: Box::new(value),
+                        }),
+                    },
+                    ValueType::Float32 => match from {
+                        Some(ValueType::Fixed { bits, signedness }) => {
+                            fixed(O::ToFloat32, vec![value], bits, signedness, span)
+                        }
+                        Some(ValueType::Float32) => value,
+                        _ => rebuilt(K::Convert {
+                            to: ValueType::Float32,
                             value: Box::new(value),
                         }),
                     },
@@ -1096,7 +1108,9 @@ impl Lowering {
                     ValueType::Reference(_) if self.access_target(*ty).is_some() => {
                         rebuilt(K::Literal(Literal::Integer("0".into())))
                     }
-                    ValueType::Float => rebuilt(K::Literal(Literal::Float("0.0".into()))),
+                    ValueType::Float | ValueType::Float32 => {
+                        rebuilt(K::Literal(Literal::Float("0.0".into())))
+                    }
                     ValueType::Boolean => rebuilt(K::Literal(Literal::Boolean(false))),
                     ValueType::Aggregate(_) => {
                         return (self.build(*ty, vec![], span), Some(*ty), true);
@@ -1532,6 +1546,13 @@ impl Lowering {
                 };
                 (out, Some(ty), false)
             }
+            // Each result rounded to binary32, as the hardware's binary32
+            // arithmetic gives it.
+            (Some(ValueType::Float32), _) => (
+                rebuilt_convert(ValueType::Float32, plain, span),
+                Some(ValueType::Float32),
+                false,
+            ),
             (a, _) => (plain, a, false),
         }
     }
@@ -1845,6 +1866,17 @@ fn binary(op: BinaryOp, left: Expression, right: Expression, span: Span) -> Expr
             op,
             left: Box::new(left),
             right: Box::new(right),
+        },
+        span,
+    )
+}
+
+/// `value` converted to `to` where the program runs.
+fn rebuilt_convert(to: ValueType, value: Expression, span: Span) -> Expression {
+    Expression::new(
+        K::Convert {
+            to,
+            value: Box::new(value),
         },
         span,
     )
