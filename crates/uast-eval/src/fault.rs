@@ -54,6 +54,10 @@ pub enum Fault {
     Iterate { value: Value },
     /// `value` gives no next element: it is no iterator.
     Next { value: Value },
+    /// Of sources that have to run out together, the one at `place`
+    /// (counted from 0) ran out before those ahead of it, or, when
+    /// `longer`, had more to give when the first ran out.
+    Uneven { place: usize, longer: bool },
     /// `left op right` means nothing for these two.
     Binary {
         op: BinaryOp,
@@ -115,6 +119,7 @@ impl Fault {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Fault::Position { .. } => ErrorKind::Index,
+            Fault::Uneven { .. } => ErrorKind::Value,
             Fault::Name { .. } | Fault::UnboundFree { .. } => ErrorKind::Name,
             Fault::Unbound { .. } => ErrorKind::Unbound,
             Fault::Member { .. } | Fault::NoMembers { .. } | Fault::Accessor { .. } => {
@@ -190,6 +195,10 @@ impl fmt::Display for Fault {
             },
             Fault::Iterate { value } => write!(f, "a {} cannot be iterated", value.kind_name()),
             Fault::Next { value } => write!(f, "a {} is not an iterator", value.kind_name()),
+            Fault::Uneven { place, longer } => {
+                let how = if *longer { "longer" } else { "shorter" };
+                write!(f, "source {place} is {how} than those before it")
+            }
             Fault::Binary { op, left, right } => write!(
                 f,
                 "{op:?} of a {} and a {}",

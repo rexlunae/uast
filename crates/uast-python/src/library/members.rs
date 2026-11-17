@@ -38,6 +38,14 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             }
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
             Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
+            // An iterator that makes its elements when asked has the type
+            // `type()` gives it, so that `type(m) is map` and
+            // `m.__class__ is map` agree.
+            Value::Opaque(_) if crate::library::builtins::lazy_name(value).is_some() => {
+                return host
+                    .builtins
+                    .get_str(crate::library::builtins::lazy_name(value)?);
+            }
             // What `property(...)` made, as type() gives it.
             Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {
@@ -403,6 +411,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     // iterator: Devin on #272).
                     "__next__" => Some(method(name, value, |i, r, _| {
                         r.opaque::<Cursor>().and_then(Cursor::step).ok_or_else(|| {
+                            crate::library::builtins::raise(i, "StopIteration", vec![])
+                        })
+                    })),
+                    _ => None,
+                }
+            } else if value.opaque::<uast_eval::Lazy>().is_some() {
+                match name {
+                    "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    "__next__" => Some(method(name, value, |i, r, _| {
+                        let next = match r.opaque::<uast_eval::Lazy>() {
+                            Some(made) => i.advance(made)?,
+                            None => None,
+                        };
+                        next.ok_or_else(|| {
                             crate::library::builtins::raise(i, "StopIteration", vec![])
                         })
                     })),
@@ -1180,7 +1202,8 @@ fn dict_fromkeys(
     let keys = crate::library::helpers::arg(i, &a, 0, "iterable")?;
     let value = crate::library::helpers::opt(&a, 1, "value").unwrap_or(Value::None);
     let mut out = uast_eval::Map::data();
-    for key in i.elements(&keys)? {
+    let mut steps = i.steps(&keys)?;
+    while let Some(key) = i.step(&mut steps)? {
         let key = i.key_for(&key, &out)?;
         if out.insert(key.clone(), value.clone()).is_err() {
             return Err(i.fault(uast_eval::Fault::NoKey { key }));

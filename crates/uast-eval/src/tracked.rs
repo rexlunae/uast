@@ -45,7 +45,12 @@ impl Tracked {
             // A property holds the functions it reads and writes through,
             // a generator the function it runs and its calls' scopes, and
             // an iterator over a list the list.
-            Value::Opaque(o) if o.is::<Accessor>() || o.is::<Generator>() || o.is::<Cursor>() => {
+            Value::Opaque(o)
+                if o.is::<Accessor>()
+                    || o.is::<Generator>()
+                    || o.is::<Cursor>()
+                    || o.is::<crate::Lazy>() =>
+            {
                 Tracked::Opaque(Rc::downgrade(o))
             }
             _ => return None,

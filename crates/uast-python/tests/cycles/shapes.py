@@ -416,6 +416,28 @@ def t_gen_for_nested(root):
     next(it)
     items.append(it)
 
+def t_gen_for_lazy(root):
+    def each(items):
+        for place, item in enumerate(items):
+            for pair in zip(items, map(str, filter(None, reversed(items)))):
+                yield 0
+    items = [0, root]
+    it = each(items)
+    next(it)
+    items.append(it)
+
+def t_lazy_in_its_source(root):
+    items = [root]
+    made = zip(items, enumerate(items), map(id, filter(None, items)), reversed(items))
+    next(made)
+    items.append(made)
+
+def t_lazy_function(root):
+    def keep(item):
+        return made, root
+    made = map(keep, [0])
+    root.extra = filter(keep, [0])
+
 def t_gen_exec(root):
     def g():
         me = held[0]

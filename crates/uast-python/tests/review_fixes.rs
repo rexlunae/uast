@@ -858,3 +858,78 @@ fn a_class_and_its_methods_are_freed_together() {
     let few = watched_after("class C:\n    def m(self): pass\ndel C\n");
     assert_eq!(few, 0);
 }
+
+#[test]
+fn a_lazy_iterator_knows_its_own_class() {
+    // `type(x) is map` and `x.__class__ is map` say the same thing, for
+    // each iterator that makes its elements when asked.
+    let out = run(r##"
+m = map(str, [1])
+e = enumerate([1])
+z = zip([1], [2])
+f = filter(None, [0, 1])
+print(type(m) is map, m.__class__ is map)
+print(type(e) is enumerate, e.__class__ is enumerate)
+print(type(z) is zip, z.__class__ is zip)
+print(type(f) is filter, f.__class__ is filter)
+"##);
+    assert_eq!(out, "True True\nTrue True\nTrue True\nTrue True\n");
+}
+
+#[test]
+fn stop_iteration_from_a_map_or_a_filter_ends_it() {
+    // What CPython does: the exception ends the iterator, so `list` stops
+    // where it was raised and `next(x, default)` gives its default.
+    let out = run(r##"
+def f(x):
+    if x == 3:
+        raise StopIteration
+    return x
+def keep(x):
+    if x == 2:
+        raise StopIteration
+    return True
+print(list(map(f, [1, 2, 3, 4])))
+print(list(filter(keep, [1, 2, 3])))
+print(list(map(f, [1, 2])))
+print(next(map(f, [3]), 'dflt'))
+"##);
+    assert_eq!(out, "[1, 2]\n[1]\n[1, 2]\ndflt\n");
+}
+
+#[test]
+fn reversed_calls_a_bound_special_method() {
+    // A `staticmethod` or `classmethod` `__reversed__` is bound before it
+    // is called, as Python binds a special method.
+    let out = run(r##"
+class A:
+    def __reversed__(self):
+        return iter([1, 2])
+class S:
+    @staticmethod
+    def __reversed__():
+        return iter([7, 8])
+class C:
+    @classmethod
+    def __reversed__(cls):
+        return iter([cls.__name__])
+print(list(reversed(A())))
+print(list(reversed(S())))
+print(list(reversed(C())))
+"##);
+    assert_eq!(out, "[1, 2]\n[7, 8]\n['C']\n");
+}
+
+#[test]
+fn a_lazy_iterator_does_not_drain_a_struct_iterator() {
+    // `map` over an iterator the library keeps reads nothing until the
+    // map is asked, so what is left of the records is still there.
+    let out = run(r##"
+import struct
+records = struct.iter_unpack('<i', b'\x01\x00\x00\x00\x02\x00\x00\x00')
+m = map(lambda r: r[0], records)
+print(next(m))
+print(list(records))
+"##);
+    assert_eq!(out, "1\n[(2,)]\n");
+}

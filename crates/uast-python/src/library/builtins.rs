@@ -13,10 +13,11 @@ use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
 use crate::library::struct_iter::StructIter;
 use crate::library::super_proxy::SuperProxy;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use uast_eval::{
-    Arguments, Class, Cursor, ErrorKind, Exception, Fault, Interpreter, Map, Native, Steps, Value,
+    Arguments, Class, Cursor, ErrorKind, Exception, Fault, Interpreter, Lazy, Map, Native, Steps,
+    Value,
 };
 use uast_semantic::BinaryOp;
 
@@ -335,7 +336,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if let Value::Object(o) = &v
                 && let Some(f @ Value::Function(_)) = o.class.member("__len__")
             {
-                return i.call(&f, Arguments::new(vec![v.clone()]));
+                let said = i.call(&f, Arguments::new(vec![v.clone()]))?;
+                return Ok(Value::Int(said_length(i, &said)?));
+            }
+            // An iterator has no length: counting would use it up.
+            if v.opaque::<Lazy>().is_some()
+                || v.opaque::<Cursor>().is_some()
+                || v.opaque::<uast_eval::Generator>().is_some()
+            {
+                let class = crate::library::sys_module::class_name(i, &v);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("object of type '{class}' has no len()"),
+                ));
             }
             Ok(Value::Int(i.length(&v)? as i128))
         }),
@@ -345,39 +359,53 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "enumerate",
         native("enumerate", |i, a| {
-            let it = arg(i, &a, 0, "iterable")?;
-            let start = match opt(&a, 1, "start") {
-                Some(s) => integer(i, &s)?,
+            let (it, start) = enumerated(i, &a)?;
+            let start = match start {
+                Some(s) => crate::library::sys_module::index(i, &s)?,
                 None => 0,
             };
-            let items = i.elements(&it)?;
-            Ok(Value::list(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, v)| Value::tuple(vec![Value::Int(start + n as i128), v]))
-                    .collect(),
-            ))
+            let source = crate::library::generators::iterator_of(i, &it)?;
+            Ok(lazy(Lazy::Numbered {
+                source,
+                next: Cell::new(Some(start)),
+            }))
         }),
     );
     m.insert_str(
         "zip",
         native("zip", |i, a| {
-            let mut columns = vec![];
-            for v in &a.positional {
-                columns.push(i.elements(v)?);
+            if a.keywords.len() > 1 {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!(
+                        "zip() takes at most 1 keyword argument ({} given)",
+                        a.keywords.len()
+                    ),
+                ));
             }
-            let rows = columns.iter().map(Vec::len).min().unwrap_or(0);
-            Ok(Value::list(
-                (0..rows)
-                    .map(|r| Value::tuple(columns.iter().map(|c| c[r].clone()).collect()))
-                    .collect(),
-            ))
+            if let Some((name, _)) = a.keywords.iter().find(|(name, _)| &**name != "strict") {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("zip() got an unexpected keyword argument '{name}'"),
+                ));
+            }
+            let strict = match a.keyword("strict") {
+                Some(strict) => i.truth(strict)?,
+                None => false,
+            };
+            let mut sources = Vec::with_capacity(a.positional.len());
+            for v in &a.positional {
+                sources.push(crate::library::generators::iterator_of(i, v)?);
+            }
+            Ok(lazy(Lazy::Together { sources, strict }))
         }),
     );
     m.insert_str(
         "map",
         native("map", |i, a| {
+            no_keywords(i, &a, "map")?;
             if a.positional.len() < 2 {
                 return Err(fail(
                     i,
@@ -385,37 +413,26 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     "map() must have at least two arguments.",
                 ));
             }
-            let f = arg(i, &a, 0, "function")?;
-            let mut columns = vec![];
+            let function = arg(i, &a, 0, "function")?;
+            let mut sources = Vec::with_capacity(a.positional.len() - 1);
             for v in &a.positional[1..] {
-                columns.push(i.elements(v)?);
+                sources.push(crate::library::generators::iterator_of(i, v)?);
             }
-            let rows = columns.iter().map(Vec::len).min().unwrap_or(0);
-            let mut out = Vec::with_capacity(rows);
-            for r in 0..rows {
-                let args = columns.iter().map(|c| c[r].clone()).collect();
-                out.push(i.call(&f, Arguments::new(args))?);
-            }
-            Ok(Value::list(out))
+            Ok(lazy(Lazy::Mapped { function, sources }))
         }),
     );
     m.insert_str(
         "filter",
         native("filter", |i, a| {
-            let f = arg(i, &a, 0, "function")?;
+            no_keywords(i, &a, "filter")?;
+            exactly(i, &a, "filter", 2)?;
+            let test = match arg(i, &a, 0, "function")? {
+                Value::None => None,
+                test => Some(test),
+            };
             let it = arg(i, &a, 1, "iterable")?;
-            let mut out = vec![];
-            for v in i.elements(&it)? {
-                let tested = match &f {
-                    Value::None => v.clone(),
-                    f => i.call(f, Arguments::new(vec![v.clone()]))?,
-                };
-                let keep = i.truth(&tested)?;
-                if keep {
-                    out.push(v);
-                }
-            }
-            Ok(Value::list(out))
+            let source = crate::library::generators::iterator_of(i, &it)?;
+            Ok(lazy(Lazy::Chosen { test, source }))
         }),
     );
     m.insert_str(
@@ -432,21 +449,16 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::list(sorted))
         }),
     );
-    m.insert_str(
-        "reversed",
-        native("reversed", |i, a| {
-            let it = arg(i, &a, 0, "sequence")?;
-            let mut items = i.elements(&it)?;
-            items.reverse();
-            Ok(Value::list(items))
-        }),
-    );
+    m.insert_str("reversed", native("reversed", reversed));
     m.insert_str(
         "sum",
         native("sum", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
             let mut total = opt(&a, 1, "start").unwrap_or(Value::Int(0));
-            for v in i.elements(&it)? {
+            // Each element is added as it is given: adding may change
+            // what is yet to come.
+            let mut steps = i.steps(&it)?;
+            while let Some(v) = i.step(&mut steps)? {
                 total = i.binary(BinaryOp::Add, &total, &v)?;
             }
             Ok(total)
@@ -458,7 +470,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "any",
         native("any", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
-            for v in i.elements(&it)? {
+            // No further than the first that is true: the rest is not
+            // asked for.
+            let mut steps = i.steps(&it)?;
+            while let Some(v) = i.step(&mut steps)? {
                 if i.truth(&v)? {
                     return Ok(Value::Bool(true));
                 }
@@ -470,7 +485,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "all",
         native("all", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
-            for v in i.elements(&it)? {
+            // No further than the first that is false.
+            let mut steps = i.steps(&it)?;
+            while let Some(v) = i.step(&mut steps)? {
                 if !i.truth(&v)? {
                     return Ok(Value::Bool(false));
                 }
@@ -618,7 +635,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let class = i.member(&module, "CallableIterator")?;
                 return i.call(&class, Arguments::new(vec![v, sentinel]));
             }
-            if v.opaque::<Cursor>().is_some() || v.opaque::<StructIter>().is_some() {
+            if v.opaque::<Cursor>().is_some()
+                || v.opaque::<Lazy>().is_some()
+                || v.opaque::<StructIter>().is_some()
+            {
                 return Ok(v);
             }
             // An open file is its own iterator, over the lines it has left.
@@ -643,6 +663,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if let Value::Object(_) = &v {
                 let mut steps = Steps::Iterator(v.clone());
                 return match (i.step(&mut steps)?, a.positional.get(1)) {
+                    (Some(value), _) => Ok(value),
+                    (None, Some(default)) => Ok(default.clone()),
+                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                };
+            }
+            if let Some(made) = v.opaque::<Lazy>() {
+                return match (i.advance(made)?, a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
                     (None, None) => Err(raise(i, "StopIteration", vec![])),
@@ -1367,7 +1394,187 @@ pub(crate) const TYPES: [&str; 9] = [
 /// Whether a native is one of Python's own types, which is itself a
 /// `type`, rather than a function.
 pub(crate) fn is_builtin_type(native: &Native) -> bool {
-    TYPES.contains(&&*native.name) || matches!(&*native.name, "bool" | "object" | "type")
+    TYPES.contains(&&*native.name)
+        || matches!(&*native.name, "bool" | "object" | "type")
+        || LAZY_TYPES.contains(&&*native.name)
+}
+
+/// Python's types whose objects make each element when it is asked for.
+const LAZY_TYPES: [&str; 4] = ["enumerate", "zip", "map", "filter"];
+
+/// The value an iterator that makes its elements when asked is.
+fn lazy(made: Lazy) -> Value {
+    Value::Opaque(Rc::new(made))
+}
+
+/// The name of Python's type for `value`, when it is an iterator that
+/// makes its elements when asked and has a type of its own here.
+pub(crate) fn lazy_name(value: &Value) -> Option<&'static str> {
+    value.opaque::<Lazy>().and_then(lazy_type)
+}
+
+/// The iterable and the start `enumerate` was given, as CPython reads
+/// them: one or two arguments, and by name only `iterable` alone, `start`
+/// after the iterable, or the two in either order.
+fn enumerated(i: &mut Interpreter, a: &Arguments) -> Result<(Value, Option<Value>), Exception> {
+    let invalid = |i: &mut Interpreter, name: &str| {
+        fail(
+            i,
+            ErrorKind::Type,
+            format!("'{name}' is an invalid keyword argument for enumerate()"),
+        )
+    };
+    let named: Vec<(&str, &Value)> = a.keywords.iter().map(|(k, v)| (&**k, v)).collect();
+    match (a.positional.as_slice(), named.as_slice()) {
+        ([it], []) => Ok((it.clone(), None)),
+        ([it, start], []) => Ok((it.clone(), Some(start.clone()))),
+        ([], [("iterable", it)]) => Ok(((*it).clone(), None)),
+        ([], [(other, _)]) => Err(invalid(i, other)),
+        ([it], [("start", start)]) => Ok((it.clone(), Some((*start).clone()))),
+        ([_], [(other, _)]) => Err(invalid(i, other)),
+        ([], [("start", start), ("iterable", it)]) | ([], [("iterable", it), ("start", start)]) => {
+            Ok(((*it).clone(), Some((*start).clone())))
+        }
+        // The first name that is out of place.
+        ([], [("start", _), (other, _)]) | ([], [("iterable", _), (other, _)]) => {
+            Err(invalid(i, other))
+        }
+        ([], [(other, _), _]) => Err(invalid(i, other)),
+        ([], _) => Err(fail(
+            i,
+            ErrorKind::Type,
+            "enumerate() missing required argument 'iterable'",
+        )),
+        (given, named) => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!(
+                "enumerate() takes at most 2 arguments ({} given)",
+                given.len() + named.len()
+            ),
+        )),
+    }
+}
+
+/// The length an object's `__len__` said, as CPython takes it: a whole
+/// number (its `__index__` is asked), not below zero, and no more than
+/// an index holds.
+fn said_length(i: &mut Interpreter, said: &Value) -> Result<i128, Exception> {
+    let length = crate::library::sys_module::index(i, said)?;
+    if length < 0 {
+        return Err(fail(i, ErrorKind::Value, "__len__() should return >= 0"));
+    }
+    if length > i128::from(i64::MAX) {
+        return Err(fail(
+            i,
+            ErrorKind::Overflow,
+            "cannot fit 'int' into an index-sized integer",
+        ));
+    }
+    Ok(length)
+}
+
+/// Refuses arguments given by name to `name`, which takes none so.
+fn no_keywords(i: &mut Interpreter, a: &Arguments, name: &str) -> Result<(), Exception> {
+    match a.keywords.is_empty() {
+        true => Ok(()),
+        false => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("{name}() takes no keyword arguments"),
+        )),
+    }
+}
+
+/// Refuses any number of arguments but `count` to `name`.
+fn exactly(i: &mut Interpreter, a: &Arguments, name: &str, count: usize) -> Result<(), Exception> {
+    let given = a.positional.len();
+    if given == count {
+        return Ok(());
+    }
+    let plural = if count == 1 { "" } else { "s" };
+    Err(fail(
+        i,
+        ErrorKind::Type,
+        format!("{name} expected {count} argument{plural}, got {given}"),
+    ))
+}
+
+/// The name of Python's type for `made`, where it has one of its own
+/// here.
+fn lazy_type(made: &Lazy) -> Option<&'static str> {
+    match made {
+        Lazy::Numbered { .. } => Some("enumerate"),
+        Lazy::Together { .. } => Some("zip"),
+        Lazy::Mapped { .. } => Some("map"),
+        Lazy::Chosen { .. } => Some("filter"),
+        Lazy::Backwards { .. } => None,
+    }
+}
+
+/// `reversed(sequence)`: an iterator from its last element to its first.
+/// A class's own `__reversed__` says what that is; a list is read as it
+/// is at each step; what has a length and takes whole numbers is asked
+/// for each element by its number.
+fn reversed(i: &mut Interpreter, a: Arguments) -> Outcome {
+    no_keywords(i, &a, "reversed")?;
+    exactly(i, &a, "reversed", 1)?;
+    let sequence = arg(i, &a, 0, "sequence")?;
+    let refused = |i: &mut Interpreter, sequence: &Value| {
+        let class = crate::library::sys_module::class_name(i, sequence);
+        fail(
+            i,
+            ErrorKind::Type,
+            format!("'{class}' object is not reversible"),
+        )
+    };
+    if let Value::Object(_) = &sequence {
+        // Found and bound as Python finds a special method: a class's own
+        // `__reversed__` is called, and a `staticmethod` or `classmethod`
+        // one is bound before it is.
+        match i.special_member(&sequence, "__reversed__")? {
+            Some(Value::None) => return Err(refused(i, &sequence)),
+            Some(own) => return i.call(&own, Arguments::new(vec![])),
+            None => {}
+        }
+    }
+    let kept = match &sequence {
+        Value::Object(_) => i.host().unwrap(&sequence),
+        _ => None,
+    };
+    match kept.as_ref().unwrap_or(&sequence) {
+        Value::List(list) => Ok(lazy(Lazy::backwards(list.clone()))),
+        // What cannot change, or is gone through as it is now.
+        Value::Tuple(_) | Value::Str(_) | Value::Bytes(_) | Value::Map(_) => {
+            let mut elements = i.elements(&sequence)?;
+            elements.reverse();
+            Ok(Value::Opaque(Rc::new(Cursor::over(elements))))
+        }
+        // A dict's keys, values or items.
+        view @ Value::Opaque(_) if view.opaque::<PySet>().is_some_and(|set| set.view) => {
+            let mut elements = i.elements(view)?;
+            elements.reverse();
+            Ok(Value::Opaque(Rc::new(Cursor::over(elements))))
+        }
+        // A sequence of the program's: what takes whole numbers, asked
+        // how long it is now.
+        Value::Object(object) if object.class.member("__getitem__").is_some() => {
+            let Some(length) = object.class.member("__len__") else {
+                let class = crate::library::sys_module::class_name(i, &sequence);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("object of type '{class}' has no len()"),
+                ));
+            };
+            let length = i.call(&length, Arguments::new(vec![sequence.clone()]))?;
+            let length = Value::Int(said_length(i, &length)?);
+            let module = i.import("_sequence_iteration")?;
+            let class = i.member(&module, "reversed")?;
+            i.call(&class, Arguments::new(vec![sequence.clone(), length]))
+        }
+        _ => Err(refused(i, &sequence)),
+    }
 }
 
 fn mutable(name: &str) -> bool {
@@ -1927,7 +2134,10 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     }
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
-        for e in i.elements(v)? {
+        // Each element is put in as it is given: hashing it may change
+        // what is yet to come.
+        let mut steps = i.steps(v)?;
+        while let Some(e) = i.step(&mut steps)? {
             let e = i.key_for(&e, &elements)?;
             if elements.insert(e.clone(), Value::None).is_err() {
                 return Err(i.fault(Fault::NoKey { key: e }));
@@ -1965,23 +2175,30 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
             }
         }
         other => {
-            for pair in i.elements(other)? {
-                let parts = i.elements(&pair)?;
-                if parts.len() != 2 {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Value,
-                        "dictionary update sequence element has the wrong length",
-                    ));
-                }
-                let key = i.key_for(&parts[0], out)?;
-                if out.insert(key.clone(), parts[1].clone()).is_err() {
+            let mut steps = i.steps(other)?;
+            while let Some(given) = i.step(&mut steps)? {
+                let (key, value) = pair(i, &given)?;
+                let key = i.key_for(&key, out)?;
+                if out.insert(key.clone(), value).is_err() {
                     return Err(i.fault(Fault::NoKey { key }));
                 }
             }
         }
     }
     Ok(())
+}
+
+/// The key and the value an element of a sequence of pairs gives.
+pub(crate) fn pair(i: &mut Interpreter, given: &Value) -> Result<(Value, Value), Exception> {
+    let mut parts = i.elements(given)?;
+    match (parts.pop(), parts.pop(), parts.is_empty()) {
+        (Some(value), Some(key), true) => Ok((key, value)),
+        _ => Err(fail(
+            i,
+            ErrorKind::Value,
+            "dictionary update sequence element has the wrong length",
+        )),
+    }
 }
 
 fn dict(i: &mut Interpreter, a: Arguments) -> Outcome {
@@ -2042,7 +2259,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
             return value_type(i, "GeneratorType");
         }
-        _ => "object",
+        Value::Opaque(_) => v.opaque::<Lazy>().and_then(lazy_type).unwrap_or("object"),
     };
     i.host().global(name).unwrap_or(Value::None)
 }
@@ -2111,6 +2328,9 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
             ("generator", Value::Opaque(_)) => v.opaque::<uast_eval::Generator>().is_some(),
+            (name, Value::Opaque(_)) if LAZY_TYPES.contains(&name) => {
+                v.opaque::<Lazy>().and_then(lazy_type) == Some(name)
+            }
             // What `staticmethod(f)` and `classmethod(f)` made.
             ("staticmethod" | "classmethod", Value::Native(made)) => {
                 matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
@@ -2394,14 +2614,16 @@ fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
             format!("{name} expected at least 1 argument, got 0"),
         ));
     }
-    let items = if a.positional.len() == 1 {
-        i.elements(&a.positional[0])?
+    // Each element is weighed as it is given: its key and the comparison
+    // may change what is yet to come.
+    let mut steps = if a.positional.len() == 1 {
+        i.steps(&a.positional[0])?
     } else {
-        a.positional.clone()
+        Steps::Elements(a.positional.clone().into_iter())
     };
     let key = a.keyword("key").cloned();
     let mut best: Option<(Value, Value)> = None;
-    for v in items {
+    while let Some(v) = i.step(&mut steps)? {
         let k = match &key {
             Some(Value::None) | None => v.clone(),
             Some(f) => i.call(f, Arguments::new(vec![v.clone()]))?,

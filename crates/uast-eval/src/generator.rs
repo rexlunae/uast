@@ -10,7 +10,7 @@
 use crate::edge::Edge;
 use crate::stack;
 use crate::{Arguments, Cursor, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
-use crate::{Kept, Resume, Resumed, Steps, Turns};
+use crate::{Kept, Lazy, Resume, Resumed, Steps, Turns};
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::{Coroutine, CoroutineResult, Yielder};
 use std::cell::{Cell, RefCell};
@@ -379,13 +379,18 @@ impl Interpreter {
             if let Ok(cursor) = any.clone().downcast::<Cursor>() {
                 return Ok(Steps::List(cursor));
             }
+            if let Ok(lazy) = any.clone().downcast::<Lazy>() {
+                return Ok(Steps::Lazy(lazy));
+            }
         }
         if let Value::Object(_) = value
             && let Some(iterator) = self.protocol(value, Protocol::Iterate, vec![])?
         {
             return match &iterator {
                 Value::Object(_) => Ok(Steps::Iterator(iterator)),
-                Value::Opaque(any) if any.is::<Generator>() || any.is::<Cursor>() => {
+                Value::Opaque(any)
+                    if any.is::<Generator>() || any.is::<Cursor>() || any.is::<Lazy>() =>
+                {
                     self.steps(&iterator)
                 }
                 Value::Opaque(_) if self.host().steps_itself(&iterator) => {
@@ -483,6 +488,10 @@ impl Interpreter {
             }
             Steps::Elements(elements) => Ok(elements.next()),
             Steps::List(cursor) => Ok(cursor.step()),
+            Steps::Lazy(lazy) => {
+                let lazy = lazy.clone();
+                self.advance(&lazy)
+            }
             Steps::Generator(generator) => {
                 let generator = generator.clone();
                 match self.resume(&generator, Resume::Send(Value::None))? {

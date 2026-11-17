@@ -105,6 +105,17 @@ fn worded(i: &mut Interpreter, fault: &Fault) -> Option<String> {
         Fault::Call { callee } => format!("'{}' object is not callable", type_name(i, callee)),
         Fault::Iterate { value } => format!("'{}' object is not iterable", type_name(i, value)),
         Fault::Next { value } => format!("'{}' object is not an iterator", type_name(i, value)),
+        Fault::Uneven { place, longer } => {
+            let how = if *longer { "longer" } else { "shorter" };
+            let before = match place {
+                1 => " 1".to_string(),
+                _ => format!("s 1-{place}"),
+            };
+            format!(
+                "zip() argument {} is {how} than argument{before}",
+                place + 1
+            )
+        }
         Fault::Binary { op, left, right } => binary(i, *op, left, right)?,
         Fault::Within { element, container } => {
             let element = type_name(i, element);

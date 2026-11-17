@@ -303,6 +303,17 @@ fn a_list_is_gone_through_as_it_is_at_each_step() {
 }
 
 #[test]
+fn built_in_iterators_make_each_element_when_asked() {
+    // `enumerate`, `zip`, `map`, `filter` and `reversed` give an iterator
+    // that takes one element from its sources at a time, so they work over
+    // an endless generator and are used up once. `any`, `all`, `sum`,
+    // `min`, `max`, `set`, `dict` and their kin look at an element before
+    // they ask for the next, so they stop where CPython stops and meet
+    // what an element's own code adds to the list.
+    assert_eq!(prints_as_python("lazy_builtins.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

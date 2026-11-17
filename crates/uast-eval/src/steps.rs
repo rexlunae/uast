@@ -1,7 +1,7 @@
 //! How a loop goes through what it iterates.
 
 use crate::edge::Edge;
-use crate::{Cursor, Generator, Value};
+use crate::{Cursor, Generator, Lazy, Value};
 use std::rc::Rc;
 
 /// How a for loop goes through what it iterates: elements known up
@@ -13,6 +13,8 @@ pub enum Steps {
     /// to it, takes from it or changes in it is what later turns meet.
     List(Rc<Cursor>),
     Generator(Rc<Generator>),
+    /// An iterator that makes each element when it is asked for.
+    Lazy(Rc<Lazy>),
     Iterator(Value),
     /// The sequence protocol: integer indices starting at zero.
     Sequence {
@@ -33,6 +35,7 @@ impl Steps {
             }
             Steps::List(cursor) => out(Edge::Value(&Value::Opaque(cursor.clone()))),
             Steps::Generator(generator) => out(Edge::Value(&Value::Opaque(generator.clone()))),
+            Steps::Lazy(lazy) => out(Edge::Value(&Value::Opaque(lazy.clone()))),
             Steps::Iterator(value) | Steps::Sequence { value, .. } => out(Edge::Value(value)),
         }
     }
