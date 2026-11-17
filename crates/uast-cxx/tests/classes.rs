@@ -1,0 +1,250 @@
+//! C++ classes kept as records with their member functions
+//! (`uast_cxx::lower::lower_classes`): each program gives the same exit
+//! status built by the C++ compiler, run by the evaluator before and
+//! after its pointers are made references, and compiled as the Rust it
+//! is written out as, where a class is a `struct` with an `impl`.
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::{fs, process::Command};
+
+use uast_core::Span;
+use uast_preprocessor::{Config, Files, preprocess};
+use uast_semantic::{Expression, ExpressionKind, Program, Statement};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-classes")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The exit status of `source` built by the C++ compiler.
+fn built(name: &str, source: &str) -> i32 {
+    let dir = scratch(&format!("{name}-cc"));
+    fs::write(dir.join("main.cc"), source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++20", "main.cc", "-o", "main"])
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main")).output().unwrap();
+    ran.status.code().expect("an exit status")
+}
+
+/// The low byte of what `entry` gives when the evaluator runs `program`.
+fn evaluated(program: &Program, entry: &str) -> i32 {
+    let mut program = program.clone();
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: entry.into(),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .unwrap_or_else(|e| panic!("runs: {:?}", e.value));
+    let uast_eval::Value::Map(map) = module else {
+        panic!("a module");
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => (n & 0xff) as i32,
+        other => panic!("{entry} gave {other:?}"),
+    }
+}
+
+/// The exit status of `program` compiled as Rust, and the Rust, its
+/// tokens separated by single spaces.
+fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
+    let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some(entry), name)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let files = uast_rustgen::render_crate(&tree).unwrap_or_else(|e| panic!("{e}"));
+    let dir = scratch(&format!("{name}-rs"));
+    let mut main = String::new();
+    for (path, contents) in &files {
+        let target = dir.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        if path == "src/main.rs" {
+            main = contents.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        fs::write(target, contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    let status = output
+        .status
+        .code()
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    (status, main)
+}
+
+/// Lowers `source` with its classes kept, checks that it runs as the C++
+/// compiler's build does at every stage, and gives the Rust it compiles
+/// to with what stayed an address, each as its report.
+fn translated(name: &str, source: &str) -> (String, Vec<String>) {
+    let expected = built(name, source);
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered =
+        uast_cxx::lower::lower_classes(&mut sema, "main").unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut program = lowered.program;
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks: {e:?}"));
+    assert_eq!(evaluated(&program, &lowered.entry), expected, "{name}");
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks with references: {e:?}"));
+    assert_eq!(
+        evaluated(&program, &lowered.entry),
+        expected,
+        "{name} with references"
+    );
+    let (status, main) = compiled(&program, &lowered.entry, name);
+    assert_eq!(status, expected, "{name} as Rust: {main}");
+    (main, fallbacks.iter().map(ToString::to_string).collect())
+}
+
+fn has(main: &str, expected: &[&str]) {
+    for expected in expected {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
+/// A class with a constructor and member functions is a `struct` with
+/// an `impl`: a member function that reads takes `&self`, one that
+/// writes `&mut self`, and each is called on the object. A constructor
+/// fills an object where it stands, so it is a method too (`init`).
+#[test]
+fn a_class_is_a_struct_with_its_methods() {
+    let (main, fallbacks) = translated("counter", include_str!("classes/counter.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Counter { pub count : i32 , pub step : i32 }",
+            "impl Counter {",
+            "fn get ( & self ) -> i32",
+            "fn bump ( & mut self ) { self . count = self . count . wrapping_add ( self . step ) ;",
+            "fn init ( & mut self , mut s__1 : i32 ) { self . count = 0i32 ; self . step = s__1 ;",
+            "k__1 . init ( 3i32 ) ; k__1 . bump ( ) ; k__1 . bump ( ) ;",
+            "k__1 . get ( )",
+        ],
+    );
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("* mut u8"), "{main}");
+}
+
+/// Classes that hold classes, references and pointers to objects, a
+/// class returned by value, a static member function and a destructor:
+/// every pointer is a reference, a member of a member is reached in
+/// place, and the destructor is a method the program calls where the
+/// object ends.
+#[test]
+fn objects_are_passed_by_reference() {
+    let (main, fallbacks) = translated("shapes", include_str!("classes/shapes.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Rect { pub lo : Point , pub hi : Point }",
+            "fn origin ( ) -> i32",
+            "fn dot ( & self , mut o__1 : & Point ) -> i32",
+            // A class returned by value is built where the caller says.
+            "fn plus ( & self , mut result__ : & mut Point , mut o__1 : & Point )",
+            "a__1 . plus ( & mut c__3 , & b__2 ) ;",
+            "fn scale ( & mut self , mut k__1 : i32 )",
+            // The members of a class are made by their own constructors.
+            "self . lo . init ( a__1 , b__2 ) ; self . hi . init ( c__3 , d__4 ) ;",
+            "fn destroy ( & mut self )",
+            "r__5 . destroy ( ) ;",
+            "fn twice ( mut p__1 : & mut Point ) -> i32 { p__1 . scale ( 2i32 ) ;",
+            "fn bump ( mut n__1 : & mut i32 )",
+            "Point :: origin ( )",
+        ],
+    );
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("* mut u8"), "{main}");
+}
+
+/// Classes in a namespace and made from a template, overloaded
+/// operators, an array member, default member initializers: each class
+/// is a `struct` with an `impl`, an operator a method named as Rust
+/// names the operation. What the semantic layer does not see to be a
+/// reference stays an address and is reported; the program runs the
+/// same.
+#[test]
+fn what_is_not_seen_to_be_a_reference_stays_an_address() {
+    let (main, fallbacks) = translated("mixed", include_str!("classes/mixed.cc"));
+    has(
+        &main,
+        &[
+            "pub struct geo__Vec3 { pub x : i64 , pub y : i64 , pub z : i64 }",
+            "pub struct Box_int_ { pub value : i32 , pub hits : i32 }",
+            "pub struct Box_long_ { pub value : i64 , pub hits : i32 }",
+            "pub struct Stack { pub items : [ i32 ; 4 ] , pub size : i32 }",
+            "pub struct Account { pub balance : i32 , pub tier : i8 }",
+            "impl Box_int_ { fn set ( & mut self , mut v__1 : i32 )",
+            "fn get ( & mut self ) -> i32",
+            "fn empty ( & self ) -> bool",
+            "fn deposit ( & mut self , mut n__1 : i32 )",
+            "fn total ( & self ) -> i32",
+            "fn add ( & self ,",
+            "fn eq (",
+            "fn add_assign (",
+        ],
+    );
+    let stays = |function: &str, name: &str| {
+        fallbacks
+            .iter()
+            .any(|f| f.starts_with(&format!("`{name}` in `{function}` stays an address")))
+    };
+    // An element of an array member at an index that is not a constant.
+    assert!(stays("Stack_push", "this__"), "{fallbacks:?}");
+    // `*this` returned as a reference.
+    assert!(stays("geo_Vec3_operator_2", "this__"), "{fallbacks:?}");
+    // What needs none of these is a reference.
+    for function in ["Box_int__get", "Account_total", "Stack_empty"] {
+        assert!(!stays(function, "this__"), "{fallbacks:?}");
+    }
+}

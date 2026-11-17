@@ -17,6 +17,7 @@ mod text_encodings;
 pub use text_encodings::TextEncodings;
 mod memory_role;
 pub use memory_role::MemoryRole;
+mod bound_addresses;
 mod member;
 pub use member::Member;
 mod member_role;

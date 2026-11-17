@@ -3903,3 +3903,84 @@ fn a_value_with_a_finalizer_has_one_place() {
         assert!(errors.contains(expected), "`{expected}` not in: {errors}");
     }
 }
+
+/// A frontend that takes an address where it uses it (`bump(&x, 3)`,
+/// `*(&u)`) has each bound to a name of its own first
+/// ([`Program::bind_addresses`]): the program gives what it gave, and
+/// the references are found as they are for one that binds them itself.
+/// A function is given another name wherever it is named.
+#[test]
+fn addresses_taken_where_they_are_used_are_bound_first() {
+    let (mut program, claims) = with_addresses();
+    // `run`, with each pointer variable's address written where the
+    // variable was used.
+    let run = program.functions.last_mut().unwrap();
+    let mut addresses = std::collections::HashMap::new();
+    run.body.retain(|statement| match statement {
+        Statement::Let { name, value, .. } if matches!(value.kind, ExpressionKind::Address(_)) => {
+            addresses.insert(name.clone(), value.clone());
+            false
+        }
+        _ => true,
+    });
+    fn inline(e: &mut Expression, addresses: &std::collections::HashMap<String, Expression>) {
+        if let ExpressionKind::Name(n) = &e.kind
+            && let Some(address) = addresses.get(n)
+        {
+            *e = address.clone();
+            return;
+        }
+        match &mut e.kind {
+            ExpressionKind::Call { arguments, .. } => {
+                arguments.iter_mut().for_each(|a| inline(a, addresses))
+            }
+            ExpressionKind::Binary { left, right, .. } => {
+                inline(left, addresses);
+                inline(right, addresses);
+            }
+            ExpressionKind::Convert { value, .. } | ExpressionKind::Load { address: value, .. } => {
+                inline(value, addresses)
+            }
+            _ => {}
+        }
+    }
+    for statement in &mut run.body {
+        match statement {
+            Statement::Evaluate { value } | Statement::Return { value } => {
+                inline(value, &addresses)
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(addresses.len(), 3);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+
+    // As it is, no address is followed: nothing becomes a reference.
+    let mut unbound = program.clone();
+    let fallbacks = infer(&mut unbound, &claims);
+    assert!(!fallbacks.is_empty());
+    let (_, main) = compiled(&unbound, "addresses_unbound");
+    assert!(main.contains("unsafe fn bump ( mut p : * mut u8"), "{main}");
+
+    program.bind_addresses();
+    program.check().expect("checks with its addresses bound");
+    assert_eq!(evaluated(&program), 27);
+    program.rename_function("bump", "raise");
+    let mut claims = claims;
+    let targets = claims.targets.remove("bump").unwrap();
+    claims.targets.insert("raise".into(), targets);
+    assert_eq!(infer(&mut program, &claims), vec![]);
+    program.check().expect("checks with references");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "addresses_bound");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "fn raise ( mut p : & mut pair , mut k : i32 )",
+        "raise ( & mut x , 3i32 ) ;",
+        "swap ( & mut u , & mut v ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}

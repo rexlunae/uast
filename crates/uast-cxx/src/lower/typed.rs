@@ -1,0 +1,282 @@
+//! Classes kept as records: in a lowering asked to keep them
+//! ([`lower_classes`](super::lower_classes)), a class whose layout is
+//! that of a record of the semantic layer is held as one, and the
+//! program states what its pointers reach and which functions are the
+//! class's members, so that the semantic layer can make references of
+//! the pointers and a backend can write the class with its methods.
+//! Nothing else about the lowered program changes: members are still
+//! read and written at their offsets.
+use uast_core::Span;
+use uast_semantic::{Field, Function, Member, MemberRole, TypeDefinition, ValueType};
+
+use super::body::THIS;
+use super::{Pending, PendingKind, ProgramLowering};
+use crate::sema::{EntityId, EntityKind, FunctionKind, Type, TypeId};
+use crate::syntax::RecordKind;
+
+impl ProgramLowering<'_> {
+    /// The record a class is held as, when classes are kept and this one
+    /// is plain: it has fields, each a scalar or such a class, no bases,
+    /// no virtual functions and no bit-fields, and the record made of
+    /// its fields lies in memory as the class does.
+    pub(crate) fn record(&mut self, t: TypeId) -> Option<ValueType> {
+        if !self.typed {
+            return None;
+        }
+        let r = self.sema.record_of(t)?;
+        let def = self.sema.definition(r)?;
+        let key = (self.unit, def);
+        if let Some(known) = self.records.get(&key) {
+            return *known;
+        }
+        // A class that contains itself is no record.
+        self.records.insert(key, None);
+        let made = self.make_record(t, def);
+        self.records.insert(key, made);
+        made
+    }
+
+    fn make_record(&mut self, t: TypeId, def: EntityId) -> Option<ValueType> {
+        let layout = self.sema.layout(def)?;
+        let class = self.sema.record(def)?.clone();
+        if class.kind == RecordKind::Union
+            || !layout.bases.is_empty()
+            || !layout.virtual_bases.is_empty()
+            || layout.dynamic
+            || layout.empty
+        {
+            return None;
+        }
+        let mut fields = vec![];
+        let mut offsets = vec![];
+        for m in self.sema.entity(def).children.clone() {
+            let EntityKind::Field(f) = self.sema.entity(m).kind.clone() else {
+                continue;
+            };
+            let name = self.sema.entity(m).name.to_string();
+            if f.bit_width.is_some() || name.is_empty() {
+                return None;
+            }
+            let ctx = self.sema.context_of(m);
+            let ty = self.sema.resolve_type(&f.ty, &ctx);
+            let value_type = self.part(ty)?;
+            offsets.push((name.clone(), *layout.fields.get(&m)?));
+            fields.push(Field { name, value_type });
+        }
+        if fields.is_empty() {
+            return None;
+        }
+        // Its name, spelled as an identifier.
+        let mut name: String = self
+            .sema
+            .spelling(t)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            name.insert(0, '_');
+        }
+        let id = uast_semantic::TypeId(self.program.types.len() as u32);
+        self.program.types.push(TypeDefinition::Record {
+            name,
+            fields,
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        let record = ValueType::Aggregate(id);
+        let same = self
+            .program
+            .layout(record)
+            .is_some_and(|l| l.size == layout.size)
+            && offsets.iter().all(|(field, bits)| {
+                self.program
+                    .field_offset(id, field)
+                    .is_some_and(|(offset, _)| offset * 8 == *bits)
+            });
+        if !same {
+            self.program.types.pop();
+            return None;
+        }
+        Some(record)
+    }
+
+    /// The type a part of a record is held as: a scalar, a class kept
+    /// as a record, or an array of either.
+    fn part(&mut self, t: TypeId) -> Option<ValueType> {
+        if let Some(scalar) = self.scalar(t) {
+            return Some(scalar);
+        }
+        let c = self.sema.canonical(t);
+        let u = self.sema.unqualified(c);
+        let Type::ConstantArray { element, size } = self.sema.ty(u).clone() else {
+            return self.record(t);
+        };
+        let element = self.part(element)?;
+        let known = self.program.types.iter().position(|d| {
+            matches!(d, TypeDefinition::Array { element: e, length } if *e == element && *length == size)
+        });
+        let id = known.unwrap_or_else(|| {
+            self.program.types.push(TypeDefinition::Array {
+                element,
+                length: size,
+            });
+            self.program.types.len() - 1
+        });
+        Some(ValueType::Aggregate(uast_semantic::TypeId(id as u32)))
+    }
+
+    /// What an address of a value of type `t` reaches, when it can be
+    /// stated: a scalar, or a class held as a record.
+    pub(crate) fn target(&mut self, t: TypeId) -> Option<ValueType> {
+        if !self.typed {
+            return None;
+        }
+        match self.scalar(t) {
+            Some(scalar) => Some(scalar),
+            None => self.record(t),
+        }
+    }
+
+    /// What a pointer of type `t` reaches, when `t` is a pointer to a
+    /// value whose type can be stated.
+    pub(crate) fn pointee(&mut self, t: TypeId) -> Option<ValueType> {
+        let c = self.sema.canonical(t);
+        let u = self.sema.unqualified(c);
+        match self.sema.ty(u).clone() {
+            Type::Pointer(to) => self.target(to),
+            _ => None,
+        }
+    }
+
+    /// States what the function lowered from `pending` is to its class
+    /// and what its parameters reach, where classes are kept.
+    pub(crate) fn describe(&mut self, pending: &Pending, function: &Function) {
+        if !self.typed {
+            return;
+        }
+        let def = pending.definition;
+        let parent = self.sema.entity(def).parent;
+        // The class it belongs to, the name it has there and whether it
+        // is called on an object.
+        let (class, name) = match pending.kind {
+            PendingKind::Function => {
+                let EntityKind::Function(f) = self.sema.entity(def).kind.clone() else {
+                    return;
+                };
+                let name = match f.kind {
+                    FunctionKind::Constructor => "init".to_string(),
+                    FunctionKind::Destructor => "destroy".to_string(),
+                    FunctionKind::Free | FunctionKind::Method | FunctionKind::Conversion => {
+                        let name = self.sema.entity(def).name.to_string();
+                        match name.strip_prefix("operator").and_then(operator_name) {
+                            Some(word) => word.to_string(),
+                            None => name,
+                        }
+                    }
+                };
+                (parent, name)
+            }
+            PendingKind::DefaultConstructor | PendingKind::BaseDefaultConstructor => {
+                (Some(def), "init".into())
+            }
+            PendingKind::DefaultDestructor => (Some(def), "destroy".into()),
+            PendingKind::CopyConstructor { moving: false } => (Some(def), "init_copy".into()),
+            PendingKind::CopyConstructor { moving: true } => (Some(def), "init_move".into()),
+            PendingKind::Assignment { moving: false } => (Some(def), "assign".into()),
+            PendingKind::Assignment { moving: true } => (Some(def), "assign_move".into()),
+            PendingKind::MemberInitializer => {
+                let field = self.sema.entity(def).name.to_string();
+                (parent, format!("init_{field}"))
+            }
+            PendingKind::InheritingConstructor { class, .. } => (Some(class), "init".into()),
+            PendingKind::GlobalInitializer => return,
+        };
+        let Some(class) = class.filter(|c| self.sema.record(*c).is_some()) else {
+            return;
+        };
+        let class_type = self.sema.type_of_entity(class);
+        let Some(record @ ValueType::Aggregate(of)) = self.record(class_type) else {
+            return;
+        };
+        let on_object = function.parameters.first().is_some_and(|p| p.name == THIS);
+        // What the function's own lowering did not state: the object it
+        // runs on, and the other object an implicit copy reads.
+        if on_object && !self.program.claims.targets.contains_key(&function.name) {
+            let copies = matches!(
+                pending.kind,
+                PendingKind::CopyConstructor { .. } | PendingKind::Assignment { .. }
+            );
+            let targets = function
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (p.value_type == ValueType::Pointer && (i == 0 || copies)).then_some(record)
+                })
+                .collect();
+            self.program
+                .claims
+                .targets
+                .insert(function.name.clone(), targets);
+        }
+        // A name of its own among the class's members, one Rust can
+        // spell.
+        let spelled = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        let base = if spelled { name } else { function.name.clone() };
+        let mut name = base.clone();
+        let mut n = 1;
+        while self
+            .program
+            .members
+            .iter()
+            .any(|m| m.of == of && m.name == name)
+        {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        self.program.members.push(Member {
+            of,
+            function: function.name.clone(),
+            name,
+            role: if on_object {
+                MemberRole::Method
+            } else {
+                MemberRole::Associated
+            },
+        });
+    }
+}
+
+/// The word an overloaded operator is named by among its class's
+/// members, as Rust names the same operation.
+fn operator_name(operator: &str) -> Option<&'static str> {
+    Some(match operator {
+        "+" => "add",
+        "-" => "sub",
+        "*" => "mul",
+        "/" => "div",
+        "%" => "rem",
+        "+=" => "add_assign",
+        "-=" => "sub_assign",
+        "*=" => "mul_assign",
+        "/=" => "div_assign",
+        "%=" => "rem_assign",
+        "==" => "eq",
+        "!=" => "ne",
+        "<" => "lt",
+        "<=" => "le",
+        ">" => "gt",
+        ">=" => "ge",
+        "=" => "assign",
+        "[]" => "index",
+        "()" => "call",
+        "!" => "not",
+        "<<" => "shl",
+        ">>" => "shr",
+        "&" => "bitand",
+        "|" => "bitor",
+        "^" => "bitxor",
+        _ => return None,
+    })
+}

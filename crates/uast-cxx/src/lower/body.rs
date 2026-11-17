@@ -187,11 +187,16 @@ impl<'p, 's> Body<'p, 's> {
         body.pos = tokens.start;
         body.end = tokens.end;
         let mut parameters = vec![];
-        if this.is_some() {
+        // What each parameter that is an address reaches, where classes
+        // are kept.
+        let mut targets = vec![];
+        if let Some(class) = this {
             parameters.push(Parameter::new(THIS, ValueType::Pointer, Span::EMPTY));
+            targets.push(body.p.target(class));
         }
-        if let Returns::Object(_) = returns {
+        if let Returns::Object(t) = returns {
             parameters.push(Parameter::new(RESULT, ValueType::Pointer, Span::EMPTY));
+            targets.push(body.p.target(t));
         }
         // A lambda's body sees the types of the enclosing locals it names
         // only in unevaluated operands, below its parameters; their
@@ -211,6 +216,11 @@ impl<'p, 's> Body<'p, 's> {
             let binding = body.binding(&name);
             let (ty, storage, vt) = body.parameter_kind(t, at)?;
             parameters.push(Parameter::new(binding.clone(), vt, Span::EMPTY));
+            targets.push(match (vt, storage) {
+                (ValueType::Pointer, Storage::Indirect) => body.p.target(ty),
+                (ValueType::Pointer, _) => body.p.pointee(ty),
+                _ => None,
+            });
             let local = Local {
                 name: name.clone(),
                 binding,
@@ -238,6 +248,13 @@ impl<'p, 's> Body<'p, 's> {
         }
         if ft.variadic {
             return Err(LowerError::at(at, "a variadic function"));
+        }
+        if body.p.typed {
+            body.p
+                .program
+                .claims
+                .targets
+                .insert(pending.name.clone(), targets);
         }
         let mut statements = vec![];
         let open = if func.kind == FunctionKind::Constructor {

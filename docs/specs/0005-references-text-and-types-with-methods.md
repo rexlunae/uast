@@ -816,7 +816,7 @@ shown to be UTF-8, and no element written singly unless the value
 written is shown to keep the run well-formed. That is a tranche of its
 own.
 
-### 2.4d Types with methods (tranche 5; members and finalizers of variables implemented)
+### 2.4d Types with methods (tranche 5; members, finalizers of variables and plain C++ classes implemented)
 
 Nothing here is inferred: a frontend states which functions belong to
 which type, and the checker holds it to what it states. A function that
@@ -873,6 +873,49 @@ Rust the finalizer is a method of the `impl` like any other, and
 Not built: a value with a finalizer that is moved, passed by value,
 held in a field or an element, or owned (`Box<T>`, `Vec<T>`), where the
 finalizer must run when the holder is released or written over.
+
+**C++ classes (`uast-cxx`, implemented for plain classes).**
+`uast_cxx::lower::lower_classes` is `lower` with classes kept. The
+lowering itself is unchanged: an object's members are still read and
+written at their offsets and `this` is still an address. What changes
+is what is stated, which the semantic layer then checks as it checks C:
+
+- A class whose layout is that of a record of its fields is held as
+  that `Record` in place of a block of bytes: it has no bases, no
+  virtual functions and no bit-fields, its fields are scalars, such
+  classes and arrays of them, and the record's size and field offsets
+  are the class's (checked against the Itanium layout, or the class
+  stays bytes). A class in a namespace or made from a template is
+  named by its spelling (`geo__Vec3`, `Box_int_`).
+- `Claims::targets` says what each parameter that is an address
+  reaches: `this`, a reference, a pointer, a class passed by value, and
+  the place a class returned by value is built in.
+- `Program::members` names each member function of a kept class.
+  A function called on an object is a `Method`, a static member
+  function `Associated`. A constructor fills an object where it stands,
+  so it is a `Method` named `init` and not a `Constructor`, which gives
+  a value; a destructor is a `Method` named `destroy` that the lowering
+  calls where C++ ends the object, not a `Finalizer`, since the
+  lowering already ends objects everywhere C++ does and the finalizers
+  built so far cover variables only. An overloaded operator is named as
+  Rust names the operation (`add`, `add_assign`, `eq`).
+- `Program::bind_addresses` binds each address taken where it is used
+  to a name of its own, which is how `infer_references` follows one.
+  It is a pass of the semantic layer, for any frontend that writes
+  `f(&x)` as it stands.
+
+`infer_references` then makes `this` `&self` or `&mut self`, the loads
+and stores at offsets field accesses, and a local object a variable
+used in place. What it does not see to be a reference stays an address
+and is reported: `*this` returned as a reference, an element of an
+array member at an index that is not a constant, a local returned
+through the caller's place, two arguments that reach one object.
+
+Not built: classes with bases or virtual functions as records (they
+stay bytes with the lowering's tables), constructors as functions that
+give a value, destructors as finalizers, and `uast-to-rust` reading
+C++ through `uast-cxx` (it reads the C-like part of C++ through the C
+frontend).
 
 **Base records.** A record whose first field is its base record states
 that with `Member`s of the base called on a borrow of that field; no new
@@ -949,10 +992,11 @@ members, base classes and virtual functions; its `lower` module turns
 them into a machine program (bytes at Itanium offsets, vtables as data)
 for the host-tool interpreter, which erases exactly the intents this spec
 adds. The tree-sitter frontend in `uast-rustgen/src/c` has no sema for
-C++ beyond namespaces. Tranche 5 should therefore add a second lowering
-in `uast-cxx` that keeps classes as types with methods, rather than grow a
-second C++ sema inside the C frontend. This is a recommendation from
-reading both crates, not yet from building it.
+C++ beyond namespaces. Tranche 5 therefore keeps classes in `uast-cxx`
+(§2.4d): not as a second lowering, which would have to read every body
+again, but as the same lowering with the classes that are records held
+as records and what its addresses reach stated, so that
+`infer_references` finds the references as it does for C.
 
 ## 5. Open questions
 
