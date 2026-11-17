@@ -35,6 +35,9 @@ mod flags {
 #[derive(Debug)]
 pub struct Descriptors {
     open: BTreeMap<i32, Descriptor>,
+    /// The directory a relative path is opened from; the process's own
+    /// when there is none.
+    directory: Option<std::path::PathBuf>,
 }
 
 impl Default for Descriptors {
@@ -49,7 +52,15 @@ impl Descriptors {
     pub fn with_standard(input: Descriptor, output: Descriptor, error: Descriptor) -> Self {
         Self {
             open: BTreeMap::from([(0, input), (1, output), (2, error)]),
+            directory: None,
         }
+    }
+
+    /// These descriptors, opening a relative path from `directory`: the
+    /// working directory of a program run apart from the process's own.
+    pub fn in_directory(mut self, directory: impl Into<std::path::PathBuf>) -> Self {
+        self.directory = Some(directory.into());
+        self
     }
 
     /// Standard output and error both kept in the buffer returned, and no
@@ -69,7 +80,10 @@ impl Descriptors {
     /// makes, permission bits `mode`: the lowest free descriptor, or an
     /// `errno`.
     pub fn open(&mut self, path: &[u8], flags: i32, mode: u32) -> Result<i32, i32> {
-        let path = path_of(path)?;
+        let path = match (path_of(path)?, &self.directory) {
+            (path, Some(directory)) if path.is_relative() => directory.join(path),
+            (path, _) => path,
+        };
         let read_only = !matches!(flags & flags::ACCESS, flags::WRITE_ONLY | flags::READ_WRITE);
         let create = |options: &mut std::fs::OpenOptions| {
             if flags & flags::CREATE != 0 {

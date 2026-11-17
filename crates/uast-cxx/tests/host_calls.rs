@@ -29,6 +29,12 @@ impl Host for Captured {
 /// The exit status and standard output of `source` run in the evaluator
 /// with `arguments` after its name.
 fn evaluated(source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
+    evaluated_in(source, arguments, None)
+}
+
+/// As [`evaluated`], with relative paths opened from `directory` when one
+/// is given.
+fn evaluated_in(source: &str, arguments: &[&str], directory: Option<&str>) -> (i32, Vec<u8>) {
     let mut files = Memory(HashMap::from([(
         PathBuf::from("main.cc"),
         source.to_string(),
@@ -45,7 +51,10 @@ fn evaluated(source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
     if let Err(errors) = program.check() {
         panic!("{errors:?}");
     }
-    let (descriptors, out) = Descriptors::captured();
+    let (mut descriptors, out) = Descriptors::captured();
+    if let Some(directory) = directory {
+        descriptors = descriptors.in_directory(directory);
+    }
     let mut interpreter = Interpreter::new(Captured(descriptors));
     let mut all = vec![b"main".to_vec()];
     all.extend(arguments.iter().map(|a| a.as_bytes().to_vec()));
@@ -59,6 +68,16 @@ fn evaluated(source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
 /// The exit status and standard output of `source` built by the C++
 /// compiler and run with `arguments`.
 fn compiled(name: &str, source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
+    compiled_in(name, source, arguments, None)
+}
+
+/// As [`compiled`], run from `directory` when one is given.
+fn compiled_in(
+    name: &str,
+    source: &str,
+    arguments: &[&str],
+    directory: Option<&str>,
+) -> (i32, Vec<u8>) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("uast-cxx-host-calls")
         .join(name);
@@ -75,10 +94,12 @@ fn compiled(name: &str, source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("main"))
-        .args(arguments)
-        .output()
-        .unwrap();
+    let mut command = Command::new(dir.join("main"));
+    command.args(arguments);
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    let ran = command.output().unwrap();
     (ran.status.code().expect("an exit status"), ran.stdout)
 }
 
@@ -148,6 +169,43 @@ int main(int argc, char** argv) {
         let out_c = String::from_utf8(out_c).unwrap().replace(&dir_c, "DIR");
         let out_e = String::from_utf8(out_e).unwrap().replace(&dir_e, "DIR");
         assert_eq!(out_e, out_c, "{name}: output");
+    }
+}
+
+#[test]
+fn a_relative_path_is_opened_from_the_program_s_own_directory() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    int fd = open("in.txt", 0);
+    if (fd < 0) return 10;
+    char buffer[64] = {};
+    long n = read(fd, buffer, sizeof buffer - 1);
+    close(fd);
+    fd = open("out.txt", 01 | 0100 | 01000, 0644);
+    if (fd < 0) return 11;
+    write(fd, buffer, n);
+    close(fd);
+    printf("copied %ld\n", n);
+    return 0;
+}
+"#
+    );
+    for (name, compiled_run) in [("relative-compiled", true), ("relative-evaluated", false)] {
+        let dir = scratch(name);
+        fs::write(Path::new(&dir).join("in.txt"), "from its directory\n").unwrap();
+        let (status, out) = if compiled_run {
+            compiled_in("relative", &source, &[], Some(&dir))
+        } else {
+            evaluated_in(&source, &[], Some(&dir))
+        };
+        assert_eq!((status, out), (0, b"copied 19\n".to_vec()), "{name}");
+        assert_eq!(
+            fs::read_to_string(Path::new(&dir).join("out.txt")).unwrap(),
+            "from its directory\n",
+            "{name}"
+        );
     }
 }
 
