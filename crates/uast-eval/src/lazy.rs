@@ -141,14 +141,27 @@ impl Interpreter {
                         None => return Ok(None),
                     }
                 }
-                self.call(function, Arguments::new(given)).map(Some)
+                // As CPython reads it: a function that raises
+                // StopIteration ends the map, and what it gives is the
+                // step it takes.
+                match self.call(function, Arguments::new(given)) {
+                    Ok(element) => Ok(Some(element)),
+                    Err(e) if self.host().exhausted(&e.value) => Ok(None),
+                    Err(e) => Err(e),
+                }
             }
             Lazy::Chosen { test, source } => loop {
                 let Some(element) = self.next_of(source)? else {
                     return Ok(None);
                 };
                 let said = match test {
-                    Some(test) => self.call(test, Arguments::new(vec![element.clone()]))?,
+                    // A predicate that raises StopIteration ends the
+                    // filter, as it ends a map.
+                    Some(test) => match self.call(test, Arguments::new(vec![element.clone()])) {
+                        Ok(said) => said,
+                        Err(e) if self.host().exhausted(&e.value) => return Ok(None),
+                        Err(e) => return Err(e),
+                    },
                     None => element.clone(),
                 };
                 if self.truth(&said)? {

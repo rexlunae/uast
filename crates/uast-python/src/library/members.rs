@@ -38,6 +38,14 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             }
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
             Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
+            // An iterator that makes its elements when asked has the type
+            // `type()` gives it, so that `type(m) is map` and
+            // `m.__class__ is map` agree.
+            Value::Opaque(_) if crate::library::builtins::lazy_name(value).is_some() => {
+                return host
+                    .builtins
+                    .get_str(crate::library::builtins::lazy_name(value)?);
+            }
             // What `property(...)` made, as type() gives it.
             Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {

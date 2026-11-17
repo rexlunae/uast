@@ -1528,10 +1528,13 @@ fn reversed(i: &mut Interpreter, a: Arguments) -> Outcome {
             format!("'{class}' object is not reversible"),
         )
     };
-    if let Value::Object(object) = &sequence {
-        match object.class.member("__reversed__") {
+    if let Value::Object(_) = &sequence {
+        // Found and bound as Python finds a special method: a class's own
+        // `__reversed__` is called, and a `staticmethod` or `classmethod`
+        // one is bound before it is.
+        match i.special_member(&sequence, "__reversed__")? {
             Some(Value::None) => return Err(refused(i, &sequence)),
-            Some(own) => return i.call(&own, Arguments::new(vec![sequence.clone()])),
+            Some(own) => return i.call(&own, Arguments::new(vec![])),
             None => {}
         }
     }

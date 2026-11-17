@@ -204,6 +204,15 @@ pub(crate) fn iterator_of(i: &mut Interpreter, value: &Value) -> Result<Value, E
     if generator_of(value).is_some() {
         return Ok(value.clone());
     }
+    // An iterator the library keeps itself is already one: reading it
+    // would drain it before the lazy value that holds it is asked for
+    // anything.
+    if value
+        .opaque::<crate::library::struct_iter::StructIter>()
+        .is_some()
+    {
+        return Ok(value.clone());
+    }
     Ok(match i.steps(value)? {
         Steps::Generator(g) => Value::Opaque(g),
         Steps::Iterator(it) => it,
