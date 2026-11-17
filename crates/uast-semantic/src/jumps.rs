@@ -31,16 +31,23 @@ const LABEL_NUMBER: ValueType = ValueType::Fixed {
 /// `fresh` gives a binding or loop label of the stem it is passed, unique
 /// in the body. A body with neither is left as it is.
 ///
-/// A body with a jump into a `ForEach` or a `Try`, a goto to a label it
-/// does not have, or a binding a goto may skip with no type stated, is
-/// an error.
+/// The bindings a goto may skip move to the top of the body, so each
+/// must be the only binding of its name in the body, and no parameter or
+/// global the body reads may share it.
+///
+/// A body with a jump into a `ForEach` or a `Try`, a goto out of a `Try`
+/// with a `finally` body, a goto to a label it does not have, or a
+/// binding a goto may skip with no type stated or bound more than once,
+/// is an error.
 pub fn structure_jumps(
     body: &mut Vec<Statement>,
     fresh: &mut dyn FnMut(&str) -> String,
 ) -> Result<(), String> {
     let mut defined = HashSet::new();
     let mut targets = HashSet::new();
+    let mut bound: HashMap<String, usize> = HashMap::new();
     each_statement(body, &mut |statement| match statement {
+        Statement::Let { name, .. } => *bound.entry(name.clone()).or_default() += 1,
         Statement::Label { name } => {
             defined.insert(name.clone());
         }
@@ -77,6 +84,7 @@ pub fn structure_jumps(
             value: number(0),
             span: Span::EMPTY,
         }],
+        bound,
         fresh,
     };
     let wrap = (jumps.fresh)("jumps");
@@ -107,6 +115,8 @@ struct Jumps<'f> {
     jump: String,
     /// The bindings made at the top of the body.
     hoisted: Vec<Statement>,
+    /// How many times the body binds each name.
+    bound: HashMap<String, usize>,
     fresh: &'f mut dyn FnMut(&str) -> String,
 }
 
@@ -195,6 +205,11 @@ impl Jumps<'_> {
                                 "`{name}`, a binding a goto may skip, has no type stated"
                             ));
                         };
+                        if self.bound[&name] > 1 {
+                            return Err(format!(
+                                "`{name}`, a binding a goto may skip, is bound more than once"
+                            ));
+                        }
                         self.hoisted.push(Statement::Let {
                             name: name.clone(),
                             value: Expression::new(K::Zero(vt), Span::EMPTY),
@@ -289,6 +304,11 @@ impl Jumps<'_> {
                 else_body,
                 finally_body,
             } => {
+                // The `finally` body would run with the jump under way,
+                // which skips it.
+                if !finally_body.is_empty() {
+                    return Err("a goto out of a try block with a finally body".into());
+                }
                 let body = self.list(body, None)?;
                 let mut structured = vec![];
                 for mut handler in handlers {

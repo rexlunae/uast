@@ -26,6 +26,22 @@ pub(crate) fn not(e: Expression) -> Expression {
     )
 }
 
+/// Whether `s` is or holds a label.
+fn holds_label(s: &Statement) -> bool {
+    match s {
+        Statement::Label { .. } => true,
+        Statement::If {
+            then_body,
+            else_body,
+            ..
+        } => then_body.iter().chain(else_body).any(holds_label),
+        Statement::While { body, .. } | Statement::ForEach { body, .. } => {
+            body.iter().any(holds_label)
+        }
+        _ => false,
+    }
+}
+
 /// What a label of the function is named in its body.
 fn label_binding(label: &str) -> String {
     format!("{label}__label")
@@ -249,6 +265,10 @@ impl Body<'_, '_> {
             "do" => {
                 let after = self.skip(pos + 1)?;
                 Ok(self.find_from(";", after, self.end)? + 1)
+            }
+            // A labelled statement.
+            _ if self.text(pos + 1) == ":" && self.p.sema.tokens[pos].is_identifier() => {
+                self.skip(pos + 2)
             }
             _ => Ok(self.find_from(";", pos, self.end)? + 1),
         }
@@ -630,6 +650,15 @@ impl Body<'_, '_> {
                 span: Span::EMPTY,
             }];
             then_body.extend(statements);
+            // A goto to a label in the section enters it without its
+            // test; falling out of it still falls into the next.
+            if then_body.iter().any(holds_label) {
+                then_body.push(Statement::Assign {
+                    name: matched.into(),
+                    value: yes(),
+                    span: Span::EMPTY,
+                });
+            }
             out.push(Statement::If {
                 condition,
                 then_body,

@@ -5022,3 +5022,38 @@ int main() {
 "#,
     );
 }
+
+/// A goto into a case of a `switch` falls on through the cases after it,
+/// and a labelled branch of `if constexpr` leaves what follows in place.
+#[test]
+fn gotos_into_switch_cases_fall_through() {
+    same(
+        "goto_switch",
+        r#"
+static int into_case(int k) {
+    int x = 0;
+    if (k > 0) goto L;
+    switch (k) {
+    case 1:
+L:
+        x += 1;
+    case 2:
+        x += 2;
+        break;
+    case 3:
+        x += 4;
+    }
+    return x;
+}
+
+int main() {
+    int y = 0;
+    if constexpr (true) M: { y = 3; }
+    if (y > 5) goto M2;
+    y += into_case(1) * 10 + into_case(-1) * 100;
+M2:
+    return y;
+}
+"#,
+    );
+}
