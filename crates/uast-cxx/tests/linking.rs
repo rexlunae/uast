@@ -455,6 +455,16 @@ fn a_variable_only_declared_names_what_a_unit_must_define() {
         ]),
         Ok(7)
     );
+    // Named only where it is not evaluated, it needs no definition.
+    assert_eq!(
+        evaluated(&[(
+            "main.cc",
+            "extern int n;\nextern long arr[5];\n\
+             int main() { decltype((n)) r = *new int(2); \
+             return sizeof n + sizeof arr + sizeof(n + 1) + r; }\n"
+        )]),
+        Ok(4 + 40 + 4 + 2)
+    );
     // A redeclaration in the same unit that defines it is its definition.
     assert_eq!(
         evaluated(&[(
