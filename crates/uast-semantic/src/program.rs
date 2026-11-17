@@ -304,8 +304,40 @@ impl Program {
             .collect();
         let globals: std::collections::HashSet<&str> =
             self.globals.iter().map(|g| g.name.as_str()).collect();
+        // What makes a value with a finalizer binds a variable whose end
+        // runs it, stated or not: such a body is left as it is.
+        let finalized = |ty: ValueType| self.finalized(ty);
+        let makes = |body: &[Statement]| {
+            let mut makes = false;
+            crate::names::each_statement(body, &mut |statement| {
+                for expression in crate::names::expressions(statement) {
+                    crate::names::each(expression, &mut |e| {
+                        makes |= match &e.kind {
+                            crate::ExpressionKind::Call { function, .. } => {
+                                returns.get(function).is_some_and(|ty| finalized(*ty))
+                            }
+                            crate::ExpressionKind::CallAddress { return_type, .. } => {
+                                finalized(*return_type)
+                            }
+                            crate::ExpressionKind::Load { value_type, .. } => {
+                                finalized(*value_type)
+                            }
+                            _ => false,
+                        };
+                    });
+                }
+            });
+            makes
+        };
+        let kept: std::collections::HashSet<String> = self
+            .functions
+            .iter()
+            .filter(|f| makes(&f.body))
+            .map(|f| f.name.clone())
+            .collect();
         for function in &mut self.functions {
             if crate::names::plain(&function.body, &globals)
+                && !kept.contains(&function.name)
                 && !function.parameters.iter().any(|p| {
                     matches!(
                         p.value_type,

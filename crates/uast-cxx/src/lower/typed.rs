@@ -76,6 +76,19 @@ impl ProgramLowering<'_> {
         if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
             name.insert(0, '_');
         }
+        // Two classes may spell alike so (`Box<int>` and `Box_int_`):
+        // each record has a name of its own.
+        let base = name.clone();
+        let mut n = 1;
+        while self
+            .program
+            .types
+            .iter()
+            .any(|d| matches!(d, TypeDefinition::Record { name: other, .. } if *other == name))
+        {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
         let id = uast_semantic::TypeId(self.program.types.len() as u32);
         self.program.types.push(TypeDefinition::Record {
             name,

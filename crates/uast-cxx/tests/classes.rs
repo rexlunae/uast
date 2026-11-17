@@ -248,3 +248,51 @@ fn what_is_not_seen_to_be_a_reference_stays_an_address() {
         assert!(!stays(function, "this__"), "{fallbacks:?}");
     }
 }
+
+/// Two classes whose names spell alike as identifiers, one made from a
+/// template (`Box<int>`) and one named so (`Box_int_`), are two records
+/// with names of their own.
+#[test]
+fn classes_that_spell_alike_are_records_of_their_own() {
+    let (main, _) = translated(
+        "alike",
+        "template <class T> struct Box { T value; int hits; \
+         explicit Box(T v) : value(v), hits(0) {} T get() { hits++; return value; } };\n\
+         struct Box_int_ { int low; int high; int span() const { return high - low; } };\n\
+         int main() { Box<int> a(20); Box_int_ b; b.low = 3; b.high = 10; \
+         return a.get() + b.span(); }\n",
+    );
+    let structs = main.matches("pub struct Box_int_").count();
+    assert_eq!(structs, 2, "{main}");
+    has(&main, &["pub struct Box_int_ {", "pub struct Box_int__2 {"]);
+}
+
+/// `main` is given a name nothing else the program binds has: not that
+/// of a global.
+#[test]
+fn the_entry_s_name_is_no_global_s() {
+    let source = "int cxx_main = 20;\nint cxx_main_ = 7;\n\
+                  int main() { return cxx_main + cxx_main_; }\n";
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+    let globals: Vec<&str> = lowered
+        .program
+        .globals
+        .iter()
+        .map(|g| g.name.as_str())
+        .collect();
+    assert!(globals.contains(&"cxx_main"), "{globals:?}");
+    assert_eq!(lowered.entry, "cxx_main_");
+    assert!(!globals.contains(&lowered.entry.as_str()), "{globals:?}");
+    // The whole of it checks, runs and compiles.
+    translated("entry", source);
+}

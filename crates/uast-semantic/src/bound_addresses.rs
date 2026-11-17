@@ -89,6 +89,8 @@ impl Program {
             .map(|g| g.name.clone())
             .chain(self.declarations.iter().map(|d| d.name.clone()))
             .collect();
+        // A variable has the name of no function either.
+        let functions: Vec<String> = self.functions.iter().map(|f| f.name.clone()).collect();
         for function in &mut self.functions {
             let mut taken: HashSet<String> =
                 function.parameters.iter().map(|p| p.name.clone()).collect();
@@ -98,6 +100,7 @@ impl Program {
                 }
             });
             taken.extend(outside.iter().cloned());
+            taken.extend(functions.iter().cloned());
             let mut binder = Binder {
                 outside: outside.clone(),
                 taken,
@@ -109,18 +112,20 @@ impl Program {
 }
 
 /// Names `to` what `from` named, in the calls and addresses of functions
-/// in `body`.
-fn rename_in(body: &mut [Statement], from: &str, to: &str) {
-    fn rename(e: &mut Expression, from: &str, to: &str) {
-        if let K::Call { function: name, .. } | K::FunctionAddress { name } = &mut e.kind
-            && name == from
-        {
-            *name = to.to_string();
-        }
-        for child in children_mut(e) {
-            rename(child, from, to);
-        }
+/// in `e`.
+fn rename(e: &mut Expression, from: &str, to: &str) {
+    if let K::Call { function: name, .. } | K::FunctionAddress { name } = &mut e.kind
+        && name == from
+    {
+        *name = to.to_string();
     }
+    for child in children_mut(e) {
+        rename(child, from, to);
+    }
+}
+
+/// [`rename`], in the statements of `body`.
+fn rename_in(body: &mut [Statement], from: &str, to: &str) {
     for statement in body {
         for expression in expressions_mut(statement) {
             rename(expression, from, to);
@@ -140,6 +145,17 @@ impl Program {
                 function.name = to.to_string();
             }
             rename_in(&mut function.body, from, to);
+            for default in function
+                .parameters
+                .iter_mut()
+                .filter_map(|p| p.default.as_mut())
+            {
+                rename(default, from, to);
+            }
+        }
+        // A global may hold the function's address.
+        for global in &mut self.globals {
+            rename(&mut global.value, from, to);
         }
         rename_in(&mut self.body, from, to);
         for member in &mut self.members {

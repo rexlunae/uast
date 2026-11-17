@@ -3766,9 +3766,84 @@ fn a_finalizer_runs_where_its_variable_ends() {
             ],
             17239,
         ),
+        // A variable in a scope inside may have the name of one
+        // outside: each ends once, the inner one first, when a return
+        // leaves both.
+        (
+            "shadowed_return",
+            vec![
+                tagged("x", 1),
+                Statement::If {
+                    condition: less(int(0, 32), int(1, 32)),
+                    then_body: vec![tagged("x", 2), ret(unit())],
+                    else_body: vec![],
+                },
+            ],
+            21,
+        ),
+        // And when a jump out of a loop by its label leaves them.
+        (
+            "shadowed_exit",
+            vec![
+                tagged("x", 1),
+                Statement::While {
+                    condition: less(int(0, 32), int(1, 32)),
+                    body: vec![
+                        tagged("x", 2),
+                        Statement::While {
+                            condition: less(int(0, 32), int(1, 32)),
+                            body: vec![
+                                tagged("x", 3),
+                                bind("y", I32, int(0, 32)),
+                                Statement::Break {
+                                    label: Some("outer".into()),
+                                },
+                            ],
+                            label: None,
+                        },
+                    ],
+                    label: Some("outer".into()),
+                },
+                tagged("y", 4),
+            ],
+            3241,
+        ),
+        // A variable whose type is not stated holds what its value
+        // gives, called by name or through an address.
+        (
+            "unstated",
+            vec![
+                Statement::Let {
+                    name: "a".into(),
+                    value_type: None,
+                    value: call("tag_new", vec![int(1, 32)]),
+                    span: Span::EMPTY,
+                },
+                Statement::Let {
+                    name: "b".into(),
+                    value_type: None,
+                    value: e(ExpressionKind::CallAddress {
+                        address: Box::new(e(ExpressionKind::FunctionAddress {
+                            name: "tag_new".into(),
+                        })),
+                        arguments: vec![int(2, 32)],
+                        return_type: ValueType::Aggregate(TypeId(0)),
+                    }),
+                    span: Span::EMPTY,
+                },
+            ],
+            21,
+        ),
     ];
     for (case, body, expected) in cases {
         let program = with_a_finalizer(body);
+        // Simplifying leaves a variable that is only ended where it is.
+        let mut simplified = program.clone();
+        simplified.simplify();
+        simplified
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks simplified: {e:?}"));
+        assert_eq!(evaluated(&simplified), expected, "{case} simplified");
         program
             .check()
             .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
@@ -3780,7 +3855,8 @@ fn a_finalizer_runs_where_its_variable_ends() {
             "{case}: {main}"
         );
         for expected in [
-            "pub struct tag { pub id : i32 } impl tag { fn new ( mut id : i32 ) -> tag",
+            "pub struct tag { pub id : i32 } impl tag {",
+            "fn new ( mut id : i32 ) -> tag",
             "impl Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }",
         ] {
             assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
@@ -3902,6 +3978,159 @@ fn a_value_with_a_finalizer_has_one_place() {
         let errors = refused(&*change);
         assert!(errors.contains(expected), "`{expected}` not in: {errors}");
     }
+}
+
+/// What is outside every function is written with no function's names
+/// in scope: a global whose value is the address of another is that
+/// global's address, though the last function written has a parameter
+/// of the same name.
+#[test]
+fn a_global_is_not_hidden_by_the_last_function_s_parameter() {
+    let global = |n: &str, value_type, value| Global {
+        name: n.into(),
+        value_type,
+        value,
+        span: Span::EMPTY,
+        constant: false,
+    };
+    let program = Program {
+        globals: vec![
+            global("g", I32, int(20, 32)),
+            global("at", POINTER, address("g")),
+        ],
+        functions: vec![
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(add(
+                    load(I32, name("at")),
+                    call("last", vec![int(7, 32)]),
+                ))],
+            ),
+            function("last", &[("g", I32)], I32, vec![ret(name("g"))]),
+        ],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "global_scope");
+    assert_eq!(status, 27, "{main}");
+}
+
+/// A function given another name has it wherever its address is held:
+/// in a global, and in a part of one.
+#[test]
+fn a_renamed_function_is_renamed_where_a_global_holds_its_address() {
+    let holder = ValueType::Aggregate(TypeId(0));
+    let global = |n: &str, value_type, value| Global {
+        name: n.into(),
+        value_type,
+        value,
+        span: Span::EMPTY,
+        constant: false,
+    };
+    let of = |n: &str| e(ExpressionKind::FunctionAddress { name: n.into() });
+    let through = |address: Expression| {
+        e(ExpressionKind::CallAddress {
+            address: Box::new(address),
+            arguments: vec![int(9, 32)],
+            return_type: I32,
+        })
+    };
+    let mut program = Program {
+        globals: vec![
+            global("direct", POINTER, of("triple")),
+            global(
+                "held",
+                holder,
+                e(ExpressionKind::Record {
+                    value_type: holder,
+                    fields: vec![("count".into(), int(0, 32)), ("call".into(), of("triple"))],
+                }),
+            ),
+        ],
+        functions: vec![
+            function(
+                "triple",
+                &[("n", I32)],
+                I32,
+                vec![ret(binary(BinaryOp::Multiply, name("n"), int(3, 32)))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(binary(
+                    BinaryOp::Subtract,
+                    add(
+                        through(name("direct")),
+                        through(e(ExpressionKind::Field {
+                            value: Box::new(name("held")),
+                            field: "call".into(),
+                        })),
+                    ),
+                    call("triple", vec![int(9, 32)]),
+                ))],
+            ),
+        ],
+        types: vec![TypeDefinition::Record {
+            name: "holder".into(),
+            fields: vec![
+                Field {
+                    name: "count".into(),
+                    value_type: I32,
+                },
+                Field {
+                    name: "call".into(),
+                    value_type: POINTER,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    program.rename_function("triple", "thrice");
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks renamed: {e:?}"));
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "renamed_in_globals");
+    assert_eq!(status, 27, "{main}");
+    assert!(!main.contains("triple"), "{main}");
+}
+
+/// The name an address is bound to is the name of nothing else: not of
+/// a function the program defines.
+#[test]
+fn a_bound_address_has_no_function_s_name() {
+    let (mut program, _) = with_addresses();
+    program
+        .functions
+        .insert(0, function("at__1", &[], I32, vec![ret(int(0, 32))]));
+    let run = program.functions.last_mut().unwrap();
+    // `swap(pu, pv)` with the address of `u` taken where it is passed.
+    for statement in &mut run.body {
+        if let Statement::Evaluate { value } = statement
+            && let ExpressionKind::Call {
+                function,
+                arguments,
+            } = &mut value.kind
+            && function == "swap"
+        {
+            arguments[0] = address("u");
+        }
+    }
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    program.bind_addresses();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks with its addresses bound: {e:?}"));
+    assert_eq!(evaluated(&program), 27);
 }
 
 /// A frontend that takes an address where it uses it (`bump(&x, 3)`,

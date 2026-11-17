@@ -4,8 +4,9 @@ use uast_semantic::{
     Expression, ExpressionKind as K, Place, Program, Statement, TypeId, ValueType,
 };
 
-/// A variable that holds a record with a finalizer: its name and the
-/// record.
+/// A variable that holds a record with a finalizer: the name of the
+/// borrow of it its finalizer is given, which nothing else is named,
+/// and the record.
 type Held = (String, TypeId);
 
 /// Writes out the calls of finalizers that a program's types state:
@@ -15,7 +16,7 @@ struct Finalizers {
     /// The finalizer of each record that has one: the function, and the
     /// type of the borrow it takes.
     of: HashMap<TypeId, (String, ValueType)>,
-    /// What each function returns.
+    /// What each function, defined or declared, returns.
     returns: HashMap<String, ValueType>,
     /// The variables that hold such records, by scope, innermost last.
     scopes: Vec<Vec<Held>>,
@@ -55,6 +56,12 @@ pub(crate) fn run(program: &mut Program) {
             .functions
             .iter()
             .map(|f| (f.name.clone(), f.return_type))
+            .chain(
+                program
+                    .declarations
+                    .iter()
+                    .map(|d| (d.name.clone(), d.return_type)),
+            )
             .collect(),
         scopes: vec![],
         loops: vec![],
@@ -69,10 +76,14 @@ pub(crate) fn run(program: &mut Program) {
 
 impl Finalizers {
     /// The record with a finalizer a `Let` of `value` as `stated` binds.
+    /// A record is made by a call, written out, the zero of its type or
+    /// read from memory: anything else that gives one reads a variable
+    /// or a part of one, which the checker refuses as a copy.
     fn held(&self, stated: Option<ValueType>, value: &Expression) -> Option<TypeId> {
         let ty = stated.or(match &value.kind {
             K::Call { function, .. } => self.returns.get(function).copied(),
-            K::Record { value_type, .. } => Some(*value_type),
+            K::CallAddress { return_type, .. } => Some(*return_type),
+            K::Record { value_type, .. } | K::Load { value_type, .. } => Some(*value_type),
             K::Zero(ty) => Some(*ty),
             _ => None,
         })?;
@@ -89,26 +100,14 @@ impl Finalizers {
             .iter()
             .rev()
             .flat_map(|scope| scope.iter().rev())
-            .map(|(name, id)| {
-                let (function, borrow) = &self.of[id];
-                Statement::Evaluate {
-                    value: Expression::new(
-                        K::Call {
-                            function: function.clone(),
-                            arguments: vec![Expression::new(
-                                K::Borrow {
-                                    place: Place {
-                                        root: name.clone(),
-                                        path: vec![],
-                                    },
-                                    value_type: *borrow,
-                                },
-                                Span::EMPTY,
-                            )],
-                        },
-                        Span::EMPTY,
-                    ),
-                }
+            .map(|(borrow, id)| Statement::Evaluate {
+                value: Expression::new(
+                    K::Call {
+                        function: self.of[id].0.clone(),
+                        arguments: vec![Expression::new(K::Name(borrow.clone()), Span::EMPTY)],
+                    },
+                    Span::EMPTY,
+                ),
             })
             .collect()
     }
@@ -139,7 +138,29 @@ impl Finalizers {
                         span,
                     });
                     if let Some(id) = held {
-                        self.scopes[depth].push((name, id));
+                        // The variable is ended by a borrow of it taken
+                        // here, where its name is its own: a variable
+                        // bound later in a scope inside may have the
+                        // same name.
+                        self.made += 1;
+                        let borrow = format!("$ended.{}", self.made);
+                        let value_type = self.of[&id].1;
+                        out.push(S::Let {
+                            name: borrow.clone(),
+                            value_type: Some(value_type),
+                            value: Expression::new(
+                                K::Borrow {
+                                    place: Place {
+                                        root: name,
+                                        path: vec![],
+                                    },
+                                    value_type,
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        });
+                        self.scopes[depth].push((borrow, id));
                     }
                 }
                 S::If {
@@ -204,5 +225,94 @@ impl Finalizers {
         }
         self.scopes.pop();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uast_semantic::{
+        Declaration, DeclarationKind, Field, Function, Hold, Member, MemberRole, Parameter,
+        TypeDefinition,
+    };
+
+    /// A variable whose type is not stated, bound to what a function the
+    /// program only declares gives, is ended as one bound to what a
+    /// function it defines gives.
+    #[test]
+    fn what_a_declared_function_gives_is_ended() {
+        let tag = ValueType::Aggregate(TypeId(0));
+        let writing = ValueType::Reference(TypeId(1));
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Record {
+                    name: "tag".into(),
+                    fields: vec![Field {
+                        name: "id".into(),
+                        value_type: ValueType::Boolean,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: tag,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+            ],
+            declarations: vec![Declaration {
+                name: "tag_make".into(),
+                parameters: vec![],
+                return_type: tag,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            }],
+            functions: vec![
+                Function {
+                    name: "tag_end".into(),
+                    parameters: vec![Parameter::new("t", writing, Span::EMPTY)],
+                    return_type: ValueType::Unit,
+                    body: vec![],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "body".into(),
+                    parameters: vec![],
+                    return_type: ValueType::Unit,
+                    body: vec![Statement::Let {
+                        name: "t".into(),
+                        value_type: None,
+                        value: Expression::new(
+                            K::Call {
+                                function: "tag_make".into(),
+                                arguments: vec![],
+                            },
+                            Span::EMPTY,
+                        ),
+                        span: Span::EMPTY,
+                    }],
+                    span: Span::EMPTY,
+                },
+            ],
+            members: vec![Member {
+                of: TypeId(0),
+                function: "tag_end".into(),
+                name: "end".into(),
+                role: MemberRole::Finalizer,
+            }],
+            ..Program::default()
+        };
+        program.check().expect("checks");
+        run(&mut program);
+        let body = &program.functions[1].body;
+        assert_eq!(body.len(), 3, "{body:?}");
+        assert!(
+            matches!(
+                &body[2],
+                Statement::Evaluate { value }
+                    if matches!(&value.kind, K::Call { function, .. } if function == "tag_end")
+            ),
+            "{body:?}"
+        );
     }
 }

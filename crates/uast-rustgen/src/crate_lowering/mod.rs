@@ -534,6 +534,10 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             lowerer.members.remove(name);
         }
     };
+    // What follows is outside every function: no parameter or variable
+    // of the last one lowered hides a global there.
+    lowerer.scopes.clear();
+    lowerer.receiver = None;
     let mut items = vec![allow_attribute()];
     items.extend(lowerer.type_items(&mut members)?);
     items.extend(lowerer.global_items()?);

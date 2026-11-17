@@ -114,8 +114,15 @@ pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError
     lowered.program.bind_addresses();
     // A backend's own entry point is `main`.
     if lowered.program.functions.iter().any(|f| f.name == "main") {
+        // A name nothing the program binds has.
+        let program = &lowered.program;
+        let taken = |name: &str| {
+            program.functions.iter().any(|f| f.name == name)
+                || program.globals.iter().any(|g| g.name == name)
+                || program.declarations.iter().any(|d| d.name == name)
+        };
         let mut name = String::from("cxx_main");
-        while lowered.program.functions.iter().any(|f| f.name == name) {
+        while taken(&name) {
             name.push('_');
         }
         lowered.program.rename_function("main", &name);
