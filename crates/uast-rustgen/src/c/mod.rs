@@ -294,11 +294,20 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
                 size: 1,
             },
         ),
+        ("strlen", MemoryRole::Measures { pointer: 0 }),
     ] {
         if program.declarations.iter().any(|d| d.name == name) {
             claims.roles.insert(name.to_string(), role);
         }
     }
+    // A string literal's array is not written: C leaves a write to one
+    // undefined.
+    claims.constants = unit
+        .strings
+        .values()
+        .filter(|name| program.globals.iter().any(|g| g.name == **name))
+        .cloned()
+        .collect();
     // A program with `main` is a binary: nothing outside it calls into it.
     if unit.entry.is_none() {
         claims.exported = unit.exported.iter().cloned().collect();

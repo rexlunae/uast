@@ -202,8 +202,18 @@ impl Lowerer<'_> {
                     tok("]"),
                 ],
             ),
+            // What ends at its first zero: `CStr`, of 8-bit elements.
+            TypeDefinition::Run {
+                element,
+                terminated: true,
+            } => {
+                if !matches!(element, ValueType::Fixed { bits: 8, .. }) {
+                    bail!("a run of {element:?} that ends at a zero has no Rust type here");
+                }
+                scoped_type(&["core", "ffi", "CStr"])
+            }
             // `[T]`, which only a reference reaches.
-            TypeDefinition::Run { element } => S::node(
+            TypeDefinition::Run { element, .. } => S::node(
                 "array_type",
                 vec![tok("["), self.ty(*element)?.at("element"), tok("]")],
             ),
@@ -353,7 +363,7 @@ impl Lowerer<'_> {
             match self.definition(id)? {
                 TypeDefinition::Array { element, length } => return Ok((*element, *length)),
                 // As many as the run has.
-                TypeDefinition::Run { element } => return Ok((*element, u64::MAX)),
+                TypeDefinition::Run { element, .. } => return Ok((*element, u64::MAX)),
                 _ => {}
             }
         }
@@ -397,7 +407,13 @@ impl Lowerer<'_> {
                     place.path.get(at + 1),
                     Some(Projection::Field(_) | Projection::Index(_))
                 );
-                node = self.reached(node, ty, nullable, true, part, span);
+                // What ends at a zero only reads, and its elements are
+                // those of its bytes, the zero among them.
+                let terminated = self.terminated(target);
+                node = self.reached(node, ty, nullable, !terminated, part, span);
+                if terminated && matches!(place.path.get(at + 1), Some(Projection::Index(_))) {
+                    node = method(node, "to_bytes_with_nul", vec![]);
+                }
                 ty = target;
                 continue;
             }
@@ -419,11 +435,15 @@ impl Lowerer<'_> {
                     ty = field_type;
                 }
                 Projection::Index(index) => {
+                    let terminated = self.terminated(ty);
                     ty = self.element_type(ty)?.0;
                     node = S::node(
                         "index_expression",
                         vec![operand(node), tok("["), self.index(index)?, tok("]")],
                     );
+                    if terminated {
+                        node = self.as_element(node, ty)?;
+                    }
                 }
                 Projection::Target => unreachable!("handled above"),
             }
@@ -505,7 +525,7 @@ impl Lowerer<'_> {
     /// an access whose target is a run.
     pub(crate) fn run_of(&self, ty: ValueType) -> Result<Option<ValueType>> {
         if let Some((ValueType::Aggregate(id), _, _)) = self.access(ty)?
-            && let TypeDefinition::Run { element } = self.definition(id)?
+            && let TypeDefinition::Run { element, .. } = self.definition(id)?
         {
             return Ok(Some(*element));
         }
@@ -564,17 +584,175 @@ impl Lowerer<'_> {
             return self.expression(value);
         };
         let ty = self.type_of(reference)?;
-        let Some((_, _, nullable)) = self.access(ty)? else {
+        let Some((target, _, nullable)) = self.access(ty)? else {
             bail!("{ty:?} is not a reference to an access");
         };
-        Ok(self.reached(
+        let reached = self.reached(
             self.expression(reference)?,
             ty,
             nullable,
             false,
             true,
             reference.span,
+        );
+        Ok(if self.terminated(target) {
+            method(reached, "to_bytes_with_nul", vec![])
+        } else {
+            reached
+        })
+    }
+
+    /// A reference to constant bytes and the zero after them: `c"..."`
+    /// where they end at their first zero, and the elements written out
+    /// where they are a plain run.
+    fn text(&self, bytes: &[u8], value_type: ValueType) -> Result<S> {
+        let Some((target, _, _)) = self.access(value_type)? else {
+            bail!("{value_type:?} is not a reference to an access");
+        };
+        if self.terminated(target) {
+            // The grammar names the opening quote alone, and keeps what
+            // is written as it is apart from each escape.
+            let mut children = vec![S {
+                named: false,
+                ..S::leaf("\"", "c\"")
+            }];
+            let mut plain = String::new();
+            for byte in bytes {
+                let escape = match byte {
+                    b'"' | b'\\' => format!("\\{}", char::from(*byte)),
+                    b' '..=b'~' => {
+                        plain.push(char::from(*byte));
+                        continue;
+                    }
+                    _ => format!("\\x{byte:02x}"),
+                };
+                if !plain.is_empty() {
+                    children.push(S::leaf("string_content", std::mem::take(&mut plain)));
+                }
+                children.push(S::leaf("escape_sequence", escape));
+            }
+            if !plain.is_empty() {
+                children.push(S::leaf("string_content", plain));
+            }
+            children.push(tok("\""));
+            return Ok(S::node("string_literal", children));
+        }
+        let (element, _) = self.element_type(target)?;
+        let ValueType::Fixed {
+            bits: 8,
+            signedness,
+        } = element
+        else {
+            bail!("text is of 8-bit elements, not {element:?}");
+        };
+        let suffix = primitive(8, signedness)?;
+        let mut children = vec![tok("[")];
+        for (i, byte) in bytes.iter().chain([&0]).enumerate() {
+            if i > 0 {
+                children.push(tok(","));
+            }
+            children.push(match signedness {
+                uast_semantic::Signedness::Signed if *byte > 127 => S::node(
+                    "unary_expression",
+                    vec![
+                        tok("-"),
+                        integer(&(256 - i32::from(*byte)).to_string(), &suffix),
+                    ],
+                ),
+                _ => integer(&byte.to_string(), &suffix),
+            });
+        }
+        children.push(tok("]"));
+        Ok(S::node(
+            "reference_expression",
+            vec![tok("&"), S::node("array_expression", children).at("value")],
         ))
+    }
+
+    /// How many elements of a run or an array come before its first
+    /// zero.
+    fn measure(&self, place: &Place, value_type: ValueType, span: uast_core::Span) -> Result<S> {
+        let (measured, of) = match place.path.split_last() {
+            Some((Projection::Target, before)) => {
+                let (reference, _, ty) = self.place(
+                    &Place {
+                        root: place.root.clone(),
+                        path: before.to_vec(),
+                    },
+                    span,
+                )?;
+                let Some((target, _, nullable)) = self.access(ty)? else {
+                    bail!("{ty:?} is not a reference to an access");
+                };
+                (
+                    self.reached(reference, ty, nullable, false, true, span),
+                    target,
+                )
+            }
+            _ => {
+                let (array, global, ty) = self.place(place, span)?;
+                if global {
+                    bail!("`{}`, a global, is not measured in place", place.root);
+                }
+                (array, ty)
+            }
+        };
+        let count = if self.terminated(of) {
+            method(method(measured, "to_bytes", vec![]), "len", vec![])
+        } else {
+            let (element, _) = self.element_type(of)?;
+            let found = S::node(
+                "closure_expression",
+                vec![
+                    S::node(
+                        "closure_parameters",
+                        vec![tok("|"), S::leaf("identifier", "each"), tok("|")],
+                    )
+                    .at("parameters"),
+                    binary_node(
+                        S::node(
+                            "unary_expression",
+                            vec![tok("*"), S::leaf("identifier", "each")],
+                        ),
+                        "==",
+                        self.zero(element)?,
+                    )
+                    .at("body"),
+                ],
+            );
+            let at = (!span.is_empty())
+                .then(|| self.positions?.at(span.start))
+                .flatten();
+            let message = match at {
+                Some(at) => format!("{at}: no zero ends what is measured"),
+                None => "no zero ends what is measured".to_string(),
+            };
+            method(
+                method(method(measured, "iter", vec![]), "position", vec![found]),
+                "expect",
+                vec![string_literal(&message)],
+            )
+        };
+        Ok(cast(count, self.ty(value_type)?))
+    }
+
+    /// Whether `ty` is a run that ends at its first zero.
+    pub(crate) fn terminated(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if matches!(
+            self.definition(id),
+            Ok(TypeDefinition::Run { terminated: true, .. })
+        ))
+    }
+
+    /// `byte`, a `u8`, as the 8-bit `element` it is read as.
+    fn as_element(&self, byte: S, element: ValueType) -> Result<S> {
+        Ok(match element {
+            ValueType::Fixed {
+                bits: 8,
+                signedness: uast_semantic::Signedness::Unsigned,
+            } => byte,
+            _ => cast(byte, self.ty(element)?),
+        })
     }
 
     /// The value of `ty` whose bytes are all zero.
@@ -715,15 +893,23 @@ impl Lowerer<'_> {
                     access
                 }
             }
-            K::Index { value, index } => S::node(
-                "index_expression",
-                vec![
-                    operand(self.whole(value)?),
-                    tok("["),
-                    self.index(index)?,
-                    tok("]"),
-                ],
-            ),
+            K::Index { value, index } => {
+                let read = S::node(
+                    "index_expression",
+                    vec![
+                        operand(self.whole(value)?),
+                        tok("["),
+                        self.index(index)?,
+                        tok("]"),
+                    ],
+                );
+                let of = self.type_of(value)?;
+                if self.terminated(of) {
+                    self.as_element(read, self.element_type(of)?.0)?
+                } else {
+                    read
+                }
+            }
             K::Record { value_type, fields } => {
                 let ValueType::Aggregate(id) = value_type else {
                     bail!("{value_type:?} is not a record");
@@ -836,6 +1022,8 @@ impl Lowerer<'_> {
                 }
             }
             K::Zero(ty) => self.zero(*ty)?,
+            K::Text { bytes, value_type } => self.text(bytes, *value_type)?,
+            K::Measure { place, value_type } => self.measure(place, *value_type, e.span)?,
             K::Repeat { .. } => bail!("a run is made only where an owner takes it"),
             // `v.resize(count as usize, value)`.
             K::Resize {
@@ -1055,7 +1243,7 @@ impl Lowerer<'_> {
 pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
     match &e.kind {
         K::Name(n) => n == name,
-        K::Literal(_) | K::Zero(_) => false,
+        K::Literal(_) | K::Zero(_) | K::Text { .. } => false,
         K::Binary { left, right, .. } => mentions(left, name) || mentions(right, name),
         K::Unary { operand, .. } => mentions(operand, name),
         K::Call { arguments, .. } => arguments.iter().any(|a| mentions(a, name)),
@@ -1080,7 +1268,10 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
             value,
             count,
         } => place.root == name || mentions(value, name) || mentions(count, name),
-        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
+        K::Address(place)
+        | K::Measure { place, .. }
+        | K::Move { place }
+        | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {
                     Projection::Index(index) => mentions(index, name),

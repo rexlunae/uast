@@ -101,6 +101,8 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Name(_)
         | K::Zero(_)
         | K::Address(_)
+        | K::Text { .. }
+        | K::Measure { .. }
         | K::Move { .. }
         | K::Borrow { .. }
         | K::Function { .. }

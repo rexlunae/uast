@@ -931,7 +931,7 @@ fn run_of(program: &Program, function: &str, index: usize) -> Option<(ValueType,
         return None;
     };
     match program.definition(*run)? {
-        TypeDefinition::Run { element } => Some((*element, *mutable)),
+        TypeDefinition::Run { element, .. } => Some((*element, *mutable)),
         _ => None,
     }
 }
@@ -1179,7 +1179,10 @@ fn an_allocation_of_a_count_of_values_owns_a_run() {
     };
     assert_eq!(
         program.definition(*run),
-        Some(&TypeDefinition::Run { element: I32 })
+        Some(&TypeDefinition::Run {
+            element: I32,
+            terminated: false
+        })
     );
     // As many as the bytes asked for hold: `(n * 4) / 4`.
     let ExpressionKind::Own { value: made, .. } = &value.kind else {
@@ -1394,4 +1397,199 @@ fn a_resized_allocation_resizes_the_run_it_owns() {
         ],
     );
     assert_eq!(reasons(&fallbacks, "f"), vec![FallbackReason::Released]);
+}
+
+/// Whether the parameter at `index` of `function` is a reference to a run
+/// that ends at its first zero.
+fn ends_at_zero(program: &Program, function: &str, index: usize) -> Option<bool> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    let ValueType::Reference(id) = f.parameters[index].value_type else {
+        return None;
+    };
+    let TypeDefinition::Access {
+        target: ValueType::Aggregate(run),
+        ..
+    } = program.definition(id)?
+    else {
+        return None;
+    };
+    match program.definition(*run)? {
+        TypeDefinition::Run { terminated, .. } => Some(*terminated),
+        _ => None,
+    }
+}
+
+/// A global the language lets no program write, of 8-bit elements with a
+/// zero last, is constant text: given to a parameter that only reads, it
+/// is written where it is used, and the parameter is a reference to a
+/// run. The run ends at its first zero when every text it is given has
+/// no zero inside. What measures to the first zero is whichever function
+/// the frontend says does.
+#[test]
+fn constant_text_is_given_to_what_reads_it() {
+    let i8_ = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let text = ValueType::Aggregate(TypeId(0));
+    let inferred = |bytes: &[i64], more: Vec<Function>, last: Vec<Statement>| {
+        let mut functions = vec![
+            function(
+                "size",
+                &[("s", POINTER)],
+                u64_,
+                vec![ret(call("extent", vec![name("s")]))],
+            ),
+            function(
+                "nth",
+                &[("s", POINTER), ("i", u64_)],
+                i8_,
+                vec![ret(e(ExpressionKind::Load {
+                    value_type: i8_,
+                    address: Box::new(add(name("s"), name("i"))),
+                    order: None,
+                }))],
+            ),
+        ];
+        functions.extend(more);
+        let mut body = vec![bind(
+            "r",
+            u64_,
+            add(
+                call("size", vec![address("motto")]),
+                call("extent", vec![address("motto")]),
+            ),
+        )];
+        body.extend(last);
+        body.push(ret(e(ExpressionKind::Convert {
+            to: I32,
+            value: Box::new(call("nth", vec![address("motto"), name("r")])),
+        })));
+        functions.push(function("main", &[], I32, body));
+        let mut program = Program {
+            functions,
+            globals: vec![Global {
+                name: "motto".into(),
+                value_type: text,
+                value: e(ExpressionKind::Array {
+                    value_type: text,
+                    elements: bytes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, byte)| **byte != 0)
+                        .map(|(at, byte)| (at as u64, int(*byte, 8)))
+                        .collect(),
+                }),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            declarations: vec![Declaration {
+                name: "extent".into(),
+                parameters: vec![Parameter::new("a", POINTER, Span::EMPTY)],
+                return_type: u64_,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            }],
+            types: vec![TypeDefinition::Array {
+                element: i8_,
+                length: bytes.len() as u64,
+            }],
+            ..Program::default()
+        };
+        for f in &program.functions {
+            program.claims.targets.insert(
+                f.name.clone(),
+                f.parameters
+                    .iter()
+                    .map(|p| (p.value_type == POINTER).then_some(i8_))
+                    .collect(),
+            );
+        }
+        program.claims.constants.insert("motto".into());
+        program
+            .claims
+            .roles
+            .insert("extent".into(), MemoryRole::Measures { pointer: 0 });
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+
+    let (program, fallbacks) = inferred(&[97, 98, 99, 0], vec![], vec![]);
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(ends_at_zero(&program, "size", 0), Some(true));
+    assert_eq!(ends_at_zero(&program, "nth", 0), Some(true));
+    // The call that measured is a measure of what the reference reaches.
+    assert!(
+        matches!(&program.functions[0].body[0], Statement::Return { value }
+            if matches!(&value.kind, ExpressionKind::Measure { place, .. }
+                if place.root == "s" && place.path == [Projection::Target])),
+        "{:?}",
+        program.functions[0].body
+    );
+    // The text is written where it is given, its measure is a number,
+    // and nothing is left of the global.
+    let Statement::Let { value, .. } = &program.functions[2].body[0] else {
+        panic!("a binding");
+    };
+    let ExpressionKind::Binary { left, right, .. } = &value.kind else {
+        panic!("a sum: {value:?}");
+    };
+    assert!(
+        matches!(&left.kind, ExpressionKind::Call { arguments, .. }
+            if matches!(&arguments[0].kind, ExpressionKind::Text { bytes, .. } if bytes == b"abc")),
+        "{left:?}"
+    );
+    assert!(
+        matches!(&right.kind, ExpressionKind::Literal(Literal::Fixed { value, bits: 64, .. })
+            if value == "3"),
+        "{right:?}"
+    );
+    assert!(program.globals.is_empty());
+
+    // A zero inside: all its bytes are given, to a run that is not known
+    // to end at its first zero, and it measures to that zero.
+    let (program, fallbacks) = inferred(&[97, 0, 99, 0], vec![], vec![]);
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(ends_at_zero(&program, "size", 0), Some(false));
+    let Statement::Let { value, .. } = &program.functions[2].body[0] else {
+        panic!("a binding");
+    };
+    assert!(
+        matches!(&value.kind, ExpressionKind::Binary { left, right, .. }
+            if matches!(&left.kind, ExpressionKind::Call { arguments, .. }
+                if matches!(&arguments[0].kind, ExpressionKind::Text { bytes, .. }
+                    if bytes == b"a\0c"))
+                && matches!(&right.kind, ExpressionKind::Literal(Literal::Fixed { value, .. })
+                    if value == "1")),
+        "{value:?}"
+    );
+
+    // What writes is not given text the program may not write.
+    let (program, fallbacks) = inferred(
+        &[97, 98, 99, 0],
+        vec![function(
+            "set",
+            &[("s", POINTER)],
+            ValueType::Unit,
+            vec![Statement::Store {
+                address: name("s"),
+                value: int(0, 8),
+                order: None,
+            }],
+        )],
+        vec![evaluate(call("set", vec![address("motto")]))],
+    );
+    assert_eq!(
+        reasons(&fallbacks, "set"),
+        vec![FallbackReason::CallerAddress]
+    );
+    assert_eq!(program.globals.len(), 1);
+    // The others read it still.
+    assert_eq!(ends_at_zero(&program, "size", 0), Some(true));
 }

@@ -619,11 +619,105 @@ starts in, not against a count kept with the reference, so for an array
 that is a part of a record it accepts indices Rust refuses; a count
 kept with every reference to a run would close that, and is not built.
 
-### 2.4b Terminated text (tranche 4, proposed)
+### 2.4b Terminated text (tranche 4, implemented but for the UTF-8 proof)
 
-A pointer to 8-bit elements is a terminated view when the program reads
-it only up to and including its first zero and every source is a
-terminated literal or view.
+Text reached through an address has no count beside it: it ends at its
+first zero element. Nothing is text because its elements are spelled
+`char`; what the analysis can show is where the elements come from and
+that a zero ends them.
+
+**Intents.**
+
+- `TypeDefinition::Run { element, terminated }`. A run that is
+  `terminated` has a zero for its last element and for no other. Its
+  element is a fixed integer, it is the target only of a borrow that
+  does not write, and its elements are read like any run's, the last
+  zero among them. In Rust a terminated run of 8-bit elements is `CStr`.
+- `ExpressionKind::Text { bytes, value_type }`: a reference, good for
+  the whole run of the program, to a run that is never written and
+  holds `bytes` as elements of 8 bits and then a zero. It is what a
+  string literal is in C, and a string constant in Pascal or Go passed
+  where its bytes are read. Its type is a borrow that does not write of
+  a run of 8-bit elements; a terminated one only when no byte of it is
+  zero.
+- `ExpressionKind::Measure { place, value_type }`: how many elements of
+  the run or array `place` come before its first zero, as a fixed
+  integer. A run with no zero in it stops the program, where the source
+  read past its object.
+- `Claims::constants`: the globals the source language does not let the
+  program write (a string literal's array in C; a constant's storage).
+  Reading one through any address is reading its initial value.
+- `MemoryRole::Measures { pointer }`: a function the program does not
+  define that reads the 8-bit elements at `pointer` up to the first zero
+  and returns how many came before it (`strlen` in C), and does nothing
+  else.
+
+**Evidence.** The rules of §2.4 decide, as before, which pointers are
+references to runs. On top of them:
+
+- **A constant passed as a run.** An argument that is the address of a
+  global in `Claims::constants`, itself an array of 8-bit fixed integers
+  whose value is an array of literals and which no statement of the
+  program sets, is a source a view parameter of the same element may be
+  given, when that parameter does not write. The argument becomes a
+  `Text` of the global's elements before its last, which must be zero.
+  A view parameter that writes is not given one (`CallerAddress`): the
+  source would have written a constant, which it may not.
+- **A terminated parameter.** A view parameter of 8-bit elements that
+  does not write is terminated when every call gives it, at no offset, a
+  `Text` none of whose bytes is zero or a terminated parameter of the
+  caller, and every parameter it is itself passed on to is terminated.
+  This is the greatest such set. A parameter outside it stays a plain
+  run (`&[T]`), and is given a constant as a plain run of its bytes with
+  the zero: bytes, unless more is shown.
+- **Measuring.** A call of a function with the `Measures` role, given a
+  reference to a run of 8-bit elements at no offset (a view parameter,
+  an owner of a run, or the address of an array of the function's own),
+  is a `Measure` of that run. Given the address of a constant, it is the
+  count itself, a literal. The call is otherwise a use that leaves the
+  pointer an address, as any call of a function the program does not
+  define is.
+- Nothing is inferred about elements wider than 8 bits, and no owner of
+  a terminated run is made: memory a program allocates and fills is an
+  owned run of bytes (`Vec<T>`, §2.4), whose zero, if it has one, is one
+  of its elements.
+
+**As built.** `Program::infer_references` finds the constants (the
+globals of `Claims::constants` that are arrays of 8-bit literals ending
+in zero, set by no statement), gives each one passed by its address to a
+view parameter that only reads as a `Text`, and removes a constant that
+nothing names any more. A parameter given a constant is a view even
+when it reads only its first element. The terminated parameters are
+found last, as the greatest set described above, so a parameter given
+both a literal and an array of its caller's is `&[T]` and its literal
+an array of the elements with the zero. A call of a function with the
+`Measures` role is a `Measure` of a view parameter, of an owned run or
+of an array of the function's own, and a literal count when given a
+constant; a parameter that is measured is a view. The C frontend states
+each string literal's array as a constant and gives `strlen` the role.
+What stays an address, with its reason: a parameter that writes and is
+given a literal (`CallerAddress`); one given a pointer held in a global
+or returned by a call (`CallerAddress`); a function that returns a
+pointer to text (`Escapes`), since no borrow is returned yet. Elements
+are of the frontend's `char`, so a terminated run is read through
+`to_bytes_with_nul()` and converted to that type. In the evaluator each
+distinct `Text` is a block of its own, made once before anything runs
+and there until the program ends, so a reference to it may be returned;
+in Rust a borrow returned by a function that is lent nothing is
+`&'static`. A measure stops where the block the run starts in ends.
+
+**UTF-8 (proposed, not built).** A terminated parameter none of whose
+elements is read singly (it is only measured and passed on to
+parameters of which the same holds) and whose every source is a `Text`
+of valid UTF-8 would be text: `&str`, its measure `len()`. Any element
+read makes it bytes, since a byte of text is not a character.
+
+Rendering: a borrow of a terminated run is `&core::ffi::CStr`; an
+element of it is `s.to_bytes_with_nul()[i]`, converted to the element's
+type; `Text` is `c"..."` for a terminated run and an array of the
+elements, borrowed, for a plain one; `Measure` of a terminated run is
+`s.to_bytes().len()`, and of a plain run or an array the position of
+its first zero, with the place in the source named where there is none.
 
 ### 2.5 Interfaces from tables of functions (tranche 6, proposed)
 
