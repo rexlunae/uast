@@ -708,12 +708,13 @@ action("flags") {
 }
 
 #[test]
-fn a_rust_target_names_its_crate_root_and_output() {
+fn a_rust_target_names_its_crate_root_crate_name_and_output() {
     let mut host = default_only();
     host.0.insert(
         PathBuf::from("/src/BUILD.gn"),
         r#"executable("serde_build_script") {
   crate_root = "crate/build.rs"
+  crate_name = "build_script_build"
   sources = [ "crate/build.rs", "crate/build/helper.rs" ]
   output_name = "serde_bs"
 }
@@ -727,7 +728,9 @@ executable("plain") {
     let script = &graph.targets["//:serde_build_script"];
     assert_eq!(script.crate_root.as_deref(), Some("crate/build.rs"));
     assert_eq!(script.output_name.as_deref(), Some("serde_bs"));
+    assert_eq!(script.crate_name.as_deref(), Some("build_script_build"));
     assert_eq!(graph.targets["//:plain"].crate_root, None);
+    assert_eq!(graph.targets["//:plain"].crate_name, None);
 }
 
 /// The platforms a build declares are the operating systems and processors
