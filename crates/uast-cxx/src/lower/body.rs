@@ -358,7 +358,7 @@ impl<'p, 's> Body<'p, 's> {
         let (ty, global) = match (&v.parameters, &pending.env) {
             (Some(_), Some(env)) => (
                 p.sema.declared_type_in(def, &ctx),
-                p.specialization_global(def, env.clone(), at)?,
+                p.specialization_global_made(def, env, at)?,
             ),
             _ => (p.sema.declared_type(def), p.global(def, at)?),
         };

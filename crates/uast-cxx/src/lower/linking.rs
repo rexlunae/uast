@@ -164,6 +164,33 @@ impl ProgramLowering<'_> {
         Some(format!("var {}", self.sema.qualified_spelling(e)))
     }
 
+    /// `Some` when variable template `e`'s specializations have external
+    /// linkage and more than one unit is lowered: when it is not `static`
+    /// and not reached through an anonymous namespace or a function.
+    pub(crate) fn specialization_linkage(&mut self, e: EntityId) -> Option<()> {
+        if !self.linked() || self.unit_local(e) {
+            return None;
+        }
+        let parent = self.sema.entity(e).parent?;
+        let external = match self.sema.entity(parent).kind {
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => {
+                // The first declaration gives the linkage. A `const`
+                // variable template is not the unit's own, as a `const`
+                // variable is: that rule is for variables not templates.
+                let first = self
+                    .variable_redeclarations(e)
+                    .into_iter()
+                    .chain([e])
+                    .min()
+                    .unwrap_or(e);
+                !matches!(&self.sema.entity(first).kind, EntityKind::Variable(w) if w.is_static)
+            }
+            EntityKind::Record(_) => true,
+            _ => false,
+        };
+        external.then_some(())
+    }
+
     /// The other declarations of namespace-scope variable `e` in its
     /// namespace.
     fn variable_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {

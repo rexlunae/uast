@@ -4071,3 +4071,89 @@ int main() {
 "#;
     assert_eq!(evaluated(source), Ok(15));
 }
+
+/// `?:` choosing between class prvalues with a destructor builds the
+/// chosen one in the result: no copy, one object destroyed, and a class
+/// that cannot be copied or moved is fine.
+#[test]
+fn a_conditional_s_class_prvalue_is_built_in_its_result() {
+    same(
+        "conditional_class_elided",
+        r#"
+static int destroyed = 0;
+static int copies = 0;
+struct S {
+    int v;
+    S(int v) : v(v) {}
+    S(const S& o) : v(o.v) { ++copies; }
+    ~S() { ++destroyed; }
+};
+struct N {
+    int v;
+    N(int v) : v(v) {}
+    N(const N&) = delete;
+    ~N() { ++destroyed; }
+};
+S pick(bool c) { return c ? S{1} : S{2}; }
+static int argc = 1;
+int main() {
+    int sum = 0;
+    {
+        S s = argc > 0 ? S{3} : S{4};
+        sum += s.v;
+    }
+    int after_one = destroyed;
+    {
+        N n = argc > 5 ? N{5} : N{6};
+        sum += n.v;
+    }
+    S t = pick(argc > 5);
+    sum += t.v;
+    S u(7);
+    S w = argc > 0 ? u : S{8};
+    sum += w.v;
+    return sum + after_one * 32 + destroyed * 64 + copies * 16;
+}
+"#,
+    );
+}
+
+/// A variable template's primary, partial and explicit specializations
+/// are each their own object, though a partial specialization's own
+/// parameters, or an explicit one's none, are the same for several.
+#[test]
+fn each_variable_template_specialization_is_its_own_object() {
+    same(
+        "variable_specializations_apart",
+        r#"
+template <class T> int slot = 1;
+template <class T> int slot<T*> = 2;
+template <> int slot<char> = 3;
+template <> int slot<short> = 4;
+int main() {
+    slot<int> += 10;
+    slot<int*> += 20;
+    slot<char> += 40;
+    slot<short> += 80;
+    return slot<int> + slot<int*> + slot<char> + slot<short> + slot<long> + slot<long*> * 2;
+}
+"#,
+    );
+}
+
+/// A variable template's specialization initialized to an address is set
+/// before any initializer runs, so one run earlier reads it.
+#[test]
+fn an_address_in_a_variable_template_is_set_before_initializers_run() {
+    same(
+        "variable_specialization_address_first",
+        r#"
+int* get();
+int* q = get();
+int x = 5;
+template <class T> int* p = &x;
+int* get() { return p<int>; }
+int main() { return (q == &x) + (q ? *q * 2 : 0); }
+"#,
+    );
+}

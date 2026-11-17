@@ -40,8 +40,11 @@ pub(crate) struct ProgramLowering<'s> {
     /// member, by its unit and declaration.
     globals: HashMap<(usize, EntityId), String>,
     /// The global holding each variable template's specialization, by its
-    /// unit, the declaration it is made from and its arguments' spelling.
-    specialization_globals: HashMap<(usize, EntityId, String), String>,
+    /// unit and its name: the template's with its arguments.
+    specialization_globals: HashMap<(usize, String), String>,
+    /// The same globals by unit, the declaration each is made from and
+    /// its parameters' values, which its initializer is lowered with.
+    specialization_patterns: HashMap<(usize, EntityId, String), String>,
     /// The functions running globals' initializers, each with where its
     /// variable is declared: run before the entry function, in that
     /// order, as one translation unit runs them, the units in the order
@@ -98,6 +101,7 @@ impl<'s> ProgramLowering<'s> {
             bytes: HashMap::new(),
             globals: HashMap::new(),
             specialization_globals: HashMap::new(),
+            specialization_patterns: HashMap::new(),
             initializers: vec![],
             names: HashSet::new(),
             tags: vec![],
@@ -609,59 +613,25 @@ impl<'s> ProgramLowering<'s> {
             Some(vt) => {
                 let value = match initializer {
                     None => None,
-                    Some(tokens) => {
-                        let tokens = self.sema.unbraced(tokens);
-                        if tokens.is_empty() {
+                    Some(tokens) => match self.scalar_initial(tokens, &ctx) {
+                        Initial::Zero => None,
+                        Initial::Constant(i) => Some(i),
+                        Initial::Address => {
+                            constant_address = true;
                             None
-                        } else {
-                            let calls = self.sema.nonconstant_calls;
-                            let evaluated = self.sema.evaluate(tokens.clone(), &ctx);
-                            // A value that calls a function not `constexpr`
-                            // is not a constant: the call runs, its effects
-                            // with it, when the program starts.
-                            let constant = self.sema.nonconstant_calls == calls;
-                            match evaluated {
-                                Ok(v) if v.integer().is_some() && constant => Some(v),
-                                Ok(v) if v.integer().is_some() => {
-                                    dynamic = true;
-                                    None
-                                }
-                                // A constant address: set before any
-                                // other initializer runs.
-                                Ok(_) => {
-                                    constant_address = true;
-                                    None
-                                }
-                                // An object's or function's address, or a
-                                // string's, is a constant too.
-                                Err(_) if self.address_constant(tokens.clone()) => {
-                                    constant_address = true;
-                                    None
-                                }
-                                // Not a constant read here: worked out
-                                // when the program starts.
-                                Err(_) => {
-                                    dynamic = true;
-                                    None
-                                }
-                            }
                         }
-                    }
+                        Initial::Dynamic => {
+                            dynamic = true;
+                            None
+                        }
+                    },
                 };
                 let expression = match value {
                     None => uast_semantic::Expression::new(
                         uast_semantic::ExpressionKind::Zero(vt),
                         Span::EMPTY,
                     ),
-                    Some(v) => match (v.integer(), vt) {
-                        (Some(i), _) => super::conversions::constant(i, vt, at)?,
-                        _ => {
-                            return Err(LowerError::at(
-                                at,
-                                format!("`{spelling}` is initialized to an address"),
-                            ));
-                        }
-                    },
+                    Some(i) => super::conversions::constant(i, vt, at)?,
                 };
                 (vt, expression)
             }
@@ -702,28 +672,46 @@ impl<'s> ProgramLowering<'s> {
         Ok(name)
     }
 
-    /// The global holding the specialization of a variable template that
-    /// the declaration `pattern` makes for `env`: one object for each
-    /// distinct set of arguments, made when first named and initialized
-    /// when the program starts unless its value is a constant.
+    /// The global holding the specialization of variable template
+    /// `template` for `arguments` (completed and canonical), made from
+    /// the declaration `pattern` with `env`: one object for each distinct
+    /// specialization, made when first named and initialized when the
+    /// program starts unless its value is a constant.
     pub(crate) fn specialization_global(
         &mut self,
+        template: EntityId,
+        arguments: &[crate::sema::Arg],
         pattern: EntityId,
         env: Rc<Env>,
         at: usize,
     ) -> Result<String> {
-        let arguments = self.arguments_spelling(Some(&env));
-        let key = (self.unit, pattern, arguments.clone());
+        // Named by the template and its arguments, not by the declaration
+        // it is made from: a partial or explicit specialization's own
+        // parameters do not tell its specializations apart.
+        let spelling = format!(
+            "{}<{}>",
+            self.sema.qualified_spelling(template),
+            self.sema.arguments_spelling(arguments)
+        );
+        let key = (self.unit, spelling.clone());
         if let Some(name) = self.specialization_globals.get(&key) {
             return Ok(name.clone());
         }
-        let spelling = format!("{}<{arguments}>", self.sema.qualified_spelling(pattern));
+        let pattern_key = (self.unit, pattern, self.arguments_spelling(Some(&env)));
         // A specialization is one object in the program, whichever unit
-        // names it; one whose arguments name a closure type is its unit's
-        // own, as the closure is.
-        let linked = !spelling.contains("(lambda");
-        if linked && let Some(name) = self.linked_globals.get(&spelling).cloned() {
+        // names it, when its template has external linkage and no argument
+        // names a type of the unit's own (a closure's, or one in an
+        // anonymous namespace).
+        let linkage = self
+            .specialization_linkage(template)
+            .filter(|_| !spelling.contains("(lambda") && !spelling.contains("(anonymous"))
+            .map(|_| format!("var {spelling}"));
+        if let Some(linkage) = &linkage
+            && let Some(name) = self.linked_globals.get(linkage).cloned()
+        {
             self.specialization_globals.insert(key, name.clone());
+            self.specialization_patterns
+                .insert(pattern_key, name.clone());
             return Ok(name);
         }
         let ctx = crate::sema::Context::new(pattern, Some(env.clone()));
@@ -734,18 +722,18 @@ impl<'s> ProgramLowering<'s> {
         };
         let name = self.fresh(&spelling);
         let mut dynamic = false;
+        let mut constant_address = false;
         let value = match self.scalar(ty) {
             Some(vt) => {
-                let constant = initializer.clone().and_then(|tokens| {
-                    let tokens = self.sema.unbraced(tokens);
-                    let calls = self.sema.nonconstant_calls;
-                    let v = self.sema.evaluate(tokens, &ctx).ok()?;
-                    (self.sema.nonconstant_calls == calls).then_some(v.integer()?)
-                });
-                match constant {
-                    Some(i) => (vt, super::conversions::constant(i, vt, at)?),
-                    None => {
-                        dynamic = initializer.is_some();
+                let initial = match initializer.clone() {
+                    None => Initial::Zero,
+                    Some(tokens) => self.scalar_initial(tokens, &ctx),
+                };
+                match initial {
+                    Initial::Constant(i) => (vt, super::conversions::constant(i, vt, at)?),
+                    other => {
+                        dynamic = other == Initial::Dynamic;
+                        constant_address = other == Initial::Address;
                         (
                             vt,
                             uast_semantic::Expression::new(
@@ -780,12 +768,74 @@ impl<'s> ProgramLowering<'s> {
             constant: false,
         });
         self.specialization_globals.insert(key, name.clone());
-        if linked {
-            self.linked_globals.insert(spelling.clone(), name.clone());
+        self.specialization_patterns
+            .insert(pattern_key, name.clone());
+        if let Some(linkage) = linkage {
+            self.linked_globals.insert(linkage, name.clone());
         }
-        if dynamic {
-            self.initialize_at_start_in(pattern, Some(env), &spelling, true);
+        if dynamic || constant_address {
+            self.initialize_at_start_in(pattern, Some(env), &spelling, dynamic);
         }
         Ok(name)
     }
+
+    /// The global [`specialization_global`](Self::specialization_global)
+    /// made from declaration `pattern` with `env`, for its initializer.
+    pub(crate) fn specialization_global_made(
+        &mut self,
+        pattern: EntityId,
+        env: &Env,
+        at: usize,
+    ) -> Result<String> {
+        let key = (self.unit, pattern, self.arguments_spelling(Some(env)));
+        self.specialization_patterns
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| LowerError::at(at, "a variable template's specialization never named"))
+    }
+
+    /// How a scalar global's initializer `tokens` sets its value: a
+    /// constant, an address set before any other initializer runs, or a
+    /// value worked out when the program starts.
+    fn scalar_initial(
+        &mut self,
+        tokens: crate::syntax::Tokens,
+        ctx: &crate::sema::Context,
+    ) -> Initial {
+        let tokens = self.sema.unbraced(tokens);
+        if tokens.is_empty() {
+            return Initial::Zero;
+        }
+        let calls = self.sema.nonconstant_calls;
+        let evaluated = self.sema.evaluate(tokens.clone(), ctx);
+        // A value that calls a function not `constexpr` is not a
+        // constant: the call runs, its effects with it, when the program
+        // starts.
+        let constant = self.sema.nonconstant_calls == calls;
+        match evaluated {
+            Ok(v) => match v.integer() {
+                Some(i) if constant => Initial::Constant(i),
+                Some(_) => Initial::Dynamic,
+                // A constant address.
+                None => Initial::Address,
+            },
+            // An object's or function's address, or a string's, is a
+            // constant too.
+            Err(_) if self.address_constant(tokens) => Initial::Address,
+            Err(_) => Initial::Dynamic,
+        }
+    }
+}
+
+/// How a scalar global's initializer sets its value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Initial {
+    /// No initializer, or an empty one: zero.
+    Zero,
+    /// A constant.
+    Constant(i128),
+    /// A constant address, set before any other initializer runs.
+    Address,
+    /// Worked out when the program starts.
+    Dynamic,
 }

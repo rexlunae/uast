@@ -234,7 +234,7 @@ impl Sema {
         args: &[Arg],
         ctx: &Context,
     ) -> Result<Value, EvalError> {
-        let (pattern, env) = self.variable_specialization(var, args, ctx)?;
+        let (pattern, env, _) = self.variable_specialization(var, args, ctx)?;
         let EntityKind::Variable(v) = self.entity(pattern).kind.clone() else {
             return Err(EvalError::Unknown);
         };
@@ -244,13 +244,16 @@ impl Sema {
 
     /// The declaration a variable template's specialization for `args` is
     /// made from (the template's, a partial specialization's, or an
-    /// explicit specialization's) and the parameters' values for it.
+    /// explicit specialization's), the parameters' values for it, and the
+    /// template's arguments completed and canonical, which name the
+    /// specialization whichever declaration it is made from.
+    #[allow(clippy::type_complexity)]
     pub fn variable_specialization(
         &mut self,
         var: EntityId,
         args: &[Arg],
         ctx: &Context,
-    ) -> Result<(EntityId, Rc<super::Env>), EvalError> {
+    ) -> Result<(EntityId, Rc<super::Env>, Rc<[Arg]>), EvalError> {
         if args.iter().any(|a| self.arg_is_dependent(a)) {
             return Err(EvalError::Dependent);
         }
@@ -279,7 +282,7 @@ impl Sema {
                 }
             },
         };
-        Ok((pattern, Rc::new(env)))
+        Ok((pattern, Rc::new(env), args))
     }
 
     /// Whether class `derived` has `base` among its bases, at any depth.

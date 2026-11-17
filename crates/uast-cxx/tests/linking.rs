@@ -474,3 +474,50 @@ fn a_variable_only_declared_names_what_a_unit_must_define() {
         Ok(3)
     );
 }
+
+/// A variable template's specialization is one object in every unit when
+/// the template has external linkage, and each unit's own when it is
+/// `static` or in an anonymous namespace.
+#[test]
+fn variable_template_specializations_link_by_their_template_s_linkage() {
+    const HEADER: &str = r#"
+#pragma once
+template <class T> int shared_slot = 1;
+template <class T> int shared_slot<T*> = 2;
+int bump_other();
+int read_other();
+"#;
+    const FIRST: &str = r#"
+#include "slots.h"
+template <class T> static int own_slot = 0;
+namespace { template <class T> int hidden_slot = 0; }
+int main() {
+    own_slot<int> += 1;
+    hidden_slot<int> += 2;
+    shared_slot<int> += 4;
+    shared_slot<int*> += 8;
+    int other = bump_other();
+    return own_slot<int> + hidden_slot<int> * 2 + shared_slot<int> * 4 + shared_slot<int*>
+        + other * 32 + read_other() * 64;
+}
+"#;
+    const SECOND: &str = r#"
+#include "slots.h"
+template <class T> static int own_slot = 0;
+namespace { template <class T> int hidden_slot = 0; }
+int bump_other() {
+    shared_slot<int> += 1;
+    shared_slot<int*> += 1;
+    return own_slot<int> + hidden_slot<int>;
+}
+int read_other() { return own_slot<int> == 0 && hidden_slot<int> == 0; }
+"#;
+    same(
+        "variable_template_linkage",
+        &[
+            ("slots.h", HEADER),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND),
+        ],
+    );
+}
