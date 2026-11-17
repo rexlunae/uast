@@ -986,7 +986,9 @@ impl Body<'_, '_> {
         let (pos, end) = (self.pos, self.end);
         let mark = self.temporaries.len();
         let mut scratch = vec![];
+        self.unevaluated_depth += 1;
         let op = self.operand_in(r, &mut scratch);
+        self.unevaluated_depth -= 1;
         self.temporaries.truncate(mark);
         (self.pos, self.end) = (pos, end);
         op
@@ -1236,7 +1238,9 @@ impl Body<'_, '_> {
         // included, is dropped.
         let mut scratch = vec![];
         let mark = self.temporaries.len();
+        self.unevaluated_depth += 1;
         let op = self.unary(&mut scratch);
+        self.unevaluated_depth -= 1;
         self.temporaries.truncate(mark);
         match op? {
             Operand::Value(_, t) | Operand::Object(_, t, _) => Ok(t),
@@ -2167,6 +2171,15 @@ impl Body<'_, '_> {
                     && let Ok(value) = self.p.sema.value_of(e, &ctx)
                 {
                     return self.constant_operand(value, at);
+                }
+                // Only its type is asked for: one no unit defines needs
+                // no storage, and its address is never read.
+                if self.unevaluated_depth > 0 && self.p.declared_only(e) {
+                    return Ok(Operand::Object(
+                        Lvalue::Memory(constant(0, ValueType::Pointer, at)?),
+                        ty,
+                        Category::LValue,
+                    ));
                 }
                 let global = self.p.global(e, at)?;
                 Ok(Operand::Object(

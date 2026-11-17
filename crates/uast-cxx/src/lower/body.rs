@@ -58,6 +58,10 @@ pub(crate) struct Body<'p, 's> {
     /// function of its own choosing, each with that function and the
     /// arguments passed on to it.
     pub(crate) forwarded: Vec<(EntityId, String, Vec<Expression>)>,
+    /// How many unevaluated operands (`sizeof x`, `decltype(x)`) the
+    /// expression being lowered is inside: there, a variable needs a
+    /// type and no storage, so one no unit defines is no error.
+    pub(crate) unevaluated_depth: usize,
     /// In a constructor that only ever makes a base: its virtual bases are
     /// left to the class it is a base of.
     pub(crate) leave_virtual_bases: bool,
@@ -105,6 +109,7 @@ impl<'p, 's> Body<'p, 's> {
             context: None,
             subobject_tag: None,
             forwarded: vec![],
+            unevaluated_depth: 0,
             leave_virtual_bases: false,
             call_site: None,
             call_begin: None,

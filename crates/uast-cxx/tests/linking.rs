@@ -438,3 +438,39 @@ int main() {
         &[("path.h", header), ("made.cc", made), ("used.cc", used)],
     );
 }
+
+#[test]
+fn a_variable_only_declared_names_what_a_unit_must_define() {
+    const MAIN_V: &str = "namespace cfg { extern int level; }\n\
+                          extern \"C\" { extern int c_level; }\n\
+                          int main() { return cfg::level; }\n";
+    let mut units = units_of(&[("main.cc", MAIN_V)]);
+    let e = uast_cxx::lower::lower_units(&mut units, "main").unwrap_err();
+    assert_eq!(e.undefined.as_deref(), Some("cfg::level"), "{e}");
+    // The unit that defines it, linked in, gives its value.
+    assert_eq!(
+        evaluated(&[
+            ("main.cc", MAIN_V),
+            ("level.cc", "namespace cfg { int level = 7; }\n"),
+        ]),
+        Ok(7)
+    );
+    // Named only where it is not evaluated, it needs no definition.
+    assert_eq!(
+        evaluated(&[(
+            "main.cc",
+            "extern int n;\nextern long arr[5];\n\
+             int main() { decltype((n)) r = *new int(2); \
+             return sizeof n + sizeof arr + sizeof(n + 1) + r; }\n"
+        )]),
+        Ok(4 + 40 + 4 + 2)
+    );
+    // A redeclaration in the same unit that defines it is its definition.
+    assert_eq!(
+        evaluated(&[(
+            "main.cc",
+            "extern int n;\nint n = 3;\nint main() { return n; }\n"
+        )]),
+        Ok(3)
+    );
+}
