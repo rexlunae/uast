@@ -3971,3 +3971,23 @@ int main() {
 "#,
     );
 }
+
+/// What the return and frame address builtins give when the program runs
+/// as no machine code: null for an address, and the address given back
+/// by the two that adjust one. Not compared with a native build, whose
+/// addresses are its own.
+#[test]
+fn return_and_frame_addresses_are_null_and_adjusting_one_gives_it_back() {
+    let source = r#"
+int main() {
+    int x = 0;
+    int r = 0;
+    if (__builtin_return_address(0) == nullptr) r += 1;
+    if (__builtin_frame_address(0) == nullptr) r += 2;
+    if (__builtin_extract_return_addr(&x) == &x) r += 4;
+    if (__builtin_frob_return_addr(&x) == &x) r += 8;
+    return r;
+}
+"#;
+    assert_eq!(evaluated(source), Ok(15));
+}
