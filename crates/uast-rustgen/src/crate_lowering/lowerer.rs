@@ -17,6 +17,9 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the function being lowered operates on vectors through a library
     /// that needs the SIMD level passed in (`fearless_simd`).
     pub(crate) needs_simd_level: std::cell::Cell<bool>,
+    /// Whether an element of text that is UTF-8 was read, through the
+    /// function the crate then holds for it.
+    pub(crate) uses_text_element: std::cell::Cell<bool>,
     /// The functions whose address the program takes: each is `extern
     /// "C"`, as those the system defines are, so that a call through an
     /// address calls either alike and an address passed to or from the

@@ -116,10 +116,11 @@ By inference: a C pointer and a length that travel together.
 pointer becomes one. Two view forms are added rather than new scalar
 types: a `View` of 8-bit elements is bytes (`&[u8]`, `Vec<u8>`), and a
 `View` whose definition is marked `terminated` ends at its first zero
-element (`&CStr`, `CString`). A value is `String` only where UTF-8 is
-*proven* (it is built from literals that are valid UTF-8 and from other
-`String`s only); otherwise it is bytes. Nothing is assumed to be text
-because its type is spelled `char`.
+element. Terminated text is UTF-8 text (`&str`) unless the program is
+stated to hold bytes (`&CStr`), and it is called UTF-8 only where every
+source of it is seen and is well-formed (§2.4c). Nothing is text
+because its type is spelled `char`: what makes a run text is that it
+ends at a zero and only what is seen to be text reaches it.
 
 Direct lowering: Pascal and Fortran strings that carry their length; Go
 `string` (bytes, by its definition) and `[]byte`; Swift, Kotlin, Java, C#
@@ -619,7 +620,7 @@ starts in, not against a count kept with the reference, so for an array
 that is a part of a record it accepts indices Rust refuses; a count
 kept with every reference to a run would close that, and is not built.
 
-### 2.4b Terminated text (tranche 4, implemented but for the UTF-8 proof)
+### 2.4b Terminated text (tranche 4, implemented)
 
 Text reached through an address has no count beside it: it ends at its
 first zero element. Nothing is text because its elements are spelled
@@ -706,11 +707,7 @@ and there until the program ends, so a reference to it may be returned;
 in Rust a borrow returned by a function that is lent nothing is
 `&'static`. A measure stops where the block the run starts in ends.
 
-**UTF-8 (proposed, not built).** A terminated parameter none of whose
-elements is read singly (it is only measured and passed on to
-parameters of which the same holds) and whose every source is a `Text`
-of valid UTF-8 would be text: `&str`, its measure `len()`. Any element
-read makes it bytes, since a byte of text is not a character.
+**UTF-8.** See §2.4c: text is UTF-8 unless it is stated to be bytes.
 
 Rendering: a borrow of a terminated run is `&core::ffi::CStr`; an
 element of it is `s.to_bytes_with_nul()[i]`, converted to the element's
@@ -718,6 +715,106 @@ type; `Text` is `c"..."` for a terminated run and an array of the
 elements, borrowed, for a plain one; `Measure` of a terminated run is
 `s.to_bytes().len()`, and of a plain run or an array the position of
 its first zero, with the place in the source named where there is none.
+
+### 2.4c Text in an encoding (implemented)
+
+Most text a program holds is meant to be read as text, and in Rust that
+is `&str` and `String`, not `&CStr`. A terminated run (§2.4b) is
+therefore text in UTF-8 unless the program is stated to hold bytes, and
+`&CStr` is left for where the bytes form is asked for or UTF-8 is not
+shown. Nothing is assumed: a run is UTF-8 only where every source of
+its elements is seen and is well-formed UTF-8.
+
+**Intents.**
+
+- `TypeDefinition::Run { element, terminated, utf8 }`. A terminated run
+  of 8-bit elements that is `utf8` holds, before its zero, well-formed
+  UTF-8. Nothing else about it changes: its last element is the zero,
+  its elements are read by index as before and are bytes of the
+  encoding, not characters, and `Measure` counts the elements before
+  the zero. A run that is `utf8` and not terminated, or not of 8-bit
+  elements, does not check. A `Text` of such a run whose bytes are not
+  well-formed UTF-8 does not check, so the property holds of every run
+  of the type: a borrow of one comes only from a `Text`, from a
+  parameter of the same type, or is null.
+- `TextEncoding`: `Utf8` or `Bytes`. What text is meant to be.
+- `Claims::text`, a `TextEncodings`: the encoding of the program's
+  text, with one for a function by name that replaces it there, and one
+  for a parameter of a function by name that replaces both. With
+  nothing stated it is `Utf8` everywhere. It lives in `Claims` because
+  it is the same kind of thing as the rest of `Claims`: a statement
+  about the program that the analysis does not trust, kept with the
+  program so that every path to `infer_references` (a frontend, a
+  program read from JSON, a tool) carries it without a new argument,
+  and checked against the program before anything is done with it.
+  `Bytes` asks for less and is always granted. It is a choice, not a
+  limit: nothing is refused because of it.
+
+**Evidence.** The terminated parameters are found as in §2.4b. Among
+them the UTF-8 ones are the greatest set such that, for each parameter
+in it:
+
+- its encoding in `Claims::text` is `Utf8`;
+- every call gives it a `Text` whose bytes are well-formed UTF-8, a
+  parameter of the caller that is in the set, or null;
+- every parameter it is passed on to is in the set.
+
+A terminated parameter that was asked to be UTF-8 and is outside the
+set stays a terminated run of bytes, and is reported as a fallback with
+the reason `Encoding`: one of its sources is not well-formed UTF-8, or
+it shares text with a parameter that holds bytes. A source that is not
+seen (a function code outside the program calls, an address held in a
+global or returned by a call) already leaves the parameter an address
+(§2.4, `Uncounted`, `CallerAddress`), so no run is called UTF-8 on the
+word of a caller that is not seen, and no conversion that could fail is
+needed where a run is made. A checked conversion at such a boundary,
+failing with the place in the source, is what would let those
+parameters be text; it is not built.
+
+**Rendering.** A borrow of a UTF-8 run is `&str`, and `Option<&str>`
+when it may be null. `Text` is a string literal, with every byte
+outside printable ASCII written as an escape. `Measure` is `s.len()`,
+which counts bytes as the source did. An element is read as the source
+read it, a byte converted to the frontend's element type; since a
+`&str` does not hold its zero, the element at the index equal to the
+length is zero, and an index beyond that stops the program as it does
+in a slice. That read is one function the crate holds once, where it is
+used:
+
+```rust
+fn text_element(text: &str, index: usize) -> u8 {
+    if index == text.len() { 0 } else { text.as_bytes()[index] }
+}
+```
+
+This is chosen over leaving a parameter `&CStr` whenever its zero might
+be read: the usual loop over text in C (`while (s[i])`) reads the zero,
+no index is known in general not to reach it, and so nearly every
+parameter that reads its text would otherwise stay `&CStr`. `&CStr`
+remains for what is stated or found to be bytes. A UTF-8 run is not
+passed to a function the program does not define: such a call leaves
+the pointer an address, as before.
+
+**Setting it.** A frontend or a tool writes `Program::claims.text`
+before `infer_references`. For C, `uast-rustgen` takes a
+`TextEncodings` in `compile_c_set_crate_encoded` and
+`lower_c_set_encoded`; the entry points that take none ask for UTF-8
+throughout. `COptions` is left as it is, since a field added to it
+breaks every caller that writes it out in full. A command line would
+state it as `--text-encoding utf8|bytes` for the program and
+`--text-encoding-for FUNCTION[:PARAMETER]=utf8|bytes` for a function
+or a parameter; `uast-to-rust` does not have these yet, and translates
+text as UTF-8.
+
+**Not built: an owner of text.** `String` needs an owner of a
+terminated run, which §2.4b does not make: memory the program allocates
+and fills is an owned run of bytes (`Vec<T>`). To make it `String` the
+analysis must see the whole of how the run is filled: roles for the
+functions that copy and join text (`strcpy`, `strcat`, `strdup`,
+`snprintf` in C), each a source whose bytes are those of text already
+shown to be UTF-8, and no element written singly unless the value
+written is shown to keep the run well-formed. That is a tranche of its
+own.
 
 ### 2.5 Interfaces from tables of functions (tranche 6, proposed)
 

@@ -1,4 +1,4 @@
-use crate::{MemoryRole, TypeId, ValueType};
+use crate::{MemoryRole, TextEncodings, TypeId, ValueType};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,4 +32,8 @@ pub struct Claims {
     /// value. A string literal's array in C is one.
     #[serde(default)]
     pub constants: BTreeSet<String>,
+    /// What the program's text is meant to be: UTF-8 unless it says
+    /// bytes, for all of it or for a function or parameter by name.
+    #[serde(default)]
+    pub text: TextEncodings,
 }

@@ -3,7 +3,7 @@
 //! the C compiler's build of the same source does.
 use std::{fs, path::Path, path::PathBuf, process::Command};
 use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Span, Tree, structural};
-use uast_rustgen::CSource;
+use uast_rustgen::{CSource, TextEncoding, TextEncodings};
 use uast_semantic::{Expression, ExpressionKind, Statement};
 use uast_treesitter::{KindMapper, group, parse_with};
 
@@ -33,7 +33,7 @@ fn parsed(source: &str) -> Tree {
 /// What `main` returns when the evaluator runs the program `source`
 /// lowers to, its references and owners inferred: the program the Rust
 /// is rendered from.
-fn evaluated(path: &str, source: &str) -> i128 {
+fn evaluated(path: &str, source: &str, text: &TextEncodings) -> i128 {
     let tree = parsed(source);
     let mut files = [CSource {
         path,
@@ -42,7 +42,7 @@ fn evaluated(path: &str, source: &str) -> i128 {
         constants: &[],
     }];
     let (mut program, entry) =
-        uast_rustgen::lower_c_set_with(files.as_mut_slice(), &OPTIONS).expect("lowers");
+        uast_rustgen::lower_c_set_encoded(files.as_mut_slice(), &OPTIONS, text).expect("lowers");
     program.body.push(Statement::Let {
         name: "result".into(),
         value_type: None,
@@ -69,7 +69,7 @@ fn evaluated(path: &str, source: &str) -> i128 {
     }
 }
 
-fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
+fn compile(path: &str, source: &str, name: &str, text: &TextEncodings) -> Vec<(String, String)> {
     let tree = parsed(source);
     let mut files = [CSource {
         path,
@@ -78,7 +78,7 @@ fn compile(path: &str, source: &str, name: &str) -> Vec<(String, String)> {
         constants: &[],
     }];
     let options = OPTIONS;
-    uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
+    uast_rustgen::compile_c_set_crate_encoded(files.as_mut_slice(), name, &options, text)
         .and_then(|krate| krate.tree())
         .and_then(|tree| uast_rustgen::render_crate(&tree))
         .unwrap_or_else(|e| panic!("{e}"))
@@ -125,8 +125,19 @@ fn rendered(files: &[(String, String)], path: &str) -> String {
 /// with each other and with what the evaluator's run of the inferred
 /// program gives, and gives the translation's `main.rs`.
 fn same_exit_status(name: &str, source: &str) -> String {
-    let dir = scratch(name);
-    let files = compile(&format!("{name}.c"), source, name);
+    same_exit_status_encoded(name, name, source, &TextEncodings::default())
+}
+
+/// [`same_exit_status`] of the program `name` with its text taken as
+/// `text` says, built under `scratch`.
+fn same_exit_status_encoded(
+    scratch_name: &str,
+    name: &str,
+    source: &str,
+    text: &TextEncodings,
+) -> String {
+    let dir = scratch(scratch_name);
+    let files = compile(&format!("{name}.c"), source, name, text);
     let rs = dir.join("rs");
     write_crate(&rs, &files);
     let c_source = dir.join(format!("{name}.c"));
@@ -153,7 +164,7 @@ fn same_exit_status(name: &str, source: &str) -> String {
     );
     // An exit status keeps the low eight bits of what `main` returns.
     assert_eq!(
-        evaluated(&format!("{name}.c"), source).rem_euclid(256),
+        evaluated(&format!("{name}.c"), source, text).rem_euclid(256),
         i128::from(expected),
         "the evaluator differs for {name}"
     );
@@ -239,7 +250,7 @@ fn other_pointers_stay_addresses() {
 fn exported_functions_take_references() {
     let dir = scratch("reference_library");
     let source = include_str!("c/reference_library.c");
-    let files = compile("bank.c", source, "bank");
+    let files = compile("bank.c", source, "bank", &TextEncodings::default());
     write_crate(&dir.join("bank"), &files);
     let lib = rendered(&files, "src/lib.rs");
     for expected in [
@@ -577,7 +588,7 @@ fn an_allocation_of_a_count_of_values_is_a_vec() {
 
 /// A string literal is constant text. A parameter given nothing but
 /// literals with no zero inside, which only reads, is a reference to
-/// text that ends at its first zero (`&CStr`, the literal `c"..."`); one
+/// text that ends at its first zero (`&str`, the literal a string); one
 /// that is also given an array of its caller's is a reference to bytes,
 /// and a literal given to it is its bytes. What the library measures is
 /// measured in place, and a literal's length is a number.
@@ -585,16 +596,16 @@ fn an_allocation_of_a_count_of_values_is_a_vec() {
 fn string_literals_are_text() {
     let main = same_exit_status("text", include_str!("c/text.c"));
     for expected in [
-        "fn length ( mut s : & core :: ffi :: CStr ) -> u64",
-        "while ( s . to_bytes_with_nul ( ) [ ( n as i64 ) as usize ] as i8 ) != 0i8",
-        "fn count ( mut s : & core :: ffi :: CStr , mut c : i8 ) -> i32",
+        "fn length ( mut s : & str ) -> u64",
+        "while ( text_element ( s , ( n as i64 ) as usize ) as i8 ) != 0i8",
+        "fn count ( mut s : & str , mut c : i8 ) -> i32",
         // Handed on as it is, and measured by its own length.
         "let mut n : u64 = length ( s ) ;",
-        "s . to_bytes ( ) . len ( ) as u64",
-        "length ( c\"hello, world\" )",
-        "count ( c\"banana\" , 97i8 )",
-        // Bytes that are not ASCII, a quote and a line end.
-        "count ( c\"caf\\xc3\\xa9 \\\"au lait\\\"\\x0a\" , 97i8 )",
+        "s . len ( ) as u64",
+        "length ( \"hello, world\" )",
+        "count ( \"banana\" , 97i8 )",
+        // A character that is not ASCII, a quote and a line end.
+        "count ( \"caf\\u{e9} \\\"au lait\\\"\\x0a\" , 97i8 )",
         // Given an array too: bytes, measured to their first zero.
         "fn total ( mut s : & [ i8 ] ) -> i32",
         "s . iter ( ) . position ( | each | ( * each ) == 0i8 ) . expect ( \"text.c:28:28: no zero ends what is measured\" ) as u64",
@@ -621,4 +632,119 @@ fn string_literals_are_text() {
     // left behind; the two still reached by an address have.
     assert_eq!(main.matches("static mut __s").count(), 2, "{main}");
     assert!(!main.contains("sys :: strlen ("), "{main}");
+}
+
+/// Text is UTF-8 unless it is stated to be bytes: a parameter given only
+/// literals that are well-formed is `&str`, its literals strings, its
+/// length `len()`, and a byte of it read as the source read it, the zero
+/// after the last among them. One given a literal that is not UTF-8
+/// stays `&CStr`. The program, a function or a parameter may be stated
+/// to hold bytes instead, and each choice runs as the C does.
+#[test]
+fn text_is_utf8_unless_stated_to_be_bytes() {
+    let source = include_str!("c/encodings.c");
+    let translated = |scratch: &str, text: &TextEncodings| {
+        same_exit_status_encoded(scratch, "encodings", source, text)
+    };
+    let helper = "fn text_element ( text : & str , index : usize ) -> u8 { if index == text . len ( ) { 0 } else { text . as_bytes ( ) [ index ] } }";
+
+    let main = translated("encodings-default", &TextEncodings::default());
+    for expected in [
+        "fn length ( mut s : & str ) -> u64",
+        "while ( text_element ( s , ( n as i64 ) as usize ) as i8 ) != 0i8",
+        "fn vowels ( mut s : & str ) -> i32",
+        "while i < ( s . len ( ) as u64 )",
+        "fn raw ( mut s : & str ) -> i32",
+        "fn pick ( mut name : & str , mut alt : & str ) -> i32",
+        "fn maybe ( mut s : Option < & str > ) -> i32",
+        // Characters outside ASCII, a quote and a line end.
+        "length ( \"na\\u{ef}ve \\\"quoted\\\"\\x0a\" )",
+        "raw ( \"\\u{65e5}\\u{672c}\" )",
+        "pick ( \"left\" , \"right\" )",
+        "maybe ( None ) . wrapping_add ( maybe ( Some ( \"m\" ) ) )",
+        // Bytes that are no UTF-8: what they are given to holds bytes.
+        "fn weigh ( mut s : & core :: ffi :: CStr ) -> i32",
+        "weigh ( c\"\\xff\\xfe!\" )",
+        helper,
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert_eq!(main.matches("fn text_element (").count(), 1, "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+
+    // The whole program holds bytes.
+    let main = translated(
+        "encodings-bytes",
+        &TextEncodings {
+            program: TextEncoding::Bytes,
+            ..TextEncodings::default()
+        },
+    );
+    for expected in [
+        "fn length ( mut s : & core :: ffi :: CStr ) -> u64",
+        "fn pick ( mut name : & core :: ffi :: CStr , mut alt : & core :: ffi :: CStr ) -> i32",
+        "fn maybe ( mut s : Option < & core :: ffi :: CStr > ) -> i32",
+        "length ( c\"na\\xc3\\xafve \\\"quoted\\\"\\x0a\" )",
+        "raw ( c\"\\xe6\\x97\\xa5\\xe6\\x9c\\xac\" )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("& str"), "{main}");
+    assert!(!main.contains("text_element"), "{main}");
+
+    // One function holds bytes.
+    let main = translated(
+        "encodings-function",
+        &TextEncodings {
+            functions: [("raw".to_string(), TextEncoding::Bytes)].into(),
+            ..TextEncodings::default()
+        },
+    );
+    for expected in [
+        "fn raw ( mut s : & core :: ffi :: CStr ) -> i32",
+        "raw ( c\"\\xe6\\x97\\xa5\\xe6\\x9c\\xac\" )",
+        "raw ( c\"plain\" )",
+        "fn length ( mut s : & str ) -> u64",
+        "fn vowels ( mut s : & str ) -> i32",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // One parameter holds bytes; and one is text in a program of bytes.
+    let main = translated(
+        "encodings-parameter",
+        &TextEncodings {
+            parameters: [(
+                "pick".to_string(),
+                [("alt".to_string(), TextEncoding::Bytes)].into(),
+            )]
+            .into(),
+            ..TextEncodings::default()
+        },
+    );
+    for expected in [
+        "fn pick ( mut name : & str , mut alt : & core :: ffi :: CStr ) -> i32",
+        "pick ( \"left\" , c\"right\" )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    let main = translated(
+        "encodings-one-text",
+        &TextEncodings {
+            program: TextEncoding::Bytes,
+            parameters: [(
+                "vowels".to_string(),
+                [("s".to_string(), TextEncoding::Utf8)].into(),
+            )]
+            .into(),
+            ..TextEncodings::default()
+        },
+    );
+    for expected in [
+        "fn vowels ( mut s : & str ) -> i32",
+        "vowels ( \"recitative\" )",
+        "fn length ( mut s : & core :: ffi :: CStr ) -> u64",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
 }

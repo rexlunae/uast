@@ -20,6 +20,9 @@ pub(crate) struct Names {
     /// The globals that are named constants ([`uast_semantic::Global::constant`]):
     /// a Rust `const`, read with no `unsafe`.
     pub(crate) constants: HashSet<String>,
+    /// The name of the function that reads one byte of text, which
+    /// nothing in the program is named.
+    pub(crate) text_element: String,
 }
 
 impl Names {
@@ -74,10 +77,15 @@ impl Names {
                 constants.insert(g.name.clone());
             }
         }
+        let mut text_element = "text_element".to_string();
+        while used.contains(&text_element) || taken.contains(&text_element) {
+            text_element.push('_');
+        }
         Ok(Self {
             types,
             globals,
             constants,
+            text_element,
         })
     }
 }
@@ -202,10 +210,13 @@ impl Lowerer<'_> {
                     tok("]"),
                 ],
             ),
+            // Text that is UTF-8: `str`.
+            TypeDefinition::Run { utf8: true, .. } => S::leaf("primitive_type", "str"),
             // What ends at its first zero: `CStr`, of 8-bit elements.
             TypeDefinition::Run {
                 element,
                 terminated: true,
+                ..
             } => {
                 if !matches!(element, ValueType::Fixed { bits: 8, .. }) {
                     bail!("a run of {element:?} that ends at a zero has no Rust type here");
@@ -411,7 +422,10 @@ impl Lowerer<'_> {
                 // those of its bytes, the zero among them.
                 let terminated = self.terminated(target);
                 node = self.reached(node, ty, nullable, !terminated, part, span);
-                if terminated && matches!(place.path.get(at + 1), Some(Projection::Index(_))) {
+                if terminated
+                    && !self.utf8(target)
+                    && matches!(place.path.get(at + 1), Some(Projection::Index(_)))
+                {
                     node = method(node, "to_bytes_with_nul", vec![]);
                 }
                 ty = target;
@@ -436,11 +450,16 @@ impl Lowerer<'_> {
                 }
                 Projection::Index(index) => {
                     let terminated = self.terminated(ty);
+                    let utf8 = self.utf8(ty);
                     ty = self.element_type(ty)?.0;
-                    node = S::node(
-                        "index_expression",
-                        vec![operand(node), tok("["), self.index(index)?, tok("]")],
-                    );
+                    node = if utf8 {
+                        self.text_element(node, self.index(index)?)
+                    } else {
+                        S::node(
+                            "index_expression",
+                            vec![operand(node), tok("["), self.index(index)?, tok("]")],
+                        )
+                    };
                     if terminated {
                         node = self.as_element(node, ty)?;
                     }
@@ -595,7 +614,7 @@ impl Lowerer<'_> {
             true,
             reference.span,
         );
-        Ok(if self.terminated(target) {
+        Ok(if self.terminated(target) && !self.utf8(target) {
             method(reached, "to_bytes_with_nul", vec![])
         } else {
             reached
@@ -612,19 +631,36 @@ impl Lowerer<'_> {
         if self.terminated(target) {
             // The grammar names the opening quote alone, and keeps what
             // is written as it is apart from each escape.
-            let mut children = vec![S {
-                named: false,
-                ..S::leaf("\"", "c\"")
+            let text = match self.utf8(target) {
+                true => Some(
+                    std::str::from_utf8(bytes)
+                        .ok()
+                        .context("text that is not UTF-8 is given as it")?,
+                ),
+                false => None,
+            };
+            let mut children = vec![match text {
+                Some(_) => tok("\""),
+                None => S {
+                    named: false,
+                    ..S::leaf("\"", "c\"")
+                },
             }];
+            // Each character of text, and each byte of what is not.
+            let units: Vec<u32> = match text {
+                Some(text) => text.chars().map(u32::from).collect(),
+                None => bytes.iter().map(|byte| u32::from(*byte)).collect(),
+            };
             let mut plain = String::new();
-            for byte in bytes {
-                let escape = match byte {
-                    b'"' | b'\\' => format!("\\{}", char::from(*byte)),
-                    b' '..=b'~' => {
-                        plain.push(char::from(*byte));
+            for unit in units {
+                let escape = match char::from_u32(unit) {
+                    Some(c @ ('"' | '\\')) => format!("\\{c}"),
+                    Some(c @ ' '..='~') => {
+                        plain.push(c);
                         continue;
                     }
-                    _ => format!("\\x{byte:02x}"),
+                    _ if text.is_some() && unit > 0x7f => format!("\\u{{{unit:x}}}"),
+                    _ => format!("\\x{unit:02x}"),
                 };
                 if !plain.is_empty() {
                     children.push(S::leaf("string_content", std::mem::take(&mut plain)));
@@ -697,7 +733,9 @@ impl Lowerer<'_> {
                 (array, ty)
             }
         };
-        let count = if self.terminated(of) {
+        let count = if self.utf8(of) {
+            method(measured, "len", vec![])
+        } else if self.terminated(of) {
             method(method(measured, "to_bytes", vec![]), "len", vec![])
         } else {
             let (element, _) = self.element_type(of)?;
@@ -742,6 +780,81 @@ impl Lowerer<'_> {
             self.definition(id),
             Ok(TypeDefinition::Run { terminated: true, .. })
         ))
+    }
+
+    /// Whether `ty` is a run of text that is UTF-8.
+    pub(crate) fn utf8(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if matches!(
+            self.definition(id),
+            Ok(TypeDefinition::Run { utf8: true, .. })
+        ))
+    }
+
+    /// The byte of `text`, a `&str`, at `index`: the zero that ends it
+    /// in the source where `index` is its length.
+    fn text_element(&self, text: S, index: S) -> S {
+        self.uses_text_element.set(true);
+        call(
+            S::leaf("identifier", self.names.text_element.clone()),
+            vec![text, index],
+        )
+    }
+
+    /// The function [`text_element`](Self::text_element) calls.
+    pub(crate) fn text_element_item(&self) -> S {
+        let name = |name: &str| S::leaf("identifier", name);
+        let parameter = |pattern: &str, ty: S| {
+            S::node(
+                "parameter",
+                vec![name(pattern).at("pattern"), tok(":"), ty.at("type")],
+            )
+        };
+        let ends = binary_node(name("index"), "==", method(name("text"), "len", vec![]));
+        let byte = S::node(
+            "index_expression",
+            vec![
+                method(name("text"), "as_bytes", vec![]),
+                tok("["),
+                name("index"),
+                tok("]"),
+            ],
+        );
+        let body = block(vec![statement(S::node(
+            "if_expression",
+            vec![
+                tok("if"),
+                ends.at("condition"),
+                block(vec![S::leaf("integer_literal", "0")]).at("consequence"),
+                S::node("else_clause", vec![tok("else"), block(vec![byte])]).at("alternative"),
+            ],
+        ))]);
+        S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                name(&self.names.text_element).at("name"),
+                S::node(
+                    "parameters",
+                    vec![
+                        tok("("),
+                        parameter(
+                            "text",
+                            S::node(
+                                "reference_type",
+                                vec![tok("&"), S::leaf("primitive_type", "str").at("type")],
+                            ),
+                        ),
+                        tok(","),
+                        parameter("index", S::leaf("primitive_type", "usize")),
+                        tok(")"),
+                    ],
+                )
+                .at("parameters"),
+                tok("->"),
+                S::leaf("primitive_type", "u8").at("return_type"),
+                body.at("body"),
+            ],
+        )
     }
 
     /// `byte`, a `u8`, as the 8-bit `element` it is read as.
@@ -896,16 +1009,20 @@ impl Lowerer<'_> {
                 }
             }
             K::Index { value, index } => {
-                let read = S::node(
-                    "index_expression",
-                    vec![
-                        operand(self.whole(value)?),
-                        tok("["),
-                        self.index(index)?,
-                        tok("]"),
-                    ],
-                );
                 let of = self.type_of(value)?;
+                let read = if self.utf8(of) {
+                    self.text_element(self.whole(value)?, self.index(index)?)
+                } else {
+                    S::node(
+                        "index_expression",
+                        vec![
+                            operand(self.whole(value)?),
+                            tok("["),
+                            self.index(index)?,
+                            tok("]"),
+                        ],
+                    )
+                };
                 if self.terminated(of) {
                     self.as_element(read, self.element_type(of)?.0)?
                 } else {

@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A pointer [`Program::infer_references`](crate::Program::infer_references)
-/// left as an address, and why.
+/// left as an address, and why; or, with the reason
+/// [`Encoding`](crate::FallbackReason::Encoding), a reference to text it
+/// left as bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fallback {
     /// The function it is a parameter or variable of, or the record it is
@@ -16,9 +18,14 @@ pub struct Fallback {
 
 impl fmt::Display for Fallback {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // What fell back for its encoding is a reference still, to bytes.
+        let stays = match self.reason {
+            FallbackReason::Encoding => "a reference to bytes that end at a zero",
+            _ => "an address",
+        };
         write!(
             f,
-            "`{}` in `{}` stays an address: {}",
+            "`{}` in `{}` stays {stays}: {}",
             self.name, self.function, self.reason
         )
     }

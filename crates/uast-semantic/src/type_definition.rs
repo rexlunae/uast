@@ -70,9 +70,16 @@ pub enum TypeDefinition {
     /// intent of a string in C that is read up to its end and of a
     /// `PChar` in Pascal. Its element is a fixed integer, and only a
     /// borrow that does not write reaches it.
+    ///
+    /// A terminated run of 8-bit elements that is `utf8` holds
+    /// well-formed UTF-8 before its zero: text, as a string is in Rust,
+    /// Go or Swift. Its elements are still the bytes of the encoding,
+    /// the zero after them.
     Run {
         element: ValueType,
         #[serde(default)]
         terminated: bool,
+        #[serde(default)]
+        utf8: bool,
     },
 }
