@@ -111,9 +111,10 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         let_("__package__", string(&info.package, span), span),
         let_("__doc__", doc, span),
     ];
-    /// The names every module starts with.
-    const PRESET: [&str; 5] = ["__name__", "__file__", "__package__", "__doc__", "__path__"];
-    let mut names: Vec<String> = PRESET[..4].iter().map(|n| n.to_string()).collect();
+    let mut names: Vec<String> = ["__name__", "__file__", "__package__", "__doc__"]
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
     // A package's submodules are found in the folder (or the folder in an
     // archive) its `__init__.py` is in.
     if !info.file.is_empty()
@@ -126,9 +127,11 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     }
     // A module that assigns one of the names above (`__doc__ = ...`) reads
     // what was set here until it does, so those names are not made unbound.
+    // `__path__` is among them only for a package.
+    let preset = names.clone();
     let assigned = Locals::of(t, &statements).assigned;
     for name in &assigned {
-        if !names.contains(name) {
+        if !preset.contains(name) {
             body.extend(declare(name, span));
         }
     }
@@ -140,7 +143,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     // A name a function declares `global` is the module's, though only the
     // function assigns it.
     for global in Locals::globals(t, &statements) {
-        if !PRESET.contains(&global.as_str()) {
+        if !preset.contains(&global) {
             body.extend(declare(&global, span));
         }
     }

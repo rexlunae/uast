@@ -162,8 +162,44 @@ fn sink(v: Option<&Value>) -> Sink {
     }
 }
 
+/// A program ready to run: what runs, and where its output goes.
+struct Prepared {
+    args: Value,
+    request: RunRequest,
+    /// Whether its errors go where its output does.
+    merged: bool,
+    stdout: Sink,
+    stderr: Sink,
+    /// How text is read and written, unless its streams are bytes.
+    decoding: Option<(Encoding, Handler)>,
+}
+
+/// What a program is given to read: bytes as they are, text encoded as
+/// its streams are (UTF-8 when they are bytes).
+fn input_bytes(
+    i: &mut Interpreter,
+    input: &Value,
+    decoding: Option<&(Encoding, Handler)>,
+) -> Result<Vec<u8>, Exception> {
+    match (input, decoding) {
+        (Value::Bytes(b), _) => Ok(b.to_vec()),
+        (v, Some((encoding, errors))) => {
+            let s = text(i, v)?;
+            bytes_methods::encode_with(i, &s, *encoding, errors)
+        }
+        (v, None) => Ok(text(i, v)?.as_bytes().to_vec()),
+    }
+}
+
 /// Runs the program the arguments describe.
 fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
+    let prepared = prepare(i, a)?;
+    let result = prepared.execute(i)?;
+    prepared.deliver(i, result)
+}
+
+/// Reads what the arguments say of the program to run, running nothing.
+fn prepare(i: &mut Interpreter, a: &Arguments) -> Result<Prepared, Exception> {
     let args = arg(i, a, 0, "args")?;
     let shell = a.keyword("shell").is_some_and(Value::truthy);
     let mut argv = vec![];
@@ -185,11 +221,6 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     let cwd = match a.keyword("cwd") {
         Some(Value::None) | None => None,
         Some(v) => Some(py_str(i, v)?),
-    };
-    let input = match a.keyword("input") {
-        Some(Value::None) | None => None,
-        Some(Value::Bytes(b)) => Some(b.to_vec()),
-        Some(v) => Some(text(i, v)?.as_bytes().to_vec()),
     };
     let variables = match a.keyword("env") {
         Some(Value::Map(m)) => {
@@ -244,42 +275,60 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     } else {
         None
     };
-    let request = RunRequest {
-        argv,
-        program: None,
-        cwd,
-        input: input.into(),
-        variables,
+    let input = match a.keyword("input") {
+        Some(Value::None) | None => None,
+        Some(v) => Some(input_bytes(i, v, decoding.as_ref())?),
     };
-    let result = with_environment(i, |e| e.run(&request))?;
-    // The program may have written any file an open handle holds.
-    if let Some(host) = i.host_as::<crate::library::python_host::PythonHost>() {
-        host.changes.ran();
-    }
-    let RunResult {
-        status,
-        stdout: out,
-        stderr: err,
-    } = match result {
-        Ok(r) => r,
-        Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
-    };
-    let (mut out, mut err) = (out, err);
-    if merged {
-        out.append(&mut err);
-    }
-    let stdout = deliver(i, stdout, out, false, decoding.as_ref())?;
-    let stderr = if merged {
-        Value::None
-    } else {
-        deliver(i, stderr, err, true, decoding.as_ref())?
-    };
-    Ok(Done {
+    Ok(Prepared {
         args,
-        status,
+        request: RunRequest {
+            argv,
+            program: None,
+            cwd,
+            input: input.into(),
+            variables,
+        },
+        merged,
         stdout,
         stderr,
+        decoding,
     })
+}
+
+impl Prepared {
+    /// Runs the program to its end.
+    fn execute(&self, i: &mut Interpreter) -> Result<RunResult, Exception> {
+        let result = with_environment(i, |e| e.run(&self.request))?;
+        // The program may have written any file an open handle holds.
+        if let Some(host) = i.host_as::<crate::library::python_host::PythonHost>() {
+            host.changes.ran();
+        }
+        result.map_err(|e| os_error(i, &e, self.request.argv.first().map_or("", |s| s)))
+    }
+
+    /// Sends what the program wrote where it goes.
+    fn deliver(self, i: &mut Interpreter, result: RunResult) -> Result<Done, Exception> {
+        let RunResult {
+            status,
+            stdout: mut out,
+            stderr: mut err,
+        } = result;
+        if self.merged {
+            out.append(&mut err);
+        }
+        let stdout = deliver(i, self.stdout, out, false, self.decoding.as_ref())?;
+        let stderr = if self.merged {
+            Value::None
+        } else {
+            deliver(i, self.stderr, err, true, self.decoding.as_ref())?
+        };
+        Ok(Done {
+            args: self.args,
+            status,
+            stdout,
+            stderr,
+        })
+    }
 }
 
 /// Sends a stream where it goes; what was captured, or `None`. Captured
@@ -315,64 +364,88 @@ fn deliver(
     }
 }
 
-/// A `Popen`'s program: still to run, with what it was made with, or run.
+/// A `Popen`'s program: still to run, as it was made, or run.
 enum Ran {
-    Pending(Box<Arguments>),
+    Pending(Box<Prepared>),
     Done(Value, Value, i32),
 }
 
 /// `Popen`: the program runs to completion when made, unless its input is
 /// a pipe: then it runs when `communicate` gives that input (or `wait` or
-/// `poll` gives none). Its piped output is there to read once it has run,
-/// and `communicate` and `wait` give what it did.
+/// `poll` gives none), in the directory and with the environment there
+/// were when it was made. Its piped output is there to read once it has
+/// run, and `communicate` and `wait` give what it did.
 fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
     let object = Rc::new(RefCell::new(Map::new()));
     let piped_input = matches!(a.keyword("stdin"), Some(Value::Int(PIPE)));
+    let mut prepared = prepare(i, &a)?;
+    let decoding = prepared.decoding.clone();
     let ran = if piped_input {
+        // It runs later where it would have run now.
+        let here = with_environment(i, |e| e.current_dir())?;
+        prepared.request.cwd = Some(match prepared.request.cwd.take() {
+            Some(cwd) if cwd.starts_with('/') => cwd,
+            Some(cwd) => format!("{here}/{cwd}"),
+            None => here,
+        });
         let mut m = object.borrow_mut();
-        m.insert_str("args", arg(i, &a, 0, "args")?);
+        m.insert_str("args", prepared.args.clone());
         for name in ["returncode", "stdout", "stderr"] {
             m.insert_str(name, Value::None);
         }
-        Ran::Pending(Box::new(a))
+        Ran::Pending(Box::new(prepared))
     } else {
-        let done = launch(i, &a)?;
+        let result = prepared.execute(i)?;
+        let done = prepared.deliver(i, result)?;
         finish(&object, done)
     };
     let ran = Rc::new(RefCell::new(ran));
-    // The program's object holds these functions, so they hold it weakly.
     let written = Rc::new(RefCell::new(Vec::<u8>::new()));
+    // The program's object holds these functions, so they hold it weakly.
     let finished = {
         let ran = ran.clone();
         let written = written.clone();
         let object = Rc::downgrade(&object);
+        let decoding = decoding.clone();
         move |i: &mut Interpreter, input: Option<Value>| -> Result<(Value, Value, i32), Exception> {
-            let pending = match &*ran.borrow() {
-                Ran::Done(out, err, status) => return Ok((out.clone(), err.clone(), *status)),
-                Ran::Pending(a) => a.clone(),
-            };
-            let mut a = *pending;
+            if let Ran::Done(out, err, status) = &*ran.borrow() {
+                return Ok((out.clone(), err.clone(), *status));
+            }
             // What was written to its `stdin` comes before what
             // `communicate` gives.
-            let mut written = written.take();
-            let input = match input {
-                Some(input) if written.is_empty() => input,
-                Some(Value::Bytes(b)) => {
-                    written.extend_from_slice(&b);
-                    Value::bytes(written)
-                }
-                Some(input) => {
-                    written.extend_from_slice(text(i, &input)?.as_bytes());
-                    Value::bytes(written)
-                }
-                // A pipe nothing was written to is empty input, not the
-                // input this program has.
-                None => Value::bytes(written),
+            let given = match &input {
+                Some(input) => input_bytes(i, input, decoding.as_ref())?,
+                None => vec![],
             };
-            a.keywords.push(("input".into(), input));
-            let done = launch(i, &a)?;
-            let done = match object.upgrade() {
-                Some(object) => finish(&object, done),
+            let nothing = Ran::Done(Value::None, Value::None, 0);
+            let Ran::Pending(mut prepared) = std::mem::replace(&mut *ran.borrow_mut(), nothing)
+            else {
+                unreachable!("a program that has run was returned above")
+            };
+            let mut input = written.take();
+            input.extend(given);
+            prepared.request.input = Some(input).into();
+            let result = match prepared.execute(i) {
+                Ok(result) => result,
+                // It did not run, and may yet.
+                Err(e) => {
+                    *ran.borrow_mut() = Ran::Pending(prepared);
+                    return Err(e);
+                }
+            };
+            // It has run, whatever becomes of its output: it never runs
+            // again.
+            let status = result.status;
+            *ran.borrow_mut() = Ran::Done(Value::None, Value::None, status);
+            let object = object.upgrade();
+            if let Some(object) = &object {
+                object
+                    .borrow_mut()
+                    .insert_str("returncode", Value::Int(status.into()));
+            }
+            let done = prepared.deliver(i, result)?;
+            let done = match &object {
+                Some(object) => finish(object, done),
                 None => Ran::Done(done.stdout, done.stderr, done.status),
             };
             let Ran::Done(out, err, status) = &done else {
@@ -416,13 +489,14 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             "write",
             native("write", move |i, a| {
                 let data = arg(i, &a, 0, "data")?;
-                let mut written = written.borrow_mut();
-                let before = written.len();
-                match &data {
-                    Value::Bytes(b) => written.extend_from_slice(b),
-                    other => written.extend_from_slice(text(i, other)?.as_bytes()),
-                }
-                Ok(Value::Int((written.len() - before) as i128))
+                let bytes = input_bytes(i, &data, decoding.as_ref())?;
+                // As a file says: the characters of text, the bytes of bytes.
+                let count = match &data {
+                    Value::Str(s) => s.chars().count(),
+                    _ => bytes.len(),
+                };
+                written.borrow_mut().extend(bytes);
+                Ok(Value::Int(count as i128))
             }),
         );
         pipe.insert_str("flush", native("flush", |_, _| Ok(Value::None)));

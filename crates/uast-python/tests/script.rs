@@ -5701,3 +5701,63 @@ print([g() for g in list(gen())])
         "[0, 2, 1, 2, 2, 2]\n([(2, 4), (2, 4), (2, 4)], 6, 3)\n[(2, 3), (2, 3), (2, 3)]\n"
     );
 }
+
+/// A program whose input is a pipe runs once, when it is given its input,
+/// in the directory and with the variables there were when it was made;
+/// output that does not decode does not run it again.
+#[test]
+fn a_popen_with_piped_input_runs_once_where_it_was_made() {
+    let root = directory("popen-input");
+    std::fs::create_dir_all(root.join("tools")).unwrap();
+    std::fs::write(
+        root.join("tools/helper"),
+        "#!/bin/sh\necho \"$(pwd) $GREETING $(cat)\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        root.join("tools/helper"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import os, subprocess
+os.environ["GREETING"] = "hello"
+os.chdir("tools")
+p = subprocess.Popen(["./helper"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+os.chdir("..")
+del os.environ["GREETING"]
+out, _ = p.communicate(b"data")
+print(out.decode().strip() == os.path.realpath("tools") + " hello data")
+# Its output does not decode: it ran all the same, and runs no more.
+p = subprocess.Popen(["sh", "-c", "echo x >> count; printf '\\377'"],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+try:
+    p.communicate("")
+except UnicodeDecodeError:
+    print("undecodable")
+print(p.wait(), p.returncode, open("count").read().count("x"))
+# Text written to its input is counted in characters, and encoded as asked.
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="latin-1")
+print(p.stdin.write("café"))
+p.stdin.close()
+print(repr(p.stdout.read()))
+p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="latin-1")
+print(p.communicate("é")[0].split())
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    )
+    .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n"
+    );
+}

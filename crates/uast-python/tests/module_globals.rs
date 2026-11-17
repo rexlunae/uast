@@ -69,7 +69,8 @@ fn a_module_that_assigns_a_name_it_starts_with_reads_it_first() {
         "\"\"\"Caf\\\\xe9.\"\"\"\n\
          if __doc__:\n    __doc__ = __doc__.encode('ascii').decode('unicode_escape')\n\
          was = __name__\n__name__ = was + '!'\n\
-         def retitle():\n    global __doc__\n    __doc__ = 'new'\n",
+         def retitle():\n    global __doc__\n    __doc__ = 'new'\n\
+         def place():\n    global __path__\n    __path__ = ['here']\n",
     )
     .unwrap();
     std::fs::write(
@@ -78,7 +79,9 @@ fn a_module_that_assigns_a_name_it_starts_with_reads_it_first() {
          import documented\n\
          print(documented.__doc__, documented.was, documented.__name__)\n\
          documented.retitle()\n\
-         print(documented.__doc__)\n\
+         print(documented.__doc__, hasattr(documented, '__path__'))\n\
+         documented.place()\n\
+         print(documented.__path__)\n\
          __doc__ = __doc__ + ' Again.'\n\
          print(__doc__)\n",
     )
@@ -92,6 +95,6 @@ fn a_module_that_assigns_a_name_it_starts_with_reads_it_first() {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "Caf\u{e9}. documented documented!\nnew\nMain. Again.\n"
+        "Caf\u{e9}. documented documented!\nnew False\n['here']\nMain. Again.\n"
     );
 }
