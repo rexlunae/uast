@@ -2988,7 +2988,17 @@ fn text_is_a_run_that_ends_at_its_first_zero() {
     built.check().expect("checks");
     // 5, -1, 2 + 97, 2, 2 + 104.
     assert_eq!(evaluated(&built), 211);
-    assert!(leaves_no_block(&built));
+    // Each text is there until the program ends, and nothing else is.
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost).live_blocks();
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before + 3);
     let (status, main) = compiled(&built, "text");
     assert_eq!(status, 211, "{main}");
     for expected in [
@@ -3060,5 +3070,87 @@ fn text_is_a_run_that_ends_at_its_first_zero() {
     assert!(
         errors.iter().any(|d| d.message.contains("borrows a")),
         "{errors:?}"
+    );
+}
+
+/// Text is there for as long as the program runs: a function that gives
+/// a reference to it gives one its caller can read, each time.
+#[test]
+fn text_a_function_returns_outlives_the_call() {
+    let ended = ValueType::Reference(TypeId(1));
+    let program = Program {
+        functions: vec![
+            function(
+                "make",
+                &[],
+                ended,
+                vec![ret(e(ExpressionKind::Text {
+                    bytes: b"hi".to_vec(),
+                    value_type: ended,
+                }))],
+            ),
+            function(
+                "length",
+                &[],
+                I32,
+                vec![
+                    bind("s", ended, call("make", vec![])),
+                    ret(e(ExpressionKind::Measure {
+                        place: Place {
+                            root: "s".into(),
+                            path: vec![Projection::Target],
+                        },
+                        value_type: I32,
+                    })),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(add(call("length", vec![]), call("length", vec![])))],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: ValueType::Fixed {
+                    bits: 8,
+                    signedness: Signedness::Unsigned,
+                },
+                terminated: true,
+            },
+            TypeDefinition::Access {
+                target: ValueType::Aggregate(TypeId(0)),
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 4);
+    // Made once, however often it is reached.
+    let blocks = |program: &Program| {
+        let mut running = program.clone();
+        running.body.push(Statement::Evaluate {
+            value: call("run", vec![]),
+        });
+        let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+        interpreter
+            .run(running)
+            .unwrap_or_else(|e| panic!("{:?}", e.value));
+        interpreter.live_blocks()
+    };
+    let mut twice = program.clone();
+    twice.functions[2].body = vec![ret(add(
+        add(call("length", vec![]), call("length", vec![])),
+        add(call("length", vec![]), call("length", vec![])),
+    ))];
+    assert_eq!(blocks(&program), blocks(&twice));
+    let (status, main) = compiled(&program, "returned_text");
+    assert_eq!(status, 4, "{main}");
+    assert!(
+        main.contains("fn make ( ) -> & 'static core :: ffi :: CStr { return c\"hi\" ; }"),
+        "{main}"
     );
 }

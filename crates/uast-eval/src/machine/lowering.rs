@@ -45,6 +45,9 @@ pub(crate) struct Lowering {
     /// Whether the program takes a function's address, so that the table
     /// is made.
     addressed: bool,
+    /// The program's constant text, each made once before anything runs
+    /// and there until the program ends.
+    texts: Vec<Vec<u8>>,
 }
 
 /// Where the addresses of the program's functions start: far above any
@@ -58,6 +61,8 @@ const TABLE: &str = "$functions";
 /// What a global's storage is bound to when the program runs, apart from
 /// any variable the top level declares.
 const GLOBAL: &str = "$global.";
+/// What the binding of each constant text starts with.
+const TEXT: &str = "$text.";
 
 impl Lowering {
     pub(crate) fn new(program: &Program) -> Self {
@@ -94,6 +99,7 @@ impl Lowering {
                 .map(|(i, f)| (f.name.clone(), i as u64))
                 .collect(),
             addressed: false,
+            texts: vec![],
         }
     }
 
@@ -136,6 +142,28 @@ impl Lowering {
             .into_iter()
             .map(|f| self.function(f))
             .collect();
+        // Each text: its bytes and then a zero.
+        let byte = Scalar::of(ValueType::Fixed {
+            bits: 8,
+            signedness: uast_semantic::Signedness::Unsigned,
+        })
+        .map(|kind| kind.name())
+        .unwrap_or_default();
+        for (at, bytes) in std::mem::take(&mut self.texts).iter().enumerate() {
+            let mut arguments = vec![int(bytes.len() as u64 + 1), int(1)];
+            for (offset, value) in bytes.iter().enumerate() {
+                arguments.extend([int(offset as u64), string(&byte), int(u64::from(*value))]);
+            }
+            program.body.insert(
+                at,
+                Statement::Let {
+                    name: format!("{TEXT}{at}"),
+                    value_type: Some(ValueType::Pointer),
+                    value: call(O::Build, arguments, Span::EMPTY),
+                    span: Span::EMPTY,
+                },
+            );
+        }
         // The table a function's address indexes, made before anything
         // runs.
         if self.addressed {
@@ -1182,20 +1210,18 @@ impl Lowering {
                     ),
                 }
             }
-            // A run that is never written, in a block of its own: the
-            // bytes and then a zero.
+            // A run that is never written, there for as long as the
+            // program runs: one block for each text, made before anything
+            // else is.
             K::Text { bytes, value_type } => {
-                let byte = Scalar::of(ValueType::Fixed {
-                    bits: 8,
-                    signedness: uast_semantic::Signedness::Unsigned,
-                })
-                .map(|kind| kind.name())
-                .unwrap_or_default();
-                let mut arguments = vec![int(bytes.len() as u64 + 1), int(1)];
-                for (offset, value) in bytes.iter().enumerate() {
-                    arguments.extend([int(offset as u64), string(&byte), int(u64::from(*value))]);
-                }
-                (call(O::Build, arguments, span), Some(*value_type), false)
+                let at = match self.texts.iter().position(|text| text == bytes) {
+                    Some(at) => at,
+                    None => {
+                        self.texts.push(bytes.clone());
+                        self.texts.len() - 1
+                    }
+                };
+                (name(&format!("{TEXT}{at}"), span), Some(*value_type), false)
             }
             K::Measure { place, value_type } => {
                 let measured = self.place(place, span).and_then(|(address, ty)| {

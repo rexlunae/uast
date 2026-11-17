@@ -428,7 +428,22 @@ impl<'a> Lowerer<'a> {
         children.push(S::node("parameters", parameters).at("parameters"));
         if f.return_type != ValueType::Unit {
             children.push(tok("->"));
-            children.push(self.ty(f.return_type)?.at("return_type"));
+            let mut returned = self.ty(f.return_type)?;
+            // A borrow given by a function that is lent nothing reaches
+            // what is there for the whole program.
+            let mut lent = false;
+            for p in &f.parameters {
+                lent |= self.access(p.value_type)?.is_some();
+            }
+            if !lent
+                && matches!(
+                    self.access(f.return_type)?,
+                    Some((_, uast_semantic::Hold::Borrowed { .. }, _))
+                )
+            {
+                outliving(&mut returned);
+            }
+            children.push(returned.at("return_type"));
         }
         let mut body = self.statements(&f.body)?;
         if f.return_type != ValueType::Unit
@@ -1034,4 +1049,15 @@ pub(crate) fn extern_c() -> S {
             ),
         ],
     )
+}
+
+/// Gives the first reference in the type `ty` the lifetime of the whole
+/// program. Whether it found one.
+fn outliving(ty: &mut S) -> bool {
+    if ty.kind == "reference_type" {
+        let lifetime = S::node("lifetime", vec![tok("'"), S::leaf("identifier", "static")]);
+        ty.children.insert(1, lifetime);
+        return true;
+    }
+    ty.children.iter_mut().any(outliving)
 }

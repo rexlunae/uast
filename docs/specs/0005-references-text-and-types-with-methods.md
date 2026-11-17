@@ -700,9 +700,11 @@ given a literal (`CallerAddress`); one given a pointer held in a global
 or returned by a call (`CallerAddress`); a function that returns a
 pointer to text (`Escapes`), since no borrow is returned yet. Elements
 are of the frontend's `char`, so a terminated run is read through
-`to_bytes_with_nul()` and converted to that type. In the evaluator a
-`Text` is a block of its own, made where it is evaluated, and a measure
-stops where the block the run starts in ends.
+`to_bytes_with_nul()` and converted to that type. In the evaluator each
+distinct `Text` is a block of its own, made once before anything runs
+and there until the program ends, so a reference to it may be returned;
+in Rust a borrow returned by a function that is lent nothing is
+`&'static`. A measure stops where the block the run starts in ends.
 
 **UTF-8 (proposed, not built).** A terminated parameter none of whose
 elements is read singly (it is only measured and passed on to
