@@ -149,7 +149,7 @@ fn constant(e: &Expression) -> Option<S> {
         K::Literal(Literal::Bytes(bytes)) => made("bytes", byte_string(bytes)),
         K::Literal(Literal::Unit) => scoped(&["Value", "None"]),
         K::Zero(ValueType::Integer | ValueType::Fixed { .. }) => made("Int", int(0)),
-        K::Zero(ValueType::Float) => made("Float", float(0.0)),
+        K::Zero(ValueType::Float | ValueType::Float32) => made("Float", float(0.0)),
         K::Zero(ValueType::Boolean) => made("Bool", boolean(false)),
         K::Zero(ValueType::String) => made("str", string("")),
         K::Zero(ValueType::Unit | ValueType::Dynamic) => scoped(&["Value", "None"]),

@@ -43,7 +43,8 @@ pub(crate) fn lower(program: Program) -> Program {
 
 /// Whether `program` has globals, records or arrays, or an expression or
 /// statement that reads or writes memory, borrows a variable or reaches a
-/// value through a reference to one, or computes with `Fixed` integers.
+/// value through a reference to one, or computes with `Fixed` integers or
+/// binary32 floats, which only the lowering rounds after each operation.
 fn needs(program: &Program) -> bool {
     if !program.globals.is_empty()
         || program.types.iter().any(|t| {
@@ -58,11 +59,15 @@ fn needs(program: &Program) -> bool {
     let mut found = false;
     let mut statements: Vec<&Statement> = program.body.iter().collect();
     for f in &program.functions {
-        found |= f
-            .parameters
-            .iter()
-            .any(|p| matches!(p.value_type, ValueType::Fixed { .. } | ValueType::Pointer))
-            || matches!(f.return_type, ValueType::Fixed { .. } | ValueType::Pointer);
+        found |= f.parameters.iter().any(|p| {
+            matches!(
+                p.value_type,
+                ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Float32
+            )
+        }) || matches!(
+            f.return_type,
+            ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Float32
+        );
         statements.extend(&f.body);
     }
     let mut machine = |e: &uast_semantic::Expression| {
@@ -83,9 +88,10 @@ fn needs(program: &Program) -> bool {
                     | K::CallAddress { .. }
                     | K::Literal(uast_semantic::Literal::Fixed { .. })
                     | K::Convert {
-                        to: ValueType::Fixed { .. } | ValueType::Pointer,
+                        to: ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Float32,
                         ..
                     }
+                    | K::Zero(ValueType::Float32)
             );
         })
     };

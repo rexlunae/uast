@@ -3893,3 +3893,52 @@ int main() {
 "#,
     );
 }
+
+/// A `float` as a condition, negated and converted to `bool`: compared
+/// with a zero of its own width.
+#[test]
+fn a_float_is_a_condition() {
+    same(
+        "float_conditions",
+        r#"
+int main() {
+    float x = 1.5f;
+    float z = 0.0f;
+    int r = 0;
+    if (x) r += 1;
+    if (z) r += 2;
+    if (!z) r += 4;
+    bool b = x;
+    r += b ? 8 : 0;
+    r += static_cast<bool>(z) ? 16 : 32;
+    while (x) { x = 0.0f; r += 64; }
+    return r;
+}
+"#,
+    );
+}
+
+/// A statement expression that returns from inside an enclosing
+/// expression with a temporary still to destroy: the temporary is
+/// destroyed on the way out, and once more only where the return is not
+/// taken.
+#[test]
+fn a_statement_expression_returns_past_an_enclosing_temporary() {
+    same(
+        "statement_expression_returns",
+        r#"
+static int destroyed = 0;
+struct N { int v; ~N() { destroyed += v; } };
+int f(int k) { return (N{1}, ({ ({ if (k > 0) return 7; 0; }); }) + 3); }
+int g() { return (N{4}, ({ ({ return 5; 0; }); })); }
+int main() {
+    int a = f(1);
+    int d1 = destroyed;
+    int b = f(0);
+    int d2 = destroyed;
+    int c = g();
+    return a + b * 2 + d1 * 10 + d2 * 20 + c + (destroyed - d2) * 3;
+}
+"#,
+    );
+}

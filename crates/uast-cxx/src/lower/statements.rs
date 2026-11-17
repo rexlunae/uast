@@ -614,14 +614,23 @@ impl Body<'_, '_> {
         let semi = self.find_from(";", self.pos, self.end)?;
         let end = self.end;
         self.end = semi;
-        let r = self.return_value(at, semi, out);
+        let mark = self.temporaries.len();
+        let r = self.return_value(at, semi, mark, out);
         self.end = end;
         r?;
         self.pos = semi + 1;
         Ok(())
     }
 
-    fn return_value(&mut self, at: usize, semi: usize, out: &mut Vec<Statement>) -> Result<()> {
+    /// The `return` at `at`, whose own temporaries are those made since
+    /// `mark`.
+    fn return_value(
+        &mut self,
+        at: usize,
+        semi: usize,
+        mark: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
         let unit = || Expression::new(K::Literal(Literal::Unit), Span::EMPTY);
         let value = match self.returns {
             Returns::Deduce => {
@@ -683,7 +692,12 @@ impl Body<'_, '_> {
             Returns::Reference(_) => self.kept(value, uast_semantic::ValueType::Pointer, out),
             _ => value,
         };
-        self.end_temporaries(0, out)?;
+        // The return's own temporaries end here. Ones an enclosing
+        // expression made (around a statement expression that returns)
+        // are destroyed on this path too, and stay that expression's to
+        // destroy where it goes on.
+        self.end_temporaries(mark, out)?;
+        self.leave_temporaries(out)?;
         self.leave_scopes(0, out)?;
         match self.destructor_exit.clone() {
             Some(exit) => out.push(leave(&exit)),

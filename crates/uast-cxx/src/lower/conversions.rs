@@ -368,10 +368,11 @@ impl Body<'_, '_> {
             (ValueType::Pointer, ValueType::Boolean) => {
                 binary(BinaryOp::NotEqual, e, constant(0, a, at)?)
             }
+            // Compared with a zero of its own width.
             (ValueType::Float | ValueType::Float32, ValueType::Boolean) => binary(
                 BinaryOp::NotEqual,
                 e,
-                Expression::new(K::Literal(Literal::Float("0.0".into())), Span::EMPTY),
+                Expression::new(K::Zero(a), Span::EMPTY),
             ),
             // An integer to a floating type, rounded as the hardware
             // rounds it; a floating value to an integer type, truncated

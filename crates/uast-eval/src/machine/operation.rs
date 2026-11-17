@@ -144,7 +144,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 58] = [
+    const ALL: [Self; 59] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
