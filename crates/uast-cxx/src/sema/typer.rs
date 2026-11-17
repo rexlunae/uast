@@ -189,6 +189,73 @@ impl Sema {
         t
     }
 
+    /// How many `element`s a braced list's `items` initialize, where an
+    /// element that is an array takes its own elements from the items
+    /// after it with their braces elided: `int a[][2] = {1, 2, 3, 4}` has
+    /// two. `widths` says how many items each stands for (a pack
+    /// expansion's elements).
+    pub(crate) fn elided_count(
+        &mut self,
+        element: TypeId,
+        items: &[Tokens],
+        widths: &[u64],
+    ) -> Option<u64> {
+        let c = self.canonical(element);
+        let u = self.unqualified(c);
+        if !matches!(self.ty(u), Type::ConstantArray { .. }) {
+            return Some(widths.iter().sum());
+        }
+        // Each item as many times as it stands for: a pack expansion's
+        // elements, none for an empty pack.
+        let flat: Vec<Tokens> = items
+            .iter()
+            .zip(widths)
+            .flat_map(|(r, &w)| std::iter::repeat_n(r.clone(), w as usize))
+            .collect();
+        let (mut i, mut n) = (0, 0);
+        while i < flat.len() {
+            let before = i;
+            self.elided_consume(element, &flat, &mut i);
+            // An element that takes no item, `int[][0]` from `{1}`: the
+            // list has more initializers than the array takes.
+            if i == before {
+                return None;
+            }
+            n += 1;
+        }
+        Some(n)
+    }
+
+    /// Moves `i` past the items one `t` takes from a brace-elided list.
+    fn elided_consume(&mut self, t: TypeId, items: &[Tokens], i: &mut usize) {
+        let c = self.canonical(t);
+        let u = self.unqualified(c);
+        let r = items[*i].clone();
+        if let Type::ConstantArray { element, size } = *self.ty(u)
+            && !self.tokens[r.start].is("{")
+            && !self.string_for_array(r, element)
+        {
+            for _ in 0..size {
+                if *i >= items.len() {
+                    break;
+                }
+                self.elided_consume(element, items, i);
+            }
+            return;
+        }
+        *i += 1;
+    }
+
+    /// Whether `r` is a string literal, or adjacent ones, that an array of
+    /// `element`s is initialized from as a whole.
+    pub(crate) fn string_for_array(&mut self, r: Tokens, element: TypeId) -> bool {
+        let c = self.canonical(element);
+        let u = self.unqualified(c);
+        matches!(self.ty(u), Type::Builtin(_))
+            && !r.is_empty()
+            && r.clone().all(|i| self.tokens[i].kind == TokenKind::String)
+    }
+
     /// An array of unknown bound given its bound by an initializer: the
     /// count of a braced list's items, or a string's characters and its
     /// terminator.
@@ -227,11 +294,15 @@ impl Sema {
         let size = match inner {
             // Its items, around template argument lists; a trailing `,`
             // ends the last.
-            Some(r) => self
-                .split_items(r, scope)
-                .into_iter()
-                .filter(|item| !item.is_empty())
-                .count() as u64,
+            Some(r) => {
+                let items: Vec<Tokens> = self
+                    .split_items(r, scope)
+                    .into_iter()
+                    .filter(|item| !item.is_empty())
+                    .collect();
+                let widths = vec![1; items.len()];
+                self.elided_count(element, &items, &widths)?
+            }
             None if init
                 .clone()
                 .all(|i| self.tokens[i].kind == TokenKind::String) =>
@@ -2414,7 +2485,7 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
-            "nullptr" => {
+            "nullptr" | "__null" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
                     self.sema().builtin(Builtin::NullPtr),

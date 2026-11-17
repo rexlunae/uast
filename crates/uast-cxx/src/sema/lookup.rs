@@ -206,21 +206,7 @@ impl Sema {
     /// A class's members named `name`, with those of its bases when it
     /// declares none itself. Constructors are not found by name.
     pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
-        self.instantiate_members(record);
-        let own: Vec<EntityId> = self
-            .scopes
-            .get(&record)
-            .and_then(|t| t.names.get(name))
-            .map(|ids| {
-                ids.iter()
-                    .copied()
-                    .filter(|i| {
-                        !matches!(&self.entity(*i).kind,
-                            EntityKind::Function(f) if f.kind == FunctionKind::Constructor)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let own = self.own_members(record, name);
         if !own.is_empty() || self.resolving_bases.contains(&record) {
             return own;
         }
@@ -235,12 +221,37 @@ impl Sema {
             if def == record {
                 continue;
             }
+            // A base's injected-class-name: `typename D::B` in `D`, a
+            // class derived from `B<...>`, names that base, unless the
+            // base declares a member of its own name, which hides it.
+            if *self.entity(def).name == *name && self.own_members(def, name).is_empty() {
+                return vec![b];
+            }
             let found = self.lookup_member(def, name);
             if !found.is_empty() {
                 return found;
             }
         }
         vec![]
+    }
+
+    /// The members a class itself declares named `name`, not its bases'.
+    /// Constructors are not found by name.
+    fn own_members(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
+        self.instantiate_members(record);
+        self.scopes
+            .get(&record)
+            .and_then(|t| t.names.get(name))
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|i| {
+                        !matches!(&self.entity(*i).kind,
+                            EntityKind::Function(f) if f.kind == FunctionKind::Constructor)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The members of a namespace, class or enumeration named `name`.

@@ -712,7 +712,7 @@ impl Body<'_, '_> {
                 }
                 None => Init::Braced(vec![]),
             };
-            self.initialize(&place, ty, init, at, out)?;
+            self.initialize_item(&place, ty, init, &mut items, at, out)?;
             if union {
                 break;
             }
