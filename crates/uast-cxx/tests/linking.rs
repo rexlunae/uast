@@ -561,3 +561,46 @@ int bump_other() {
         ],
     );
 }
+
+/// Each unit's own unnamed class, given to a variable template as a type,
+/// makes each unit's own specialization, though the arguments are spelled
+/// alike. An enumerator of each unit's own enumeration, given as a value,
+/// makes one shared specialization, as GCC and Clang link it.
+#[test]
+fn a_specialization_for_a_unit_s_own_unnamed_class_is_its_own() {
+    const HEADER: &str = r#"
+#pragma once
+template <auto V> int by_value = 0;
+template <class T> int by_type = 0;
+int bump_other();
+"#;
+    const FIRST: &str = r#"
+#include "own.h"
+namespace { enum class Tag { value }; }
+static struct { int unused; } tag;
+int main() {
+    by_value<Tag::value> = 7;
+    by_type<decltype(tag)> = 9;
+    int other = bump_other();
+    return other + by_value<Tag::value> + by_type<decltype(tag)> * 2;
+}
+"#;
+    const SECOND: &str = r#"
+#include "own.h"
+namespace { enum class Tag { value }; }
+static struct { int unused; } tag;
+int bump_other() {
+    by_value<Tag::value> += 1;
+    by_type<decltype(tag)> += 2;
+    return by_value<Tag::value> + by_type<decltype(tag)>;
+}
+"#;
+    same(
+        "unit_own_specialization_arguments",
+        &[
+            ("own.h", HEADER),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND),
+        ],
+    );
+}

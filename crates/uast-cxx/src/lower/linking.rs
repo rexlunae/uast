@@ -200,8 +200,39 @@ impl ProgramLowering<'_> {
         args.iter().any(|a| match a {
             Arg::Type(t) => self.type_unit_local(*t),
             Arg::Template(e) => self.unit_local(*e),
+            // A value is not, even an enumerator of a unit's own
+            // enumeration: GCC and Clang both give `slot<Tag::value>`
+            // one object across units then, mangling the value with its
+            // type yet linking it weakly.
             Arg::Pack(items) => self.arguments_unit_local(items),
             _ => false,
+        })
+    }
+
+    /// Whether class or enumeration `e` is the unit's own: reached only
+    /// through an anonymous namespace or a function, or unnamed at
+    /// namespace scope with no typedef naming it.
+    fn type_declaration_unit_local(&mut self, e: EntityId) -> bool {
+        if self.unit_local(e) {
+            return true;
+        }
+        let entity = self.sema.entity(e);
+        if !entity.name.is_empty() || self.sema.unnamed.contains_key(&e) {
+            return false;
+        }
+        let Some(parent) = entity.parent else {
+            return false;
+        };
+        if !self.at_namespace_scope(e) {
+            return false;
+        }
+        let siblings = self.sema.entity(parent).children.clone();
+        !siblings.into_iter().any(|c| {
+            matches!(&self.sema.entity(c).kind, EntityKind::Alias(a) if a.parameters.is_none())
+                && self.sema.alias_type(c).is_some_and(|t| {
+                    let t = self.sema.canonical(t);
+                    matches!(self.sema.ty(t), crate::sema::Type::Record(r) | crate::sema::Type::Enum(r) if *r == e)
+                })
         })
     }
 
@@ -232,9 +263,10 @@ impl ProgramLowering<'_> {
                     EntityKind::Record(r) => r.arguments.clone(),
                     _ => None,
                 };
-                self.unit_local(e) || arguments.is_some_and(|args| self.arguments_unit_local(&args))
+                self.type_declaration_unit_local(e)
+                    || arguments.is_some_and(|args| self.arguments_unit_local(&args))
             }
-            Type::Enum(e) => self.unit_local(e),
+            Type::Enum(e) => self.type_declaration_unit_local(e),
             Type::Specialization {
                 template,
                 arguments,
