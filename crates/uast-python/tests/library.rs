@@ -203,6 +203,35 @@ fn argparse_reports_bad_arguments() {
     assert!(err.starts_with("SystemExit"), "{err}");
 }
 
+/// A program whose input is a pipe runs when it is given its input, as
+/// py_vulcanize gives rcssmin a stylesheet.
+#[test]
+fn a_popen_with_piped_input_gets_what_communicate_gives() {
+    let out = run(r#"
+import subprocess
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+print(p.returncode)
+print(p.communicate(input="caf\u00e9".encode("utf-8")), p.wait(), p.returncode)
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+print(p.communicate("one\n"))
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+p.stdin.write(b"two ")
+p.stdin.write(b"three")
+p.stdin.close()
+print(p.stdout.read(), p.wait())
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+p.stdin.write(b"four ")
+print(p.communicate(b"five"))
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+print(p.wait(), p.stdout.read())
+"#);
+    assert_eq!(
+        out,
+        "None\n(b'caf\\xc3\\xa9', b'') 0 0\n('one\\n', None)\n\
+         b'two three' 0\n(b'four five', None)\n0 b''\n"
+    );
+}
+
 #[test]
 fn subprocess_runs_through_the_environment() {
     let out = run(r#"

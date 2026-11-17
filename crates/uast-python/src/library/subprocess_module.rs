@@ -315,10 +315,133 @@ fn deliver(
     }
 }
 
-/// `Popen`: the program runs to completion when made; its piped output is
-/// there to read, and `communicate` and `wait` give what it did.
+/// A `Popen`'s program: still to run, with what it was made with, or run.
+enum Ran {
+    Pending(Box<Arguments>),
+    Done(Value, Value, i32),
+}
+
+/// `Popen`: the program runs to completion when made, unless its input is
+/// a pipe: then it runs when `communicate` gives that input (or `wait` or
+/// `poll` gives none). Its piped output is there to read once it has run,
+/// and `communicate` and `wait` give what it did.
 fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let done = launch(i, &a)?;
+    let object = Rc::new(RefCell::new(Map::new()));
+    let piped_input = matches!(a.keyword("stdin"), Some(Value::Int(PIPE)));
+    let ran = if piped_input {
+        let mut m = object.borrow_mut();
+        m.insert_str("args", arg(i, &a, 0, "args")?);
+        for name in ["returncode", "stdout", "stderr"] {
+            m.insert_str(name, Value::None);
+        }
+        Ran::Pending(Box::new(a))
+    } else {
+        let done = launch(i, &a)?;
+        finish(&object, done)
+    };
+    let ran = Rc::new(RefCell::new(ran));
+    // The program's object holds these functions, so they hold it weakly.
+    let written = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let finished = {
+        let ran = ran.clone();
+        let written = written.clone();
+        let object = Rc::downgrade(&object);
+        move |i: &mut Interpreter, input: Option<Value>| -> Result<(Value, Value, i32), Exception> {
+            let pending = match &*ran.borrow() {
+                Ran::Done(out, err, status) => return Ok((out.clone(), err.clone(), *status)),
+                Ran::Pending(a) => a.clone(),
+            };
+            let mut a = *pending;
+            // What was written to its `stdin` comes before what
+            // `communicate` gives.
+            let mut written = written.take();
+            let input = match input {
+                Some(input) if written.is_empty() => input,
+                Some(Value::Bytes(b)) => {
+                    written.extend_from_slice(&b);
+                    Value::bytes(written)
+                }
+                Some(input) => {
+                    written.extend_from_slice(text(i, &input)?.as_bytes());
+                    Value::bytes(written)
+                }
+                // A pipe nothing was written to is empty input, not the
+                // input this program has.
+                None => Value::bytes(written),
+            };
+            a.keywords.push(("input".into(), input));
+            let done = launch(i, &a)?;
+            let done = match object.upgrade() {
+                Some(object) => finish(&object, done),
+                None => Ran::Done(done.stdout, done.stderr, done.status),
+            };
+            let Ran::Done(out, err, status) = &done else {
+                unreachable!("a program that ran is done")
+            };
+            let result = (out.clone(), err.clone(), *status);
+            *ran.borrow_mut() = done;
+            Ok(result)
+        }
+    };
+    let finished = Rc::new(finished);
+    let mut m = object.borrow_mut();
+    m.insert_str("pid", Value::Int(1));
+    let run = finished.clone();
+    m.insert_str(
+        "communicate",
+        native("communicate", move |i, a| {
+            let input = match a.positional.first().or_else(|| a.keyword("input")) {
+                None | Some(Value::None) => None,
+                Some(v) => Some(v.clone()),
+            };
+            let (out, err, _) = run(i, input)?;
+            Ok(Value::tuple(vec![out, err]))
+        }),
+    );
+    for name in ["wait", "poll"] {
+        let run = finished.clone();
+        m.insert_str(
+            name,
+            native(name, move |i, _| Ok(Value::Int(run(i, None)?.2.into()))),
+        );
+    }
+    for name in ["kill", "terminate"] {
+        m.insert_str(name, native(name, |_, _| Ok(Value::None)));
+    }
+    if piped_input {
+        // Its input pipe: what is written is the program's input, and
+        // closing it runs the program, whose output is then there to read.
+        let mut pipe = Map::new();
+        pipe.insert_str(
+            "write",
+            native("write", move |i, a| {
+                let data = arg(i, &a, 0, "data")?;
+                let mut written = written.borrow_mut();
+                let before = written.len();
+                match &data {
+                    Value::Bytes(b) => written.extend_from_slice(b),
+                    other => written.extend_from_slice(text(i, other)?.as_bytes()),
+                }
+                Ok(Value::Int((written.len() - before) as i128))
+            }),
+        );
+        pipe.insert_str("flush", native("flush", |_, _| Ok(Value::None)));
+        let run = finished.clone();
+        pipe.insert_str(
+            "close",
+            native("close", move |i, _| {
+                run(i, None)?;
+                Ok(Value::None)
+            }),
+        );
+        m.insert_str("stdin", Value::map(pipe));
+    }
+    drop(m);
+    Ok(Value::Map(object))
+}
+
+/// Puts on a `Popen` what its program did.
+fn finish(object: &Rc<RefCell<Map>>, done: Done) -> Ran {
     let pipe = |binary: bool, buffer: String| {
         Value::Opaque(Rc::new(PyFile {
             path: "<pipe>".into(),
@@ -355,28 +478,13 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
         Value::Bytes(b) => pipe(true, b.iter().map(|&c| char::from(c)).collect()),
         _ => Value::None,
     };
-    let mut m = Map::new();
-    m.insert_str("args", done.args.clone());
+    let mut m = object.borrow_mut();
+    m.insert_str("args", done.args);
     m.insert_str("returncode", Value::Int(done.status.into()));
-    m.insert_str("pid", Value::Int(1));
     m.insert_str("stdout", reader(&done.stdout));
     m.insert_str("stderr", reader(&done.stderr));
-    m.insert_str("stdin", Value::None);
-    let (out, err, status) = (done.stdout, done.stderr, done.status);
-    m.insert_str(
-        "communicate",
-        native("communicate", move |_, _| {
-            Ok(Value::tuple(vec![out.clone(), err.clone()]))
-        }),
-    );
-    for name in ["wait", "poll"] {
-        m.insert_str(
-            name,
-            native(name, move |_, _| Ok(Value::Int(status.into()))),
-        );
+    if m.get_str("stdin").is_none() {
+        m.insert_str("stdin", Value::None);
     }
-    for name in ["kill", "terminate"] {
-        m.insert_str(name, native(name, |_, _| Ok(Value::None)));
-    }
-    Ok(Value::map(m))
+    Ran::Done(done.stdout, done.stderr, done.status)
 }

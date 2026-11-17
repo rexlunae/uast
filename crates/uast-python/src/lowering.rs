@@ -111,10 +111,9 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         let_("__package__", string(&info.package, span), span),
         let_("__doc__", doc, span),
     ];
-    let mut names: Vec<String> = ["__name__", "__file__", "__package__", "__doc__"]
-        .iter()
-        .map(|n| n.to_string())
-        .collect();
+    /// The names every module starts with.
+    const PRESET: [&str; 5] = ["__name__", "__file__", "__package__", "__doc__", "__path__"];
+    let mut names: Vec<String> = PRESET[..4].iter().map(|n| n.to_string()).collect();
     // A package's submodules are found in the folder (or the folder in an
     // archive) its `__init__.py` is in.
     if !info.file.is_empty()
@@ -125,16 +124,25 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         body.push(let_("__path__", folders, span));
         names.push("__path__".to_string());
     }
-    names.extend(Locals::of(t, &statements).assigned);
+    // A module that assigns one of the names above (`__doc__ = ...`) reads
+    // what was set here until it does, so those names are not made unbound.
+    let assigned = Locals::of(t, &statements).assigned;
+    for name in &assigned {
+        if !names.contains(name) {
+            body.extend(declare(name, span));
+        }
+    }
+    names.extend(assigned);
     lowering.namespaces.push(NamespaceNames {
         names,
         ..NamespaceNames::default()
     });
-    body.extend(lowering.predeclare(&statements, span));
     // A name a function declares `global` is the module's, though only the
     // function assigns it.
     for global in Locals::globals(t, &statements) {
-        body.extend(declare(&global, span));
+        if !PRESET.contains(&global.as_str()) {
+            body.extend(declare(&global, span));
+        }
     }
     body.extend(lowering.statements(&statements)?);
     Ok(Program {
@@ -261,16 +269,6 @@ impl<'a> Lowering<'a> {
             }
             _ => name.to_string(),
         }
-    }
-
-    /// Binds every name `body` assigns in a nested block, so the block's
-    /// assignment reaches the body's scope.
-    pub fn predeclare(&self, body: &[NodeId], span: Span) -> Vec<Statement> {
-        Locals::of(self.t, body)
-            .assigned
-            .iter()
-            .flat_map(|n| declare(n, span))
-            .collect()
     }
 
     pub fn error(&self, n: NodeId, message: &str) -> Error {

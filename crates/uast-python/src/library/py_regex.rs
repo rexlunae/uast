@@ -454,6 +454,20 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                 at = end;
                 continue;
             }
+            // An octal escape is the character it numbers.
+            if let Some((codepoint, end)) = octal_escape(&chars, at, class) {
+                if codepoint > 0o377 {
+                    let escape: String = chars[at..end].iter().collect();
+                    return Err(format!(
+                        "octal escape value {escape} outside of range 0-0o377 in {source:?}"
+                    ));
+                }
+                let target = if class { &mut items } else { &mut out };
+                target.push_str(&format!("\\x{{{codepoint:X}}}"));
+                at = end;
+                class_start = false;
+                continue;
+            }
             match next {
                 'Z' if !class => out.push_str("\\z"),
                 // Under ASCII, the classes are ASCII's alone.
@@ -651,6 +665,7 @@ fn class_member(chars: &[char], at: usize, class_start: bool) -> Option<(u32, us
                 .ok()
                 .map(|codepoint| (codepoint, at + 4))
         }
+        '0'..='7' => octal_escape(chars, at, true).filter(|(codepoint, _)| *codepoint <= 0o377),
         'a' => Some((7, at + 2)),
         'f' => Some((0xC, at + 2)),
         'n' => Some((0xA, at + 2)),
@@ -660,6 +675,26 @@ fn class_member(chars: &[char], at: usize, class_start: bool) -> Option<(u32, us
         c if !c.is_ascii_alphanumeric() => Some((c as u32, at + 2)),
         _ => None,
     }
+}
+
+/// The octal escape at `chars[at]`, which is a backslash: its codepoint,
+/// and where its digits end. In a class any one to three octal digits are
+/// one; outside, `\0` with up to two more, or three octal digits, are, and
+/// other digits name a group.
+fn octal_escape(chars: &[char], at: usize, class: bool) -> Option<(u32, usize)> {
+    let digits = chars[at + 1..]
+        .iter()
+        .take(3)
+        .take_while(|c| ('0'..='7').contains(*c))
+        .count();
+    if digits == 0 || (!class && chars[at + 1] != '0' && digits < 3) {
+        return None;
+    }
+    let end = at + 1 + digits;
+    let text: String = chars[at + 1..end].iter().collect();
+    u32::from_str_radix(&text, 8)
+        .ok()
+        .map(|codepoint| (codepoint, end))
 }
 
 /// The `\u` or `\U` escape at `chars[at]`, which is a backslash: its
@@ -819,6 +854,18 @@ mod tests {
         assert!(regex.spans_at("a", 0).expect("runs").is_some());
         assert!(regex.spans_at("^", 0).expect("runs").is_some());
         assert_eq!(regex.spans_at("b", 0).expect("runs"), None);
+    }
+
+    #[test]
+    fn octal_escapes_are_the_characters_they_number() {
+        assert_eq!(first(r"a[\040\n]+b", 0, "xa \n b"), Some((1, 6)));
+        assert_eq!(first(r"[\0-\40]x", 0, "a x"), Some((1, 3)));
+        assert_eq!(first(r"\101\0", 0, "A\0"), Some((0, 2)));
+        assert_eq!(first(r"\08", 0, "\x008"), Some((0, 2)));
+        // Two digits outside a class name a group.
+        assert_eq!(first(r"(a)\1", 0, "aa"), Some((0, 2)));
+        assert!(PyRegex::compile(r"\400", 0, false).is_err());
+        assert!(PyRegex::compile(r"[\400]", 0, false).is_err());
     }
 
     #[test]
