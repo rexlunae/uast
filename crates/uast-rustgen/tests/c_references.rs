@@ -370,7 +370,7 @@ fn main() {
 /// A pointer that holds what one allocation of one value returned, is used
 /// to read, write and lend that value, and is released, owns it: a `Box`,
 /// with no `unsafe`, whose value ends where the owner's scope does. Memory
-/// for several values stays an address.
+/// for several values is an owner of a run of them.
 #[test]
 fn an_allocation_of_one_value_is_owned() {
     let main = same_exit_status("owners", include_str!("c/owners.c"));
@@ -402,9 +402,8 @@ fn an_allocation_of_one_value_is_owned() {
         // Ended on one path only: its caller may hold it after.
         "unsafe fn release_if ( mut p : * mut u8 , mut flag : i32 ) -> i32",
         "release_if ( held , 0i32 )",
-        // Not one value: an address, as before.
-        "unsafe fn several ( ) -> i32",
-        "sys :: malloc ( 4u64 . wrapping_mul ( 4u64 ) )",
+        // Not one value: an owner of four.
+        "fn several ( ) -> i32 { let mut xs : Vec < i32 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0i32 , ( 4u64 . wrapping_mul ( 4u64 ) / 4u64 ) as usize ) ) ;",
         // A function that returns null on a path gives an owner or none,
         // and the owner it made is wrapped where it is given.
         "fn maybe_make ( mut x : i32 ) -> Option < Box < point > > { if x < 0i32 { return None ; }",
@@ -428,8 +427,8 @@ fn an_allocation_of_one_value_is_owned() {
     // What an owner holds is there, so the test of it for null is settled
     // and the branch for a failed allocation is gone.
     assert!(!main.contains("return - 1i64"), "{main}");
-    assert_eq!(main.matches("sys :: free (").count(), 3, "{main}");
-    assert_eq!(main.matches("drop (").count(), 8, "{main}");
+    assert_eq!(main.matches("sys :: free (").count(), 2, "{main}");
+    assert_eq!(main.matches("drop (").count(), 9, "{main}");
     assert!(!main.contains("zeroed"), "{main}");
     assert!(!main.contains("unsafe fn boxed"), "{main}");
     assert!(!main.contains("unsafe fn counted"), "{main}");
@@ -468,5 +467,110 @@ fn a_field_that_holds_one_allocation_owns_it() {
     }
     for safe in ["fill", "adopt", "total", "empty", "area"] {
         assert!(!main.contains(&format!("unsafe fn {safe}")), "{main}");
+    }
+}
+
+/// A pointer that is indexed reaches a run of values, as many as what it
+/// was given has: a slice, lent the caller's array whole or one value as
+/// a run of one. No count is inferred: the index is checked where it is
+/// used. Given the middle of an array, or moved along, it stays an
+/// address.
+#[test]
+fn indexed_pointers_are_slices() {
+    let main = same_exit_status("views", include_str!("c/views.c"));
+    for expected in [
+        "fn sum ( mut xs : & [ i32 ] , mut n : u64 ) -> i64",
+        "total = total . wrapping_add ( xs [ ( i as i64 ) as usize ] as i64 ) ;",
+        // A compound assignment computes the element's address once: the
+        // variable that held it holds the index.
+        "fn scale ( mut xs : & mut [ i32 ] , mut n : i32 , mut by : i32 )",
+        "let mut __a1 : i64 = i as i64 ; xs [ __a1 as usize ] = xs [ __a1 as usize ] . wrapping_mul ( by ) ;",
+        // Handed on as it is, and lent again to read.
+        "fn scaled_sum ( mut xs : & mut [ i32 ] , mut n : i32 , mut by : i32 ) -> i64 { scale ( xs , n , by ) ; return sum ( & * xs , n as u64 ) ; }",
+        // Records, by their fields.
+        "fn area ( mut ps : & mut [ point ] , mut n : i32 ) -> i64",
+        "ps [ __a1 as usize ] . x = ps [ __a1 as usize ] . x . wrapping_add ( 1i32 ) ;",
+        // Bytes, where the index is not scaled.
+        "fn checksum ( mut bytes : & [ u8 ] , mut n : u64 ) -> u32",
+        "bytes [ ( i as i64 ) as usize ]",
+        // Constant indices.
+        "fn first_two ( mut xs : & [ i32 ] ) -> i32 { return xs [ 0u64 as usize ] . wrapping_add ( xs [ 1u64 as usize ] ) ; }",
+        // One that may be null.
+        "fn sum_or ( mut xs : Option < & [ i32 ] > , mut n : u64 , mut otherwise : i64 ) -> i64 { if ! xs . is_some ( ) { return otherwise ; }",
+        // The array of the function itself, used in place.
+        "cells [ __a1 as usize ] = cells [ __a1 as usize ] . wrapping_add ( i ) ;",
+        // The callers: an array whole (named, or by its first element),
+        // one value, and null.
+        "scaled_sum ( & mut a [ .. ] , 4i32 , 3i32 )",
+        "sum ( core :: slice :: from_ref ( & one ) , 1u64 )",
+        "sum ( & a [ .. ] , 2u64 )",
+        "area ( & mut ps [ .. ] , 2i32 )",
+        "sum_or ( None , 0u64 , 2i64 )",
+        "sum_or ( Some ( & a [ .. ] ) , 1u64 , 0i64 )",
+        // Addresses still.
+        "unsafe fn tail ( mut xs : * mut u8 , mut n : u64 ) -> i64",
+        "unsafe fn walk ( mut xs : * mut u8 , mut end : * mut u8 ) -> i64",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in [
+        "sum",
+        "scale",
+        "scaled_sum",
+        "area",
+        "checksum",
+        "first_two",
+        "sum_or",
+        "local",
+    ] {
+        assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
+    }
+}
+
+/// An allocation of a count of values is an owner of a run: a `Vec` with
+/// as many elements as the bytes asked for hold, computed as the source
+/// computed them, each zero. It is indexed, lent as a slice, returned,
+/// taken by a parameter and dropped where the source freed it. Where the
+/// source has the allocator resize what it holds, it is resized.
+#[test]
+fn an_allocation_of_a_count_of_values_is_a_vec() {
+    let main = same_exit_status("owned_runs", include_str!("c/owned_runs.c"));
+    for expected in [
+        "let mut v : Vec < i32 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0i32 , ( ( n as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize ) ) ;",
+        "v [ ( i as i64 ) as usize ] = i . wrapping_mul ( i ) ;",
+        "sum ( & * v , n as u64 )",
+        "drop ( v ) ; return total ; }",
+        // The zeroing allocator, and records.
+        "let mut ps : Vec < point > = Vec :: from_iter ( core :: iter :: repeat_n ( point { x : 0i32 , y : 0i64 } , ( n . wrapping_mul ( 16u64 ) / 16u64 ) as usize ) ) ;",
+        "ps [ 1u64 as usize ] . x = 3i32 ;",
+        // Given and taken.
+        "fn iota ( mut n : i32 ) -> Vec < i32 >",
+        "return v ; }",
+        "fn consume ( mut v : Vec < i32 > , mut n : i32 ) -> i64",
+        "let mut given : Vec < i32 > = iota ( 4i32 ) ;",
+        "consume ( given , 4i32 )",
+        // A constant number of bytes.
+        "let mut bytes : Vec < u8 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0u8 , 16u64 as usize ) ) ;",
+        // Not freed once on every path: as it was.
+        "unsafe fn twice ( mut n : i32 , mut flag : i32 ) -> i64",
+        "sys :: malloc ( ( n as u64 ) . wrapping_mul ( 4u64 ) )",
+        // Given back its own memory with another size, it is resized
+        // where it is: what it held stays, and each new element is zero.
+        "v . resize ( ( ( n as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize , 0i32 ) ;",
+        "room = room . wrapping_mul ( 2u64 ) ; bytes . resize ( room as usize , 0u8 ) ;",
+        "bytes . resize ( used as usize , 0u8 ) ;",
+        "fn stretch ( mut v : Vec < i32 > , mut n : i32 ) -> i64",
+        "v . resize ( ( ( n . wrapping_add ( 1i32 ) as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize , 0i32 ) ;",
+        "stretch ( three , 3i32 )",
+        // Resized into another variable: as it was.
+        "unsafe fn renamed ( mut n : i32 ) -> i64",
+        "let mut w : * mut u8 = unsafe { sys :: realloc ( v , ( n as u64 ) . wrapping_mul ( 4u64 ) ) } ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in [
+        "squares", "zeroed", "iota", "consume", "fixed", "grown", "doubling", "stretch",
+    ] {
+        assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
     }
 }

@@ -94,11 +94,13 @@ keep is that a field of an `Object` is read through the reference with
 
 ### 1.2 View: a run of elements held elsewhere (tranche 3)
 
-`TypeDefinition::View { element, hold }`, reached through
-`ValueType::Reference`: a reference to *N* elements that knows *N*.
-`Index` reads an element, `Length` gives *N*, and both stop the program
-outside the run. Rust: `&[T]`, `&mut [T]`, and with `hold: Owned`,
-`Vec<T>`.
+`TypeDefinition::Run { element }`: values of one type one after another,
+as many as the run has. No variable holds a run; it is the `target` of an
+`Access`, whose reference reaches all of it and knows how many there are.
+`Projection::Index` after `Projection::Target` reaches one element and
+stops the program outside the run. Rust: `&[T]`, `&mut [T]`, and with
+`hold: Owned`, `Vec<T>`. A `Borrow` of an array lends its elements as a
+run, and one of a single value a run of one.
 
 Direct lowering: Go slices; Zig and D slices; Rust slices; C++
 `std::span` and `string_view`; Swift `UnsafeBufferPointer` and
@@ -475,15 +477,149 @@ the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
 
-### 2.4 Views and text (tranches 3 and 4, proposed)
+### 2.4 Views (tranche 3, implemented)
 
-A pointer parameter `p` and an integer parameter `n` are a view when
-every access through `p` is at an index proven less than `n` (an index
-that is the variable of a loop bounded by `n`, or a constant below a
-checked `n`) and every call passes an array or view with its own length,
-or a pointer with a length the same rules connect. The evidence is a
-bounds proof, not a naming pattern (`len`, `size`, `count` mean nothing
-to the analysis).
+A pointer used to reach *several* values of one type, one after another,
+is a reference to a **run**: `TypeDefinition::Run { element }`, as many
+elements as the value has, the count being part of the value and not of
+the type. A run is only ever the target of an `Access`:
+
+| Access to a run | Meaning | Rust |
+|---|---|---|
+| `Borrowed { mutable: false }` | reads the elements another variable holds | `&[T]` |
+| `Borrowed { mutable: true }` | reads and writes them | `&mut [T]` |
+| `Owned` | the one holder of elements it allocated | `Vec<T>` |
+
+`Projection::Index` after `Projection::Target` reaches one element.
+An index outside the run stops the program, where the source read or
+wrote outside the object and left the behavior undefined. That check
+replaces any proof about indices: **no bound is inferred**, and a length
+parameter beside the pointer (`n`, `len`, `count` mean nothing to the
+analysis) is left as the integer it is.
+
+What has to be shown instead is that the run the reference is given is
+the whole object the source's pointer pointed into, so that an index the
+source could use with defined behavior is in the run:
+
+- **A view parameter** is a pointer parameter with a declared element
+  type whose every use is: a load or store of one part of an element at
+  `p + i * size + c` (`size` the element's size, `c` a constant, `i` any
+  integer expression); a pass, at no offset, to another view parameter of
+  the same element; or a test against null. It is not assigned, released,
+  stored or returned, and its function is not in `Claims::exported` (an
+  unseen caller has no count to give).
+- **Every call** passes it, at no offset: the address of a variable that
+  is an array of the element (a run of the array's length), the address
+  of a variable that is one element (a run of one), a view parameter of
+  the caller, an owned run, or null (which makes it nullable). A pointer
+  into the middle of an array is not passed as a view: the source could
+  then use a negative index with defined behavior, which a run starting
+  there has no element for. Such a parameter stays an address.
+- The same alias rules as for references to one value hold: a variable
+  lent as a run is named nowhere else in the call, and two views of one
+  function of which one writes are not given overlapping runs.
+
+A parameter that is only read and written at constant offsets within one
+value stays the reference to one value of §2.2.
+
+**An owned run** is a variable bound once to what a call with an
+allocating role returned, whose declared target is the element. The
+count is the bytes asked for divided by the element's size, computed as
+the source computed the bytes (so a product that wraps gives the count
+the source's allocation had room for); the size arguments are evaluated
+where the call was, once. Its uses are those of an owner (§2.3): indexed
+loads and stores, lending as a view, release, return, being passed to a
+parameter that takes. The new elements are zero. A call with the
+zeroing role is the same, the count being the product of its two
+arguments over the element's size.
+
+**Growth.** `MemoryRole::Resizes { pointer, size }` (C's `realloc`) is a
+call that ends the run it is passed and returns one of `size` bytes whose
+first elements are those of the old one. Where its result is assigned to
+the variable it was passed (`p = resize(p, bytes)`), the owned run is
+resized in place: the intent `ExpressionKind::Resize { place, count,
+value }`, `Vec::resize` in Rust, new elements zero. Any other use of the result (bound to another
+variable, tested before it replaces the first) is not followed, and the
+variable stays an address.
+
+Rendering: `Borrow` of an array's place typed as a run is `&a[..]` or
+`&mut a[..]`; of one value, `core::slice::from_ref` / `from_mut`; of an
+owned run's target, `&*v` / `&mut *v`. `Own` of `Repeat { value,
+count }` is a `Vec` of `count` copies of `value`. An element is
+`p[i as usize]`.
+
+Order of work: (a) the run type and view parameters over arrays and
+single values; (b) owned runs; (c) growth.
+
+**As built (a).** `Program::infer_references` makes a pointer parameter
+a reference to a run when its uses are those above, and uses a pointer
+to an array of its own function, indexed, as the array in place. A
+variable bound to the address of an element (`let q = p + i * size`, as
+a compound assignment computes it once) holds the index instead. A
+parameter that passes what it is given on to a view parameter is one
+itself, so that the run it hands on is the one its own caller gave. What
+is left an address, with its reason: a pointer that is assigned as it
+goes (`*p++`, `Assigned`); one given the middle of an array, or an
+address that is not followed (`CallerAddress`); one whose function is
+exported (`Uncounted`); one stepped by other than its element's size
+(`OutsideTarget`). The evaluator holds a reference to a run as the
+address it starts at and checks each index against the block that
+address lies in: exact for an array or a value that is a variable of its
+own and for an owned run, wider than Rust's check for an array that is a
+part of a record.
+
+**As built (b).** A variable bound once to a call with an allocating
+role, for any number of bytes that is not exactly one value's, owns a
+run: `Own` of `ExpressionKind::Repeat { value, count, value_type }`, a
+new run of `count` zero elements, the count being the bytes asked for
+over the element's size (written out as the source computed the bytes,
+`(n * 4) / 4`, and left undivided for elements of one byte). It is
+indexed, lent to a view parameter, released, returned by a function
+whose every `Return` gives such an owner, and moved into a parameter
+that releases it (`Vec<T>` in both places). An owner of one value is
+lent to a view parameter as a run of one. Rust has no macro here: the
+run is made with `Vec::from_iter(core::iter::repeat_n(zero, count))`,
+which is what `vec![zero; count]` does, since every file the crate
+renders is parsed again and a macro's arguments do not parse as
+expressions. Not followed, and left an address: a run stored into a
+record's field, and one whose elements hold owners.
+
+**As built (c).** An assignment `v = resize(v, bytes)`, where `resize`
+has the role `MemoryRole::Resizes` and is given the variable itself, no
+longer counts as an assignment of `v`: when `v` is an owner of a run
+that stands (a variable, or a parameter that takes one), the statement
+becomes `Resize` of `v` to the bytes asked for over the element's size,
+each new element zero. The source left the new bytes unspecified and
+reading them undefined, so zero is one of the values it allowed. A
+resize that fails stops the program, as an allocation that fails does
+(§2.3), where the source would have been given null; asking for no
+bytes leaves an empty run. In the evaluator the block is replaced by
+one of the new size that keeps its holder and what it held. What stays
+an address: an owner of one value that is resized (`Assigned`), one that
+may hold nothing (`Assigned`: the call would then allocate, which a
+resize of a run that is not there does not say), one resized after its
+release (`Released`), and any pointer whose resized memory goes to
+another variable (`w = resize(v, n)`, where `v` `Escapes`), which
+includes the common test of the result before it replaces the first.
+A variable that is also assigned anything else is, as before, no
+candidate at all. Addresses of elements taken before a resize are
+indices after the rewrite, so they reach the resized run where the
+source's would have dangled.
+
+**Rules of the intents.** `Repeat` evaluates its value once and then
+its count; `Resize` its count and then its value; both backends keep
+that order. The one value is copied to each element, so where an
+element holds an owner the value is the element's `Zero` (each element
+holds nothing, and is given its owner after): the checker refuses any
+other. `Resize` gives no value and is found only as what a statement
+evaluates. The element of a run has a size: a run of elements that take
+no room is refused, since its elements would not be told apart by where
+they are. The evaluator still checks an index against the block a run
+starts in, not against a count kept with the reference, so for an array
+that is a part of a record it accepts indices Rust refuses; a count
+kept with every reference to a run would close that, and is not built.
+
+### 2.4b Terminated text (tranche 4, proposed)
 
 A pointer to 8-bit elements is a terminated view when the program reads
 it only up to and including its first zero and every source is a

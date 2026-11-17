@@ -213,6 +213,29 @@ impl<'a> Checker<'a> {
                     self.check_type(*element, Span::EMPTY);
                     continue;
                 }
+                TypeDefinition::Run { element } => {
+                    self.check_type(*element, Span::EMPTY);
+                    match self.program.layout(*element) {
+                        None => self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} is a run of {element:?}, which no variable holds in place"
+                            ),
+                        ),
+                        // Elements that take no room are not told apart
+                        // by where they are, nor counted by the room a
+                        // run takes.
+                        Some(layout) if layout.size == 0 => self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} is a run of {element:?}, which has no size"
+                            ),
+                        ),
+                        Some(_) => {}
+                    }
+                    continue;
+                }
+                TypeDefinition::Access { target, .. } if self.run(*target).is_some() => continue,
                 TypeDefinition::Access { target, .. } => {
                     self.check_type(*target, Span::EMPTY);
                     if self.program.layout(*target).is_none() {
@@ -295,6 +318,16 @@ impl<'a> Checker<'a> {
             _ => None,
         }
     }
+    /// The element type of `ty`, a run.
+    fn run(&self, ty: ValueType) -> Option<ValueType> {
+        match ty {
+            ValueType::Aggregate(id) => match self.program.definition(id)? {
+                TypeDefinition::Run { element } => Some(*element),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     /// The element type of `ty`, a reference to a list.
     fn list(&self, ty: ValueType) -> Option<ValueType> {
         match ty {
@@ -335,10 +368,10 @@ impl<'a> Checker<'a> {
         {
             self.error(index.span, "an array index is a fixed integer");
         }
-        match self.array(ty) {
-            Some((element, _)) => Some(element),
+        match self.array(ty).map(|(element, _)| element).or(self.run(ty)) {
+            Some(element) => Some(element),
             None => {
-                self.error(span, &format!("{ty:?} is not an array or list"));
+                self.error(span, &format!("{ty:?} is not an array, run or list"));
                 None
             }
         }
@@ -451,7 +484,8 @@ impl<'a> Checker<'a> {
                     .map(|f| f.value_type),
                 (Projection::Index(_), _) => self
                     .list(ty)
-                    .or_else(|| self.array(ty).map(|(element, _)| element)),
+                    .or_else(|| self.array(ty).map(|(element, _)| element))
+                    .or_else(|| self.run(ty)),
                 _ => None,
             };
             match next {
@@ -575,6 +609,9 @@ impl<'a> Checker<'a> {
                         self.error(*span, "writes through a reference that only reads");
                     }
                     if let Some(ty) = self.place(place, *span) {
+                        if self.run(ty).is_some() {
+                            self.error(*span, "a run is not written whole: its elements are");
+                        }
                         self.expect(value, ty);
                     } else {
                         self.expression(value);
@@ -637,6 +674,12 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Statement::Assert { condition } => self.expect(condition, ValueType::Boolean),
+                // A resize gives no value: it is a statement of its own.
+                Statement::Evaluate { value }
+                    if matches!(value.kind, ExpressionKind::Resize { .. }) =>
+                {
+                    self.resize(value);
+                }
                 Statement::Evaluate { value } => {
                     self.expression(value);
                 }
@@ -677,6 +720,58 @@ impl<'a> Checker<'a> {
             self.scopes.pop();
         }
     }
+
+    /// Checks a [`Resize`](ExpressionKind::Resize), which stands where a
+    /// statement evaluates it for nothing.
+    fn resize(&mut self, expression: &Expression) {
+        let ExpressionKind::Resize {
+            place,
+            count,
+            value,
+        } = &expression.kind
+        else {
+            return;
+        };
+        let Some(ty) = self.place(place, expression.span) else {
+            return;
+        };
+        let element = match self.access(ty, expression.span) {
+            Some((target, Hold::Owned, false)) if place.path.is_empty() => self.run(target),
+            _ => None,
+        };
+        match element {
+            Some(element) => self.each(value, element),
+            None => {
+                self.error(
+                    expression.span,
+                    "only a variable that owns a run, and always holds one, is resized",
+                );
+                self.expression(value);
+            }
+        }
+        if let Some(counted) = self.expression(count)
+            && !matches!(counted, ValueType::Fixed { .. })
+        {
+            self.error(count.span, "a count is a fixed integer");
+        }
+    }
+
+    /// Checks `value`, what each new element of a run of `element`s is.
+    /// It is one value, copied to each; an element that holds an owner
+    /// has one holder and is not copied, so each is then the element's
+    /// zero, which holds nothing.
+    fn each(&mut self, value: &Expression, element: ValueType) {
+        if self.program.holds_owner(element)
+            && !matches!(value.kind, ExpressionKind::Zero(ty) if ty == element)
+        {
+            self.error(
+                value.span,
+                "each new element of a run whose elements hold owners is the element's zero",
+            );
+        }
+        self.expect(value, element);
+    }
+
     fn expression(&mut self, expression: &Expression) -> Option<ValueType> {
         use ValueType as T;
         match &expression.kind {
@@ -906,6 +1001,12 @@ impl<'a> Checker<'a> {
                 let ty = self.expression(reference)?;
                 let target = self.access(ty, expression.span)?.0;
                 self.uncopied(target, reaching, expression.span);
+                if !reaching && self.run(target).is_some() {
+                    self.error(
+                        expression.span,
+                        "a run is not read whole: its elements are, or it is borrowed",
+                    );
+                }
                 Some(target)
             }
             ExpressionKind::Move { place } => {
@@ -931,8 +1032,56 @@ impl<'a> Checker<'a> {
                         "a new value is held by an owner, not by a borrow",
                     );
                 }
-                self.expect(value, target);
+                match &value.kind {
+                    // A new run: so many of one value.
+                    ExpressionKind::Repeat {
+                        value: each,
+                        count,
+                        value_type: made,
+                    } => {
+                        match self.run(*made) {
+                            Some(element) if *made == target => self.each(each, element),
+                            _ => {
+                                self.error(
+                                    value.span,
+                                    &format!("makes a {made:?} for an owner of a {target:?}"),
+                                );
+                                self.expression(each);
+                            }
+                        }
+                        if let Some(counted) = self.expression(count)
+                            && !matches!(counted, T::Fixed { .. })
+                        {
+                            self.error(count.span, "a count is a fixed integer");
+                        }
+                    }
+                    _ if self.run(target).is_some() => {
+                        self.error(
+                            value.span,
+                            "an owner of a run is made with a count of one value",
+                        );
+                        self.expression(value);
+                    }
+                    _ => self.expect(value, target),
+                }
                 Some(*value_type)
+            }
+            ExpressionKind::Resize { .. } => {
+                self.error(
+                    expression.span,
+                    "a resize is a statement of its own, evaluated for no value",
+                );
+                self.resize(expression);
+                Some(T::Unit)
+            }
+            ExpressionKind::Repeat { value, count, .. } => {
+                self.error(
+                    expression.span,
+                    "a run is made only where an owner takes it",
+                );
+                self.expression(value);
+                self.expression(count);
+                None
             }
             ExpressionKind::Borrow { place, value_type } => {
                 self.check_type(*value_type, expression.span);
@@ -960,8 +1109,18 @@ impl<'a> Checker<'a> {
                         "borrows to write through a reference that only reads",
                     );
                 }
+                // A run is lent as it is, and so are the elements of an
+                // array, and one value as a run of one.
+                let several = self.run(target).is_some_and(|element| {
+                    ty.is_some_and(|ty| {
+                        ty == element
+                            || (matches!(ty, ValueType::Aggregate(_))
+                                && self.array(ty).is_some_and(|(of, _)| of == element))
+                    })
+                });
                 if let Some(ty) = ty
                     && ty != target
+                    && !several
                 {
                     self.error(
                         expression.span,
@@ -1300,6 +1459,8 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Index { .. }
         | ExpressionKind::Target { .. }
         | ExpressionKind::Own { .. }
+        | ExpressionKind::Repeat { .. }
+        | ExpressionKind::Resize { .. }
         | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }

@@ -287,6 +287,13 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
         ("malloc", MemoryRole::Allocates { size: 0 }),
         ("calloc", MemoryRole::AllocatesZeroed { count: 0, size: 1 }),
         ("free", MemoryRole::Releases { pointer: 0 }),
+        (
+            "realloc",
+            MemoryRole::Resizes {
+                pointer: 0,
+                size: 1,
+            },
+        ),
     ] {
         if program.declarations.iter().any(|d| d.name == name) {
             claims.roles.insert(name.to_string(), role);

@@ -19,6 +19,7 @@ mod candidate_kind;
 mod fields;
 mod flow;
 mod function_facts;
+mod indexed;
 mod pointer_use;
 mod return_source;
 mod rewriter;
@@ -31,6 +32,7 @@ use candidate::Candidate;
 use candidate_kind::CandidateKind;
 use flow::Flow;
 use function_facts::FunctionFacts;
+use indexed::Indexed;
 use pointer_use::PointerUse;
 use return_source::ReturnSource;
 use rewriter::Rewriter;
@@ -171,6 +173,76 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         }
         if !changed {
             break;
+        }
+    }
+    // The pointers that reach a run of values: those indexed, or read or
+    // written past their first value, and the parameters that pass what
+    // they are given on to one of those.
+    for candidate in &mut candidates {
+        let size = candidate
+            .target
+            .and_then(|target| program.layout(target))
+            .map_or(0, |layout| layout.size);
+        let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
+        // An owner reaches what it was made with: a run where the
+        // allocation was of a count of values, whatever its uses.
+        if candidate.kind.is_owner() {
+            continue;
+        }
+        candidate.several = candidate.uses.iter().any(|u| match u {
+            PointerUse::ElementRead { .. }
+            | PointerUse::ElementWrite { .. }
+            | PointerUse::Walked { .. } => true,
+            PointerUse::Read { offset, .. } | PointerUse::Write { offset, .. } => {
+                parameter && size > 0 && *offset >= size
+            }
+            _ => false,
+        });
+    }
+    loop {
+        let mut changed = false;
+        for number in 0..candidates.len() {
+            let candidate = &candidates[number];
+            // What a function of the program gave is a run where every
+            // owner that function returns is one.
+            if let CandidateKind::Owner { giver: Some(giver) } = &candidate.kind
+                && !candidate.several
+                && gives_run(program, &candidates, &facts, giver)
+            {
+                candidates[number].several = true;
+                changed = true;
+                continue;
+            }
+            if candidate.several || !matches!(candidate.kind, CandidateKind::Parameter { .. }) {
+                continue;
+            }
+            let several = candidate.uses.iter().any(|u| match u {
+                PointerUse::Pass {
+                    callee,
+                    index,
+                    offset: 0,
+                    ..
+                } => parameter(&parameters, callee, *index).is_some_and(|to| {
+                    candidates[to].several && candidates[to].target == candidate.target
+                }),
+                _ => false,
+            });
+            if several {
+                candidates[number].several = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for candidate in &mut candidates {
+        let name = &program.functions[candidate.function].name;
+        if candidate.several
+            && matches!(candidate.kind, CandidateKind::Parameter { .. })
+            && claims.exported.contains(name)
+        {
+            candidate.kill(FallbackReason::Uncounted);
         }
     }
     // What an owner holds is moved out of it by its release, or by a pass
@@ -333,11 +405,28 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                     };
                     let takes = candidates[number].takes;
                     let known = match call.sources.get(index) {
+                        // A run is given what starts one, whole.
+                        Some(ArgumentSource::Candidate { candidate, offset })
+                            if candidates[number].several =>
+                        {
+                            let from = &candidates[*candidate];
+                            let element = candidates[number].target;
+                            from.live()
+                                && *offset == 0
+                                && if takes {
+                                    // An owner of a run, moved in whole.
+                                    from.owns() && from.several && from.target == element
+                                } else {
+                                    element.is_some_and(|element| from.starts_run(element))
+                                }
+                        }
+                        Some(ArgumentSource::Kept { .. }) if candidates[number].several => false,
                         // What takes an owner is passed a whole one.
                         Some(ArgumentSource::Candidate { candidate, offset }) if takes => {
                             let from = &candidates[*candidate];
                             from.live()
                                 && from.owns()
+                                && !from.several
                                 && *offset == 0
                                 && from.target == candidates[number].target
                         }
@@ -407,10 +496,12 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             }
             let function = candidates[number].function;
             let candidate = &candidates[number];
-            let mutable = candidate
-                .uses
-                .iter()
-                .any(|u| matches!(u, PointerUse::Write { .. }));
+            let mutable = candidate.uses.iter().any(|u| {
+                matches!(
+                    u,
+                    PointerUse::Write { .. } | PointerUse::ElementWrite { .. }
+                )
+            });
             let tested = candidate
                 .uses
                 .iter()
@@ -544,6 +635,16 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 }
             }
         }
+        // What is resized always holds a run: one that may hold nothing
+        // would be given one by the call, which a resize does not do.
+        for candidate in &mut candidates {
+            if candidate.live()
+                && candidate.nullable
+                && candidate.uses.contains(&PointerUse::Resize)
+            {
+                fell |= candidate.kill(FallbackReason::Assigned);
+            }
+        }
         if !fell {
             break;
         }
@@ -600,6 +701,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         let (true, Some(target)) = (candidate.live(), candidate.target) else {
             continue;
         };
+        let target = if candidate.several {
+            run(program, target)
+        } else {
+            target
+        };
         types[number] = Some(access(program, target, hold, candidate.nullable));
     }
     // What each function that gives an owner returns.
@@ -607,6 +713,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .into_iter()
         .map(|(name, target)| {
             let nullable = nullable_givers.contains(&name);
+            let target = if gives_run(program, &candidates, &facts, &name) {
+                run(program, target)
+            } else {
+                target
+            };
             (name, access(program, target, Hold::Owned, nullable))
         })
         .collect();
@@ -772,6 +883,11 @@ fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) ->
             names.insert(name.clone());
         }
     }
+    for (name, (origin, _, _)) in &facts[candidate.function].walked {
+        if family.contains(origin) {
+            names.insert(name.clone());
+        }
+    }
     names
 }
 
@@ -815,6 +931,15 @@ fn givers(
         }) else {
             continue;
         };
+        // One value or a run of them: the same from every `Return`.
+        let several = gives_run(program, candidates, facts, &function.name);
+        let agreed = facts[index].returns.iter().all(|source| match source {
+            ReturnSource::Owner(owner) => candidates[*owner].several == several,
+            _ => true,
+        });
+        if !agreed {
+            continue;
+        }
         let calls: usize = facts
             .iter()
             .filter_map(|of| of.called.get(&function.name))
@@ -825,11 +950,34 @@ fn givers(
                 matches!(&c.kind, CandidateKind::Owner { giver: Some(g) } if *g == function.name)
             })
             .collect();
-        if bound.len() == calls && bound.iter().all(|c| c.live() && c.target == Some(target)) {
+        if bound.len() == calls
+            && bound
+                .iter()
+                .all(|c| c.live() && c.target == Some(target) && c.several == several)
+        {
             giving.insert(function.name.clone(), target);
         }
     }
     giving
+}
+
+/// Whether the function `name` returns an owner of a run: one of its
+/// `Return`s names an owner of its own that holds one.
+fn gives_run(
+    program: &Program,
+    candidates: &[Candidate],
+    facts: &[FunctionFacts],
+    name: &str,
+) -> bool {
+    program
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .is_some_and(|index| {
+            facts[index].returns.iter().any(
+                |source| matches!(source, ReturnSource::Owner(owner) if candidates[*owner].several),
+            )
+        })
 }
 
 /// Those of the functions that give an owner (`giving`) which may give
@@ -901,8 +1049,34 @@ fn refuted(
             return Some(FallbackReason::SharedVariable);
         }
     }
+    // What it reaches the elements of, when it reaches a run: its target
+    // for a parameter, and for the address of an array the elements.
+    let parameter_of_run =
+        candidate.several && !matches!(candidate.kind, CandidateKind::Local { .. });
+    let element = match (&candidate.kind, &candidate.spans) {
+        (CandidateKind::Local { .. }, Some((_, element))) => Some(*element),
+        (CandidateKind::Local { .. }, None) => None,
+        _ if candidate.several => Some(target),
+        _ => None,
+    };
+    let size = program.layout(target).map_or(0, |layout| layout.size);
     for pointer_use in &candidate.uses {
         match pointer_use {
+            // Of a run, a constant number of bytes on is in the element
+            // that many sizes on.
+            PointerUse::Read { offset, value_type } if parameter_of_run => {
+                if size == 0 || resolve(program, target, *offset % size, *value_type).is_none() {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
+            PointerUse::Write { offset, value_type } if parameter_of_run => {
+                let found = value_type
+                    .filter(|_| size > 0)
+                    .and_then(|ty| resolve(program, target, *offset % size, ty));
+                if found.is_none() {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
             PointerUse::Read { offset, value_type } => {
                 if resolve(program, target, *offset, *value_type).is_none() {
                     return Some(FallbackReason::OutsideTarget);
@@ -914,6 +1088,56 @@ fn refuted(
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
+            PointerUse::ElementRead {
+                scale,
+                offset,
+                value_type,
+            } => {
+                let found =
+                    element.and_then(|of| element_part(program, of, *scale, *offset, *value_type));
+                if found.is_none() {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
+            PointerUse::ElementWrite {
+                scale,
+                offset,
+                value_type,
+            } => {
+                let found = element.zip(*value_type).and_then(|(of, value_type)| {
+                    element_part(program, of, *scale, *offset, value_type)
+                });
+                if found.is_none() {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
+            PointerUse::Walked { scale, offset } => {
+                let size = element
+                    .and_then(|of| program.layout(of))
+                    .map(|layout| layout.size);
+                if size != Some(*scale) || *offset >= *scale {
+                    return Some(FallbackReason::OutsideTarget);
+                }
+            }
+            // A run is passed on whole, to what takes a run.
+            PointerUse::Pass {
+                callee,
+                index,
+                offset,
+                ..
+            } if parameter_of_run => {
+                // Lent, or moved by what owns it into what takes it.
+                let whole = parameter(parameters, callee, *index).is_some_and(|to| {
+                    let to = &candidates[to];
+                    to.live()
+                        && to.several
+                        && to.target == Some(target)
+                        && (!to.takes || candidate.owns())
+                });
+                if !whole || *offset != 0 {
+                    return Some(FallbackReason::Escapes);
+                }
+            }
             PointerUse::Pass {
                 callee,
                 index,
@@ -923,10 +1147,23 @@ fn refuted(
                 let Some(to) = parameter(parameters, callee, *index) else {
                     return Some(FallbackReason::Escapes);
                 };
+                // What takes a run is given what starts one.
+                if candidates[to].several && candidates[to].live() && !candidates[to].takes {
+                    let starts = *offset == 0
+                        && candidates[to]
+                            .target
+                            .is_some_and(|element| candidate.starts_run(element));
+                    let lent = local.is_some() && !candidates[to].leaks;
+                    if starts || lent {
+                        continue;
+                    }
+                    return Some(FallbackReason::Escapes);
+                }
                 // A parameter that takes an owner is passed a whole one,
                 // by what holds it.
                 if candidates[to].takes {
                     let whole = candidates[to].live()
+                        && !candidates[to].several
                         && candidate.owns()
                         && *offset == 0
                         && candidates[to].target == Some(target);
@@ -952,6 +1189,7 @@ fn refuted(
                 field,
                 through,
             } if candidate.owns()
+                && !candidate.several
                 && through.is_none_or(|through| candidates[through].live())
                 && claims
                     .fields
@@ -968,11 +1206,43 @@ fn refuted(
                 if giving.contains_key(&program.functions[candidate.function].name) => {}
             PointerUse::Returned => return Some(FallbackReason::Escapes),
             PointerUse::Release => return Some(FallbackReason::Escapes),
-            PointerUse::Assigned => return Some(FallbackReason::Assigned),
+            // The owner of a run holds the run still, with another count
+            // of elements.
+            PointerUse::Resize if candidate.owns() && candidate.several => {}
+            PointerUse::Resize | PointerUse::Assigned => return Some(FallbackReason::Assigned),
             PointerUse::Escape => return Some(FallbackReason::Escapes),
         }
     }
     None
+}
+
+/// The type of a run of `element`s, defined once in `program`.
+fn run(program: &mut Program, element: ValueType) -> ValueType {
+    let wanted = TypeDefinition::Run { element };
+    let index = match program.types.iter().position(|t| *t == wanted) {
+        Some(index) => index,
+        None => {
+            program.types.push(wanted);
+            program.types.len() - 1
+        }
+    };
+    ValueType::Aggregate(TypeId(index as u32))
+}
+
+/// The part of an element of a run of `element`s that starts `offset`
+/// bytes into it and is exactly a `wanted`, when each step of the index
+/// moves by `scale` bytes: the size of an element.
+fn element_part(
+    program: &Program,
+    element: ValueType,
+    scale: u64,
+    offset: u64,
+    wanted: ValueType,
+) -> Option<Vec<Projection>> {
+    let size = program.layout(element)?.size;
+    (size == scale && offset < size)
+        .then(|| resolve(program, element, offset, wanted))
+        .flatten()
 }
 
 /// The reference type for an access, defined once in `program`.
@@ -1244,6 +1514,7 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => vec![value, count],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter().collect(),
         K::CallAddress {
@@ -1272,6 +1543,7 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Length { value, .. } => vec![value],
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => vec![value, count],
         K::Index { value, index } => vec![value, index],
         K::Call { arguments, .. } => arguments.iter_mut().collect(),
         K::CallAddress {

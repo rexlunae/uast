@@ -50,9 +50,10 @@ impl Program {
                 (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => fields
                     .iter()
                     .any(|field| holds(program, field.value_type, depth)),
-                (ValueType::Aggregate(_), Some(TypeDefinition::Array { element, .. })) => {
-                    holds(program, *element, depth)
-                }
+                (
+                    ValueType::Aggregate(_),
+                    Some(TypeDefinition::Array { element, .. } | TypeDefinition::Run { element }),
+                ) => holds(program, *element, depth),
                 _ => false,
             }
         }
@@ -172,7 +173,9 @@ impl Program {
                     }
                     TypeDefinition::Object { .. }
                     | TypeDefinition::List { .. }
-                    | TypeDefinition::Access { .. } => None,
+                    | TypeDefinition::Access { .. }
+                    // How many elements a run has is not in its type.
+                    | TypeDefinition::Run { .. } => None,
                 }
             }
         }

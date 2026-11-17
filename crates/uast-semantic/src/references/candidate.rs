@@ -1,5 +1,5 @@
 use super::{CandidateKind, PointerUse};
-use crate::{FallbackReason, ValueType};
+use crate::{FallbackReason, Place, ValueType};
 
 /// A pointer that is a reference to one value unless a use of it says
 /// otherwise.
@@ -30,6 +30,13 @@ pub(crate) struct Candidate {
     /// passed, itself or by passing it on to one that does, so that a call
     /// moves an owner into it.
     pub(crate) takes: bool,
+    /// Whether it reaches several values one after another, a run, and
+    /// not one: it is indexed, or passed on to where it is.
+    pub(crate) several: bool,
+    /// For the address of an array, or of the first element of one: the
+    /// array, and the type of its elements. The elements are a run the
+    /// address is the start of.
+    pub(crate) spans: Option<(Place, ValueType)>,
 }
 
 impl Candidate {
@@ -49,6 +56,28 @@ impl Candidate {
 
     pub(crate) fn live(&self) -> bool {
         self.dead.is_none()
+    }
+
+    /// Whether a reference to a run of `element`s may be given what this
+    /// reaches, as it stands: the run starts where this points, and is the
+    /// whole of what this points into. That is so of a run with the same
+    /// elements, of the address of an array of them or of its first
+    /// element, of the address of one of them that is no element of an
+    /// array (a run of one), and of the owner of one or of a run of them. It is not so of the
+    /// address of an element further into an array, which has elements
+    /// before it that such a run would not have.
+    pub(crate) fn starts_run(&self, element: ValueType) -> bool {
+        match &self.kind {
+            CandidateKind::Parameter { .. } => self.several && self.target == Some(element),
+            CandidateKind::Owner { .. } => self.target == Some(element),
+            CandidateKind::Local { place } => match &self.spans {
+                Some((_, of)) => *of == element,
+                None => {
+                    self.target == Some(element)
+                        && !matches!(place.path.last(), Some(crate::Projection::Index(_)))
+                }
+            },
+        }
     }
 
     /// The variable a local candidate is the address of.

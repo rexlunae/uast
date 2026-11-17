@@ -42,7 +42,8 @@ impl Names {
                 }
                 TypeDefinition::Array { .. }
                 | TypeDefinition::List { .. }
-                | TypeDefinition::Access { .. } => None,
+                | TypeDefinition::Access { .. }
+                | TypeDefinition::Run { .. } => None,
             });
         }
         let mut used: HashSet<String> = HashSet::new();
@@ -201,6 +202,11 @@ impl Lowerer<'_> {
                     tok("]"),
                 ],
             ),
+            // `[T]`, which only a reference reaches.
+            TypeDefinition::Run { element } => S::node(
+                "array_type",
+                vec![tok("["), self.ty(*element)?.at("element"), tok("]")],
+            ),
             TypeDefinition::Object { .. }
             | TypeDefinition::List { .. }
             | TypeDefinition::Access { .. } => {
@@ -343,10 +349,13 @@ impl Lowerer<'_> {
         {
             return Ok((ValueType::Fixed { bits, signedness }, u64::from(lanes)));
         }
-        if let ValueType::Aggregate(id) = ty
-            && let TypeDefinition::Array { element, length } = self.definition(id)?
-        {
-            return Ok((*element, *length));
+        if let ValueType::Aggregate(id) = ty {
+            match self.definition(id)? {
+                TypeDefinition::Array { element, length } => return Ok((*element, *length)),
+                // As many as the run has.
+                TypeDefinition::Run { element } => return Ok((*element, u64::MAX)),
+                _ => {}
+            }
         }
         bail!("{ty:?} is not an array")
     }
@@ -488,6 +497,17 @@ impl Lowerer<'_> {
             } = self.definition(id)?
         {
             return Ok(Some((*target, *hold, *nullable)));
+        }
+        Ok(None)
+    }
+
+    /// The element type of the run `ty` reaches, when it is a reference to
+    /// an access whose target is a run.
+    pub(crate) fn run_of(&self, ty: ValueType) -> Result<Option<ValueType>> {
+        if let Some((ValueType::Aggregate(id), _, _)) = self.access(ty)?
+            && let TypeDefinition::Run { element } = self.definition(id)?
+        {
+            return Ok(Some(*element));
         }
         Ok(None)
     }
@@ -816,6 +836,48 @@ impl Lowerer<'_> {
                 }
             }
             K::Zero(ty) => self.zero(*ty)?,
+            K::Repeat { .. } => bail!("a run is made only where an owner takes it"),
+            // `v.resize(count as usize, value)`.
+            K::Resize {
+                place,
+                count,
+                value,
+            } => {
+                let (owner, _, ty) = self.place(place, e.span)?;
+                let Some(element) = self.run_of(ty)? else {
+                    bail!("{ty:?} is not an owner of a run");
+                };
+                let each = match &value.kind {
+                    K::Zero(ty) => match self.plain_zero(*ty)? {
+                        Some(zero) => zero,
+                        None => self.expression(value)?,
+                    },
+                    _ => self.expression(value)?,
+                };
+                if self.program.holds_owner(element) {
+                    // An element that holds an owner is made anew for
+                    // each place.
+                    let count = self.index(count)?;
+                    method(
+                        owner,
+                        "resize_with",
+                        vec![
+                            count,
+                            S::node(
+                                "closure_expression",
+                                vec![
+                                    S::node("closure_parameters", vec![tok("|"), tok("|")])
+                                        .at("parameters"),
+                                    each.at("body"),
+                                ],
+                            ),
+                        ],
+                    )
+                } else {
+                    let count = self.index(count)?;
+                    method(owner, "resize", vec![count, each])
+                }
+            }
             K::Target { reference } => {
                 let ty = self.type_of(reference)?;
                 let Some((_, _, nullable)) = self.access(ty)? else {
@@ -843,9 +905,50 @@ impl Lowerer<'_> {
                         Some(zero) => zero,
                         None => self.expression(value)?,
                     },
+                    // Made below, element by element.
+                    K::Repeat { .. } => S::leaf("identifier", "_"),
                     _ => self.expression(value)?,
                 };
-                let owner = call(scoped(&["Box", "new"]), vec![made]);
+                let owner = match &value.kind {
+                    // A run of so many of one value: a `Vec` of them.
+                    K::Repeat {
+                        value: each, count, ..
+                    } => {
+                        let each = match &each.kind {
+                            K::Zero(ty) => match self.plain_zero(*ty)? {
+                                Some(zero) => zero,
+                                None => self.expression(each)?,
+                            },
+                            _ => self.expression(each)?,
+                        };
+                        let element = self.type_of(value).and_then(|run| self.element_type(run));
+                        let made = match element {
+                            // An element that holds an owner is made
+                            // anew for each place.
+                            Ok((element, _)) if self.program.holds_owner(element) => method(
+                                call(
+                                    scoped(&["core", "iter", "repeat_with"]),
+                                    vec![S::node(
+                                        "closure_expression",
+                                        vec![
+                                            S::node("closure_parameters", vec![tok("|"), tok("|")])
+                                                .at("parameters"),
+                                            each.at("body"),
+                                        ],
+                                    )],
+                                ),
+                                "take",
+                                vec![self.index(count)?],
+                            ),
+                            _ => call(
+                                scoped(&["core", "iter", "repeat_n"]),
+                                vec![each, self.index(count)?],
+                            ),
+                        };
+                        call(scoped(&["Vec", "from_iter"]), vec![made])
+                    }
+                    _ => call(scoped(&["Box", "new"]), vec![made]),
+                };
                 if nullable {
                     call(S::leaf("identifier", "Some"), vec![owner])
                 } else {
@@ -879,7 +982,7 @@ impl Lowerer<'_> {
                         (_, true) => method(from, "as_deref_mut", vec![]),
                     });
                 }
-                let (target, unchecked, _) = self.place(place, e.span)?;
+                let (target, unchecked, lent) = self.place(place, e.span)?;
                 if unchecked {
                     bail!(
                         "a reference to `{}`, a global or a part of a union, which Rust does \
@@ -887,12 +990,38 @@ impl Lowerer<'_> {
                         place.root
                     );
                 }
-                let mut children = vec![tok("&")];
-                if mutable {
-                    children.push(S::leaf("mutable_specifier", "mut"));
-                }
-                children.push(target.at("value"));
-                let borrow = S::node("reference_expression", children);
+                let reference = |of: S| {
+                    let mut children = vec![tok("&")];
+                    if mutable {
+                        children.push(S::leaf("mutable_specifier", "mut"));
+                    }
+                    children.push(of.at("value"));
+                    S::node("reference_expression", children)
+                };
+                let borrow = match self.run_of(*value_type)? {
+                    // The elements of an array, as a run: `&a[..]`.
+                    Some(_) if matches!(self.element_type(lent), Ok((_, length)) if length != u64::MAX) => {
+                        reference(S::node(
+                            "index_expression",
+                            vec![
+                                operand(target),
+                                tok("["),
+                                S::node("range_expression", vec![tok("..")]),
+                                tok("]"),
+                            ],
+                        ))
+                    }
+                    // One value, as a run of one.
+                    Some(element) if lent == element => call(
+                        scoped(&[
+                            "core",
+                            "slice",
+                            if mutable { "from_mut" } else { "from_ref" },
+                        ]),
+                        vec![reference(target)],
+                    ),
+                    _ => reference(target),
+                };
                 if nullable {
                     call(S::leaf("identifier", "Some"), vec![borrow])
                 } else {
@@ -945,6 +1074,12 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Array { elements, .. } => elements.iter().any(|(_, v)| mentions(v, name)),
         K::Target { reference } => mentions(reference, name),
         K::Own { value, .. } => mentions(value, name),
+        K::Repeat { value, count, .. } => mentions(value, name) || mentions(count, name),
+        K::Resize {
+            place,
+            value,
+            count,
+        } => place.root == name || mentions(value, name) || mentions(count, name),
         K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
             place.root == name
                 || place.path.iter().any(|step| match step {

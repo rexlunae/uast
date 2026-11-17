@@ -501,6 +501,53 @@ impl Lowering {
             S::Assert { condition } => S::Assert {
                 condition: self.expression(&condition).0,
             },
+            // The run moves to a block of the new count, which the owner
+            // then holds as it held the old one.
+            S::Evaluate { value } if matches!(value.kind, K::Resize { .. }) => {
+                let span = value.span;
+                let K::Resize {
+                    place,
+                    count,
+                    value: each,
+                } = &value.kind
+                else {
+                    return vec![];
+                };
+                let element = match self.variable(&place.root) {
+                    Some(Variable::Value(ty)) if place.path.is_empty() => {
+                        match self.access_target(ty) {
+                            Some(ValueType::Aggregate(id)) => match self.shape.definition(id) {
+                                Some(TypeDefinition::Run { element }) => Some(*element),
+                                _ => None,
+                            },
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(element) = element else {
+                    return vec![S::Evaluate {
+                        value: unsupported("a resize of what is not an owner of a run", span),
+                    }];
+                };
+                let held = name(&self.runtime(&place.root), span);
+                let (count, _, _) = self.expression(count);
+                let (each, _, _) = self.expression(each);
+                let (size, align) = self.layout(element);
+                let kind = match self.scalar(element) {
+                    Some(kind) => kind.name(),
+                    None => format!("c{size}"),
+                };
+                S::Assign {
+                    name: self.runtime(&place.root),
+                    value: call(
+                        O::Resize,
+                        vec![held, count, int(size), int(align), string(&kind), each],
+                        span,
+                    ),
+                    span,
+                }
+            }
             // A move evaluated for nothing ends the life of the owner, so
             // its block goes with it, there and not when its frame ends.
             S::Evaluate { value } if is_release(&value) => {
@@ -785,6 +832,16 @@ impl Lowering {
                 let offset = binary(BinaryOp::Multiply, checked, int(size), span);
                 Some((add(address, offset, span), element))
             }
+            // A run starts where its reference says, and has the elements
+            // that lie in the block it starts in.
+            (TypeDefinition::Run { element }, Projection::Index(index)) => {
+                let (index, _, _) = self.expression(index);
+                let (size, _) = self.layout(element);
+                Some((
+                    call(O::Element, vec![address, index, int(size)], span),
+                    element,
+                ))
+            }
             _ => None,
         }
     }
@@ -1054,6 +1111,51 @@ impl Lowering {
             // ends with the owner's scope, unless the owner is moved out
             // to a caller (`Return` keeps it) or into a call (the function
             // called adopts it) or released first.
+            // A new run is one block of its elements, held as any new
+            // value an owner holds is.
+            K::Own { value, value_type } if matches!(value.kind, K::Repeat { .. }) => {
+                let K::Repeat {
+                    value: each,
+                    count,
+                    value_type: run,
+                } = &value.kind
+                else {
+                    return (unsupported("a run", span), None, false);
+                };
+                let element = match run {
+                    ValueType::Aggregate(id) => match self.shape.definition(*id) {
+                        Some(TypeDefinition::Run { element }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(element) = element else {
+                    return (unsupported("a run of no element type", span), None, false);
+                };
+                // The value first, then the count, as the two are written.
+                let (each, _, _) = self.expression(each);
+                let (count, _, _) = self.expression(count);
+                let (size, align) = self.layout(element);
+                let kind = match self.scalar(element) {
+                    Some(kind) => kind.name(),
+                    None => format!("c{size}"),
+                };
+                (
+                    call(
+                        O::Repeat,
+                        vec![each, count, int(size), int(align), string(&kind)],
+                        span,
+                    ),
+                    Some(*value_type),
+                    false,
+                )
+            }
+            K::Resize { .. } => (unsupported("a resize used for a value", span), None, false),
+            K::Repeat { .. } => (
+                unsupported("a run made where no owner takes it", span),
+                None,
+                false,
+            ),
             K::Own { value, value_type } => {
                 let (value, _, _) = self.expression(value);
                 match self.access_target(*value_type) {
@@ -1505,6 +1607,10 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Target { reference: value }
         | K::Own { value, .. }
         | K::Assign { value, .. } => each(value),
+        K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
+            each(value);
+            each(count);
+        }
         K::Index { value, index } => {
             each(value);
             each(index);

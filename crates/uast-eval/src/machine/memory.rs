@@ -135,6 +135,42 @@ impl Memory {
         true
     }
 
+    /// Moves the block that starts at `address` to a new one of `size`
+    /// bytes, which what held the old one holds and which holds what the
+    /// old one held: the bytes both have are kept, the rest are zero, and
+    /// the old block ends. Gives the new address and how many bytes were
+    /// kept.
+    pub(crate) fn replace(&mut self, address: u64, size: u64, align: u64) -> Option<(u64, u64)> {
+        let old = self.blocks.get(&address)?.clone();
+        let holder = self.owner.get(&address).copied();
+        let at = self.allocate_lasting(size, align)?;
+        let kept = old.len().min(usize::try_from(size).ok()?);
+        self.blocks.get_mut(&at)?[..kept].copy_from_slice(&old[..kept]);
+        match holder {
+            Some(Holder::Frame(frame)) => {
+                self.owner.insert(at, Holder::Frame(frame));
+                self.frames.get_mut(frame)?.push(at);
+            }
+            Some(Holder::Block(by)) => {
+                self.owner.insert(at, Holder::Block(by));
+                self.held.entry(by).or_default().push(at);
+            }
+            None => {}
+        }
+        // What the old block held goes with its bytes.
+        if let Some(held) = self.held.remove(&address) {
+            for child in &held {
+                if self.owner.get(child) == Some(&Holder::Block(address)) {
+                    self.owner.insert(*child, Holder::Block(at));
+                }
+            }
+            self.held.insert(at, held);
+        }
+        self.owner.remove(&address);
+        self.blocks.remove(&address);
+        Some((at, kept as u64))
+    }
+
     /// Ends the block that starts at `address` when the block `part`
     /// lies in holds it: what an owner written over reached.
     pub(crate) fn release(&mut self, part: u64, address: u64) {
@@ -219,6 +255,15 @@ impl Memory {
             self.frames[frame].push(address);
         }
         true
+    }
+
+    /// Whether the `length` bytes at `address` lie in the live block that
+    /// `start` lies in.
+    pub(crate) fn together(&self, start: u64, address: u64, length: u64) -> bool {
+        match (self.locate(start, 0), self.locate(address, length)) {
+            (Some((one, _)), Some((other, _))) => one == other,
+            _ => false,
+        }
     }
 
     /// The `length` bytes at `address`, when they lie in one live block.

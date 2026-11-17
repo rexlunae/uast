@@ -191,6 +191,34 @@ pub enum ExpressionKind {
         value: Box<Expression>,
         value_type: ValueType,
     },
+    /// A new [`Run`](crate::TypeDefinition::Run) of type `value_type`
+    /// that has `count` elements (a fixed integer, taken as unsigned),
+    /// each the `value`: what an [`Own`](Self::Own) of a run is made
+    /// with, and found nowhere else. `value` is evaluated once, then
+    /// `count`, and the one value is copied to each element; where an
+    /// element holds an owner, which is not copied, `value` is the
+    /// element's [`Zero`](Self::Zero). It is what an allocation of a count
+    /// of elements is in C or Pascal, `new T[n]` in C++, `make([]T, n)`
+    /// in Go and `vec![v; n]` in Rust.
+    Repeat {
+        value: Box<Expression>,
+        count: Box<Expression>,
+        value_type: ValueType,
+    },
+    /// Gives the run the owner in the variable `place` holds `count`
+    /// elements (a fixed integer, taken as unsigned): the first are those
+    /// it had, as many as both counts allow, and each new one is `value`.
+    /// `count` is evaluated once, then `value`, which is copied to each
+    /// new element; where an element holds an owner, `value` is the
+    /// element's [`Zero`](Self::Zero). It gives no value, and is found
+    /// only as what a statement evaluates. It is what growing or shrinking an allocation
+    /// in place is in C, `SetLength` in Pascal, `resize` on a C++ vector
+    /// and on a Rust `Vec`.
+    Resize {
+        place: Place,
+        count: Box<Expression>,
+        value: Box<Expression>,
+    },
     /// The owner the variable `place` holds, taken out of it: the variable
     /// holds nothing after, and is not used again. Evaluated for nothing
     /// else, it ends the life of the value there: what a release is in C

@@ -160,6 +160,70 @@ impl Interpreter {
                 }
                 Value::Int(i128::from(at))
             }
+            O::Resize => {
+                let old = address(self, 0)?;
+                let count = address(self, 1)?;
+                let size = address(self, 2)?;
+                let align = address(self, 3)?;
+                let kind = match values.get(4) {
+                    Some(Value::Str(s)) => s.to_string(),
+                    _ => String::new(),
+                };
+                let each = if kind.starts_with('c') {
+                    let from = address(self, 5)?;
+                    self.bytes(from, size)?
+                } else {
+                    let Some(kind) = Scalar::from_name(&kind) else {
+                        return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
+                    };
+                    let value = values.get(5).cloned().unwrap_or(Value::None);
+                    self.scalar_bytes(kind, &value)?
+                };
+                let moved = count
+                    .checked_mul(size)
+                    .and_then(|total| self.memory.replace(old, total, align));
+                let Some((at, kept)) = moved else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("resizing {old:#x}, which is not the start of a live block"),
+                    ));
+                };
+                if size > 0 && each.iter().any(|byte| *byte != 0) {
+                    for i in kept.div_ceil(size)..count {
+                        self.put(at + i * size, &each)?;
+                    }
+                }
+                Value::Int(i128::from(at))
+            }
+            O::Repeat => {
+                let count = address(self, 1)?;
+                let size = address(self, 2)?;
+                let align = address(self, 3)?;
+                let kind = match values.get(4) {
+                    Some(Value::Str(s)) => s.to_string(),
+                    _ => String::new(),
+                };
+                let each = if kind.starts_with('c') {
+                    let from = address(self, 0)?;
+                    self.bytes(from, size)?
+                } else {
+                    let Some(kind) = Scalar::from_name(&kind) else {
+                        return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
+                    };
+                    let value = values.first().cloned().unwrap_or(Value::None);
+                    self.scalar_bytes(kind, &value)?
+                };
+                let Some(total) = count.checked_mul(size) else {
+                    return Err(self.error(ErrorKind::Memory, "out of addresses"));
+                };
+                let at = self.machine_allocate(total, align)?;
+                if each.iter().any(|byte| *byte != 0) {
+                    for i in 0..count {
+                        self.put(at + i * size, &each)?;
+                    }
+                }
+                Value::Int(i128::from(at))
+            }
             O::Copy => {
                 let to = address(self, 0)?;
                 let from = address(self, 1)?;
@@ -350,6 +414,25 @@ impl Interpreter {
                 self.put(at, &0u64.to_le_bytes())?;
                 self.memory.adopt(held);
                 Value::Int(i128::from(held))
+            }
+            O::Element => {
+                let run = address(self, 0)?;
+                let index = int(self, 1)?;
+                let size = address(self, 2)?;
+                let at = u64::try_from(index)
+                    .ok()
+                    .and_then(|index| index.checked_mul(size))
+                    .and_then(|offset| run.checked_add(offset))
+                    .filter(|at| self.memory.together(run, *at, size));
+                match at {
+                    Some(at) => Value::Int(i128::from(at)),
+                    None => {
+                        return Err(self.error(
+                            ErrorKind::Index,
+                            &format!("index {index} outside the run at {run:#x}"),
+                        ));
+                    }
+                }
             }
             O::Index => {
                 let index = int(self, 0)?;

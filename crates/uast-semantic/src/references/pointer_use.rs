@@ -21,6 +21,22 @@ pub(crate) enum PointerUse {
         offset: u64,
         checked: bool,
     },
+    /// Loads a `value_type` from `offset` bytes into the element at an
+    /// index that is not a constant, each step of which is `scale` bytes.
+    ElementRead {
+        scale: u64,
+        offset: u64,
+        value_type: ValueType,
+    },
+    /// Stores a value of `value_type`, when that is known, there.
+    ElementWrite {
+        scale: u64,
+        offset: u64,
+        value_type: Option<ValueType>,
+    },
+    /// Binds a variable to the address of such an element, `offset` bytes
+    /// in, to load from and store to.
+    Walked { scale: u64, offset: u64 },
     /// Loads or stores a value wider than a byte with its bytes in the
     /// order a variable does not hold them in.
     Reordered,
@@ -42,7 +58,10 @@ pub(crate) enum PointerUse {
     Lend { callee: String, index: usize },
     /// Compares it with the null pointer.
     NullTest,
-    /// Assigns the variable.
+    /// Assigns the variable what a call of a function that resizes gives
+    /// for the memory the variable was the address of.
+    Resize,
+    /// Assigns the variable anything else.
     Assigned,
     /// Anything else.
     Escape,

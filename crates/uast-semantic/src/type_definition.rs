@@ -52,4 +52,17 @@ pub enum TypeDefinition {
         hold: Hold,
         nullable: bool,
     },
+    /// Values of `element`, one after another: as many as the run has,
+    /// which is a matter of the run and not of its type. No variable holds
+    /// a run; it is the `target` of an [`Access`](Self::Access), and a
+    /// reference to that access reaches all of it: the intent of a pointer
+    /// in C, C++ or Pascal that is indexed or moved along an array, of a
+    /// slice in Go, Rust or D, of a span in C++ or C#, and of an open array
+    /// parameter in Pascal or Ada. A [`Projection::Index`](crate::Projection::Index)
+    /// after [`Projection::Target`](crate::Projection::Target) reaches one
+    /// element; an index the run has no element for stops the program. A
+    /// [`Borrow`](crate::ExpressionKind::Borrow) of an array is a
+    /// reference to the run of its elements, and one of a single value a
+    /// reference to a run of one.
+    Run { element: ValueType },
 }

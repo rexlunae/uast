@@ -1191,6 +1191,8 @@ impl<'p> Renderer<'p> {
             | K::Address(_)
             | K::Target { .. }
             | K::Own { .. }
+            | K::Repeat { .. }
+            | K::Resize { .. }
             | K::Move { .. }
             | K::Borrow { .. } => failure(
                 "Unsupported",

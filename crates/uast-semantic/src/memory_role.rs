@@ -13,6 +13,12 @@ pub enum MemoryRole {
     /// Returns the address of fresh memory of `count` times `size` bytes
     /// that nothing else reaches, every byte zero, or null.
     AllocatesZeroed { count: usize, size: usize },
+    /// Ends the memory `pointer` is the address of, which one of the
+    /// allocating functions returned, and returns the address of fresh
+    /// memory of `size` bytes whose first bytes are those the old memory
+    /// held, as many as both have, the rest unspecified; or null. A null
+    /// `pointer` makes it a plain allocation.
+    Resizes { pointer: usize, size: usize },
     /// Ends the life of the memory `pointer` is the address of, which one
     /// of the allocating functions returned; a null `pointer` does nothing.
     Releases { pointer: usize },

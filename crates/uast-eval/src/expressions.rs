@@ -132,6 +132,8 @@ impl Interpreter {
             | K::Address(_)
             | K::Target { .. }
             | K::Own { .. }
+            | K::Repeat { .. }
+            | K::Resize { .. }
             | K::Move { .. }
             | K::Borrow { .. } => {
                 return Err(self.error(

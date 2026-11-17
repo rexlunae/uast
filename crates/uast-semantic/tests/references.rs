@@ -313,11 +313,13 @@ fn a_pointer_that_is_kept_returned_or_computed_with_stays_an_address() {
         ("give", FallbackReason::Escapes),
         ("walk", FallbackReason::Assigned),
         ("bytes", FallbackReason::OutsideTarget),
-        ("beyond", FallbackReason::OutsideTarget),
     ] {
         assert_eq!(reasons(&fallbacks, function), vec![reason], "{function}");
         assert_eq!(reference(&program, function, 0), None, "{function}");
     }
+    // Past its first value, it reaches the next of a run of them.
+    assert_eq!(reasons(&fallbacks, "beyond"), vec![]);
+    assert_eq!(run_of(&program, "beyond", 0), Some((I32, false)));
 }
 
 /// A reference needs every call of its function to be known and to pass
@@ -911,4 +913,485 @@ fn an_owner_that_may_hold_nothing_is_moved_into_a_field() {
         "{:?}",
         body[2]
     );
+}
+
+/// What the parameter at `index` of `function` is when it is a reference
+/// to a run: the element type, and whether it writes.
+fn run_of(program: &Program, function: &str, index: usize) -> Option<(ValueType, bool)> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    let ValueType::Reference(id) = f.parameters[index].value_type else {
+        return None;
+    };
+    let TypeDefinition::Access {
+        target: ValueType::Aggregate(run),
+        hold: Hold::Borrowed { mutable },
+        ..
+    } = program.definition(id)?
+    else {
+        return None;
+    };
+    match program.definition(*run)? {
+        TypeDefinition::Run { element } => Some((*element, *mutable)),
+        _ => None,
+    }
+}
+
+/// A pointer loaded from at an index that is not a constant reaches a
+/// run. Its callers decide whether it is a reference to one: each gives
+/// it the start of an array, or one value that is no element of one. The
+/// rules are those of the program, whatever language it was written in.
+#[test]
+fn an_indexed_pointer_is_a_reference_to_a_run() {
+    let cells = ValueType::Aggregate(TypeId(0));
+    let i64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Signed,
+    };
+    // `fn nth(p, i) -> i32 { return p[i] }`, each step `scale` bytes.
+    let nth = |scale: i64| {
+        function(
+            "nth",
+            &[("p", POINTER), ("i", i64_)],
+            I32,
+            vec![ret(load(
+                I32,
+                add(
+                    name("p"),
+                    binary(BinaryOp::Multiply, name("i"), int(scale, 64)),
+                ),
+            ))],
+        )
+    };
+    // `fn main() -> i32 { let xs = [0; 4]; let x = 0; let p = <given>;
+    // return nth(p, 1) }`.
+    let run = |nth: Function, given: Expression, exported: &[&str]| {
+        let mut program = Program {
+            functions: vec![
+                nth,
+                function(
+                    "main",
+                    &[],
+                    I32,
+                    vec![
+                        bind("xs", cells, e(ExpressionKind::Zero(cells))),
+                        bind("x", I32, int(0, 32)),
+                        bind("p", POINTER, given),
+                        ret(call("nth", vec![name("p"), int(1, 64)])),
+                    ],
+                ),
+            ],
+            types: vec![TypeDefinition::Array {
+                element: I32,
+                length: 4,
+            }],
+            ..Program::default()
+        };
+        program
+            .claims
+            .targets
+            .insert("nth".into(), vec![Some(I32), None]);
+        program.claims.exported = exported.iter().map(|n| n.to_string()).collect();
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+    let of = |path: Vec<Projection>| {
+        e(ExpressionKind::Address(Place {
+            root: "xs".into(),
+            path,
+        }))
+    };
+    let lent = |program: &Program| {
+        let Some(Statement::Return { value }) = program.functions[1].body.last() else {
+            panic!("a return");
+        };
+        let ExpressionKind::Call { arguments, .. } = &value.kind else {
+            panic!("a call");
+        };
+        let ExpressionKind::Borrow { place, .. } = &arguments[0].kind else {
+            panic!("a borrow: {:?}", arguments[0]);
+        };
+        place.clone()
+    };
+    let whole = Place {
+        root: "xs".into(),
+        path: vec![],
+    };
+
+    // The array, and the address of its first element: its elements.
+    for given in [of(vec![]), of(vec![Projection::Index(int(0, 64))])] {
+        let (program, fallbacks) = run(nth(4), given, &[]);
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(run_of(&program, "nth", 0), Some((I32, false)));
+        assert_eq!(lent(&program), whole);
+        // The load is a read of the element at the index.
+        let Statement::Return { value } = &program.functions[0].body[0] else {
+            panic!("a return");
+        };
+        assert!(
+            matches!(&value.kind, ExpressionKind::Index { value, index }
+                if matches!(value.kind, ExpressionKind::Target { .. })
+                    && matches!(&index.kind, ExpressionKind::Name(n) if n == "i")),
+            "{value:?}"
+        );
+    }
+
+    // One value: a run of one.
+    let (program, fallbacks) = run(nth(4), address("x"), &[]);
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(run_of(&program, "nth", 0), Some((I32, false)));
+    assert_eq!(lent(&program).root, "x");
+
+    // An element further in has elements before it, which a run starting
+    // there would not have.
+    let (program, fallbacks) = run(nth(4), of(vec![Projection::Index(int(1, 64))]), &[]);
+    assert_eq!(
+        reasons(&fallbacks, "nth"),
+        vec![FallbackReason::CallerAddress]
+    );
+    assert_eq!(run_of(&program, "nth", 0), None);
+
+    // A caller that is not seen gives an address with no count.
+    let (program, fallbacks) = run(nth(4), of(vec![]), &["nth"]);
+    assert_eq!(reasons(&fallbacks, "nth"), vec![FallbackReason::Uncounted]);
+    assert_eq!(run_of(&program, "nth", 0), None);
+
+    // Steps that are not the size of an element reach no element.
+    let (program, fallbacks) = run(nth(2), of(vec![]), &[]);
+    assert_eq!(
+        reasons(&fallbacks, "nth"),
+        vec![FallbackReason::OutsideTarget]
+    );
+    assert_eq!(run_of(&program, "nth", 0), None);
+
+    // The address of an element, kept as an address.
+    let keeping = function(
+        "nth",
+        &[("p", POINTER), ("i", i64_)],
+        I32,
+        vec![
+            bind(
+                "q",
+                POINTER,
+                add(name("p"), binary(BinaryOp::Multiply, name("i"), int(4, 64))),
+            ),
+            bind("r", POINTER, name("q")),
+            ret(load(I32, name("r"))),
+        ],
+    );
+    let (program, fallbacks) = run(keeping, of(vec![]), &[]);
+    assert_eq!(reasons(&fallbacks, "nth"), vec![FallbackReason::Escapes]);
+    assert_eq!(run_of(&program, "nth", 0), None);
+}
+
+/// Memory asked for by a count of bytes that is not one value's holds a
+/// run of values: the variable bound to it owns the run, made with as
+/// many elements as the bytes hold. The functions that allocate and
+/// release are whichever the program's language has, by their roles.
+#[test]
+fn an_allocation_of_a_count_of_values_owns_a_run() {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let wide = |value: u64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: value.to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let second = || load(I32, add(name("v"), int(4, 64)));
+    let inferred = |end: Vec<Statement>| {
+        let mut body = vec![
+            bind(
+                "v",
+                POINTER,
+                call(
+                    "obtain",
+                    vec![binary(BinaryOp::Multiply, name("n"), wide(4))],
+                ),
+            ),
+            store(
+                add(name("v"), binary(BinaryOp::Multiply, name("i"), wide(4))),
+                int(9, 32),
+            ),
+        ];
+        body.extend(end);
+        let declared = |n: &str, parameter: ValueType, returns: ValueType| Declaration {
+            name: n.into(),
+            parameters: vec![Parameter::new("a", parameter, Span::EMPTY)],
+            return_type: returns,
+            span: Span::EMPTY,
+            kind: DeclarationKind::Function,
+        };
+        let mut program = Program {
+            functions: vec![function("f", &[("n", u64_), ("i", u64_)], I32, body)],
+            declarations: vec![
+                declared("obtain", u64_, POINTER),
+                declared("dispose", POINTER, ValueType::Unit),
+            ],
+            ..Program::default()
+        };
+        program
+            .claims
+            .locals
+            .entry("f".into())
+            .or_default()
+            .insert("v".into(), I32);
+        program
+            .claims
+            .roles
+            .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+        program
+            .claims
+            .roles
+            .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+
+    let (program, fallbacks) = inferred(vec![
+        bind("r", I32, second()),
+        evaluate(call("dispose", vec![name("v")])),
+        ret(name("r")),
+    ]);
+    assert_eq!(fallbacks, vec![]);
+    let body = &program.functions[0].body;
+    let Statement::Let {
+        value_type: Some(ValueType::Reference(owner)),
+        value,
+        ..
+    } = &body[0]
+    else {
+        panic!("an owner: {:?}", body[0]);
+    };
+    let Some(TypeDefinition::Access {
+        target: ValueType::Aggregate(run),
+        hold: Hold::Owned,
+        nullable: false,
+    }) = program.definition(*owner)
+    else {
+        panic!("an owner of a run: {:?}", program.definition(*owner));
+    };
+    assert_eq!(
+        program.definition(*run),
+        Some(&TypeDefinition::Run { element: I32 })
+    );
+    // As many as the bytes asked for hold: `(n * 4) / 4`.
+    let ExpressionKind::Own { value: made, .. } = &value.kind else {
+        panic!("a new value: {value:?}");
+    };
+    let ExpressionKind::Repeat {
+        value: each, count, ..
+    } = &made.kind
+    else {
+        panic!("a run: {made:?}");
+    };
+    assert_eq!(each.kind, ExpressionKind::Zero(I32));
+    assert!(
+        matches!(&count.kind, ExpressionKind::Binary { op: BinaryOp::Divide, left, right }
+            if matches!(&left.kind, ExpressionKind::Convert { value, .. }
+                if matches!(value.kind, ExpressionKind::Binary { op: BinaryOp::Multiply, .. }))
+                && right.kind == wide(4).kind),
+        "{count:?}"
+    );
+    // The store is a write of the element at the index, and the release
+    // ends the owner.
+    assert!(
+        matches!(&body[1], Statement::Set { place, .. }
+            if place.root == "v"
+                && matches!(&place.path[..], [Projection::Target, Projection::Index(index)]
+                    if matches!(&index.kind, ExpressionKind::Name(n) if n == "i"))),
+        "{:?}",
+        body[1]
+    );
+    assert!(
+        matches!(&body[3], Statement::Evaluate { value } if matches!(value.kind, ExpressionKind::Move { .. })),
+        "{:?}",
+        body[3]
+    );
+
+    // Read after it is released: the release is not its last use.
+    let (program, fallbacks) = inferred(vec![
+        evaluate(call("dispose", vec![name("v")])),
+        ret(second()),
+    ]);
+    assert_eq!(reasons(&fallbacks, "f"), vec![FallbackReason::Released]);
+    assert_eq!(
+        program.functions[0].body[0],
+        bind(
+            "v",
+            POINTER,
+            call(
+                "obtain",
+                vec![binary(BinaryOp::Multiply, name("n"), wide(4))],
+            ),
+        )
+    );
+}
+
+/// An owner of a run assigned what the function that resizes gives for
+/// its own memory holds the run still, with another count of elements:
+/// the assignment is a resize of the run where it is. The function is
+/// whichever the program's language has, by its role, and takes its
+/// arguments in whatever order it does.
+#[test]
+fn a_resized_allocation_resizes_the_run_it_owns() {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let wide = |value: u64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: value.to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    let enlarged = || {
+        assign(
+            "v",
+            call(
+                "enlarge",
+                vec![binary(BinaryOp::Multiply, name("m"), wide(4)), name("v")],
+            ),
+        )
+    };
+    let written = || {
+        store(
+            add(name("v"), binary(BinaryOp::Multiply, name("i"), wide(4))),
+            int(9, 32),
+        )
+    };
+    let ended = || {
+        vec![
+            bind("r", I32, load(I32, add(name("v"), int(4, 64)))),
+            evaluate(call("dispose", vec![name("v")])),
+            ret(name("r")),
+        ]
+    };
+    let inferred = |bytes: Expression, rest: Vec<Statement>| {
+        let mut body = vec![bind("v", POINTER, call("obtain", vec![bytes]))];
+        body.extend(rest);
+        let declared = |n: &str, parameters: &[ValueType], returns: ValueType| Declaration {
+            name: n.into(),
+            parameters: parameters
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| Parameter::new(format!("a{index}"), *ty, Span::EMPTY))
+                .collect(),
+            return_type: returns,
+            span: Span::EMPTY,
+            kind: DeclarationKind::Function,
+        };
+        let mut program = Program {
+            functions: vec![function(
+                "f",
+                &[("n", u64_), ("m", u64_), ("i", u64_)],
+                I32,
+                body,
+            )],
+            declarations: vec![
+                declared("obtain", &[u64_], POINTER),
+                declared("enlarge", &[u64_, POINTER], POINTER),
+                declared("dispose", &[POINTER], ValueType::Unit),
+            ],
+            ..Program::default()
+        };
+        program
+            .claims
+            .locals
+            .entry("f".into())
+            .or_default()
+            .insert("v".into(), I32);
+        for (function, role) in [
+            ("obtain", MemoryRole::Allocates { size: 0 }),
+            (
+                "enlarge",
+                MemoryRole::Resizes {
+                    pointer: 1,
+                    size: 0,
+                },
+            ),
+            ("dispose", MemoryRole::Releases { pointer: 0 }),
+        ] {
+            program.claims.roles.insert(function.into(), role);
+        }
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        (program, fallbacks)
+    };
+    let several = || binary(BinaryOp::Multiply, name("n"), wide(4));
+
+    let mut rest = vec![enlarged(), written()];
+    rest.extend(ended());
+    let (program, fallbacks) = inferred(several(), rest);
+    assert_eq!(fallbacks, vec![]);
+    let body = &program.functions[0].body;
+    let Statement::Evaluate { value } = &body[1] else {
+        panic!("a resize: {:?}", body[1]);
+    };
+    let ExpressionKind::Resize {
+        place,
+        count,
+        value: each,
+    } = &value.kind
+    else {
+        panic!("a resize: {value:?}");
+    };
+    assert_eq!((place.root.as_str(), place.path.len()), ("v", 0));
+    assert_eq!(each.kind, ExpressionKind::Zero(I32));
+    // As many as the bytes asked for hold: `(m * 4) / 4`.
+    assert!(
+        matches!(&count.kind, ExpressionKind::Binary { op: BinaryOp::Divide, left, right }
+            if matches!(&left.kind, ExpressionKind::Convert { value, .. }
+                if matches!(&value.kind, ExpressionKind::Binary { op: BinaryOp::Multiply, left, .. }
+                    if matches!(&left.kind, ExpressionKind::Name(n) if n == "m")))
+                && right.kind == wide(4).kind),
+        "{count:?}"
+    );
+    assert!(
+        matches!(&body[2], Statement::Set { place, .. } if place.root == "v"),
+        "{:?}",
+        body[2]
+    );
+
+    // Room for one value is an owner of one, which has no count to change.
+    let mut rest = vec![enlarged()];
+    rest.extend(ended());
+    let (program, fallbacks) = inferred(wide(4), rest);
+    assert_eq!(reasons(&fallbacks, "f"), vec![FallbackReason::Assigned]);
+    assert_eq!(program.functions[0].body[1], enlarged());
+
+    // Assigned anything else as well, it does not hold one run throughout.
+    let mut rest = vec![
+        enlarged(),
+        assign("v", call("obtain", vec![wide(8)])),
+        written(),
+    ];
+    rest.extend(ended());
+    let (program, _) = inferred(several(), rest);
+    assert_eq!(program.functions[0].body[1], enlarged());
+    assert_eq!(program.functions[0].body[3], written());
+
+    // Resized once it is released: the release is not its last use.
+    let (_, fallbacks) = inferred(
+        several(),
+        vec![
+            evaluate(call("dispose", vec![name("v")])),
+            enlarged(),
+            ret(int(0, 32)),
+        ],
+    );
+    assert_eq!(reasons(&fallbacks, "f"), vec![FallbackReason::Released]);
 }
