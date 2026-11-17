@@ -1785,6 +1785,12 @@ fn text_is_utf8_unless_it_is_stated_to_be_bytes() {
     assert_eq!(found, [false, true, false]);
     assert_eq!(reasons(&fallbacks, "outer"), vec![FallbackReason::Encoding]);
     assert_eq!(fallbacks.len(), 1);
+    // It is reported as what it stays: a reference, not an address.
+    assert_eq!(
+        fallbacks[0].to_string(),
+        "`s` in `outer` stays a reference to bytes that end at a zero: \
+         text it is given or gives on is not known to be UTF-8"
+    );
 
     // Text that is not well-formed is bytes wherever it goes.
     let (found, fallbacks) = inferred(&[104, -1, 0], TextEncodings::default());

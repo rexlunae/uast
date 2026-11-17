@@ -18,9 +18,14 @@ pub struct Fallback {
 
 impl fmt::Display for Fallback {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // What fell back for its encoding is a reference still, to bytes.
+        let stays = match self.reason {
+            FallbackReason::Encoding => "a reference to bytes that end at a zero",
+            _ => "an address",
+        };
         write!(
             f,
-            "`{}` in `{}` stays an address: {}",
+            "`{}` in `{}` stays {stays}: {}",
             self.name, self.function, self.reason
         )
     }
