@@ -72,6 +72,8 @@ mod pattern_place;
 mod pickle_lowering;
 mod pickle_module;
 mod pickle_raising;
+mod popen_run;
+mod prepared;
 mod programs;
 mod py_arg_parser;
 mod py_file;

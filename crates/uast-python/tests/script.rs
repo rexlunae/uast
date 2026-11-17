@@ -5701,3 +5701,87 @@ print([g() for g in list(gen())])
         "[0, 2, 1, 2, 2, 2]\n([(2, 4), (2, 4), (2, 4)], 6, 3)\n[(2, 3), (2, 3), (2, 3)]\n"
     );
 }
+
+/// A program whose input is a pipe runs once, when it is given its input,
+/// in the directory and with the variables there were when it was made;
+/// output that does not decode does not run it again.
+#[test]
+fn a_popen_with_piped_input_runs_once_where_it_was_made() {
+    let root = directory("popen-input");
+    std::fs::create_dir_all(root.join("tools")).unwrap();
+    std::fs::write(
+        root.join("tools/helper"),
+        "#!/bin/sh\necho \"$(pwd) $GREETING $(cat)\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        root.join("tools/helper"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import os, subprocess
+os.environ["GREETING"] = "hello"
+os.chdir("tools")
+p = subprocess.Popen(["./helper"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+os.chdir("..")
+del os.environ["GREETING"]
+out, _ = p.communicate(b"data")
+print(out.decode().strip() == os.path.realpath("tools") + " hello data")
+# Its output does not decode: it ran all the same, and runs no more.
+p = subprocess.Popen(["sh", "-c", "echo x >> count; printf '\\377'"],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+try:
+    p.communicate("")
+except UnicodeDecodeError:
+    print("undecodable")
+print(p.wait(), p.returncode, open("count").read().count("x"))
+# Text written to its input is counted in characters, and encoded as asked.
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="latin-1")
+print(p.stdin.write("café"))
+p.stdin.close()
+print(repr(p.stdout.read()))
+p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="latin-1")
+print(p.communicate("é")[0].split())
+# Text written in pieces is one stream, with one byte-order mark;
+# what communicate gives is encoded on its own, as CPython does.
+p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8-sig")
+p.stdin.write("a")
+p.stdin.write("b")
+print(p.communicate("c")[0].split())
+# Nothing written is nothing, with no mark.
+p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8-sig")
+print(p.communicate("")[0].split())
+# But a first write of nothing gives utf-8-sig's mark (and nothing for
+# utf-16), as in CPython.
+for encoding in ["utf-8-sig", "utf-16"]:
+    p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding=encoding, errors="replace")
+    p.stdin.write("")
+    p.stdin.close()
+    print(len(p.stdout.read().split()))
+# What cannot be encoded fails where it is written.
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="ascii")
+try:
+    p.stdin.write("\u00e9")
+except UnicodeEncodeError:
+    print("unencodable")
+p.stdin.write("ok")
+print(p.communicate()[0])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    )
+    .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n['ef', 'bb', 'bf', '61', '62', 'ef', 'bb', 'bf', '63']\n[]\n3\n0\nunencodable\nok\n"
+    );
+}
