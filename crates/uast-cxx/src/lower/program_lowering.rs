@@ -82,6 +82,9 @@ pub(crate) struct ProgramLowering<'s> {
     /// it, whose body may name its members only in unevaluated operands:
     /// by its unit and closure class.
     pub(crate) uncaptured_this: HashMap<(usize, EntityId), crate::sema::TypeId>,
+    /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
+    /// names, one for every use: by its unit, scope and text.
+    pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -114,6 +117,7 @@ impl<'s> ProgramLowering<'s> {
             deduced: None,
             unevaluated: HashMap::new(),
             uncaptured_this: HashMap::new(),
+            function_names: HashMap::new(),
         }
     }
 

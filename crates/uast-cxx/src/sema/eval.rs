@@ -94,11 +94,11 @@ impl Sema {
                     return Err(EvalError::Unknown);
                 };
                 let vctx = self.context_of(e);
-                // A constant of class type.
+                // A constant of class or array type.
                 let declared = self.resolve_type(&v.ty, &vctx);
                 let dc = self.canonical(declared);
                 let dc = self.unqualified(dc);
-                if self.record_of(dc).is_some() {
+                if self.record_of(dc).is_some() || self.is_array(dc) {
                     let value = self.initialize(dc, init, &vctx);
                     if value != Err(EvalError::Dependent) {
                         self.values.insert(e, value.ok());

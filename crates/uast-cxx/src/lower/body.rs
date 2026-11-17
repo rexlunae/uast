@@ -54,6 +54,10 @@ pub(crate) struct Body<'p, 's> {
     /// runs: a subobject's first, where it has virtual bases; otherwise
     /// zero, which makes it a complete object.
     pub(crate) subobject_tag: Option<Expression>,
+    /// Bases a constructor's member initializers name in a pack
+    /// expansion, `Storage<Ts, I>(args)...`: the context and the function
+    /// parameter packs' elements each one's initializer is read with.
+    pub(crate) base_elements: Vec<(EntityId, Context, Vec<super::Local>)>,
     /// In a constructor inherited from a base: the bases it makes by a
     /// function of its own choosing, each with that function and the
     /// arguments passed on to it.
@@ -108,6 +112,7 @@ impl<'p, 's> Body<'p, 's> {
             end: 0,
             context: None,
             subobject_tag: None,
+            base_elements: vec![],
             forwarded: vec![],
             unevaluated_depth: 0,
             leave_virtual_bases: false,

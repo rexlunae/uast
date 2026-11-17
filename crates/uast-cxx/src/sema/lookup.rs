@@ -203,6 +203,23 @@ impl Sema {
         out
     }
 
+    /// `std::strong_ordering` or another comparison category, the class
+    /// a built-in `<=>` gives: none when `<compare>` does not declare it.
+    pub(crate) fn comparison_category(&mut self, name: &str) -> Option<super::TypeId> {
+        let std = self
+            .lookup_namespace(EntityId::UNIT, "std")
+            .into_iter()
+            .find_map(|e| match self.entity(e).kind {
+                EntityKind::Namespace { first, .. } => Some(first),
+                _ => None,
+            })?;
+        let class = self
+            .lookup_namespace(std, name)
+            .into_iter()
+            .find(|e| matches!(self.entity(*e).kind, EntityKind::Record(_)))?;
+        Some(self.type_of_entity(class))
+    }
+
     /// A class's members named `name`, with those of its bases when it
     /// declares none itself. Constructors are not found by name.
     pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
