@@ -737,6 +737,121 @@ impl Body<'_, '_> {
         e
     }
 
+    /// A GNU statement expression, `({ statements })`, whose `(` is at
+    /// `at`: its statements run in a scope of their own, and its value is
+    /// that of its last statement when that is an expression (a scalar,
+    /// kept past the scope's end), `void` otherwise.
+    pub(crate) fn statement_expression(
+        &mut self,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let close = self.matching(at)?;
+        let brace = self.matching(at + 1)?;
+        if brace + 1 != close {
+            return Err(LowerError::at(
+                brace + 1,
+                "expected `)` after a statement expression's block",
+            ));
+        }
+        let end = self.end;
+        self.open_scope();
+        self.pos = at + 2;
+        self.end = brace;
+        let mut result = None;
+        while self.pos < brace {
+            if self.is_last_expression(brace)? {
+                result = Some(self.last_value(brace, out)?);
+                break;
+            }
+            self.statement(out)?;
+        }
+        self.close_scope(out)?;
+        self.end = end;
+        self.pos = close + 1;
+        Ok(match result {
+            Some(op) => op,
+            None => {
+                let void = self.void_type();
+                Operand::Value(
+                    Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                    void,
+                )
+            }
+        })
+    }
+
+    /// Whether the statement being read is an expression statement that
+    /// ends just before the `}` at `brace`.
+    fn is_last_expression(&mut self, brace: usize) -> Result<bool> {
+        let at = self.pos;
+        let first = self.peek();
+        if matches!(
+            first,
+            "{" | ";"
+                | "if"
+                | "while"
+                | "do"
+                | "for"
+                | "switch"
+                | "break"
+                | "continue"
+                | "return"
+                | "static_assert"
+                | "goto"
+                | "try"
+                | "asm"
+                | "__asm__"
+                | "case"
+                | "default"
+                | "using"
+                | "typedef"
+                | "namespace"
+                | "co_return"
+                | "co_yield"
+        ) || (self.peek_at(1) == ":" && self.p.sema.tokens[at].is_identifier())
+        {
+            return Ok(false);
+        }
+        if self.find_from(";", at, brace)? != brace - 1 {
+            return Ok(false);
+        }
+        Ok(!self.is_declaration()?)
+    }
+
+    /// The value of a statement expression's last statement, an
+    /// expression ending just before the `}` at `brace`.
+    fn last_value(&mut self, brace: usize, out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        let semi = brace - 1;
+        self.end = semi;
+        let mark = self.temporaries.len();
+        let op = self.expression(out)?;
+        if self.pos != semi {
+            return Err(self.error("expected `;`"));
+        }
+        let result = if self.is_void_operand(&op) {
+            op
+        } else {
+            let (value, t) = self.value(op, at)?;
+            let vt = self.scalar_of(t, at).map_err(|_| {
+                self.unsupported(at, "a statement expression whose value is a class object")
+            })?;
+            let kept = self.temporary();
+            out.push(Statement::Let {
+                name: kept.clone(),
+                value_type: Some(vt),
+                value,
+                span: self.span(at),
+            });
+            Operand::Value(name(&kept), t)
+        };
+        self.end_temporaries(mark, out)?;
+        self.end = brace;
+        self.pos = brace;
+        Ok(result)
+    }
+
     /// Whether an operand is `void`.
     pub(crate) fn is_void_operand(&mut self, op: &Operand) -> bool {
         match op {

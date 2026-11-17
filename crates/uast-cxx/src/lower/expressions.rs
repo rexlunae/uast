@@ -1868,6 +1868,7 @@ impl Body<'_, '_> {
                 let p = self.p.sema.intern(Type::Pointer(class));
                 Ok(Operand::Value(address, p))
             }
+            "(" if self.text(at + 1) == "{" => self.statement_expression(at, out),
             "(" => {
                 let close = self.matching(at)?;
                 let end = self.end;

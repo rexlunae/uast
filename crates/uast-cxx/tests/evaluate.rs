@@ -3758,3 +3758,37 @@ int main() {
 ";
     assert_eq!(evaluated(source), Ok(3));
 }
+
+/// GNU statement expressions, as Chromium's `HANDLE_EINTR` writes them:
+/// the last statement's value, locals of their own, loops inside, a
+/// `void` one, and one whose value outlives a destructor run at its end.
+#[test]
+fn statement_expressions_give_their_last_statement_s_value() {
+    same(
+        "statement_expressions",
+        r#"
+static int calls = 0;
+int attempt(int n) { ++calls; return calls < n ? -1 : calls * 10; }
+struct Noisy { int* p; ~Noisy() { *p += 100; } };
+#define RETRY(x)                                  \
+  ({                                              \
+    int counter = 0;                              \
+    decltype(x) result;                           \
+    do {                                          \
+      result = (x);                               \
+    } while (result == -1 && counter++ < 100);    \
+    result;                                       \
+  })
+int main() {
+    int a = RETRY(attempt(3));
+    int b = ({ int x = 4; int y = 5; x * y; }) + 1;
+    int c = 0;
+    ({ c += 7; (void)0; });
+    ({ for (int i = 0; i < 3; ++i) c += i; });
+    int d = ({ Noisy n{&c}; c + 1; });
+    long e = ({ long v = 2; v << 3; });
+    return a + b + c + d + (int)e;
+}
+"#,
+    );
+}
