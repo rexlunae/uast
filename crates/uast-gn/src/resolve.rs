@@ -400,6 +400,9 @@ impl Loader<'_> {
             if let Some(Value::Str(root_file)) = def.values.get("crate_root") {
                 target.crate_root = Some(tree_path(&root, &paths::resolve(&def.dir, root_file)));
             }
+            if let Some(Value::Str(n)) = def.values.get("crate_name") {
+                target.crate_name = Some(n.to_string());
+            }
             if let Some(Value::Str(n)) = def.values.get("output_name") {
                 target.output_name = Some(n.to_string());
             }

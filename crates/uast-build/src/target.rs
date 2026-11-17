@@ -47,6 +47,10 @@ pub struct Target {
     /// The file a Rust target's crate starts from, relative to the root
     /// (GN's `crate_root`), when the build names one.
     pub crate_root: Option<String>,
+    /// The name a Rust target's crate is known by to the crates that
+    /// depend on it (GN's `crate_name`), when the build names one other
+    /// than the target's own.
+    pub crate_name: Option<String>,
     /// The name its linked output is given (GN's `output_name`), when the
     /// build names one other than the target's own.
     pub output_name: Option<String>,
@@ -76,6 +80,7 @@ impl Target {
             action: None,
             contents: None,
             crate_root: None,
+            crate_name: None,
             output_name: None,
         }
     }

@@ -553,6 +553,17 @@ impl<'s> ProgramLowering<'s> {
                 return Ok(name);
             }
         }
+        // Declared here and defined in no unit lowered with it: the
+        // program needs a unit that defines it.
+        if self.declared_only(e) {
+            let spelled = self.sema.qualified_spelling(e);
+            let mut error = LowerError::at(
+                at,
+                format!("uses `{spelled}`, which is declared but not defined here"),
+            );
+            error.undefined = Some(spelled);
+            return Err(error);
+        }
         // The declaration that defines it, with its initializer.
         let mut def = e;
         if v.initializer.is_none() {
