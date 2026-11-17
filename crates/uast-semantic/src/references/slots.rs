@@ -159,7 +159,9 @@ pub(crate) fn allocated_bytes(
         MemoryRole::AllocatesZeroed { count, size } => {
             constant(*count)?.checked_mul(constant(*size)?)?
         }
-        MemoryRole::Releases { .. } | MemoryRole::Resizes { .. } => return None,
+        MemoryRole::Releases { .. } | MemoryRole::Resizes { .. } | MemoryRole::Measures { .. } => {
+            return None;
+        }
     };
     arguments.iter().all(literal).then_some(bytes)
 }
@@ -190,7 +192,9 @@ pub(crate) fn allocated_run(
                 vec![*count, *size],
             )
         }
-        MemoryRole::Releases { .. } | MemoryRole::Resizes { .. } => return None,
+        MemoryRole::Releases { .. } | MemoryRole::Resizes { .. } | MemoryRole::Measures { .. } => {
+            return None;
+        }
     };
     arguments
         .iter()

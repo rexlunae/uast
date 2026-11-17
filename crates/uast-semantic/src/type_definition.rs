@@ -64,5 +64,15 @@ pub enum TypeDefinition {
     /// [`Borrow`](crate::ExpressionKind::Borrow) of an array is a
     /// reference to the run of its elements, and one of a single value a
     /// reference to a run of one.
-    Run { element: ValueType },
+    ///
+    /// A run that is `terminated` has a zero for its last element and for
+    /// no other, so that it is known to end where its first zero is: the
+    /// intent of a string in C that is read up to its end and of a
+    /// `PChar` in Pascal. Its element is a fixed integer, and only a
+    /// borrow that does not write reaches it.
+    Run {
+        element: ValueType,
+        #[serde(default)]
+        terminated: bool,
+    },
 }

@@ -702,7 +702,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             continue;
         };
         let target = if candidate.several {
-            run(program, target)
+            run(program, target, false)
         } else {
             target
         };
@@ -714,7 +714,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .map(|(name, target)| {
             let nullable = nullable_givers.contains(&name);
             let target = if gives_run(program, &candidates, &facts, &name) {
-                run(program, target)
+                run(program, target, false)
             } else {
                 target
             };
@@ -1217,8 +1217,11 @@ fn refuted(
 }
 
 /// The type of a run of `element`s, defined once in `program`.
-fn run(program: &mut Program, element: ValueType) -> ValueType {
-    let wanted = TypeDefinition::Run { element };
+fn run(program: &mut Program, element: ValueType, terminated: bool) -> ValueType {
+    let wanted = TypeDefinition::Run {
+        element,
+        terminated,
+    };
     let index = match program.types.iter().position(|t| *t == wanted) {
         Some(index) => index,
         None => {
@@ -1525,9 +1528,10 @@ pub(crate) fn children(e: &Expression) -> Vec<&Expression> {
         }
         K::Array { elements, .. } => elements.iter().map(|(_, value)| value).collect(),
         K::Sequence { elements, .. } => elements.iter().collect(),
-        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => {
-            crate::names::indices(place).collect()
-        }
+        K::Address(place)
+        | K::Measure { place, .. }
+        | K::Move { place }
+        | K::Borrow { place, .. } => crate::names::indices(place).collect(),
         _ => vec![],
     }
 }
@@ -1554,7 +1558,10 @@ pub(crate) fn children_mut(e: &mut Expression) -> Vec<&mut Expression> {
         }
         K::Array { elements, .. } => elements.iter_mut().map(|(_, value)| value).collect(),
         K::Sequence { elements, .. } => elements.iter_mut().collect(),
-        K::Address(place) | K::Move { place } | K::Borrow { place, .. } => place
+        K::Address(place)
+        | K::Measure { place, .. }
+        | K::Move { place }
+        | K::Borrow { place, .. } => place
             .path
             .iter_mut()
             .filter_map(|step| match step {

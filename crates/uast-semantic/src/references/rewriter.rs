@@ -496,7 +496,7 @@ impl Rewriter<'_> {
             return None;
         };
         match self.program.definition(*run)? {
-            crate::TypeDefinition::Run { element } => Some(*element),
+            crate::TypeDefinition::Run { element, .. } => Some(*element),
             _ => None,
         }
     }

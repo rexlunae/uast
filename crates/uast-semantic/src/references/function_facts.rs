@@ -262,7 +262,7 @@ impl FunctionFacts {
             K::Index { value, .. } => match self.type_of(program, value)? {
                 ValueType::Aggregate(id) => match program.definition(id)? {
                     crate::TypeDefinition::Array { element, .. }
-                    | crate::TypeDefinition::Run { element } => Some(*element),
+                    | crate::TypeDefinition::Run { element, .. } => Some(*element),
                     _ => None,
                 },
                 ValueType::Vector {

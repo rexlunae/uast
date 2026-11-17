@@ -931,7 +931,7 @@ fn run_of(program: &Program, function: &str, index: usize) -> Option<(ValueType,
         return None;
     };
     match program.definition(*run)? {
-        TypeDefinition::Run { element } => Some((*element, *mutable)),
+        TypeDefinition::Run { element, .. } => Some((*element, *mutable)),
         _ => None,
     }
 }
@@ -1179,7 +1179,10 @@ fn an_allocation_of_a_count_of_values_owns_a_run() {
     };
     assert_eq!(
         program.definition(*run),
-        Some(&TypeDefinition::Run { element: I32 })
+        Some(&TypeDefinition::Run {
+            element: I32,
+            terminated: false
+        })
     );
     // As many as the bytes asked for hold: `(n * 4) / 4`.
     let ExpressionKind::Own { value: made, .. } = &value.kind else {

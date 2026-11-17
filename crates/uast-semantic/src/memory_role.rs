@@ -19,6 +19,9 @@ pub enum MemoryRole {
     /// held, as many as both have, the rest unspecified; or null. A null
     /// `pointer` makes it a plain allocation.
     Resizes { pointer: usize, size: usize },
+    /// Reads the elements of 8 bits at `pointer` up to the first that is
+    /// zero and returns how many came before it, and does nothing else.
+    Measures { pointer: usize },
     /// Ends the life of the memory `pointer` is the address of, which one
     /// of the allocating functions returned; a null `pointer` does nothing.
     Releases { pointer: usize },

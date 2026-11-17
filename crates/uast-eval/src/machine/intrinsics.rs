@@ -434,6 +434,35 @@ impl Interpreter {
                     }
                 }
             }
+            O::Measure => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                let within = match values.get(2) {
+                    Some(_) => Some(address(self, 2)?),
+                    None => None,
+                };
+                let mut count = 0u64;
+                loop {
+                    let at = count
+                        .checked_mul(size)
+                        .and_then(|offset| run.checked_add(offset))
+                        .filter(|at| {
+                            within.is_none_or(|within| count < within)
+                                && size > 0
+                                && self.memory.together(run, *at, size)
+                        });
+                    let Some(at) = at else {
+                        return Err(self.error(
+                            ErrorKind::Index,
+                            &format!("no zero ends the run at {run:#x}"),
+                        ));
+                    };
+                    if self.bytes(at, size)?.iter().all(|byte| *byte == 0) {
+                        break Value::Int(i128::from(count));
+                    }
+                    count += 1;
+                }
+            }
             O::Index => {
                 let index = int(self, 0)?;
                 let length = int(self, 1)?;
