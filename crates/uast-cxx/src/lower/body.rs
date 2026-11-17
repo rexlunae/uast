@@ -290,6 +290,9 @@ impl<'p, 's> Body<'p, 's> {
         } else {
             body.block(open, close, &mut statements)?;
         }
+        // A host without jumps runs the gotos as loops and conditionals.
+        uast_semantic::structure_jumps(&mut statements, &mut |stem| body.binding(stem))
+            .map_err(|e| LowerError::at(open, e))?;
         if let Returns::Deduce = returns {
             // No `return` reached: `void`.
             return Err(body.p.deduced(None));

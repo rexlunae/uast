@@ -4927,3 +4927,133 @@ int main() {
 "#,
     );
 }
+
+/// Gotos as ICU's converters write them: forward into a branch of a later
+/// `else if`, backward to retry, out of nested loops, past declarations,
+/// and into a loop's body.
+#[test]
+fn gotos_jump_forward_backward_and_into_blocks() {
+    same(
+        "gotos",
+        r#"
+static int convert(const int* in, int n) {
+    int sum = 0;
+    int i = 0;
+    int c;
+    while (i < n) {
+        c = in[i++];
+        if (c < 10) {
+            sum += c;
+        } else if (c < 100) {
+            if (i < n) {
+                goto getTrail;
+            }
+            sum += 1000;
+        } else {
+            sum -= 1;
+            continue;
+getTrail:
+            c = c * 2 + in[i++];
+            sum += c;
+        }
+    }
+    return sum;
+}
+
+static int retry(int x) {
+    int tries = 0;
+again:
+    int y = x * 3;
+    ++tries;
+    if (y < 50 && tries < 10) {
+        x = y;
+        goto again;
+    }
+    return y + tries;
+}
+
+static int nested(int limit) {
+    int found = 0;
+    for (int a = 0; a < limit; ++a) {
+        for (int b = 0; b < limit; ++b) {
+            if (a * b == 12) {
+                found = a * 100 + b;
+                goto done;
+            }
+        }
+    }
+    found = -1;
+done:
+    return found;
+}
+
+static int into_loop(int n) {
+    int total = 0;
+    int k = 5;
+    goto middle;
+    while (k < n) {
+        total += 100;
+middle:
+        total += k;
+        ++k;
+    }
+    return total;
+}
+
+static int skips(int x) {
+    if (x > 2) goto later;
+    {
+        int z = x * 7;
+        x += z;
+    }
+later:
+    int w = x + 1;
+    return w;
+}
+
+int main() {
+    int in[] = {3, 42, 5, 120, 7, 99};
+    int r = convert(in, 6) % 97;
+    r = r * 3 + retry(2) % 13;
+    r = r * 5 + nested(6) % 11;
+    r = r * 7 + into_loop(9) % 17;
+    return (r * 3 + skips(1) + skips(5)) % 256;
+}
+"#,
+    );
+}
+
+/// A goto into a case of a `switch` falls on through the cases after it,
+/// and a labelled branch of `if constexpr` leaves what follows in place.
+#[test]
+fn gotos_into_switch_cases_fall_through() {
+    same(
+        "goto_switch",
+        r#"
+static int into_case(int k) {
+    int x = 0;
+    if (k > 0) goto L;
+    switch (k) {
+    case 1:
+L:
+        x += 1;
+    case 2:
+        x += 2;
+        break;
+    case 3:
+        x += 4;
+    }
+    return x;
+}
+
+int main() {
+    int y = 0;
+    if constexpr (true) M: { y = 3; }
+    if (y > 5) goto M2;
+    y += into_case(1) * 10 + into_case(-1) * 100;
+M2:
+    return y;
+}
+"#,
+    );
+}
