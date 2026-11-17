@@ -117,7 +117,7 @@ impl Interpreter {
             }
             K::Zero(value_type) => match value_type {
                 ValueType::Integer | ValueType::Fixed { .. } => Value::Int(0),
-                ValueType::Float => Value::Float(0.0),
+                ValueType::Float | ValueType::Float32 => Value::Float(0.0),
                 ValueType::Boolean => Value::Bool(false),
                 ValueType::String => Value::str(""),
                 ValueType::Unit | ValueType::Dynamic => Value::None,

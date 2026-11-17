@@ -339,7 +339,12 @@ impl Body<'_, '_> {
         };
         let (e, t) = self.value(op, at)?;
         match promoted {
-            Some(p) if self.p.scalar(t) != Some(ValueType::Float) => {
+            Some(p)
+                if !matches!(
+                    self.p.scalar(t),
+                    Some(ValueType::Float | ValueType::Float32)
+                ) =>
+            {
                 Ok((self.convert(e, t, p, at)?, p))
             }
             _ => Ok((e, t)),

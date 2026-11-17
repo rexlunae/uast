@@ -12,6 +12,8 @@ pub(crate) enum Scalar {
     Pointer,
     /// An IEEE-754 binary64 float, eight bytes.
     Float,
+    /// An IEEE-754 binary32 float, four bytes.
+    Float32,
     /// One byte, zero or one.
     Boolean,
 }
@@ -28,6 +30,7 @@ impl Scalar {
             }
             ValueType::Pointer => Self::Pointer,
             ValueType::Float => Self::Float,
+            ValueType::Float32 => Self::Float32,
             ValueType::Boolean => Self::Boolean,
             _ => return None,
         })
@@ -38,6 +41,7 @@ impl Scalar {
         match self {
             Self::Integer { bits, .. } => u64::from(bits / 8),
             Self::Pointer | Self::Float => 8,
+            Self::Float32 => 4,
             Self::Boolean => 1,
         }
     }
@@ -48,6 +52,7 @@ impl Scalar {
             Self::Integer { bits, signed } => format!("{}{bits}", if signed { 'i' } else { 'u' }),
             Self::Pointer => "p".into(),
             Self::Float => "f".into(),
+            Self::Float32 => "f32".into(),
             Self::Boolean => "b".into(),
         }
     }
@@ -57,6 +62,7 @@ impl Scalar {
         Some(match name {
             "p" => Self::Pointer,
             "f" => Self::Float,
+            "f32" => Self::Float32,
             "b" => Self::Boolean,
             _ => {
                 let signed = match name.as_bytes().first()? {
@@ -108,6 +114,7 @@ mod tests {
             },
             Scalar::Pointer,
             Scalar::Float,
+            Scalar::Float32,
             Scalar::Boolean,
         ] {
             assert_eq!(Scalar::from_name(&s.name()), Some(s));

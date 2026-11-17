@@ -269,6 +269,17 @@ impl Interpreter {
                     value as f64
                 })
             }
+            // Rounded once, straight to binary32: through binary64 a wide
+            // integer would be rounded twice.
+            O::ToFloat32 => {
+                let value = int(self, 0)?;
+                let (bits, signed) = width(self, 1)?;
+                Value::Float(f64::from(if !signed && bits >= 128 {
+                    value as u128 as f32
+                } else {
+                    value as f32
+                }))
+            }
             O::Narrow => {
                 let value = int(self, 0)?;
                 let (bits, signed) = width(self, 1)?;
@@ -634,6 +645,10 @@ impl Interpreter {
         Ok(match (kind, value) {
             (Scalar::Float, Value::Float(f)) => f.to_le_bytes().to_vec(),
             (Scalar::Float, _) if int.is_some() => (int.unwrap_or(0) as f64).to_le_bytes().to_vec(),
+            (Scalar::Float32, Value::Float(f)) => (*f as f32).to_le_bytes().to_vec(),
+            (Scalar::Float32, _) if int.is_some() => {
+                (int.unwrap_or(0) as f32).to_le_bytes().to_vec()
+            }
             (Scalar::Boolean, _) if int.is_some() => vec![u8::from(int != Some(0))],
             (_, _) if int.is_some() => {
                 let size = kind.size() as usize;
@@ -656,6 +671,11 @@ fn read_scalar(kind: Scalar, bytes: &[u8]) -> Value {
             let mut b = [0u8; 8];
             b.copy_from_slice(bytes);
             Value::Float(f64::from_le_bytes(b))
+        }
+        Scalar::Float32 => {
+            let mut b = [0u8; 4];
+            b.copy_from_slice(bytes);
+            Value::Float(f64::from(f32::from_le_bytes(b)))
         }
         Scalar::Boolean => Value::Bool(bytes[0] != 0),
         Scalar::Pointer => {

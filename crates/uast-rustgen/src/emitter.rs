@@ -235,6 +235,9 @@ impl Emitter {
                         match t {
                             ValueType::Integer => format!("{code}.to_string()"),
                             ValueType::Float => format!("crate::uast_runtime::show_float({code})"),
+                            ValueType::Float32 => {
+                                format!("crate::uast_runtime::show_float(f64::from({code}))")
+                            }
                             ValueType::Boolean => format!("crate::uast_runtime::show_bool({code})"),
                             ValueType::String => code,
                             ValueType::Unit => format!("crate::uast_runtime::show_unit({code})"),
@@ -463,6 +466,7 @@ impl Emitter {
                 "::num_bigint::BigInt"
             }
             ValueType::Float => "f64",
+            ValueType::Float32 => "f32",
             ValueType::Boolean => "bool",
             ValueType::String => "::std::string::String",
             ValueType::Bytes => "::std::vec::Vec<u8>",

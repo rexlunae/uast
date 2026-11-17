@@ -3792,3 +3792,44 @@ int main() {
 "#,
     );
 }
+
+/// `float`: four bytes, each result rounded to binary32, globals with a
+/// `float` initializer (as skia's `g_text_contrast`), conversions both
+/// ways, `float` literals, and a `float` passed to `...` as a `double`.
+#[test]
+fn floats_are_binary32_and_round_each_result() {
+    same(
+        "floats",
+        r#"
+extern "C" int snprintf(char*, unsigned long, const char*, ...);
+extern "C" unsigned long strlen(const char*);
+namespace { float g_contrast = 0.2; float g_gamma = 1.2f; }
+struct Pixel { float r; float g; char tag; };
+float scale(float x, int n) { return x * n / 3; }
+int main() {
+    int score = 0;
+    float a = 0.1f, b = 0.2f;
+    double sum_d = 0.1 + 0.2;
+    float sum_f = a + b;
+    if (sum_f != (float)sum_d) score += 1;
+    if ((double)sum_f != sum_d) score += 2;
+    if (sizeof(float) == 4 && sizeof(Pixel) == 12) score += 4;
+    Pixel p{1.5f, g_contrast, 'x'};
+    p.r *= 3;
+    if (p.r == 4.5f) score += 8;
+    if (g_contrast == 0.2f && g_contrast != 0.2) score += 16;
+    float big = 16777217;  // rounds to 2^24
+    if ((long)big == 16777216) score += 32;
+    int back = (int)(g_gamma * 10.0f);
+    score += back;  // 12
+    char text[32];
+    snprintf(text, sizeof text, "%.9g", scale(g_contrast, 7));
+    score += (int)strlen(text);
+    float acc = 0;
+    for (int i = 0; i < 10; ++i) acc += 0.1f;
+    if (acc != 1.0f) score += 64;
+    return score;
+}
+"#,
+    );
+}

@@ -1114,6 +1114,7 @@ impl<'p> Renderer<'p> {
                 let to = match to {
                     ValueType::Integer
                     | ValueType::Float
+                    | ValueType::Float32
                     | ValueType::Boolean
                     | ValueType::String
                     | ValueType::Bytes

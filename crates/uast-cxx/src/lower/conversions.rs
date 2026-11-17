@@ -368,7 +368,7 @@ impl Body<'_, '_> {
             (ValueType::Pointer, ValueType::Boolean) => {
                 binary(BinaryOp::NotEqual, e, constant(0, a, at)?)
             }
-            (ValueType::Float, ValueType::Boolean) => binary(
+            (ValueType::Float | ValueType::Float32, ValueType::Boolean) => binary(
                 BinaryOp::NotEqual,
                 e,
                 Expression::new(K::Literal(Literal::Float("0.0".into())), Span::EMPTY),
@@ -376,8 +376,15 @@ impl Body<'_, '_> {
             // An integer to a floating type, rounded as the hardware
             // rounds it; a floating value to an integer type, truncated
             // ([conv.fpint]).
-            (ValueType::Fixed { .. } | ValueType::Boolean, ValueType::Float)
-            | (ValueType::Float, ValueType::Fixed { .. }) => Expression::new(
+            (
+                ValueType::Fixed { .. } | ValueType::Boolean,
+                ValueType::Float | ValueType::Float32,
+            )
+            | (ValueType::Float | ValueType::Float32, ValueType::Fixed { .. })
+            // Between floating types: rounded to `float`, exact to
+            // `double`.
+            | (ValueType::Float, ValueType::Float32)
+            | (ValueType::Float32, ValueType::Float) => Expression::new(
                 K::Convert {
                     to: b,
                     value: Box::new(e),

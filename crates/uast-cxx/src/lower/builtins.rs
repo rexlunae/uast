@@ -422,9 +422,9 @@ impl Body<'_, '_> {
                 // The object's bytes are compared, as the hardware does:
                 // a floating `-0.0` is not `0.0`, and a NaN may equal
                 // itself.
-                let same = if vt == ValueType::Float {
+                let same = if matches!(vt, ValueType::Float | ValueType::Float32) {
                     let bits = ValueType::Fixed {
-                        bits: 64,
+                        bits: if vt == ValueType::Float { 64 } else { 32 },
                         signedness: Signedness::Unsigned,
                     };
                     let read = |address: Expression| {

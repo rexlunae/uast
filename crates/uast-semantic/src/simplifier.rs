@@ -677,7 +677,11 @@ impl<'a> Simplifier<'a> {
                         | BinaryOp::GreaterEqual),
                     left,
                     right,
-                } if !matches!(self.type_of(left), Some(ValueType::Float) | None) => {
+                } if !matches!(
+                    self.type_of(left),
+                    Some(ValueType::Float | ValueType::Float32) | None
+                ) =>
+                {
                     let op = match op {
                         BinaryOp::Equal => BinaryOp::NotEqual,
                         BinaryOp::NotEqual => BinaryOp::Equal,

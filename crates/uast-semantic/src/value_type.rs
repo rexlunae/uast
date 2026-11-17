@@ -2,7 +2,8 @@ use crate::{Signedness, TypeId};
 use serde::{Deserialize, Serialize};
 
 /// Scalar semantics, independent of source spellings and target representation.
-/// Integer is mathematical (unbounded); Float is IEEE-754 binary64.
+/// Integer is mathematical (unbounded); Float is IEEE-754 binary64, and
+/// Float32 IEEE-754 binary32, each of its results rounded to binary32.
 ///
 /// `Fixed` and `Pointer` hold what machine code computes: a `Fixed` integer is `bits`
 /// wide and its arithmetic wraps modulo 2^bits; a `Pointer` is the address of a byte,
@@ -16,6 +17,11 @@ use serde::{Deserialize, Serialize};
 pub enum ValueType {
     Integer,
     Float,
+    /// An IEEE-754 binary32 float (C's `float`): four bytes in memory, and
+    /// arithmetic on it rounds each result to binary32. A
+    /// [`Convert`](crate::ExpressionKind::Convert) to it rounds to the
+    /// nearest binary32; one from it to `Float` is exact.
+    Float32,
     Boolean,
     String,
     /// A string of bytes, not of text.

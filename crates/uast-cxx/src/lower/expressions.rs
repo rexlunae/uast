@@ -603,7 +603,10 @@ impl Body<'_, '_> {
                 let common = self.p.sema.arithmetic(lt, rt);
                 let l = self.convert(l, lt, common, at)?;
                 let r = self.convert(r, rt, common, at)?;
-                let float = self.p.scalar(common) == Some(ValueType::Float);
+                let float = matches!(
+                    self.p.scalar(common),
+                    Some(ValueType::Float | ValueType::Float32)
+                );
                 let (bop, ty) = match op {
                     "+" => (BinaryOp::Add, common),
                     "-" => (BinaryOp::Subtract, common),
@@ -658,7 +661,10 @@ impl Body<'_, '_> {
                     return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
                 }
                 let (e, t) = self.promoted_value(operand, at)?;
-                let float = self.p.scalar(t) == Some(ValueType::Float);
+                let float = matches!(
+                    self.p.scalar(t),
+                    Some(ValueType::Float | ValueType::Float32)
+                );
                 let p = if float {
                     self.bare(t)
                 } else {
@@ -1913,9 +1919,31 @@ impl Body<'_, '_> {
             let vt = self.scalar_of(t, at)?;
             return Ok(Operand::Value(constant(value, vt, at)?, t));
         }
-        let lower = text.to_ascii_lowercase();
-        if lower.ends_with('f') || lower.ends_with('l') || lower.starts_with("0x") {
+        let lower = text.to_ascii_lowercase().replace('\'', "");
+        if lower.ends_with('l') || lower.starts_with("0x") {
             return Err(self.unsupported(at, "this floating literal"));
+        }
+        // A `float` literal: its decimal value rounded once, straight to
+        // binary32, held as the binary64 of that value (which is exact).
+        if let Some(digits) = lower.strip_suffix('f') {
+            let Ok(value) = digits.parse::<f32>() else {
+                return Err(self.unsupported(at, "this floating literal"));
+            };
+            let t = self.builtin(Builtin::Float);
+            let exact = Expression::new(
+                K::Literal(Literal::Float(format!("{:?}", f64::from(value)))),
+                self.span(at),
+            );
+            return Ok(Operand::Value(
+                Expression::new(
+                    K::Convert {
+                        to: ValueType::Float32,
+                        value: Box::new(exact),
+                    },
+                    self.span(at),
+                ),
+                t,
+            ));
         }
         let t = self.builtin(Builtin::Double);
         Ok(Operand::Value(

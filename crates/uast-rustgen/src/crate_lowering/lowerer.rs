@@ -930,11 +930,19 @@ impl<'a> Lowerer<'a> {
                     // `as` rounds an integer to the nearest float and
                     // truncates a float, saturating where C leaves it
                     // undefined.
-                    (ValueType::Fixed { .. }, ValueType::Float) => cast(x, rust_type(*to)?),
-                    (ValueType::Boolean, ValueType::Float) => {
+                    (ValueType::Fixed { .. }, ValueType::Float | ValueType::Float32) => {
+                        cast(x, rust_type(*to)?)
+                    }
+                    (ValueType::Boolean, ValueType::Float | ValueType::Float32) => {
                         cast(cast(x, S::leaf("primitive_type", "u8")), rust_type(*to)?)
                     }
-                    (ValueType::Float, ValueType::Fixed { .. }) => cast(x, rust_type(*to)?),
+                    (ValueType::Float | ValueType::Float32, ValueType::Fixed { .. }) => {
+                        cast(x, rust_type(*to)?)
+                    }
+                    // `as` rounds an f64 to the nearest f32; an f32 widens
+                    // exactly.
+                    (ValueType::Float, ValueType::Float32)
+                    | (ValueType::Float32, ValueType::Float) => cast(x, rust_type(*to)?),
                     (a, b) => bail!("no Rust conversion from {a:?} to {b:?} in this lowering"),
                 }
             }
@@ -1005,6 +1013,7 @@ impl<'a> Lowerer<'a> {
                         false,
                     ),
                     ValueType::Float => ("f64", false),
+                    ValueType::Float32 => ("f32", false),
                     other => bail!("cannot load a {other:?}"),
                 };
                 let decoded = call(scoped(&[holder, order_method(*order, "from")]), vec![read]);

@@ -1176,6 +1176,14 @@ impl Interpreter {
                 Ok(f) => Value::Float(f),
                 Err(_) => return Err(self.fault(Fault::Convert { value, to })),
             },
+            // A binary32 float is held as the binary64 of the same value.
+            (ValueType::Float32, Value::Float(f)) => Value::Float(f64::from(*f as f32)),
+            (ValueType::Float32, Value::Int(i)) => Value::Float(f64::from(*i as f32)),
+            (ValueType::Float32, Value::Bool(b)) => Value::Float(f64::from(u8::from(*b))),
+            (ValueType::Float32, Value::Str(text)) => match text.trim().parse::<f32>() {
+                Ok(f) => Value::Float(f64::from(f)),
+                Err(_) => return Err(self.fault(Fault::Convert { value, to })),
+            },
             (ValueType::Unit, _) => Value::None,
             (to, _) => return Err(self.fault(Fault::Convert { value, to })),
         })

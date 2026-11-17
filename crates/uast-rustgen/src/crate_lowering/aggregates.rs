@@ -590,6 +590,7 @@ impl Lowerer<'_> {
                 S::leaf("primitive_type", "u8"),
             ),
             ValueType::Float => S::leaf("float_literal", "0.0f64"),
+            ValueType::Float32 => S::leaf("float_literal", "0.0f32"),
             ValueType::Vector { .. } => self.vector_zero(ty)?,
             ValueType::Aggregate(_) => match self.plain_zero(ty)? {
                 // What holds an owner is written out, each owner holding
@@ -611,6 +612,7 @@ impl Lowerer<'_> {
                 ValueType::Fixed { .. }
                 | ValueType::Boolean
                 | ValueType::Float
+                | ValueType::Float32
                 | ValueType::Pointer => Some(self.zero(ty)?),
                 ValueType::Reference(_) if matches!(self.access(ty)?, Some((_, _, true))) => {
                     Some(self.zero(ty)?)
