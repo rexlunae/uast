@@ -32,9 +32,10 @@ fn precedence(op: &str) -> Option<u8> {
         "&" => 5,
         "==" | "!=" => 6,
         "<" | ">" | "<=" | ">=" => 7,
-        "<<" | ">>" => 8,
-        "+" | "-" => 9,
-        "*" | "/" | "%" => 10,
+        "<=>" => 8,
+        "<<" | ">>" => 9,
+        "+" | "-" => 10,
+        "*" | "/" | "%" => 11,
         _ => return None,
     })
 }
@@ -71,7 +72,19 @@ impl Body<'_, '_> {
         self.pos += 1;
         if self.is_class_operand(&left) {
             let right = if self.at("{") {
-                return Err(self.unsupported(op_at, "assigning a braced list to an object"));
+                // `x = {a, b}`: from an object of `x`'s class the list
+                // initializes, as `x = T{a, b}` (a list-initialized
+                // temporary moved in, what a `std::initializer_list`
+                // assignment gives too).
+                if op != "=" {
+                    return Err(self.unsupported(op_at, "a compound assignment of a braced list"));
+                }
+                let Operand::Object(_, t, _) = &left else {
+                    unreachable!("a class operand is an object")
+                };
+                let t = self.bare(*t);
+                let items = self.braced_items()?;
+                self.temporary_object(t, Init::Braced(items), op_at, out)?
             } else {
                 self.assignment(out)?
             };
@@ -441,7 +454,13 @@ impl Body<'_, '_> {
             }
             let at = self.pos;
             self.pos += 1;
-            if (op == "&&" || op == "||") && !self.is_class_operand(&left) {
+            // Built in unless an `operator&&` could take a class operand:
+            // `std::is_same<A, B>() && ...` converts each to `bool`, the
+            // right evaluated only when it decides.
+            if (op == "&&" || op == "||")
+                && (!self.is_class_operand(&left)
+                    || !self.operator_declared(&format!("operator{op}"), &left, at)?)
+            {
                 left = self.logical(&op, left, p, at, out)?;
                 continue;
             }
@@ -559,7 +578,7 @@ impl Body<'_, '_> {
     }
 
     /// A binary operator applied.
-    fn apply(
+    pub(crate) fn apply(
         &mut self,
         op: &str,
         left: Operand,
@@ -570,7 +589,90 @@ impl Body<'_, '_> {
         if self.is_class_operand(&left) || self.is_class_operand(&right) {
             return self.overloaded(&format!("operator{op}"), vec![left, right], at, out);
         }
+        if op == "<=>" {
+            return self.three_way(left, right, at, out);
+        }
         self.arithmetic(op, left, right, at, out)
+    }
+
+    /// The built-in `a <=> b` on scalars: a copy of the comparison
+    /// category's `less`, `equal` or `greater` (`unordered` too, for
+    /// floating operands), the class `<compare>` declares.
+    fn three_way(
+        &mut self,
+        left: Operand,
+        right: Operand,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let (l, lt) = self.promoted_value(left, at)?;
+        let (r, rt) = self.promoted_value(right, at)?;
+        let l = self.freeze(Operand::Value(l, lt), out, out.len())?;
+        let r = self.freeze(Operand::Value(r, rt), out, out.len())?;
+        let (lb, rb) = (self.bare(lt), self.bare(rt));
+        let pointers = matches!(self.p.sema.ty(lb), Type::Pointer(_))
+            || matches!(self.p.sema.ty(rb), Type::Pointer(_));
+        let float = !pointers && {
+            let common = self.p.sema.arithmetic(lt, rt);
+            matches!(
+                self.p.scalar(common),
+                Some(ValueType::Float | ValueType::Float32)
+            )
+        };
+        let category = if float {
+            "partial_ordering"
+        } else {
+            "strong_ordering"
+        };
+        let Some(class) = self.p.sema.comparison_category(category) else {
+            return Err(self.unsupported(at, "`<=>` where `<compare>` is not included"));
+        };
+        let def = self
+            .class_definition(class)
+            .ok_or_else(|| LowerError::at(at, "a comparison category that is not defined"))?;
+        let value = |body: &mut Self, name: &str| -> Result<Expression> {
+            let member = body
+                .p
+                .sema
+                .lookup_member(def, name)
+                .into_iter()
+                .find(|m| matches!(body.p.sema.entity(*m).kind, EntityKind::Variable(_)))
+                .ok_or_else(|| {
+                    LowerError::at(at, format!("a comparison category without `{name}`"))
+                })?;
+            match body.entity_operand(member, at)? {
+                Operand::Object(place, ..) => Ok(body.address(&place)),
+                _ => Err(LowerError::at(at, format!("`{name}` is no object"))),
+            }
+        };
+        let start = value(self, if float { "unordered" } else { "equal" })?;
+        let chosen = self.temporary();
+        out.push(Statement::Let {
+            name: chosen.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: start,
+            span: Span::EMPTY,
+        });
+        let mut tests = vec![("<", "less"), (">", "greater")];
+        if float {
+            tests.push(("==", "equivalent"));
+        }
+        for (op, name) in tests {
+            let test = self.arithmetic(op, l.clone(), r.clone(), at, out)?;
+            let condition = self.truth(test, at, out)?;
+            let address = value(self, name)?;
+            out.push(Statement::If {
+                condition,
+                then_body: vec![Statement::Assign {
+                    name: chosen.clone(),
+                    value: address,
+                    span: Span::EMPTY,
+                }],
+                else_body: vec![],
+            });
+        }
+        let source = Operand::Object(Lvalue::Memory(name(&chosen)), class, Category::LValue);
+        self.temporary_object(class, Init::Operand(source, at), at, out)
     }
 
     /// A built-in arithmetic, bitwise, comparison or pointer operator.
@@ -717,6 +819,11 @@ impl Body<'_, '_> {
         let at = self.pos;
         let op = self.peek().to_string();
         match op.as_str() {
+            // GNU's mark that silences warnings: nothing to the value.
+            "__extension__" => {
+                self.pos += 1;
+                self.unary(out)
+            }
             "+" | "-" | "~" => {
                 self.pos += 1;
                 let operand = self.unary(out)?;
@@ -847,9 +954,11 @@ impl Body<'_, '_> {
                 self.pos += 1;
                 self.size_or_alignment(op == "sizeof", at, out)
             }
+            // A postfix-expression: `static_cast<B&>(d).f()`.
             "static_cast" | "reinterpret_cast" | "const_cast" => {
                 self.pos += 1;
-                self.named_cast(&op, at, out)
+                let cast = self.named_cast(&op, at, out)?;
+                self.postfix(cast, at, out)
             }
             "new" => self.new_expression(at, out),
             "delete" => self.delete_expression(at, out),
@@ -1189,10 +1298,29 @@ impl Body<'_, '_> {
                 } else {
                     Category::XValue
                 };
+                let downcast = match &operand {
+                    Operand::Object(_, from, _) if !reinterpret => {
+                        let (fb, rb) = (self.bare(*from), self.bare(r));
+                        if fb != rb && self.p.is_class(fb) && self.p.is_class(rb) {
+                            self.base_offset(rb, fb, at)?
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
                 let address = match operand {
-                    Operand::Object(place, from, _) if reinterpret => {
-                        let _ = from;
-                        self.address(&place)
+                    Operand::Object(place, _, _) if reinterpret => self.address(&place),
+                    // A base class's object as the derived class's it is
+                    // part of: the offset taken back.
+                    Operand::Object(place, _, _) if downcast.is_some() => {
+                        let a = self.address(&place);
+                        match downcast {
+                            Some(0) | None => a,
+                            Some(offset) => {
+                                self.moved_pointer(a, offset, BinaryOp::Subtract, at)?
+                            }
+                        }
                     }
                     op => self.bind_reference(op, r, at, out)?,
                 };
@@ -1939,6 +2067,13 @@ impl Body<'_, '_> {
                 let t = self.builtin(Builtin::NullPtr);
                 Ok(Operand::Value(constant(0, ValueType::Pointer, at)?, t))
             }
+            // The enclosing function's name, a string.
+            "__func__" | "__FUNCTION__" | "__PRETTY_FUNCTION__" => {
+                self.pos += 1;
+                let pretty = &*token.text == "__PRETTY_FUNCTION__";
+                let text = self.p.sema.function_name_text(self.ctx.scope, pretty);
+                self.string_object(text.into_bytes(), at)
+            }
             "this" => {
                 self.pos += 1;
                 let (address, class) = self.enclosing_object(at)?;
@@ -2127,8 +2262,11 @@ impl Body<'_, '_> {
             self.pos += 1;
             return Ok(self.local_operand(&local));
         }
-        if !(self.p.sema.tokens[at].kind == TokenKind::Identifier || text == "::")
-            || crate::is_keyword(&text)
+        // `operator*()`: an operator function named.
+        if !(self.p.sema.tokens[at].kind == TokenKind::Identifier
+            || text == "::"
+            || text == "operator")
+            || crate::is_keyword(&text) && text != "operator"
         {
             return Err(self.error("expected an expression"));
         }

@@ -160,9 +160,13 @@ impl Evaluator<'_> {
                 break;
             }
             self.pos += 1;
+            let logical = op == "&&" || op == "||";
+            if logical {
+                left = self.contextual_bool(left)?;
+            }
             // `&&` and `||` evaluate their right operand only when it
             // decides.
-            if (op == "&&" || op == "||")
+            if logical
                 && let Some(l) = left.integer()
                 && ((op == "&&") == (l == 0))
             {
@@ -173,10 +177,32 @@ impl Evaluator<'_> {
                 left = self.boolean(op == "||");
                 continue;
             }
-            let right = self.binary(p)?;
+            let mut right = self.binary(p)?;
+            if logical {
+                right = self.contextual_bool(right)?;
+            }
             left = self.apply(&op, left, right)?;
         }
         Ok(left)
+    }
+
+    /// A class object as `&&`, `||` and `!` read it: by its class's
+    /// conversion to `bool` (`std::is_same<A, B>()`). Another value as
+    /// it is.
+    fn contextual_bool(&mut self, v: Value) -> Result<Value> {
+        let Value::Object(o) = v else {
+            return Ok(v);
+        };
+        if self.dry {
+            return Ok(v);
+        }
+        let ty = self.sema.object(o).ty;
+        let bool_t = self.sema.intern(Type::Builtin(Builtin::Bool));
+        let (f, _) = self
+            .sema
+            .conversion_function(ty, super::Category::PRValue, bool_t)
+            .ok_or(EvalError::Unknown)?;
+        self.sema.call_function(&[f], None, &[], Some(v))
     }
 
     /// The type both operands of an arithmetic operator convert to.
@@ -273,9 +299,14 @@ impl Evaluator<'_> {
 
     fn unary(&mut self) -> Result<Value> {
         match self.text(0) {
+            "__extension__" => {
+                self.pos += 1;
+                self.unary()
+            }
             "!" => {
                 self.pos += 1;
                 let v = self.unary()?;
+                let v = self.contextual_bool(v)?;
                 let truth = v.integer().ok_or(EvalError::Unknown)? != 0;
                 Ok(self.boolean(!truth))
             }
@@ -465,72 +496,100 @@ impl Evaluator<'_> {
     }
 
     fn postfix(&mut self, mut v: Value) -> Result<Value> {
-        // An array's element: `items[0]`.
-        while self.at("[") && !self.dry {
-            let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
-            let index = self.sub(self.pos + 1..close)?;
-            self.pos = close + 1;
-            let i = index.integer().ok_or(EvalError::Unknown)?;
-            let Value::Object(o) = v else {
-                return Err(EvalError::Unknown);
-            };
-            let fields = self.sema.object(o).fields.clone();
-            v = usize::try_from(i)
-                .ok()
-                .and_then(|i| fields.get(i))
-                .map(|(_, v)| *v)
-                .ok_or(EvalError::Unknown)?;
-        }
-        // A constant of class type called: `Less()(a, b)`, its call
-        // operator.
-        while self.at("(") && !self.dry && matches!(v, Value::Object(_)) {
-            let Value::Object(o) = v else { unreachable!() };
-            let ty = self.sema.object(o).ty;
-            let record = self.sema.record_of(ty).ok_or(EvalError::Unknown)?;
-            let def = self.sema.definition(record).ok_or(EvalError::Unknown)?;
-            let candidates: Vec<super::EntityId> = self
-                .sema
-                .lookup_in(def, "operator()")
-                .into_iter()
-                .filter(|f| matches!(self.sema.entity(*f).kind, EntityKind::Function(_)))
-                .collect();
-            if candidates.is_empty() {
-                return Err(EvalError::Unknown);
+        while !self.dry {
+            if self.at("[") {
+                let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+                let index = self.sub(self.pos + 1..close)?;
+                self.pos = close + 1;
+                let Value::Object(o) = v else {
+                    return Err(EvalError::Unknown);
+                };
+                // A class's subscript operator: `kStaticSizes[N]`.
+                let ty = self.sema.object(o).ty;
+                if self.sema.record_of(ty).is_some() {
+                    let candidates = self.member_functions(ty, "operator[]")?;
+                    v = self
+                        .sema
+                        .call_function(&candidates, None, &[index], Some(v))?;
+                    continue;
+                }
+                // An array's element: `items[0]`.
+                let i = index.integer().ok_or(EvalError::Unknown)?;
+                let fields = self.sema.object(o).fields.clone();
+                v = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| fields.get(i))
+                    .map(|(_, v)| *v)
+                    .ok_or(EvalError::Unknown)?;
+            } else if self.at("(") && matches!(v, Value::Object(_)) {
+                // A constant of class type called: `Less()(a, b)`, its
+                // call operator.
+                let Value::Object(o) = v else { unreachable!() };
+                let ty = self.sema.object(o).ty;
+                let candidates = self.member_functions(ty, "operator()")?;
+                let values = self.list()?;
+                v = self
+                    .sema
+                    .call_function(&candidates, None, &values, Some(v))?;
+            } else if self.at(".") {
+                // A member of a constant of class type: `r.first`,
+                // `r.Size()`.
+                let Value::Object(o) = v else {
+                    return Err(EvalError::Unknown);
+                };
+                self.pos += 1;
+                // `x.template Size<N>()`: a member template's arguments.
+                let template = self.eat("template");
+                if self.pos >= self.end || self.sema.tokens[self.pos].kind != TokenKind::Identifier
+                {
+                    return Err(EvalError::Unknown);
+                }
+                let name = self.sema.tokens[self.pos].text.to_string();
+                self.pos += 1;
+                // A member template's arguments, after `template` or when
+                // the class names a template by the name.
+                let ty = self.sema.object(o).ty;
+                let explicit = if self.at("<")
+                    && (template || {
+                        let found = self.member_functions(ty, &name).unwrap_or_default();
+                        found.iter().any(|f| self.sema.parameters_of(*f).is_some())
+                    }) {
+                    let written = self.template_arguments()?;
+                    let ctx = self.ctx.clone();
+                    Some(self.sema.resolve_arguments(&written, &ctx))
+                } else {
+                    None
+                };
+                if !self.at("(") {
+                    v = self.sema.member_value(v, &name).ok_or(EvalError::Unknown)?;
+                    continue;
+                }
+                let candidates = self.member_functions(ty, &name)?;
+                let values = self.list()?;
+                v = self
+                    .sema
+                    .call_function(&candidates, explicit.as_deref(), &values, Some(v))?;
+            } else {
+                break;
             }
-            let values = self.list()?;
-            v = self
-                .sema
-                .call_function(&candidates, None, &values, Some(v))?;
-        }
-        // A member of a constant of class type: `r.first`, `r.Size()`.
-        while self.at(".") && !self.dry {
-            let Value::Object(o) = v else {
-                return Err(EvalError::Unknown);
-            };
-            let name = self.text(1).to_string();
-            self.pos += 2;
-            if !self.at("(") {
-                v = self.sema.member_value(v, &name).ok_or(EvalError::Unknown)?;
-                continue;
-            }
-            let ty = self.sema.object(o).ty;
-            let record = self.sema.record_of(ty).ok_or(EvalError::Unknown)?;
-            let def = self.sema.definition(record).ok_or(EvalError::Unknown)?;
-            let candidates: Vec<super::EntityId> = self
-                .sema
-                .lookup_in(def, &name)
-                .into_iter()
-                .filter(|f| matches!(self.sema.entity(*f).kind, EntityKind::Function(_)))
-                .collect();
-            if candidates.is_empty() {
-                return Err(EvalError::Unknown);
-            }
-            let values = self.list()?;
-            v = self
-                .sema
-                .call_function(&candidates, None, &values, Some(v))?;
         }
         Ok(v)
+    }
+
+    /// The member functions named `name` of class type `ty`.
+    fn member_functions(&mut self, ty: TypeId, name: &str) -> Result<Vec<super::EntityId>> {
+        let record = self.sema.record_of(ty).ok_or(EvalError::Unknown)?;
+        let def = self.sema.definition(record).ok_or(EvalError::Unknown)?;
+        let candidates: Vec<super::EntityId> = self
+            .sema
+            .lookup_in(def, name)
+            .into_iter()
+            .filter(|f| matches!(self.sema.entity(*f).kind, EntityKind::Function(_)))
+            .collect();
+        if candidates.is_empty() {
+            return Err(EvalError::Unknown);
+        }
+        Ok(candidates)
     }
 
     /// The type of an expression whose type `sizeof` asks.
@@ -561,16 +620,29 @@ impl Evaluator<'_> {
                 }
             }
             TypeName::Qualified(_, i) => self.names_a_type(i),
-            TypeName::Pointer(i) | TypeName::LvalueReference(i) | TypeName::RvalueReference(i) => {
-                self.names_a_type(i)
-            }
+            // `T&&...`: a pack expansion of a type.
+            TypeName::Pointer(i)
+            | TypeName::LvalueReference(i)
+            | TypeName::RvalueReference(i)
+            | TypeName::Pack(i) => self.names_a_type(i),
             TypeName::Builtin(_) => true,
             TypeName::Elaborated(..)
             | TypeName::Transform(..)
             | TypeName::Decltype(_)
             | TypeName::Resolved(_) => true,
-            // `int (&)()`, `char[4]`: a declarator of a type.
-            TypeName::Function(f) => self.names_a_type(&f.result),
+            // `int (&)()`, `char[4]`: a declarator of a type. A function
+            // type's parameters are types too: `long(x)` of a variable
+            // `x` is a cast.
+            TypeName::Function(f) => {
+                self.names_a_type(&f.result)
+                    && f.parameters.iter().all(|p| {
+                        let ty = match &p.ty {
+                            TypeName::Pack(inner) => inner.as_ref(),
+                            ty => ty,
+                        };
+                        self.names_a_type(ty)
+                    })
+            }
             TypeName::Array(e, _) => self.names_a_type(e),
             TypeName::MemberPointer(..) => true,
             _ => false,
@@ -898,6 +970,10 @@ impl Evaluator<'_> {
             match &*self.sema.tokens[i].text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
+                // Template arguments follow a name, not a value: `b < a`
+                // with `b` a parameter or local, or a number or `)` before
+                // it, compares.
+                "<" if self.compares(i, start) => {}
                 "<" => angle += 1,
                 ">" if angle > 0 => angle -= 1,
                 ">>" if angle > 0 => angle = (angle - 2).max(0),
@@ -912,6 +988,20 @@ impl Evaluator<'_> {
             out.push(from..end);
         }
         out
+    }
+
+    /// Whether the `<` at `i` is a comparison: what is before it is not a
+    /// name, or names a parameter or local of the function being run.
+    fn compares(&self, i: usize, start: usize) -> bool {
+        if i == start {
+            return true;
+        }
+        let before = &self.sema.tokens[i - 1];
+        if before.kind != TokenKind::Identifier {
+            return !matches!(&*before.text, ">" | "operator");
+        }
+        let qualified = i >= start + 2 && self.sema.tokens[i - 2].is("::");
+        !qualified && self.locals.iter().any(|(n, _)| *n == before.text)
     }
 
     /// Where template arguments that begin at `start` (after the `<`)
@@ -956,6 +1046,8 @@ impl Evaluator<'_> {
             parts: vec![],
         };
         loop {
+            // `T::template f<U>`: what follows is a template's name.
+            let template_keyword = !name.parts.is_empty() && self.eat("template");
             if self.pos >= self.end || self.sema.tokens[self.pos].kind != TokenKind::Identifier {
                 return Err(EvalError::Unknown);
             }
@@ -970,10 +1062,10 @@ impl Evaluator<'_> {
             let mut part = NamePart {
                 name: unqualified,
                 arguments: None,
-                template_keyword: false,
+                template_keyword,
                 at,
             };
-            if self.at("<") && self.part_is_template(&name, &part) {
+            if self.at("<") && (template_keyword || self.part_is_template(&name, &part)) {
                 part.arguments = Some(self.template_arguments()?);
             }
             name.parts.push(part);
@@ -1263,7 +1355,7 @@ impl Evaluator<'_> {
     /// The values of the comma-separated items in `start..end`, an item
     /// `pattern...` expanded once for each element of the function
     /// parameter packs it names (`rest...`, `f(rest)...`).
-    fn items(&mut self, start: usize, end: usize) -> Result<Vec<Value>> {
+    pub(crate) fn items(&mut self, start: usize, end: usize) -> Result<Vec<Value>> {
         let mut values = vec![];
         if end <= start {
             return Ok(values);
@@ -1288,7 +1380,17 @@ impl Evaluator<'_> {
                 }
             }
             let Some(&(_, n)) = packs.first() else {
-                return Err(EvalError::Unknown);
+                // Template parameter packs: `Max(AlignOf<Elements>::value...)`,
+                // the pattern read with each element's arguments.
+                let ctx = self.ctx.clone();
+                for env in self.sema.expansion_envs(pattern.clone(), &ctx)? {
+                    let outer =
+                        std::mem::replace(&mut self.ctx, Context::new(ctx.scope, Some(env)));
+                    let v = self.sub(pattern.clone());
+                    self.ctx = outer;
+                    values.push(v?);
+                }
+                continue;
             };
             let outer = self.locals.clone();
             for k in 0..n {

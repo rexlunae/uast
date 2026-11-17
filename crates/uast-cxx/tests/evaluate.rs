@@ -4237,6 +4237,214 @@ fn an_array_of_empty_rows_takes_no_initializer() {
     assert!(got.is_err(), "{got:?}");
 }
 
+/// A static local of class type is built the first time control passes
+/// it, and keeps its state: absl's btree's empty node, whose constructor
+/// points it at itself.
+#[test]
+fn a_static_local_object_is_built_once() {
+    same(
+        "static_local_object",
+        r#"
+int built = 0;
+struct Counter { int n; Counter(int start) : n(start) { ++built; } int next() { return ++n; } };
+struct Node { Node* parent; int count = 3; constexpr Node() : parent(this) {} };
+int tick() { static Counter c(10); return c.next(); }
+Node* empty() { alignas(8) static constexpr Node node; return const_cast<Node*>(&node); }
+int main() {
+    int r = tick();
+    r += tick() * 2;
+    Node* a = empty();
+    Node* b = empty();
+    return r + built * 100 + (a == b) * 50 + (a->parent == a) * 20 + a->count;
+}
+"#,
+    );
+}
+
+/// `__func__` and its GNU spellings hold the enclosing function's name;
+/// `__extension__` before an expression changes nothing.
+#[test]
+fn a_function_s_name_is_a_string() {
+    same(
+        "function_name_strings",
+        r#"
+namespace n { struct S { static int size() { return sizeof(__func__) + sizeof(__FUNCTION__) * 10; } }; }
+int length(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+int main() {
+    constexpr int k = __extension__ 3;
+    return n::S::size() + length(__func__) * 2 + (__func__[0] == 'm') + __extension__ k;
+}
+"#,
+    );
+}
+
+/// `&&` and `||` between objects of classes that convert to `bool`, with
+/// no `operator&&` declared: built in, each side converted, the right
+/// evaluated only when it decides, as `std::is_same<A, B>() && ...` is.
+#[test]
+fn logical_operators_convert_class_operands() {
+    same(
+        "logical_class_operands",
+        r#"
+template <class T, T v> struct constant { static constexpr T value = v; constexpr operator T() const { return value; } };
+template <class T> struct is_int : constant<bool, false> {};
+template <> struct is_int<int> : constant<bool, true> {};
+int calls = 0;
+struct Flag { bool on; explicit operator bool() const { ++calls; return on; } };
+template <class T> constexpr bool both = is_int<T>() && is_int<int>();
+int main() {
+    bool a = is_int<int>() && is_int<long>();
+    bool b = is_int<long>() || is_int<int>();
+    Flag yes{true}, no{false};
+    bool c = no && yes;
+    bool d = yes || no;
+    return a + b * 2 + c * 4 + d * 8 + both<int> * 16 + both<char> * 32 + calls * 64;
+}
+"#,
+    );
+}
+
+/// A constructor's member initializers name its bases in a pack
+/// expansion, as absl's `CompressedTuple` does: one base for each element,
+/// each initialized from its own argument.
+#[test]
+fn bases_are_initialized_by_a_pack_expansion() {
+    same(
+        "base_pack_expansion",
+        r#"
+template <class T> struct no_ref { using type = T; };
+template <class T> struct no_ref<T&> { using type = T; };
+template <class T> T&& forward(typename no_ref<T>::type& t) { return static_cast<T&&>(t); }
+template <unsigned long... I> struct seq {};
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class T, unsigned long I> struct Storage { T value; constexpr Storage() = default; template <class V> explicit Storage(int, V&& v) : value(forward<V>(v) * (I + 1)) {} };
+template <class S, class... Ts> struct Impl;
+template <unsigned long... I, class... Ts>
+struct Impl<seq<I...>, Ts...> : Storage<Ts, constant<unsigned long, I>::value>... {
+    template <class... Vs> explicit Impl(int tag, Vs&&... args) : Storage<Ts, I>(tag, forward<Vs>(args))... {}
+};
+int main() {
+    Impl<seq<0, 1, 2>, int, long, short> t(0, 3, 4L, 5);
+    Storage<int, 0>& a = t;
+    Storage<long, 1>& b = t;
+    Storage<short, 2>& c = t;
+    return a.value + b.value * 10 + c.value;
+}
+"#,
+    );
+}
+
+/// A floating global initialized from an integer constant, as Skia's
+/// `const SkScalar kMaxDashCount = 1000000;` is.
+#[test]
+fn a_floating_global_takes_an_integer_constant() {
+    same(
+        "floating_global_integer",
+        r#"
+typedef float Scalar;
+const Scalar kMax = 1000000;
+const double kBig = 16777217;
+const float kOdd = 16777217;
+static float counts[2] = { 3, 4 };
+int main() { return (kMax == 1e6f) + (kBig == 16777217.0) * 2 + (kOdd == 16777216.0f) * 4 + int(counts[1]) * 8; }
+"#,
+    );
+}
+
+/// `x = {a, b}` for an object of a class: assigned an object of its class
+/// the list initializes, as absl's btree iterator does with
+/// `*this = {node, position};`.
+#[test]
+fn a_braced_list_is_assigned_to_an_object() {
+    same(
+        "braced_assignment",
+        r#"
+int assigned = 0;
+struct P { int a, b; P& operator=(const P& o) { a = o.a; b = o.b; ++assigned; return *this; } void reset(int x) { *this = { x, x + 1 }; } };
+struct Q { int a = 1; long b = 2; };
+int main() {
+    P p{1, 2};
+    p = { 5, 6 };
+    p.reset(9);
+    Q q;
+    q = { 7 };
+    q = {};
+    return p.a * 10 + p.b + assigned * 100 + q.a + int(q.b);
+}
+"#,
+    );
+}
+
+/// `P::template f<T>()`: a dependent name's member template, called in an
+/// expression and in a constant, as absl's btree does.
+#[test]
+fn a_dependent_member_template_is_named_with_template() {
+    same(
+        "dependent_template_keyword",
+        r#"
+struct Params { template <class T> static constexpr bool multi() { return sizeof(T) > 4; } template <class T> static int size() { return sizeof(T); } };
+template <class P> int run() {
+    constexpr bool k = P::template multi<long>();
+    return P::template size<short>() * 10 + k + P::template multi<char>() * 4;
+}
+int main() { return run<Params>(); }
+"#,
+    );
+}
+
+/// `__builtin_invoke`, which libc++'s `std::invoke` and `invoke_result`
+/// are made of where the compiler has it (GCC has not: there the call is
+/// written out, for the same result).
+#[test]
+fn builtin_invoke_calls_and_types() {
+    same(
+        "builtin_invoke",
+        r#"
+#if __has_builtin(__builtin_invoke)
+#define INVOKE(f, ...) __builtin_invoke(f, __VA_ARGS__)
+#else
+#define INVOKE(f, ...) (f)(__VA_ARGS__)
+#endif
+template <class T> T&& declval();
+template <class F, class... A> using result = decltype(INVOKE(declval<F>(), declval<A>()...));
+template <class R> struct K { static constexpr int v = 1; };
+template <> struct K<bool> { static constexpr int v = 2; };
+template <> struct K<long> { static constexpr int v = 3; };
+struct Less { bool operator()(const int& a, const int& b) const { return a < b; } };
+long twice(int x) { return 2L * x; }
+int main() {
+    Less less;
+    int r = INVOKE(less, 1, 2) + INVOKE(twice, 5) * 2 + INVOKE(&twice, 1);
+    return r + K<result<Less, int, int>>::v * 30 + K<result<long (*)(int), int>>::v * 100;
+}
+"#,
+    );
+}
+
+/// A partial specialization for a function type, `R<F(Args...)>`, as
+/// absl's `result_of` is.
+#[test]
+fn a_partial_specialization_matches_a_function_type() {
+    same(
+        "function_type_specialization",
+        r#"
+template <class T> struct Sig;
+template <class F, class... A> struct Sig<F(A...)> { using type = F; static constexpr int count = sizeof...(A); };
+template <class T> using first = typename Sig<T>::type;
+struct S { int x; };
+struct Cmp { bool operator()(const S&, const S&) const { return true; } };
+int main() {
+    first<long(int, char)> a = 3;
+    first<Cmp(const S&, const S&)> c;
+    char x = 1;
+    int casts = long(x) + char(x) * 2;
+    return sizeof(a) + Sig<Cmp(const S&, const S&)>::count * 10 + Sig<void()>::count * 100
+        + Sig<long(S, S*, int)>::count * 3 + c(S{1}, S{2}) + casts;
+}
+"#,
+    );
+}
+
 /// A constant function's parameter hides a function of its name, even
 /// when it is called in parentheses: `(comp)(0)`.
 #[test]
@@ -4339,6 +4547,198 @@ int main() {
     GetOr<long, 1, short, char> c = 5;
     alignas(Align()) static int aligned = 6;
     return sizeof(a) + sizeof(b) * 10 + sizeof(c) * 100 + a + b + c + Least<7> + Least<1> + aligned;
+}
+"#,
+    );
+}
+
+/// `return &operator*();`: a member function calls an operator function
+/// of its own class by name, as absl's btree iterator does.
+#[test]
+fn an_operator_function_is_called_by_name() {
+    same(
+        "operator_called_by_name",
+        r#"
+struct It {
+    int* p;
+    int& operator*() const { return *p; }
+    int* operator->() const { return &operator*(); }
+    int twice() const { return operator*() * 2; }
+};
+int main() {
+    int x = 21;
+    It i{&x};
+    return *i.operator->() + i.twice();
+}
+"#,
+    );
+}
+
+/// `Less(c)`: a class with no constructor written takes another class's
+/// object through that class's explicit conversion function, as absl's
+/// btree turns its adapted comparator back into `std::less`.
+#[test]
+fn an_explicit_conversion_function_makes_an_object() {
+    same(
+        "explicit_conversion_constructs",
+        r#"
+struct Less { int tag = 3; };
+struct Adapted {
+    int n;
+    explicit operator Less() const { Less l; l.tag = n; return l; }
+};
+const Adapted& comp(const Adapted& a) { return a; }
+int main() {
+    Adapted a{7};
+    Less l = Less(comp(a));
+    Less m(a);
+    return l.tag * 10 + m.tag;
+}
+"#,
+    );
+}
+
+/// C++20's `<=>`: built in on scalars, giving the comparison category
+/// `<compare>` declares, and `a < b` rewritten as `(a <=> b) < 0` for a
+/// class that declares only `<=>`, as libc++'s `std::string` does.
+#[test]
+fn relational_operators_are_rewritten_from_three_way_comparison() {
+    same(
+        "three_way_rewrite",
+        r#"
+namespace std {
+struct strong_ordering {
+    signed char v;
+    static const strong_ordering less, equal, equivalent, greater;
+    friend constexpr bool operator<(strong_ordering a, int) { return a.v < 0; }
+    friend constexpr bool operator>(strong_ordering a, int) { return a.v > 0; }
+    friend constexpr bool operator<=(strong_ordering a, int) { return a.v <= 0; }
+    friend constexpr bool operator>=(strong_ordering a, int) { return a.v >= 0; }
+    friend constexpr bool operator<(int, strong_ordering a) { return 0 < a.v; }
+    friend constexpr bool operator>(int, strong_ordering a) { return 0 > a.v; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0},
+    strong_ordering::equivalent{0}, strong_ordering::greater{1};
+struct partial_ordering {
+    signed char v;
+    static const partial_ordering less, equivalent, greater, unordered;
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0},
+    partial_ordering::greater{1}, partial_ordering::unordered{-127};
+}
+struct Word {
+    int n;
+    friend std::strong_ordering operator<=>(const Word& a, const Word& b) { return a.n <=> b.n; }
+};
+struct Mixed {
+    long k;
+    std::strong_ordering operator<=>(int i) const { return k <=> i; }
+};
+int main() {
+    Word a{3}, b{5};
+    int r = (a < b) + (b > a) * 2 + (a <= a) * 4 + (b >= a) * 8 + (b < a) * 16;
+    Mixed m{7};
+    r += (m < 9) * 32 + (9 < m) * 64 + (m > 2) * 128;
+    double x = 1.5;
+    r += ((x <=> 2.0).v == -1) * 256 + ((x <=> 1.5).v == 0) * 512;
+    int* p = &r;
+    r += ((p <=> p).v == 0) * 1024;
+    return r % 251 + r / 251;
+}
+"#,
+    );
+}
+
+/// `get<0>(t)`: a pack the explicit template arguments do not reach is
+/// deduced from the call's arguments, and `T&` where `T` is `int&&` is
+/// `int&`, as libc++'s `std::get` on a `tuple<int&&>` has them.
+#[test]
+fn a_pack_after_explicit_arguments_is_deduced() {
+    same(
+        "pack_after_explicit_arguments",
+        r#"
+template <class T> struct holder { T v; holder(T&& a) : v(static_cast<T&&>(a)) {} };
+template <class T> struct id { typedef T type; };
+template <int I, class T> typename id<T>::type& get(holder<T>& h) { return static_cast<typename id<T>::type&>(h.v); }
+template <int I, class T> T&& take(holder<T>& h) { return static_cast<T&&>(h.v); }
+template <class... T> struct tup;
+template <class T> struct tup<T> { T v; tup(T&& a) : v(static_cast<T&&>(a)) {} };
+template <class A, class B> struct tup<A, B> { A a; B b; };
+template <unsigned long I, class... T> struct element;
+template <class T> struct element<0, tup<T>> { using type = T; };
+template <unsigned long I, class... T> typename element<I, tup<T...>>::type& get(tup<T...>& t) { return t.v; }
+template <unsigned long I, class... T> int count(tup<T...>&) { return I * 10 + sizeof...(T); }
+int main() {
+    int x = 4;
+    holder<int&&> h{static_cast<int&&>(x)};
+    get<0>(h) += 3;
+    holder<int&> g{x};
+    take<0>(g) *= 2;
+    tup<int&&> t(static_cast<int&&>(x));
+    get<0>(t) += 1;
+    tup<int, long> u{1, 2};
+    return x + count<3>(u) + count<1>(t);
+}
+"#,
+    );
+}
+
+/// `static_cast<Leaf<I, T>&>(impl)`: a reference to a base class of a
+/// pack expansion of bases, as libc++'s tuple reads its elements.
+#[test]
+fn a_cast_to_a_base_reference_finds_a_pack_s_base() {
+    same(
+        "cast_to_pack_base",
+        r#"
+template <class T> struct is_final { static constexpr bool value = false; };
+template <unsigned long I, class T, bool = is_final<T>::value> struct leaf {
+    T v;
+    leaf(T a) : v(static_cast<T&&>(a)) {}
+    T& get() { return v; }
+};
+template <unsigned long... I> struct seq {};
+template <class S, class... T> struct impl;
+template <unsigned long... I, class... T> struct impl<seq<I...>, T...> : leaf<I, T>... {
+    impl(T... a) : leaf<I, T>(static_cast<T&&>(a))... {}
+};
+struct Base { int b = 5; };
+struct Derived : Base { int d = 7; };
+int main() {
+    impl<seq<0, 1>, int, long&&> t(3, 9L);
+    long x = 11;
+    impl<seq<0>, long&&> u(static_cast<long&&>(x));
+    static_cast<leaf<0, long&&>&>(u).get() += 1;
+    Derived d;
+    static_cast<Base&>(d).b += 1;
+    const Base& cb = static_cast<const Base&>(d);
+    return static_cast<leaf<0, int>&>(t).get() + int(x) + cb.b * 10 + static_cast<Derived&>(static_cast<Base&>(d)).d;
+}
+"#,
+    );
+}
+
+/// `tuple<T&&...>(t...)`: a class template named with a pack expansion
+/// of a pattern, made by a functional cast, as `std::forward_as_tuple`
+/// does, for no elements and for some.
+#[test]
+fn a_functional_cast_names_a_pack_expansion_s_class() {
+    same(
+        "pack_expansion_class_cast",
+        r#"
+template <class... T> struct tup;
+template <> struct tup<> { int n = 0; };
+template <class A> struct tup<A> { A a; int n = 1; tup(A x) : a(static_cast<A>(x)) {} };
+template <class A, class B> struct tup<A, B> { A a; B b; int n = 2; tup(A x, B y) : a(static_cast<A>(x)), b(static_cast<B>(y)) {} };
+template <class... T> tup<T&&...> forward_as(T&&... t) { return tup<T&&...>(static_cast<T&&>(t)...); }
+struct S { int v = 3; };
+int main() {
+    int x = 4;
+    S s;
+    auto e = forward_as();
+    auto one = forward_as(static_cast<int&&>(x));
+    auto two = forward_as(x, s);
+    two.b.v += 1;
+    return e.n + one.n * 10 + one.a + two.n * 100 + two.a + s.v;
 }
 "#,
     );

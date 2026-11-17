@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use super::{
-    Builtin, Category, Context, EntityId, EntityKind, EvalError, Evaluator, FunctionKind, Object,
-    ObjectId, Sema, Type, TypeId, Value,
+    Builtin, Category, Context, EntityId, EntityKind, EvalError, Evaluator, Object, ObjectId, Sema,
+    Type, TypeId, Value,
 };
 use crate::syntax::{Definition, Tokens, TypeName};
 
@@ -129,7 +129,44 @@ impl Sema {
         if self.record_of(u).is_some() {
             return self.construct(u, &[]);
         }
+        if self.is_array(u) {
+            return self.array_value(u, EntityId::UNIT, &[]);
+        }
         Err(EvalError::Unknown)
+    }
+
+    /// Whether `ty` is an array of known size.
+    pub(crate) fn is_array(&mut self, ty: TypeId) -> bool {
+        let c = self.canonical(ty);
+        let u = self.unqualified(c);
+        matches!(self.ty(u), Type::ConstantArray { .. })
+    }
+
+    /// A constant array of type `ty` from `items`, its elements in order,
+    /// each of the element type, the rest zero: `size_{sizes...}`. Its
+    /// elements are an object's fields, indexed by position, each tagged
+    /// with `member`, the array.
+    fn array_value(&mut self, ty: TypeId, member: EntityId, items: &[Value]) -> Result<Value> {
+        let c = self.canonical(ty);
+        let u = self.unqualified(c);
+        let Type::ConstantArray { element, size } = *self.ty(u) else {
+            return Err(EvalError::Unknown);
+        };
+        if items.len() as u64 > size {
+            return Err(EvalError::Unknown);
+        }
+        let mut out = vec![];
+        for i in 0..size as usize {
+            let v = match items.get(i) {
+                Some(v) => self.convert_to(*v, element)?,
+                None => self.zero(element)?,
+            };
+            out.push((member, v));
+        }
+        Ok(self.object_value(Object {
+            ty: u,
+            fields: Rc::from(out),
+        }))
     }
 
     /// The value an initializer gives something of type `ty`: the tokens
@@ -165,6 +202,9 @@ impl Sema {
         if self.record_of(u).is_some() {
             return self.construct(u, &values);
         }
+        if self.is_array(u) {
+            return self.array_value(u, EntityId::UNIT, &values);
+        }
         match values.as_slice() {
             [] => self.zero(u),
             [v] => self.convert_to(*v, u),
@@ -189,11 +229,8 @@ impl Sema {
             dry: false,
             this: None,
         };
-        let mut out = vec![];
-        for r in e.split(range.start, range.end) {
-            out.push(e.sub(r)?);
-        }
-        Ok(out)
+        // Pack expansions, `s{sizes...}`, give their elements.
+        e.items(range.start, range.end)
     }
 
     /// A constant of class type built from arguments: by the constructor
@@ -214,16 +251,14 @@ impl Sema {
         {
             return Ok(args[0]);
         }
-        let constructors: Vec<EntityId> = self
-            .entity(def)
-            .children
-            .iter()
-            .copied()
-            .filter(|m| {
-                matches!(&self.entity(*m).kind,
-                    EntityKind::Function(f) if f.kind == FunctionKind::Constructor)
-            })
-            .collect();
+        let mut constructors = self.declared_constructor_functions(def);
+        // Those `using Base::Base;` inherits, but those taking an object
+        // of a base, which the class's own copy or move takes.
+        for (f, _) in self.inherited_constructors(def) {
+            if !self.inherited_copies(f, def) {
+                constructors.push(f);
+            }
+        }
         if constructors.is_empty() {
             return self.aggregate(c, def, args);
         }
@@ -236,28 +271,84 @@ impl Sema {
             return Err(EvalError::Unknown);
         }
         self.calls += 1;
-        let v = self.run_constructor(c, def, f, env, args);
+        let owner = self.entity(f).parent.and_then(|p| self.definition(p));
+        let v = match owner {
+            Some(owner) if owner != def => self.run_inherited(c, def, owner, f, env, args),
+            _ => self.run_constructor(c, def, f, env, args),
+        };
         self.calls -= 1;
         v
+    }
+
+    /// Runs constructor `f` of base `owner`, which class `c` inherits:
+    /// the base's members as it leaves them, the class's own from their
+    /// default member initializers.
+    fn run_inherited(
+        &mut self,
+        c: TypeId,
+        def: EntityId,
+        owner: EntityId,
+        f: EntityId,
+        env: Option<Rc<super::Env>>,
+        args: &[Value],
+    ) -> Result<Value> {
+        let first = record_first(self, owner);
+        let base_ty = self.intern(Type::Record(first));
+        let Value::Object(base) = self.run_constructor(base_ty, owner, f, env, args)? else {
+            return Err(EvalError::Unknown);
+        };
+        let made = self.object(base).fields.clone();
+        let mut out = vec![];
+        for m in self.object_fields(def)? {
+            let v = match made.iter().find(|(n, _)| *n == m) {
+                Some((_, v)) => *v,
+                None => self.default_member(m)?,
+            };
+            out.push((m, v));
+        }
+        Ok(self.object_value(Object {
+            ty: c,
+            fields: Rc::from(out),
+        }))
     }
 
     /// An aggregate's constant: its members from the arguments in order,
     /// the rest from their default member initializers.
     fn aggregate(&mut self, c: TypeId, def: EntityId, args: &[Value]) -> Result<Value> {
         let fields = self.object_fields(def)?;
-        if args.len() > fields.len() || (!args.is_empty() && !self.bases(def).is_empty()) {
+        if !args.is_empty() && !self.bases(def).is_empty() {
             return Err(EvalError::Unknown);
         }
         let mut out = vec![];
-        for (i, f) in fields.iter().enumerate() {
-            let v = match args.get(i) {
+        let mut next = 0;
+        for f in fields.iter() {
+            let v = match args.get(next) {
                 Some(v) => {
                     let ft = self.field_type(*f)?;
-                    self.convert_to(*v, ft)?
+                    let fc = self.canonical(ft);
+                    let fu = self.unqualified(fc);
+                    match *self.ty(fu) {
+                        // An array member's elements, its braces elided:
+                        // `std::array<size_t, 3>{4, 5, 6}`.
+                        Type::ConstantArray { size, .. } if !matches!(v, Value::Object(o) if self.object(*o).ty == fu) =>
+                        {
+                            let end = args.len().min(next + size as usize);
+                            let items = args[next..end].to_vec();
+                            next = end;
+                            self.array_value(ft, *f, &items)?
+                        }
+                        _ => {
+                            next += 1;
+                            self.convert_to(*v, ft)?
+                        }
+                    }
                 }
                 None => self.default_member(*f)?,
             };
             out.push((*f, v));
+        }
+        if next < args.len() {
+            return Err(EvalError::Unknown);
         }
         Ok(self.object_value(Object {
             ty: c,
@@ -309,6 +400,7 @@ impl Sema {
                 {
                     let ft = self.field_type(fields[k])?;
                     let v = match list.as_slice() {
+                        _ if self.is_array(ft) => self.array_value(ft, fields[k], &list)?,
                         [] => self.zero(ft)?,
                         [v] => self.convert_to(*v, ft)?,
                         _ if self.record_of(ft).is_some() => self.construct(ft, &list)?,

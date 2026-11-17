@@ -728,6 +728,11 @@ impl Sema {
             if let Some(explicit) = explicit {
                 let mut given = Env::default();
                 self.bind(&params, explicit, &mut given);
+                // A pack the explicit arguments do not reach is deduced:
+                // `get<0>(t)` deduces `get<size_t I, class... T>`'s `T`.
+                given
+                    .bindings
+                    .retain(|_, a| !matches!(a, Arg::Pack(items) if items.is_empty()));
                 bindings.extend(given.bindings);
             }
             // Deduce the rest from the arguments.
@@ -1875,7 +1880,19 @@ impl Typer<'_> {
         let bt = s.ty(bu).clone();
         let v = match op {
             "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=" => s.builtin(Builtin::Bool),
-            "<=>" => return Err(EvalError::Unknown),
+            // The comparison category `<compare>` declares.
+            "<=>" => {
+                let pointers = matches!(at, Type::Pointer(_)) || matches!(bt, Type::Pointer(_));
+                let common = s.arithmetic(au, bu);
+                let float = !pointers
+                    && matches!(s.ty(common), Type::Builtin(b) if !b.is_integer() && *b != Builtin::Bool);
+                let name = if float {
+                    "partial_ordering"
+                } else {
+                    "strong_ordering"
+                };
+                s.comparison_category(name).ok_or(EvalError::Unknown)?
+            }
             "<<" | ">>" => s.promote(au),
             "-" if matches!(at, Type::Pointer(_)) && matches!(bt, Type::Pointer(_)) => {
                 s.builtin(Builtin::Long)
@@ -1942,6 +1959,10 @@ impl Typer<'_> {
     fn unary(&mut self) -> Result<Typed> {
         let text = self.ev.text(0).to_string();
         match text.as_str() {
+            "__extension__" => {
+                self.ev.pos += 1;
+                self.unary()
+            }
             "!" => {
                 self.ev.pos += 1;
                 self.unary()?;
@@ -2161,6 +2182,57 @@ impl Typer<'_> {
     fn expansions(&mut self, pattern: Tokens) -> Result<Vec<Rc<Env>>> {
         let ctx = self.ev.ctx.clone();
         self.sema().expansion_envs(pattern, &ctx)
+    }
+
+    /// The type and category invoking `f` with `args` gives, as
+    /// `std::invoke` does: a pointer to a member function or data member
+    /// on the first argument (an object or a pointer to one), else a call.
+    fn invoked(&mut self, f: Typed, args: &[Typed]) -> Result<Typed> {
+        let s = self.sema();
+        let fc = s.canonical(f.0);
+        let fc = s.remove_reference(fc);
+        let fc = s.canonical(fc);
+        let fu = s.unqualified(fc);
+        match s.ty(fu).clone() {
+            Type::MemberPointer { pointee, .. } => {
+                let object = *args.first().ok_or(EvalError::Unknown)?;
+                let oc = s.canonical(object.0);
+                let oc = s.remove_reference(oc);
+                let oc = s.canonical(oc);
+                let ou = s.unqualified(oc);
+                // Through a pointer, an lvalue; else the object's own.
+                let (object_type, category) = match *s.ty(ou) {
+                    Type::Pointer(p) => (s.canonical(p), Category::LValue),
+                    _ => (oc, object.1),
+                };
+                let pc = s.canonical(pointee);
+                if let Type::Function { result, .. } = s.ty(pc).clone() {
+                    return Ok(s.as_value(result));
+                }
+                let constant = matches!(*s.ty(object_type), Type::Qualified { constant: true, .. });
+                let t = s.qualify(pointee, constant, false);
+                Ok((
+                    t,
+                    if category == Category::LValue {
+                        Category::LValue
+                    } else {
+                        Category::XValue
+                    },
+                ))
+            }
+            Type::Function { result, .. } => Ok(s.as_value(result)),
+            Type::Pointer(p) => {
+                let pc = s.canonical(p);
+                match s.ty(pc).clone() {
+                    Type::Function { result, .. } => Ok(s.as_value(result)),
+                    _ => Err(EvalError::Unknown),
+                }
+            }
+            Type::Record(_) => self.member_operator("operator()", f, args),
+            Type::Overloaded(candidates) => s.call(&candidates, None, args),
+            _ if s.is_dependent(fu) => Err(EvalError::Dependent),
+            _ => Err(EvalError::Unknown),
+        }
     }
 
     fn postfix(&mut self, mut operand: Operand) -> Result<Operand> {
@@ -2463,6 +2535,21 @@ impl Typer<'_> {
         }
         let text = token.text.clone();
         match &*text {
+            "__func__" | "__FUNCTION__" | "__PRETTY_FUNCTION__" => {
+                self.ev.pos += 1;
+                let scope = self.ev.ctx.scope;
+                let s = self.sema();
+                let length = s
+                    .function_name_text(scope, &*text == "__PRETTY_FUNCTION__")
+                    .len();
+                let c = s.builtin(Builtin::Char);
+                let c = s.qualify(c, true, false);
+                let t = s.intern(Type::ConstantArray {
+                    element: c,
+                    size: length as u64 + 1,
+                });
+                Ok(Operand::Value(t, Category::LValue))
+            }
             "true" | "false" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
@@ -2568,6 +2655,14 @@ impl Typer<'_> {
                     self.sema().builtin(Builtin::Long),
                     Category::PRValue,
                 ))
+            }
+            // `std::invoke`'s: what calling the first with the rest gives.
+            "__builtin_invoke" => {
+                self.ev.pos += 1;
+                let args = self.arguments()?;
+                let (f, rest) = args.split_first().ok_or(EvalError::Unknown)?;
+                let (t, c) = self.invoked(*f, rest)?;
+                Ok(Operand::Value(t, c))
             }
             "__builtin_addressof" | "__builtin_launder" | "__builtin_assume_aligned" => {
                 self.ev.pos += 1;

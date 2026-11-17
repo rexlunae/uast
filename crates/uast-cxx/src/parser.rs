@@ -134,6 +134,9 @@ pub struct Parser<'t> {
     /// Reading a type alone (`type_in`), with no declarations seen: a
     /// template argument that is a name not known is tried as a type.
     alone: bool,
+    /// The next declarator is a type-id's, which names nothing: `(S)`
+    /// after its type is parameters, as in `long(S)`.
+    abstract_only: bool,
     /// The cxx bridges of the Rust files the unit's `#pragma uast_bridge`
     /// lines name, by the path written there.
     pub bridges: HashMap<String, Rc<[uast_semantic::bridge::Bridge]>>,
@@ -164,6 +167,7 @@ impl<'t> Parser<'t> {
             type_context: false,
             declarator_attributes: vec![],
             alone: false,
+            abstract_only: false,
             bridges: HashMap::new(),
             synthetic: vec![],
             cfg: None,
@@ -1652,7 +1656,10 @@ impl<'t> Parser<'t> {
         self.force_type = false;
         self.type_context = context;
         let (_, base) = specifiers?;
-        let (name, ty) = self.declarator(base, true)?;
+        self.abstract_only = true;
+        let declared = self.declarator(base, true);
+        self.abstract_only = false;
+        let (name, ty) = declared?;
         if name.is_some() {
             return Err(self.error("expected a type"));
         }
@@ -2584,6 +2591,8 @@ impl<'t> Parser<'t> {
         abstract_ok: bool,
     ) -> Result<(Option<Name>, TypeName)> {
         let _ = abstract_ok;
+        // Only this declarator: the parameters' within it may name.
+        let abstract_only = std::mem::take(&mut self.abstract_only);
         // Pointer operators, outermost first.
         let mut pointers: Vec<Box<dyn FnOnce(TypeName) -> TypeName>> = vec![];
         loop {
@@ -2630,7 +2639,12 @@ impl<'t> Parser<'t> {
         }
         let mut inner: Option<(usize, usize)> = None;
         let mut name = None;
-        if self.at("(") && self.parenthesized_declarator_follows() {
+        let names_inside =
+            (self.is_identifier(1) || self.text(1) == "::") && !self.at_member_pointer_at(1);
+        if self.at("(")
+            && !(abstract_only && names_inside)
+            && self.parenthesized_declarator_follows()
+        {
             // Read the inner declarator later, around the suffixes' type.
             let start = self.pos + 1;
             let range = self.balanced()?;
@@ -2656,8 +2670,10 @@ impl<'t> Parser<'t> {
                 suffixes.push(Suffix::Array(size));
                 self.attributes()?;
             } else if self.at("(")
-                && (name.is_some() || inner.is_some() || self.parameters_follow())
-                && self.function_parameters_follow(name.is_some())
+                // A type-id's `(...)` is parameters: it has no initializer.
+                && (abstract_only
+                    || (name.is_some() || inner.is_some() || self.parameters_follow())
+                        && self.function_parameters_follow(name.is_some()))
             {
                 suffixes.push(Suffix::Function(self.function_suffix()?));
             } else {
@@ -2974,6 +2990,9 @@ impl<'t> Parser<'t> {
         if self.eat("this") {
             // An explicit object parameter.
         }
+        // Read alone, with no declarations seen, a parameter's first name
+        // is its type: `S` in `long(S)`.
+        self.force_type = self.alone;
         let (_, base) = self.decl_specifiers(false)?;
         let (name, ty) = self.declarator(base, true)?;
         // A parameter declared an array or a function is a pointer.

@@ -351,6 +351,23 @@ impl Body<'_, '_> {
             if let Some((place, from, moving)) = copy_from {
                 return self.copy_object(address, place, from, t, moving, at, out);
             }
+            // `std::less<std::string>(c)`: the implicit copy from the
+            // object another class's conversion function gives, explicit
+            // ones too in direct-initialization.
+            if inherited.is_empty()
+                && let [Operand::Object(place, from, category)] = args.as_slice()
+            {
+                let from_bare = self.bare(*from);
+                let to = self.bare(t);
+                let to = self.p.sema.canonical(to);
+                if let Some((g, genv)) = self.p.sema.conversion_function(*from, *category, to) {
+                    let object = self.address(place);
+                    let this = self.adjusted_this(object, from_bare, g, at)?;
+                    let dynamic = self.is_virtual(g);
+                    let converted = self.invoke(g, genv, Some(this), vec![], dynamic, at, out)?;
+                    return self.construct(target, t, Init::Operand(converted, at), at, out);
+                }
+            }
             if inherited.is_empty() {
                 let spelled = self.p.sema.spelling(t);
                 return Err(LowerError::at(
@@ -747,16 +764,18 @@ impl Body<'_, '_> {
             loop {
                 let at = self.pos;
                 let name = self.read_name()?;
-                let init = match self.peek() {
-                    "(" => {
-                        let close = self.matching(self.pos)?;
-                        let items = self.items(self.pos + 1, close);
-                        self.pos = close + 1;
-                        Init::Parenthesized(items)
+                let init = self.member_initializer_init()?;
+                // Bases named by a pack expansion: one initializer for
+                // each element, read with that element.
+                if self.peek() == "..." {
+                    let after = self.pos;
+                    self.base_expansion(def, at, after, &mut given)?;
+                    self.pos = after + 1;
+                    if !self.eat(",") {
+                        break;
                     }
-                    "{" => Init::Braced(self.braced_items()?),
-                    _ => return Err(self.error("expected a member initializer")),
-                };
+                    continue;
+                }
                 let identifier = name.identifier().unwrap_or("").to_string();
                 let mut target = None;
                 if !name.is_qualified() {
@@ -809,6 +828,64 @@ impl Body<'_, '_> {
         let open = self.pos;
         self.member_initializations(def, &given, out)?;
         Ok(open)
+    }
+
+    /// A member initializer's `(...)` or `{...}`, read.
+    fn member_initializer_init(&mut self) -> Result<Init> {
+        Ok(match self.peek() {
+            "(" => {
+                let close = self.matching(self.pos)?;
+                let items = self.items(self.pos + 1, close);
+                self.pos = close + 1;
+                Init::Parenthesized(items)
+            }
+            "{" => Init::Braced(self.braced_items()?),
+            _ => return Err(self.error("expected a member initializer")),
+        })
+    }
+
+    /// The member initializers `at..after` (before its `...`) give for
+    /// each element of the packs they name: `Storage<Ts, I>(args)...`
+    /// initializes one base for each of `Ts`.
+    fn base_expansion(
+        &mut self,
+        def: EntityId,
+        at: usize,
+        after: usize,
+        given: &mut HashMap<EntityId, (Init, usize)>,
+    ) -> Result<()> {
+        let expansion = self.expansion(at..after)?;
+        for k in 0..expansion.length {
+            let locals: Vec<super::Local> = expansion
+                .functions
+                .iter()
+                .map(|f| self.packs[*f].1[k].clone())
+                .collect();
+            let saved = self.ctx.clone();
+            let element = super::packs::element_context(&saved, &expansion.templates, k);
+            self.ctx = element.clone();
+            self.scopes.push(super::Scope {
+                locals: locals.clone(),
+                ..super::Scope::default()
+            });
+            self.pos = at;
+            let read = (|| {
+                let name = self.read_name()?;
+                let init = self.member_initializer_init()?;
+                let base = self
+                    .name_type(&name)
+                    .and_then(|t| self.class_definition(t))
+                    .filter(|b| *b != def)
+                    .ok_or_else(|| LowerError::at(at, "a pack expansion that names no base"))?;
+                Ok((base, init))
+            })();
+            self.scopes.pop();
+            self.ctx = saved;
+            let (base, init) = read?;
+            given.insert(base, (init, at));
+            self.base_elements.push((base, element, locals));
+        }
+        Ok(())
     }
 
     /// The field of `def` named `identifier`: its own, or one of an
@@ -962,7 +1039,26 @@ impl Body<'_, '_> {
             if self.has_virtual_bases(bdef) {
                 self.subobject_tag = Some(self.subobject_tag(def, bdef, at)?);
             }
-            self.initialize_base(&place, bdef, b, init, init_at, out)?;
+            // One a pack expansion names is read with its element.
+            let element = self
+                .base_elements
+                .iter()
+                .position(|(d, ..)| *d == bdef)
+                .map(|i| self.base_elements.remove(i));
+            match element {
+                Some((_, ctx, locals)) => {
+                    let saved = std::mem::replace(&mut self.ctx, ctx);
+                    self.scopes.push(super::Scope {
+                        locals,
+                        ..super::Scope::default()
+                    });
+                    let made = self.initialize_base(&place, bdef, b, init, init_at, out);
+                    self.scopes.pop();
+                    self.ctx = saved;
+                    made?;
+                }
+                None => self.initialize_base(&place, bdef, b, init, init_at, out)?,
+            }
         }
         // Once its bases are made, the object is a `def`: its virtual
         // functions are its own.

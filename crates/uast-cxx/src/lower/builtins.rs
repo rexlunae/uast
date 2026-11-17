@@ -37,6 +37,26 @@ impl Body<'_, '_> {
         if let Some(op) = self.source_location(name, args.len(), at)? {
             return Ok(Some(op));
         }
+        // `__builtin_invoke(f, args...)`, `std::invoke`: `f(args...)`, a
+        // class object by its call operator.
+        if name == "__builtin_invoke" && !args.is_empty() {
+            let mut args = args;
+            let f = args.remove(0);
+            if let Operand::Object(_, t, _) | Operand::Value(_, t) = &f {
+                let c = self.p.sema.canonical(*t);
+                let c = self.p.sema.remove_reference(c);
+                let c = self.p.sema.canonical(c);
+                if matches!(self.p.sema.ty(c), Type::MemberPointer { .. }) {
+                    return Err(self.unsupported(at, "invoking a pointer to a member"));
+                }
+            }
+            if self.is_class_operand(&f) {
+                let mut operands = vec![f];
+                operands.extend(args);
+                return self.overloaded("operator()", operands, at, out).map(Some);
+            }
+            return self.call(f, args, at, out).map(Some);
+        }
         let op = match (name, args.len()) {
             // What runs is not a constant evaluation.
             ("__builtin_is_constant_evaluated", 0) => {

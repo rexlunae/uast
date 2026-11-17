@@ -23,6 +23,16 @@ pub(crate) fn constant(i: i128, vt: ValueType, at: usize) -> Result<Expression> 
             to: ValueType::Pointer,
             value: Box::new(constant(i, address_integer(), at)?),
         },
+        // An integer's value as a floating type holds it, rounded to
+        // the nearest: `const float k = 1000000;`.
+        ValueType::Float => K::Literal(Literal::Float(format!("{:?}", i as f64))),
+        ValueType::Float32 => K::Convert {
+            to: ValueType::Float32,
+            value: Box::new(Expression::new(
+                K::Literal(Literal::Float(format!("{:?}", f64::from(i as f32)))),
+                Span::EMPTY,
+            )),
+        },
         _ => return Err(LowerError::at(at, format!("a constant of {vt:?}"))),
     };
     Ok(Expression::new(kind, Span::EMPTY))
