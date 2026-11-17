@@ -730,6 +730,32 @@ impl Sema {
         if defaulting {
             self.defaulting.pop();
         }
+        // A value is of its parameter's type: `A<long, 1>` gives an
+        // `unsigned long N` the value 1ul, which `std::min(N, 0ul)` takes.
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                continue;
+            };
+            let (
+                Some(ty),
+                Some(Arg::Value(Value::Integer(v, _)) | Arg::Written(Value::Integer(v, _), _)),
+            ) = (tp.ty.clone(), env.bindings.get(p).cloned())
+            else {
+                continue;
+            };
+            let pctx = Context::new(alias, Some(Rc::new(env.clone())));
+            let t = self.resolve_type(&ty, &pctx);
+            if self.is_dependent(t) || matches!(self.ty(t), Type::Unknown(_)) {
+                continue;
+            }
+            let t = self.canonical(t);
+            let t = self.unqualified(t);
+            if !matches!(self.ty(t), Type::Builtin(_) | Type::Enum(_)) {
+                continue;
+            }
+            let v = super::instantiate::convert_value(self, v, t);
+            env.bindings.insert(*p, Arg::Value(Value::Integer(v, t)));
+        }
         let EntityKind::Alias(a) = &self.entity(alias).kind else {
             unreachable!("an alias template")
         };

@@ -235,6 +235,11 @@ impl Sema {
             if def == record {
                 continue;
             }
+            // A base's injected-class-name: `typename D::B` in `D`, a
+            // class derived from `B<...>`, names that base.
+            if *self.entity(def).name == *name {
+                return vec![b];
+            }
             let found = self.lookup_member(def, name);
             if !found.is_empty() {
                 return found;

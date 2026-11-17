@@ -4157,3 +4157,109 @@ int main() { return (q == &x) + (q ? *q * 2 : 0); }
 "#,
     );
 }
+
+/// An array member, or an array's arrays, initialized from a list with
+/// their braces elided: as `std::array` is from `{true, false, ...}`.
+#[test]
+fn an_array_member_s_braces_may_be_elided() {
+    same(
+        "array_brace_elision",
+        r#"
+template <class T, unsigned long N> struct Array { T elems[N]; T operator[](unsigned long i) const { return elems[i]; } };
+const Array<bool, 8> kFlags = { true, false, true, true, false, false, true, false };
+struct Pair { int a[2]; int b; };
+int main() {
+    Array<int, 4> local = { 1, 2, 3 };
+    Pair p = { 4, 5, 6 };
+    Pair q = { { 7 }, 8 };
+    int grid[2][3] = { 1, 2, 3, 4, 5 };
+    const char* names[2][2] = { "a", "bb", "ccc" };
+    char words[2][4] = { "abc", "de" };
+    int r = 0;
+    for (int i = 0; i < 8; ++i) r = r * 2 + kFlags[i];
+    r += local[0] + local[1] * 2 + local[2] * 3 + local[3] * 4;
+    r += p.a[0] + p.a[1] + p.b + q.a[0] + q.a[1] + q.b;
+    r += grid[1][1] * grid[0][2] + grid[1][2];
+    r += (names[1][0][2] == 'c') + (names[1][1] == nullptr) + words[1][1] - 'a';
+    return r % 251;
+}
+"#,
+    );
+}
+
+/// GCC's and Clang's `NULL` in C++, `__null`: a null pointer constant.
+#[test]
+fn gnu_null_is_a_null_pointer_constant() {
+    same(
+        "gnu_null",
+        r#"
+static int x = 3;
+int* pick(bool b) { return b ? &x : __null; }
+int main() {
+    int* p = __null;
+    const char* s = __null;
+    int r = 0;
+    if (p == __null) r += 1;
+    if (!s) r += 2;
+    if (pick(true) != __null) r += 4;
+    if (pick(false) == __null) r += 8;
+    return r;
+}
+"#,
+    );
+}
+
+/// A base class named through its derived class's scope by its
+/// injected-class-name: `typename D::Base`, as absl's `btree_map` names its
+/// container base to bring in its members.
+#[test]
+fn a_base_is_named_through_the_derived_class() {
+    same(
+        "injected_base_name",
+        r#"
+template <class T> struct Container { bool empty() const { return v == 0; } int size() const { return v; } int v = 2; };
+template <class T> struct SetContainer : public Container<T> {};
+template <class T> struct MapContainer : public SetContainer<T> {};
+template <class K, class V>
+class Map : public MapContainer<K> {
+    using Base = typename Map::MapContainer;
+    using Top = typename Map::Container;
+public:
+    Map() {}
+    using Base::Base;
+    using Base::empty;
+    using Top::size;
+};
+int main() { Map<int, long> m; return (m.empty() ? 5 : 1) + m.size() * 10; }
+"#,
+    );
+}
+
+/// Constant evaluation of what absl's `GetFromListOr` does: a function
+/// named in parentheses and called, `(std::min)(N, sizeof...(P))`, with
+/// an alias template's value argument of its parameter's type, and a
+/// constant object's call operator.
+#[test]
+fn a_constant_calls_a_parenthesized_function_and_a_call_operator() {
+    same(
+        "constant_parenthesized_call",
+        r#"
+template <unsigned long I, class... T> struct Pick;
+template <class H, class... T> struct Pick<0, H, T...> { using type = H; };
+template <unsigned long I, class H, class... T> struct Pick<I, H, T...> { using type = typename Pick<I - 1, T...>::type; };
+struct Less { constexpr bool operator()(const unsigned long& a, const unsigned long& b) const { return a < b; } };
+template <class T> constexpr const T& least(const T& a, const T& b) { return Less()(b, a) ? b : a; }
+template <class Or, unsigned long N, class... P>
+using GetOr = typename Pick<(least)(N, sizeof...(P)), P..., Or>::type;
+template <unsigned long N> constexpr unsigned long Least = (least)(N, 3ul);
+constexpr unsigned long Align() { return 8; }
+int main() {
+    GetOr<long, 1> a = 3;
+    GetOr<long, 0, short> b = 4;
+    GetOr<long, 1, short, char> c = 5;
+    alignas(Align()) static int aligned = 6;
+    return sizeof(a) + sizeof(b) * 10 + sizeof(c) * 100 + a + b + c + Least<7> + Least<1> + aligned;
+}
+"#,
+    );
+}

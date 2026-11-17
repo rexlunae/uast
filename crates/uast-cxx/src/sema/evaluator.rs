@@ -375,6 +375,25 @@ impl Evaluator<'_> {
                     let v = self.unary()?;
                     return self.cast(v, ty);
                 }
+                // A function's name in parentheses, called: `(std::min)(a, b)`,
+                // written so that no macro of its name expands.
+                if close + 1 < self.end && self.sema.tokens[close + 1].is("(") && !self.dry {
+                    let back = self.pos;
+                    self.pos = inner.start;
+                    if let Ok(name) = self.read_name()
+                        && self.pos == close
+                    {
+                        let ctx = self.ctx.clone();
+                        if let Some((Found::Entity(e), _)) = self.sema.resolve_name(&name, &ctx)
+                            && matches!(self.sema.entity(e).kind, EntityKind::Function(_))
+                        {
+                            self.pos = close + 1;
+                            let v = self.call(&name, e)?;
+                            return self.postfix(v);
+                        }
+                    }
+                    self.pos = back;
+                }
                 let ctx = self.ctx.clone();
                 if let Some(f) = self.sema.fold_in(inner, &ctx) {
                     self.pos = close + 1;
@@ -457,6 +476,27 @@ impl Evaluator<'_> {
                 .and_then(|i| fields.get(i))
                 .map(|(_, v)| *v)
                 .ok_or(EvalError::Unknown)?;
+        }
+        // A constant of class type called: `Less()(a, b)`, its call
+        // operator.
+        while self.at("(") && !self.dry && matches!(v, Value::Object(_)) {
+            let Value::Object(o) = v else { unreachable!() };
+            let ty = self.sema.object(o).ty;
+            let record = self.sema.record_of(ty).ok_or(EvalError::Unknown)?;
+            let def = self.sema.definition(record).ok_or(EvalError::Unknown)?;
+            let candidates: Vec<super::EntityId> = self
+                .sema
+                .lookup_in(def, "operator()")
+                .into_iter()
+                .filter(|f| matches!(self.sema.entity(*f).kind, EntityKind::Function(_)))
+                .collect();
+            if candidates.is_empty() {
+                return Err(EvalError::Unknown);
+            }
+            let values = self.list()?;
+            v = self
+                .sema
+                .call_function(&candidates, None, &values, Some(v))?;
         }
         // A member of a constant of class type: `r.first`, `r.Size()`.
         while self.at(".") && !self.dry {
@@ -626,7 +666,7 @@ impl Evaluator<'_> {
                 self.pos += 1;
                 Ok(self.boolean(&*token.text == "true"))
             }
-            "nullptr" => {
+            "nullptr" | "__null" => {
                 self.pos += 1;
                 Ok(Value::Null)
             }

@@ -265,8 +265,17 @@ impl Body<'_, '_> {
                     let alignment = match self.text(open + 1).parse::<u64>() {
                         Ok(n) if close == open + 2 => n,
                         _ => {
-                            let t = self.type_in(open + 1..close)?;
-                            self.p.sema.size_align(t).map_or(0, |(_, a)| a)
+                            // A constant expression, `alignas(T::Alignment())`,
+                            // or a type, whose alignment it is.
+                            let ctx = self.ctx.clone();
+                            let value = self.p.sema.evaluate(open + 1..close, &ctx).ok();
+                            match value.and_then(|v| v.integer()) {
+                                Some(n) => u64::try_from(n).unwrap_or(0),
+                                None => {
+                                    let t = self.type_in(open + 1..close)?;
+                                    self.p.sema.size_align(t).map_or(0, |(_, a)| a)
+                                }
+                            }
                         }
                     };
                     if alignment == 0 || alignment > 16 {
@@ -1137,28 +1146,20 @@ impl Body<'_, '_> {
             Init::Default => Ok(()),
             Init::Braced(items) => {
                 let mut inits = self.list_items(&items)?;
-                if inits.left > size {
-                    return Err(LowerError::at(
-                        at,
-                        "more initializers than the array has elements",
-                    ));
-                }
                 for i in 0..size {
                     let place = element_at(i)?;
                     let init = self
                         .next_item(&mut inits, out)?
                         .unwrap_or(Init::Braced(vec![]));
-                    if let Init::Expression(_) = init
-                        && {
-                            let c = self.p.sema.canonical(element);
-                            matches!(self.p.sema.ty(c), Type::ConstantArray { .. })
-                        }
-                    {
-                        return Err(
-                            self.unsupported(at, "an array's elements without their braces")
-                        );
-                    }
-                    self.initialize(&place, element, init, at, out)?;
+                    self.initialize_item(&place, element, init, &mut inits, at, out)?;
+                }
+                // Checked once the elements have taken theirs: an element
+                // whose braces are elided takes several.
+                if inits.left > 0 {
+                    return Err(LowerError::at(
+                        at,
+                        "more initializers than the array has elements",
+                    ));
                 }
                 Ok(())
             }
@@ -1237,6 +1238,85 @@ impl Body<'_, '_> {
             }
             _ => Err(self.unsupported(at, "an array initialized this way")),
         }
+    }
+
+    /// Initializes the element or member of type `t` at `target` from
+    /// `init`, an item of the braced list `items` is reading: an
+    /// expression where `t` is an array begins its elements, the rest read
+    /// on from the same list with their braces elided (`int[2][2]` from
+    /// `{1, 2, 3, 4}`, `std::array<bool, 3>` from `{true, false, true}`).
+    pub(crate) fn initialize_item(
+        &mut self,
+        target: &Lvalue,
+        t: TypeId,
+        init: Init,
+        items: &mut super::list_items::ListItems,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let c = self.p.sema.canonical(t);
+        let u = self.p.sema.unqualified(c);
+        if let Init::Expression(r) = &init
+            && let Type::ConstantArray { element, size } = self.p.sema.ty(u).clone()
+            && !self.string_for_array(r.clone(), element)
+        {
+            return self.initialize_elided_array(target, element, size, init, items, at, out);
+        }
+        self.initialize(target, t, init, at, out)
+    }
+
+    /// Whether `r` is a string literal, or adjacent ones, that an array of
+    /// `element`s is initialized from as a whole.
+    fn string_for_array(&mut self, r: Tokens, element: TypeId) -> bool {
+        let c = self.p.sema.canonical(element);
+        let u = self.p.sema.unqualified(c);
+        matches!(self.p.sema.ty(u), Type::Builtin(_))
+            && !r.is_empty()
+            && r.clone()
+                .all(|i| self.p.sema.tokens[i].kind == TokenKind::String)
+    }
+
+    /// Initializes the array of `size` `element`s at `target` from `first`
+    /// and the items after it in `items`, its braces elided; elements the
+    /// list leaves out are value-initialized.
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_elided_array(
+        &mut self,
+        target: &Lvalue,
+        element: TypeId,
+        size: u64,
+        first: Init,
+        items: &mut super::list_items::ListItems,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let element_size = self.p.size_of(element, at)?;
+        let base = self.address(target);
+        let mut first = Some(first);
+        for i in 0..size {
+            let place = Lvalue::Memory(if i == 0 {
+                base.clone()
+            } else {
+                super::conversions::binary(
+                    uast_semantic::BinaryOp::Add,
+                    base.clone(),
+                    constant(
+                        (i * element_size) as i128,
+                        super::conversions::offset_integer(),
+                        at,
+                    )?,
+                )
+            });
+            let init = match first.take() {
+                Some(init) => init,
+                None => match self.next_item(items, out)? {
+                    Some(init) => init,
+                    None => Init::Braced(vec![]),
+                },
+            };
+            self.initialize_item(&place, element, init, items, at, out)?;
+        }
+        Ok(())
     }
 
     /// The category an operand naming a local has.

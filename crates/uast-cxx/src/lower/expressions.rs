@@ -1934,7 +1934,7 @@ impl Body<'_, '_> {
                     t,
                 ))
             }
-            "nullptr" => {
+            "nullptr" | "__null" => {
                 self.pos += 1;
                 let t = self.builtin(Builtin::NullPtr);
                 Ok(Operand::Value(constant(0, ValueType::Pointer, at)?, t))

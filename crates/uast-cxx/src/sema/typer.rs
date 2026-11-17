@@ -2414,7 +2414,7 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
-            "nullptr" => {
+            "nullptr" | "__null" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
                     self.sema().builtin(Builtin::NullPtr),
