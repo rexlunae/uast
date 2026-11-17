@@ -205,9 +205,14 @@ fn joined_input(
         for piece in pieces {
             whole.push_str(&text(i, piece)?);
         }
-        // Nothing written is nothing, not a byte-order mark alone.
+        // Nothing written is nothing. Text that comes to nothing is
+        // nothing too, but for utf-8-sig, whose first write (even of
+        // nothing) gives its mark, as in CPython.
         if whole.is_empty() {
-            return Ok(vec![]);
+            return Ok(match decoding {
+                Some((Encoding::Utf8Sig, _)) if !pieces.is_empty() => b"\xef\xbb\xbf".to_vec(),
+                _ => vec![],
+            });
         }
         return input_bytes(i, &Value::str(whole), decoding);
     }
@@ -437,7 +442,8 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             // encodes it (with a byte-order mark of its own).
             let pieces = written.borrow().clone();
             let mut given = joined_input(i, &pieces, decoding.as_ref())?;
-            if let Some(input) = input {
+            // Empty input is not written at all, as in CPython.
+            if let Some(input) = input.filter(Value::truthy) {
                 given.extend(joined_input(i, &[input], decoding.as_ref())?);
             }
             let input = given;

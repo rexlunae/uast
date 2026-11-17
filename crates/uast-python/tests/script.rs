@@ -5754,6 +5754,13 @@ print(p.communicate("c")[0].split())
 # Nothing written is nothing, with no mark.
 p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8-sig")
 print(p.communicate("")[0].split())
+# But a first write of nothing gives utf-8-sig's mark (and nothing for
+# utf-16), as in CPython.
+for encoding in ["utf-8-sig", "utf-16"]:
+    p = subprocess.Popen(["od", "-An", "-tx1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding=encoding, errors="replace")
+    p.stdin.write("")
+    p.stdin.close()
+    print(len(p.stdout.read().split()))
 # What cannot be encoded fails where it is written.
 p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="ascii")
 try:
@@ -5775,6 +5782,6 @@ print(p.communicate()[0])
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n['ef', 'bb', 'bf', '61', '62', 'ef', 'bb', 'bf', '63']\n[]\nunencodable\nok\n"
+        "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n['ef', 'bb', 'bf', '61', '62', 'ef', 'bb', 'bf', '63']\n[]\n3\n0\nunencodable\nok\n"
     );
 }
