@@ -377,7 +377,11 @@ impl Evaluator<'_> {
                 }
                 // A function's name in parentheses, called: `(std::min)(a, b)`,
                 // written so that no macro of its name expands.
-                if close + 1 < self.end && self.sema.tokens[close + 1].is("(") && !self.dry {
+                if close + 1 < self.end
+                    && self.sema.tokens[close + 1].is("(")
+                    && !self.dry
+                    && !self.names_local(inner.start)
+                {
                     let back = self.pos;
                     self.pos = inner.start;
                     if let Ok(name) = self.read_name()
@@ -1022,6 +1026,15 @@ impl Evaluator<'_> {
         };
         self.pos += 1;
         Ok(UnqualifiedName::Operator(Rc::from(name)))
+    }
+
+    /// Whether the name at `i` is a constant function's parameter or
+    /// local, which hides any function of that name.
+    fn names_local(&self, i: usize) -> bool {
+        let t = &self.sema.tokens;
+        t[i].kind == TokenKind::Identifier
+            && !t.get(i + 1).is_some_and(|n| n.is("::"))
+            && self.locals.iter().any(|(n, _)| **n == *t[i].text)
     }
 
     fn named(&mut self) -> Result<Value> {

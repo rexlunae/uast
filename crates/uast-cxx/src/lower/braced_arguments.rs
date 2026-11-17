@@ -84,7 +84,8 @@ impl Body<'_, '_> {
             let t = match self.p.sema.ty(tc).clone() {
                 // `T[]` takes the list's length.
                 Type::IncompleteArray(element) => {
-                    let size = self.expanded_length(&items)?;
+                    let widths = self.expanded_widths(&items)?;
+                    let size = self.p.sema.elided_count(element, &items, &widths);
                     self.p.sema.intern(Type::ConstantArray { element, size })
                 }
                 _ => t,
@@ -220,14 +221,20 @@ impl Body<'_, '_> {
     /// How many items a braced list has, a pack expansion's elements
     /// counted.
     pub(crate) fn expanded_length(&mut self, items: &[Tokens]) -> Result<u64> {
-        let mut n = 0;
+        Ok(self.expanded_widths(items)?.iter().sum())
+    }
+
+    /// How many items each of a braced list's items stands for: a pack
+    /// expansion its elements, the rest one.
+    pub(crate) fn expanded_widths(&mut self, items: &[Tokens]) -> Result<Vec<u64>> {
+        let mut widths = Vec::with_capacity(items.len());
         for r in items {
-            n += if self.text(r.start) != "{" && self.is_expansion(r) {
+            widths.push(if self.text(r.start) != "{" && self.is_expansion(r) {
                 self.expansion(r.start..r.end - 1)?.length as u64
             } else {
                 1
-            };
+            });
         }
-        Ok(n)
+        Ok(widths)
     }
 }

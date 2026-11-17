@@ -4187,6 +4187,62 @@ int main() {
     );
 }
 
+/// An array of unknown bound counts the elements its list initializes:
+/// with braces elided, `int[][2]` from `{1, 2, 3, 4}` has two rows.
+#[test]
+fn an_array_s_bound_counts_brace_elided_rows() {
+    same(
+        "array_bound_brace_elision",
+        r#"
+int global[][3] = { 1, 2, 3, 4 };
+const char* names[][2] = { "a", "b", "c" };
+int main() {
+    int flat[][2] = { 1, 2, 3, 4 };
+    int mixed[][2] = { { 1, 2 }, 3, 4, 5 };
+    char words[][4] = { "abc", "de", "f" };
+    int cube[][2][2] = { 1, 2, 3, 4, 5 };
+    int r = sizeof(flat) / sizeof(flat[0]);
+    r = r * 10 + sizeof(mixed) / sizeof(mixed[0]);
+    r = r * 10 + sizeof(words) / sizeof(words[0]);
+    r = r * 10 + sizeof(cube) / sizeof(cube[0]);
+    r = r * 10 + sizeof(global) / sizeof(global[0]);
+    r = r * 10 + sizeof(names) / sizeof(names[0]);
+    return (r + flat[1][1] + mixed[2][0] + mixed[2][1] + cube[1][0][0] + global[1][0] + words[2][0]) % 251;
+}
+"#,
+    );
+}
+
+/// A constant function's parameter hides a function of its name, even
+/// when it is called in parentheses: `(comp)(0)`.
+#[test]
+fn a_parameter_hides_a_function_called_in_parentheses() {
+    same(
+        "constant_parenthesized_parameter",
+        r#"
+constexpr int comp(int) { return 9; }
+struct F { constexpr int operator()(int) const { return 3; } };
+constexpr int g(F comp) { return (comp)(0); }
+constexpr int h() { return (comp)(0); }
+template <int N> struct K { static constexpr int v = N; };
+int main() { return K<g(F{})>::v * 10 + K<h()>::v; }
+"#,
+    );
+}
+
+/// A base's member of the base's own name hides the base's name.
+#[test]
+fn a_base_s_member_of_its_own_name_is_found() {
+    same(
+        "base_member_named_like_base",
+        r#"
+struct B { int B = 7; };
+struct D : B {};
+int main() { D d; d.B += 1; return d.B; }
+"#,
+    );
+}
+
 /// GCC's and Clang's `NULL` in C++, `__null`: a null pointer constant.
 #[test]
 fn gnu_null_is_a_null_pointer_constant() {

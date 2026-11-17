@@ -490,7 +490,13 @@ impl Body<'_, '_> {
                 let mut ty = self.pointers(base, &ops);
                 if dims.first() == Some(&None) {
                     // The first bound is left to the initializer.
-                    let n = self.initializer_length(&init, at)?;
+                    let mut element = ty;
+                    for d in dims[1..].iter().rev() {
+                        let size =
+                            d.ok_or_else(|| self.unsupported(at, "an array of unknown bound"))?;
+                        element = self.p.sema.intern(Type::ConstantArray { element, size });
+                    }
+                    let n = self.initializer_length(element, &init, at)?;
                     dims[0] = Some(n);
                 }
                 for d in dims.iter().rev() {
@@ -812,9 +818,12 @@ impl Body<'_, '_> {
     }
 
     /// How many elements an initializer gives an array of unknown bound.
-    fn initializer_length(&mut self, init: &Init, at: usize) -> Result<u64> {
+    fn initializer_length(&mut self, element: TypeId, init: &Init, at: usize) -> Result<u64> {
         match init {
-            Init::Braced(items) => self.expanded_length(items),
+            Init::Braced(items) => {
+                let widths = self.expanded_widths(items)?;
+                Ok(self.p.sema.elided_count(element, items, &widths))
+            }
             // A string literal, or adjacent ones, which are one.
             Init::Expression(r)
                 if !r.is_empty()
@@ -1258,22 +1267,11 @@ impl Body<'_, '_> {
         let u = self.p.sema.unqualified(c);
         if let Init::Expression(r) = &init
             && let Type::ConstantArray { element, size } = self.p.sema.ty(u).clone()
-            && !self.string_for_array(r.clone(), element)
+            && !self.p.sema.string_for_array(r.clone(), element)
         {
             return self.initialize_elided_array(target, element, size, init, items, at, out);
         }
         self.initialize(target, t, init, at, out)
-    }
-
-    /// Whether `r` is a string literal, or adjacent ones, that an array of
-    /// `element`s is initialized from as a whole.
-    fn string_for_array(&mut self, r: Tokens, element: TypeId) -> bool {
-        let c = self.p.sema.canonical(element);
-        let u = self.p.sema.unqualified(c);
-        matches!(self.p.sema.ty(u), Type::Builtin(_))
-            && !r.is_empty()
-            && r.clone()
-                .all(|i| self.p.sema.tokens[i].kind == TokenKind::String)
     }
 
     /// Initializes the array of `size` `element`s at `target` from `first`
