@@ -815,14 +815,17 @@ impl Body<'_, '_> {
     /// [`overloaded`](Self::overloaded) without its rewrites: nothing when
     /// no operator function takes the operands.
     /// Whether any function named `function` is declared where a call of
-    /// it with `left` first would look: `left`'s class, here, or the
-    /// namespaces `left` brings.
+    /// it with `operands` would look: the first's class, here, or the
+    /// namespaces the operands bring.
     pub(crate) fn operator_declared(
         &mut self,
         function: &str,
-        left: &Operand,
+        operands: &[Operand],
         at: usize,
     ) -> Result<bool> {
+        let Some(left) = operands.first() else {
+            return Ok(false);
+        };
         let is_function = |s: &mut crate::sema::Sema, f: EntityId| {
             s.follow(f)
                 .into_iter()
@@ -843,11 +846,14 @@ impl Body<'_, '_> {
                 return Ok(true);
             }
         }
-        let typed = [self.typed(left, at)?];
+        let mut typed = vec![];
+        for o in operands {
+            typed.push(self.typed(o, at)?);
+        }
         Ok(!self.p.sema.adl(function, &typed).is_empty())
     }
 
-    fn try_overloaded(
+    pub(crate) fn try_overloaded(
         &mut self,
         function: &str,
         operands: Vec<Operand>,

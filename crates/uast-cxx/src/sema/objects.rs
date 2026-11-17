@@ -273,37 +273,57 @@ impl Sema {
         self.calls += 1;
         let owner = self.entity(f).parent.and_then(|p| self.definition(p));
         let v = match owner {
-            Some(owner) if owner != def => self.run_inherited(c, def, owner, f, env, args),
+            Some(owner) if owner != def => self.run_inherited(c, def, f, env, args),
             _ => self.run_constructor(c, def, f, env, args),
         };
         self.calls -= 1;
         v
     }
 
-    /// Runs constructor `f` of base `owner`, which class `c` inherits:
-    /// the base's members as it leaves them, the class's own from their
-    /// default member initializers.
+    /// Runs constructor `f`, which class `def` (of type `c`) inherits:
+    /// the direct base it comes through built by it (inheriting it in
+    /// turn when that base does), the other bases by their default
+    /// constructors, the class's own members from their default member
+    /// initializers.
     fn run_inherited(
         &mut self,
         c: TypeId,
         def: EntityId,
-        owner: EntityId,
         f: EntityId,
         env: Option<Rc<super::Env>>,
         args: &[Value],
     ) -> Result<Value> {
-        let first = record_first(self, owner);
-        let base_ty = self.intern(Type::Record(first));
-        let Value::Object(base) = self.run_constructor(base_ty, owner, f, env, args)? else {
-            return Err(EvalError::Unknown);
-        };
-        let made = self.object(base).fields.clone();
+        let via = self
+            .inherited_constructors(def)
+            .into_iter()
+            .find(|(g, _)| *g == f)
+            .map(|(_, via)| via)
+            .ok_or(EvalError::Unknown)?;
+        let owner = self
+            .entity(f)
+            .parent
+            .and_then(|p| self.definition(p))
+            .ok_or(EvalError::Unknown)?;
         let mut out = vec![];
-        for m in self.object_fields(def)? {
-            let v = match made.iter().find(|(n, _)| *n == m) {
-                Some((_, v)) => *v,
-                None => self.default_member(m)?,
+        for b in self.bases(def).iter().copied().collect::<Vec<_>>() {
+            let record = self.record_of(b).ok_or(EvalError::Unknown)?;
+            let base = self.definition(record).ok_or(EvalError::Unknown)?;
+            let base_ty = self.intern(Type::Record(record_first(self, base)));
+            let made = if base != via {
+                self.construct(b, &[])?
+            } else if owner == via {
+                self.run_constructor(base_ty, base, f, env.clone(), args)?
+            } else {
+                self.run_inherited(base_ty, base, f, env.clone(), args)?
             };
+            let Value::Object(o) = made else {
+                return Err(EvalError::Unknown);
+            };
+            out.extend(self.object(o).fields.iter().copied());
+        }
+        let all = self.object_fields(def)?;
+        for m in all.into_iter().skip(out.len()) {
+            let v = self.default_member(m)?;
             out.push((m, v));
         }
         Ok(self.object_value(Object {

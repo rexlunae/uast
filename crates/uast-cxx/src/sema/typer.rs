@@ -2194,7 +2194,7 @@ impl Typer<'_> {
         let fc = s.canonical(fc);
         let fu = s.unqualified(fc);
         match s.ty(fu).clone() {
-            Type::MemberPointer { pointee, .. } => {
+            Type::MemberPointer { class, pointee } => {
                 let object = *args.first().ok_or(EvalError::Unknown)?;
                 let oc = s.canonical(object.0);
                 let oc = s.remove_reference(oc);
@@ -2205,9 +2205,24 @@ impl Typer<'_> {
                     Type::Pointer(p) => (s.canonical(p), Category::LValue),
                     _ => (oc, object.1),
                 };
+                // The object is of the member's class, or derived from it.
+                let owner = s.canonical(class);
+                let owner = s.unqualified(owner);
+                let of = s.unqualified(object_type);
+                let fits = of == owner
+                    || match (s.record_of(of), s.record_of(owner)) {
+                        (Some(d), Some(b)) => s.derives_from(d, b),
+                        _ => false,
+                    };
+                if !fits {
+                    return Err(EvalError::Unknown);
+                }
                 let pc = s.canonical(pointee);
-                if let Type::Function { result, .. } = s.ty(pc).clone() {
-                    return Ok(s.as_value(result));
+                if let Type::Function { .. } = s.ty(pc).clone() {
+                    return Self::function_called(s, pc, &args[1..]);
+                }
+                if args.len() != 1 {
+                    return Err(EvalError::Unknown);
                 }
                 let constant = matches!(*s.ty(object_type), Type::Qualified { constant: true, .. });
                 let t = s.qualify(pointee, constant, false);
@@ -2220,11 +2235,11 @@ impl Typer<'_> {
                     },
                 ))
             }
-            Type::Function { result, .. } => Ok(s.as_value(result)),
+            Type::Function { .. } => Self::function_called(s, fu, args),
             Type::Pointer(p) => {
                 let pc = s.canonical(p);
                 match s.ty(pc).clone() {
-                    Type::Function { result, .. } => Ok(s.as_value(result)),
+                    Type::Function { .. } => Self::function_called(s, pc, args),
                     _ => Err(EvalError::Unknown),
                 }
             }
@@ -2233,6 +2248,27 @@ impl Typer<'_> {
             _ if s.is_dependent(fu) => Err(EvalError::Dependent),
             _ => Err(EvalError::Unknown),
         }
+    }
+
+    /// A call of a function of type `function` with `args`: its result,
+    /// when each argument converts to its parameter and their numbers
+    /// agree.
+    fn function_called(s: &mut Sema, function: TypeId, args: &[Typed]) -> Result<Typed> {
+        let Type::Function {
+            result,
+            parameters,
+            variadic,
+        } = s.ty(function).clone()
+        else {
+            return Err(EvalError::Unknown);
+        };
+        if args.len() < parameters.len() || args.len() > parameters.len() && !variadic {
+            return Err(EvalError::Unknown);
+        }
+        for (p, a) in parameters.iter().zip(args) {
+            s.rank(*p, *a).ok_or(EvalError::Unknown)?;
+        }
+        Ok(s.as_value(result))
     }
 
     fn postfix(&mut self, mut operand: Operand) -> Result<Operand> {
@@ -2267,15 +2303,15 @@ impl Typer<'_> {
                             let tc = s.canonical(t);
                             let tu = s.unqualified(tc);
                             match s.ty(tu).clone() {
-                                Type::Function { result, .. } => {
-                                    let (t, c) = s.as_value(result);
+                                Type::Function { .. } => {
+                                    let (t, c) = Self::function_called(s, tu, &args)?;
                                     Operand::Value(t, c)
                                 }
                                 Type::Pointer(f) => {
                                     let fc = s.canonical(f);
                                     match s.ty(fc).clone() {
-                                        Type::Function { result, .. } => {
-                                            let (t, c) = s.as_value(result);
+                                        Type::Function { .. } => {
+                                            let (t, c) = Self::function_called(s, fc, &args)?;
                                             Operand::Value(t, c)
                                         }
                                         _ => return Err(EvalError::Unknown),

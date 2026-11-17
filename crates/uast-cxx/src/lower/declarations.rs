@@ -513,9 +513,25 @@ impl Body<'_, '_> {
                 if !dims.is_empty() {
                     return Err(self.unsupported(at, "an array of `auto`"));
                 }
-                let (op, op_at) = self.deduction_operand(init, at, out)?;
-                let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
-                (ty, Init::Operand(op, op_at))
+                // A static local's initializer runs once, inside its
+                // guard: its type is read here without its effects.
+                if is_static {
+                    let (pos, end) = (self.pos, self.end);
+                    let mark = self.temporaries.len();
+                    let mut scratch = vec![];
+                    self.unevaluated_depth += 1;
+                    let op = self.deduction_operand(init.clone(), at, &mut scratch);
+                    self.unevaluated_depth -= 1;
+                    self.temporaries.truncate(mark);
+                    (self.pos, self.end) = (pos, end);
+                    let (op, _) = op?;
+                    let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
+                    (ty, init)
+                } else {
+                    let (op, op_at) = self.deduction_operand(init, at, out)?;
+                    let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
+                    (ty, Init::Operand(op, op_at))
+                }
             }
         };
         // A type that is a reference already (an alias's, `decltype`'s),
@@ -571,7 +587,10 @@ impl Body<'_, '_> {
             if self.p.scalar(ty).is_none() {
                 return self.static_object(declared, ty, init, at, out);
             }
-            self.static_local(declared.clone(), ty, init, at)?;
+            if !self.static_local(declared.clone(), ty, init.clone(), at)? {
+                // Initialized when first reached.
+                return self.static_object(declared, ty, init, at, out);
+            }
             self.local_constant(at, &declared, ty, constant_value);
             return Ok(());
         }
@@ -1026,7 +1045,15 @@ impl Body<'_, '_> {
     }
 
     /// A static local: a global made once, with a constant initial value.
-    fn static_local(&mut self, declared: Rc<str>, ty: TypeId, init: Init, at: usize) -> Result<()> {
+    /// Whether it was: one whose initializer is no constant is built
+    /// when first reached instead.
+    fn static_local(
+        &mut self,
+        declared: Rc<str>,
+        ty: TypeId,
+        init: Init,
+        at: usize,
+    ) -> Result<bool> {
         let Some(vt) = self.p.scalar(ty) else {
             return Err(self.unsupported(at, "a static local that is not a scalar"));
         };
@@ -1042,18 +1069,16 @@ impl Body<'_, '_> {
             Init::Default => Expression::new(K::Zero(vt), Span::EMPTY),
             Init::Expression(r) => {
                 let ctx = self.ctx.clone();
-                let v = self
-                    .p
-                    .sema
-                    .evaluate(r, &ctx)
-                    .ok()
-                    .and_then(|v| v.integer())
-                    .ok_or_else(|| {
-                        self.unsupported(at, "a static local initialized when it is reached")
-                    })?;
-                constant(v, vt, at)?
+                // A call of a function that is not `constexpr` makes no
+                // constant: `static int k = count();` runs `count` once.
+                let calls = self.p.sema.nonconstant_calls;
+                let v = self.p.sema.evaluate(r, &ctx).ok().and_then(|v| v.integer());
+                match v {
+                    Some(v) if self.p.sema.nonconstant_calls == calls => constant(v, vt, at)?,
+                    _ => return Ok(false),
+                }
             }
-            _ => return Err(self.unsupported(at, "a static local with this initializer")),
+            _ => return Ok(false),
         };
         let spelling = format!("{}::{declared}", {
             let function = self.p.sema.past_local_aliases(self.ctx.scope);
@@ -1074,7 +1099,7 @@ impl Body<'_, '_> {
             declared: ty,
             storage: Storage::Global,
         });
-        Ok(())
+        Ok(true)
     }
 
     /// Where a local is.

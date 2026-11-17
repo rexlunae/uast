@@ -161,29 +161,108 @@ impl Evaluator<'_> {
             }
             self.pos += 1;
             let logical = op == "&&" || op == "||";
+            let left_value = left;
             if logical {
                 left = self.contextual_bool(left)?;
             }
             // `&&` and `||` evaluate their right operand only when it
-            // decides.
+            // decides. An `operator&&` that takes the operands is a call
+            // this does not run: no value then.
             if logical
                 && let Some(l) = left.integer()
                 && ((op == "&&") == (l == 0))
             {
+                let start = self.pos;
                 self.pass(&|e| e.binary(p), &|t| {
                     matches!(t, "?" | ":" | "," | ";")
                         || Self::precedence(t).is_some_and(|q| q <= p)
                 });
+                if !self.dry {
+                    let ctx = self.ctx.clone();
+                    let right_type = self.sema.expression_type(start..self.pos, &ctx).ok();
+                    let types = [self.value_class(left_value), right_type.map(|t| t.0)];
+                    if self.logical_overload(&op, &types) {
+                        return Err(EvalError::Unknown);
+                    }
+                }
                 left = self.boolean(op == "||");
                 continue;
             }
             let mut right = self.binary(p)?;
             if logical {
+                let types = [self.value_class(left_value), self.value_class(right)];
+                if !self.dry && self.logical_overload(&op, &types) {
+                    return Err(EvalError::Unknown);
+                }
                 right = self.contextual_bool(right)?;
             }
             left = self.apply(&op, left, right)?;
         }
         Ok(left)
+    }
+
+    /// The type of a value, for an operator's lookup.
+    fn value_class(&self, v: Value) -> Option<TypeId> {
+        match v {
+            Value::Object(o) => Some(self.sema.object(o).ty),
+            Value::Integer(_, t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Whether an `operator&&`, `operator||` or `operator!` takes
+    /// operands of these types, one of them a class: one of the first
+    /// class's own, or one lookup or argument-dependent lookup finds,
+    /// viable for them.
+    fn logical_overload(&mut self, op: &str, types: &[Option<TypeId>]) -> bool {
+        let class = |s: &mut Sema, t: TypeId| {
+            let c = s.canonical(t);
+            let c = s.unqualified(c);
+            s.record_of(c)
+        };
+        if !types
+            .iter()
+            .flatten()
+            .any(|t| class(self.sema, *t).is_some())
+        {
+            return false;
+        }
+        let Some(typed) = types
+            .iter()
+            .map(|t| t.map(|t| (t, super::Category::PRValue)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let name = format!("operator{op}");
+        let functions = |s: &mut Sema, found: Vec<super::EntityId>| {
+            let mut out = vec![];
+            for f in found {
+                for f in s.follow(f) {
+                    if matches!(s.entity(f).kind, EntityKind::Function(_)) && !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+            out
+        };
+        if let Some(r) = class(self.sema, typed[0].0)
+            && let Some(def) = self.sema.definition(r)
+        {
+            let found = self.sema.lookup_member(def, &name);
+            let members = functions(self.sema, found);
+            if !members.is_empty() && self.sema.call(&members, None, &typed[1..]).is_ok() {
+                return true;
+            }
+        }
+        let found = self.sema.lookup(&name, self.ctx.scope);
+        let mut candidates = functions(self.sema, found);
+        for f in self.sema.adl(&name, &typed) {
+            if !candidates.contains(&f) {
+                candidates.push(f);
+            }
+        }
+        !candidates.is_empty() && self.sema.call(&candidates, None, &typed).is_ok()
     }
 
     /// A class object as `&&`, `||` and `!` read it: by its class's
@@ -306,6 +385,9 @@ impl Evaluator<'_> {
             "!" => {
                 self.pos += 1;
                 let v = self.unary()?;
+                if !self.dry && self.logical_overload("!", &[self.value_class(v)]) {
+                    return Err(EvalError::Unknown);
+                }
                 let v = self.contextual_bool(v)?;
                 let truth = v.integer().ok_or(EvalError::Unknown)? != 0;
                 Ok(self.boolean(!truth))

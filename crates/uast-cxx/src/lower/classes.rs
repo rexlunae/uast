@@ -974,6 +974,37 @@ impl Body<'_, '_> {
         Ok(())
     }
 
+    /// [`initialize_base`](Self::initialize_base), for a base a pack
+    /// expansion's initializer names (`Bases(args)...`) read with its
+    /// element's context and the function's pack locals.
+    fn initialize_named_base(
+        &mut self,
+        place: &Lvalue,
+        bdef: EntityId,
+        b: TypeId,
+        init: Init,
+        init_at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let element = self
+            .base_elements
+            .iter()
+            .position(|(d, ..)| *d == bdef)
+            .map(|i| self.base_elements.remove(i));
+        let Some((_, ctx, locals)) = element else {
+            return self.initialize_base(place, bdef, b, init, init_at, out);
+        };
+        let saved = std::mem::replace(&mut self.ctx, ctx);
+        self.scopes.push(super::Scope {
+            locals,
+            ..super::Scope::default()
+        });
+        let made = self.initialize_base(place, bdef, b, init, init_at, out);
+        self.scopes.pop();
+        self.ctx = saved;
+        made
+    }
+
     /// Initializes the bases and fields of the object `this` points to,
     /// a `def`, in declaration order.
     pub(crate) fn member_initializations(
@@ -1004,7 +1035,7 @@ impl Body<'_, '_> {
                     self.subobject_tag = Some(self.subobject_tag(def, v, at)?);
                 }
                 let vt = self.p.sema.type_of_entity(v);
-                self.initialize_base(&place, v, vt, init, init_at, &mut made)?;
+                self.initialize_named_base(&place, v, vt, init, init_at, &mut made)?;
             }
             let complete = self.as_complete_object(at)?;
             out.push(Statement::If {
@@ -1039,26 +1070,7 @@ impl Body<'_, '_> {
             if self.has_virtual_bases(bdef) {
                 self.subobject_tag = Some(self.subobject_tag(def, bdef, at)?);
             }
-            // One a pack expansion names is read with its element.
-            let element = self
-                .base_elements
-                .iter()
-                .position(|(d, ..)| *d == bdef)
-                .map(|i| self.base_elements.remove(i));
-            match element {
-                Some((_, ctx, locals)) => {
-                    let saved = std::mem::replace(&mut self.ctx, ctx);
-                    self.scopes.push(super::Scope {
-                        locals,
-                        ..super::Scope::default()
-                    });
-                    let made = self.initialize_base(&place, bdef, b, init, init_at, out);
-                    self.scopes.pop();
-                    self.ctx = saved;
-                    made?;
-                }
-                None => self.initialize_base(&place, bdef, b, init, init_at, out)?,
-            }
+            self.initialize_named_base(&place, bdef, b, init, init_at, out)?;
         }
         // Once its bases are made, the object is a `def`: its virtual
         // functions are its own.

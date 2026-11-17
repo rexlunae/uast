@@ -72,13 +72,22 @@ impl Body<'_, '_> {
         self.pos += 1;
         if self.is_class_operand(&left) {
             let right = if self.at("{") {
-                // `x = {a, b}`: from an object of `x`'s class the list
-                // initializes, as `x = T{a, b}` (a list-initialized
-                // temporary moved in, what a `std::initializer_list`
-                // assignment gives too).
+                // `x = {a, b}`: the list is the argument; each assignment
+                // operator's parameter says how it initializes it
+                // (`operator=(int)`, an initializer list, or the class's
+                // own copy or move from an object the list makes).
                 if op != "=" {
                     return Err(self.unsupported(op_at, "a compound assignment of a braced list"));
                 }
+                let close = self.matching(self.pos)?;
+                let list = self.braced_operand(self.pos..close + 1)?;
+                let operands = vec![left.clone(), list];
+                if let Some(r) = self.try_overloaded("operator=", operands, &[], op_at, out)? {
+                    self.pos = close + 1;
+                    return Ok(r);
+                }
+                // The implicit copy or move assignment: from an object of
+                // `x`'s class the list initializes.
                 let Operand::Object(_, t, _) = &left else {
                     unreachable!("a class operand is an object")
                 };
@@ -454,14 +463,31 @@ impl Body<'_, '_> {
             }
             let at = self.pos;
             self.pos += 1;
-            // Built in unless an `operator&&` could take a class operand:
-            // `std::is_same<A, B>() && ...` converts each to `bool`, the
-            // right evaluated only when it decides.
-            if (op == "&&" || op == "||")
-                && (!self.is_class_operand(&left)
-                    || !self.operator_declared(&format!("operator{op}"), &left, at)?)
-            {
-                left = self.logical(&op, left, p, at, out)?;
+            // Built in unless an `operator&&` could take a class operand
+            // (either one's namespaces may declare it): `std::is_same<A,
+            // B>() && ...` converts each to `bool`, the right evaluated
+            // only when it decides. The right operand's statements are
+            // kept apart until that is known.
+            if op == "&&" || op == "||" {
+                let mut right_out = vec![];
+                let mark = self.temporaries.len();
+                let right = self.binary(p + 1, &mut right_out)?;
+                let function = format!("operator{op}");
+                let class = self.is_class_operand(&left) || self.is_class_operand(&right);
+                if class && self.operator_declared(&function, &[left.clone(), right.clone()], at)? {
+                    let left_now = self.freeze(left.clone(), out, out.len())?;
+                    let mut call = vec![];
+                    let operands = vec![left_now.clone(), right.clone()];
+                    if let Some(r) = self.try_overloaded(&function, operands, &[], at, &mut call)? {
+                        out.append(&mut right_out);
+                        out.append(&mut call);
+                        left = r;
+                        continue;
+                    }
+                    // None takes them: the built-in one.
+                    left = left_now;
+                }
+                left = self.logical(&op, left, right, right_out, mark, at, out)?;
                 continue;
             }
             let mark = out.len();
@@ -510,25 +536,27 @@ impl Body<'_, '_> {
 
     /// `a && b` or `a || b`: `b` is evaluated only when `a` does not
     /// decide.
+    /// `right` was lowered after `mark` temporaries, its statements in
+    /// `right_out`.
+    #[allow(clippy::too_many_arguments)]
     fn logical(
         &mut self,
         op: &str,
         left: Operand,
-        p: u8,
+        right: Operand,
+        mut right_out: Vec<Statement>,
+        mark: usize,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         let bool_ = self.builtin(Builtin::Bool);
-        let l = self.truth(left, at, out)?;
-        let mut right_out = vec![];
-        let mark = self.temporaries.len();
-        let right = self.binary(p + 1, &mut right_out)?;
         if self.temporaries.len() > mark {
             return Err(self.unsupported(
                 at,
                 "a temporary with a destructor made on one side of `&&` or `||`",
             ));
         }
+        let l = self.truth(left, at, out)?;
         let r = self.truth(right, at, &mut right_out)?;
         let bop = if op == "&&" {
             BinaryOp::And
@@ -1042,15 +1070,19 @@ impl Body<'_, '_> {
             return Ok(false);
         }
         let first = self.text(open + 1).to_string();
+        // No cast is to a function type: `(long(x)) + 1` groups a
+        // functional cast.
+        let written = Parser::type_in(&self.p.sema.tokens, open + 1..close)
+            .filter(|t| !matches!(t, crate::syntax::TypeName::Function(_)));
         if super::declarations::starts_type(&first) {
-            return Ok(Parser::type_in(&self.p.sema.tokens, open + 1..close).is_some());
+            return Ok(written.is_some());
         }
         let identifier = self.p.sema.tokens[open + 1].kind == TokenKind::Identifier
             && !crate::is_keyword(&first);
         if !(identifier || first == "::") || (identifier && self.local(&first).is_some()) {
             return Ok(false);
         }
-        let Some(written) = Parser::type_in(&self.p.sema.tokens, open + 1..close) else {
+        let Some(written) = written else {
             return Ok(false);
         };
         let save = (self.pos, self.end);
@@ -2072,7 +2104,15 @@ impl Body<'_, '_> {
                 self.pos += 1;
                 let pretty = &*token.text == "__PRETTY_FUNCTION__";
                 let text = self.p.sema.function_name_text(self.ctx.scope, pretty);
-                self.string_object(text.into_bytes(), at)
+                // One array for the function, whichever use names it.
+                let function = self.p.sema.past_local_aliases(self.ctx.scope);
+                let key = (self.p.unit, function, text.clone());
+                if let Some(named) = self.p.function_names.get(&key) {
+                    return Ok(named.clone());
+                }
+                let named = self.string_object(text.into_bytes(), at)?;
+                self.p.function_names.insert(key, named.clone());
+                Ok(named)
             }
             "this" => {
                 self.pos += 1;

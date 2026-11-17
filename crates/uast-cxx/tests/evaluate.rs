@@ -4272,7 +4272,9 @@ namespace n { struct S { static int size() { return sizeof(__func__) + sizeof(__
 int length(const char* s) { int n = 0; while (s[n]) ++n; return n; }
 int main() {
     constexpr int k = __extension__ 3;
-    return n::S::size() + length(__func__) * 2 + (__func__[0] == 'm') + __extension__ k;
+    const char* a = __func__;
+    const char* b = __func__;
+    return n::S::size() + length(__func__) * 2 + (__func__[0] == 'm') + __extension__ k + (a == b) * 50;
 }
 "#,
     );
@@ -4739,6 +4741,188 @@ int main() {
     auto two = forward_as(x, s);
     two.b.v += 1;
     return e.n + one.n * 10 + one.a + two.n * 100 + two.a + s.v;
+}
+"#,
+    );
+}
+
+/// `s = {5}` calls `operator=(int)` when the class declares one: the list
+/// is the argument, which each assignment operator initializes its own
+/// parameter from.
+#[test]
+fn a_braced_list_is_assigned_through_the_operator_it_matches() {
+    same(
+        "braced_assignment_overload",
+        r#"
+struct S { int n; S& operator=(int x) { n = x + 1; return *this; } };
+struct L { int sum = 0; L& operator=(const L& o) { sum = o.sum * 100; return *this; } L() = default; L(int a, int b) : sum(a + b) {} };
+int main() {
+    S s{0};
+    s = {5};
+    L l;
+    l = {1, 2};
+    return s.n + l.sum;
+}
+"#,
+    );
+}
+
+/// `a && b` calls an `operator&&` that only the right operand's
+/// namespace declares, found by argument-dependent lookup; both operands
+/// are then evaluated, the left first.
+#[test]
+fn a_logical_operator_is_found_through_the_right_operand() {
+    same(
+        "logical_operator_right_adl",
+        r#"
+int order = 0;
+namespace a { struct A { explicit operator bool() const { return false; } }; }
+namespace b {
+struct B { int tag; explicit operator bool() const { return true; } };
+bool operator&&(a::A, B) { return true; }
+bool operator||(a::A, B y) { return y.tag == 2; }
+}
+a::A left() { order = order * 10 + 1; return {}; }
+b::B right(int t) { order = order * 10 + 2; return {t}; }
+int main() {
+    bool x = left() && right(1);
+    bool y = left() || right(2);
+    bool z = a::A{} && true;
+    return x * 100 + y * 10 + z + order % 7;
+}
+"#,
+    );
+}
+
+/// `F{} && F{}` calls a class's `operator&&` (and `!F{}` its
+/// `operator!`), not the built-in operator over its conversion to
+/// `bool`, in a constant as at run time.
+#[test]
+fn an_overloaded_logical_operator_is_not_folded_as_built_in() {
+    same(
+        "overloaded_logical_constant",
+        r#"
+struct F {
+    constexpr explicit operator bool() const { return false; }
+    friend constexpr bool operator&&(F, F) { return true; }
+    constexpr bool operator!() const { return false; }
+};
+struct T { constexpr explicit operator bool() const { return true; } };
+constexpr bool k = F{} && F{};
+const bool n = !F{};
+constexpr bool t = T{} && !T{};
+int main() {
+    bool r = F{} && F{};
+    return k * 100 + n * 10 + t + r * 2;
+}
+"#,
+    );
+}
+
+/// `static auto s = make();` calls `make` once: the initializer's type
+/// is deduced without running it, and it runs inside the guard.
+#[test]
+fn a_static_auto_local_is_initialized_once() {
+    same(
+        "static_auto_once",
+        r#"
+int calls = 0;
+struct S { int n; };
+S make() { ++calls; return S{calls * 10}; }
+int count() { ++calls; return calls; }
+int f() { static auto s = make(); static auto k = count(); static auto g = [] { return 3; }; return s.n + k + g(); }
+int main() {
+    int a = f();
+    int b = f();
+    return a + b + calls * 100;
+}
+"#,
+    );
+}
+
+/// A constant built by an inherited constructor: the other bases are
+/// built by their default constructors, through two levels of
+/// inheritance too.
+#[test]
+fn a_constant_from_an_inherited_constructor_builds_the_other_bases() {
+    same(
+        "constant_inherited_other_bases",
+        r#"
+struct A { int a; constexpr A(int x) : a(x) {} };
+struct B { int n; constexpr B() : n(7) {} };
+struct D : A, B { using A::A; int own = 2; };
+struct C { int c; constexpr C() : c(5) {} };
+struct E : D, C { using D::D; };
+constexpr D d(1);
+constexpr E e(3);
+static_assert(d.n == 7 && e.n == 7 && e.c == 5);
+int main() {
+    constexpr int k = d.a + d.n * 10 + d.own * 100;
+    constexpr int m = e.a + e.n + e.c + e.own;
+    return k % 256 + m;
+}
+"#,
+    );
+}
+
+/// `Bases(args)...` naming virtual bases: each is built once, from its
+/// element of the function parameter pack.
+#[test]
+fn virtual_bases_are_initialized_by_a_pack_expansion() {
+    same(
+        "virtual_base_pack_expansion",
+        r#"
+struct X { int x; X(int v = 1) : x(v) {} };
+struct Y { int y; Y(int v = 2) : y(v) {} };
+template <class... B> struct M : virtual B... {
+    template <class... A> M(A... a) : B(a * 10)... {}
+};
+int main() {
+    M<X, Y> m(3, 4);
+    return m.x + m.y;
+}
+"#,
+    );
+}
+
+/// `__builtin_invoke` in a requirement: a call with the wrong number of
+/// arguments, or arguments that do not convert, is no call, so the
+/// overload that needs it drops out.
+#[test]
+fn builtin_invoke_rejects_calls_that_do_not_fit() {
+    same(
+        "builtin_invoke_sfinae",
+        r#"
+#if __has_builtin(__builtin_invoke)
+#define INVOKE(f, ...) __builtin_invoke(f __VA_OPT__(,) __VA_ARGS__)
+#else
+#define INVOKE(f, ...) (f)(__VA_ARGS__)
+#endif
+template <class T> T&& declval();
+struct S { };
+template <class F, class... A> constexpr auto can(int) -> decltype(INVOKE(declval<F>(), declval<A>()...), true) { return true; }
+template <class F, class... A> constexpr bool can(long) { return false; }
+int main() {
+    int r = can<long (*)(int), int>(0) + can<long (*)(int)>(0) * 2 + can<long (*)(int), S>(0) * 4
+        + can<long (*)(int), int, int>(0) * 8 + can<int (*)(int, ...), int, int>(0) * 16;
+    return r;
+}
+"#,
+    );
+}
+
+/// `(long(x)) + 1`: parentheses around a functional cast of a variable
+/// hold an expression, not a type, so they are no cast.
+#[test]
+fn parentheses_around_a_functional_cast_are_no_cast() {
+    same(
+        "grouped_functional_cast",
+        r#"
+int main() {
+    int x = 4;
+    long y = (long(x)) + 1;
+    int z = (int(y)) * 2 + (unsigned(x));
+    return int(y) + z;
 }
 "#,
     );
