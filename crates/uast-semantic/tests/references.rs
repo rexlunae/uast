@@ -1181,7 +1181,8 @@ fn an_allocation_of_a_count_of_values_owns_a_run() {
         program.definition(*run),
         Some(&TypeDefinition::Run {
             element: I32,
-            terminated: false
+            terminated: false,
+            utf8: false,
         })
     );
     // As many as the bytes asked for hold: `(n * 4) / 4`.
@@ -1592,4 +1593,204 @@ fn constant_text_is_given_to_what_reads_it() {
     assert_eq!(program.globals.len(), 1);
     // The others read it still.
     assert_eq!(ends_at_zero(&program, "size", 0), Some(true));
+}
+
+fn is_utf8(program: &Program, function: &str, index: usize) -> Option<bool> {
+    let f = program.functions.iter().find(|f| f.name == function)?;
+    let ValueType::Reference(id) = f.parameters[index].value_type else {
+        return None;
+    };
+    let TypeDefinition::Access {
+        target: ValueType::Aggregate(run),
+        ..
+    } = program.definition(id)?
+    else {
+        return None;
+    };
+    match program.definition(*run)? {
+        TypeDefinition::Run { utf8, .. } => Some(*utf8),
+        _ => None,
+    }
+}
+
+/// Text that ends at a zero is UTF-8 where it is asked to be, which it
+/// is unless the program, the function or the parameter is stated to
+/// hold bytes, and where every text given to it is well-formed. What
+/// shares text with a parameter that holds bytes holds bytes too, and
+/// says why.
+#[test]
+fn text_is_utf8_unless_it_is_stated_to_be_bytes() {
+    let i8_ = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let text = ValueType::Aggregate(TypeId(0));
+    let inferred = |bytes: &[i64], encodings: TextEncodings| {
+        let functions = vec![
+            function(
+                "size",
+                &[("s", POINTER)],
+                u64_,
+                vec![ret(call("extent", vec![name("s")]))],
+            ),
+            function(
+                "nth",
+                &[("s", POINTER), ("i", u64_)],
+                i8_,
+                vec![ret(e(ExpressionKind::Load {
+                    value_type: i8_,
+                    address: Box::new(add(name("s"), name("i"))),
+                    order: None,
+                }))],
+            ),
+            function(
+                "outer",
+                &[("s", POINTER)],
+                u64_,
+                vec![ret(call("size", vec![name("s")]))],
+            ),
+            function(
+                "main",
+                &[],
+                I32,
+                vec![
+                    bind(
+                        "r",
+                        u64_,
+                        add(
+                            call("size", vec![address("motto")]),
+                            call("outer", vec![address("motto")]),
+                        ),
+                    ),
+                    ret(e(ExpressionKind::Convert {
+                        to: I32,
+                        value: Box::new(call("nth", vec![address("motto"), name("r")])),
+                    })),
+                ],
+            ),
+        ];
+        let mut program = Program {
+            functions,
+            globals: vec![Global {
+                name: "motto".into(),
+                value_type: text,
+                value: e(ExpressionKind::Array {
+                    value_type: text,
+                    elements: bytes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, byte)| **byte != 0)
+                        .map(|(at, byte)| (at as u64, int(*byte, 8)))
+                        .collect(),
+                }),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            declarations: vec![Declaration {
+                name: "extent".into(),
+                parameters: vec![Parameter::new("a", POINTER, Span::EMPTY)],
+                return_type: u64_,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            }],
+            types: vec![TypeDefinition::Array {
+                element: i8_,
+                length: bytes.len() as u64,
+            }],
+            ..Program::default()
+        };
+        for f in &program.functions {
+            program.claims.targets.insert(
+                f.name.clone(),
+                f.parameters
+                    .iter()
+                    .map(|p| (p.value_type == POINTER).then_some(i8_))
+                    .collect(),
+            );
+        }
+        program.claims.constants.insert("motto".into());
+        program
+            .claims
+            .roles
+            .insert("extent".into(), MemoryRole::Measures { pointer: 0 });
+        program.claims.text = encodings;
+        program.check().expect("checks before");
+        let fallbacks = program.infer_references();
+        program.check().expect("checks after");
+        let found = ["size", "nth", "outer"].map(|f| {
+            assert_eq!(ends_at_zero(&program, f, 0), Some(true), "{f}");
+            is_utf8(&program, f, 0).expect("a run")
+        });
+        (found, fallbacks)
+    };
+    // "h\u{e9}" in UTF-8.
+    let well_formed = [104, 0xc3 - 256, 0xa9 - 256, 0];
+
+    // Nothing stated: all of it is text.
+    let (found, fallbacks) = inferred(&well_formed, TextEncodings::default());
+    assert_eq!(found, [true, true, true]);
+    assert_eq!(fallbacks, vec![]);
+
+    // The program holds bytes: none of it is, and nothing fell back,
+    // since nothing more was asked.
+    let (found, fallbacks) = inferred(
+        &well_formed,
+        TextEncodings {
+            program: TextEncoding::Bytes,
+            ..TextEncodings::default()
+        },
+    );
+    assert_eq!(found, [false, false, false]);
+    assert_eq!(fallbacks, vec![]);
+
+    // One function holds bytes, and shares its text with no other.
+    let (found, fallbacks) = inferred(
+        &well_formed,
+        TextEncodings {
+            functions: [("nth".to_string(), TextEncoding::Bytes)].into(),
+            ..TextEncodings::default()
+        },
+    );
+    assert_eq!(found, [true, false, true]);
+    assert_eq!(fallbacks, vec![]);
+
+    // One parameter is text in a program of bytes.
+    let (found, fallbacks) = inferred(
+        &well_formed,
+        TextEncodings {
+            program: TextEncoding::Bytes,
+            parameters: [(
+                "nth".to_string(),
+                [("s".to_string(), TextEncoding::Utf8)].into(),
+            )]
+            .into(),
+            ..TextEncodings::default()
+        },
+    );
+    assert_eq!(found, [false, true, false]);
+    assert_eq!(fallbacks, vec![]);
+
+    // What hands its text on to a function that holds bytes holds bytes.
+    let (found, fallbacks) = inferred(
+        &well_formed,
+        TextEncodings {
+            functions: [("size".to_string(), TextEncoding::Bytes)].into(),
+            ..TextEncodings::default()
+        },
+    );
+    assert_eq!(found, [false, true, false]);
+    assert_eq!(reasons(&fallbacks, "outer"), vec![FallbackReason::Encoding]);
+    assert_eq!(fallbacks.len(), 1);
+
+    // Text that is not well-formed is bytes wherever it goes.
+    let (found, fallbacks) = inferred(&[104, -1, 0], TextEncodings::default());
+    assert_eq!(found, [false, false, false]);
+    for f in ["size", "nth", "outer"] {
+        assert_eq!(reasons(&fallbacks, f), vec![FallbackReason::Encoding]);
+    }
+    assert_eq!(fallbacks.len(), 3);
 }

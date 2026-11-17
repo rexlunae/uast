@@ -216,6 +216,7 @@ impl<'a> Checker<'a> {
                 TypeDefinition::Run {
                     element,
                     terminated,
+                    utf8,
                 } => {
                     self.check_type(*element, Span::EMPTY);
                     match self.program.layout(*element) {
@@ -235,6 +236,16 @@ impl<'a> Checker<'a> {
                             ),
                         ),
                         Some(_) => {}
+                    }
+                    if *utf8
+                        && !(*terminated && matches!(element, ValueType::Fixed { bits: 8, .. }))
+                    {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type {index} is a run of {element:?} said to be UTF-8, which only 8-bit elements that end at a zero are"
+                            ),
+                        );
                     }
                     if *terminated && !matches!(element, ValueType::Fixed { .. }) {
                         self.error(
@@ -350,6 +361,13 @@ impl<'a> Checker<'a> {
         }
     }
     /// Whether `ty` is a run that ends at its first zero.
+    fn utf8(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if matches!(
+            self.program.definition(id),
+            Some(TypeDefinition::Run { utf8: true, .. })
+        ))
+    }
+
     fn terminated(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Aggregate(id) if matches!(
             self.program.definition(id),
@@ -1173,6 +1191,12 @@ impl<'a> Checker<'a> {
                             self.error(
                                 expression.span,
                                 "text with a zero in it does not end at its first zero",
+                            );
+                        }
+                        if self.utf8(target) && std::str::from_utf8(bytes).is_err() {
+                            self.error(
+                                expression.span,
+                                "text that is not well-formed UTF-8 is given as UTF-8",
                             );
                         }
                     }

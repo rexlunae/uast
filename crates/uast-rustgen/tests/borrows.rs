@@ -2089,6 +2089,7 @@ fn with_runs(last: Expression) -> Program {
             TypeDefinition::Run {
                 element: I32,
                 terminated: false,
+                utf8: false,
             },
             access(false, false),
             access(true, false),
@@ -2264,6 +2265,7 @@ fn an_owner_holds_a_run_it_made() {
             TypeDefinition::Run {
                 element: I32,
                 terminated: false,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: run,
@@ -2425,6 +2427,7 @@ fn an_owner_resizes_the_run_it_holds() {
             TypeDefinition::Run {
                 element: I32,
                 terminated: false,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: run,
@@ -2585,6 +2588,7 @@ fn a_run_evaluates_its_value_and_count_in_one_order() {
             TypeDefinition::Run {
                 element: I32,
                 terminated: false,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: run,
@@ -2684,6 +2688,7 @@ fn a_run_of_elements_that_hold_owners_starts_holding_nothing() {
             TypeDefinition::Run {
                 element: holder,
                 terminated: false,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: run,
@@ -2765,6 +2770,7 @@ fn a_resize_is_a_statement_and_a_run_has_elements_with_a_size() {
             TypeDefinition::Run {
                 element,
                 terminated: false,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: run,
@@ -2962,6 +2968,7 @@ fn text_is_a_run_that_ends_at_its_first_zero() {
             TypeDefinition::Run {
                 element: i8_,
                 terminated: true,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: ValueType::Aggregate(TypeId(0)),
@@ -2971,6 +2978,7 @@ fn text_is_a_run_that_ends_at_its_first_zero() {
             TypeDefinition::Run {
                 element: i8_,
                 terminated: false,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: ValueType::Aggregate(TypeId(2)),
@@ -3118,6 +3126,7 @@ fn text_a_function_returns_outlives_the_call() {
                     signedness: Signedness::Unsigned,
                 },
                 terminated: true,
+                utf8: false,
             },
             TypeDefinition::Access {
                 target: ValueType::Aggregate(TypeId(0)),
@@ -3152,5 +3161,180 @@ fn text_a_function_returns_outlives_the_call() {
     assert!(
         main.contains("fn make ( ) -> & 'static core :: ffi :: CStr { return c\"hi\" ; }"),
         "{main}"
+    );
+}
+
+/// A run that ends at a zero and is UTF-8 is a string: `&str` in Rust,
+/// its text a string literal and its measure `len()`. Its elements are
+/// the bytes of the encoding still, the zero after the last among them,
+/// and one past that stops the program. Only well-formed text is given
+/// as it, and only what ends at a zero is it.
+#[test]
+fn text_that_is_utf8_is_a_string() {
+    let i8_ = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let string = ValueType::Reference(TypeId(1));
+    let ended = ValueType::Reference(TypeId(3));
+    let text = |of: &[u8], value_type: ValueType| {
+        e(ExpressionKind::Text {
+            bytes: of.to_vec(),
+            value_type,
+        })
+    };
+    let measure = |root: &str| {
+        e(ExpressionKind::Measure {
+            place: Place {
+                root: root.into(),
+                path: vec![Projection::Target],
+            },
+            value_type: I32,
+        })
+    };
+    let element = |root: &str, index: Expression| {
+        convert(
+            I32,
+            e(ExpressionKind::Index {
+                value: Box::new(e(ExpressionKind::Target {
+                    reference: Box::new(name(root)),
+                })),
+                index: Box::new(index),
+            }),
+        )
+    };
+    let program = |last: Expression| Program {
+        functions: vec![
+            function(
+                "at",
+                &[("s", string), ("i", I32)],
+                I32,
+                vec![ret(element("s", name("i")))],
+            ),
+            function("length", &[("s", string)], I32, vec![ret(measure("s"))]),
+            // The length, and the zero found there.
+            function(
+                "end",
+                &[("s", string)],
+                I32,
+                vec![ret(add(
+                    call("length", vec![name("s")]),
+                    call("at", vec![name("s"), call("length", vec![name("s")])]),
+                ))],
+            ),
+            function(
+                "bytes",
+                &[("s", ended)],
+                I32,
+                vec![ret(e(ExpressionKind::Measure {
+                    place: Place {
+                        root: "s".into(),
+                        path: vec![Projection::Target],
+                    },
+                    value_type: I32,
+                }))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(add(
+                    add(
+                        // Six bytes, of five characters.
+                        call("length", vec![text("h\u{e9}llo".as_bytes(), string)]),
+                        // The second byte of two that are one character.
+                        call("at", vec![text("A\u{e9}".as_bytes(), string), int(2, 32)]),
+                    ),
+                    add(
+                        add(
+                            call("end", vec![text(b"abc", string)]),
+                            call("at", vec![text(b"A\"\n", string), int(0, 32)]),
+                        ),
+                        last,
+                    ),
+                ))],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: i8_,
+                terminated: true,
+                utf8: true,
+            },
+            TypeDefinition::Access {
+                target: ValueType::Aggregate(TypeId(0)),
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+            TypeDefinition::Run {
+                element: i8_,
+                terminated: true,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: ValueType::Aggregate(TypeId(2)),
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    let built = program(call("bytes", vec![text(b"\xff", ended)]));
+    built.check().expect("checks");
+    // 6, 0xa9 as a signed byte, 3 + 0, 'A', 1.
+    assert_eq!(evaluated(&built), 6 - 87 + 3 + 65 + 1);
+    let (status, main) = compiled(&built, "utf8_text");
+    assert_eq!(status, 6 - 87 + 3 + 65 + 1 + 256, "{main}");
+    for expected in [
+        "fn at ( mut s : & str , mut i : i32 ) -> i32",
+        "( text_element ( s , i as usize ) as i8 ) as i32",
+        "fn length ( mut s : & str ) -> i32 { return s . len ( ) as i32 ; }",
+        "length ( \"h\\u{e9}llo\" )",
+        "at ( \"A\\\"\\x0a\" , 0i32 )",
+        "bytes ( c\"\\xff\" )",
+        "fn text_element ( text : & str , index : usize ) -> u8",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // Past the zero there is nothing to read.
+    let past = program(call("at", vec![text(b"ab", string), int(4, 32)]));
+    past.check().expect("checks");
+    let mut running = past.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    assert!(interpreter.run(running).is_err());
+    assert_eq!(compiled(&past, "utf8_text_past").0, 101);
+
+    // Text that is not well-formed is not given as UTF-8.
+    let errors = program(call("length", vec![text(b"\xff", string)]))
+        .check()
+        .expect_err("bytes given as text");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("not well-formed UTF-8")),
+        "{errors:?}"
+    );
+    // Nor is text that is only known to end at a zero.
+    let errors = program(call("length", vec![text(b"ok", ended)]))
+        .check()
+        .expect_err("bytes passed as text");
+    assert!(!errors.is_empty());
+    // Only 8-bit elements that end at a zero are UTF-8.
+    let mut endless = program(int(0, 32));
+    endless.types[0] = TypeDefinition::Run {
+        element: i8_,
+        terminated: false,
+        utf8: true,
+    };
+    let errors = endless.check().expect_err("UTF-8 with no end");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("said to be UTF-8")),
+        "{errors:?}"
     );
 }

@@ -57,6 +57,10 @@ pub enum FallbackReason {
     /// address of, or shares with callers that are not seen: were the
     /// field an owner, the record could be none of these.
     Copied,
+    /// It is a reference to text that was asked to be UTF-8 and stays
+    /// bytes that end at a zero: text it is given is not well-formed
+    /// UTF-8, or it shares its text with a parameter that holds bytes.
+    Encoding,
     /// The program with the references in place did not pass its check, so
     /// nothing was changed.
     Unchecked,
@@ -85,6 +89,7 @@ impl fmt::Display for FallbackReason {
             Self::SharedVariable => "the variable it reaches is reached some other way too",
             Self::Uncounted => "an unseen caller gives no count of the values it reaches",
             Self::Copied => "its record is copied whole, or reached by address",
+            Self::Encoding => "text it is given or gives on is not known to be UTF-8",
             Self::Unchecked => "the program with references did not pass its check",
         })
     }

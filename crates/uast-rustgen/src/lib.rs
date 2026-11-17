@@ -39,6 +39,7 @@ pub use rust_crate::{
 };
 pub use rust_program::RustProgram;
 pub use simd_backend::SimdBackend;
+pub use uast_semantic::{TextEncoding, TextEncodings};
 
 use emitter::Emitter;
 use inference::Inference;
@@ -142,7 +143,21 @@ pub fn compile_c_set_crate_with<S: CSourceSet + ?Sized>(
     package: &str,
     options: &COptions,
 ) -> Result<RustCrate, Error> {
+    compile_c_set_crate_encoded(files, package, options, &TextEncodings::default())
+}
+
+/// [`compile_c_set_crate_with`], with the program's text taken as `text`
+/// says: UTF-8 (`&str`) unless it says bytes (`&CStr`), for the whole
+/// program or for a function or one of its parameters by name. Text is
+/// UTF-8 only where every text that reaches it is seen and well-formed.
+pub fn compile_c_set_crate_encoded<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    package: &str,
+    options: &COptions,
+    text: &TextEncodings,
+) -> Result<RustCrate, Error> {
     let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    lowered.program.claims.text = text.clone();
     // The pointers the program uses as references to one value become
     // references; the rest stay addresses.
     lowered.program.infer_references();
@@ -235,7 +250,18 @@ pub fn lower_c_set_with<S: CSourceSet + ?Sized>(
     files: &mut S,
     options: &COptions,
 ) -> Result<(uast_semantic::Program, Option<String>), Error> {
+    lower_c_set_encoded(files, options, &TextEncodings::default())
+}
+
+/// [`lower_c_set_with`], with the program's text taken as `text` says,
+/// as [`compile_c_set_crate_encoded`] takes it.
+pub fn lower_c_set_encoded<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    options: &COptions,
+    text: &TextEncodings,
+) -> Result<(uast_semantic::Program, Option<String>), Error> {
     let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    lowered.program.claims.text = text.clone();
     lowered.program.infer_references();
     Ok((lowered.program, lowered.entry))
 }

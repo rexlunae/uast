@@ -795,6 +795,17 @@ remains for what is stated or found to be bytes. A UTF-8 run is not
 passed to a function the program does not define: such a call leaves
 the pointer an address, as before.
 
+**Setting it.** A frontend or a tool writes `Program::claims.text`
+before `infer_references`. For C, `uast-rustgen` takes a
+`TextEncodings` in `compile_c_set_crate_encoded` and
+`lower_c_set_encoded`; the entry points that take none ask for UTF-8
+throughout. `COptions` is left as it is, since a field added to it
+breaks every caller that writes it out in full. A command line would
+state it as `--text-encoding utf8|bytes` for the program and
+`--text-encoding-for FUNCTION[:PARAMETER]=utf8|bytes` for a function
+or a parameter; `uast-to-rust` does not have these yet, and translates
+text as UTF-8.
+
 **Not built: an owner of text.** `String` needs an owner of a
 terminated run, which §2.4b does not make: memory the program allocates
 and fills is an owned run of bytes (`Vec<T>`). To make it `String` the

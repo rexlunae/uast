@@ -478,6 +478,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         simd: shape.simd,
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
+        uses_text_element: std::cell::Cell::new(false),
         addressed: addressed::addressed(program),
         positions: shape.positions,
     };
@@ -493,6 +494,9 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         }
         let public = !binary && shape.exported.contains(&f.name);
         items.extend(lowerer.function(f, public, &name)?);
+    }
+    if lowerer.uses_text_element.get() {
+        items.push(lowerer.text_element_item());
     }
     if let Some(entry) = shape.entry {
         let entry_function = lowerer

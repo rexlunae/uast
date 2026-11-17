@@ -796,6 +796,67 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         }
     }
 
+    // The text that is UTF-8: the greatest set of those parameters that
+    // are asked to be, are given nothing but well-formed UTF-8 and one
+    // another, and pass what they are given on to one another only.
+    let asked: Vec<bool> = candidates
+        .iter()
+        .enumerate()
+        .map(|(number, c)| {
+            terminated[number]
+                && claims.text.of(&program.functions[c.function].name, &c.name)
+                    == crate::TextEncoding::Utf8
+        })
+        .collect();
+    let mut utf8 = asked.clone();
+    loop {
+        let mut changed = false;
+        for call in &calls {
+            for (index, source) in call.sources.iter().enumerate() {
+                let Some(number) = parameter(&parameters, &call.callee, index) else {
+                    continue;
+                };
+                let text = match source {
+                    ArgumentSource::Constant { constant } => {
+                        std::str::from_utf8(&constants[*constant].bytes).is_ok()
+                    }
+                    ArgumentSource::Candidate { candidate, .. } => utf8[*candidate],
+                    ArgumentSource::Null => true,
+                    ArgumentSource::Kept { .. } | ArgumentSource::Other => false,
+                };
+                if utf8[number] && !text {
+                    utf8[number] = false;
+                    changed = true;
+                }
+            }
+        }
+        for number in 0..candidates.len() {
+            let passes_on = candidates[number].uses.iter().any(|u| match u {
+                PointerUse::Pass { callee, index, .. } => {
+                    parameter(&parameters, callee, *index).is_none_or(|to| !utf8[to])
+                }
+                _ => false,
+            });
+            if utf8[number] && passes_on {
+                utf8[number] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let bytes: Vec<Fallback> = candidates
+        .iter()
+        .enumerate()
+        .filter(|(number, _)| asked[*number] && !utf8[*number])
+        .map(|(_, c)| Fallback {
+            function: program.functions[c.function].name.clone(),
+            name: c.name.clone(),
+            reason: FallbackReason::Encoding,
+        })
+        .collect();
+
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
     // What constant text is, given to each parameter that is given some.
     let mut texts: HashMap<(String, usize), ValueType> = HashMap::new();
@@ -812,7 +873,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             continue;
         };
         let target = if candidate.several {
-            run(program, target, terminated[number])
+            run(program, target, terminated[number], utf8[number])
         } else {
             target
         };
@@ -833,7 +894,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .map(|(name, target)| {
             let nullable = nullable_givers.contains(&name);
             let target = if gives_run(program, &candidates, &facts, &name) {
-                run(program, target, false)
+                run(program, target, false, false)
             } else {
                 target
             };
@@ -913,7 +974,9 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     program
         .globals
         .retain(|g| named.contains(&g.name) || !constants.iter().any(|c| c.name == g.name));
-    fallbacks(&candidates, program)
+    let mut fallbacks = fallbacks(&candidates, program);
+    fallbacks.extend(bytes);
+    fallbacks
 }
 
 /// See [`Program::infer_references`].
@@ -1377,10 +1440,11 @@ fn refuted(
 }
 
 /// The type of a run of `element`s, defined once in `program`.
-fn run(program: &mut Program, element: ValueType, terminated: bool) -> ValueType {
+fn run(program: &mut Program, element: ValueType, terminated: bool, utf8: bool) -> ValueType {
     let wanted = TypeDefinition::Run {
         element,
         terminated,
+        utf8,
     };
     let index = match program.types.iter().position(|t| *t == wanted) {
         Some(index) => index,
