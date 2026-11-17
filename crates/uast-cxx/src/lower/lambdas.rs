@@ -20,9 +20,7 @@ impl Body<'_, '_> {
         let at = self.pos;
         let lambda = Parser::lambda_in(&self.p.sema.tokens, at, self.end)
             .ok_or_else(|| self.error("a lambda's syntax"))?;
-        if lambda.template_parameters.is_some()
-            || lambda.ty.parameters.iter().any(|p| generic(&p.ty))
-        {
+        if lambda.ty.parameters.iter().any(|p| generic(&p.ty)) {
             return Err(self.unsupported(at, "a generic lambda"));
         }
         let (captures, uncaptured) = self.captures(&lambda, out)?;

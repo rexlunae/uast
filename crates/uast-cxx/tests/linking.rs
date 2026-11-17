@@ -474,3 +474,133 @@ fn a_variable_only_declared_names_what_a_unit_must_define() {
         Ok(3)
     );
 }
+
+/// A variable template's specialization is one object in every unit when
+/// the template has external linkage, and each unit's own when it is
+/// `static` or in an anonymous namespace.
+#[test]
+fn variable_template_specializations_link_by_their_template_s_linkage() {
+    const HEADER: &str = r#"
+#pragma once
+template <class T> int shared_slot = 1;
+template <class T> int shared_slot<T*> = 2;
+int bump_other();
+int read_other();
+"#;
+    const FIRST: &str = r#"
+#include "slots.h"
+template <class T> static int own_slot = 0;
+namespace { template <class T> int hidden_slot = 0; }
+int main() {
+    own_slot<int> += 1;
+    hidden_slot<int> += 2;
+    shared_slot<int> += 4;
+    shared_slot<int*> += 8;
+    int other = bump_other();
+    return own_slot<int> + hidden_slot<int> * 2 + shared_slot<int> * 4 + shared_slot<int*>
+        + other * 32 + read_other() * 64;
+}
+"#;
+    const SECOND: &str = r#"
+#include "slots.h"
+template <class T> static int own_slot = 0;
+namespace { template <class T> int hidden_slot = 0; }
+int bump_other() {
+    shared_slot<int> += 1;
+    shared_slot<int*> += 1;
+    return own_slot<int> + hidden_slot<int>;
+}
+int read_other() { return own_slot<int> == 0 && hidden_slot<int> == 0; }
+"#;
+    same(
+        "variable_template_linkage",
+        &[
+            ("slots.h", HEADER),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND),
+        ],
+    );
+}
+
+/// An unnamed class a typedef names is the same type in every unit, so a
+/// variable template's specialization for it is one object; one in an
+/// anonymous namespace, even as a pointer, is each unit's own.
+#[test]
+fn a_specialization_for_a_typedef_named_class_is_shared() {
+    const HEADER: &str = r#"
+#pragma once
+typedef struct { int unused; } Tag;
+template <class T> int slot = 0;
+int bump_other();
+"#;
+    const FIRST: &str = r#"
+#include "tags.h"
+namespace { struct Local {}; }
+int main() {
+    slot<Tag> += 1;
+    slot<Local*> += 2;
+    int other = bump_other();
+    return slot<Tag> + slot<Local*> * 4 + other * 16;
+}
+"#;
+    const SECOND: &str = r#"
+#include "tags.h"
+namespace { struct Local {}; }
+int bump_other() {
+    slot<Tag> += 2;
+    slot<Local*> += 1;
+    return slot<Local*>;
+}
+"#;
+    same(
+        "typedef_named_specialization",
+        &[
+            ("tags.h", HEADER),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND),
+        ],
+    );
+}
+
+/// Each unit's own unnamed class, given to a variable template as a type,
+/// makes each unit's own specialization, though the arguments are spelled
+/// alike. An enumerator of each unit's own enumeration, given as a value,
+/// makes one shared specialization, as GCC and Clang link it.
+#[test]
+fn a_specialization_for_a_unit_s_own_unnamed_class_is_its_own() {
+    const HEADER: &str = r#"
+#pragma once
+template <auto V> int by_value = 0;
+template <class T> int by_type = 0;
+int bump_other();
+"#;
+    const FIRST: &str = r#"
+#include "own.h"
+namespace { enum class Tag { value }; }
+static struct { int unused; } tag;
+int main() {
+    by_value<Tag::value> = 7;
+    by_type<decltype(tag)> = 9;
+    int other = bump_other();
+    return other + by_value<Tag::value> + by_type<decltype(tag)> * 2;
+}
+"#;
+    const SECOND: &str = r#"
+#include "own.h"
+namespace { enum class Tag { value }; }
+static struct { int unused; } tag;
+int bump_other() {
+    by_value<Tag::value> += 1;
+    by_type<decltype(tag)> += 2;
+    return by_value<Tag::value> + by_type<decltype(tag)>;
+}
+"#;
+    same(
+        "unit_own_specialization_arguments",
+        &[
+            ("own.h", HEADER),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND),
+        ],
+    );
+}

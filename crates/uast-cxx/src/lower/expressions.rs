@@ -127,8 +127,71 @@ impl Body<'_, '_> {
         let b = self.assignment(&mut else_out)?;
         let b_throws = self.throw_operand(b_start, self.pos);
         let end = self.temporaries.len();
-        self.guard_branch(mark..middle, &mut then_out, at, out)?;
-        self.guard_branch(middle..end, &mut else_out, at, out)?;
+        // Objects of one class, not both lvalues: a prvalue initialized
+        // from whichever operand the condition chooses, an operand that is
+        // a prvalue built in it directly. That is done before the
+        // branches' temporaries are guarded, as building in place drops
+        // the operand's own temporary.
+        if let (Operand::Object(_, ta, ca), Operand::Object(_, tb, cb)) = (&a, &b)
+            && self.p.is_class(*ta)
+            && self.bare(*ta) == self.bare(*tb)
+            && !(*ca == Category::LValue && *cb == Category::LValue)
+            && a_throws == b_throws
+        {
+            let ty = self.bare(*ta);
+            let storage = self.p.storage(ty, at)?;
+            let result = self.temporary();
+            out.push(Statement::Let {
+                name: result.clone(),
+                value_type: Some(storage),
+                value: Expression::new(K::Zero(storage), Span::EMPTY),
+                span: self.span(at),
+            });
+            let place = Lvalue::Memory(address_of_binding(&result));
+            let mut made_a: Vec<Expression> = self.temporaries[mark..middle]
+                .iter()
+                .map(|c| c.address.clone())
+                .collect();
+            let mut made_b: Vec<Expression> = self.temporaries[middle..end]
+                .iter()
+                .map(|c| c.address.clone())
+                .collect();
+            // Temporaries initializing the result makes belong to the
+            // branch that makes them.
+            let made_by =
+                |this: &mut Self, op: Operand, start: usize, branch: &mut Vec<Statement>| {
+                    let known: Vec<Expression> =
+                        this.temporaries.iter().map(|c| c.address.clone()).collect();
+                    this.initialize(&place, ty, Init::Operand(op, start), at, branch)?;
+                    Ok::<_, LowerError>(
+                        this.temporaries
+                            .iter()
+                            .filter(|c| !known.contains(&c.address))
+                            .map(|c| c.address.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                };
+            made_a.extend(made_by(self, a, a_start, &mut then_out)?);
+            made_b.extend(made_by(self, b, b_start, &mut else_out)?);
+            let positions = |this: &Self, made: &[Expression]| -> Vec<usize> {
+                (0..this.temporaries.len())
+                    .filter(|i| made.contains(&this.temporaries[*i].address))
+                    .collect()
+            };
+            let in_a = positions(self, &made_a);
+            let in_b = positions(self, &made_b);
+            self.guard_branch(in_a, &mut then_out, at, out)?;
+            self.guard_branch(in_b, &mut else_out, at, out)?;
+            out.push(Statement::If {
+                condition,
+                then_body: then_out,
+                else_body: else_out,
+            });
+            self.temporary_made(address_of_binding(&result), ty);
+            return Ok(Operand::Object(place, ty, Category::PRValue));
+        }
+        self.guard_branch((mark..middle).collect(), &mut then_out, at, out)?;
+        self.guard_branch((middle..end).collect(), &mut else_out, at, out)?;
         // One operand a throw-expression: the result is the other's, which
         // is what the conditional gives whenever it gives anything.
         if a_throws != b_throws {
@@ -224,7 +287,7 @@ impl Body<'_, '_> {
     /// it ran.
     fn guard_branch(
         &mut self,
-        made: std::ops::Range<usize>,
+        made: Vec<usize>,
         branch: &mut Vec<Statement>,
         at: usize,
         out: &mut Vec<Statement>,
@@ -1643,7 +1706,12 @@ impl Body<'_, '_> {
         category: Category,
         at: usize,
     ) -> Result<Operand> {
-        if self.at("template") || self.at("~") {
+        // `o.template f<T>()`: `template` only says that `<` begins
+        // arguments.
+        if self.at("template") {
+            self.pos += 1;
+        }
+        if self.at("~") {
             return Err(self.unsupported(self.pos, "this kind of member name"));
         }
         // `o.operator->()`: the operator's function, named.
@@ -1743,8 +1811,11 @@ impl Body<'_, '_> {
                 format!("`{spelled}` has no member `{member}`"),
             ));
         };
+        // `o.f<T>()`: a member function template given its arguments.
         let explicit = if self.at("<") && self.p.sema.is_template_entity(first) {
-            return Err(self.unsupported(self.pos, "a member template called with its arguments"));
+            let written = self.template_arguments_written()?;
+            let ctx = self.ctx.clone();
+            Some(Rc::from(self.p.sema.resolve_arguments(&written, &ctx)))
         } else {
             None
         };
@@ -2121,6 +2192,36 @@ impl Body<'_, '_> {
                             .class_definition(class)
                             .ok_or_else(|| LowerError::at(at, "a member function of no class"))?;
                         self.field_operand(def, e, object, Category::LValue, at)
+                    }
+                    // A variable template's specialization that is not a
+                    // constant: an object of its own.
+                    EntityKind::Variable(v)
+                        if v.parameters.is_some()
+                            && !v.constexpr
+                            && name.last().arguments.is_some() =>
+                    {
+                        let written = name.last().arguments.clone().expect("arguments");
+                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let (pattern, env, args) = self
+                            .p
+                            .sema
+                            .variable_specialization(e, &args, &ctx)
+                            .map_err(|err| {
+                                self.unsupported(
+                                    at,
+                                    &format!("a variable template's specialization ({err:?})"),
+                                )
+                            })?;
+                        let ty = self.p.sema.declared_type_in(
+                            pattern,
+                            &crate::sema::Context::new(pattern, Some(env.clone())),
+                        );
+                        let global = self.p.specialization_global(e, &args, pattern, env, at)?;
+                        Ok(Operand::Object(
+                            Lvalue::Memory(address_of_binding(&global)),
+                            ty,
+                            Category::LValue,
+                        ))
                     }
                     // A variable template's specialization, a constant.
                     EntityKind::Variable(v)

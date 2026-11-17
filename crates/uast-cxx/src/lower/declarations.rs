@@ -93,6 +93,32 @@ impl Body<'_, '_> {
         }
     }
 
+    /// The template arguments written from the `<` being read through its
+    /// `>`.
+    pub(crate) fn template_arguments_written(
+        &mut self,
+    ) -> Result<Vec<crate::syntax::TemplateArgument>> {
+        let ctx = self.ctx.clone();
+        let mut ev = Evaluator {
+            sema: &mut *self.p.sema,
+            pos: self.pos,
+            end: self.end,
+            ctx,
+            locals: Rc::default(),
+            dry: false,
+            this: None,
+        };
+        let written = ev.template_arguments();
+        let pos = ev.pos;
+        match written {
+            Ok(args) => {
+                self.pos = pos;
+                Ok(args)
+            }
+            Err(_) => Err(self.error("expected template arguments")),
+        }
+    }
+
     /// The type a name names, when it names one.
     pub(crate) fn name_type(&mut self, name: &Name) -> Option<TypeId> {
         let ctx = self.ctx.clone();

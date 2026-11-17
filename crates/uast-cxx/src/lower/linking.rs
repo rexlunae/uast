@@ -164,6 +164,122 @@ impl ProgramLowering<'_> {
         Some(format!("var {}", self.sema.qualified_spelling(e)))
     }
 
+    /// `Some` when variable template `e`'s specializations have external
+    /// linkage and more than one unit is lowered: when it is not `static`
+    /// and not reached through an anonymous namespace or a function.
+    pub(crate) fn specialization_linkage(&mut self, e: EntityId) -> Option<()> {
+        if !self.linked() || self.unit_local(e) {
+            return None;
+        }
+        let parent = self.sema.entity(e).parent?;
+        let external = match self.sema.entity(parent).kind {
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => {
+                // The first declaration gives the linkage. A `const`
+                // variable template is not the unit's own, as a `const`
+                // variable is: that rule is for variables not templates.
+                let first = self
+                    .variable_redeclarations(e)
+                    .into_iter()
+                    .chain([e])
+                    .min()
+                    .unwrap_or(e);
+                !matches!(&self.sema.entity(first).kind, EntityKind::Variable(w) if w.is_static)
+            }
+            EntityKind::Record(_) => true,
+            _ => false,
+        };
+        external.then_some(())
+    }
+
+    /// Whether a template argument names a class, enumeration or template
+    /// of the unit's own, at any depth: one reached only through an
+    /// anonymous namespace or a function. An unnamed class given a name by
+    /// a typedef is not, unless it is reached so.
+    pub(crate) fn arguments_unit_local(&mut self, args: &[crate::sema::Arg]) -> bool {
+        use crate::sema::Arg;
+        args.iter().any(|a| match a {
+            Arg::Type(t) => self.type_unit_local(*t),
+            Arg::Template(e) => self.unit_local(*e),
+            // A value is not, even an enumerator of a unit's own
+            // enumeration: GCC and Clang both give `slot<Tag::value>`
+            // one object across units then, mangling the value with its
+            // type yet linking it weakly.
+            Arg::Pack(items) => self.arguments_unit_local(items),
+            _ => false,
+        })
+    }
+
+    /// Whether class or enumeration `e` is the unit's own: reached only
+    /// through an anonymous namespace or a function, or unnamed at
+    /// namespace scope with no typedef naming it.
+    fn type_declaration_unit_local(&mut self, e: EntityId) -> bool {
+        if self.unit_local(e) {
+            return true;
+        }
+        let entity = self.sema.entity(e);
+        if !entity.name.is_empty() || self.sema.unnamed.contains_key(&e) {
+            return false;
+        }
+        let Some(parent) = entity.parent else {
+            return false;
+        };
+        if !self.at_namespace_scope(e) {
+            return false;
+        }
+        let siblings = self.sema.entity(parent).children.clone();
+        !siblings.into_iter().any(|c| {
+            matches!(&self.sema.entity(c).kind, EntityKind::Alias(a) if a.parameters.is_none())
+                && self.sema.alias_type(c).is_some_and(|t| {
+                    let t = self.sema.canonical(t);
+                    matches!(self.sema.ty(t), crate::sema::Type::Record(r) | crate::sema::Type::Enum(r) if *r == e)
+                })
+        })
+    }
+
+    /// [`arguments_unit_local`](Self::arguments_unit_local) for type `t`.
+    fn type_unit_local(&mut self, t: crate::sema::TypeId) -> bool {
+        use crate::sema::Type;
+        match self.sema.ty(t).clone() {
+            Type::Qualified { inner: t, .. }
+            | Type::Pointer(t)
+            | Type::LValueReference(t)
+            | Type::RValueReference(t)
+            | Type::ConstantArray { element: t, .. }
+            | Type::IncompleteArray(t)
+            | Type::Atomic(t)
+            | Type::Typedef { underlying: t, .. }
+            | Type::Elaborated { named: t, .. }
+            | Type::Substituted { replacement: t, .. } => self.type_unit_local(t),
+            Type::MemberPointer { class, pointee } => {
+                self.type_unit_local(class) || self.type_unit_local(pointee)
+            }
+            Type::Function {
+                result, parameters, ..
+            } => {
+                self.type_unit_local(result) || parameters.iter().any(|p| self.type_unit_local(*p))
+            }
+            Type::Record(e) => {
+                let arguments = match &self.sema.entity(e).kind {
+                    EntityKind::Record(r) => r.arguments.clone(),
+                    _ => None,
+                };
+                self.type_declaration_unit_local(e)
+                    || arguments.is_some_and(|args| self.arguments_unit_local(&args))
+            }
+            Type::Enum(e) => self.type_declaration_unit_local(e),
+            Type::Specialization {
+                template,
+                arguments,
+                aliased,
+            } => {
+                self.unit_local(template)
+                    || self.arguments_unit_local(&arguments)
+                    || aliased.is_some_and(|t| self.type_unit_local(t))
+            }
+            _ => false,
+        }
+    }
+
     /// The other declarations of namespace-scope variable `e` in its
     /// namespace.
     fn variable_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
