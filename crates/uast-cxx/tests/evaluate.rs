@@ -3942,3 +3942,52 @@ int main() {
 "#,
     );
 }
+
+/// `__builtin_return_address` and `__builtin_extract_return_addr`, as
+/// base::Location records its caller: a pointer kept, never followed.
+#[test]
+fn a_return_address_is_kept_as_a_pointer() {
+    same(
+        "return_address",
+        r#"
+typedef unsigned long uintptr_t;
+struct Location {
+    const char* file;
+    int line;
+    uintptr_t pc;
+};
+__attribute__((noinline)) Location Current(const char* file, int line) {
+    return Location{file, line,
+        reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)))};
+}
+const void* GetProgramCounter() { return __builtin_extract_return_addr(__builtin_return_address(0)); }
+int main() {
+    Location here = Current("a.cc", 42);
+    const void* pc = GetProgramCounter();
+    (void)pc;
+    (void)here.pc;
+    return here.line + (here.file[0] == 'a' ? 1 : 0);
+}
+"#,
+    );
+}
+
+/// What the return and frame address builtins give when the program runs
+/// as no machine code: null for an address, and the address given back
+/// by the two that adjust one. Not compared with a native build, whose
+/// addresses are its own.
+#[test]
+fn return_and_frame_addresses_are_null_and_adjusting_one_gives_it_back() {
+    let source = r#"
+int main() {
+    int x = 0;
+    int r = 0;
+    if (__builtin_return_address(0) == nullptr) r += 1;
+    if (__builtin_frame_address(0) == nullptr) r += 2;
+    if (__builtin_extract_return_addr(&x) == &x) r += 4;
+    if (__builtin_frob_return_addr(&x) == &x) r += 8;
+    return r;
+}
+"#;
+    assert_eq!(evaluated(source), Ok(15));
+}

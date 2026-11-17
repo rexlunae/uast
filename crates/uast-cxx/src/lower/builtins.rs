@@ -80,6 +80,21 @@ impl Body<'_, '_> {
                 }
                 Operand::Value(p, void_pointer)
             }
+            // A frame's return or frame address: the program runs as no
+            // machine code, so there is none to name. Null, as the compiler
+            // gives for a frame it cannot find; code that records one
+            // (base::Location's program counter) only keeps it.
+            ("__builtin_return_address" | "__builtin_frame_address", 1) => {
+                let level = args.into_iter().next().expect("one argument");
+                self.value(level, at)?;
+                Operand::Value(constant(0, ValueType::Pointer, at)?, void_pointer)
+            }
+            // A return address as written: the address itself here.
+            ("__builtin_extract_return_addr" | "__builtin_frob_return_addr", 1) => {
+                let a = args.into_iter().next().expect("one argument");
+                let p = self.value_as(a, void_pointer, at, out)?;
+                Operand::Value(p, void_pointer)
+            }
             ("__builtin_addressof", 1) => match args.into_iter().next() {
                 Some(Operand::Object(place, t, _)) => {
                     let p = self.p.sema.intern(Type::Pointer(t));
