@@ -18,6 +18,8 @@ pub use text_encodings::TextEncodings;
 mod memory_role;
 pub use memory_role::MemoryRole;
 mod bound_addresses;
+mod constructed;
+mod ended;
 mod member;
 pub use member::Member;
 mod member_role;

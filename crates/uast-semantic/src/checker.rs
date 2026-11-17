@@ -24,6 +24,9 @@ struct Checker<'a> {
     /// The value a `Let` binds or a `Return` gives, being checked: the
     /// one place a value with a finalizer is made.
     placed: Option<*const Expression>,
+    /// The value a `Return` gives, until it is checked: a variable that
+    /// holds a value with a finalizer is moved out of there.
+    given: Option<*const Expression>,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
@@ -40,6 +43,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         errors: vec![],
         reaching: false,
         placed: None,
+        given: None,
     };
     for f in &program.functions {
         if f.name.is_empty()
@@ -728,6 +732,7 @@ impl<'a> Checker<'a> {
                 Statement::Return { value } => {
                     if let Some(ty) = returns {
                         self.placed = Some(value);
+                        self.given = Some(value);
                         self.expect(value, ty);
                     } else {
                         self.error(value.span, "return outside function");
@@ -844,7 +849,7 @@ impl<'a> Checker<'a> {
             };
             let first = function.parameters.first().map(|p| p.value_type);
             let fits = match member.role {
-                MemberRole::Method => first
+                MemberRole::Method | MemberRole::Initializer | MemberRole::Destructor => first
                     .is_some_and(|first| first == ValueType::Pointer || borrow(first).is_some()),
                 MemberRole::Associated => true,
                 MemberRole::Constructor => {
@@ -857,19 +862,23 @@ impl<'a> Checker<'a> {
                 }
                 MemberRole::Finalizer => {
                     function.parameters.len() == 1
-                        && first.and_then(borrow) == Some((true, false))
+                        && first
+                            .and_then(borrow)
+                            .is_some_and(|(_, nullable)| !nullable)
                         && function.return_type == ValueType::Unit
                 }
             };
             if !fits {
                 let wanted = match member.role {
-                    MemberRole::Method => "a method's first parameter is a borrow of its record",
+                    MemberRole::Method | MemberRole::Initializer | MemberRole::Destructor => {
+                        "a method's first parameter is a borrow of its record"
+                    }
                     MemberRole::Associated => "",
                     MemberRole::Constructor => {
                         "a constructor gives its record, or a new owner of it"
                     }
                     MemberRole::Finalizer => {
-                        "a finalizer takes one borrow of its record that writes, and gives nothing"
+                        "a finalizer takes one borrow of its record, which reaches one, and gives nothing"
                     }
                 };
                 self.error(function.span, wanted);
@@ -980,6 +989,7 @@ impl<'a> Checker<'a> {
 
     fn expression(&mut self, expression: &Expression) -> Option<ValueType> {
         let placed = self.placed.take() == Some(expression as *const Expression);
+        let given = self.given.take() == Some(expression as *const Expression);
         let ty = self.computed(expression)?;
         // A value with a finalizer is held by a variable from where it
         // is made, or given to the caller, who holds it so.
@@ -992,7 +1002,7 @@ impl<'a> Checker<'a> {
         );
         if self.program.finalized(ty)
             && !read
-            && (!placed || matches!(expression.kind, ExpressionKind::Move { .. }))
+            && (!placed || (matches!(expression.kind, ExpressionKind::Move { .. }) && !given))
         {
             self.error(
                 expression.span,
@@ -1249,7 +1259,10 @@ impl<'a> Checker<'a> {
                 // an owner that may hold nothing can be.
                 let left = place.path.is_empty()
                     || matches!(self.access(ty, expression.span), Some((_, _, true)));
-                if !self.owned(ty) || !left {
+                // A variable that holds a value with a finalizer is
+                // moved out of whole, where its function returns it.
+                let ended = self.program.finalized(ty) && place.path.is_empty();
+                if !ended && (!self.owned(ty) || !left) {
                     self.error(
                         expression.span,
                         "only a variable that owns its value, or a part that may hold nothing, is moved out of",

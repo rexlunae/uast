@@ -6,8 +6,8 @@ use uast_semantic::{
 
 /// A variable that holds a record with a finalizer: the name of the
 /// borrow of it its finalizer is given, which nothing else is named,
-/// and the record.
-type Held = (String, TypeId);
+/// the record, and the variable's own name.
+type Held = (String, TypeId, String);
 
 /// Writes out the calls of finalizers that a program's types state:
 /// each variable of a function that holds a record with a finalizer has
@@ -94,13 +94,15 @@ impl Finalizers {
     }
 
     /// The finalizers of the variables of the scopes from `from` on, the
-    /// last bound first.
-    fn ends(&self, from: usize) -> Vec<Statement> {
+    /// last bound first, but for the one whose borrow is `moved`, which
+    /// its function gives to its caller.
+    fn ends(&self, from: usize, moved: Option<&str>) -> Vec<Statement> {
         self.scopes[from..]
             .iter()
             .rev()
             .flat_map(|scope| scope.iter().rev())
-            .map(|(borrow, id)| Statement::Evaluate {
+            .filter(|(borrow, _, _)| moved != Some(borrow.as_str()))
+            .map(|(borrow, id, _)| Statement::Evaluate {
                 value: Expression::new(
                     K::Call {
                         function: self.of[id].0.clone(),
@@ -151,7 +153,7 @@ impl Finalizers {
                             value: Expression::new(
                                 K::Borrow {
                                     place: Place {
-                                        root: name,
+                                        root: name.clone(),
                                         path: vec![],
                                     },
                                     value_type,
@@ -160,7 +162,7 @@ impl Finalizers {
                             ),
                             span: Span::EMPTY,
                         });
-                        self.scopes[depth].push((borrow, id));
+                        self.scopes[depth].push((borrow, id, name));
                     }
                 }
                 S::If {
@@ -187,7 +189,19 @@ impl Finalizers {
                     });
                 }
                 S::Return { value } => {
-                    let ends = self.ends(0);
+                    // A variable moved out of is the caller's to end:
+                    // the innermost of its name.
+                    let moved = match &value.kind {
+                        K::Move { place } if place.path.is_empty() => self
+                            .scopes
+                            .iter()
+                            .rev()
+                            .flat_map(|scope| scope.iter().rev())
+                            .find(|(_, _, name)| *name == place.root)
+                            .map(|(borrow, _, _)| borrow.clone()),
+                        _ => None,
+                    };
+                    let ends = self.ends(0, moved.as_deref());
                     if ends.is_empty() {
                         out.push(S::Return { value });
                         continue;
@@ -214,14 +228,14 @@ impl Finalizers {
                         .rev()
                         .find(|(of, _)| label.is_none() || of == label)
                         .map_or(depth, |(_, from)| *from);
-                    out.extend(self.ends(from));
+                    out.extend(self.ends(from, None));
                     out.push(statement);
                 }
                 other => out.push(other),
             }
         }
         if !left {
-            out.extend(self.ends(depth));
+            out.extend(self.ends(depth, None));
         }
         self.scopes.pop();
         out

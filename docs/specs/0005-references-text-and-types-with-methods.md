@@ -816,7 +816,7 @@ shown to be UTF-8, and no element written singly unless the value
 written is shown to keep the run well-formed. That is a tranche of its
 own.
 
-### 2.4d Types with methods (tranche 5; members, finalizers of variables and plain C++ classes implemented)
+### 2.4d Types with methods (tranche 5; members, constructors, finalizers of variables and plain C++ classes implemented)
 
 Nothing here is inferred: a frontend states which functions belong to
 which type, and the checker holds it to what it states. A function that
@@ -833,9 +833,11 @@ no match on `TypeDefinition` breaks. The roles (`MemberRole`):
 | Role | What the function is | Rust |
 |---|---|---|
 | `Method` | called on a value of the type: its first parameter is a borrow of `of`, or an address where no reference has been made of it yet | `impl T { fn name(&self, ..) }`, `&mut self` where the borrow writes |
+| `Initializer` | a `Method` that gives a value of the type its first state: called on a value that holds the type's zero before anything else uses it, and gives nothing | a method; `Program::construct` makes a `Constructor` of it |
+| `Destructor` | a `Method` the program itself calls on a value as the last thing done with it | a method; `Program::finalize` makes it the `Finalizer` where its calls are a finalizer's |
 | `Associated` | belongs to the type and is called on no value | `impl T { fn name(..) }` |
 | `Constructor` | an `Associated` function that gives a new `of`, or a new owner of one | `impl T { fn new(..) -> T }` |
-| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that writes, and no result | `impl Drop for T` |
+| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl Drop for T` |
 
 The checker's rules: `of` is a record; `function` is a function of the
 program and a member once; the names of one type's members differ; each
@@ -848,6 +850,26 @@ holds such a borrow, is `place.name(..)`. The receiver is `&self` or
 `&mut self` when it is a borrow that always reaches a value and the
 function neither assigns nor binds its name again; otherwise it stays
 an ordinary first parameter, and the function is still in the `impl`.
+The zero of a record that has members is written out field by field
+(`T { a: 0, b: 0 }`) where every part has a zero Rust can write, and not
+as `core::mem::zeroed()`: the bytes between its fields are then not
+set, which no program that reads the record by its fields sees.
+
+**Constructors from initializers (`Program::construct`).** Languages
+whose constructors fill an object where it stands (C++, Objective-C,
+Python's `__init__`) lower one to a method, stated an `Initializer`.
+Where the method's first parameter is a borrow of the record that
+writes and always reaches one, each variable bound to the record's zero
+and filled by the method in the next statement, with nothing else of
+the variable used there, is bound to what a new function gives. That
+function takes the method's other parameters, binds a variable to the
+zero, runs the method on it and returns it; it is a `Constructor` of
+the record named `new` (`new_2`, ... beside others). A borrow does not
+outlast the call it is passed to, so the value is the same wherever it
+was filled. The method stays, for a value filled where it stands: a
+field of another record, or the place a caller gives. Nothing is made
+of an initializer no variable is made by. `infer_references` runs this
+once the pointers are references.
 
 **Finalizers.** A value of a type with a finalizer is not copied: like
 a record that holds an owner it has one holder (`Program::holds_owner`).
@@ -863,16 +885,35 @@ it, after the value a `Return` gives is computed. The checker refuses
 the rest, so that nothing ends a different number of times in the
 evaluator and in Rust: a value with a finalizer is made only as what a
 `Let` in a function binds or a `Return` gives (so one made for nothing,
-which Rust would end at once, is not written); it is not moved; its
+which Rust would end at once, is not written); it is moved only out of
+the variable that holds it, whole, where the function returns it
+(`Return` of a `Move`), and the caller's variable then ends it; its
 type is no field, element, parameter or global and nothing owns it; and
 a function with a label holds none. The evaluator writes the calls out
 before it runs the program (`uast-eval`, `machine::finalizers`). In
 Rust the finalizer is a method of the `impl` like any other, and
 `impl Drop for T { fn drop(&mut self) { self.name() } }` calls it.
 
-Not built: a value with a finalizer that is moved, passed by value,
-held in a field or an element, or owned (`Box<T>`, `Vec<T>`), where the
-finalizer must run when the holder is released or written over.
+**Finalizers from destructors (`Program::finalize`).** A frontend that
+writes out where each value ends (as `uast-cxx` does, which calls a
+destructor everywhere C++ ends an object) states the method it calls a
+`Destructor`. It becomes the record's `Finalizer`, and its calls are no
+longer written, when they are exactly the calls a finalizer runs: it
+takes one borrow of the record that always reaches one and gives
+nothing; every variable that holds the record is ended by a call of it
+at the end of the variable's scope, the last bound first, and before
+each `Return`, `Break` or `Continue` that leaves the scope, where the
+`Return` gives a variable, a literal or a zero; it is called and named
+nowhere else; no function that holds the record binds a name twice;
+and the program then passes the checker's rules for a value with a
+finalizer. Otherwise it stays a method the program calls, and the
+program is as it was. `infer_references` runs this before `construct`,
+whose constructor for a record with a finalizer moves its variable out.
+
+Not built: a value with a finalizer that is moved anywhere but out of
+the function that made it, passed by value, held in a field or an
+element, or owned (`Box<T>`, `Vec<T>`), where the finalizer must run
+when the holder is released or written over.
 
 **C++ classes (`uast-cxx`, implemented for plain classes).**
 `uast_cxx::lower::lower_classes` is `lower` with classes kept. The
@@ -893,12 +934,13 @@ is what is stated, which the semantic layer then checks as it checks C:
 - `Program::members` names each member function of a kept class.
   A function called on an object is a `Method`, a static member
   function `Associated`. A constructor fills an object where it stands,
-  so it is a `Method` named `init` and not a `Constructor`, which gives
-  a value; a destructor is a `Method` named `destroy` that the lowering
-  calls where C++ ends the object, not a `Finalizer`, since the
-  lowering already ends objects everywhere C++ does and the finalizers
-  built so far cover variables only. An overloaded operator is named as
-  Rust names the operation (`add`, `add_assign`, `eq`).
+  so it is an `Initializer` named `init` (`init_copy`, `init_move` for
+  the copy and move constructors), of which `construct` makes `new`
+  for the variables made by it. A destructor is a `Destructor` named
+  `destroy` that the lowering calls where C++ ends the object, of which
+  `finalize` makes the class's `Drop` where every object of the class
+  is a variable that ends with its scope. An overloaded operator is
+  named as Rust names the operation (`add`, `add_assign`, `eq`).
 - `Program::bind_addresses` binds each address taken where it is used
   to a name of its own, which is how `infer_references` follows one.
   It is a pass of the semantic layer, for any frontend that writes
@@ -911,11 +953,18 @@ and is reported: `*this` returned as a reference, an element of an
 array member at an index that is not a constant, a local returned
 through the caller's place, two arguments that reach one object.
 
+What keeps a destructor a method called where C++ calls it: an object
+of the class that is a member of another object, a temporary, an
+argument passed by value, or a variable of a block that is neither a
+branch nor a loop's body (the lowering writes such a block's statements
+into the block around it, so its objects end before that block does).
+A class returned by value is still built in the place the caller
+gives, an `&mut T` parameter, and not returned.
+
 Not built: classes with bases or virtual functions as records (they
-stay bytes with the lowering's tables), constructors as functions that
-give a value, destructors as finalizers, and `uast-to-rust` reading
-C++ through `uast-cxx` (it reads the C-like part of C++ through the C
-frontend).
+stay bytes with the lowering's tables), a class returned by value as a
+value, and `uast-to-rust` reading C++ through `uast-cxx` (it reads the
+C-like part of C++ through the C frontend).
 
 **Base records.** A record whose first field is its base record states
 that with `Member`s of the base called on a borrow of that field; no new

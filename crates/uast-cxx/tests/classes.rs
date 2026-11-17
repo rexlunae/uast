@@ -154,7 +154,9 @@ fn has(main: &str, expected: &[&str]) {
 /// A class with a constructor and member functions is a `struct` with
 /// an `impl`: a member function that reads takes `&self`, one that
 /// writes `&mut self`, and each is called on the object. A constructor
-/// fills an object where it stands, so it is a method too (`init`).
+/// fills an object where it stands, so it is a method (`init`), and a
+/// variable made by it is bound to what `new` gives, which makes the
+/// object and fills it.
 #[test]
 fn a_class_is_a_struct_with_its_methods() {
     let (main, fallbacks) = translated("counter", include_str!("classes/counter.cc"));
@@ -167,10 +169,14 @@ fn a_class_is_a_struct_with_its_methods() {
             "fn get ( & self ) -> i32",
             "fn bump ( & mut self ) { self . count = self . count . wrapping_add ( self . step ) ;",
             "fn init ( & mut self , mut s__1 : i32 ) { self . count = 0i32 ; self . step = s__1 ;",
-            "k__1 . init ( 3i32 ) ; k__1 . bump ( ) ; k__1 . bump ( ) ;",
+            "fn new ( mut s__1 : i32 ) -> Counter { \
+             let mut made : Counter = Counter { count : 0i32 , step : 0i32 } ; \
+             made . init ( s__1 ) ; return made ; }",
+            "let mut k__1 : Counter = Counter :: new ( 3i32 ) ; k__1 . bump ( ) ; k__1 . bump ( ) ;",
             "k__1 . get ( )",
         ],
     );
+    assert!(!main.contains("unsafe {"), "{main}");
     assert!(!main.contains("unsafe fn"), "{main}");
     assert!(!main.contains("* mut u8"), "{main}");
 }
@@ -178,8 +184,7 @@ fn a_class_is_a_struct_with_its_methods() {
 /// Classes that hold classes, references and pointers to objects, a
 /// class returned by value, a static member function and a destructor:
 /// every pointer is a reference, a member of a member is reached in
-/// place, and the destructor is a method the program calls where the
-/// object ends.
+/// place, and the destructor is the class's `Drop`.
 #[test]
 fn objects_are_passed_by_reference() {
     let (main, fallbacks) = translated("shapes", include_str!("classes/shapes.cc"));
@@ -196,15 +201,65 @@ fn objects_are_passed_by_reference() {
             "fn scale ( & mut self , mut k__1 : i32 )",
             // The members of a class are made by their own constructors.
             "self . lo . init ( a__1 , b__2 ) ; self . hi . init ( c__3 , d__4 ) ;",
+            // A variable is made by `new`, which takes what the
+            // constructor does.
+            "let mut a__1 : Point = Point :: new ( 1i32 , 2i32 ) ;",
+            "let mut r__5 : Rect = Rect :: new ( 0i32 , 0i32 , c__3 . x , c__3 . y ) ;",
+            "fn new ( mut a__1 : i32 , mut b__2 : i32 , mut c__3 : i32 , mut d__4 : i32 ) -> Rect",
+            // The destructor runs where the one `Rect` ends: `Drop`.
             "fn destroy ( & mut self )",
-            "r__5 . destroy ( ) ;",
+            "impl Drop for Rect { fn drop ( & mut self ) { self . destroy ( ) ; } }",
             "fn twice ( mut p__1 : & mut Point ) -> i32 { p__1 . scale ( 2i32 ) ;",
             "fn bump ( mut n__1 : & mut i32 )",
             "Point :: origin ( )",
         ],
     );
+    assert!(!main.contains("unsafe {"), "{main}");
     assert!(!main.contains("unsafe fn"), "{main}");
     assert!(!main.contains("* mut u8"), "{main}");
+}
+
+/// A destructor is `Drop` where every object of the class is a variable
+/// that ends with its scope: at the end of a function, of a branch and
+/// of a loop's turn, and where a `return`, `break` or `continue` leaves
+/// them. The destructors run in the order the C++ build runs them.
+#[test]
+fn a_destructor_is_drop() {
+    let (main, fallbacks) = translated("scoped", include_str!("classes/scoped.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Tag { pub id : i32 }",
+            "impl Drop for Tag { fn drop ( & mut self ) { unsafe { self . destroy ( ) } } }",
+            "let mut a__2 : Tag = Tag :: new ( 1i32 ) ;",
+            "fn new ( mut i__1 : i32 ) -> Tag { let mut made : Tag = Tag { id : 0i32 } ; \
+             made . init ( i__1 ) ; return made ; }",
+            // Nothing is written where an object ends.
+            "let mut t__7 : i32 = t__6 . wrapping_add ( t__5 ) ; return t__7 ; }",
+            "if i__4 == 2i32 { break 'for__5 ; }",
+        ],
+    );
+    assert_eq!(main.matches(". destroy ( )").count(), 1, "{main}");
+    assert!(!main.contains("derive"), "{main}");
+}
+
+/// A class whose objects are held by other objects keeps its destructor
+/// a method, called where the C++ build calls it: a value with a
+/// finalizer is so far only a variable's.
+#[test]
+fn a_destructor_of_a_member_is_called() {
+    let (main, _) = translated("held", include_str!("classes/held.cc"));
+    has(
+        &main,
+        &[
+            "pub struct Pair { pub first : Tag , pub second : Tag }",
+            "self . second . destroy ( )",
+            "both__2 . destroy ( )",
+            "lone__1 . destroy ( )",
+        ],
+    );
+    assert!(!main.contains("impl Drop"), "{main}");
 }
 
 /// Classes in a namespace and made from a template, overloaded

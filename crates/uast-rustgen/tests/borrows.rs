@@ -3552,6 +3552,89 @@ fn members_are_written_with_their_type() {
     assert!(!main.contains("impl "), "{main}");
 }
 
+/// A method stated to give a value its first state makes a constructor:
+/// a variable bound to the record's zero and filled by the method at
+/// once is bound to what `new` gives (`new_2` beside a constructor the
+/// record has), which makes the zero, fills it and returns it. The
+/// method stays, for a value filled where it stands. A variable the
+/// call's other arguments use is left as it was.
+#[test]
+fn an_initializer_makes_a_constructor() {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(2));
+    let shared = ValueType::Reference(TypeId(1));
+    let mut program = with_members();
+    let set = |field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: "c".into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    program.functions.push(function(
+        "counter_init",
+        &[("c", writing), ("step", I32)],
+        ValueType::Unit,
+        vec![set("count", int(0, 32)), set("step", name("step"))],
+    ));
+    program
+        .members
+        .push(member("counter_init", "init", MemberRole::Initializer));
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    let fill = |n: &str, step: Expression| Statement::Evaluate {
+        value: call("counter_init", vec![lend(n, vec![], writing), step]),
+    };
+    run.body.splice(
+        0..1,
+        [
+            bind("k", counter, e(ExpressionKind::Zero(counter))),
+            fill("k", int(3, 32)),
+            // Filled with what it held: it stays a zero that is filled.
+            bind("m", counter, e(ExpressionKind::Zero(counter))),
+            fill("m", call("counter_get", vec![lend("m", vec![], shared)])),
+        ],
+    );
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let stated = program.clone();
+    program.construct();
+    program.check().expect("checks with constructors");
+    assert_ne!(program, stated);
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "initializer");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "fn init ( & mut self , mut step : i32 ) { self . count = 0i32 ; self . step = step ; }",
+        "fn new_2 ( mut step : i32 ) -> counter { \
+         let mut made : counter = counter { count : 0i32 , step : 0i32 } ; \
+         made . init ( step ) ; return made ; }",
+        "let mut k : counter = counter :: new_2 ( 3i32 ) ;",
+        "let mut m : counter = counter { count : 0i32 , step : 0i32 } ; m . init ( m . get ( ) ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    // Nothing is made of an initializer no variable is made by, or of
+    // one that takes an address.
+    let mut unused = stated.clone();
+    let run = unused
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.remove(1);
+    run.body.insert(1, fill("m", int(3, 32)));
+    let before = unused.clone();
+    unused.construct();
+    assert_eq!(unused, before);
+}
+
 /// What is stated of a member is checked: it is a function of the
 /// program, of a record, under a name of its own there, and its
 /// parameters and result are those of its role.
@@ -3594,7 +3677,7 @@ fn members_are_held_to_their_roles() {
         ),
         (
             &|p: &mut Program| p.members[1].role = MemberRole::Finalizer,
-            "a finalizer takes one borrow of its record that writes",
+            "a finalizer takes one borrow of its record, which reaches one",
         ),
     ] {
         let errors = refused(change);
@@ -3863,6 +3946,166 @@ fn a_finalizer_runs_where_its_variable_ends() {
         }
         assert!(!main.contains("derive"), "{main}");
     }
+}
+
+/// The destructor called on the variable `n`, as a frontend that writes
+/// out where values end calls it.
+fn ended(n: &str) -> Statement {
+    Statement::Evaluate {
+        value: call(
+            "tag_end",
+            vec![lend(n, vec![], ValueType::Reference(TypeId(1)))],
+        ),
+    }
+}
+
+/// A method the program calls on each variable of a record where the
+/// variable ends, stated as its destructor, is made the record's
+/// finalizer and the calls are no longer written: the program runs the
+/// same, and in Rust it is `impl Drop`. A destructor called anywhere
+/// else stays a method the program calls.
+#[test]
+fn a_destructor_called_where_values_end_is_a_finalizer() {
+    let unit = || e(ExpressionKind::Literal(Literal::Unit));
+    let less = |left, right| binary(BinaryOp::Less, left, right);
+    let stated = |body: Vec<Statement>| {
+        let mut program = with_a_finalizer(body);
+        program.members[1].role = MemberRole::Destructor;
+        program.check().expect("checks");
+        program
+    };
+    let mut program = stated(vec![
+        tagged("a", 1),
+        Statement::If {
+            condition: less(int(0, 32), int(1, 32)),
+            then_body: vec![
+                tagged("b", 2),
+                bind("kept", I32, int(0, 32)),
+                ended("b"),
+                ended("a"),
+                ret(unit()),
+            ],
+            else_body: vec![],
+        },
+        Statement::While {
+            condition: less(int(0, 32), int(1, 32)),
+            body: vec![tagged("c", 3), ended("c"), Statement::Break { label: None }],
+            label: None,
+        },
+        ended("a"),
+    ]);
+    assert_eq!(evaluated(&program), 21);
+    let (status, main) = compiled(&program, "destructor_called");
+    assert_eq!(status, 21, "{main}");
+    assert!(
+        main.contains("b . end ( ) ; a . end ( ) ; return ;"),
+        "{main}"
+    );
+    assert!(!main.contains("impl Drop"), "{main}");
+
+    program.finalize();
+    program.check().expect("checks with a finalizer");
+    assert_eq!(program.members[1].role, MemberRole::Finalizer);
+    assert_eq!(evaluated(&program), 21);
+    let (status, main) = compiled(&program, "destructor_finalizer");
+    assert_eq!(status, 21, "{main}");
+    assert!(
+        main.contains("impl Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }"),
+        "{main}"
+    );
+    assert_eq!(main.matches(". end ( )").count(), 1, "{main}");
+
+    // Ended before a later variable is bound, ended twice, not ended,
+    // or ended where a return computes its value after: as stated.
+    let kept: Vec<(&str, Vec<Statement>, i128)> = vec![
+        (
+            "early",
+            vec![tagged("a", 1), ended("a"), tagged("c", 3), ended("c")],
+            13,
+        ),
+        ("twice", vec![tagged("a", 1), ended("a"), ended("a")], 11),
+        ("never", vec![tagged("a", 1)], 0),
+        (
+            "order",
+            vec![tagged("a", 1), tagged("c", 3), ended("a"), ended("c")],
+            13,
+        ),
+    ];
+    for (case, body, expected) in kept {
+        let mut program = stated(body);
+        let before = program.clone();
+        program.finalize();
+        assert_eq!(program, before, "{case}");
+        assert_eq!(evaluated(&program), expected, "{case}");
+        let (status, main) = compiled(&program, &format!("destructor_{case}"));
+        assert_eq!(i128::from(status), expected, "{case}: {main}");
+        assert!(!main.contains("impl Drop"), "{case}: {main}");
+    }
+}
+
+/// A constructor made of an initializer moves the variable it filled
+/// out to its caller where the record has a finalizer, which runs once,
+/// for the caller's variable.
+#[test]
+fn a_constructor_moves_out_a_value_with_a_finalizer() {
+    let tag = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(1));
+    let fill = |n: &str, id: i64| Statement::Evaluate {
+        value: call("tag_init", vec![lend(n, vec![], writing), int(id, 32)]),
+    };
+    let mut program = with_a_finalizer(vec![
+        bind("a", tag, e(ExpressionKind::Zero(tag))),
+        fill("a", 4),
+        bind("b", tag, e(ExpressionKind::Zero(tag))),
+        fill("b", 2),
+    ]);
+    program.functions.push(function(
+        "tag_init",
+        &[("t", writing), ("id", I32)],
+        ValueType::Unit,
+        vec![Statement::Set {
+            place: Place {
+                root: "t".into(),
+                path: vec![Projection::Target, Projection::Field("id".into())],
+            },
+            value: name("id"),
+            span: Span::EMPTY,
+        }],
+    ));
+    program
+        .members
+        .push(member("tag_init", "init", MemberRole::Initializer));
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 24);
+    program.construct();
+    program.check().expect("checks with constructors");
+    assert_eq!(evaluated(&program), 24);
+    let (status, main) = compiled(&program, "constructor_moves");
+    assert_eq!(status, 24, "{main}");
+    for expected in [
+        "fn new_2 ( mut id : i32 ) -> tag { let mut made : tag = tag { id : 0i32 } ; \
+         made . init ( id ) ; return made ; }",
+        "let mut a : tag = tag :: new_2 ( 4i32 ) ; let mut b : tag = tag :: new_2 ( 2i32 ) ;",
+        "impl Drop for tag",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    // A value with a finalizer is moved out nowhere else.
+    let mut moved = with_a_finalizer(vec![
+        tagged("a", 1),
+        bind(
+            "b",
+            tag,
+            e(ExpressionKind::Move {
+                place: Place {
+                    root: "a".into(),
+                    path: vec![],
+                },
+            }),
+        ),
+    ]);
+    moved.functions[2].return_type = ValueType::Unit;
+    assert!(moved.check().is_err());
 }
 
 /// A change made to a program before it is checked.
