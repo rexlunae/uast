@@ -16,6 +16,7 @@ mod argument_source;
 mod call_site;
 mod candidate;
 mod candidate_kind;
+mod constant;
 mod fields;
 mod flow;
 mod function_facts;
@@ -30,6 +31,7 @@ use argument_source::ArgumentSource;
 use call_site::CallSite;
 use candidate::Candidate;
 use candidate_kind::CandidateKind;
+use constant::Constant;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use indexed::Indexed;
@@ -74,6 +76,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     });
 
     let defined: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    let constants = Constant::all(program, claims);
     let mut candidates: Vec<Candidate> = vec![];
     let mut facts: Vec<FunctionFacts> = vec![];
     let mut calls: Vec<CallSite> = vec![];
@@ -95,6 +98,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             claims,
             labels: false,
             owning,
+            constants: &constants,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);
@@ -196,8 +200,21 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             PointerUse::Read { offset, .. } | PointerUse::Write { offset, .. } => {
                 parameter && size > 0 && *offset >= size
             }
+            // What is measured to its first zero has elements to it.
+            PointerUse::Measure => parameter,
             _ => false,
         });
+    }
+    // What is given constant text is given all its elements.
+    for call in &calls {
+        for (index, source) in call.sources.iter().enumerate() {
+            if let ArgumentSource::Constant { constant } = source
+                && let Some(number) = parameter(&parameters, &call.callee, index)
+                && candidates[number].target == Some(constants[*constant].element)
+            {
+                candidates[number].several = true;
+            }
+        }
     }
     loop {
         let mut changed = false;
@@ -421,6 +438,13 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                                 }
                         }
                         Some(ArgumentSource::Kept { .. }) if candidates[number].several => false,
+                        // Constant text is lent whole, to what reads a
+                        // run of its elements.
+                        Some(ArgumentSource::Constant { constant }) => {
+                            candidates[number].several
+                                && !takes
+                                && candidates[number].target == Some(constants[*constant].element)
+                        }
                         // What takes an owner is passed a whole one.
                         Some(ArgumentSource::Candidate { candidate, offset }) if takes => {
                             let from = &candidates[*candidate];
@@ -635,6 +659,19 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 }
             }
         }
+        // Constant text is not written: what writes through what it is
+        // given is given none.
+        for call in &calls {
+            for (index, source) in call.sources.iter().enumerate() {
+                if matches!(source, ArgumentSource::Constant { .. })
+                    && let Some(number) = parameter(&parameters, &call.callee, index)
+                    && candidates[number].live()
+                    && candidates[number].mutable
+                {
+                    fell |= candidates[number].kill(FallbackReason::CallerAddress);
+                }
+            }
+        }
         // What is resized always holds a run: one that may hold nothing
         // would be given one by the call, which a resize does not do.
         for candidate in &mut candidates {
@@ -688,7 +725,80 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         });
     }
 
+    // The functions that measure constant text, which is then a number.
+    for (index, function) in program.functions.iter().enumerate() {
+        crate::names::each_statement(&function.body, &mut |statement| {
+            for expression in crate::names::expressions(statement) {
+                crate::names::each(expression, &mut |part| {
+                    if let K::Call { function, .. } = &part.kind
+                        && matches!(
+                            claims.roles.get(function),
+                            Some(crate::MemoryRole::Measures { .. })
+                        )
+                    {
+                        touched.insert(index);
+                    }
+                });
+            }
+        });
+    }
+
+    // The runs that end at their first zero: the greatest set of
+    // parameters that only read 8-bit elements, are given nothing but
+    // constant text with no zero inside it and one another, and pass
+    // what they are given on to one another only.
+    let mut terminated: Vec<bool> = candidates
+        .iter()
+        .map(|c| {
+            c.live()
+                && matches!(c.kind, CandidateKind::Parameter { .. })
+                && c.several
+                && !c.takes
+                && !c.mutable
+                && matches!(c.target, Some(ValueType::Fixed { bits: 8, .. }))
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for call in &calls {
+            for (index, source) in call.sources.iter().enumerate() {
+                let Some(number) = parameter(&parameters, &call.callee, index) else {
+                    continue;
+                };
+                let ends = match source {
+                    ArgumentSource::Constant { constant } => constants[*constant].terminated(),
+                    ArgumentSource::Candidate { candidate, offset } => {
+                        *offset == 0 && terminated[*candidate]
+                    }
+                    ArgumentSource::Null => true,
+                    ArgumentSource::Kept { .. } | ArgumentSource::Other => false,
+                };
+                if terminated[number] && !ends {
+                    terminated[number] = false;
+                    changed = true;
+                }
+            }
+        }
+        for number in 0..candidates.len() {
+            let passes_on = candidates[number].uses.iter().any(|u| match u {
+                PointerUse::Pass { callee, index, .. } => {
+                    parameter(&parameters, callee, *index).is_none_or(|to| !terminated[to])
+                }
+                _ => false,
+            });
+            if terminated[number] && passes_on {
+                terminated[number] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
+    // What constant text is, given to each parameter that is given some.
+    let mut texts: HashMap<(String, usize), ValueType> = HashMap::new();
     for (number, candidate) in candidates.iter().enumerate() {
         let hold = match candidate.kind {
             CandidateKind::Parameter { .. } if candidate.takes => Hold::Owned,
@@ -702,11 +812,20 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             continue;
         };
         let target = if candidate.several {
-            run(program, target, false)
+            run(program, target, terminated[number])
         } else {
             target
         };
         types[number] = Some(access(program, target, hold, candidate.nullable));
+        if let CandidateKind::Parameter { index } = candidate.kind
+            && candidate.several
+            && hold == (Hold::Borrowed { mutable: false })
+        {
+            texts.insert(
+                (program.functions[candidate.function].name.clone(), index),
+                access(program, target, hold, false),
+            );
+        }
     }
     // What each function that gives an owner returns.
     let given: HashMap<String, ValueType> = givers(program, &candidates, &facts, &unseen, claims)
@@ -746,6 +865,8 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             roles: &claims.roles,
             returns: given.get(&function.name).copied(),
             owning,
+            constants: &constants,
+            texts: &texts,
         };
         function.body = rewriter.block(std::mem::take(&mut function.body));
         if let Some(ty) = given.get(&function.name) {
@@ -758,6 +879,40 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         }
         program.functions[*index] = function;
     }
+    // Constant text nothing names any more is written where it is used.
+    let mut named: HashSet<String> = HashSet::new();
+    let mut note = |e: &Expression| {
+        crate::names::each(e, &mut |part| match &part.kind {
+            K::Name(name) => {
+                named.insert(name.clone());
+            }
+            K::Address(place)
+            | K::Borrow { place, .. }
+            | K::Measure { place, .. }
+            | K::Move { place } => {
+                named.insert(place.root.clone());
+            }
+            _ => {}
+        });
+    };
+    for global in &program.globals {
+        note(&global.value);
+    }
+    let bodies = program
+        .functions
+        .iter()
+        .map(|f| &f.body)
+        .chain([&program.body]);
+    for body in bodies {
+        crate::names::each_statement(body, &mut |statement| {
+            crate::names::expressions(statement)
+                .into_iter()
+                .for_each(&mut note);
+        });
+    }
+    program
+        .globals
+        .retain(|g| named.contains(&g.name) || !constants.iter().any(|c| c.name == g.name));
     fallbacks(&candidates, program)
 }
 
@@ -1198,6 +1353,11 @@ fn refuted(
                     .is_some_and(|kept| *kept == target) => {}
             PointerUse::Kept { .. } => return Some(FallbackReason::Escapes),
             PointerUse::Lend { .. } => {}
+            // What is measured is a run, or an array, of 8-bit elements.
+            PointerUse::Measure
+                if matches!(element, Some(ValueType::Fixed { bits: 8, .. }))
+                    && (candidate.several || local.is_some()) => {}
+            PointerUse::Measure => return Some(FallbackReason::Escapes),
             PointerUse::NullTest if local.is_some() => return Some(FallbackReason::Escapes),
             PointerUse::NullTest => {}
             PointerUse::Reordered => return Some(FallbackReason::ByteOrder),

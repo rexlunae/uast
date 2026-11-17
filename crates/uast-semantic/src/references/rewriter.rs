@@ -1,6 +1,7 @@
 use super::slots::{Owning, allocated_run, read, resized, stored};
 use super::{
-    Candidate, CandidateKind, FunctionFacts, Indexed, children_mut, element_part, is_null, resolve,
+    Candidate, CandidateKind, Constant, FunctionFacts, Indexed, children_mut, element_part,
+    is_null, resolve,
 };
 use crate::{
     BinaryOp, Expression, ExpressionKind as K, Literal, Place, Program, Projection, Statement,
@@ -27,6 +28,11 @@ pub(crate) struct Rewriter<'a> {
     pub(crate) returns: Option<ValueType>,
     /// The fields taken to own what they hold.
     pub(crate) owning: &'a Owning,
+    /// The program's constant text.
+    pub(crate) constants: &'a [Constant],
+    /// The type constant text has where it is given to a parameter that
+    /// reads a run, by function name and index.
+    pub(crate) texts: &'a HashMap<(String, usize), ValueType>,
 }
 
 impl Rewriter<'_> {
@@ -482,6 +488,75 @@ impl Rewriter<'_> {
         })
     }
 
+    /// The constant text `e` is the address of, when no variable of the
+    /// function hides it.
+    fn constant(&self, e: &Expression) -> Option<&Constant> {
+        let K::Address(Place { root, path }) = &e.kind else {
+            return None;
+        };
+        if !path.is_empty() || self.facts.bound.contains_key(root) {
+            return None;
+        }
+        self.constants.iter().find(|c| c.name == *root)
+    }
+
+    /// What a call of `function` with `arguments` is, when the function
+    /// measures to the first zero and what it is given is constant text
+    /// (the count itself) or a run or array that stands (a measure of it).
+    fn measured(&self, function: &str, arguments: &[Expression]) -> Option<K> {
+        let Some(crate::MemoryRole::Measures { pointer }) = self.roles.get(function) else {
+            return None;
+        };
+        if self.program.functions.iter().any(|f| f.name == function) {
+            return None;
+        }
+        let value_type = self
+            .program
+            .declarations
+            .iter()
+            .find(|d| d.name == function)
+            .map(|d| d.return_type)?;
+        let ValueType::Fixed { bits, signedness } = value_type else {
+            return None;
+        };
+        let given = arguments.get(*pointer)?;
+        if !arguments
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| index == *pointer || super::slots::literal(argument))
+        {
+            return None;
+        }
+        if let Some(constant) = self.constant(given) {
+            let count = constant
+                .bytes
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(constant.bytes.len());
+            return Some(K::Literal(Literal::Fixed {
+                value: count.to_string(),
+                bits,
+                signedness,
+            }));
+        }
+        let (candidate, 0) = self.live_origin(given)? else {
+            return None;
+        };
+        let from = &self.candidates[candidate];
+        if !from.uses.contains(&super::PointerUse::Measure) {
+            return None;
+        }
+        let place = match (&from.kind, &from.spans) {
+            (CandidateKind::Local { .. }, Some((array, _))) => array.clone(),
+            (CandidateKind::Local { .. }, None) => return None,
+            _ => Place {
+                root: from.name.clone(),
+                path: vec![Projection::Target],
+            },
+        };
+        Some(K::Measure { place, value_type })
+    }
+
     /// The element type of the run `ty` reaches, when it is a reference
     /// to one.
     fn run_of(&self, ty: ValueType) -> Option<ValueType> {
@@ -567,11 +642,39 @@ impl Rewriter<'_> {
                 function,
                 arguments,
             } => {
+                if let Some(measure) = self.measured(function, arguments) {
+                    e.kind = measure;
+                    return;
+                }
                 for (index, argument) in arguments.iter_mut().enumerate() {
                     let Some(&to) = self.parameters.get(&(function.clone(), index)) else {
                         self.expression(argument);
                         continue;
                     };
+                    // Constant text, given as what the parameter reads.
+                    if let Some(constant) = self.constant(argument)
+                        && let Some(&lent) = self.texts.get(&(function.clone(), index))
+                    {
+                        let text = Expression::new(
+                            K::Text {
+                                bytes: constant.bytes.clone(),
+                                value_type: lent,
+                            },
+                            argument.span,
+                        );
+                        *argument = if lent == to {
+                            text
+                        } else {
+                            Expression::new(
+                                K::Convert {
+                                    to,
+                                    value: Box::new(text),
+                                },
+                                argument.span,
+                            )
+                        };
+                        continue;
+                    }
                     if is_null(argument) {
                         argument.kind = K::Zero(to);
                         continue;

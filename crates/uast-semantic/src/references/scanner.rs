@@ -1,7 +1,7 @@
 use super::slots::{Owning, allocated_bytes, allocated_run, resized, slot_at, slot_read, stored};
 use super::{
-    ArgumentSource, CallSite, Candidate, CandidateKind, FunctionFacts, PointerUse, ReturnSource,
-    children, is_null, offset_of, overlaps, place_type, reordered, within,
+    ArgumentSource, CallSite, Candidate, CandidateKind, Constant, FunctionFacts, PointerUse,
+    ReturnSource, children, is_null, offset_of, overlaps, place_type, reordered, within,
 };
 use crate::{
     Claims, Expression, ExpressionKind as K, FallbackReason, Function, Literal, MemoryRole, Place,
@@ -29,6 +29,8 @@ pub(crate) struct Scanner<'a> {
     pub(crate) labels: bool,
     /// The fields taken to own what they hold.
     pub(crate) owning: &'a Owning,
+    /// The program's constant text.
+    pub(crate) constants: &'a [Constant],
 }
 
 impl Scanner<'_> {
@@ -552,6 +554,38 @@ impl Scanner<'_> {
             .map(|_| (target, None, true))
     }
 
+    /// The constant text `e` is the address of, when it is the address of
+    /// one that no variable of the function hides.
+    fn constant(&self, e: &Expression) -> Option<usize> {
+        let K::Address(Place { root, path }) = &e.kind else {
+            return None;
+        };
+        if !path.is_empty() || self.facts.bound.contains_key(root) {
+            return None;
+        }
+        self.constants.iter().position(|c| c.name == *root)
+    }
+
+    /// Whether the argument at `index` of a call of `function` is what a
+    /// function the program does not define measures to its first zero,
+    /// giving a fixed integer, its other arguments being literals.
+    fn measures(&self, function: &str, index: usize, arguments: &[Expression]) -> bool {
+        !self.defined.contains(function)
+            && arguments
+                .iter()
+                .enumerate()
+                .all(|(at, argument)| at == index || super::slots::literal(argument))
+            && matches!(
+                self.claims.roles.get(function),
+                Some(MemoryRole::Measures { pointer }) if *pointer == index
+            )
+            && self
+                .program
+                .declarations
+                .iter()
+                .any(|d| d.name == function && matches!(d.return_type, ValueType::Fixed { .. }))
+    }
+
     /// The argument that says how many bytes, when `value` is a call of a
     /// function that resizes, given the variable `name` itself.
     fn resizes<'e>(&self, name: &str, value: &'e Expression) -> Option<&'e Expression> {
@@ -734,6 +768,21 @@ impl Scanner<'_> {
                         _ => {}
                     });
                     mentions.push(named);
+                    // Constant text is read by whatever it is given to,
+                    // and has no variable of the function behind it.
+                    if let Some(constant) = self.constant(argument)
+                        && (defined || self.measures(function, index, arguments))
+                    {
+                        sources.push(ArgumentSource::Constant { constant });
+                        continue;
+                    }
+                    if self.measures(function, index, arguments)
+                        && let Some((candidate, 0)) = self.facts.origin(argument)
+                    {
+                        self.note(candidate, PointerUse::Measure);
+                        sources.push(ArgumentSource::Other);
+                        continue;
+                    }
                     match self.facts.origin(argument) {
                         Some((candidate, offset)) if defined => {
                             self.note(

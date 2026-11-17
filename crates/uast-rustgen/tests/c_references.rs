@@ -136,7 +136,7 @@ fn same_exit_status(name: &str, source: &str) -> String {
         Command::new("cc")
             // The C library's memory functions, whose header the
             // translation does not read.
-            .args(["-O1", "-include", "stdlib.h", "-o"])
+            .args(["-O1", "-include", "stdlib.h", "-include", "string.h", "-o"])
             .arg(&c)
             .arg(&c_source)
             .status()
@@ -573,4 +573,52 @@ fn an_allocation_of_a_count_of_values_is_a_vec() {
     ] {
         assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
     }
+}
+
+/// A string literal is constant text. A parameter given nothing but
+/// literals with no zero inside, which only reads, is a reference to
+/// text that ends at its first zero (`&CStr`, the literal `c"..."`); one
+/// that is also given an array of its caller's is a reference to bytes,
+/// and a literal given to it is its bytes. What the library measures is
+/// measured in place, and a literal's length is a number.
+#[test]
+fn string_literals_are_text() {
+    let main = same_exit_status("text", include_str!("c/text.c"));
+    for expected in [
+        "fn length ( mut s : & core :: ffi :: CStr ) -> u64",
+        "while ( s . to_bytes_with_nul ( ) [ ( n as i64 ) as usize ] as i8 ) != 0i8",
+        "fn count ( mut s : & core :: ffi :: CStr , mut c : i8 ) -> i32",
+        // Handed on as it is, and measured by its own length.
+        "let mut n : u64 = length ( s ) ;",
+        "s . to_bytes ( ) . len ( ) as u64",
+        "length ( c\"hello, world\" )",
+        "count ( c\"banana\" , 97i8 )",
+        // Bytes that are not ASCII, a quote and a line end.
+        "count ( c\"caf\\xc3\\xa9 \\\"au lait\\\"\\x0a\" , 97i8 )",
+        // Given an array too: bytes, measured to their first zero.
+        "fn total ( mut s : & [ i8 ] ) -> i32",
+        "s . iter ( ) . position ( | each | ( * each ) == 0i8 ) . expect ( \"text.c:28:28: no zero ends what is measured\" ) as u64",
+        "total ( & [ 97i8 , 98i8 , 99i8 , 0i8 ] )",
+        "total ( & local [ .. ] )",
+        // A zero inside: bytes, all of them.
+        "fn first ( mut s : & [ i8 ] ) -> i32 { return s [ 0u64 as usize ] as i32 ; }",
+        "first ( & [ 122i8 , 101i8 , 114i8 , 111i8 , 0i8 , 105i8 , 110i8 , 115i8 , 105i8 , 100i8 , 101i8 , 0i8 ] )",
+        // An array measured in place, and a literal's length.
+        "local . iter ( ) . position ( | each | ( * each ) == 0i8 )",
+        "seen . wrapping_add ( 4u64 as i32 )",
+        // What writes is not given a literal, and a pointer a global
+        // holds is not followed: addresses, as they were.
+        "unsafe fn stamp ( mut s : * mut u8 )",
+        "unsafe fn initial ( mut s : * mut u8 ) -> i32",
+        "initial ( unsafe { greeting } )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in ["length", "count", "total", "first"] {
+        assert!(!main.contains(&format!("unsafe fn {safe} ")), "{main}");
+    }
+    // The literals that are written where they are used have no array
+    // left behind; the two still reached by an address have.
+    assert_eq!(main.matches("static mut __s").count(), 2, "{main}");
+    assert!(!main.contains("sys :: strlen ("), "{main}");
 }

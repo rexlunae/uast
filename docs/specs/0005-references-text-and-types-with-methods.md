@@ -619,7 +619,7 @@ starts in, not against a count kept with the reference, so for an array
 that is a part of a record it accepts indices Rust refuses; a count
 kept with every reference to a run would close that, and is not built.
 
-### 2.4b Terminated text (tranche 4)
+### 2.4b Terminated text (tranche 4, implemented but for the UTF-8 proof)
 
 Text reached through an address has no count beside it: it ends at its
 first zero element. Nothing is text because its elements are spelled
@@ -681,6 +681,28 @@ references to runs. On top of them:
   a terminated run is made: memory a program allocates and fills is an
   owned run of bytes (`Vec<T>`, §2.4), whose zero, if it has one, is one
   of its elements.
+
+**As built.** `Program::infer_references` finds the constants (the
+globals of `Claims::constants` that are arrays of 8-bit literals ending
+in zero, set by no statement), gives each one passed by its address to a
+view parameter that only reads as a `Text`, and removes a constant that
+nothing names any more. A parameter given a constant is a view even
+when it reads only its first element. The terminated parameters are
+found last, as the greatest set described above, so a parameter given
+both a literal and an array of its caller's is `&[T]` and its literal
+an array of the elements with the zero. A call of a function with the
+`Measures` role is a `Measure` of a view parameter, of an owned run or
+of an array of the function's own, and a literal count when given a
+constant; a parameter that is measured is a view. The C frontend states
+each string literal's array as a constant and gives `strlen` the role.
+What stays an address, with its reason: a parameter that writes and is
+given a literal (`CallerAddress`); one given a pointer held in a global
+or returned by a call (`CallerAddress`); a function that returns a
+pointer to text (`Escapes`), since no borrow is returned yet. Elements
+are of the frontend's `char`, so a terminated run is read through
+`to_bytes_with_nul()` and converted to that type. In the evaluator a
+`Text` is a block of its own, made where it is evaluated, and a measure
+stops where the block the run starts in ends.
 
 **UTF-8 (proposed, not built).** A terminated parameter none of whose
 elements is read singly (it is only measured and passed on to
