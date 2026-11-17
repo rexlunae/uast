@@ -129,10 +129,10 @@ strings (text). By inference: C `char *`.
 ### 1.4 Type with methods (tranche 5)
 
 A record gains **methods**: functions whose first parameter is an access
-to the record, grouped with it. The semantic form is a table in the type
-definition naming existing `Function`s and their roles
-(`Method`, `Constructor`, `Finalizer`), not a new kind of function: a
-method is a function, callable as one. Rust: `impl T { fn m(&self) }`,
+to the record, grouped with it. The semantic form is a table beside the
+types (`Program::members`, §2.4d) naming existing `Function`s and their
+roles (`Method`, `Associated`, `Constructor`, `Finalizer`), not a new
+kind of function: a method is a function, callable as one. Rust: `impl T { fn m(&self) }`,
 with the receiver `&self` or `&mut self` as §2 finds for that parameter,
 a constructor as `fn new(..) -> T`, and a finalizer as `impl Drop`.
 
@@ -815,6 +815,53 @@ functions that copy and join text (`strcpy`, `strcat`, `strdup`,
 shown to be UTF-8, and no element written singly unless the value
 written is shown to keep the run well-formed. That is a tranche of its
 own.
+
+### 2.4d Types with methods (tranche 5)
+
+Nothing here is inferred: a frontend states which functions belong to
+which type, and the checker holds it to what it states. A function that
+is a member is still a function, called by its name as before, so the
+table changes how a program is written out and nothing about what it
+computes; only a finalizer adds behavior.
+
+**Intent.** `Program::members` is a list of `Member { of, function,
+name, role }`: the function named `function` belongs to the record
+`of` under the name `name`. The table is beside the types and not in
+them, with a serde default, so no program built without it changes and
+no match on `TypeDefinition` breaks. The roles (`MemberRole`):
+
+| Role | What the function is | Rust |
+|---|---|---|
+| `Method` | called on a value of the type: its first parameter is a borrow of `of`, or an address where no reference has been made of it yet | `impl T { fn name(&self, ..) }`, `&mut self` where the borrow writes |
+| `Associated` | belongs to the type and is called on no value | `impl T { fn name(..) }` |
+| `Constructor` | an `Associated` function that gives a new `of`, or a new owner of one | `impl T { fn new(..) -> T }` |
+| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that writes, and no result | `impl Drop for T` |
+
+The checker's rules: `of` is a record; `function` is a function of the
+program and a member once; the names of one type's members differ; each
+role's signature is as the table says.
+
+**Rendering.** Members are written in one `impl` block after their
+type. A call of a member is `T::name(..)`; a call of a method whose
+receiver argument is a borrow of a place, or a variable that already
+holds such a borrow, is `place.name(..)`. The receiver is `&self` or
+`&mut self` when it is a borrow that always reaches a value and the
+function neither assigns nor binds its name again; otherwise it stays
+an ordinary first parameter, and the function is still in the `impl`.
+
+**Finalizers.** A value of a type with a finalizer is not copied: like
+a record that holds an owner it has one holder and is moved. The
+finalizer runs once, when the holder's life ends: at the end of the
+scope of the variable that holds it (variables of one scope in the
+reverse of the order they were bound, after the value a `Return` gives
+is computed), and when what owns it is released. A frontend lowers a
+C++ destructor, a Swift `deinit` or a Rust `Drop` to it and does not
+call it itself. First built for values held by a variable that is never
+moved out of; a function with a jump to a label holds none.
+
+**Base records.** A record whose first field is its base record states
+that with `Member`s of the base called on a borrow of that field; no new
+intent is needed.
 
 ### 2.5 Interfaces from tables of functions (tranche 6, proposed)
 
