@@ -11,6 +11,7 @@ use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, native, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::os_module::variables;
+use crate::library::popen_run::Ran;
 use crate::library::py_file::PyFile;
 use crate::library::sink::Sink;
 use crate::library::{RunRequest, RunResult};
@@ -163,7 +164,7 @@ fn sink(v: Option<&Value>) -> Sink {
 }
 
 /// A program ready to run: what runs, and where its output goes.
-struct Prepared {
+pub(crate) struct Prepared {
     args: Value,
     request: RunRequest,
     /// Whether its errors go where its output does.
@@ -189,6 +190,28 @@ fn input_bytes(
         }
         (v, None) => Ok(text(i, v)?.as_bytes().to_vec()),
     }
+}
+
+/// What a program is given to read, from what was written to it in
+/// turn: text written in pieces is encoded as one, so that an encoding
+/// that starts with a byte-order mark gives one.
+fn joined_input(
+    i: &mut Interpreter,
+    pieces: &[Value],
+    decoding: Option<&(Encoding, Handler)>,
+) -> Result<Vec<u8>, Exception> {
+    if decoding.is_some() && pieces.iter().all(|p| matches!(p, Value::Str(_))) {
+        let mut whole = String::new();
+        for piece in pieces {
+            whole.push_str(&text(i, piece)?);
+        }
+        return input_bytes(i, &Value::str(whole), decoding);
+    }
+    let mut out = vec![];
+    for piece in pieces {
+        out.extend(input_bytes(i, piece, decoding)?);
+    }
+    Ok(out)
 }
 
 /// Runs the program the arguments describe.
@@ -364,12 +387,6 @@ fn deliver(
     }
 }
 
-/// A `Popen`'s program: still to run, as it was made, or run.
-enum Ran {
-    Pending(Box<Prepared>),
-    Done(Value, Value, i32),
-}
-
 /// `Popen`: the program runs to completion when made, unless its input is
 /// a pipe: then it runs when `communicate` gives that input (or `wait` or
 /// `poll` gives none), in the directory and with the environment there
@@ -400,7 +417,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
         finish(&object, done)
     };
     let ran = Rc::new(RefCell::new(ran));
-    let written = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let written = Rc::new(RefCell::new(Vec::<Value>::new()));
     // The program's object holds these functions, so they hold it weakly.
     let finished = {
         let ran = ran.clone();
@@ -413,17 +430,15 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             }
             // What was written to its `stdin` comes before what
             // `communicate` gives.
-            let given = match &input {
-                Some(input) => input_bytes(i, input, decoding.as_ref())?,
-                None => vec![],
-            };
+            let mut pieces = written.borrow().clone();
+            pieces.extend(input);
+            let input = joined_input(i, &pieces, decoding.as_ref())?;
             let nothing = Ran::Done(Value::None, Value::None, 0);
             let Ran::Pending(mut prepared) = std::mem::replace(&mut *ran.borrow_mut(), nothing)
             else {
                 unreachable!("a program that has run was returned above")
             };
-            let mut input = written.take();
-            input.extend(given);
+            written.borrow_mut().clear();
             prepared.request.input = Some(input).into();
             let result = match prepared.execute(i) {
                 Ok(result) => result,
@@ -489,13 +504,13 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             "write",
             native("write", move |i, a| {
                 let data = arg(i, &a, 0, "data")?;
-                let bytes = input_bytes(i, &data, decoding.as_ref())?;
                 // As a file says: the characters of text, the bytes of bytes.
                 let count = match &data {
                     Value::Str(s) => s.chars().count(),
-                    _ => bytes.len(),
+                    Value::Bytes(b) => b.len(),
+                    other => text(i, other)?.len(),
                 };
-                written.borrow_mut().extend(bytes);
+                written.borrow_mut().push(data);
                 Ok(Value::Int(count as i128))
             }),
         );
