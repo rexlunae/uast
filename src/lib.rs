@@ -7,8 +7,9 @@ pub use uast_core::{
     Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
     FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily,
     Fragment, GeoNode, Geohash, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode,
-    GptNode, GrammaticalCategory, H3Index, Inflection, InstructionSet, InstructionWidth, IsaKind,
-    IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
+    GptNode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, H3Index,
+    HypothesisRationale, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
+    Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
     MappingError, MarkupNode, MbrNode, MeshNode, Mgrs, Morpheme, MorphemeKind, MultiwordToken,
     NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode, Ordinate, Ownership,
@@ -119,10 +120,11 @@ pub use uast_tokenizer::{
 };
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
-    Content, ContentReader, ContentRole, KindMapper, ParseLimits, RustKindMapper,
-    TypeScriptKindMapper, comment, leaf_text, parse_rust, parse_tsx, parse_typescript, parse_with,
-    parse_with_contents, parse_with_limits, rust_language, spine_from_cst,
-    spine_from_cst_with_limits, token_attributes, tsx_language, typescript_language,
+    Content, ContentReader, ContentRole, JavaScriptKindMapper, KindMapper, ParseLimits,
+    RustKindMapper, TypeScriptKindMapper, comment, javascript_language, leaf_text,
+    parse_javascript, parse_rust, parse_tsx, parse_typescript, parse_with, parse_with_contents,
+    parse_with_limits, rust_language, spine_from_cst, spine_from_cst_with_limits, token_attributes,
+    tsx_language, typescript_language,
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};

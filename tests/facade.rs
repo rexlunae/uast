@@ -101,3 +101,20 @@ fn the_tree_sitter_bridge_reads_string_contents_through_the_facade() {
             == Some("code:sql")
     }));
 }
+
+#[cfg(feature = "treesitter")]
+#[test]
+fn the_javascript_dialect_is_available_through_the_facade() {
+    use uast::{LanguageBearing, SourceLanguage, Uast, parse_javascript};
+
+    let source = "export function add(a, b) { return a + b; }\n";
+    let Uast::Tree(tree) = parse_javascript(source).expect("a script parses") else {
+        panic!("expected a spine tree");
+    };
+    tree.check().expect("well formed");
+    assert_eq!(
+        tree.source_language().expect("a language"),
+        Some(SourceLanguage::JAVASCRIPT)
+    );
+    assert_eq!(uast::leaf_text(&tree, source), source);
+}
