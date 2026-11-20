@@ -121,10 +121,10 @@ pub use uast_tokenizer::{
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
     Content, ContentReader, ContentRole, JavaScriptKindMapper, KindMapper, ParseLimits,
-    RustKindMapper, TypeScriptKindMapper, comment, javascript_language, leaf_text,
+    RustKindMapper, TypeScriptKindMapper, YamlKindMapper, comment, javascript_language, leaf_text,
     parse_javascript, parse_rust, parse_tsx, parse_typescript, parse_with, parse_with_contents,
-    parse_with_limits, rust_language, spine_from_cst, spine_from_cst_with_limits, token_attributes,
-    tsx_language, typescript_language,
+    parse_with_limits, parse_yaml, rust_language, spine_from_cst, spine_from_cst_with_limits,
+    token_attributes, tsx_language, typescript_language, yaml_language,
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};

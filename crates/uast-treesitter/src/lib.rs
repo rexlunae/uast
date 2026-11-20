@@ -36,9 +36,11 @@ pub use typescript::{
 mod c_family_inference;
 mod c_family_language;
 mod syntax_support;
+mod yaml;
 pub use c_family_inference::{CFamilyInference, infer_c_family, infer_c_family_with_limits};
 pub use c_family_language::CFamilyLanguage;
 pub use syntax_support::SyntaxSupport;
+pub use yaml::{YamlKindMapper, language as yaml_language, parse_yaml};
 
 mod content;
 mod content_reader;

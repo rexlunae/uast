@@ -884,9 +884,15 @@ fn expected_body(language: &SourceLanguage, found: NodeType) -> Option<&'static 
         // other grammar — a typed dialect such as chat or gguf, or a listed
         // language reaching the spine through `Group` roles — fixes no root type.
         SourceLanguage::Grammar(grammar) => match grammar.dialect() {
-            Some(DialectId::JSON | DialectId::YAML) if !is_data_value(found) => {
-                Some("a data value")
-            }
+            // JSON is exactly one data value, and the reader rejects anything
+            // around it, so the root shape is fixed.
+            Some(DialectId::JSON) if !is_data_value(found) => Some("a data value"),
+            // YAML is a stream, not a single value: it holds comments,
+            // directives and several documents (`---`), so its root is the
+            // stream the grammar reads. A flow-only reader used to make one
+            // value here, and this rule said so; a grammar that reads the
+            // language cannot.
+            Some(DialectId::YAML) if found != NodeType::MODULE => Some("Module"),
             Some(DialectId::PYTHON) if found != NodeType::MODULE => Some("Module"),
             Some(DialectId::MACHINE) if found != MachineNode::Program.node_type() => {
                 Some("Program")
