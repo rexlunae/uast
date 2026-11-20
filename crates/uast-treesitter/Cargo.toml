@@ -11,6 +11,7 @@ tree-sitter-c.workspace = true
 tree-sitter-cpp.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
+tree-sitter-javascript.workspace = true
 uast-core.workspace = true
 
 [dev-dependencies]
