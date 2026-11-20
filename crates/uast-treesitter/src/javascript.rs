@@ -14,8 +14,13 @@ use uast_core::{Emitted, LiteralKind, MappingError, NodeType, structural};
 /// Maps tree-sitter JavaScript node kinds onto spine node kinds.
 ///
 /// The mapping is TypeScript's, minus the type-only kinds: one vocabulary
-/// serves both, so a `FunctionDef` means the same thing in a `.js` and a
+/// serves both, so the same construct maps the same way in a `.js` and a
 /// `.ts` file.
+///
+/// A function declaration is not mapped to `FUNCTION_DEF` — neither is
+/// TypeScript's — so it stays a `Group` whose `role` is the grammar's
+/// `function_declaration`. A consumer that wants to find functions reads the
+/// role, not the node type; the two dialects agree on that.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct JavaScriptKindMapper;
 
@@ -106,6 +111,33 @@ mod tests {
     #[test]
     fn a_syntax_error_is_an_error_not_a_tree() {
         assert!(parse_javascript("const = ;").is_err());
+    }
+
+    #[test]
+    fn a_function_is_a_group_whose_role_is_the_grammar_kind() {
+        // The documented behaviour, pinned: the spine has a `FunctionDef`
+        // node type, but neither this dialect nor TypeScript's emits it, so
+        // a function is found by its role. Changing that is a vocabulary
+        // decision for both dialects together, not a local one.
+        let source = "function add(a, b) { return a + b; }\n";
+        let tree = tree_of(source);
+        let functions = tree
+            .pre_order_ids()
+            .into_iter()
+            .map(|id| tree.node(id))
+            .filter(|node| {
+                node.node_type == NodeType::GROUP
+                    && node.attribute("role").and_then(|value| value.as_text())
+                        == Some("function_declaration")
+            })
+            .count();
+        assert_eq!(functions, 1, "the declaration is a role-carrying group");
+        assert!(
+            tree.pre_order_ids()
+                .into_iter()
+                .all(|id| tree.node(id).node_type != NodeType::FUNCTION_DEF),
+            "no node claims to be a FunctionDef"
+        );
     }
 
     #[test]
