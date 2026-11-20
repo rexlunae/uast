@@ -3,8 +3,8 @@
 //! The crate's other JavaScript reader (`uast-javascript`) keeps SWC's module
 //! AST, which is the language's own shape. This dialect is the spine one:
 //! the same grammar `esprima` and `node` read, mapped onto the same
-//! vocabulary TypeScript uses, so a script and its typed sibling compare
-//! node for node.
+//! vocabulary TypeScript uses, so a script and its typed sibling map the
+//! same construct the same way.
 
 use crate::KindMapper;
 use crate::kind_mapper::{comment, group, literal, name, token_attributes};
