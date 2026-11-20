@@ -5,6 +5,9 @@
 //! well-formedness checks. Types derive serde like the rest of the crate
 //! (spec 0002); there is no separate serialization module.
 
+mod arity;
+#[cfg(test)]
+mod arity_agreement_tests;
 mod attribute_value;
 #[cfg(test)]
 mod byte_order_tests;
@@ -75,6 +78,7 @@ mod vmdk_node;
 mod wire_node;
 mod xml_node;
 
+pub use arity::Arity;
 pub use attribute_value::AttributeValue;
 pub use cad_node::CadNode;
 pub use compact_error::CompactError;

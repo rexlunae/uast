@@ -366,6 +366,25 @@ The child constraints in §5.2 are the production rules. Beyond them:
 
 A tree satisfying all child constraints and PR-1..PR-6 is **well-formed**.
 
+### 6.1 Reading a rule before a node closes
+
+`Tree::production(id)` returns the node's rule as an `Arity` — a least and an
+optional most, counted over structural children — so a producer that builds a
+tree one action at a time can ask what a node may still accept instead of
+learning after the fact that the closed node broke a rule.
+
+- The rule is read from the node's own type and attributes, so it is known
+  the moment the node opens. `None` means the type has no arity rule, or the
+  rule is read from an attribute the node does not carry yet (a math `Script`
+  before its `position`).
+- A node whose attributes name a rule it cannot have is not "unknown": a
+  script carrying a limit's `position` is rejected by `check`, and
+  `production` reports it the same way rather than as `None`.
+- **AG-1 (agreement).** For every node, closing it at a count
+  `production(id)` admits passes `check`'s arity test, and closing it at any
+  other count fails it. Child *types* (`Member` keys, `Object` members, a
+  trailing `Block`) are not arities and remain `check`'s concern alone.
+
 ## 7. Dialect inheritance
 
 ### 7.1 What a dialect may do
