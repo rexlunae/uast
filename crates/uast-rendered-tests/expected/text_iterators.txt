@@ -1,0 +1,74 @@
+finditer next 'ab'
+finditer rest ['ac', 'ad']
+finditer spent []
+finditer iter is True
+finditer compiled ((1, 2), (3, 4), None)
+finditer has no len or index (True, True)
+finditer none []
+finditer empty matches [(0, 0), (1, 2), (2, 2), (3, 3)]
+finditer bool True
+finditer in zip [(0, 'a'), (1, 'b')]
+stringio iter is True
+stringio next 'one\n'
+stringio then readline 'two\n'
+stringio loop ['three\n']
+stringio spent ('end', '')
+stringio break ('a\n', 'b\nc\n')
+stringio grown ['a\n', 'more\n', 'more\n']
+bytesio (True, b'x\n', b'y\n')
+stringio closed iter ValueError I/O operation on closed file.
+stringio closed next ValueError I/O operation on closed file
+stringio closed midway ValueError I/O operation on closed file
+stringio no newline end ['a\n', 'b']
+stringio empty []
+stringio enumerate [(0, 'a\n'), (1, 'b\n')]
+stringio readlines after next ('a\n', ['b\n', 'c\n'])
+bytesio lines [b'a\n', b'b']
+stringio newline arg ['a\n', 'b\n', 'c\n']
+init '\n' value 'a\r\nb\rc\nd'
+init '\n' lines ['a\r\n', 'b\rc\n', 'd']
+init '\n' readlines ['a\r\n', 'b\rc\n', 'd']
+init '\n' read 'a\r\nb\rc\nd'
+init '\n' readline 2 'a\r'
+write '\n' (8, 'a\r\nb\rc\nd', ['a\r\n', 'b\rc\n', 'd'])
+split write '\n' ('x\r\ny', ['x\r\n', 'y'])
+tell '\n' ('a\r\n', 3)
+init None value 'a\nb\nc\nd'
+init None lines ['a\n', 'b\n', 'c\n', 'd']
+init None readlines ['a\n', 'b\n', 'c\n', 'd']
+init None read 'a\nb\nc\nd'
+init None readline 2 'a\n'
+write None (8, 'a\nb\nc\nd', ['a\n', 'b\n', 'c\n', 'd'])
+split write None ('x\n\ny', ['x\n', '\n', 'y'])
+tell None ('a\n', 2)
+init '' value 'a\r\nb\rc\nd'
+init '' lines ['a\r\n', 'b\r', 'c\n', 'd']
+init '' readlines ['a\r\n', 'b\r', 'c\n', 'd']
+init '' read 'a\r\nb\rc\nd'
+init '' readline 2 'a\r'
+write '' (8, 'a\r\nb\rc\nd', ['a\r\n', 'b\r', 'c\n', 'd'])
+split write '' ('x\r\ny', ['x\r\n', 'y'])
+tell '' ('a\r\n', 3)
+init '\r' value 'a\r\rb\rc\rd'
+init '\r' lines ['a\r', '\r', 'b\r', 'c\r', 'd']
+init '\r' readlines ['a\r', '\r', 'b\r', 'c\r', 'd']
+init '\r' read 'a\r\rb\rc\rd'
+init '\r' readline 2 'a\r'
+write '\r' (8, 'a\r\rb\rc\rd', ['a\r', '\r', 'b\r', 'c\r', 'd'])
+split write '\r' ('x\r\ry', ['x\r', '\r', 'y'])
+tell '\r' ('a\r', 2)
+init '\r\n' value 'a\r\r\nb\rc\r\nd'
+init '\r\n' lines ['a\r\r\n', 'b\rc\r\n', 'd']
+init '\r\n' readlines ['a\r\r\n', 'b\rc\r\n', 'd']
+init '\r\n' read 'a\r\r\nb\rc\r\nd'
+init '\r\n' readline 2 'a\r'
+write '\r\n' (8, 'a\r\r\nb\rc\r\nd', ['a\r\r\n', 'b\rc\r\n', 'd'])
+split write '\r\n' ('x\r\r\ny', ['x\r\r\n', 'y'])
+tell '\r\n' ('a\r\r\n', 4)
+bad newline ValueError illegal newline value: 'x'
+bad newline type TypeError newline must be str or None, not int
+positional 'a\n'
+keyword initial 'q\r\n'
+print into 'a b\r\nc'
+line_buffering False
+writelines 'a\nb\n'

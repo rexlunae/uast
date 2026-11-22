@@ -494,6 +494,10 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
             to
         };
     }
+    if iterate {
+        // `finditer` gives an iterator: its matches once, one at a time.
+        return Ok(Value::Opaque(Rc::new(uast_eval::Cursor::over(out))));
+    }
     Ok(Value::list(out))
 }
 

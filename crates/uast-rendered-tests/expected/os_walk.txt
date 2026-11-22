@@ -1,0 +1,33 @@
+down [('.', ['a', 'b', 'c', 'skip'], ['top.txt']), ('a', ['x', 'y'], ['one.txt']), ('a/x', ['deep'], ['two.txt']), ('a/x/deep', [], ['three.txt']), ('a/y', [], []), ('b', ['link'], []), ('c', [], ['four.txt']), ('skip', ['inner'], ['no.txt']), ('skip/inner', [], ['no2.txt'])]
+down follow [('.', ['a', 'b', 'c', 'skip'], ['top.txt']), ('a', ['x', 'y'], ['one.txt']), ('a/x', ['deep'], ['two.txt']), ('a/x/deep', [], ['three.txt']), ('a/y', [], []), ('b', ['link'], []), ('b/link', ['deep'], ['two.txt']), ('b/link/deep', [], ['three.txt']), ('c', [], ['four.txt']), ('skip', ['inner'], ['no.txt']), ('skip/inner', [], ['no2.txt'])]
+up [('.', ['a', 'b', 'c', 'skip'], ['top.txt']), ('a', ['x', 'y'], ['one.txt']), ('a/x', ['deep'], ['two.txt']), ('a/x/deep', [], ['three.txt']), ('a/y', [], []), ('b', ['link'], []), ('c', [], ['four.txt']), ('skip', ['inner'], ['no.txt']), ('skip/inner', [], ['no2.txt'])]
+up follow [('.', ['a', 'b', 'c', 'skip'], ['top.txt']), ('a', ['x', 'y'], ['one.txt']), ('a/x', ['deep'], ['two.txt']), ('a/x/deep', [], ['three.txt']), ('a/y', [], []), ('b', ['link'], []), ('b/link', ['deep'], ['two.txt']), ('b/link/deep', [], ['three.txt']), ('c', [], ['four.txt']), ('skip', ['inner'], ['no.txt']), ('skip/inner', [], ['no2.txt'])]
+prune slice ['.', 'a', 'a/x', 'a/x/deep', 'a/y', 'b', 'c']
+prune remove ['.', 'a', 'a/x', 'a/x/deep', 'a/y', 'b', 'c']
+prune all ['.']
+reverse ['.', 'skip', 'skip/inner', 'c', 'b', 'a', 'a/y', 'a/x', 'a/x/deep']
+add missing ['.', 'a', 'a/x', 'a/x/deep', 'a/y', 'b', 'c', 'skip', 'skip/inner']
+add missing reported (9, [('FileNotFoundError', 'nowhere')])
+rebound 9
+up pruned ['.', 'a', 'a/x', 'a/x/deep', 'a/y', 'b', 'c', 'skip', 'skip/inner']
+next ('.', ['a', 'b', 'c', 'skip'], ['top.txt'])
+next unpack ['a', 'b', 'c', 'skip']
+type 'generator'
+iter is True
+missing []
+missing onerror ([], [('FileNotFoundError', 2, 'nope')])
+file top ([], [('NotADirectoryError', 20, 'top.txt')])
+file top up ([], [('NotADirectoryError', 20, 'top.txt')])
+path object ['str']
+path object root ['c']
+keywords ['c']
+no args TypeError walk() missing 1 required positional argument: 'top'
+lists [('list', 'list', 'tuple')]
+made later is seen True
+gone later is skipped ['a', 'a/x', 'a/x/deep', 'a/y', 'b', 'c']
+break 1
+walk twice (1, 0)
+trailing sep ['TOP/c/']
+relative ['a', 'a/x', 'a/x/deep', 'a/y']
+dot ['.', './a', './a/x']
+empty string []

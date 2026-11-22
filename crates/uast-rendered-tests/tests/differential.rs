@@ -322,6 +322,23 @@ fn object_and_type_are_the_interpreters_own_classes() {
 }
 
 #[test]
+fn a_walk_goes_where_its_caller_leaves_it_to() {
+    // `os.walk` lists a directory when it reaches it: pruning or
+    // reordering the directories it handed out decides where it goes,
+    // `next()` takes one directory, and what is made or removed
+    // meanwhile is met.
+    assert_eq!(prints_as_python("os_walk.py", &[]), []);
+}
+
+#[test]
+fn matches_and_in_memory_lines_come_one_at_a_time() {
+    // `re.finditer` gives an iterator; an `io.StringIO` or `io.BytesIO`
+    // is its own iterator and reads a line at each step; `io.StringIO`
+    // keeps newlines as its `newline` says.
+    assert_eq!(prints_as_python("text_iterators.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

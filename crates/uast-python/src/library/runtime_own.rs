@@ -17,6 +17,7 @@ pub(crate) fn runtime_own(name: &str) -> bool {
             | "_memoryview"
             | "_native_ffi"
             | "_os_scandir"
+            | "_os_walk"
             | "_sequence_iteration"
             | "_xmlparse"
             | "_zlib"
