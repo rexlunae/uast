@@ -4879,6 +4879,47 @@ fn a_constructor_moves_out_a_value_with_a_finalizer() {
     ]);
     moved.functions[2].return_type = ValueType::Unit;
     assert!(moved.check().is_err());
+
+    // What a `return` moves out is the innermost variable of its name:
+    // an owner bound inside the scope of a variable with a finalizer of
+    // the same name, which then ends as the function returns.
+    let owner = ValueType::Reference(TypeId(2));
+    let own = |n: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(n, 32)),
+            value_type: owner,
+        })
+    };
+    let mut shadowed = with_a_finalizer(vec![
+        tagged("x", 1),
+        Statement::If {
+            condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+            then_body: vec![
+                bind("x", owner, own(5)),
+                ret(e(ExpressionKind::Move {
+                    place: Place {
+                        root: "x".into(),
+                        path: vec![],
+                    },
+                })),
+            ],
+            else_body: vec![],
+        },
+        ret(own(6)),
+    ]);
+    shadowed.types.push(TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Owned,
+        nullable: false,
+    });
+    shadowed.functions[2].return_type = owner;
+    shadowed.functions[3].body = vec![bind("kept", owner, call("body", vec![])), ret(name("log"))];
+    shadowed
+        .check()
+        .expect("checks with an owner of the same name");
+    assert_eq!(evaluated(&shadowed), 1);
+    let (status, main) = compiled(&shadowed, "finalizer_shadowed");
+    assert_eq!(status, 1, "{main}");
 }
 
 /// A finalizer is `impl` of the trait by its whole path, so that a

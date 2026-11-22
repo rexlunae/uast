@@ -917,7 +917,11 @@ evaluator and in Rust: a value with a finalizer is made only as what a
 `Let` in a function binds or a `Return` gives (so one made for nothing,
 which Rust would end at once, is not written); it is moved only out of
 the variable that holds it, whole, where the function returns it
-(`Return` of a `Move`), and the caller's variable then ends it; its
+(`Return` of a `Move`), and the caller's variable then ends it (the
+variable the name is of where the `Return` stands: an owner of the same
+name bound in a scope inside hides the variable with a finalizer, which
+then ends as the function returns; tested, `uast-rustgen`,
+`tests/borrows.rs`, `a_constructor_moves_out_a_value_with_a_finalizer`); its
 type is no field, element, parameter or global and nothing owns it; and
 a function with a label holds none. The evaluator writes the calls out
 before it runs the program (`uast-eval`, `machine::finalizers`). In
