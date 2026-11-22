@@ -4,7 +4,7 @@
 |---|---|
 | **Number** | 0005 |
 | **Title** | References, text and types with methods in the semantic layer |
-| **Status** | Draft — tranches 1 and 2 implemented (chains of records excepted); the rest proposed |
+| **Status** | Draft — tranches 1 to 4 implemented (chains of records excepted), tranche 5 as far as §2.4d says, and of tranche 6 borrowed references to interfaces (§2.4e); the rest proposed |
 | **Spec version** | 1.0.0-draft.1 |
 | **Requires** | [0001](0001-universal-ast-specification.md) |
 | **Obsoletes** | — |
@@ -991,7 +991,7 @@ C-like part of C++ through the C frontend).
 that with `Member`s of the base called on a borrow of that field; no new
 intent is needed.
 
-### 2.4e Interfaces (tranche 6; proposed)
+### 2.4e Interfaces (tranche 6; borrowed references to interfaces and C++ classes of pure virtual functions implemented)
 
 An interface is stated, never inferred from how a program calls: which
 function runs for a call through one is a fact of the source language.
@@ -999,12 +999,13 @@ function runs for a call through one is a fact of the source language.
 **Intent.** Three things, each language-neutral:
 
 - `TypeDefinition::Interface { name, methods }`, each method an
-  `InterfaceMethod { name, function, parameters, return_type, writes }`.
+  `InterfaceMethod { name, function, parameters, return_type }`.
   `function` is the name the method is called by: a
   `Call { function, arguments }` whose first argument is the receiver.
   No function, declaration or global of the program has that name.
-  `parameters` are those after the receiver; `writes` says whether the
-  receiver is a borrow that writes.
+  The first of `parameters` is the receiver: a borrow of the interface
+  that always reaches a value, one that writes where the method may
+  write the value it is called on.
 - A reference to the interface is a `Reference` to
   `Access { target: Aggregate(interface), hold, nullable }`: it reaches
   one value of some record that implements the interface, and which
@@ -1017,9 +1018,10 @@ function runs for a call through one is a fact of the source language.
   of, functions }`: the record `of` implements `interface`, and
   `functions[i]` is the function of the program that is method `i` for
   it. That function takes a borrow of `of` that always reaches one
-  (one that writes only where the method `writes`), then the method's
-  parameters, and gives the method's result. A record implements an
-  interface once. The function is usually a `Member` of `of` as well.
+  (one that writes only where the method's receiver does), then the
+  method's other parameters, and gives the method's result. A record
+  implements an interface once. The function is usually a `Member` of
+  `of` as well.
 
 A reference to an interface is made by `Borrow { place, value_type }`
 where `place` is a value of a record that implements it: the one point
@@ -1037,55 +1039,139 @@ and whose `function`s differ; an implementation names an interface and
 a record, and one function per method with the signature above; a
 `Borrow` to an interface reference is of a record with an implementation
 or of another such reference's target, and a borrow that writes is made
-only from a place that may be written; a call of a method passes a
-reference to its interface that writes where the method does.
+only from a place that may be written; the target of a reference to an
+interface is not read, addressed or reached into; no reference owns an
+interface; the address of a method is not taken.
 
 **Evaluator.** A reference to an interface is the address of the value
-with the number of its record's implementation above it, put there by
-the `Borrow` that made it. Before the program runs, each method is
-written out as a function of its name that calls the implementing
-function for that number on the address (`uast-eval`, beside the pass
-that writes out finalizers). A reference that is null calls nothing and
-stops the program, as reading through one does.
+with the number of its record's implementation above it (above bit 48,
+past every address memory has), put there by the `Borrow` that made it.
+Before the program runs, each method is written out as a function of
+its name that calls the implementing function for that number on the
+address (`uast-eval`, beside the pass that writes out finalizers). A
+reference with no such number calls nothing and stops the program, as
+reading through a null reference does.
 
 **Rendering.**
 
 | Semantic | Rust |
 |---|---|
-| `Interface` | `trait I { fn name(&self, ..) -> R; }`, `&mut self` where the method `writes` |
+| `Interface` | `trait I { fn name(&self, ..) -> R; }`, `&mut self` where the receiver writes |
 | `Implementation` | `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }`, where `f` is the member the function is, or the function called with `self` |
 | reference, borrowed | `&dyn I`, `&mut dyn I`; `Option<..>` when nullable |
-| reference, owned | `Box<dyn I>` (not in the first build) |
 | `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
 | call of a method | `receiver.name(..)` |
+| call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
 
-Dispatch is dynamic (`dyn`) everywhere in the first build. A parameter
-that is always passed one record could be a type parameter
-(`impl I`); that is a later refinement and changes no statement.
+Dispatch is dynamic (`dyn`) wherever the record is not known where the
+call is written. A parameter that is always passed one record could be
+a type parameter (`impl I`); that is a later refinement and changes no
+statement.
 
-**What a frontend states: C++ (`uast-cxx`).** A class with virtual
-functions, no data members and no bases is an interface: its virtual
-functions are the methods. A plain class whose one base is such a class
-is a record that implements it, its first field the eight bytes where
-the layout keeps the class's tag (the lowering still writes the tag;
-the field is otherwise unused), and its overriders the implementing
-functions. The lowering's own dispatcher for a virtual function, which
-reads the tag, is stated to be the interface's method
-(`Claims::dispatchers`: the function, and the method's name), and
-`Claims::targets` says a pointer or reference to the base reaches the
-interface. `infer_references` then makes each such pointer a reference
-to the interface, the address of a derived object passed for one a
-`Borrow` of it, and a call of the dispatcher a call of the method; the
-dispatcher, called no more, is dropped. Where a pointer to the base is
-not seen to be a reference it stays an address and the dispatcher stays
-what is called, as before.
+**Interfaces a lowering wrote out (`Claims::dispatchers`,
+`Claims::tagged`).** A frontend whose lowering already wrote its own
+dispatch, over addresses, states what that dispatch is, and
+`infer_references` makes it the statement above where the program bears
+it out. Nothing of this is specific to a language.
 
-Not in the first build, and left as bytes with the lowering's tables: a
-base class with data members or non-virtual member functions called
-through it, more than one base, virtual bases, a class that is both
-derived from and derived, `dynamic_cast` and `typeid`, a virtual
-destructor run through a pointer to the base (`delete p`), and owning
-pointers to an interface.
+- `Claims::tagged` says of a record that it implements an interface and
+  that each of its values holds a number, the record's own among those
+  of the interface, in its first field (64 bits).
+- `Claims::dispatchers` says of a function that it is a method written
+  out: it takes the address of a value of some record of an interface
+  (or of one stated record), reads the number, and calls the function
+  that is the method for the record of that number on the same
+  arguments.
+- `Claims::targets` says a pointer reaches the interface, as it says of
+  any other target.
+
+A stated dispatcher is read, not trusted (`references::Dispatch`). Its
+body must be exactly: the number loaded from where its first parameter
+points; then, for each number, one call of one function on the
+dispatcher's own parameters in order, whose result it returns; then
+statements that name neither the parameter nor the number. Every record
+stated to implement the interface must have its call, every call must
+be some stated record's, and each record must have the stated field
+first. A dispatcher that is not this is an ordinary function, and since
+it loads through its parameter, which an interface does not allow, the
+pointers passed to it stay addresses.
+
+For one that is, the inference treats its first parameter as a
+candidate reference to the interface like any other parameter, with
+three additions: the load of the number is a use a reference bears; the
+pass of the parameter on to each record's function is a pass of a
+borrow of that record; and the address of a record stated to implement
+an interface may be passed where a reference to the interface is
+taken. Everything else is the fixed point of §2.2: a dispatcher whose
+parameter falls (a caller passes an address that is no reference, or
+null where no test has found it) stays a function, and what is passed
+to it stays an address. A dispatcher's other parameters and the same
+parameters of the functions it calls are made the same kind of
+reference, writing or nullable where any of them is, or none is one.
+
+Where a dispatcher stands: the interface gets a method called by the
+dispatcher's name, with the dispatcher's parameters as the inference
+typed them; each stated record gets an `Implementation` of the
+functions the dispatchers called for it; a record's address passed for
+the interface becomes a `Borrow` of the record as the interface; and
+the dispatcher's function is dropped, its calls now calls of the
+method. A dispatcher stated of one record alone (a call the lowering
+could not prove was not virtual) has one call, and each call of it
+becomes a call of that function. A declaration that only the functions
+dropped called (what a dispatcher runs for a number no record has) is
+dropped with them.
+
+*What is taken from the frontend and what is checked.* The dispatcher
+finds a record by the number in the value; a reference to an interface
+by the record the value was borrowed as. They agree where every value
+of a stated record holds the stated number. The inference checks, on
+the program with its references made, that every write of such a field
+writes the stated number, that every value of such a record written out
+whole has it, and that the field is reached in no other way (not
+borrowed, addressed or moved); if not, nothing is made a reference
+(`Unchecked`). What it does not check is that a value's number was
+written before the value is borrowed as the interface: the lowering's
+dispatcher stops the program for a value whose number was never
+written, where the reference calls the record's function. A frontend
+states `tagged` only of a record every value of which is given its
+number when it is made (in C++, by every constructor).
+
+**C++ (`uast-cxx`, `lower_classes`).** A class is stated as an
+interface when it has no bases and no data, every member function is
+virtual and pure, and it declares nothing else but, optionally, a
+destructor that does nothing (defaulted or with an empty body). A
+class is kept as a record that implements it when that interface is its
+one base and the rest is what a plain class has: the record's first
+field (`tag__`) is the eight bytes where the layout keeps the tag, and
+its other fields the members. Its constructors do not run the base's,
+and its destructor does not run the base's: either would only write
+the base's tag where the class's own is written next or nothing reads
+again. `Claims::targets` says a pointer or reference to the base
+reaches the interface; the lowering's dispatcher for each virtual
+function of the base is stated as a dispatcher of the interface, and
+the one for a virtual function called on the derived class as a
+dispatcher of that record; a derived class of which objects are made is
+stated `tagged` with its tag. A dispatcher's parameters have the names
+the virtual function declares, where it names each one differently, so
+the method is read as the class was written.
+
+Left as bytes with the lowering's own dispatch, and tested to run the
+same: a base with data members, with a virtual function that has a
+body, or with other members; more than one base, virtual bases, and a
+class that is both derived from and derived; `dynamic_cast` and
+`typeid`. A program that deletes an object through a pointer to its
+base, keeps pointers to the base in an array, a field or a global, or
+passes one that may be null to a virtual call without a test has those
+pointers stay addresses, and with them every object they may reach.
+
+**Not built.** References to an interface that own (`Box<dyn I>`),
+which a heap object reached through a pointer to its base needs, and
+with them a virtual destructor run through such a pointer; references
+to an interface kept in fields, arrays and globals; dropping the tag
+field from a record once nothing reads it; a method called by a name
+that matches the member's where a class overloads a virtual function
+(the trait's methods are numbered in the order of the dispatchers'
+names, the members in the order they were lowered).
 
 **Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
 protocol and a Rust trait state the interface and the implementations
@@ -1152,7 +1238,7 @@ programs built directly in the semantic IR.
 | 3c | Library calls that copy, move, fill or compare a counted amount of data, and loops that do the same, as operations on runs and values; no foreign call (planned) | assignment, `copy_from_slice`, `copy_within`, `fill`, `==` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
 | 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |
-| 6 | Interfaces; `Hold::Shared` | `trait`, `dyn`, `Rc`, `Arc` |
+| 6 | Interfaces (borrowed references implemented); `Hold::Shared` | `trait`, `dyn`, `Rc`, `Arc` |
 
 The order differs from "strings before classes" only in putting owned
 references second: views of owned storage (`Vec`) and class members that
