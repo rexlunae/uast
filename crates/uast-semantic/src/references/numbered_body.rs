@@ -40,7 +40,9 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
         let mut bound: BTreeMap<String, usize> = BTreeMap::new();
         let mut unfit: BTreeSet<String> = BTreeSet::new();
         let mut jumps = false;
-        let mut unread = false;
+        // The first construct the function holds that this does not
+        // read, by its name.
+        let mut unread: Option<&'static str> = None;
         for parameter in &function.parameters {
             *bound.entry(parameter.name.clone()).or_default() += 1;
         }
@@ -56,7 +58,8 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                     unfit.insert(place.root.clone());
                 }
                 Statement::Goto { .. } | Statement::Label { .. } => jumps = true,
-                Statement::Try { .. } | Statement::Spread { .. } => unread = true,
+                Statement::Try { .. } => unread = unread.or(Some("try")),
+                Statement::Spread { .. } => unread = unread.or(Some("spread")),
                 _ => {}
             }
             for expression in crate::names::expressions(statement) {
@@ -67,8 +70,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                     K::Address(place) | K::Move { place } | K::Resize { place, .. } => {
                         unfit.insert(place.root.clone());
                     }
-                    kind if Self::unread(kind) => unread = true,
-                    _ => {}
+                    kind => unread = unread.or(Self::unread(kind)),
                 });
             }
         });
@@ -77,10 +79,10 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
             .parameters
             .iter()
             .enumerate()
-            .filter(|(_, parameter)| !unread && once(&parameter.name))
+            .filter(|(_, parameter)| unread.is_none() && once(&parameter.name))
             .map(|(index, parameter)| (parameter.name.clone(), index))
             .collect();
-        let steady = if jumps || unread || open {
+        let steady = if jumps || unread.is_some() || open {
             BTreeSet::new()
         } else {
             bound
@@ -96,11 +98,13 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
             steady,
             fixed,
             asked: BTreeMap::new(),
-            // What is not read may lend anything.
-            unshown: if unread {
-                vec![(String::new(), numbered.interfaces.clone())]
-            } else {
-                vec![]
+            // What is not read may lend anything. A program that
+            // checks holds none of it, and only such a program is read
+            // here as references are inferred; it is declined whole,
+            // by the construct's name, wherever else one is read.
+            unshown: match unread {
+                Some(construct) => vec![(construct.to_string(), numbered.interfaces.clone())],
+                None => vec![],
             },
         }
     }
@@ -118,18 +122,48 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
         });
     }
 
+    /// The name to report `e` by: the first variable it names or
+    /// reaches into, or else the first function it calls or takes the
+    /// address of.
+    pub(crate) fn named(e: &Expression) -> String {
+        let mut variable = String::new();
+        let mut called = String::new();
+        Self::each(e, &mut |part| match &part.kind {
+            K::Name(name) if variable.is_empty() => variable.clone_from(name),
+            K::Borrow { place, .. }
+            | K::Address(place)
+            | K::Move { place }
+            | K::Measure { place, .. }
+            | K::Resize { place, .. }
+                if variable.is_empty() =>
+            {
+                variable.clone_from(&place.root);
+            }
+            K::Call { function: name, .. } | K::FunctionAddress { name } if called.is_empty() => {
+                called.clone_from(name);
+            }
+            _ => {}
+        });
+        if variable.is_empty() {
+            called
+        } else {
+            variable
+        }
+    }
+
     /// Whether an expression of this kind holds code, or reaches
     /// names, that this does not read.
-    fn unread(kind: &K) -> bool {
-        matches!(
-            kind,
-            K::Function { .. }
-                | K::Namespace { .. }
-                | K::Class { .. }
-                | K::Invoke { .. }
-                | K::Bound { .. }
-                | K::Import { .. }
-        )
+    /// Its name where it does.
+    fn unread(kind: &K) -> Option<&'static str> {
+        Some(match kind {
+            K::Function { .. } => "function",
+            K::Namespace { .. } => "namespace",
+            K::Class { .. } => "class",
+            K::Invoke { .. } => "invoke",
+            K::Bound { .. } => "bound",
+            K::Import { .. } => "import",
+            _ => return None,
+        })
     }
 
     /// How many times `statement`, with the statements it holds, names
@@ -155,7 +189,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                     | K::Measure { place, .. }
                     | K::Move { place }
                     | K::Resize { place, .. } => usize::from(place.root == name),
-                    kind if Self::unread(kind) => 2,
+                    kind if Self::unread(kind).is_some() => 2,
                     _ => 0,
                 };
             });
@@ -307,17 +341,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
             ),
             // No value at all.
             K::Zero(_) => {}
-            _ => {
-                let mut named = String::new();
-                Self::each(argument, &mut |part| {
-                    if named.is_empty()
-                        && let K::Name(name) = &part.kind
-                    {
-                        named.clone_from(name);
-                    }
-                });
-                self.unshown.push((named, of.clone()));
-            }
+            _ => self.unshown.push((Self::named(argument), of.clone())),
         }
     }
 

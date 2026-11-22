@@ -386,26 +386,6 @@ impl<'a, 'b> Enclosed<'a, 'b> {
         }
     }
 
-    /// The first variable `e` names, to report it by.
-    fn named(e: &Expression) -> String {
-        let mut named = String::new();
-        NumberedBody::each(e, &mut |part| {
-            if !named.is_empty() {
-                return;
-            }
-            match &part.kind {
-                K::Name(name) => named.clone_from(name),
-                K::Borrow { place, .. }
-                | K::Address(place)
-                | K::Move { place }
-                | K::Measure { place, .. }
-                | K::Resize { place, .. } => named.clone_from(&place.root),
-                _ => {}
-            }
-        });
-        named
-    }
-
     /// Each name by which a guarded value is, or may be, reached as
     /// bytes at an address, with its function and the interfaces the
     /// value is guarded for; nothing where none is.
@@ -465,13 +445,18 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                     self.guards(parameter.value_type),
                 );
             }
-            exposed(&function.name, "", self.guards(function.return_type));
+            // What it returns, by the function.
+            exposed(
+                &function.name,
+                &function.name,
+                self.guards(function.return_type),
+            );
         }
         self.each_statement(&mut |function, types, statement| {
             if let Statement::Store { value, .. } = statement {
                 let of = self.guarded(types, value);
                 if !of.is_empty() {
-                    exposed(&function.name, &Self::named(value), of);
+                    exposed(&function.name, &NumberedBody::named(value), of);
                 }
             }
         });
@@ -486,7 +471,7 @@ impl<'a, 'b> Enclosed<'a, 'b> {
             } => {
                 let of = self.guards(*value_type);
                 if !of.is_empty() {
-                    exposed(&function.name, &Self::named(address), of);
+                    exposed(&function.name, &NumberedBody::named(address), of);
                 }
             }
             K::Call {
@@ -496,20 +481,25 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 for argument in arguments {
                     let of = self.guarded(types, argument);
                     if !of.is_empty() {
-                        exposed(&function.name, &Self::named(argument), of);
+                        exposed(&function.name, &NumberedBody::named(argument), of);
                     }
                 }
             }
             K::CallAddress {
+                address,
                 arguments,
                 return_type,
-                ..
             } => {
-                exposed(&function.name, "", self.guards(*return_type));
+                // What it returns, by the address it calls.
+                exposed(
+                    &function.name,
+                    &NumberedBody::named(address),
+                    self.guards(*return_type),
+                );
                 for argument in arguments {
                     let of = self.guarded(types, argument);
                     if !of.is_empty() {
-                        exposed(&function.name, &Self::named(argument), of);
+                        exposed(&function.name, &NumberedBody::named(argument), of);
                     }
                 }
             }

@@ -707,3 +707,131 @@ fn a_value_written_whole_is_not_shown_to_hold_its_number() {
     ];
     assert_eq!(shown(&program), unnumbered("run", "q"));
 }
+
+/// Each value reported is named: a record written whole with another
+/// number by its record, the value an exported function returns by the
+/// function, the value a call through an address returns by the
+/// address, and an argument that is no variable by the variable it
+/// reaches, or else by what it calls.
+#[test]
+fn each_value_declined_is_named() {
+    let named = |function: &str, name: &str, reason: FallbackReason| Fallback {
+        function: function.into(),
+        name: name.into(),
+        reason,
+    };
+    let mut program = shapes();
+    program.globals.push(global("g", SQUARE));
+    program.claims.exported.insert("make".into());
+    program.functions.extend([
+        function("make", &[], SQUARE, vec![ret(e(K::Zero(SQUARE)))]),
+        function(
+            "look",
+            &[("r", SQUARE_READS)],
+            I32,
+            vec![ret(call(
+                "ask",
+                vec![lend("r", vec![Projection::Target], READS)],
+            ))],
+        ),
+        function(
+            "pass",
+            &[("r", SQUARE_READS)],
+            SQUARE_READS,
+            vec![ret(name("r"))],
+        ),
+        function(
+            "get",
+            &[],
+            SQUARE_READS,
+            vec![ret(lend("g", vec![], SQUARE_READS))],
+        ),
+    ]);
+    body(&mut program, "run").splice(
+        2..2,
+        [
+            bind(
+                "w",
+                SQUARE,
+                e(K::Record {
+                    value_type: SQUARE,
+                    fields: vec![
+                        ("tag__".into(), fixed(7, U64)),
+                        ("side".into(), fixed(5, I32)),
+                        ("seen".into(), fixed(0, I32)),
+                    ],
+                }),
+            ),
+            bind(
+                "c",
+                SQUARE,
+                e(K::CallAddress {
+                    address: Box::new(name("keep")),
+                    arguments: vec![],
+                    return_type: SQUARE,
+                }),
+            ),
+            evaluate(call(
+                "look",
+                vec![call("pass", vec![lend("q", vec![], SQUARE_READS)])],
+            )),
+            evaluate(call("look", vec![call("get", vec![])])),
+        ],
+    );
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let made = Dispatch::made(&program, &program.claims, &[]);
+    let found: Vec<Fallback> = Dispatch::unheld(&program, &made.records)
+        .into_iter()
+        .chain(all_shown(&program))
+        .map(|declined| declined.fallback)
+        .collect();
+    for expected in [
+        named("run", "square", FallbackReason::Renumbered),
+        named("make", "make", FallbackReason::Exposed),
+        named("run", "keep", FallbackReason::Exposed),
+        named("run", "q", FallbackReason::Unnumbered),
+        named("run", "get", FallbackReason::Unnumbered),
+    ] {
+        assert!(found.contains(&expected), "{expected:?} in {found:?}");
+    }
+    assert!(found.iter().all(|f| !f.name.is_empty()), "{found:?}");
+}
+
+/// A function that holds what is not read here, a `try`, keeps the
+/// program from checking, so that references are not inferred of it at
+/// all and nothing is changed; where it is read, its report is named
+/// by the construct.
+#[test]
+fn what_is_not_read_keeps_the_program_from_checking() {
+    let mut program = shapes();
+    program.functions.push(function(
+        "noise",
+        &[],
+        ValueType::Unit,
+        vec![Statement::Try {
+            body: vec![],
+            handlers: vec![],
+            else_body: vec![],
+            finally_body: vec![],
+        }],
+    ));
+    assert!(program.check().is_err());
+    let mut inferred = program.clone();
+    assert_eq!(
+        inferred.infer_references(),
+        vec![Fallback {
+            function: String::new(),
+            name: String::new(),
+            reason: FallbackReason::Unchecked,
+        }]
+    );
+    assert_eq!(inferred, program);
+    let made = Dispatch::made(&program, &program.claims, &[]);
+    let found = Numbered::shown(&program, &program.claims, made, &[]);
+    assert!(
+        found
+            .iter()
+            .any(|d| d.fallback.function == "noise" && d.fallback.name == "try"),
+        "{found:?}"
+    );
+}

@@ -1307,13 +1307,21 @@ that interface, its dispatchers stay functions called with addresses,
 the program does exactly what it did, and the value is reported with
 its function and name, as `Renumbered` where its number is not held to
 the one stated, as `Unnumbered` where it is lent and not shown to hold
-its number, and as `Exposed` where its bytes are reached. Every value
-found is reported, and the interfaces of all of them are left out
-together. The program's other interfaces and its other references are
+its number, and as `Exposed` where its bytes are reached. What is no
+variable is named by what it is: a record written whole with another
+number by its record, what a function returns by the function, what a
+call through an address returns by the variable that holds the
+address, and an argument by the first variable it reaches, or else by
+the first function it calls. Every value found is reported, and the
+interfaces of all of them are left out together. The program's other interfaces and its other references are
 made as they would be without the one.
 
-The program with its references made is checked before any of this.
-Where it does not pass with interfaces stated (a frontend that states
+The program with its references made is checked before any of this,
+so the reading above never meets what only an evaluator runs (a `try`,
+a spread, a closure, an `invoke`, a bound method, an import, a
+namespace or a dynamic class), which the checker refuses; a function
+that holds one is read as lending anything, every interface, under the
+construct's name. Where it does not pass with interfaces stated (a frontend that states
 what the checker refuses, two methods of one name for one), no
 interface is made, each is reported by its name (`InterfaceUnchecked`), and the
 rest is inferred as if none were stated; where that does not pass

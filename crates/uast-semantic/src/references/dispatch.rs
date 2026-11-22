@@ -475,7 +475,12 @@ impl<'a> Dispatch<'a> {
                                     *name == stated.field && number(value) == Some(stated.tag)
                                 })
                             {
-                                unheld("", BTreeSet::from([stated.interface]));
+                                // By its record.
+                                let name = match program.definition(*record) {
+                                    Some(TypeDefinition::Record { name, .. }) => name.as_str(),
+                                    _ => "",
+                                };
+                                unheld(name, BTreeSet::from([stated.interface]));
                             }
                         }
                         _ => {}
