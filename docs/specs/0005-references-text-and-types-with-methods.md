@@ -158,11 +158,12 @@ of a Python class is fixed lowers it to the static form (as
 ### 1.5 Interface (tranche 6)
 
 `TypeDefinition::Interface { name, methods }` is a set of method
-signatures; a type with methods *implements* it by naming a method for
-each. A reference to "some value that implements I" is an access whose
-target is the interface. Rust: `trait I`, `impl I for T`, and `&dyn I` /
-`Box<dyn I>` where the implementing type is not known where the call is
-made, a type parameter where it is.
+signatures, and `Program::implementations` says which records implement
+it, naming a function of the program for each method. A reference to
+"some value that implements I" is an access whose target is the
+interface. Rust: `trait I`, `impl I for T`, and `&dyn I` where the
+implementing type is not known where the call is made. §2.4e has the
+statement, its rules and its rendering.
 
 Direct lowering: C++ classes with virtual functions (the interface is the
 set of virtuals; data stays in the record, by composition); Java, C#,
@@ -816,7 +817,7 @@ shown to be UTF-8, and no element written singly unless the value
 written is shown to keep the run well-formed. That is a tranche of its
 own.
 
-### 2.4d Types with methods (tranche 5; members, finalizers of variables and plain C++ classes implemented)
+### 2.4d Types with methods (tranche 5; members, constructors, finalizers of variables and plain C++ classes implemented)
 
 Nothing here is inferred: a frontend states which functions belong to
 which type, and the checker holds it to what it states. A function that
@@ -833,9 +834,11 @@ no match on `TypeDefinition` breaks. The roles (`MemberRole`):
 | Role | What the function is | Rust |
 |---|---|---|
 | `Method` | called on a value of the type: its first parameter is a borrow of `of`, or an address where no reference has been made of it yet | `impl T { fn name(&self, ..) }`, `&mut self` where the borrow writes |
+| `Initializer` | a `Method` that gives a value of the type its first state: called on a value that holds the type's zero before anything else uses it, and gives nothing | a method; `Program::construct` makes a `Constructor` of it |
+| `Destructor` | a `Method` the program itself calls on a value as the last thing done with it | a method; `Program::finalize` makes it the `Finalizer` where its calls are a finalizer's |
 | `Associated` | belongs to the type and is called on no value | `impl T { fn name(..) }` |
 | `Constructor` | an `Associated` function that gives a new `of`, or a new owner of one | `impl T { fn new(..) -> T }` |
-| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that writes, and no result | `impl Drop for T` |
+| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl Drop for T` |
 
 The checker's rules: `of` is a record; `function` is a function of the
 program and a member once; the names of one type's members differ; each
@@ -848,6 +851,26 @@ holds such a borrow, is `place.name(..)`. The receiver is `&self` or
 `&mut self` when it is a borrow that always reaches a value and the
 function neither assigns nor binds its name again; otherwise it stays
 an ordinary first parameter, and the function is still in the `impl`.
+The zero of a record that has members is written out field by field
+(`T { a: 0, b: 0 }`) where every part has a zero Rust can write, and not
+as `core::mem::zeroed()`: the bytes between its fields are then not
+set, which no program that reads the record by its fields sees.
+
+**Constructors from initializers (`Program::construct`).** Languages
+whose constructors fill an object where it stands (C++, Objective-C,
+Python's `__init__`) lower one to a method, stated an `Initializer`.
+Where the method's first parameter is a borrow of the record that
+writes and always reaches one, each variable bound to the record's zero
+and filled by the method in the next statement, with nothing else of
+the variable used there, is bound to what a new function gives. That
+function takes the method's other parameters, binds a variable to the
+zero, runs the method on it and returns it; it is a `Constructor` of
+the record named `new` (`new_2`, ... beside others). A borrow does not
+outlast the call it is passed to, so the value is the same wherever it
+was filled. The method stays, for a value filled where it stands: a
+field of another record, or the place a caller gives. Nothing is made
+of an initializer no variable is made by. `infer_references` runs this
+once the pointers are references.
 
 **Finalizers.** A value of a type with a finalizer is not copied: like
 a record that holds an owner it has one holder (`Program::holds_owner`).
@@ -863,16 +886,40 @@ it, after the value a `Return` gives is computed. The checker refuses
 the rest, so that nothing ends a different number of times in the
 evaluator and in Rust: a value with a finalizer is made only as what a
 `Let` in a function binds or a `Return` gives (so one made for nothing,
-which Rust would end at once, is not written); it is not moved; its
+which Rust would end at once, is not written); it is moved only out of
+the variable that holds it, whole, where the function returns it
+(`Return` of a `Move`), and the caller's variable then ends it; its
 type is no field, element, parameter or global and nothing owns it; and
 a function with a label holds none. The evaluator writes the calls out
 before it runs the program (`uast-eval`, `machine::finalizers`). In
 Rust the finalizer is a method of the `impl` like any other, and
 `impl Drop for T { fn drop(&mut self) { self.name() } }` calls it.
 
-Not built: a value with a finalizer that is moved, passed by value,
-held in a field or an element, or owned (`Box<T>`, `Vec<T>`), where the
-finalizer must run when the holder is released or written over.
+**Finalizers from destructors (`Program::finalize`).** A frontend that
+writes out where each value ends (as `uast-cxx` does, which calls a
+destructor everywhere C++ ends an object) states the method it calls a
+`Destructor`. It becomes the record's `Finalizer`, and its calls are no
+longer written, when they are exactly the calls a finalizer runs: it
+takes one borrow of the record that always reaches one and gives
+nothing; every variable that holds the record is ended by a call of it
+at the end of the variable's scope, the last bound first, and before
+each `Return`, `Break` or `Continue` that leaves the scope, where the
+`Return` gives a literal, a zero, or a variable of the function whose
+address is not taken and which is not borrowed (so no call changes
+it); no variable that has a finalizer already and was bound later ends
+in the same place (it would then end first, where it ended after); it
+is called and named nowhere else; no function that holds the record
+binds a name twice; and the program then passes the checker's rules
+for a value with a finalizer. Otherwise it stays a method the program
+calls, and the program is as it was. The destructors are tried in the
+order of the members, again until a round makes no finalizer, since
+one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
+whose constructor for a record with a finalizer moves its variable out.
+
+Not built: a value with a finalizer that is moved anywhere but out of
+the function that made it, passed by value, held in a field or an
+element, or owned (`Box<T>`, `Vec<T>`), where the finalizer must run
+when the holder is released or written over.
 
 **C++ classes (`uast-cxx`, implemented for plain classes).**
 `uast_cxx::lower::lower_classes` is `lower` with classes kept. The
@@ -893,12 +940,13 @@ is what is stated, which the semantic layer then checks as it checks C:
 - `Program::members` names each member function of a kept class.
   A function called on an object is a `Method`, a static member
   function `Associated`. A constructor fills an object where it stands,
-  so it is a `Method` named `init` and not a `Constructor`, which gives
-  a value; a destructor is a `Method` named `destroy` that the lowering
-  calls where C++ ends the object, not a `Finalizer`, since the
-  lowering already ends objects everywhere C++ does and the finalizers
-  built so far cover variables only. An overloaded operator is named as
-  Rust names the operation (`add`, `add_assign`, `eq`).
+  so it is an `Initializer` named `init` (`init_copy`, `init_move` for
+  the copy and move constructors), of which `construct` makes `new`
+  for the variables made by it. A destructor is a `Destructor` named
+  `destroy` that the lowering calls where C++ ends the object, of which
+  `finalize` makes the class's `Drop` where every object of the class
+  is a variable that ends with its scope. An overloaded operator is
+  named as Rust names the operation (`add`, `add_assign`, `eq`).
 - `Program::bind_addresses` binds each address taken where it is used
   to a name of its own, which is how `infer_references` follows one.
   It is a pass of the semantic layer, for any frontend that writes
@@ -911,15 +959,123 @@ and is reported: `*this` returned as a reference, an element of an
 array member at an index that is not a constant, a local returned
 through the caller's place, two arguments that reach one object.
 
+What keeps a destructor a method called where C++ calls it: an object
+of the class that is a member of another object, a temporary, an
+argument passed by value, or a variable of a block that is neither a
+branch nor a loop's body (the lowering writes such a block's statements
+into the block around it, so its objects end before that block does).
+A class returned by value is still built in the place the caller
+gives, an `&mut T` parameter, and not returned.
+
 Not built: classes with bases or virtual functions as records (they
-stay bytes with the lowering's tables), constructors as functions that
-give a value, destructors as finalizers, and `uast-to-rust` reading
-C++ through `uast-cxx` (it reads the C-like part of C++ through the C
-frontend).
+stay bytes with the lowering's tables), a class returned by value as a
+value, and `uast-to-rust` reading C++ through `uast-cxx` (it reads the
+C-like part of C++ through the C frontend).
 
 **Base records.** A record whose first field is its base record states
 that with `Member`s of the base called on a borrow of that field; no new
 intent is needed.
+
+### 2.4e Interfaces (tranche 6; proposed)
+
+An interface is stated, never inferred from how a program calls: which
+function runs for a call through one is a fact of the source language.
+
+**Intent.** Three things, each language-neutral:
+
+- `TypeDefinition::Interface { name, methods }`, each method an
+  `InterfaceMethod { name, function, parameters, return_type, writes }`.
+  `function` is the name the method is called by: a
+  `Call { function, arguments }` whose first argument is the receiver.
+  No function, declaration or global of the program has that name.
+  `parameters` are those after the receiver; `writes` says whether the
+  receiver is a borrow that writes.
+- A reference to the interface is a `Reference` to
+  `Access { target: Aggregate(interface), hold, nullable }`: it reaches
+  one value of some record that implements the interface, and which
+  record is a matter of the reference and not of its type. No variable,
+  field or element holds an interface itself, nothing reads the target
+  of such a reference as a value and no field is reached through it:
+  all that is done with it is to call the interface's methods, lend it
+  on, and compare it with the zero of its type when it is `nullable`.
+- `Program::implementations`, a list of `Implementation { interface,
+  of, functions }`: the record `of` implements `interface`, and
+  `functions[i]` is the function of the program that is method `i` for
+  it. That function takes a borrow of `of` that always reaches one
+  (one that writes only where the method `writes`), then the method's
+  parameters, and gives the method's result. A record implements an
+  interface once. The function is usually a `Member` of `of` as well.
+
+A reference to an interface is made by `Borrow { place, value_type }`
+where `place` is a value of a record that implements it: the one point
+where the record is known and from which it is carried. It is lent on
+by a `Borrow` of the target of another reference to the same interface.
+A call of an interface method runs the implementing function of the
+record the receiver was borrowed from, on a borrow of that value.
+
+Nothing is said about how a value knows its record. A language that
+keeps it in the object (C++, Java, C#, Swift classes) and one that keeps
+it beside the address (Go, Rust) lower to the same statement.
+
+**Checker.** An interface has a name of its own and methods whose names
+and whose `function`s differ; an implementation names an interface and
+a record, and one function per method with the signature above; a
+`Borrow` to an interface reference is of a record with an implementation
+or of another such reference's target, and a borrow that writes is made
+only from a place that may be written; a call of a method passes a
+reference to its interface that writes where the method does.
+
+**Evaluator.** A reference to an interface is the address of the value
+with the number of its record's implementation above it, put there by
+the `Borrow` that made it. Before the program runs, each method is
+written out as a function of its name that calls the implementing
+function for that number on the address (`uast-eval`, beside the pass
+that writes out finalizers). A reference that is null calls nothing and
+stops the program, as reading through one does.
+
+**Rendering.**
+
+| Semantic | Rust |
+|---|---|
+| `Interface` | `trait I { fn name(&self, ..) -> R; }`, `&mut self` where the method `writes` |
+| `Implementation` | `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }`, where `f` is the member the function is, or the function called with `self` |
+| reference, borrowed | `&dyn I`, `&mut dyn I`; `Option<..>` when nullable |
+| reference, owned | `Box<dyn I>` (not in the first build) |
+| `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
+| call of a method | `receiver.name(..)` |
+
+Dispatch is dynamic (`dyn`) everywhere in the first build. A parameter
+that is always passed one record could be a type parameter
+(`impl I`); that is a later refinement and changes no statement.
+
+**What a frontend states: C++ (`uast-cxx`).** A class with virtual
+functions, no data members and no bases is an interface: its virtual
+functions are the methods. A plain class whose one base is such a class
+is a record that implements it, its first field the eight bytes where
+the layout keeps the class's tag (the lowering still writes the tag;
+the field is otherwise unused), and its overriders the implementing
+functions. The lowering's own dispatcher for a virtual function, which
+reads the tag, is stated to be the interface's method
+(`Claims::dispatchers`: the function, and the method's name), and
+`Claims::targets` says a pointer or reference to the base reaches the
+interface. `infer_references` then makes each such pointer a reference
+to the interface, the address of a derived object passed for one a
+`Borrow` of it, and a call of the dispatcher a call of the method; the
+dispatcher, called no more, is dropped. Where a pointer to the base is
+not seen to be a reference it stays an address and the dispatcher stays
+what is called, as before.
+
+Not in the first build, and left as bytes with the lowering's tables: a
+base class with data members or non-virtual member functions called
+through it, more than one base, virtual bases, a class that is both
+derived from and derived, `dynamic_cast` and `typeid`, a virtual
+destructor run through a pointer to the base (`delete p`), and owning
+pointers to an interface.
+
+**Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
+protocol and a Rust trait state the interface and the implementations
+directly and call the methods by name; none needs `Claims::dispatchers`,
+which is for a lowering that already wrote its own dispatch.
 
 ### 2.5 Interfaces from tables of functions (tranche 6, proposed)
 

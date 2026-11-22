@@ -171,14 +171,28 @@ impl ProgramLowering<'_> {
         let parent = self.sema.entity(def).parent;
         // The class it belongs to, the name it has there and whether it
         // is called on an object.
+        let mut initializes = matches!(
+            pending.kind,
+            PendingKind::DefaultConstructor
+                | PendingKind::BaseDefaultConstructor
+                | PendingKind::CopyConstructor { .. }
+                | PendingKind::InheritingConstructor { .. }
+        );
+        let mut destroys = matches!(pending.kind, PendingKind::DefaultDestructor);
         let (class, name) = match pending.kind {
             PendingKind::Function => {
                 let EntityKind::Function(f) = self.sema.entity(def).kind.clone() else {
                     return;
                 };
                 let name = match f.kind {
-                    FunctionKind::Constructor => "init".to_string(),
-                    FunctionKind::Destructor => "destroy".to_string(),
+                    FunctionKind::Constructor => {
+                        initializes = true;
+                        "init".to_string()
+                    }
+                    FunctionKind::Destructor => {
+                        destroys = true;
+                        "destroy".to_string()
+                    }
                     FunctionKind::Free | FunctionKind::Method | FunctionKind::Conversion => {
                         let name = self.sema.entity(def).name.to_string();
                         match name.strip_prefix("operator").and_then(operator_name) {
@@ -252,7 +266,11 @@ impl ProgramLowering<'_> {
             of,
             function: function.name.clone(),
             name,
-            role: if on_object {
+            role: if on_object && initializes {
+                MemberRole::Initializer
+            } else if on_object && destroys {
+                MemberRole::Destructor
+            } else if on_object {
                 MemberRole::Method
             } else {
                 MemberRole::Associated

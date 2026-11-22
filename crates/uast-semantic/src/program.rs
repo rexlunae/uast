@@ -288,7 +288,58 @@ impl Program {
     /// after: were the result not to, nothing is changed.
     pub fn infer_references(&mut self) -> Vec<crate::Fallback> {
         let claims = self.claims.clone();
-        crate::references::infer(self, &claims)
+        let fallbacks = crate::references::infer(self, &claims);
+        self.finalize();
+        self.construct();
+        fallbacks
+    }
+
+    /// Makes finalizers of the program's destructors
+    /// ([`MemberRole::Destructor`](crate::MemberRole::Destructor)). A
+    /// destructor becomes its record's
+    /// [`Finalizer`](crate::MemberRole::Finalizer), and its calls are no
+    /// longer written, when they are exactly the calls a finalizer
+    /// runs: it takes one borrow of the record that always reaches
+    /// one and gives nothing; every variable that holds the
+    /// record is ended by a call of it at the end of the variable's
+    /// scope, the last bound first, and before each `Return`, `Break`
+    /// or `Continue` that leaves the scope, where the `Return` gives a
+    /// literal, a zero or a variable of the function that is not
+    /// addressed or borrowed; no variable with a finalizer already that
+    /// was bound later ends in the same place; it is called and named nowhere else; no
+    /// function that holds the record binds a name twice; and the
+    /// program then passes [`check`](Self::check), which holds a value
+    /// with a finalizer to a variable of a function. Otherwise the
+    /// destructor stays a method the program calls.
+    /// [`infer_references`](Self::infer_references) runs this once the
+    /// pointers are references, before [`construct`](Self::construct).
+    pub fn finalize(&mut self) {
+        crate::ended::run(self);
+    }
+
+    /// Makes constructors of the program's initializers
+    /// ([`MemberRole::Initializer`](crate::MemberRole::Initializer)): for
+    /// an initializer whose first parameter is a borrow of its record
+    /// that writes and always reaches one, each variable bound to the
+    /// record's zero and filled by the initializer in the next
+    /// statement, with nothing else of the variable used there, is
+    /// bound to what a new function gives. That function takes the
+    /// initializer's other parameters, binds a variable to the zero,
+    /// runs the initializer on it and returns it, and is a
+    /// [`Constructor`](crate::MemberRole::Constructor) of the record
+    /// named `new` (`new_2`, ... where the record has more). The
+    /// initializer stays a method, which is what fills a value where it
+    /// stands: a field of another record, or a place the caller gives.
+    ///
+    /// A borrow does not outlast the call it is passed to, so the value
+    /// filled is the same wherever it stands. The function moves the
+    /// variable out where the record has a finalizer, which then runs
+    /// for the caller's variable only.
+    /// [`infer_references`](Self::infer_references) runs this once the
+    /// pointers are references. The program must pass
+    /// [`check`](Self::check) before, and passes it after.
+    pub fn construct(&mut self) {
+        crate::constructed::run(self);
     }
 
     fn simplify_bodies(&mut self) {
