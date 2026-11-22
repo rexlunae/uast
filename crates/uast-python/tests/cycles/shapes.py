@@ -214,6 +214,16 @@ def t_namedtuple_type(root):
     P.root = root
     root.extra = P
 
+def t_namedtuple_defaults(root):
+    # A named tuple type whose default holds the type, its `__new__`, a
+    # class deriving from it and the tree.
+    import collections
+    held = [root]
+    P = collections.namedtuple("P", "a b", defaults=(held,))
+    class Q(P): pass
+    held.extend([P, P.__new__, Q])
+    root.extra = held
+
 def t_reduce(root):
     root.extra = functools.reduce(lambda acc, n: acc + [n], root.inner, [])
 

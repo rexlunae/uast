@@ -1,8 +1,8 @@
-//! What a named tuple type has beyond a tuple's members: how its tuples
-//! are made (`__new__`, `_make`), and what subscripting it gives.
+//! What a named tuple type has beyond a tuple's members: its `__new__`,
+//! what subscripting it gives, and the methods of its tuples.
 
-use crate::library::helpers::{Outcome, arg, fail, method};
-use crate::library::named_tuple_arguments::{bound, lacking};
+use crate::library::helpers::{Outcome, fail, method};
+use crate::library::named_tuple_arguments::Signature;
 use crate::library::named_tuple_shape::Shape;
 use crate::library::named_tuples::{make, shape_of};
 use crate::library::python_host::PythonHost;
@@ -17,35 +17,7 @@ pub(crate) fn member(kind: &Value, name: &str) -> Option<Value> {
     match name {
         // `P[int]` means the type itself, as `tuple[int]` does.
         "__class_getitem__" => Some(method(name, kind, |_, kind, _| Ok(kind.clone()))),
-        // `P._make(iterable)`: a tuple of the kind with the iterable's
-        // values as its elements, which must be as many as its fields.
-        "_make" => Some(method(name, kind, |i, kind, a| {
-            let (Value::Native(native), Some(shape)) = (kind, shape_in(kind)) else {
-                return Err(fail(i, ErrorKind::Type, "_make needs a named tuple type"));
-            };
-            if a.get(0, "iterable").is_none() {
-                let name = &shape.name;
-                let message =
-                    format!("{name}._make() missing 1 required positional argument: 'iterable'");
-                return Err(fail(i, ErrorKind::Type, message));
-            }
-            let source = arg(i, &a, 0, "iterable")?;
-            let items = i.elements(&source)?;
-            if items.len() != shape.fields.len() {
-                let (wanted, given) = (shape.fields.len(), items.len());
-                let message = format!("Expected {wanted} arguments, got {given}");
-                return Err(fail(i, ErrorKind::Type, message));
-            }
-            make(i, items, shape, Some(native.clone()))
-        })),
-        _ => None,
-    }
-}
-
-fn shape_in(kind: &Value) -> Option<Rc<Shape>> {
-    match kind {
-        Value::Native(native) => shape_of(native),
-        _ => None,
+        _ => crate::library::named_tuple_methods::of_type(kind, name),
     }
 }
 
@@ -61,6 +33,13 @@ pub(crate) fn new(
     mut a: Arguments,
 ) -> Outcome {
     let name = &shape.name;
+    let signature = Signature {
+        of: name,
+        function: "__new__",
+        taken: 1,
+        names: &shape.fields,
+        defaults,
+    };
     let by_name = a.keywords.iter().position(|(k, _)| &**k == "_cls");
     let class = match (a.positional.is_empty(), by_name) {
         (false, Some(_)) => {
@@ -75,7 +54,7 @@ pub(crate) fn new(
                 let message = format!("{name}.__new__() got an unexpected keyword argument '{k}'");
                 return Err(fail(i, ErrorKind::Type, message));
             }
-            let required = &shape.fields[..shape.fields.len() - defaults.len()];
+            let required = &shape.fields[..shape.fields.len().saturating_sub(defaults.len())];
             let mut missing = vec!["_cls"];
             missing.extend(
                 required
@@ -83,10 +62,10 @@ pub(crate) fn new(
                     .map(|field| &**field)
                     .filter(|field| a.keyword(field).is_none()),
             );
-            return Err(fail(i, ErrorKind::Type, lacking(name, &missing)));
+            return Err(fail(i, ErrorKind::Type, signature.lacking(&missing)));
         }
     };
-    let items = bound(i, shape, defaults, a)?;
+    let items = signature.bind(i, a)?;
     of_class(i, &class, items)
 }
 

@@ -131,6 +131,61 @@ Selfed = namedtuple("Selfed", "self other")
 class OfSelfed(Selfed): pass
 say("a field called self", lambda: (Selfed(1, 2), Selfed(self=1, other=2), Selfed(1, 2)._replace(self=3), OfSelfed(1, 2)._replace(self=4), Selfed(1, 2).self))
 
+# A tuple that another type's `__new__` made of a type may have fewer or
+# more values than the type has fields. What reads it goes as far as both
+# go, `_replace` makes it anew through `_make`, which refuses a count that
+# is not the fields', and it cannot be shown. The methods are functions
+# written in Python, and take and refuse their arguments as those do.
+One = namedtuple("One", "x")
+Two = namedtuple("Two", "x y")
+Three = namedtuple("Three", "x y z", defaults=(7,))
+class OfTwo(Two): pass
+for label, made in (("type", Two), ("class", OfTwo)):
+    short = One.__new__(made, 1)
+    long = Three.__new__(made, 1, 2, 3)
+    whole = made(1, 2)
+    say(label + ", too few", lambda: (len(short), tuple(short), short.x, short._fields, short == (1,), short._asdict(), type(short) is made))
+    say(label + ", too few, replaced", lambda: short._replace(y=2))
+    say(label + ", too few, replaced by nothing", lambda: short._replace())
+    say(label + ", too few, a name unknown", lambda: short._replace(q=2))
+    say(label + ", too few, shown", lambda: repr(short))
+    say(label + ", too few, as text", lambda: "%s" % (short,))
+    say(label + ", too many", lambda: (len(long), tuple(long), long.x, long.y, long._asdict(), long._replace(y=5), long._replace()))
+    say(label + ", too many, shown", lambda: str(long))
+    say(label + ", replaced", lambda: (whole._replace(y=3), whole._replace(), made._replace(whole, x=0), type(whole._replace(y=3)) is made))
+    say(label + ", replaced by place", lambda: whole._replace(3))
+    say(label + ", replaced by two places", lambda: whole._replace(3, 4))
+    say(label + ", replaced, a name unknown", lambda: whole._replace(q=3))
+    say(label + ", replaced, two names unknown", lambda: whole._replace(q=3, y=0, r=4))
+    say(label + ", replaced, no tuple", lambda: made._replace())
+    say(label + ", replaced, the tuple by name", lambda: made._replace(self=whole))
+    say(label + ", replaced, a plain tuple", lambda: made._replace((1, 2), y=3))
+    say(label + ", made of one more", lambda: made._make([1, 2], 3))
+    say(label + ", made of a name unknown", lambda: made._make([1, 2], more=3))
+    say(label + ", made of both", lambda: made._make([1, 2], 3, more=4))
+    say(label + ", made of values twice", lambda: made._make([1, 2], iterable=[3, 4]))
+    say(label + ", made of only a name unknown", lambda: made._make(more=4))
+    say(label + ", made by name", lambda: (made._make(iterable=[1, 2]), whole._make([3, 4]), whole._field_defaults, whole._fields))
+    def unread():
+        values = iter([1, 2])
+        try:
+            made._make(values, 3)
+        except TypeError:
+            pass
+        return list(values)
+    say(label + ", refused before it is read", unread)
+    say(label + ", as a dict", lambda: (whole._asdict(), made._asdict(whole), made._asdict(self=whole)))
+    say(label + ", as a dict of nothing", lambda: made._asdict())
+    say(label + ", as a dict of more", lambda: whole._asdict(3))
+    say(label + ", as a dict by a name", lambda: whole._asdict(a=3))
+    say(label + ", made of too much and a name unknown", lambda: made.__new__(made, 1, 2, 3, z=4))
+say("another's tuple", lambda: (Two._replace(OfTwo(1, 2), y=3), OfTwo._replace(Two(1, 2), y=3)))
+# A default may hold the type it is a default of.
+holder = []
+Held = namedtuple("Held", "a b", defaults=(holder,))
+holder.append(Held)
+say("a default holding its type", lambda: (Held(1).b is holder, Held(1).b[0] is Held, Held.__new__(Held, 1).b is holder, Held._field_defaults["b"] is holder))
+
 def refused():
     @dataclass
     class Data:

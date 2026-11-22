@@ -146,6 +146,64 @@ made of nothing TypeError Pair._make() missing 1 required positional argument: '
 made of no values TypeError 'int' object is not iterable
 a field called cls (Classed(cls=1), Classed(cls=2), Classed(cls=3), ByHand(cls=4), BySuper(cls=5), Bare(cls=6), Bare(cls=7), 1, 4, Classed(cls=9), Bare(cls=8))
 a field called self (Selfed(self=1, other=2), Selfed(self=1, other=2), Selfed(self=3, other=2), OfSelfed(self=4, other=2), 1)
+type, too few (1, (1,), 1, ('x', 'y'), True, {'x': 1}, True)
+type, too few, replaced TypeError Expected 2 arguments, got 1
+type, too few, replaced by nothing TypeError Expected 2 arguments, got 1
+type, too few, a name unknown TypeError Expected 2 arguments, got 1
+type, too few, shown TypeError not enough arguments for format string
+type, too few, as text TypeError not enough arguments for format string
+type, too many (3, (1, 2, 3), 1, 2, {'x': 1, 'y': 2}, Two(x=1, y=5), Two(x=1, y=2))
+type, too many, shown TypeError not all arguments converted during string formatting
+type, replaced (Two(x=1, y=3), Two(x=1, y=2), Two(x=0, y=2), True)
+type, replaced by place TypeError Two._replace() takes 1 positional argument but 2 were given
+type, replaced by two places TypeError Two._replace() takes 1 positional argument but 3 were given
+type, replaced, a name unknown TypeError Got unexpected field names: ['q']
+type, replaced, two names unknown TypeError Got unexpected field names: ['q', 'r']
+type, replaced, no tuple TypeError Two._replace() missing 1 required positional argument: 'self'
+type, replaced, the tuple by name TypeError Two._replace() missing 1 required positional argument: 'self'
+type, replaced, a plain tuple AttributeError 'tuple' object has no attribute '_make'
+type, made of one more TypeError Two._make() takes 2 positional arguments but 3 were given
+type, made of a name unknown TypeError Two._make() got an unexpected keyword argument 'more'
+type, made of both TypeError Two._make() got an unexpected keyword argument 'more'
+type, made of values twice TypeError Two._make() got multiple values for argument 'iterable'
+type, made of only a name unknown TypeError Two._make() got an unexpected keyword argument 'more'
+type, made by name (Two(x=1, y=2), Two(x=3, y=4), {}, ('x', 'y'))
+type, refused before it is read [1, 2]
+type, as a dict ({'x': 1, 'y': 2}, {'x': 1, 'y': 2}, {'x': 1, 'y': 2})
+type, as a dict of nothing TypeError Two._asdict() missing 1 required positional argument: 'self'
+type, as a dict of more TypeError Two._asdict() takes 1 positional argument but 2 were given
+type, as a dict by a name TypeError Two._asdict() got an unexpected keyword argument 'a'
+type, made of too much and a name unknown TypeError Two.__new__() got an unexpected keyword argument 'z'
+class, too few (1, (1,), 1, ('x', 'y'), True, {'x': 1}, True)
+class, too few, replaced TypeError Expected 2 arguments, got 1
+class, too few, replaced by nothing TypeError Expected 2 arguments, got 1
+class, too few, a name unknown TypeError Expected 2 arguments, got 1
+class, too few, shown TypeError not enough arguments for format string
+class, too few, as text TypeError not enough arguments for format string
+class, too many (3, (1, 2, 3), 1, 2, {'x': 1, 'y': 2}, OfTwo(x=1, y=5), OfTwo(x=1, y=2))
+class, too many, shown TypeError not all arguments converted during string formatting
+class, replaced (OfTwo(x=1, y=3), OfTwo(x=1, y=2), OfTwo(x=0, y=2), True)
+class, replaced by place TypeError Two._replace() takes 1 positional argument but 2 were given
+class, replaced by two places TypeError Two._replace() takes 1 positional argument but 3 were given
+class, replaced, a name unknown TypeError Got unexpected field names: ['q']
+class, replaced, two names unknown TypeError Got unexpected field names: ['q', 'r']
+class, replaced, no tuple TypeError Two._replace() missing 1 required positional argument: 'self'
+class, replaced, the tuple by name TypeError Two._replace() missing 1 required positional argument: 'self'
+class, replaced, a plain tuple AttributeError 'tuple' object has no attribute '_make'
+class, made of one more TypeError Two._make() takes 2 positional arguments but 3 were given
+class, made of a name unknown TypeError Two._make() got an unexpected keyword argument 'more'
+class, made of both TypeError Two._make() got an unexpected keyword argument 'more'
+class, made of values twice TypeError Two._make() got multiple values for argument 'iterable'
+class, made of only a name unknown TypeError Two._make() got an unexpected keyword argument 'more'
+class, made by name (OfTwo(x=1, y=2), OfTwo(x=3, y=4), {}, ('x', 'y'))
+class, refused before it is read [1, 2]
+class, as a dict ({'x': 1, 'y': 2}, {'x': 1, 'y': 2}, {'x': 1, 'y': 2})
+class, as a dict of nothing TypeError Two._asdict() missing 1 required positional argument: 'self'
+class, as a dict of more TypeError Two._asdict() takes 1 positional argument but 2 were given
+class, as a dict by a name TypeError Two._asdict() got an unexpected keyword argument 'a'
+class, made of too much and a name unknown TypeError Two.__new__() got an unexpected keyword argument 'z'
+another's tuple (OfTwo(x=1, y=3), Two(x=1, y=3))
+a default holding its type (True, True, True, True)
 a list as a default ValueError mutable default <class 'list'> for field r is not allowed: use default_factory
 int, shadowed (False, True, True)
 class, shadowed (False, True)
