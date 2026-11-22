@@ -213,6 +213,21 @@ impl Lowerer<'_> {
                 receiver.span,
             ));
         }
+        // A method with the name of one every value has is called by
+        // its path, `I::name(receiver, ..)`: called on a reference that
+        // writes, a method that reads would be Rust's own, which takes
+        // the reference as it stands.
+        let name = identifier(&called.name)?;
+        if EVERY_VALUE_HAS.contains(&name.as_str()) {
+            let of = self.names.types[interface.0 as usize]
+                .as_deref()
+                .context("an interface without a name")?;
+            let mut passed = vec![self.expression(receiver)?];
+            for a in rest {
+                passed.push(self.argument(a)?);
+            }
+            return Ok(call(scoped(&[of, &name]), passed));
+        }
         let on = match &receiver.kind {
             K::Name(n) if self.global(n).is_none() => self.local(n)?,
             // Lent on from another reference: called on that one.
@@ -240,7 +255,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|a| self.argument(a))
             .collect::<Result<Vec<_>>>()?;
-        Ok(method(on, &identifier(&called.name)?, rest))
+        Ok(method(on, &name, rest))
     }
 }
 

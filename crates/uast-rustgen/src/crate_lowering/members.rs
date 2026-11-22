@@ -3,7 +3,7 @@
 //! there, with `&self` or `&mut self` for a first parameter that is a
 //! borrow of the record used as nothing else.
 use super::*;
-use uast_semantic::{Hold, MemberRole, Place, Projection};
+use uast_semantic::{Hold, MemberRole, Place, Projection, TypeId};
 
 /// Whether `place` leaves the variable `name` as it is: it is not the
 /// variable itself, only what the variable reaches.
@@ -105,6 +105,43 @@ fn kept(body: &[Statement], name: &str) -> bool {
     })
 }
 
+/// The members whose name Rust may take for another method where the
+/// call is written `value.name(..)`: a method every value has
+/// ([`EVERY_VALUE_HAS`]), or a method of an interface the member's record
+/// implements that is another function's. Rust looks for a method by how
+/// much of the value it borrows before it looks at whose it is, so a
+/// `trait`'s `&self` method is taken before the record's own `&mut self`
+/// one of the same name. Each of these is called by its path,
+/// `T::name(value, ..)`.
+pub(crate) fn called_by_path(program: &Program) -> Result<HashSet<&str>> {
+    // For each record, the functions that are the methods of each name
+    // in the interfaces it implements.
+    let mut methods: HashMap<TypeId, HashMap<String, Vec<&str>>> = HashMap::new();
+    for implementation in &program.implementations {
+        let Some(named) = program.interface(ValueType::Aggregate(implementation.interface)) else {
+            continue;
+        };
+        let of = methods.entry(implementation.of).or_default();
+        for (method, function) in named.iter().zip(&implementation.functions) {
+            of.entry(identifier(&method.name)?)
+                .or_default()
+                .push(function.as_str());
+        }
+    }
+    let mut by_path = HashSet::new();
+    for member in &program.members {
+        let name = identifier(&member.name)?;
+        let another = methods
+            .get(&member.of)
+            .and_then(|of| of.get(&name))
+            .is_some_and(|functions| functions.iter().any(|f| *f != member.function));
+        if another || EVERY_VALUE_HAS.contains(&name.as_str()) {
+            by_path.insert(member.function.as_str());
+        }
+    }
+    Ok(by_path)
+}
+
 impl Lowerer<'_> {
     /// Whether the first parameter of `f` is written `&self` or `&mut
     /// self`: `f` is a method of a record, the parameter is a borrow of
@@ -178,14 +215,15 @@ impl Lowerer<'_> {
     /// A call of a method on what its first argument borrows:
     /// `place.name(rest)`, where the method takes `self` and the argument
     /// is a borrow of a place or a variable that holds one. `rest` is
-    /// the other arguments, lowered.
+    /// the other arguments, lowered. Nothing where the method is called
+    /// by its path.
     pub(crate) fn method_call(
         &self,
         function: &str,
         receiver: &Expression,
         rest: Vec<S>,
     ) -> Result<Option<S>> {
-        if !self.receivers.contains(function) {
+        if !self.receivers.contains(function) || self.by_path.contains(function) {
             return Ok(None);
         }
         let on = match &receiver.kind {
@@ -239,7 +277,7 @@ impl Lowerer<'_> {
             .clone()
             .context("a member's record has a name")?;
         let this = S::leaf("self", "self");
-        let mut run = if self.receivers.contains(finalizer) {
+        let mut run = if self.receivers.contains(finalizer) && !self.by_path.contains(finalizer) {
             method(this, &identifier(&self.members[finalizer].name)?, vec![])
         } else {
             call(self.callee(finalizer)?, vec![this])

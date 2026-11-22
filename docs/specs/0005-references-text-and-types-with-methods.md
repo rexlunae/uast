@@ -1081,7 +1081,20 @@ an array.
 | `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
 | `Borrow`, as a reference that may be null, of what a reference `q` that may be null reaches: a record, or the interface where the borrow writes | `q.map(\|lent\| lent as &dyn I)`, `q.as_deref_mut().map(\|lent\| lent as &mut dyn I)`: inside an `Option` Rust makes no `&dyn I` of a `&T`, and lends a `&mut dyn I` on for no shorter than it was made for |
 | call of a method | `receiver.name(..)` |
+| call of a method whose name a value has whatever its type (`into`, `try_into`, `clone`, `clone_from`, `to_owned`, `clone_into`, `as_ref`, `as_mut`, `drop`) | `I::name(receiver, ..)` |
 | call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
+| call of a member whose name is another function's method in a `trait` its record implements, or one a value has whatever its type | `T::name(value, ..)` |
+
+`value.name(..)` is Rust's choice among the methods of that name in
+reach of the value, made by how much of the value each borrows before
+whose it is: a `trait`'s `&self` method is taken before the record's
+own `&mut self` one, and a method of `Into` or `TryInto`, which every
+type implements, before an `&self` method called on a `&mut dyn I`. A
+call is of the function the program names, so where another method of
+the name is in reach it is written by its path (tested,
+`interface_named_alike.cc`: a `const` override `get` beside a member
+`get` that writes, `size` overloaded, and members and methods named
+`into` and `clone`).
 
 A method's parameters are written under their own names in the `trait`
 and in each `impl`. A global of the same name is given another name in
@@ -1348,10 +1361,11 @@ with them a virtual destructor run through such a pointer; references
 to an interface kept in fields, arrays and globals; a member object, an
 element of an array or a global object lent as an interface, none of
 which is shown to hold its number yet; dropping the tag
-field from a record once nothing reads it; a method called by a name
-that matches the member's where a class overloads a virtual function
+field from a record once nothing reads it; a method named as the
+member that implements it where a class overloads a virtual function
 (the trait's methods are numbered in the order of the dispatchers'
-names, the members in the order they were lowered).
+names, the members in the order they were lowered, so `get` of the
+`trait` may be `get_2` of the `impl`; each is called by its own name).
 
 **Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
 protocol and a Rust trait state the interface and the implementations

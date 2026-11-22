@@ -554,6 +554,42 @@ fn a_pointer_given_on_as_the_interface_may_be_null() {
     );
 }
 
+/// A call is of the function the program names, whatever else has the
+/// name where the call is written. `value.name(..)` is Rust's choice
+/// among the methods of that name: one of a `trait` the value's type
+/// implements is taken before the type's own where it borrows less
+/// (`&self` before `&mut self`), and `into` is every type's. A member
+/// with the name of another function's method in a `trait` its class
+/// implements, or of a method every value has, is called by its path,
+/// and so is such a method of the `trait`.
+#[test]
+fn a_member_named_as_another_method_is_called_by_its_path() {
+    let (main, fallbacks) = translated(
+        "interface_named_alike",
+        include_str!("classes/interface_named_alike.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Counter { fn get ( & self ) -> i32 ; fn grow ( & mut self , by : i32 ) ; \
+             fn into ( & self ) -> i32 ; fn size ( & self ) -> i32 ; }",
+            // The overloads that are not the methods' functions.
+            "let mut t__3 : i32 = One :: get ( & mut q__1 ) ;",
+            "One :: size ( & mut q__1 , 5i32 ) ;",
+            // What every value has: `Clone::clone`, `Into::into`.
+            "One :: clone ( & mut q__1 ) ;",
+            "let mut t__5 : i32 = One :: into ( & q__1 ) ;",
+            "let mut t__2 : i32 = Counter :: into ( & * c__1 ) ;",
+            // A method called as one where it is the only one of its
+            // name.
+            "c__1 . grow ( 1i32 ) ;",
+            "c__1 . get ( )",
+            "c__1 . size ( )",
+        ],
+    );
+}
+
 /// A base whose destructor does nothing is still an interface: an
 /// object of a derived class has nothing of the base to destroy, and
 /// its own destructor is its method.

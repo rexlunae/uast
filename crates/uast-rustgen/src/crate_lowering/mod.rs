@@ -58,6 +58,27 @@ pub fn identifier(name: &str) -> Result<String> {
     })
 }
 
+/// The names of the methods a value has in Rust whatever its type is,
+/// from the traits that are in scope everywhere: `Into` and `TryInto`,
+/// which every type implements; `Clone` and `ToOwned`, which the records
+/// this lowering writes do, and a `Box` of one; `AsRef` and `AsMut`,
+/// which a `Box` does; and `Drop`, which a record with a finalizer does.
+/// `value.name(..)` with one of these names may be Rust's method and not
+/// the program's (it is, where Rust's takes the value as it stands or
+/// borrows less of it), so a function of the program with such a name is
+/// called by its path.
+pub(crate) const EVERY_VALUE_HAS: [&str; 9] = [
+    "into",
+    "try_into",
+    "clone",
+    "clone_from",
+    "to_owned",
+    "clone_into",
+    "as_ref",
+    "as_mut",
+    "drop",
+];
+
 pub(crate) fn tok(text: &str) -> S {
     S::token(text)
 }
@@ -491,6 +512,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             .map(|m| (m.function.as_str(), m))
             .collect(),
         receivers: HashSet::new(),
+        by_path: members::called_by_path(program)?,
         receiver: None,
     };
     let binary = shape.entry.is_some();

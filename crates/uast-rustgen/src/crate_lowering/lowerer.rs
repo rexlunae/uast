@@ -31,6 +31,11 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) members: HashMap<&'a str, &'a uast_semantic::Member>,
     /// The methods whose first parameter is written `self`.
     pub(crate) receivers: HashSet<String>,
+    /// The members that `value.name(..)` may not call, another method
+    /// of the name being in reach of the value
+    /// ([`called_by_path`](super::members::called_by_path)): each is called as
+    /// `T::name(value, ..)`.
+    pub(crate) by_path: HashSet<&'a str>,
     /// The name of the parameter written `self` in the function being
     /// lowered.
     pub(crate) receiver: Option<String>,
