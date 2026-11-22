@@ -37,8 +37,12 @@ impl ProgramLowering<'_> {
         if let Some(known) = self.records.get(&key) {
             return *known;
         }
-        // A class that contains itself is no record.
+        // A class that contains itself is no record, nor one a lowering
+        // with it kept could not lower so.
         self.records.insert(key, None);
+        if self.unkept.contains(&key) {
+            return None;
+        }
         let made = self.make_record(t, def);
         self.records.insert(key, made);
         made

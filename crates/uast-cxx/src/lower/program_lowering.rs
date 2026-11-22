@@ -10,6 +10,10 @@ use crate::sema::{Builtin, EntityId, EntityKind, Env, Sema, Type, TypeId};
 
 type Result<T> = std::result::Result<T, LowerError>;
 
+/// Classes a lowering found it cannot lower as records, each by its
+/// unit and definition and with why, shared with the lowering's caller.
+pub(crate) type Declining = std::rc::Rc<std::cell::RefCell<Vec<((usize, EntityId), String)>>>;
+
 /// The program being lowered: the functions lowered so far, those called
 /// and still to lower, and the types and globals they use.
 ///
@@ -95,6 +99,15 @@ pub(crate) struct ProgramLowering<'s> {
     /// The interface each class is stated as where classes are kept, by
     /// its unit and definition: none for a class that is not one.
     pub(crate) interfaces: HashMap<(usize, EntityId), Option<ValueType>>,
+    /// The classes not kept as records, though they could be, by unit
+    /// and definition: those a lowering with them kept found it could
+    /// not lower so ([`declining`](Self::declining)).
+    pub(crate) unkept: HashSet<(usize, EntityId)>,
+    /// The classes kept as records that this lowering found it cannot
+    /// lower so, by unit and definition, each with why: shared with
+    /// the caller, which reads it however the lowering ends and lowers
+    /// again with them not kept.
+    pub(crate) declining: Declining,
     /// The names of the program's records and interfaces.
     pub(crate) type_names: HashSet<String>,
     /// For each spelling of a class as an identifier, the number put
@@ -144,6 +157,8 @@ impl<'s> ProgramLowering<'s> {
             typed: false,
             records: HashMap::new(),
             interfaces: HashMap::new(),
+            unkept: HashSet::new(),
+            declining: Default::default(),
             type_names: HashSet::new(),
             type_numbers: HashMap::new(),
             implementing: BTreeMap::new(),
@@ -213,6 +228,7 @@ impl<'s> ProgramLowering<'s> {
         Ok(Lowered {
             program: self.program,
             entry,
+            declined: vec![],
         })
     }
 

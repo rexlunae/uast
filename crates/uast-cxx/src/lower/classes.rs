@@ -1082,10 +1082,10 @@ impl Body<'_, '_> {
     /// [`initialize_named_base`](Self::initialize_named_base) reads it.
     fn evaluate_interface_base(
         &mut self,
+        def: EntityId,
         bdef: EntityId,
         b: TypeId,
         init: Init,
-        init_at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let element = self
@@ -1094,14 +1094,14 @@ impl Body<'_, '_> {
             .position(|(d, ..)| *d == bdef)
             .map(|i| self.base_elements.remove(i));
         let Some((_, ctx, locals)) = element else {
-            return self.evaluate_interface_initializer(b, init, init_at, out);
+            return self.evaluate_interface_initializer(def, b, init, out);
         };
         let saved = std::mem::replace(&mut self.ctx, ctx);
         self.scopes.push(super::Scope {
             locals,
             ..super::Scope::default()
         });
-        let made = self.evaluate_interface_initializer(b, init, init_at, out);
+        let made = self.evaluate_interface_initializer(def, b, init, out);
         self.scopes.pop();
         self.ctx = saved;
         made
@@ -1116,12 +1116,14 @@ impl Body<'_, '_> {
     /// given bare or as the one item of a braced list, which the
     /// constructor's reference is then bound to. An initializer that
     /// would run anything else (a conversion function of another
-    /// class) is not lowered.
+    /// class) leaves the class `def` as bytes: the lowering says so
+    /// (`ProgramLowering::declining`), and its caller
+    /// lowers the program again with the class not kept.
     fn evaluate_interface_initializer(
         &mut self,
+        def: EntityId,
         b: TypeId,
         init: Init,
-        at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let mark = self.temporaries.len();
@@ -1146,11 +1148,19 @@ impl Body<'_, '_> {
         match args.as_slice() {
             [] => {}
             [Operand::Object(_, from, _)] if self.base_path(*from, base).is_some() => {}
+            // The class is not lowered as a record: the lowering goes on,
+            // and its caller lowers again with the class left as bytes.
             _ => {
-                return Err(LowerError::at(
-                    at,
-                    "a base kept as an interface is initialized from what is no object of it",
-                ));
+                let class = self.p.sema.type_of_entity(def);
+                let why = format!(
+                    "`{}` stays bytes: its base `{}`, stated as an interface, is initialized \
+                     from what is no object of it, by a conversion that runs where the base \
+                     is made",
+                    self.p.sema.spelling(class),
+                    self.p.sema.spelling(base),
+                );
+                let key = (self.p.unit, def);
+                self.p.declining.borrow_mut().push((key, why));
             }
         }
         self.end_temporaries(mark, out)
@@ -1222,7 +1232,7 @@ impl Body<'_, '_> {
             // tag, which the object's own is written over next. What its
             // initializer evaluates still runs.
             if implements {
-                self.evaluate_interface_base(bdef, b, init, init_at, out)?;
+                self.evaluate_interface_base(def, bdef, b, init, out)?;
                 continue;
             }
             // A base made where the object's tag is overwrites it: what

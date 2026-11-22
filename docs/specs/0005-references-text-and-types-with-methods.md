@@ -1386,8 +1386,13 @@ runs, as one full-expression: the base is made from nothing, or copied
 or moved from an object of the class or of one derived from it, given
 bare or as the one item of a braced list, which the copy's reference is
 bound to (tested, `interface_base_initialized.cc` and
-`interface_base_braced.cc`); an initializer that would run anything
-else is an error with the classes kept. `Claims::targets` says a pointer or reference to the base
+`interface_base_braced.cc`). An initializer that would run anything
+else (a conversion function of another class) leaves the class as
+bytes, with the lowering's own dispatch, as a class that is no record
+is: the lowering finds it, states it with why in `Lowered::declined`,
+and lowers the program again with that class not kept, so that its
+base is made as it is without the classes kept (tested,
+`an_interface_base_made_by_a_conversion_leaves_the_class_bytes`). `Claims::targets` says a pointer or reference to the base
 reaches the interface; the lowering's dispatcher for each virtual
 function of the base is stated as a dispatcher of the interface, and
 the one for a virtual function called on the derived class as a

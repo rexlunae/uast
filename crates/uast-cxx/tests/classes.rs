@@ -137,7 +137,8 @@ fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
 
 /// Lowers `source` with its classes kept, checks that it runs as the C++
 /// compiler's build does at every stage, and gives the Rust it compiles
-/// to with what stayed an address, each as its report.
+/// to with what the lowering left as bytes and what stayed an address,
+/// each as its report.
 fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     let expected = built(name, source);
     let mut files = Memory(HashMap::from([(
@@ -169,7 +170,13 @@ fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     );
     let (status, main) = compiled(&program, &lowered.entry, name);
     assert_eq!(status, expected, "{name} as Rust: {main}");
-    (main, fallbacks.iter().map(ToString::to_string).collect())
+    let reports = lowered
+        .declined
+        .iter()
+        .cloned()
+        .chain(fallbacks.iter().map(ToString::to_string))
+        .collect();
+    (main, reports)
 }
 
 fn has(main: &str, expected: &[&str]) {
@@ -1842,39 +1849,38 @@ fn an_interface_base_is_copied_from_an_object_in_braces() {
 }
 
 /// An initializer of an interface base that would run more than its
-/// arguments, a conversion function of another class, is not lowered
-/// with the classes kept: it is an error, and nothing is dropped.
+/// arguments, a conversion function of another class, leaves the class
+/// as bytes, with the lowering's own dispatch, and the lowering says so:
+/// the base is then made as it is without the classes kept, by the
+/// conversion. The rest of the program keeps its classes.
 #[test]
-fn an_interface_base_made_by_a_conversion_is_an_error() {
-    let source = "struct Shape { virtual int area() const = 0; };\n\
-                  static int asked = 0;\n\
-                  struct Other {\n    const Shape* shape;\n\
-                  \x20   operator const Shape&() const { asked++; return *shape; }\n};\n\
-                  struct Square : Shape {\n    int side;\n    Square(int s) : side(s) {}\n\
-                  \x20   Square(const Other& o) : Shape(o), side(1) {}\n\
-                  \x20   int area() const override { return side; }\n};\n\
-                  int main() { Square a(3); Other o{&a}; Square b(o); return b.area() + asked; }\n";
-    assert_eq!(built("interface_converted", source), 2);
-    let mut files = Memory(HashMap::from([(
-        PathBuf::from("main.cc"),
-        source.to_string(),
-    )]));
-    let config = Config {
-        cplusplus: true,
-        ..Default::default()
-    };
-    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
-    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
-    let mut sema = uast_cxx::sema::Sema::new(unit);
-    let Err(error) = uast_cxx::lower::lower_classes(&mut sema, "main") else {
-        panic!("not lowered");
-    };
-    assert!(
-        error
-            .message
-            .contains("a base kept as an interface is initialized from what is no object of it"),
-        "{}",
-        error.message
+fn an_interface_base_made_by_a_conversion_leaves_the_class_bytes() {
+    let (main, reports) = translated(
+        "interface_converted",
+        "struct Shape { virtual int area() const = 0; };\n\
+         static int asked = 0;\n\
+         struct Other {\n    const Shape* shape;\n\
+         \x20   operator const Shape&() const { asked++; return *shape; }\n};\n\
+         struct Square : Shape {\n    int side;\n    Square(int s) : side(s) {}\n\
+         \x20   Square(const Other& o) : Shape(o), side(1) {}\n\
+         \x20   int area() const override { return side; }\n};\n\
+         struct Pair { int a; int b; };\n\
+         static int sum(const Pair& p) { return p.a + p.b; }\n\
+         int main() { Square a(3); Other o{&a}; Square b(o); Pair p{1, 2}; \
+         return b.area() + asked + sum(p) - 3; }\n",
+    );
+    assert_eq!(
+        reports.first().map(String::as_str),
+        Some(
+            "`Square` stays bytes: its base `Shape`, stated as an interface, is initialized \
+             from what is no object of it, by a conversion that runs where the base is made"
+        ),
+        "{reports:?}"
+    );
+    assert!(!main.contains("pub struct Square"), "{main}");
+    has(
+        &main,
+        &["pub struct Pair {", "fn sum ( mut p__1 : & Pair ) -> i32"],
     );
 }
 

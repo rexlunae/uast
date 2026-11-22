@@ -89,6 +89,7 @@ use pending_kind::PendingKind;
 use pointer_operator::PointerOperator;
 use program_lowering::ProgramLowering;
 use scope::Scope;
+use std::collections::HashSet;
 use storage::Storage;
 
 /// Lowers the program whose entry is the function named `entry` at
@@ -108,9 +109,29 @@ pub fn lower(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
 /// `main` is given another name (`cxx_main`), which the entry returned
 /// is when it was `main`.
 pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
-    let mut lowering = ProgramLowering::new(vec![sema]);
-    lowering.typed = true;
-    let mut lowered = lowering.run(entry)?;
+    // A class the lowering finds it cannot lower as a record is left as
+    // bytes, and the program lowered again: each round leaves one more
+    // as bytes, or ends.
+    let mut unkept = HashSet::new();
+    let mut declined = vec![];
+    let mut lowered = loop {
+        let mut lowering = ProgramLowering::new(vec![&mut *sema]);
+        lowering.typed = true;
+        lowering.unkept = unkept.clone();
+        let declining = std::rc::Rc::clone(&lowering.declining);
+        let ran = lowering.run(entry);
+        let mut more = false;
+        for (class, why) in declining.take() {
+            if unkept.insert(class) {
+                declined.push(why);
+                more = true;
+            }
+        }
+        if !more {
+            break ran?;
+        }
+    };
+    lowered.declined = declined;
     // Each address taken where it is used has a name, which
     // `infer_references` follows.
     lowered.program.bind_addresses();
