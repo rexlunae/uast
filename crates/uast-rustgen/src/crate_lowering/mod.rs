@@ -169,6 +169,8 @@ pub(crate) fn operand(e: S) -> S {
             | "type_cast_expression"
             | "unsafe_block"
             | "block"
+            // A struct written out is no operand where a condition is.
+            | "struct_expression"
     ) {
         paren(e)
     } else {

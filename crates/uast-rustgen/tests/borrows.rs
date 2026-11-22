@@ -3719,6 +3719,39 @@ fn members_are_written_with_their_type() {
     let (status, main) = compiled(&plain, "members_plain");
     assert_eq!(status, 27, "{main}");
     assert!(!main.contains("impl "), "{main}");
+
+    // A field of the zero of a record with members, read where a
+    // condition is: the zero, written out, is in parentheses there.
+    let mut zeroed = program.clone();
+    let counter = ValueType::Aggregate(TypeId(0));
+    let run = zeroed
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .expect("run");
+    run.body.insert(
+        0,
+        Statement::If {
+            condition: binary(
+                BinaryOp::Equal,
+                e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Zero(counter))),
+                    field: "count".into(),
+                }),
+                int(0, 32),
+            ),
+            then_body: vec![],
+            else_body: vec![ret(int(1, 32))],
+        },
+    );
+    zeroed.check().expect("checks with the zero read");
+    assert_eq!(evaluated(&zeroed), 27);
+    let (status, main) = compiled(&zeroed, "members_zero_read");
+    assert_eq!(status, 27, "{main}");
+    assert!(
+        main.contains("if ( counter { count : 0i32 , step : 0i32 } ) . count == 0i32 {"),
+        "{main}"
+    );
 }
 
 /// A method stated to give a value its first state makes a constructor:
