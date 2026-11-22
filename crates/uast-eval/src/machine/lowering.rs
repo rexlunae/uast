@@ -124,7 +124,8 @@ impl Lowering {
                 value: call(O::Alloc, vec![int(size), int(align)], g.span),
                 span: g.span,
             });
-            let variable = match Scalar::of(g.value_type) {
+            // A reference is a scalar its block holds, as a number is.
+            let variable = match self.scalar(g.value_type) {
                 Some(_) => Variable::Cell(g.value_type),
                 None => Variable::Value(g.value_type),
             };

@@ -1067,7 +1067,11 @@ every bit an address has, put there by the `Borrow` that made it. A
 `Borrow` of what a reference reaches, as a reference that may reach
 nothing, gives one that reaches nothing where the first does: the
 number is put above an address, not above none.
-Memory holds it in its sixteen bytes. No count of implementations is
+Memory holds it in its sixteen bytes; a global that holds a reference,
+to an interface or not, is read from its block and set through it, as
+one that holds a number is, so that one that reaches nothing tests null
+(tested, `uast-rustgen/tests/interfaces.rs`,
+`a_global_holds_a_reference_that_reaches_nothing`). No count of implementations is
 taken for another: the number has the 63 bits the evaluator's integers
 leave above an address, more than a list of implementations in memory
 has entries, and a `Borrow` whose number had no room would stop the

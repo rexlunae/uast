@@ -1001,6 +1001,71 @@ fn a_member_named_as_a_method_of_the_simd_prelude_is_called_by_its_path() {
     }
 }
 
+/// A global that holds a reference that may reach nothing is read as
+/// the reference its block holds, and set through it: one that reaches
+/// nothing tests null, as in Rust, where it is an `Option` that is
+/// `None`; for a reference to an interface and to a number alike.
+#[test]
+fn a_global_holds_a_reference_that_reaches_nothing() {
+    const MAYBE_SHAPE: ValueType = ValueType::Reference(TypeId(9));
+    const MAYBE_I32: ValueType = ValueType::Reference(TypeId(10));
+    let mut program = with_shapes();
+    program.types.push(TypeDefinition::Access {
+        target: SHAPE,
+        hold: Hold::Borrowed { mutable: false },
+        nullable: true,
+    });
+    program.types.push(TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Borrowed { mutable: false },
+        nullable: true,
+    });
+    let zero = |ty| e(ExpressionKind::Zero(ty));
+    let global = |n: &str, ty| Global {
+        name: n.into(),
+        value_type: ty,
+        value: zero(ty),
+        span: Span::EMPTY,
+        constant: false,
+    };
+    program.globals = vec![global("g", MAYBE_SHAPE), global("h", MAYBE_I32)];
+    let counted = |n: &str, ty| Statement::If {
+        condition: binary(BinaryOp::Equal, name(n), zero(ty)),
+        then_body: vec![Statement::Assign {
+            name: "found".into(),
+            value: add(name("found"), int(1)),
+            span: Span::EMPTY,
+        }],
+        else_body: vec![],
+    };
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .expect("run");
+    run.body = vec![
+        bind("found", I32, int(0)),
+        counted("g", MAYBE_SHAPE),
+        Statement::Assign {
+            name: "h".into(),
+            value: zero(MAYBE_I32),
+            span: Span::EMPTY,
+        },
+        counted("h", MAYBE_I32),
+        ret(name("found")),
+    ];
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 2);
+    let (status, main) = compiled(&program, "null_globals");
+    assert_eq!(status, 2, "{main}");
+    for expected in [
+        "static mut g : Option < & dyn shape > = None ;",
+        "static mut h : Option < & i32 > = None ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
 /// No record or interface of the program hides a name Rust's prelude
 /// gives every module, which the Rust written out names things by: an
 /// interface named `Drop` beside a record whose finalizer is an `impl`
