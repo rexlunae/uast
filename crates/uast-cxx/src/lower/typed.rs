@@ -125,14 +125,14 @@ impl ProgramLowering<'_> {
             return None;
         }
         if let Some(interface) = interface {
-            self.implemented.insert((self.unit, def));
-            self.implementing.push(Implementing {
-                unit: self.unit,
-                definition: def,
-                record: id,
-                interface,
-                field: tag,
-            });
+            self.implementing.insert(
+                (self.unit, def),
+                Implementing {
+                    record: id,
+                    interface,
+                    field: tag,
+                },
+            );
         }
         Some(record)
     }
@@ -247,7 +247,7 @@ impl ProgramLowering<'_> {
     pub(crate) fn implements(&mut self, def: EntityId) -> bool {
         let class = self.sema.type_of_entity(def);
         let unit = self.unit;
-        self.record(class).is_some() && self.implemented.contains(&(unit, def))
+        self.record(class).is_some() && self.implementing.contains_key(&(unit, def))
     }
 
     /// States, where classes are kept, which of the dispatchers `made`
@@ -288,7 +288,7 @@ impl ProgramLowering<'_> {
                     let implements = p
                         .sema
                         .definition(class)
-                        .is_some_and(|def| p.implemented.contains(&(p.unit, def)));
+                        .is_some_and(|def| p.implementing.contains_key(&(p.unit, def)));
                     let class = p.sema.type_of_entity(class);
                     let of = match p.interface(class) {
                         Some(interface) => Some(interface),
@@ -334,10 +334,8 @@ impl ProgramLowering<'_> {
                 whole.insert((t.unit, t.complete), at);
             }
         }
-        for implementing in &self.implementing {
-            let tag = whole
-                .get(&(implementing.unit, implementing.definition))
-                .copied();
+        for (class, implementing) in &self.implementing {
+            let tag = whole.get(class).copied();
             if let Some(tag) = tag {
                 self.program.claims.tagged.insert(
                     implementing.record,

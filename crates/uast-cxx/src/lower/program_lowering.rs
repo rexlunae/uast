@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use uast_core::Span;
@@ -97,9 +97,7 @@ pub(crate) struct ProgramLowering<'s> {
     /// The classes kept as records that implement an interface: each
     /// by its unit and definition, with its record, the interface and
     /// the field its tag is in.
-    pub(crate) implementing: Vec<super::implementing::Implementing>,
-    /// The unit and definition of each class in `implementing`.
-    pub(crate) implemented: HashSet<(usize, EntityId)>,
+    pub(crate) implementing: BTreeMap<(usize, EntityId), super::implementing::Implementing>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -139,8 +137,7 @@ impl<'s> ProgramLowering<'s> {
             typed: false,
             records: HashMap::new(),
             interfaces: HashMap::new(),
-            implementing: vec![],
-            implemented: HashSet::new(),
+            implementing: BTreeMap::new(),
             function_names: HashMap::new(),
         }
     }
