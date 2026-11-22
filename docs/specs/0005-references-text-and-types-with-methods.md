@@ -925,8 +925,10 @@ it); no variable that has a finalizer already and was bound later ends
 in the same place (it would then end first, where it ended after); it
 is called and named nowhere else; no function that holds the record
 binds a name twice; and the program then passes the checker's rules
-for a value with a finalizer. Otherwise it stays a method the program
-calls, and the program is as it was. The destructors are tried in the
+for a value with a finalizer. A variable holds the record where its
+`Let` states it, or, stating no type, binds a call of a function or of
+an interface method that gives it (`Program::returns`). Otherwise it
+stays a method the program calls, and the program is as it was. The destructors are tried in the
 order of the members, again until a round makes no finalizer, since
 one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
 whose constructor for a record with a finalizer moves its variable out.
@@ -1065,7 +1067,14 @@ has entries, and a `Borrow` whose number had no room would stop the
 program where it ran (`interfaces::mark`). Before the program runs,
 each method is written out as a function of its name that calls the
 implementing function for that number on the address (`uast-eval`,
-beside the pass that writes out finalizers). A reference with no such
+beside the pass that writes out finalizers, which reads what a call of
+a method gives as it reads a function's, so that a value with a
+finalizer a method gives is ended where the variable bound to it ends,
+stated or not: tested, `uast-rustgen/tests/interfaces.rs`,
+`a_value_a_method_gives_is_held_as_a_function_s_is`, which also has a
+destructor left one where a function binds its record from a method
+and does not end it there, or ends it before what a method gave
+another). A reference with no such
 number calls nothing and stops the program, as reading through a null
 reference does. Tested by `uast-eval/tests/interfaces.rs`, with 65,537
 implementations, the last two lent, passed, and held in a record and in

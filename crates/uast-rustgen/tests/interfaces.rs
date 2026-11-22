@@ -627,3 +627,203 @@ fn interfaces_are_held_to_what_is_stated() {
         assert!(errors.contains(expected), "`{expected}` not in: {errors}");
     }
 }
+
+/// A program in which a method gives a record that has a destructor:
+/// `maker` (`make`, giving a `token`, and `other`, giving an `other`)
+/// implemented by `factory`. `token_end` and `other_end` each put their
+/// digit after those of `counter`; `other_end` is `other`'s finalizer,
+/// and `token_end` is `token`'s, as `role`. Where not `ordered`, `held`
+/// binds the token a method gives, with no type stated, and ends it
+/// nowhere: `run` gives the digits of `counter` and then 1. Where
+/// `ordered`, `held` binds a token written out, then the `other` a
+/// method gives, with no type stated, and ends the token before the
+/// other ends: `run` gives the digits of `counter`.
+fn with_makers(role: MemberRole, ordered: bool) -> Program {
+    const MAKER: ValueType = ValueType::Aggregate(TypeId(0));
+    const FACTORY: ValueType = ValueType::Aggregate(TypeId(1));
+    const TOKEN: ValueType = ValueType::Aggregate(TypeId(2));
+    const OTHER: ValueType = ValueType::Aggregate(TypeId(3));
+    const MAKER_READS: ValueType = ValueType::Reference(TypeId(4));
+    const FACTORY_READS: ValueType = ValueType::Reference(TypeId(5));
+    const TOKEN_WRITES: ValueType = ValueType::Reference(TypeId(6));
+    const OTHER_WRITES: ValueType = ValueType::Reference(TypeId(7));
+    let untyped = |n: &str, value: Expression| Statement::Let {
+        name: n.into(),
+        value_type: None,
+        value,
+        span: Span::EMPTY,
+    };
+    let digit = |n: i64| Statement::Assign {
+        name: "counter".into(),
+        value: add(binary(BinaryOp::Multiply, name("counter"), int(10)), int(n)),
+        span: Span::EMPTY,
+    };
+    let held = if ordered {
+        vec![
+            bind("a", TOKEN, made(TOKEN, &[("id", 1)])),
+            untyped(
+                "b",
+                call(
+                    "maker_other",
+                    vec![lend("m", vec![Projection::Target], MAKER_READS)],
+                ),
+            ),
+            Statement::Evaluate {
+                value: call("token_end", vec![lend("a", vec![], TOKEN_WRITES)]),
+            },
+            ret(int(0)),
+        ]
+    } else {
+        vec![
+            untyped(
+                "t",
+                call(
+                    "maker_make",
+                    vec![lend("m", vec![Projection::Target], MAKER_READS)],
+                ),
+            ),
+            ret(e(ExpressionKind::Field {
+                value: Box::new(name("t")),
+                field: "id".into(),
+            })),
+        ]
+    };
+    let method = |n: &str, returns| InterfaceMethod {
+        name: n.into(),
+        function: format!("maker_{n}"),
+        parameters: parameters(&[("m", MAKER_READS)]),
+        return_type: returns,
+    };
+    let member = |of: u32, function: &str, n: &str, role| Member {
+        of: TypeId(of),
+        function: function.into(),
+        name: n.into(),
+        role,
+    };
+    Program {
+        types: vec![
+            TypeDefinition::Interface {
+                name: "maker".into(),
+                methods: vec![method("make", TOKEN), method("other", OTHER)],
+                span: Span::EMPTY,
+            },
+            record("factory", &["n"]),
+            record("token", &["id"]),
+            record("other", &["id"]),
+            access(MAKER, false),
+            access(FACTORY, false),
+            access(TOKEN, true),
+            access(OTHER, true),
+        ],
+        globals: vec![Global {
+            name: "counter".into(),
+            value_type: I32,
+            value: int(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            function(
+                "factory_make",
+                &[("f", FACTORY_READS)],
+                TOKEN,
+                vec![ret(made(TOKEN, &[("id", 1)]))],
+            ),
+            function(
+                "factory_other",
+                &[("f", FACTORY_READS)],
+                OTHER,
+                vec![ret(made(OTHER, &[("id", 2)]))],
+            ),
+            function(
+                "token_end",
+                &[("t", TOKEN_WRITES)],
+                ValueType::Unit,
+                vec![digit(1)],
+            ),
+            function(
+                "other_end",
+                &[("o", OTHER_WRITES)],
+                ValueType::Unit,
+                vec![digit(2)],
+            ),
+            function("held", &[("m", MAKER_READS)], I32, held),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("f", FACTORY, made(FACTORY, &[("n", 0)])),
+                    bind("r", I32, call("held", vec![lend("f", vec![], MAKER_READS)])),
+                    ret(add(
+                        binary(BinaryOp::Multiply, name("counter"), int(10)),
+                        name("r"),
+                    )),
+                ],
+            ),
+        ],
+        members: vec![
+            member(1, "factory_make", "make", MemberRole::Method),
+            member(1, "factory_other", "other", MemberRole::Method),
+            member(2, "token_end", "end", role),
+            member(3, "other_end", "end", MemberRole::Finalizer),
+        ],
+        implementations: vec![Implementation {
+            interface: TypeId(0),
+            of: TypeId(1),
+            functions: vec!["factory_make".into(), "factory_other".into()],
+        }],
+        ..Program::default()
+    }
+}
+
+/// A value a method gives is held by the variable bound to it, as one a
+/// function gives is, whether or not the `Let` states its type: where
+/// its record has a finalizer, the evaluator runs it where the variable
+/// ends, as Rust drops the value; and a destructor is made a finalizer
+/// only where every variable that holds its record is ended by it, in
+/// order, those bound to what a method gives among them.
+#[test]
+fn a_value_a_method_gives_is_held_as_a_function_s_is() {
+    let role = |program: &Program| {
+        program
+            .members
+            .iter()
+            .find(|m| m.function == "token_end")
+            .map(|m| m.role)
+    };
+    // A finalizer already: the token `held` binds ends with it.
+    let program = with_makers(MemberRole::Finalizer, false);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 11);
+    let (status, main) = compiled(&program, "made_finalized");
+    assert_eq!(status, 11, "{main}");
+    // So does the other bound after a token, first: the token is ended
+    // where `held` calls `token_end`, then by its finalizer.
+    let program = with_makers(MemberRole::Finalizer, true);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 1210);
+    let (status, main) = compiled(&program, "made_finalized_ordered");
+    assert_eq!(status, 1210 & 0xff, "{main}");
+
+    // A destructor not called where `held` holds its record stays one.
+    let mut program = with_makers(MemberRole::Destructor, false);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 1);
+    assert_eq!(program.infer_references(), vec![]);
+    assert_eq!(role(&program), Some(MemberRole::Destructor));
+    assert_eq!(evaluated(&program), 1);
+    let (status, main) = compiled(&program, "made_unended");
+    assert_eq!(status, 1, "{main}");
+
+    // Nor where it ends its record before the other, which a finalizer
+    // would end after.
+    let mut program = with_makers(MemberRole::Destructor, true);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 120);
+    assert_eq!(program.infer_references(), vec![]);
+    assert_eq!(role(&program), Some(MemberRole::Destructor));
+    assert_eq!(evaluated(&program), 120);
+    let (status, main) = compiled(&program, "made_ordered");
+    assert_eq!(status, 120, "{main}");
+}

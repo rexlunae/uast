@@ -73,6 +73,32 @@ impl Program {
             .find(|(_, i)| i.interface == interface && i.of == of)
     }
 
+    /// What a call of each name gives: each function's, declaration's
+    /// and interface method's return type. A `Let` with no type stated
+    /// binds what its call gives.
+    pub fn returns(&self) -> HashMap<String, ValueType> {
+        let mut returns: HashMap<String, ValueType> = self
+            .functions
+            .iter()
+            .map(|f| (f.name.clone(), f.return_type))
+            .chain(
+                self.declarations
+                    .iter()
+                    .map(|d| (d.name.clone(), d.return_type)),
+            )
+            .collect();
+        for definition in &self.types {
+            if let TypeDefinition::Interface { methods, .. } = definition {
+                for method in methods {
+                    returns
+                        .entry(method.function.clone())
+                        .or_insert(method.return_type);
+                }
+            }
+        }
+        returns
+    }
+
     /// The finalizer of the record `of`, when it has one.
     pub fn finalizer(&self, of: crate::TypeId) -> Option<&crate::Member> {
         self.members
@@ -393,16 +419,7 @@ impl Program {
     }
 
     fn simplify_bodies(&mut self) {
-        let returns: HashMap<String, ValueType> = self
-            .functions
-            .iter()
-            .map(|f| (f.name.clone(), f.return_type))
-            .chain(
-                self.declarations
-                    .iter()
-                    .map(|d| (d.name.clone(), d.return_type)),
-            )
-            .collect();
+        let returns = self.returns();
         let globals: std::collections::HashSet<&str> =
             self.globals.iter().map(|g| g.name.as_str()).collect();
         // What makes a value with a finalizer binds a variable whose end

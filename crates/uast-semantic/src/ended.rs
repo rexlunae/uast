@@ -21,7 +21,7 @@ struct Ended<'a> {
     destructor: &'a str,
     /// The records that have a finalizer already.
     finalized: &'a HashSet<TypeId>,
-    /// What each function, defined or declared, returns.
+    /// What a call of each name gives ([`Program::returns`]).
     returns: &'a HashMap<String, ValueType>,
     /// The variables that hold the record or one with a finalizer, by
     /// scope, innermost last: each by its name, and whether it holds

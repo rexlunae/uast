@@ -16,7 +16,9 @@ struct Finalizers {
     /// The finalizer of each record that has one: the function, and the
     /// type of the borrow it takes.
     of: HashMap<TypeId, (String, ValueType)>,
-    /// What each function, defined or declared, returns.
+    /// What a call of each name gives: a function's, defined or
+    /// declared, or an interface method's, whose calls are made calls
+    /// of functions after this.
     returns: HashMap<String, ValueType>,
     /// The variables that hold such records, by scope, innermost last.
     scopes: Vec<Vec<Held>>,
@@ -52,17 +54,7 @@ pub(crate) fn run(program: &mut Program) {
     }
     let mut finalizers = Finalizers {
         of,
-        returns: program
-            .functions
-            .iter()
-            .map(|f| (f.name.clone(), f.return_type))
-            .chain(
-                program
-                    .declarations
-                    .iter()
-                    .map(|d| (d.name.clone(), d.return_type)),
-            )
-            .collect(),
+        returns: program.returns(),
         scopes: vec![],
         loops: vec![],
         returning: ValueType::Unit,
