@@ -137,8 +137,11 @@ impl Body<'_, '_> {
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         let flags = self.p.sema.virtual_flags(def);
+        // A base stated as an interface has a destructor that does
+        // nothing but write its tag, in an object nothing reads again.
+        let implements = self.p.implements(def);
         for (i, b) in bases.into_iter().enumerate().rev() {
-            if !self.needs_cleanup(b) || flags.get(i).copied().unwrap_or(false) {
+            if implements || !self.needs_cleanup(b) || flags.get(i).copied().unwrap_or(false) {
                 continue;
             }
             let bdef = self

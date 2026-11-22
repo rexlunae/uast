@@ -7,18 +7,24 @@
 //! Nothing else about the lowered program changes: members are still
 //! read and written at their offsets.
 use uast_core::Span;
-use uast_semantic::{Field, Function, Member, MemberRole, TypeDefinition, ValueType};
+use uast_semantic::{
+    Dispatcher, Field, Function, Member, MemberRole, Signedness, Tagged, TypeDefinition, ValueType,
+};
 
 use super::body::THIS;
+use super::implementing::Implementing;
 use super::{Pending, PendingKind, ProgramLowering};
 use crate::sema::{EntityId, EntityKind, FunctionKind, Type, TypeId};
-use crate::syntax::RecordKind;
+use crate::syntax::{Definition, RecordKind};
 
 impl ProgramLowering<'_> {
     /// The record a class is held as, when classes are kept and this one
-    /// is plain: it has fields, each a scalar or such a class, no bases,
-    /// no virtual functions and no bit-fields, and the record made of
-    /// its fields lies in memory as the class does.
+    /// is plain: it has fields, each a scalar or such a class, no
+    /// bit-fields, and either no bases and no virtual functions, or one
+    /// base that is an interface ([`interface`](Self::interface)), whose
+    /// functions it overrides; and the record made of its fields (after
+    /// the tag, where it has that base) lies in memory as the class
+    /// does.
     pub(crate) fn record(&mut self, t: TypeId) -> Option<ValueType> {
         if !self.typed {
             return None;
@@ -39,14 +45,21 @@ impl ProgramLowering<'_> {
     fn make_record(&mut self, t: TypeId, def: EntityId) -> Option<ValueType> {
         let layout = self.sema.layout(def)?;
         let class = self.sema.record(def)?.clone();
-        if class.kind == RecordKind::Union
-            || !layout.bases.is_empty()
-            || !layout.virtual_bases.is_empty()
-            || layout.dynamic
-            || layout.empty
-        {
+        if class.kind == RecordKind::Union || !layout.virtual_bases.is_empty() || layout.empty {
             return None;
         }
+        // The interface it implements: its one base, where it lies.
+        let interface = match layout.bases.as_slice() {
+            [] if !layout.dynamic => None,
+            [(base, 0)] if layout.dynamic => {
+                let base = self.sema.type_of_entity(*base);
+                match self.interface(base)? {
+                    ValueType::Aggregate(id) => Some(id),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
         let mut fields = vec![];
         let mut offsets = vec![];
         for m in self.sema.entity(def).children.clone() {
@@ -66,29 +79,26 @@ impl ProgramLowering<'_> {
         if fields.is_empty() {
             return None;
         }
-        // Its name, spelled as an identifier.
-        let mut name: String = self
-            .sema
-            .spelling(t)
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-            name.insert(0, '_');
+        // Where the layout keeps the class's tag: a field of its own,
+        // first, named as no member is.
+        let mut tag = String::from("tag__");
+        while fields.iter().any(|f: &Field| f.name == tag) {
+            tag.push('_');
         }
-        // Two classes may spell alike so (`Box<int>` and `Box_int_`):
-        // each record has a name of its own.
-        let base = name.clone();
-        let mut n = 1;
-        while self
-            .program
-            .types
-            .iter()
-            .any(|d| matches!(d, TypeDefinition::Record { name: other, .. } if *other == name))
-        {
-            n += 1;
-            name = format!("{base}_{n}");
+        if interface.is_some() {
+            offsets.insert(0, (tag.clone(), 0));
+            fields.insert(
+                0,
+                Field {
+                    name: tag.clone(),
+                    value_type: ValueType::Fixed {
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    },
+                },
+            );
         }
+        let name = self.type_name(t);
         let id = uast_semantic::TypeId(self.program.types.len() as u32);
         self.program.types.push(TypeDefinition::Record {
             name,
@@ -110,7 +120,225 @@ impl ProgramLowering<'_> {
             self.program.types.pop();
             return None;
         }
+        if let Some(interface) = interface {
+            self.implementing.push(Implementing {
+                unit: self.unit,
+                definition: def,
+                record: id,
+                interface,
+                field: tag,
+            });
+        }
         Some(record)
+    }
+
+    /// The name of the type `t`, spelled as an identifier, that no
+    /// record or interface of the program has yet.
+    fn type_name(&mut self, t: TypeId) -> String {
+        let mut name: String = self
+            .sema
+            .spelling(t)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            name.insert(0, '_');
+        }
+        // Two classes may spell alike so (`Box<int>` and `Box_int_`):
+        // each has a name of its own.
+        let base = name.clone();
+        let mut n = 1;
+        while self.program.types.iter().any(|d| {
+            matches!(
+                d,
+                TypeDefinition::Record { name: other, .. }
+                | TypeDefinition::Interface { name: other, .. } if *other == name
+            )
+        }) {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        name
+    }
+
+    /// The interface a class is stated as, when classes are kept and
+    /// this one is nothing but functions for the classes derived from
+    /// it to define: it has no bases and no data, and every member of
+    /// it is a virtual function that is pure, but for a destructor that
+    /// does nothing. Its methods are stated
+    /// once the functions that call them are made
+    /// ([`state_dispatch`](Self::state_dispatch)).
+    pub(crate) fn interface(&mut self, t: TypeId) -> Option<ValueType> {
+        if !self.typed {
+            return None;
+        }
+        let r = self.sema.record_of(t)?;
+        let def = self.sema.definition(r)?;
+        let key = (self.unit, def);
+        if let Some(known) = self.interfaces.get(&key) {
+            return *known;
+        }
+        let made = self.make_interface(t, def);
+        self.interfaces.insert(key, made);
+        made
+    }
+
+    fn make_interface(&mut self, t: TypeId, def: EntityId) -> Option<ValueType> {
+        let layout = self.sema.layout(def)?;
+        let class = self.sema.record(def)?.clone();
+        if class.kind == RecordKind::Union
+            || !layout.bases.is_empty()
+            || !layout.virtual_bases.is_empty()
+            || !layout.dynamic
+        {
+            return None;
+        }
+        let mut methods = 0;
+        for m in self.sema.entity(def).children.clone() {
+            match self.sema.entity(m).kind.clone() {
+                // A destructor that does nothing: an object of a class
+                // derived from this one has nothing of it to destroy.
+                EntityKind::Function(f) if f.kind == FunctionKind::Destructor => {
+                    let nothing = match &f.definition {
+                        Definition::Default => true,
+                        Definition::Body(tokens) => tokens.end == tokens.start + 2,
+                        _ => false,
+                    };
+                    if !nothing {
+                        return None;
+                    }
+                }
+                EntityKind::Function(f) => {
+                    let pure = f.kind == FunctionKind::Method
+                        && f.is_virtual
+                        && !f.is_static
+                        && f.parameters.is_none()
+                        && f.definition == Definition::Pure;
+                    if !pure {
+                        return None;
+                    }
+                    methods += 1;
+                }
+                EntityKind::Access(_) => {}
+                _ => return None,
+            }
+        }
+        if methods == 0 {
+            return None;
+        }
+        let name = self.type_name(t);
+        let id = uast_semantic::TypeId(self.program.types.len() as u32);
+        self.program.types.push(TypeDefinition::Interface {
+            name,
+            methods: vec![],
+            span: Span::EMPTY,
+        });
+        Some(ValueType::Aggregate(id))
+    }
+
+    /// Whether the class `def` is kept as a record that implements the
+    /// interface its base is: that base has nothing to make or destroy
+    /// but the tag, which the class's own is written over.
+    pub(crate) fn implements(&mut self, def: EntityId) -> bool {
+        let class = self.sema.type_of_entity(def);
+        let unit = self.unit;
+        self.record(class).is_some()
+            && self
+                .implementing
+                .iter()
+                .any(|i| i.unit == unit && i.definition == def)
+    }
+
+    /// States, where classes are kept, which of the dispatchers `made`
+    /// are methods written out: those of the virtual functions of a
+    /// class stated as an interface; and of each class kept as a record
+    /// that implements an interface and has objects made, the tag they
+    /// hold.
+    pub(crate) fn state_dispatch(&mut self, made: &[Function]) {
+        if !self.typed {
+            return;
+        }
+        for ((unit, f, deleting, name), function) in self.dispatchers.clone().into_iter().zip(made)
+        {
+            if function.name != name {
+                continue;
+            }
+            // The class it is a function of, as an interface or as a
+            // record that implements one, and its name there, when it
+            // is a member function that is no destructor.
+            let stated = self
+                .in_unit(unit, |p| {
+                    let method = matches!(
+                        &p.sema.entity(f).kind,
+                        EntityKind::Function(func) if func.kind == FunctionKind::Method
+                    );
+                    let Some(class) = p.sema.entity(f).parent.filter(|_| method) else {
+                        return Ok(None);
+                    };
+                    let implements = p.implementing.iter().any(|i| {
+                        i.unit == p.unit && Some(i.definition) == p.sema.definition(class)
+                    });
+                    let class = p.sema.type_of_entity(class);
+                    let of = match p.interface(class) {
+                        Some(interface) => Some(interface),
+                        None => p.record(class).filter(|_| implements),
+                    };
+                    // An operator is named as Rust names the operation.
+                    let name = p.sema.entity(f).name.to_string();
+                    let name = match name.strip_prefix("operator").and_then(operator_name) {
+                        Some(word) => word.to_string(),
+                        None => name,
+                    };
+                    Ok(of.map(|of| (of, name)))
+                })
+                .unwrap_or(None);
+            let Some((ValueType::Aggregate(of), base)) = stated.filter(|_| !deleting) else {
+                continue;
+            };
+            if self.program.claims.dispatchers.contains_key(&name) {
+                continue;
+            }
+            // A name of its own among those stated of the same, one
+            // Rust can spell.
+            let spelled = base.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && base.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+            let base = if spelled { base } else { name.clone() };
+            let mut method = base.clone();
+            let mut n = 1;
+            while self
+                .program
+                .claims
+                .dispatchers
+                .values()
+                .any(|d| d.of == of && d.method == method)
+            {
+                n += 1;
+                method = format!("{base}_{n}");
+            }
+            self.program
+                .claims
+                .dispatchers
+                .insert(name, Dispatcher { of, method });
+        }
+        for implementing in &self.implementing {
+            let tag = self.tags.iter().position(|t| {
+                t.unit == implementing.unit
+                    && t.complete == implementing.definition
+                    && t.offset == 0
+                    && t.behaving == implementing.definition
+                    && t.behaving_offset == 0
+            });
+            if let Some(tag) = tag {
+                self.program.claims.tagged.insert(
+                    implementing.record,
+                    Tagged {
+                        interface: implementing.interface,
+                        field: implementing.field.clone(),
+                        tag: tag as u64 + 1,
+                    },
+                );
+            }
+        }
     }
 
     /// The type a part of a record is held as: a scalar, a class kept
@@ -146,7 +374,7 @@ impl ProgramLowering<'_> {
         }
         match self.scalar(t) {
             Some(scalar) => Some(scalar),
-            None => self.record(t),
+            None => self.record(t).or_else(|| self.interface(t)),
         }
     }
 

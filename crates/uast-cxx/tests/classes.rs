@@ -372,3 +372,365 @@ fn the_entry_s_name_is_no_global_s() {
     // The whole of it checks, runs and compiles.
     translated("entry", source);
 }
+
+/// A class of nothing but pure virtual functions is a `trait`, a class
+/// derived from it a `struct` that implements the trait by its
+/// overriders, a pointer or reference to the base `&dyn` (`&mut dyn`
+/// where a function called through it writes), and a virtual call a
+/// method call. The function the lowering wrote to find the overrider
+/// by the object's tag is gone; the tag stays a field the constructor
+/// writes.
+#[test]
+fn a_class_of_pure_virtual_functions_is_a_trait() {
+    let (main, fallbacks) = translated("interface", include_str!("classes/interface.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Square { pub tag__ : u64 , pub side : i32 }",
+            // A method's parameters have the names the class declares.
+            "pub trait Shape { fn area ( & self ) -> i32 ; fn grow ( & mut self , by : i32 ) ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } \
+             fn grow ( & mut self , by : i32 ) { Square :: grow ( self , by ) } }",
+            "impl Shape for Rect { fn area ( & self ) -> i32 { Rect :: area ( self ) } \
+             fn grow ( & mut self , by : i32 ) { Rect :: grow ( self , by ) } }",
+            "fn total ( mut a__1 : & dyn Shape , mut b__2 : & dyn Shape ) -> i32",
+            "a__1 . area ( )",
+            "fn grown ( mut s__1 : & mut dyn Shape , mut by__2 : i32 ) -> i32 { s__1 . grow ( by__2 ) ;",
+            "grown ( & mut q__1 , 1i32 )",
+            "total ( & q__1 , & r__2 )",
+            // A virtual call on an object of a class nothing derives
+            // from is a call of that class's function.
+            "r__2 . area ( )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("virtual_"), "{main}");
+    assert!(!main.contains("* mut u8"), "{main}");
+    // What only the functions written out called is declared no more.
+    assert!(!main.contains("abort"), "{main}");
+}
+
+/// A pointer and a reference bound to an object, a reference passed on
+/// to a function that only reads, and virtual functions of one name:
+/// each overload is a method with a name of its own.
+#[test]
+fn an_interface_is_reached_through_pointers_and_references() {
+    let (main, fallbacks) = translated(
+        "interface_local",
+        include_str!("classes/interface_local.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; fn area_2 ( & self , scale : i32 ) -> i32 ; \
+             fn grow ( & mut self , by : i32 ) ; }",
+            "fn through ( mut s__1 : & mut dyn Shape ) -> i32 { s__1 . grow ( 1i32 ) ; \
+             let mut t__2 : i32 = twice ( & * s__1 ) ;",
+            "fn twice ( mut s__1 : & dyn Shape ) -> i32",
+            "s__1 . area_2 ( 2i32 )",
+            "through ( & mut q__1 )",
+            "through ( & mut d__2 )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A virtual function that takes references and pointers: the method
+/// takes what each overrider takes, a reference to the interface among
+/// them, one that writes where any overrider writes through it.
+#[test]
+fn a_method_takes_references() {
+    let (main, fallbacks) = translated(
+        "interface_passed",
+        include_str!("classes/interface_passed.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; \
+             fn more ( & self , other : & dyn Shape ) -> i32 ; \
+             fn take ( & mut self , from : & dyn Shape , count : & mut i32 ) ; }",
+            "fn more ( & self , mut other__1 : & dyn Shape ) -> i32",
+            // A virtual call on `this` is a call of the class's own.
+            "self . area ( )",
+            "other__1 . area ( )",
+            "fn take ( & mut self , mut from__1 : & dyn Shape , mut count__2 : & mut i32 )",
+            "q__1 . take ( & r__2 , & mut count__3 ) ;",
+            "r__2 . take ( & q__1 , & mut count__3 ) ;",
+            "fn compare ( mut a__1 : & dyn Shape , mut b__2 : & dyn Shape ) -> i32",
+            "a__1 . more ( b__2 )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A pointer to the base that may be null is an `Option` of the
+/// reference: null is `None`, and a virtual call through it, made where
+/// it was found not to be null, is a call on what it holds.
+#[test]
+fn a_pointer_to_an_interface_may_be_null() {
+    let (main, fallbacks) = translated("interface_null", include_str!("classes/interface_null.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "fn maybe ( mut s__1 : Option < & dyn Shape > ) -> i32 { if s__1 . is_some ( ) {",
+            ". area ( )",
+            "fn either ( mut a__1 : & dyn Shape , mut b__2 : Option < & dyn Shape > ) -> i32",
+            "maybe ( Some ( & * a__1 ) )",
+            "maybe ( b__2 )",
+            "either ( & q__1 , None )",
+            "fn bump ( mut s__1 : Option < & mut dyn Shape > , mut by__2 : i32 )",
+            "bump ( Some ( & mut q__1 ) , 1i32 )",
+            "bump ( None , 5i32 )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// A base whose destructor does nothing is still an interface: an
+/// object of a derived class has nothing of the base to destroy, and
+/// its own destructor is its method.
+#[test]
+fn an_interface_may_have_a_destructor_that_does_nothing() {
+    let (main, fallbacks) = translated(
+        "interface_dropped",
+        include_str!("classes/interface_dropped.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            "impl Shape for Dot { fn area ( & self ) -> i32 { Dot :: area ( self ) } }",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+            "measure ( & b__3 )",
+            "b__3 . destroy ( )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// What is not stated as an interface stays bytes behind addresses,
+/// with the lowering's own dispatch, and runs the same: a base with
+/// data, a base with a virtual function that has a body, a class that
+/// is derived from and derives, an object deleted through a pointer to
+/// its base, and pointers to the base kept in an array and in a global
+/// or compared with null.
+#[test]
+fn what_is_no_interface_keeps_the_lowering_s_dispatch() {
+    for (name, source, dispatcher) in [
+        (
+            "interface_kept",
+            include_str!("classes/interface_kept.cc"),
+            "virtual_Named_value",
+        ),
+        (
+            "interface_default",
+            include_str!("classes/interface_default.cc"),
+            "virtual_Animal_legs",
+        ),
+        (
+            "interface_derived",
+            include_str!("classes/interface_derived.cc"),
+            "virtual_Shape_area",
+        ),
+        (
+            "interface_deleted",
+            include_str!("classes/interface_deleted.cc"),
+            "virtual_Shape_area",
+        ),
+        (
+            "interface_stored",
+            include_str!("classes/interface_stored.cc"),
+            "virtual_Shape_area",
+        ),
+    ] {
+        let (main, fallbacks) = translated(name, source);
+        assert!(!fallbacks.is_empty(), "{name}");
+        assert!(!main.contains("dyn "), "{name}: {main}");
+        has(&main, &[&format!("unsafe fn {dispatcher} (")]);
+    }
+}
+
+/// The classes of `classes/interface.cc` lowered with their classes
+/// kept, and the name of the entry.
+fn shapes() -> (Program, String) {
+    let source = include_str!("classes/interface.cc");
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+    (lowered.program, lowered.entry)
+}
+
+/// The methods of the program's one interface, by name.
+fn methods(program: &Program) -> Vec<String> {
+    program
+        .types
+        .iter()
+        .find_map(|t| match t {
+            uast_semantic::TypeDefinition::Interface { methods, .. } => {
+                Some(methods.iter().map(|m| m.name.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// What a frontend states of dispatch is held to the program: a
+/// function is a method written out only where its body is that and
+/// nothing else, for every record stated to implement the interface;
+/// and the records hold the numbers stated wherever the program writes
+/// them. What does not hold leaves the function a function, called
+/// with addresses, and the program runs as before.
+#[test]
+fn what_is_stated_of_dispatch_is_checked() {
+    use uast_semantic::{ExpressionKind as K, Literal, Statement as S, ValueType};
+    let function = |program: &mut Program, name: &str| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    // As lowered: both virtual functions are methods, the functions that
+    // found the overrider are gone.
+    let (mut program, entry) = shapes();
+    let expected = evaluated(&program, &entry);
+    program.infer_references();
+    assert_eq!(methods(&program), ["area", "grow"]);
+    assert_eq!(program.implementations.len(), 2);
+    assert!(
+        !program
+            .functions
+            .iter()
+            .any(|f| f.name.starts_with("virtual_")),
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+
+    // A constructor that writes another number than the one stated of
+    // its class: nothing is made a reference.
+    let (mut program, _) = shapes();
+    let at = function(&mut program, "Square_Square");
+    let written = program.functions[at]
+        .body
+        .iter_mut()
+        .find_map(|s| match s {
+            S::Store { value, .. } => Some(value),
+            _ => None,
+        })
+        .expect("the tag is stored");
+    let K::Literal(Literal::Fixed { value, .. }) = &mut written.kind else {
+        panic!("a constant tag");
+    };
+    // The other class's number.
+    *value = if value == "1" { "2" } else { "1" }.to_string();
+    program.check().expect("checks");
+    let before = program.clone();
+    let fallbacks = program.infer_references();
+    assert_eq!(fallbacks.len(), 1, "{fallbacks:?}");
+    assert_eq!(program.functions, before.functions);
+    assert_eq!(program.types, before.types);
+    assert!(program.implementations.is_empty());
+
+    // A function stated to be a method that also reads past the number:
+    // it stays a function, and what is passed to it an address. The
+    // objects passed to it are then reached by addresses, so nothing
+    // that is given them is a method either.
+    let (mut program, entry) = shapes();
+    let at = function(&mut program, "virtual_Shape_grow");
+    let receiver = program.functions[at].parameters[0].name.clone();
+    let read = Expression::new(
+        K::Load {
+            value_type: ValueType::Fixed {
+                bits: 32,
+                signedness: uast_semantic::Signedness::Signed,
+            },
+            address: Box::new(Expression::new(
+                K::Binary {
+                    op: uast_semantic::BinaryOp::Add,
+                    left: Box::new(Expression::new(K::Name(receiver), Span::EMPTY)),
+                    right: Box::new(Expression::new(
+                        K::Literal(Literal::Fixed {
+                            value: "8".into(),
+                            bits: 64,
+                            signedness: uast_semantic::Signedness::Signed,
+                        }),
+                        Span::EMPTY,
+                    )),
+                },
+                Span::EMPTY,
+            )),
+            order: Some(uast_core::ByteOrder::Little),
+        },
+        Span::EMPTY,
+    );
+    program.functions[at]
+        .body
+        .insert(1, S::Evaluate { value: read });
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program, &entry), expected);
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), Vec::<String>::new());
+    for name in ["virtual_Shape_grow", "virtual_Shape_area"] {
+        assert!(
+            program
+                .functions
+                .iter()
+                .any(|f| f.name == name && f.parameters[0].value_type == ValueType::Pointer),
+            "{name}"
+        );
+    }
+    assert_eq!(evaluated(&program, &entry), expected);
+
+    // A function stated to be a method with no call for one of the
+    // records: no method.
+    let (mut program, _) = shapes();
+    let at = function(&mut program, "virtual_Shape_area");
+    let case = program.functions[at]
+        .body
+        .iter()
+        .position(|s| matches!(s, S::If { .. }))
+        .expect("a call for a record");
+    program.functions[at].body.remove(case);
+    program.check().expect("checks");
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), Vec::<String>::new());
+    assert!(
+        program
+            .functions
+            .iter()
+            .any(|f| f.name == "virtual_Shape_area")
+    );
+
+    // A record stated to hold a number in a field it does not have:
+    // nothing is a method.
+    let (mut program, entry) = shapes();
+    for tagged in program.claims.tagged.values_mut() {
+        tagged.field = "side".into();
+    }
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), Vec::<String>::new());
+    assert_eq!(evaluated(&program, &entry), expected);
+}

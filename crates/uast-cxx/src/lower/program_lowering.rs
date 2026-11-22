@@ -88,6 +88,13 @@ pub(crate) struct ProgramLowering<'s> {
     /// The record each class is held as where classes are kept, by its
     /// unit and definition: none for a class that is not plain.
     pub(crate) records: HashMap<(usize, EntityId), Option<ValueType>>,
+    /// The interface each class is stated as where classes are kept, by
+    /// its unit and definition: none for a class that is not one.
+    pub(crate) interfaces: HashMap<(usize, EntityId), Option<ValueType>>,
+    /// The classes kept as records that implement an interface: each
+    /// by its unit and definition, with its record, the interface and
+    /// the field its tag is in.
+    pub(crate) implementing: Vec<super::implementing::Implementing>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -125,6 +132,8 @@ impl<'s> ProgramLowering<'s> {
             uncaptured_this: HashMap::new(),
             typed: false,
             records: HashMap::new(),
+            interfaces: HashMap::new(),
+            implementing: vec![],
             function_names: HashMap::new(),
         }
     }
@@ -177,6 +186,7 @@ impl<'s> ProgramLowering<'s> {
             let known = (self.tags.len(), self.dispatchers.len());
             let made = Body::dispatchers(&mut self)?;
             if self.queue.is_empty() && known == (self.tags.len(), self.dispatchers.len()) {
+                self.state_dispatch(&made);
                 self.program.functions.extend(made);
                 let found = Body::virtual_base_functions(&mut self)?;
                 self.program.functions.extend(found);

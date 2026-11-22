@@ -1046,6 +1046,9 @@ impl Body<'_, '_> {
         }
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         let flags = self.p.sema.virtual_flags(def);
+        // Whether the class is kept as a record that implements the
+        // interface its base is.
+        let implements = self.p.implements(def);
         for (i, b) in bases.into_iter().enumerate() {
             if flags.get(i).copied().unwrap_or(false) {
                 continue;
@@ -1064,6 +1067,11 @@ impl Body<'_, '_> {
                 Some((init, a)) => (init.clone(), *a),
                 None => (Init::Default, at),
             };
+            // A base stated as an interface has nothing to make but its
+            // tag, which the object's own is written over next.
+            if implements {
+                continue;
+            }
             // A base made where the object's tag is overwrites it: what
             // the next base's initializer finds through it comes back.
             self.restore_own_tag(out);
