@@ -891,8 +891,9 @@ impl Lowerer<'_> {
             ValueType::Vector { .. } => self.vector_zero(ty)?,
             ValueType::Aggregate(_) => match self.plain_zero(ty)? {
                 // What holds an owner is written out, each owner holding
-                // nothing.
-                Some(zero) if self.program.holds_owner(ty) => zero,
+                // nothing, and so is a record with methods, which is
+                // made as its fields say.
+                Some(zero) if self.program.holds_owner(ty) || self.has_members(ty) => zero,
                 _ => unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?)),
             },
             other => bail!("{other:?} has no zero value"),

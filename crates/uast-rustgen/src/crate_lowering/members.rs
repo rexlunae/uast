@@ -117,17 +117,25 @@ impl Lowerer<'_> {
         let Some(first) = f.parameters.first() else {
             return Ok(false);
         };
-        Ok(
-            matches!(member.role, MemberRole::Method | MemberRole::Finalizer)
-                && !self.addressed.contains(&f.name)
-                && matches!(
-                    self.access(first.value_type)?,
-                    Some((target, Hold::Borrowed { .. }, false))
-                        if target == ValueType::Aggregate(member.of)
-                )
-                && f.parameters[1..].iter().all(|p| p.name != first.name)
-                && kept(&f.body, &first.name),
-        )
+        Ok(matches!(
+            member.role,
+            MemberRole::Method
+                | MemberRole::Initializer
+                | MemberRole::Destructor
+                | MemberRole::Finalizer
+        ) && !self.addressed.contains(&f.name)
+            && matches!(
+                self.access(first.value_type)?,
+                Some((target, Hold::Borrowed { .. }, false))
+                    if target == ValueType::Aggregate(member.of)
+            )
+            && f.parameters[1..].iter().all(|p| p.name != first.name)
+            && kept(&f.body, &first.name))
+    }
+
+    /// Whether `ty` is a record that has members.
+    pub(crate) fn has_members(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if self.program.members.iter().any(|m| m.of == id))
     }
 
     /// A local variable by its name: `self` for the receiver of the
