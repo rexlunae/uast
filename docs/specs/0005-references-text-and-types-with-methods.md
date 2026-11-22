@@ -1122,19 +1122,75 @@ dropped called (what a dispatcher runs for a number no record has) is
 dropped with them.
 
 *What is taken from the frontend and what is checked.* The dispatcher
-finds a record by the number in the value; a reference to an interface
-by the record the value was borrowed as. They agree where every value
-of a stated record holds the stated number. The inference checks, on
-the program with its references made, that every write of such a field
-writes the stated number, that every value of such a record written out
-whole has it, and that the field is reached in no other way (not
-borrowed, addressed or moved); if not, nothing is made a reference
-(`Unchecked`). What it does not check is that a value's number was
-written before the value is borrowed as the interface: the lowering's
-dispatcher stops the program for a value whose number was never
-written, where the reference calls the record's function. A frontend
-states `tagged` only of a record every value of which is given its
-number when it is made (in C++, by every constructor).
+finds a record by the number in the value, and does what the lowering
+wrote for a number no record has (the C++ lowering stops the program);
+a reference to an interface finds it by the record the value was
+borrowed as. They agree where a value, when it is lent as the
+interface, holds its record's number and keeps it. None of that is
+taken from the frontend: the inference shows it, on the program with
+its references made, or does not make the interfaces.
+
+*The number is the stated one wherever it is written*
+(`Dispatch::tags_hold`): every write of such a field writes the stated
+number, every value of such a record written out whole has it, and the
+field is reached in no other way (not borrowed, addressed or moved). If
+not, nothing is made a reference (`Unchecked`).
+
+*A value lent holds its number* (`references::Numbered`). Every
+`Borrow` that lends a stated record as its interface, and every
+receiver of a call that took the place of a call of a dispatcher stated
+of one record, is of a value shown to hold its number there. Three
+kinds of value are shown to:
+
+- A variable bound to its record's zero and given its number by the
+  first statement after that names it, in the same list of statements:
+  a write of the number to its field, or a call that passes a borrow of
+  it, and nothing else of it, to a parameter that fills what it
+  reaches. It holds its number from that statement to the end of the
+  list, so on every path to anything after. A variable bound to the
+  record written out whole holds it at once. Such a variable is bound
+  once in its function, is never assigned, written whole or moved, its
+  address is never taken, and its function has no `Goto` or `Label`.
+- What a parameter reaches, where the parameter fills it: the first
+  statement of its function that names the parameter writes the number
+  through it, or passes it on to a parameter that fills, and only
+  bindings and calls come before. It holds its number from that
+  statement on, so a constructor may lend the object it is making and
+  call a virtual function on it.
+- What any other parameter reaches, where every call of its function
+  gives it such a variable, what such a parameter of the caller
+  reaches, or nothing. Every call is then one the program holds: the
+  function is not exported and its address is not taken. Where the
+  function is the method of an interface for some record, the same is
+  asked at each call of the method, of every argument but the receiver,
+  which was lent as the interface and held its number there.
+
+And nothing unwrites a number once written. No statement writes whole a
+value that is, or has in it, a stated record: the record itself, a
+record or array that holds one, or an element of a run of them. What a
+reference to such a value reaches is not moved and its address is not
+taken. No reference to one is given to a function the program does not
+define, or to a call through an address.
+
+A value reached any other way is not shown to hold its number: a member
+of another object, an element of an array, a global, what an owner
+holds, what a function returned. Where such a value is lent, or any of
+the above does not hold, no interface of the program is made: the
+inference runs as if `dispatchers` and `tagged` were not stated, the
+dispatchers stay functions called with addresses, the program does
+exactly what it did, and the value is reported with its function and
+name (`Unnumbered`). The decline is of the whole program and not of the
+one interface.
+
+Tested (`uast-cxx`, `tests/classes.rs`): an object written over whole
+after its constructor ran, one lent before its constructor ran, a
+constructor that lends its object before it writes the number, and a
+constructor that runs on one path only each leave the dispatchers and
+are reported, where before the first three ran the record's function
+for a value the dispatcher stops at; a function that lends what its
+parameter reaches is a function of `&T` where every caller's object is
+made, and leaves the dispatchers where it is exported or is given an
+object no constructor ran on.
 
 **C++ (`uast-cxx`, `lower_classes`).** A class is stated as an
 interface when it has no bases and no data, every member function is
@@ -1167,7 +1223,10 @@ pointers stay addresses, and with them every object they may reach.
 **Not built.** References to an interface that own (`Box<dyn I>`),
 which a heap object reached through a pointer to its base needs, and
 with them a virtual destructor run through such a pointer; references
-to an interface kept in fields, arrays and globals; dropping the tag
+to an interface kept in fields, arrays and globals; a member object, an
+element of an array or a global object lent as an interface, none of
+which is shown to hold its number yet; one interface made where another
+of the same program is not; dropping the tag
 field from a record once nothing reads it; a method called by a name
 that matches the member's where a class overloads a virtual function
 (the trait's methods are numbered in the order of the dispatchers'

@@ -1,0 +1,343 @@
+use super::Numbered;
+use crate::{Expression, ExpressionKind as K, Function, Place, Projection, Statement, ValueType};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One function as [`Numbered`] reads it: which of the values it lends
+/// as an interface, or passes where one has to hold its number, are
+/// shown to hold it there.
+#[derive(Debug)]
+pub(crate) struct NumberedBody<'a, 'b> {
+    numbered: &'b Numbered<'a>,
+    function: &'b Function,
+    /// The type of each name of the function.
+    types: BTreeMap<String, Option<ValueType>>,
+    /// The variables that are the function's own throughout: each is
+    /// bound once, never assigned, written whole or moved, and its
+    /// address is never taken, in a function with no jump and nothing
+    /// this does not read, so that what a statement does to one is
+    /// done after every statement before it in its list.
+    steady: BTreeSet<String>,
+    /// The parameters that reach one value throughout, each bound once
+    /// and never assigned, with where it is among the function's.
+    fixed: BTreeMap<String, usize>,
+    /// The parameters that have to be given a value that holds its
+    /// number, by where each is among the function's.
+    pub(crate) asked: BTreeSet<usize>,
+    /// A name that is lent as an interface, or passed where a value
+    /// has to hold its number, and is not shown to hold it there.
+    pub(crate) unshown: Option<String>,
+}
+
+impl<'a, 'b> NumberedBody<'a, 'b> {
+    /// Reads what `function` binds. Where it is `open`, the top-level
+    /// body, its variables are reached by the functions too, and none
+    /// is its own.
+    pub(crate) fn new(numbered: &'b Numbered<'a>, function: &'b Function, open: bool) -> Self {
+        let mut bound: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unfit: BTreeSet<String> = BTreeSet::new();
+        let mut jumps = false;
+        let mut unread = false;
+        for parameter in &function.parameters {
+            *bound.entry(parameter.name.clone()).or_default() += 1;
+        }
+        crate::names::each_statement(&function.body, &mut |statement| {
+            match statement {
+                Statement::Let { name, .. } | Statement::ForEach { name, .. } => {
+                    *bound.entry(name.clone()).or_default() += 1;
+                }
+                Statement::Assign { name, .. } | Statement::Unbind { name } => {
+                    unfit.insert(name.clone());
+                }
+                Statement::Set { place, .. } if place.path.is_empty() => {
+                    unfit.insert(place.root.clone());
+                }
+                Statement::Goto { .. } | Statement::Label { .. } => jumps = true,
+                Statement::Try { .. } | Statement::Spread { .. } => unread = true,
+                _ => {}
+            }
+            for expression in crate::names::expressions(statement) {
+                Self::each(expression, &mut |part| match &part.kind {
+                    K::Assign { name, .. } => {
+                        unfit.insert(name.clone());
+                    }
+                    K::Address(place) | K::Move { place } | K::Resize { place, .. } => {
+                        unfit.insert(place.root.clone());
+                    }
+                    kind if Self::unread(kind) => unread = true,
+                    _ => {}
+                });
+            }
+        });
+        let once = |name: &String| bound.get(name) == Some(&1) && !unfit.contains(name);
+        let fixed: BTreeMap<String, usize> = function
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| !unread && once(&parameter.name))
+            .map(|(index, parameter)| (parameter.name.clone(), index))
+            .collect();
+        let steady = if jumps || unread || open {
+            BTreeSet::new()
+        } else {
+            bound
+                .keys()
+                .filter(|name| once(name) && !function.parameters.iter().any(|p| p.name == **name))
+                .cloned()
+                .collect()
+        };
+        Self {
+            numbered,
+            function,
+            types: numbered.types(function),
+            steady,
+            fixed,
+            asked: BTreeSet::new(),
+            // What is not read may lend anything.
+            unshown: unread.then(String::new),
+        }
+    }
+
+    /// Calls `visit` with `e` and each expression in it, those that
+    /// index the place a [`Resize`](K::Resize) is of among them.
+    pub(crate) fn each(e: &Expression, visit: &mut impl FnMut(&Expression)) {
+        crate::names::each(e, &mut |part| {
+            visit(part);
+            if let K::Resize { place, .. } = &part.kind {
+                for index in crate::names::indices(place) {
+                    Self::each(index, visit);
+                }
+            }
+        });
+    }
+
+    /// Whether an expression of this kind holds code, or reaches
+    /// names, that this does not read.
+    fn unread(kind: &K) -> bool {
+        matches!(
+            kind,
+            K::Function { .. }
+                | K::Namespace { .. }
+                | K::Class { .. }
+                | K::Invoke { .. }
+                | K::Bound { .. }
+                | K::Import { .. }
+        )
+    }
+
+    /// How many times `statement`, with the statements it holds, names
+    /// the variable `name`: reads it, binds or assigns it, or reaches
+    /// it or into it as a place. What may name any variable, in a way
+    /// this does not read, counts as naming it more than once.
+    pub(crate) fn uses(statement: &Statement, name: &str) -> usize {
+        let mut uses = match statement {
+            Statement::Let { name: bound, .. }
+            | Statement::Assign { name: bound, .. }
+            | Statement::ForEach { name: bound, .. }
+            | Statement::Unbind { name: bound } => usize::from(bound == name),
+            Statement::Set { place, .. } => usize::from(place.root == name),
+            Statement::Try { .. } | Statement::Spread { .. } => 2,
+            _ => 0,
+        };
+        for expression in crate::names::expressions(statement) {
+            Self::each(expression, &mut |part| {
+                uses += match &part.kind {
+                    K::Name(other) | K::Assign { name: other, .. } => usize::from(other == name),
+                    K::Address(place)
+                    | K::Borrow { place, .. }
+                    | K::Measure { place, .. }
+                    | K::Move { place }
+                    | K::Resize { place, .. } => usize::from(place.root == name),
+                    kind if Self::unread(kind) => 2,
+                    _ => 0,
+                };
+            });
+        }
+        uses + crate::names::bodies(statement)
+            .into_iter()
+            .flatten()
+            .map(|inner| Self::uses(inner, name))
+            .sum::<usize>()
+    }
+
+    /// Reads the function: what it [asks](Self::asked) of its callers,
+    /// and a name that is [not shown](Self::unshown) where it has to
+    /// be.
+    pub(crate) fn run(&mut self) {
+        let function = self.function;
+        // What a parameter that fills reaches holds its number from
+        // the statement that writes it.
+        let waiting = self
+            .fixed
+            .iter()
+            .filter(|(_, index)| {
+                self.numbered
+                    .fills
+                    .contains(&(function.name.clone(), **index))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        self.list(&function.body, &BTreeSet::new(), waiting);
+    }
+
+    /// Reads the statements of one list in order, where the names in
+    /// `shown` hold their numbers and those in `waiting` are given
+    /// theirs by the first statement that names them, or by none.
+    fn list(
+        &mut self,
+        body: &[Statement],
+        shown: &BTreeSet<String>,
+        mut waiting: BTreeSet<String>,
+    ) {
+        let mut shown = shown.clone();
+        for statement in body {
+            let mut filled = vec![];
+            waiting.retain(|name| {
+                if Self::uses(statement, name) == 0 {
+                    return true;
+                }
+                if self.fills(statement, name) {
+                    filled.push(name.clone());
+                }
+                false
+            });
+            for expression in crate::names::expressions(statement) {
+                self.expression(expression, &shown);
+            }
+            for inner in crate::names::bodies(statement) {
+                self.list(inner, &shown, BTreeSet::new());
+            }
+            shown.extend(filled);
+            if let Statement::Let {
+                name,
+                value_type: Some(ty),
+                value,
+                ..
+            } = statement
+                && self.steady.contains(name)
+                && self.numbered.record(*ty).is_some()
+            {
+                match &value.kind {
+                    K::Zero(of) if of == ty => {
+                        waiting.insert(name.clone());
+                    }
+                    K::Record { value_type, .. } if value_type == ty => {
+                        shown.insert(name.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Whether `statement` gives the variable `name`, or what the
+    /// parameter `name` reaches, its number.
+    fn fills(&self, statement: &Statement, name: &str) -> bool {
+        let through = self.fixed.contains_key(name);
+        let Some(ty) = self.types.get(name).copied().flatten() else {
+            return false;
+        };
+        let of = if through {
+            self.numbered.reached(ty)
+        } else {
+            Some(ty)
+        };
+        of.and_then(|of| self.numbered.record(of))
+            .is_some_and(|(_, tagged)| self.numbered.fills_here(statement, name, through, tagged))
+    }
+
+    /// Reads what `e` lends and passes, where the names in `shown`
+    /// hold their numbers.
+    pub(crate) fn expression(&mut self, e: &Expression, shown: &BTreeSet<String>) {
+        Self::each(e, &mut |part| match &part.kind {
+            K::Borrow { place, value_type } if self.numbered.lends(*value_type) => {
+                match self.numbered.place_type(&self.types, place) {
+                    // An interface lent on, and a record that holds no
+                    // number, which no number found.
+                    Some(ty) if self.numbered.program.interface(ty).is_some() => {}
+                    Some(ValueType::Aggregate(of))
+                        if !self.numbered.claims.tagged.contains_key(&of) => {}
+                    _ => self.demand(place, shown),
+                }
+            }
+            K::Call {
+                function,
+                arguments,
+            } => {
+                let defined = self.numbered.defined.contains(function.as_str());
+                for (index, argument) in arguments.iter().enumerate() {
+                    if self.numbered.needs.contains(&(function.clone(), index)) {
+                        self.given(argument, shown);
+                    } else if !defined {
+                        self.kept(argument);
+                    }
+                }
+            }
+            K::CallAddress { arguments, .. } => {
+                for argument in arguments {
+                    self.kept(argument);
+                }
+            }
+            _ => {}
+        });
+    }
+
+    /// Holds `argument`, given to a parameter that needs a value that
+    /// holds its number, to be one.
+    fn given(&mut self, argument: &Expression, shown: &BTreeSet<String>) {
+        match &argument.kind {
+            K::Borrow { place, .. } => self.demand(place, shown),
+            K::Name(name) => self.demand(
+                &Place {
+                    root: name.clone(),
+                    path: vec![Projection::Target],
+                },
+                shown,
+            ),
+            // No value at all.
+            K::Zero(_) => {}
+            _ => {
+                let mut named = String::new();
+                Self::each(argument, &mut |part| {
+                    if named.is_empty()
+                        && let K::Name(name) = &part.kind
+                    {
+                        named.clone_from(name);
+                    }
+                });
+                self.unshown.get_or_insert(named);
+            }
+        }
+    }
+
+    /// Holds `argument`, given to code the program does not hold, not
+    /// to reach a record that holds a number: such code may write it.
+    fn kept(&mut self, argument: &Expression) {
+        let (name, ty) = match &argument.kind {
+            K::Borrow { place, value_type } => (&place.root, Some(*value_type)),
+            K::Name(name) => (name, self.types.get(name).copied().flatten()),
+            _ => return,
+        };
+        let reaches = ty.is_none_or(|ty| self.numbered.reaches(ty));
+        if reaches {
+            self.unshown.get_or_insert_with(|| name.clone());
+        }
+    }
+
+    /// Holds the value at `place` to hold its number: a variable shown
+    /// to, or what a parameter reaches, which is shown to or is asked
+    /// of every caller.
+    fn demand(&mut self, place: &Place, shown: &BTreeSet<String>) {
+        let parameter = self.fixed.get(&place.root).copied();
+        match (place.path.as_slice(), parameter) {
+            ([], None) if shown.contains(&place.root) => {}
+            ([Projection::Target], Some(index)) => {
+                if !shown.contains(&place.root) {
+                    self.asked.insert(index);
+                }
+            }
+            _ => {
+                self.unshown.get_or_insert_with(|| place.root.clone());
+            }
+        }
+    }
+}

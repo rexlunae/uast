@@ -64,6 +64,13 @@ pub enum FallbackReason {
     /// The program with the references in place did not pass its check, so
     /// nothing was changed.
     Unchecked,
+    /// It is a value of a record that says which record it is by a number
+    /// it holds, and it is lent as the interface the record implements
+    /// where the number is not shown to have been written and to have
+    /// stayed. The functions that find a record by its number then do
+    /// what no reference to an interface does, so no interface of the
+    /// program is made of them.
+    Unnumbered,
 }
 
 impl fmt::Display for FallbackReason {
@@ -91,6 +98,9 @@ impl fmt::Display for FallbackReason {
             Self::Copied => "its record is copied whole, or reached by address",
             Self::Encoding => "text it is given or gives on is not known to be UTF-8",
             Self::Unchecked => "the program with references did not pass its check",
+            Self::Unnumbered => {
+                "it is lent as an interface where its record's number is not shown to be written"
+            }
         })
     }
 }

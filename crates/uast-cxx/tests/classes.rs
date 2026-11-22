@@ -75,6 +75,33 @@ fn evaluated(program: &Program, entry: &str) -> i32 {
     }
 }
 
+/// The low byte of what `entry` gives when the evaluator runs `program`,
+/// or nothing where the run stops before `entry` gives anything.
+fn outcome(program: &Program, entry: &str) -> Option<i32> {
+    let mut program = program.clone();
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: entry.into(),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let uast_eval::Value::Map(map) = interpreter.run(program).ok()? else {
+        panic!("a module");
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Some((n & 0xff) as i32),
+        other => panic!("{entry} gave {other:?}"),
+    }
+}
+
 /// The exit status of `program` compiled as Rust, and the Rust, its
 /// tokens separated by single spaces.
 fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
@@ -525,8 +552,9 @@ fn an_interface_may_have_a_destructor_that_does_nothing() {
 /// with the lowering's own dispatch, and runs the same: a base with
 /// data, a base with a virtual function that has a body, a class that
 /// is derived from and derives, an object deleted through a pointer to
-/// its base, and pointers to the base kept in an array and in a global
-/// or compared with null.
+/// its base, pointers to the base kept in an array and in a global or
+/// compared with null, a base whose constructor calls a virtual
+/// function, and an object whose bytes are written through its address.
 #[test]
 fn what_is_no_interface_keeps_the_lowering_s_dispatch() {
     for (name, source, dispatcher) in [
@@ -555,18 +583,36 @@ fn what_is_no_interface_keeps_the_lowering_s_dispatch() {
             include_str!("classes/interface_stored.cc"),
             "virtual_Shape_area",
         ),
+        // A base whose constructor calls a virtual function, which is
+        // then the base's own: an object says it is a base until its
+        // base is made.
+        (
+            "interface_base_constructed",
+            include_str!("classes/interface_base_constructed.cc"),
+            "virtual_Base_kind",
+        ),
+        // An object whose bytes are written through its address.
+        (
+            "interface_bytes",
+            include_str!("classes/interface_bytes.cc"),
+            "virtual_Shape_area",
+        ),
     ] {
         let (main, fallbacks) = translated(name, source);
         assert!(!fallbacks.is_empty(), "{name}");
         assert!(!main.contains("dyn "), "{name}: {main}");
+        // No class implements a trait none of whose methods was made.
+        assert_eq!(
+            main.matches(" for ").count(),
+            main.matches("impl Drop for ").count(),
+            "{name}: {main}"
+        );
         has(&main, &[&format!("unsafe fn {dispatcher} (")]);
     }
 }
 
-/// The classes of `classes/interface.cc` lowered with their classes
-/// kept, and the name of the entry.
-fn shapes() -> (Program, String) {
-    let source = include_str!("classes/interface.cc");
+/// `source` lowered with its classes kept, and the name of the entry.
+fn lowered(source: &str) -> (Program, String) {
     let mut files = Memory(HashMap::from([(
         PathBuf::from("main.cc"),
         source.to_string(),
@@ -579,6 +625,64 @@ fn shapes() -> (Program, String) {
     let mut sema = uast_cxx::sema::Sema::new(unit);
     let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
     (lowered.program, lowered.entry)
+}
+
+/// The classes of `classes/interface.cc` lowered with their classes
+/// kept, and the name of the entry.
+fn shapes() -> (Program, String) {
+    lowered(include_str!("classes/interface.cc"))
+}
+
+/// Where `name` is among the functions of `program`.
+fn function(program: &Program, name: &str) -> usize {
+    program
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("{name}"))
+}
+
+/// Whether `statement` is a call of the function `name`, or binds what
+/// one gives.
+fn calls(statement: &Statement, name: &str) -> bool {
+    match statement {
+        Statement::Evaluate { value } | Statement::Let { value, .. } => {
+            matches!(&value.kind, ExpressionKind::Call { function, .. } if function == name)
+        }
+        _ => false,
+    }
+}
+
+/// Makes references of the pointers of `program` and holds that no
+/// interface was made, because a value lent as one is not shown to hold
+/// its number: the methods written out, `kept`, are functions still,
+/// and the program does what it did, which is returned (nothing where
+/// it stops).
+fn declined(mut program: Program, entry: &str, case: &str, kept: &[&str]) -> Option<i32> {
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+    let before = outcome(&program, entry);
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{case} checks with references: {e:?}"));
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.reason == uast_semantic::FallbackReason::Unnumbered),
+        "{case}: {fallbacks:?}"
+    );
+    assert_eq!(methods(&program), Vec::<String>::new(), "{case}");
+    assert!(program.implementations.is_empty(), "{case}");
+    for name in kept {
+        assert!(
+            program.functions.iter().any(|f| f.name == *name),
+            "{case}: {name}"
+        );
+    }
+    assert_eq!(outcome(&program, entry), before, "{case}");
+    before
 }
 
 /// The methods of the program's one interface, by name.
@@ -604,13 +708,6 @@ fn methods(program: &Program) -> Vec<String> {
 #[test]
 fn what_is_stated_of_dispatch_is_checked() {
     use uast_semantic::{ExpressionKind as K, Literal, Statement as S, ValueType};
-    let function = |program: &mut Program, name: &str| {
-        program
-            .functions
-            .iter()
-            .position(|f| f.name == name)
-            .unwrap_or_else(|| panic!("{name}"))
-    };
     // As lowered: both virtual functions are methods, the functions that
     // found the overrider are gone.
     let (mut program, entry) = shapes();
@@ -629,7 +726,7 @@ fn what_is_stated_of_dispatch_is_checked() {
     // A constructor that writes another number than the one stated of
     // its class: nothing is made a reference.
     let (mut program, _) = shapes();
-    let at = function(&mut program, "Square_Square");
+    let at = function(&program, "Square_Square");
     let written = program.functions[at]
         .body
         .iter_mut()
@@ -656,7 +753,7 @@ fn what_is_stated_of_dispatch_is_checked() {
     // objects passed to it are then reached by addresses, so nothing
     // that is given them is a method either.
     let (mut program, entry) = shapes();
-    let at = function(&mut program, "virtual_Shape_grow");
+    let at = function(&program, "virtual_Shape_grow");
     let receiver = program.functions[at].parameters[0].name.clone();
     let read = Expression::new(
         K::Load {
@@ -705,7 +802,7 @@ fn what_is_stated_of_dispatch_is_checked() {
     // A function stated to be a method with no call for one of the
     // records: no method.
     let (mut program, _) = shapes();
-    let at = function(&mut program, "virtual_Shape_area");
+    let at = function(&program, "virtual_Shape_area");
     let case = program.functions[at]
         .body
         .iter()
@@ -733,4 +830,244 @@ fn what_is_stated_of_dispatch_is_checked() {
     program.check().expect("checks with references");
     assert_eq!(methods(&program), Vec::<String>::new());
     assert_eq!(evaluated(&program, &entry), expected);
+}
+
+/// A constructor writes what its object is before anything else, so
+/// its body may lend the object as the interface and call a virtual
+/// function on it: the class is still a `struct` that implements the
+/// `trait`.
+#[test]
+fn a_constructor_lends_its_object_as_the_interface() {
+    let (main, fallbacks) = translated(
+        "interface_constructing",
+        include_str!("classes/interface_constructing.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            "self . tag__ = 1u64 ; self . side = s__1 ; \
+             let mut t__2 : i32 = measure ( & * self ) ;",
+            "self . area ( )",
+            "measure ( & q__1 )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A method written out finds a value's record by the number the value
+/// holds, and a reference to an interface by the record the value was
+/// borrowed as. They agree where the number was written before the
+/// value is lent and stays written: where the program does not show
+/// that, no interface is made, the methods stay written out, the value
+/// is reported, and the program does what it did.
+#[test]
+fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
+    use uast_semantic::{ExpressionKind as K, Place, Statement as S, ValueType};
+    let kept = ["virtual_Shape_grow", "virtual_Shape_area"];
+    // The first object of the entry: its variable and its record.
+    let object = |program: &Program, entry: &str| {
+        program.functions[function(program, entry)]
+            .body
+            .iter()
+            .find_map(|s| match s {
+                S::Let {
+                    name,
+                    value_type: Some(ty @ ValueType::Aggregate(_)),
+                    ..
+                } => Some((name.clone(), *ty)),
+                _ => None,
+            })
+            .expect("an object")
+    };
+
+    // The object written over whole once its constructor has run: the
+    // method written out finds no record for the number it then holds.
+    let (mut program, entry) = shapes();
+    let (name, ty) = object(&program, &entry);
+    let main = function(&program, &entry);
+    let made = program.functions[main]
+        .body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    program.functions[main].body.insert(
+        made + 1,
+        S::Set {
+            place: Place {
+                root: name,
+                path: vec![],
+            },
+            value: Expression::new(K::Zero(ty), Span::EMPTY),
+            span: Span::EMPTY,
+        },
+    );
+    assert_eq!(declined(program, &entry, "written over", &kept), None);
+
+    // The object lent before its constructor has run.
+    let (mut program, entry) = shapes();
+    let main = function(&program, &entry);
+    let body = &mut program.functions[main].body;
+    let made = body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    let constructor = body.remove(made);
+    let lent = body
+        .iter()
+        .position(|s| calls(s, "grown"))
+        .expect("the object is lent");
+    body.insert(lent + 1, constructor);
+    assert_eq!(declined(program, &entry, "lent first", &kept), None);
+
+    // A constructor that lends its object before it writes the number.
+    let (mut program, entry) = shapes();
+    let constructor = function(&program, "Square_Square");
+    let this = program.functions[constructor].parameters[0].name.clone();
+    let one = Expression::new(
+        K::Literal(uast_semantic::Literal::Fixed {
+            value: "1".into(),
+            bits: 32,
+            signedness: uast_semantic::Signedness::Signed,
+        }),
+        Span::EMPTY,
+    );
+    program.functions[constructor].body.insert(
+        0,
+        S::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function: "grown".into(),
+                    arguments: vec![Expression::new(K::Name(this), Span::EMPTY), one.clone()],
+                },
+                Span::EMPTY,
+            ),
+        },
+    );
+    assert_eq!(
+        declined(program, &entry, "lent by its constructor", &kept),
+        None
+    );
+
+    // A constructor that runs on one path only: the number is written
+    // where the program runs, and is not shown to be on every path.
+    let (mut program, entry) = shapes();
+    let expected = outcome(&program, &entry);
+    assert!(expected.is_some());
+    let main = function(&program, &entry);
+    let body = &mut program.functions[main].body;
+    let made = body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    let constructor = body.remove(made);
+    body.insert(
+        made,
+        S::If {
+            condition: Expression::new(
+                K::Binary {
+                    op: uast_semantic::BinaryOp::Equal,
+                    left: Box::new(one.clone()),
+                    right: Box::new(one),
+                },
+                Span::EMPTY,
+            ),
+            then_body: vec![constructor],
+            else_body: vec![],
+        },
+    );
+    assert_eq!(
+        declined(program, &entry, "made on one path", &kept),
+        expected
+    );
+}
+
+/// What a parameter reaches is lent as the interface where every call
+/// of its function gives it an object whose constructor has run: a
+/// variable made by one, or what a parameter of the caller reaches of
+/// which the same holds. A function that may be called from where the
+/// calls are not seen, or one given an object no constructor has run
+/// on, leaves the methods written out.
+#[test]
+fn what_a_parameter_reaches_is_shown_by_every_call() {
+    use uast_semantic::{ExpressionKind as K, Place, Statement as S};
+    let source = include_str!("classes/interface_chain.cc");
+    let (main, fallbacks) = translated("interface_chain", source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "fn inner ( mut q__1 : & mut Square , mut by__2 : i32 ) -> i32 { q__1 . grow ( by__2 ) ; \
+             let mut t__3 : i32 = measure ( & * q__1 ) ;",
+            "fn outer ( mut q__1 : & mut Square ) -> i32",
+            "fn shared ( mut q__1 : & Square ) -> i32",
+            "outer ( & mut q__1 )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+    let kept = ["virtual_Shape_area", "virtual_Square_grow"];
+
+    // A function that lends what it is given, called from where the
+    // calls are not seen.
+    let (mut program, entry) = lowered(source);
+    program.claims.exported.insert("shared".into());
+    let expected = outcome(&program, &entry);
+    assert!(expected.is_some());
+    assert_eq!(declined(program, &entry, "exported", &kept), expected);
+
+    // An object no constructor has run on, given to the function that
+    // gives it on to the one that lends it.
+    let (mut program, entry) = lowered(source);
+    let main = function(&program, &entry);
+    let body = &mut program.functions[main].body;
+    let (object, ty) = body
+        .iter()
+        .find_map(|s| match s {
+            S::Let {
+                name,
+                value_type: Some(ty),
+                value,
+                ..
+            } if matches!(value.kind, K::Zero(_)) => Some((name.clone(), *ty)),
+            _ => None,
+        })
+        .expect("an object");
+    let last = body
+        .iter()
+        .position(|s| calls(s, "outer"))
+        .expect("the object is given");
+    let bare = |name: &str, value_type, kind| S::Let {
+        name: name.into(),
+        value_type: Some(value_type),
+        value: Expression::new(kind, Span::EMPTY),
+        span: Span::EMPTY,
+    };
+    assert_ne!(object, "bare__");
+    body.splice(
+        last..last,
+        [
+            bare("bare__", ty, K::Zero(ty)),
+            bare(
+                "at_bare__",
+                uast_semantic::ValueType::Pointer,
+                K::Address(Place {
+                    root: "bare__".into(),
+                    path: vec![],
+                }),
+            ),
+            S::Evaluate {
+                value: Expression::new(
+                    K::Call {
+                        function: "outer".into(),
+                        arguments: vec![Expression::new(K::Name("at_bare__".into()), Span::EMPTY)],
+                    },
+                    Span::EMPTY,
+                ),
+            },
+        ],
+    );
+    assert_eq!(declined(program, &entry, "not constructed", &kept), None);
 }

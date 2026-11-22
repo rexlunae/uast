@@ -23,6 +23,8 @@ mod fields;
 mod flow;
 mod function_facts;
 mod indexed;
+mod numbered;
+mod numbered_body;
 mod pointer_use;
 mod return_source;
 mod rewriter;
@@ -39,6 +41,8 @@ use dispatched::Dispatched;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use indexed::Indexed;
+use numbered::Numbered;
+use numbered_body::NumberedBody;
 use pointer_use::PointerUse;
 use return_source::ReturnSource;
 use rewriter::Rewriter;
@@ -1097,8 +1101,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             })
             .collect();
         // A record with no function for a method implements nothing;
-        // every method that stands has one for each.
-        if let Some(functions) = functions {
+        // every method that stands has one for each. Where no method
+        // stands there is nothing to implement.
+        if let Some(functions) = functions
+            && !functions.is_empty()
+        {
             program.implementations.push(crate::Implementation {
                 interface: tagged.interface,
                 of: *record,
@@ -1265,6 +1272,14 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     // each try takes those left to own, and drops the ones the program's
     // uses then refute.
     let (mut parts, mut refuted) = fields::candidates(program, claims);
+    // Each method written out for one record, with the function it
+    // calls: a call of the one may become a call of the other.
+    let direct: Vec<(String, String)> = Dispatch::read(program, claims)
+        .functions
+        .iter()
+        .filter(|(_, written)| !written.method_of_interface)
+        .filter_map(|(name, written)| Some((name.clone(), written.cases.first()?.1.clone())))
+        .collect();
     loop {
         let mut tried = program.clone();
         let owning: Owning = parts
@@ -1298,6 +1313,23 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                 name: String::new(),
                 reason: FallbackReason::Unchecked,
             }];
+        }
+        // A reference to an interface finds a value's record by what
+        // the value was borrowed as, and a method written out by the
+        // number the value holds: where a value lent is not shown to
+        // hold its number, the methods stay written out, and the rest
+        // is inferred as if nothing were stated of them.
+        if let Err((function, name)) = Numbered::shown(&tried, claims, &direct) {
+            let mut plain = claims.clone();
+            plain.dispatchers.clear();
+            plain.tagged.clear();
+            let mut fallbacks = infer(program, &plain);
+            fallbacks.push(Fallback {
+                function,
+                name,
+                reason: FallbackReason::Unnumbered,
+            });
+            return fallbacks;
         }
         fallbacks.extend(refuted.into_iter().map(|((record, field), reason)| {
             let record = match program.definition(record) {
