@@ -1117,6 +1117,16 @@ and in each `impl`. A global of the same name is given another name in
 the Rust, as it is for a parameter of a function: a parameter does not
 hide a `static`.
 
+An interface or a record named as something Rust's prelude gives every
+module (`Drop`, `Option`, `Some`, `None`, `Box`, `Vec`, `String`,
+`Clone`, `Copy`, `Into`, `From`, `Iterator`, and the rest of it) is
+given another name in the Rust, with `_` added, so that the Rust
+written out, which names those, does not name the program's item
+instead (tested, `uast-rustgen`, `tests/interfaces.rs`,
+`no_record_or_interface_hides_a_name_of_the_prelude`: an interface
+`Drop` beside a finalizer, and a record `Option` beside a reference
+that may reach nothing).
+
 Dispatch is dynamic (`dyn`) wherever the record is not known where the
 call is written. A parameter that is always passed one record could be
 a type parameter (`impl I`); that is a later refinement and changes no

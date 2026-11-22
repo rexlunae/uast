@@ -11,6 +11,50 @@ const PRIMITIVES: &[&str] = &[
     "i128", "isize", "f32", "f64", "std", "core",
 ];
 
+/// The names Rust's prelude gives every module, which a record or an
+/// interface named so would hide from the Rust written out (`Option<&T>`,
+/// `Some`, `None`, `Box<dyn I>`, `Vec`, the traits a value has).
+const PRELUDE: &[&str] = &[
+    "Copy",
+    "Send",
+    "Sized",
+    "Sync",
+    "Unpin",
+    "Drop",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "Box",
+    "ToOwned",
+    "Clone",
+    "PartialEq",
+    "PartialOrd",
+    "Eq",
+    "Ord",
+    "AsRef",
+    "AsMut",
+    "Into",
+    "From",
+    "Default",
+    "Iterator",
+    "Extend",
+    "IntoIterator",
+    "DoubleEndedIterator",
+    "ExactSizeIterator",
+    "Option",
+    "Some",
+    "None",
+    "Result",
+    "Ok",
+    "Err",
+    "String",
+    "ToString",
+    "Vec",
+    "TryFrom",
+    "TryInto",
+    "FromIterator",
+];
+
 /// The Rust names of what a program defines at the top: its records and globals.
 pub(crate) struct Names {
     /// By type index; `None` for an array, which has no name.
@@ -26,7 +70,10 @@ pub(crate) struct Names {
 }
 
 impl Names {
-    /// Rust names for `program`'s records and globals. A global's name is kept
+    /// Rust names for `program`'s records and globals. A record's or an
+    /// interface's name is kept unless it is spelled as a primitive type or
+    /// a name of the prelude ([`PRELUDE`]), or another's, in which case `_`
+    /// is appended until it is neither. A global's name is kept
     /// unless a function, a parameter of a function or of a method of an
     /// interface, or a local binding uses it (Rust does not let a local binding
     /// hide a static), in which case `_` is appended until it is unique; one
@@ -41,7 +88,10 @@ impl Names {
                 | TypeDefinition::Object { name, .. }
                 | TypeDefinition::Interface { name, .. } => {
                     let mut rust = identifier(name)?;
-                    while PRIMITIVES.contains(&rust.as_str()) || !taken_types.insert(rust.clone()) {
+                    while PRIMITIVES.contains(&rust.as_str())
+                        || PRELUDE.contains(&rust.as_str())
+                        || !taken_types.insert(rust.clone())
+                    {
                         rust.push('_');
                     }
                     Some(rust)

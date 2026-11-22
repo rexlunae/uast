@@ -868,6 +868,60 @@ fn a_value_a_method_gives_is_held_as_a_function_s_is() {
     assert_eq!(status, 120, "{main}");
 }
 
+/// No record or interface of the program hides a name Rust's prelude
+/// gives every module, which the Rust written out names things by: an
+/// interface named `Drop` beside a record whose finalizer is an `impl`
+/// of the trait, and a record named `Option` beside a reference that
+/// may reach nothing.
+#[test]
+fn no_record_or_interface_hides_a_name_of_the_prelude() {
+    const DROP: ValueType = ValueType::Aggregate(TypeId(8));
+    const DROP_WRITES: ValueType = ValueType::Reference(TypeId(9));
+    const MAYBE_TOKEN: ValueType = ValueType::Reference(TypeId(10));
+    let mut program = with_makers(MemberRole::Finalizer, false);
+    program.types.push(TypeDefinition::Interface {
+        name: "Drop".into(),
+        methods: vec![InterfaceMethod {
+            name: "drop".into(),
+            function: "Drop_drop".into(),
+            parameters: parameters(&[("d", DROP_WRITES)]),
+            return_type: ValueType::Unit,
+        }],
+        span: Span::EMPTY,
+    });
+    program.types.push(access(DROP, true));
+    program.types.push(TypeDefinition::Access {
+        target: ValueType::Aggregate(TypeId(2)),
+        hold: Hold::Borrowed { mutable: false },
+        nullable: true,
+    });
+    let TypeDefinition::Record { name: other, .. } = &mut program.types[3] else {
+        panic!("a record");
+    };
+    *other = "Option".into();
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .expect("run");
+    run.body.insert(
+        0,
+        bind("none", MAYBE_TOKEN, e(ExpressionKind::Zero(MAYBE_TOKEN))),
+    );
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 11);
+    let (status, main) = compiled(&program, "prelude_names");
+    assert_eq!(status, 11, "{main}");
+    for expected in [
+        "pub trait Drop_ { fn drop ( & mut self ) ; }",
+        "impl core :: ops :: Drop for token",
+        "pub struct Option_ {",
+        "let mut none : Option < & token > = None ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
 /// A program whose lowering wrote its own dispatch over addresses, as
 /// `Claims::dispatchers` and `Claims::tagged` state it: an interface
 /// `shape` that the records `a` (number 1) and `b` (number 2) implement,
