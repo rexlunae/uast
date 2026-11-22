@@ -35,36 +35,99 @@ P hashed (True, True, True, True, 1, 2)
 P members (False, False, False, False, True, True, True, ('field', 'other'))
 P through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 P not the built-in False
+P made by hand (Raised(field=2, other='made'), True, P(field=7, other=8), P(field=2, other=1), True, (1, 2), True, None, True)
+P made of nothing TypeError P.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+P made of too much TypeError P.__new__() takes 3 positional arguments but 4 were given
+P made of too little TypeError P.__new__() missing 1 required positional argument: 'other'
+P made of a name unknown TypeError P.__new__() got an unexpected keyword argument 'more'
+P made of a field twice TypeError P.__new__() got multiple values for argument 'field'
+P made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+P made of no class TypeError tuple.__new__(X): X is not a type object (int)
+P subscripted (True, (1, None))
 list as a default (True, True)
 list hashed (True, True, True, True, 1, 2)
 list members (False, False, False, False, True, True, True, ('field', 'other'))
 list through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 list not the built-in (False, False, False, False, False, False)
+list made by hand (Raised(field=2, other='made'), True, list(field=7, other=8), list(field=2, other=1), True, (1, 2), True, None, True)
+list made of nothing TypeError list.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+list made of too much TypeError list.__new__() takes 3 positional arguments but 4 were given
+list made of too little TypeError list.__new__() missing 1 required positional argument: 'other'
+list made of a name unknown TypeError list.__new__() got an unexpected keyword argument 'more'
+list made of a field twice TypeError list.__new__() got multiple values for argument 'field'
+list made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+list made of no class TypeError tuple.__new__(X): X is not a type object (int)
+list subscripted (True, (1, None))
 dict as a default (True, True)
 dict hashed (True, True, True, True, 1, 2)
 dict members (False, False, False, False, True, True, True, ('field', 'other'))
 dict through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 dict not the built-in (False, False, False, False, False, False)
+dict made by hand (Raised(field=2, other='made'), True, dict(field=7, other=8), dict(field=2, other=1), True, (1, 2), True, None, True)
+dict made of nothing TypeError dict.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+dict made of too much TypeError dict.__new__() takes 3 positional arguments but 4 were given
+dict made of too little TypeError dict.__new__() missing 1 required positional argument: 'other'
+dict made of a name unknown TypeError dict.__new__() got an unexpected keyword argument 'more'
+dict made of a field twice TypeError dict.__new__() got multiple values for argument 'field'
+dict made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+dict made of no class TypeError tuple.__new__(X): X is not a type object (int)
+dict subscripted (True, (1, None))
 set as a default (True, True)
 set hashed (True, True, True, True, 1, 2)
 set members (False, False, False, False, True, True, True, ('field', 'other'))
 set through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 set not the built-in (False, False, False, False, False, False)
+set made by hand (Raised(field=2, other='made'), True, set(field=7, other=8), set(field=2, other=1), True, (1, 2), True, None, True)
+set made of nothing TypeError set.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+set made of too much TypeError set.__new__() takes 3 positional arguments but 4 were given
+set made of too little TypeError set.__new__() missing 1 required positional argument: 'other'
+set made of a name unknown TypeError set.__new__() got an unexpected keyword argument 'more'
+set made of a field twice TypeError set.__new__() got multiple values for argument 'field'
+set made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+set made of no class TypeError tuple.__new__(X): X is not a type object (int)
+set subscripted (True, (1, None))
 bytearray as a default (True, True)
 bytearray hashed (True, True, True, True, 1, 2)
 bytearray members (False, False, False, False, True, True, True, ('field', 'other'))
 bytearray through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 bytearray not the built-in (False, False, False, False, False, False)
+bytearray made by hand (Raised(field=2, other='made'), True, bytearray(field=7, other=8), bytearray(field=2, other=1), True, (1, 2), True, None, True)
+bytearray made of nothing TypeError bytearray.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+bytearray made of too much TypeError bytearray.__new__() takes 3 positional arguments but 4 were given
+bytearray made of too little TypeError bytearray.__new__() missing 1 required positional argument: 'other'
+bytearray made of a name unknown TypeError bytearray.__new__() got an unexpected keyword argument 'more'
+bytearray made of a field twice TypeError bytearray.__new__() got multiple values for argument 'field'
+bytearray made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+bytearray made of no class TypeError tuple.__new__(X): X is not a type object (int)
+bytearray subscripted (True, (1, None))
 str as a default (True, True)
 str hashed (True, True, True, True, 1, 2)
 str members (False, False, False, False, True, True, True, ('field', 'other'))
 str through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 str not the built-in (False, False, False, False, False, False)
+str made by hand (Raised(field=2, other='made'), True, str(field=7, other=8), str(field=2, other=1), True, (1, 2), True, None, True)
+str made of nothing TypeError str.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+str made of too much TypeError str.__new__() takes 3 positional arguments but 4 were given
+str made of too little TypeError str.__new__() missing 1 required positional argument: 'other'
+str made of a name unknown TypeError str.__new__() got an unexpected keyword argument 'more'
+str made of a field twice TypeError str.__new__() got multiple values for argument 'field'
+str made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+str made of no class TypeError tuple.__new__(X): X is not a type object (int)
+str subscripted (True, (1, None))
 int as a default (True, True)
 int hashed (True, True, True, True, 1, 2)
 int members (False, False, False, False, True, True, True, ('field', 'other'))
 int through the type (1, 1, 2, 'a', True, True, (1, 'a', 3), [1, 'a'])
 int not the built-in (False, False, False, False, False, False)
+int made by hand (Raised(field=2, other='made'), True, int(field=7, other=8), int(field=2, other=1), True, (1, 2), True, None, True)
+int made of nothing TypeError int.__new__() missing 3 required positional arguments: '_cls', 'field', and 'other'
+int made of too much TypeError int.__new__() takes 3 positional arguments but 4 were given
+int made of too little TypeError int.__new__() missing 1 required positional argument: 'other'
+int made of a name unknown TypeError int.__new__() got an unexpected keyword argument 'more'
+int made of a field twice TypeError int.__new__() got multiple values for argument 'field'
+int made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
+int made of no class TypeError tuple.__new__(X): X is not a type object (int)
+int subscripted (True, (1, None))
 a list as a default ValueError mutable default <class 'list'> for field r is not allowed: use default_factory
 int, shadowed (False, True, True)
 class, shadowed (False, True)

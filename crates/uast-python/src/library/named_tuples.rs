@@ -210,60 +210,11 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
     // The function knows itself weakly, to give its tuples (which hold it).
     let itself: Rc<RefCell<Option<Weak<Native>>>> = Rc::default();
     let known = itself.clone();
+    let (shaped, defaulted) = (shape.clone(), defaults.len());
     let factory = native(&typename, move |i, a| {
-        let count = shape.fields.len();
-        if a.positional.len() > count {
-            return Err(fail(
-                i,
-                ErrorKind::Type,
-                format!(
-                    "{}() takes {count} positional arguments but {} were given",
-                    shape.name,
-                    a.positional.len()
-                ),
-            ));
-        }
-        let mut items: Vec<Option<Value>> = a.positional.iter().cloned().map(Some).collect();
-        items.resize(count, None);
-        for (k, v) in a.keywords {
-            match shape.fields.iter().position(|f| *f == k) {
-                Some(at) if items[at].is_none() => items[at] = Some(v),
-                Some(_) => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("{}() got multiple values for argument '{k}'", shape.name),
-                    ));
-                }
-                None => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("{}() got an unexpected keyword argument '{k}'", shape.name),
-                    ));
-                }
-            }
-        }
-        let first_default = count - defaults.len();
-        let mut out = Vec::with_capacity(count);
-        for (at, item) in items.into_iter().enumerate() {
-            match item {
-                Some(v) => out.push(v),
-                None if at >= first_default => out.push(defaults[at - first_default].clone()),
-                None => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!(
-                            "{}() missing required argument: '{}'",
-                            shape.name, shape.fields[at]
-                        ),
-                    ));
-                }
-            }
-        }
+        let items = crate::library::named_tuple_arguments::bound(i, &shape, &defaults, a)?;
         let factory = known.borrow().as_ref().and_then(Weak::upgrade);
-        make(i, out, shape.clone(), factory)
+        make(i, items, shape.clone(), factory)
     });
     if let Value::Native(n) = &factory {
         itself.replace(Some(Rc::downgrade(n)));
@@ -307,6 +258,16 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                 Ok(Value::tuple(vec![class]))
             }),
         );
+        let new_of = Rc::downgrade(n);
+        members.insert_str(
+            "__new__",
+            native("__new__", move |i, a| {
+                let Some(factory) = new_of.upgrade() else {
+                    return Err(fail(i, ErrorKind::Type, "the named tuple type is gone"));
+                };
+                new(i, &factory, &shaped, defaulted, a)
+            }),
+        );
         // `_make(iterable)`: a tuple of the kind from the iterable's values.
         members.insert_str(
             "_make",
@@ -321,6 +282,75 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         );
     }
     Ok(factory)
+}
+
+/// `P.__new__(cls, ...)` of the named tuple type `factory`, whose last
+/// `defaulted` fields have defaults: a tuple of the kind when `cls` is the
+/// type itself, a plain tuple when it is `tuple`, and for a class what the
+/// class the type stands for as a base makes of it, which is where a
+/// class deriving from the type finds its `__new__` through `super()`.
+fn new(
+    i: &mut Interpreter,
+    factory: &Rc<Native>,
+    shape: &Shape,
+    defaulted: usize,
+    mut a: Arguments,
+) -> Outcome {
+    if a.positional.is_empty() {
+        let required = &shape.fields[..shape.fields.len() - defaulted];
+        let mut missing = vec!["_cls"];
+        missing.extend(
+            required
+                .iter()
+                .map(|field| &**field)
+                .filter(|field| a.keyword(field).is_none()),
+        );
+        let message = crate::library::named_tuple_arguments::lacking(&shape.name, &missing);
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let class = a.positional.remove(0);
+    let itself = Value::Native(factory.clone());
+    match &class {
+        Value::Native(given) if Rc::ptr_eq(given, factory) => i.call(&itself, a),
+        Value::Native(given) if is_tuple(i, given) => {
+            let made = i.call(&itself, a)?;
+            Ok(Value::tuple(i.elements(&made)?))
+        }
+        // Only a class of tuples can be made a tuple of.
+        Value::Class(given) if !matches!(given.member("$builtin"), Some(Value::Native(of)) if is_tuple(i, &of)) =>
+        {
+            let name = &given.name;
+            let message = format!("tuple.__new__({name}): {name} is not a subtype of tuple");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+        Value::Class(_) => {
+            let entries = i.member(&itself, "__mro_entries__")?;
+            let bases = i.call(&entries, Arguments::default())?;
+            let Some(base) = i.elements(&bases)?.into_iter().next() else {
+                return Err(fail(i, ErrorKind::Type, "a named tuple type has a base"));
+            };
+            let new = i.member(&base, "__new__")?;
+            a.positional.insert(0, class);
+            i.call(&new, a)
+        }
+        Value::Native(given) if crate::library::builtins::is_builtin_type(given) => {
+            let name = &given.name;
+            let message = format!("tuple.__new__({name}): {name} is not a subtype of tuple");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+        other => {
+            let kind = crate::library::sys_module::class_name(i, other);
+            let message = format!("tuple.__new__(X): X is not a type object ({kind})");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+    }
+}
+
+/// Whether `native` is Python's own `tuple`, which no name tells: a named
+/// tuple type may be called `tuple` too.
+fn is_tuple(i: &mut Interpreter, native: &Rc<Native>) -> bool {
+    i.host_as::<PythonHost>()
+        .is_some_and(|host| host.own_classes.is_tuple(native))
 }
 
 /// Python's keywords, which no field may be named.

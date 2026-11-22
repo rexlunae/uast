@@ -71,6 +71,29 @@ for name in ("P", "list", "dict", "set", "bytearray", "str", "int"):
     say(name + " members", lambda: (hasattr(Record, "append"), hasattr(Record, "keys"), hasattr(Record, "add"), hasattr(Record, "upper"), hasattr(Record, "count"), hasattr(Record, "index"), hasattr(Record, "_make"), Record._fields))
     say(name + " through the type", lambda: (Record.count(r, 1), Record.index(r, "a"), Record.__len__(r), Record.__getitem__(r, 1), Record.__contains__(r, "a"), Record.__eq__(r, (1, "a")), Record.__add__(r, (3,)), list(Record.__iter__(r))))
     say(name + " not the built-in", lambda: real is not None and (Record is real, Record == real, isinstance(r, real), issubclass(Record, real), type(r) == real, isinstance(real(), Record)))
+    # It is made by its own `__new__`, which a class deriving from it may
+    # call by hand, and its values are started as a tuple's are.
+    class Raised(Record):
+        def __new__(cls, field):
+            return Record.__new__(cls, field + 1, "made")
+    class Started(Record):
+        def __init__(self, *given):
+            Record.__init__(self)
+            self.started = True
+    say(name + " made by hand", lambda: (Raised(1), type(Raised(1)) is Raised, Record.__new__(Record, 7, 8), Record.__new__(Record, other=1, field=2), type(Record.__new__(Record, 7, 8)) is Record, Record.__new__(tuple, 1, 2), Started(1, 2).started, Record.__init__(r), Record.__new__ is Record.__new__))
+    say(name + " made of nothing", lambda: Record.__new__())
+    say(name + " made of too much", lambda: Record.__new__(Record, 1, 2, 3))
+    say(name + " made of too little", lambda: Record(1))
+    say(name + " made of a name unknown", lambda: Record(1, 2, more=3))
+    say(name + " made of a field twice", lambda: Record(1, 2, field=3))
+    say(name + " made of another class", lambda: Record.__new__(Plain, 1, 2))
+    say(name + " made of no class", lambda: Record.__new__(5, 1, 2))
+    def annotated():
+        def f(a: Record[int], b: "Record[int, str]" = None) -> Record[int]: return a
+        class Holder:
+            field: Record[int] = None
+        return f(1), Holder.field
+    say(name + " subscripted", lambda: (Record[int] is not None, annotated()))
 def refused():
     @dataclass
     class Data:

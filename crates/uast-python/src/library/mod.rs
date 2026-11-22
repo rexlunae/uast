@@ -59,6 +59,7 @@ mod math_module;
 mod members;
 mod modular;
 mod modules;
+mod named_tuple_arguments;
 mod named_tuple_shape;
 mod named_tuples;
 mod nargs;

@@ -280,13 +280,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         }
         // A named tuple type has the name its program gave it, which says
         // nothing of what it is: one called `list` is no list. Beyond its
-        // own members it has a tuple's, and how it is made is its own.
+        // own members (how it is made among them) it has a tuple's.
         Value::Native(n) if crate::library::named_tuples::is_type(n) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
             "__doc__" => Some(Value::None),
-            "__new__" | "__init__" | "__class_getitem__" => None,
+            // `P[int]` means the type itself, as `tuple[int]` does.
+            "__class_getitem__" => {
+                let kind = value.clone();
+                Some(uast_eval::Native::value(
+                    "__class_getitem__",
+                    move |_, _| Ok(kind.clone()),
+                ))
+            }
             _ => {
-                let tuple = host.builtins.get_str("tuple")?;
+                let tuple = host.own_classes.tuple()?;
                 member(host, &tuple, name)
             }
         },
