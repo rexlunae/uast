@@ -335,7 +335,7 @@ fn finalized(
 ///
 /// With `checked`, each is kept only if the program then checks, and
 /// every other is tried again once one is kept: what checks is read
-/// from the whole program.
+/// from the whole program. Nothing is then given to put back.
 fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: bool) -> Promoted {
     let mut index = Called::new(program, destructors);
     let mut changed = Promoted::default();
@@ -354,7 +354,7 @@ fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: boo
         let mut one = Promoted::default();
         for (function, body) in made {
             let old = std::mem::replace(&mut program.functions[function].body, body);
-            one.bodies.push((function, old));
+            one.bodies.insert(function, old);
         }
         program.members[member].role = MemberRole::Finalizer;
         one.members.push(member);
@@ -375,8 +375,11 @@ fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: boo
                 left.extend(index.within[function].iter().filter(|other| !done[**other]));
             }
         }
-        changed.bodies.extend(one.bodies);
-        changed.members.extend(one.members);
+        // What is kept with a check of its own is never put back: the
+        // bodies it replaced are dropped here.
+        if !checked {
+            changed.then(one);
+        }
     }
     changed
 }

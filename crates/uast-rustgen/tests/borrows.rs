@@ -4307,6 +4307,140 @@ fn destructors_called_one_inside_another_are_all_finalizers() {
     assert_eq!(evaluated(&program), expected);
 }
 
+/// A destructor called as a finalizer runs, of a record that is also a
+/// part of another, is no finalizer's: the program would not check. The
+/// functions changed for it are put back as they were, and the others
+/// are made finalizers' one at a time, each only if the program then
+/// checks: the one called after it is, the one called before it is not.
+#[test]
+fn a_destructor_of_a_record_held_as_a_part_stays_one() {
+    let record = |i: u32| ValueType::Aggregate(TypeId(2 * i));
+    let borrow = |i: u32| ValueType::Reference(TypeId(2 * i + 1));
+    let made = |i: u32| {
+        bind(
+            &format!("v{i}"),
+            record(i),
+            e(ExpressionKind::Record {
+                value_type: record(i),
+                fields: vec![("id".into(), int(i64::from(i) + 1, 32))],
+            }),
+        )
+    };
+    let end = |i: u32| Statement::Evaluate {
+        value: call(
+            &format!("end_{i}"),
+            vec![lend(&format!("v{i}"), vec![], borrow(i))],
+        ),
+    };
+    let mut program = Program {
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        ..Program::default()
+    };
+    for i in 0..3 {
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record(i),
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        program.functions.push(function(
+            &format!("end_{i}"),
+            &[("t", borrow(i))],
+            ValueType::Unit,
+            vec![Statement::Assign {
+                name: "log".into(),
+                value: add(
+                    binary(BinaryOp::Multiply, name("log"), int(10, 32)),
+                    reached_field("t", "id"),
+                ),
+                span: Span::EMPTY,
+            }],
+        ));
+    }
+    // The second record is a part of this one.
+    program.types.push(TypeDefinition::Record {
+        name: "pair".into(),
+        fields: vec![Field {
+            name: "held".into(),
+            value_type: record(1),
+        }],
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    // Each ended where a finalizer would run, the last bound first.
+    let mut body: Vec<Statement> = (0..3).map(made).collect();
+    body.extend((0..3).rev().map(end));
+    program
+        .functions
+        .push(function("body", &[], ValueType::Unit, body));
+    // Another function that ends the second and the first.
+    program.functions.push(function(
+        "other",
+        &[],
+        ValueType::Unit,
+        vec![made(0), made(1), end(1), end(0)],
+    ));
+    program.functions.push(function(
+        "run",
+        &[],
+        I32,
+        vec![
+            Statement::Evaluate {
+                value: call("body", vec![]),
+            },
+            Statement::Evaluate {
+                value: call("other", vec![]),
+            },
+            ret(name("log")),
+        ],
+    ));
+    for i in 0..3 {
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("end_{i}"),
+            name: "end".into(),
+            role: MemberRole::Destructor,
+        });
+    }
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 32_121);
+
+    // With every one a finalizer the program does not check, for the
+    // second: what was changed for all three is put back.
+    let mut all = program.clone();
+    for member in &mut all.members {
+        member.role = MemberRole::Finalizer;
+    }
+    all.functions[3].body.truncate(3);
+    all.functions[4].body.truncate(2);
+    assert!(all.check().is_err());
+
+    // Only the first is one: its calls, the last of each function, are
+    // gone and every other statement is as it was.
+    let mut expected = program.clone();
+    expected.members[0].role = MemberRole::Finalizer;
+    expected.functions[3].body.pop();
+    expected.functions[4].body.pop();
+    program.finalize();
+    assert_eq!(program, expected);
+    program.check().expect("checks with the finalizer");
+    assert_eq!(evaluated(&program), 32_121);
+}
+
 /// A constructor made of an initializer moves the variable it filled
 /// out to its caller where the record has a finalizer, which runs once,
 /// for the caller's variable.
