@@ -1,8 +1,10 @@
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::found::Found;
+use crate::library::kind::Kind;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::own_classes::OwnClasses;
 use crate::library::path_module::{join, normpath};
 use crate::library::standard_finder::StandardFinder;
 use crate::library::zip_archive::ZipArchive;
@@ -56,10 +58,12 @@ pub struct PythonHost {
     /// derived from, by name.
     pub(crate) type_classes: HashMap<String, Value>,
     /// The types of the values that have no class here (a function, a
-    /// generator, `None`), by the name the `types` module was made with
-    /// for each. A value's type is the one here, whatever a program has
-    /// bound the module's name to since.
-    pub(crate) kinds: HashMap<&'static str, Value>,
+    /// generator, `None`). A value's type is the one here, whatever a
+    /// program has bound the `types` module's name for it to.
+    pub(crate) kinds: HashMap<Kind, Value>,
+    /// Python's own `object` and `type`, whatever a program has given
+    /// those names to.
+    pub(crate) own_classes: OwnClasses,
     /// The members read through Python's types (`dict.__repr__`), made
     /// once each so that reading one again gives the same function.
     pub(crate) type_members: HashMap<(String, String), Value>,
@@ -91,6 +95,7 @@ impl PythonHost {
     ) -> Self {
         let exceptions = Rc::new(Exceptions::new());
         let builtins = builtins::builtins(&exceptions);
+        let own_classes = OwnClasses::of(&builtins);
         let standard_finders: Vec<Rc<uast_eval::Class>> = StandardFinder::ALL
             .into_iter()
             .map(|finder| {
@@ -120,7 +125,8 @@ impl PythonHost {
             environ: None,
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
-            kinds: HashMap::new(),
+            kinds: crate::library::small_modules::kinds(),
+            own_classes,
             type_members: HashMap::new(),
             lines: HashMap::new(),
             archives: HashMap::new(),
@@ -329,14 +335,9 @@ impl PythonHost {
         }
     }
 
-    /// The type of the values the `types` module names `name`
-    /// (`GeneratorType`), as that module was made.
-    pub(crate) fn kind(&mut self, name: &str) -> Option<Value> {
-        if self.kinds.is_empty() {
-            // Made with the module.
-            self.native("types")?;
-        }
-        self.kinds.get(name).cloned()
+    /// The type values of `kind` have.
+    pub(crate) fn kind(&self, kind: Kind) -> Option<Value> {
+        self.kinds.get(&kind).cloned()
     }
 
     /// The native module `module`, built the first time it is asked for.

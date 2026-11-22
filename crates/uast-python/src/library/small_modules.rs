@@ -3,7 +3,9 @@
 
 use crate::library::builtins::import_dotted;
 use crate::library::helpers::{arg, fail, float, native, only, opt, text};
+use crate::library::kind::Kind;
 use crate::library::modules::{module_of, with_environment};
+use std::collections::HashMap;
 use uast_eval::{ErrorKind, Map, Value};
 
 pub(crate) fn time() -> Map {
@@ -494,56 +496,42 @@ pub(crate) fn importlib() -> Map {
 }
 
 /// The types of the values that have no class of their own here (a
-/// function, a generator, `None`), each under the name the `types` module
-/// has for it. A program tests values against them with `isinstance`;
-/// none of them makes a value when called. Two names of one type are one
-/// value.
-pub(crate) fn kinds() -> Vec<(&'static str, Value)> {
-    let kind = |name: &'static str| {
-        let kind = native(name, move |i, _| {
-            Err(fail(
-                i,
-                ErrorKind::Type,
-                format!("cannot create '{name}' instances"),
-            ))
-        });
-        if let Value::Native(made) = &kind {
-            made.fields
-                .borrow_mut()
-                .insert_str(crate::library::builtins::KIND, Value::Bool(true));
-        }
-        kind
-    };
-    let function = kind("function");
-    let builtin = kind("builtin_function_or_method");
-    vec![
-        ("FunctionType", function.clone()),
-        ("LambdaType", function),
-        ("MethodType", kind("method")),
-        ("BuiltinFunctionType", builtin.clone()),
-        ("BuiltinMethodType", builtin),
-        ("GeneratorType", kind("generator")),
-        ("CoroutineType", kind("coroutine")),
-        ("AsyncGeneratorType", kind("async_generator")),
-        ("CodeType", kind("code")),
-        ("FrameType", kind("frame")),
-        ("TracebackType", kind("traceback")),
-        ("NoneType", kind("NoneType")),
-        ("EllipsisType", kind("ellipsis")),
-        ("MemberDescriptorType", kind("member_descriptor")),
-        ("GetSetDescriptorType", kind("getset_descriptor")),
-        ("WrapperDescriptorType", kind("wrapper_descriptor")),
-        ("MethodWrapperType", kind("method-wrapper")),
-        ("MethodDescriptorType", kind("method_descriptor")),
-        ("ClassMethodDescriptorType", kind("classmethod_descriptor")),
-        ("NotImplementedType", kind("NotImplementedType")),
-    ]
+/// function, a generator, `None`). None of them makes a value when
+/// called.
+pub(crate) fn kinds() -> HashMap<Kind, Value> {
+    Kind::ALL
+        .into_iter()
+        .map(|kind| {
+            let name = kind.name();
+            let made = native(name, move |i, _| {
+                Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("cannot create '{name}' instances"),
+                ))
+            });
+            if let Value::Native(made) = &made {
+                made.fields
+                    .borrow_mut()
+                    .insert_str(crate::library::builtins::KIND, Value::Bool(true));
+            }
+            (kind, made)
+        })
+        .collect()
 }
 
 /// Python's types: `kinds`, the types of functions, methods and the like,
-/// and `ModuleType` and `SimpleNamespace` to make values of.
-pub(crate) fn types(kinds: Vec<(&'static str, Value)>) -> Map {
-    let mut types = module_of("types", kinds);
+/// under each of their names, and `ModuleType` and `SimpleNamespace` to
+/// make values of.
+pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
+    let mut types = module_of("types", vec![]);
+    for kind in Kind::ALL {
+        for name in kind.exports() {
+            if let Some(made) = kinds.get(&kind) {
+                types.insert_str(name, made.clone());
+            }
+        }
+    }
     let rest: Vec<(&str, Value)> = vec![
         // `list[int]` means what `list` does here: subscripting a class
         // gives the class.

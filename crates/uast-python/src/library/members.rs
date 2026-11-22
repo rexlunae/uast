@@ -4,6 +4,7 @@
 use crate::library::container_methods::{list_member, map_member, tuple_member};
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::helpers::method;
+use crate::library::kind::Kind;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_file::PyFile;
 use crate::library::py_match::PyMatch;
@@ -48,22 +49,22 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             }
             // A generator's, as type() gives it: types.GeneratorType.
             Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
-                return host.kind("GeneratorType");
+                return host.kind(Kind::Generator);
             }
             // A function's, a method's and a built-in's, as type() gives
             // them: a built-in bound to an object is a built-in.
-            Value::Function(_) => return host.kind("FunctionType"),
+            Value::Function(_) => return host.kind(Kind::Function),
             Value::Method(m) if matches!(m.function, Value::Native(_)) => {
-                return host.kind("BuiltinFunctionType");
+                return host.kind(Kind::Builtin);
             }
-            Value::Method(_) => return host.kind("MethodType"),
+            Value::Method(_) => return host.kind(Kind::Method),
             Value::Native(n) if crate::library::builtins::is_builtin_type(n) => "type",
-            Value::Native(_) => return host.kind("BuiltinFunctionType"),
+            Value::Native(_) => return host.kind(Kind::Builtin),
             // What `property(...)` made, as type() gives it.
             Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {
                 // The same type as type() gives: types.NoneType.
-                return host.kind("NoneType");
+                return host.kind(Kind::NoneType);
             }
             Value::Class(c) => match c.member("__metaclass__") {
                 Some(meta) => return Some(meta),

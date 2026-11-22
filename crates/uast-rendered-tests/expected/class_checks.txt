@@ -1,0 +1,19 @@
+instances of object [True, True, True, True, True, True, True, True, True, True, True, True]
+classes derive [True, True, True, True, True, True, True, True, True, True, True, True, True]
+classes are types [True, True, True, True, True, True, True, True]
+values are not types [False, False, False, False, False, False]
+metaclass (True, False, True, True)
+hook (True, False)
+not a class TypeError issubclass() arg 1 must be a class
+not a class second TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+tuple of classes (True, True, False)
+int, shadowed (False, True, True)
+class, shadowed (False, True)
+derived, shadowed (True, True)
+both ways (True, False)
+kind, shadowed (False, True)
+instances, shadowed (False, False, True, True, False, False)
+instances, real (True, True, True, True, True)
+tuple, shadowed (False, True)
+hooked, shadowed (False, True, True)
+type, shadowed (False, False, True, True, True)
