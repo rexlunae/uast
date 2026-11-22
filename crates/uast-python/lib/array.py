@@ -6,6 +6,7 @@ character codes u and w are not, and asking for one is an error rather
 than an answer made up."""
 
 import struct
+from _zlib import changed as _changed
 
 typecodes = "bBuwhHiIlLqQfd"
 
@@ -63,6 +64,10 @@ def _check(typecode, value):
 
 
 class array:
+    # Each place its items are set or changed says so (`_changed`): what
+    # goes through its bytes a piece at a time (`re.finditer`) reads them
+    # again only then. What that keeps is no attribute of the array.
+
     def __init__(self, typecode, initializer=None, /):
         if typecode in ("u", "w"):
             raise NotImplementedError(
@@ -75,6 +80,7 @@ class array:
         self.typecode = typecode
         self.itemsize = struct.calcsize("@" + typecode)
         self._items = []
+        _changed(self)
         if initializer is None:
             return
         if isinstance(initializer, str):
@@ -88,12 +94,14 @@ class array:
 
     def append(self, value):
         self._items.append(_check(self.typecode, value))
+        _changed(self)
 
     def extend(self, iterable):
         if isinstance(iterable, array):
             if iterable.typecode != self.typecode:
                 raise TypeError("can only extend with array of same kind")
             self._items.extend(iterable._items)
+            _changed(self)
             return
         for value in iterable:
             self.append(value)
@@ -103,6 +111,7 @@ class array:
             raise TypeError("arg must be list")
         checked = [_check(self.typecode, v) for v in values]
         self._items.extend(checked)
+        _changed(self)
 
     def tolist(self):
         return list(self._items)
@@ -120,6 +129,7 @@ class array:
             raise ValueError("bytes length not a multiple of item size")
         for (value,) in struct.iter_unpack("@" + self.typecode, data):
             self._items.append(value)
+        _changed(self)
 
     def tofile(self, f):
         f.write(self.tobytes())
@@ -145,6 +155,7 @@ class array:
             data[i : i + size][::-1] for i in range(0, len(data), size)
         )
         self._items = []
+        _changed(self)
         self.frombytes(swapped)
 
     def count(self, value):
@@ -158,20 +169,25 @@ class array:
 
     def insert(self, index, value):
         self._items.insert(index, _check(self.typecode, value))
+        _changed(self)
 
     def pop(self, index=-1):
         if not self._items:
             raise IndexError("pop from empty array")
-        return self._items.pop(index)
+        value = self._items.pop(index)
+        _changed(self)
+        return value
 
     def remove(self, value):
         try:
             self._items.remove(value)
         except ValueError:
             raise ValueError("array.remove(x): x not in array") from None
+        _changed(self)
 
     def reverse(self):
         self._items.reverse()
+        _changed(self)
 
     def __len__(self):
         return len(self._items)
@@ -186,6 +202,7 @@ class array:
         if isinstance(index, slice):
             result = array(self.typecode)
             result._items = self._items[index]
+            _changed(result)
             return result
         try:
             return self._items[index]
@@ -200,11 +217,13 @@ class array:
                     % type(value).__name__
                 )
             self._items[index] = value._items
+            _changed(self)
             return
         try:
             self._items[index] = _check(self.typecode, value)
         except IndexError:
             raise IndexError("array assignment index out of range") from None
+        _changed(self)
 
     def __eq__(self, other):
         if not isinstance(other, array):
@@ -218,6 +237,7 @@ class array:
             raise TypeError("can only append array (not \"%s\") to array" % type(other).__name__)
         result = array(self.typecode)
         result._items = self._items + other._items
+        _changed(result)
         return result
 
     def __radd__(self, other):

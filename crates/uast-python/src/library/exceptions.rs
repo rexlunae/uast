@@ -237,6 +237,7 @@ impl Exceptions {
             fields: Rc::new(RefCell::new(fields)),
             hash: Default::default(),
             keyed_as: Default::default(),
+            kept: Default::default(),
         }))
     }
 }
@@ -642,6 +643,7 @@ pub(crate) fn traceback(i: &mut Interpreter) -> Value {
             fields: Rc::new(RefCell::new(fields)),
             hash: Default::default(),
             keyed_as: Default::default(),
+            kept: Default::default(),
         }))
     };
     let mut next = Value::None;

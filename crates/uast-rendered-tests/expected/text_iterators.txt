@@ -156,3 +156,39 @@ stream with its own _kind (2, 2, 'ab345')
 bytearray subclass keeps its own _changes (['made'], b'bcb', [])
 bytearray subclass saved ('Tagged', b'ab', ['made'])
 bytearray subclass with a text _changes written to (b'Bb', 'x')
+own names '\n' ((3, 4), 'p\nqa\nbc\r\nd\x00\x00e', None, 'replacement', 'translated', 'bytes')
+own names None ((3, 4), 'p\nqa\nbc\nd\x00\x00e', ('\n', '\r\n'), 'replacement', 'translated', 'bytes')
+own names '' ((3, 4), 'p\nqa\nbc\r\nd\x00\x00e', ('\n', '\r\n'), 'replacement', 'translated', 'bytes')
+own names '\r' ((3, 4), 'p\rqa\rbc\r\rd\x00\x00e', None, 'replacement', 'translated', 'bytes')
+own names '\r\n' ((3, 4), 'p\r\nqa\r\nbc\r\r\nd\x00\x00e', None, 'replacement', 'translated', 'bytes')
+own names, newline 'a\r\nb'
+own names, bytes (2, b'ab\x00cd')
+closed, text ValueError I/O operation on closed file
+closed, no text TypeError string argument expected, got 'int'
+closed, bytes ValueError I/O operation on closed file.
+closed, no bytes TypeError a bytes-like object is required, not 'int'
+closed, lines ValueError I/O operation on closed file.
+falsy initial '\n' ('a\nb\r\n', None, 0, 'a\nb\r\n')
+falsy initial None ('a\nb\n', ('\n', '\r\n'), 0, 'a\nb\n')
+falsy initial '' ('a\nb\r\n', ('\n', '\r\n'), 0, 'a\nb\r\n')
+falsy initial '\r' ('a\rb\r\r', None, 0, 'a\rb\r\r')
+falsy initial '\r\n' ('a\r\nb\r\r\n', None, 0, 'a\r\nb\r\r\n')
+falsy newline (2, 'a\r\n')
+falsy bad newline ValueError illegal newline value: 'x'
+falsy written (3, 'abc')
+falsy made again 'again'
+own change field (b'Hello THERE!!', b'Hello', b'THERE', ['created', 'edited'])
+own change field saved 0 ('Log', b'hello', ['created', 0])
+own change field saved 1 ('Log', b'hello', ['created', 1])
+own change field saved 2 ('Log', b'hello', ['created', 2])
+own change field saved 3 ('Log', b'hello', ['created', 3])
+own change field saved 4 ('Log', b'hello', ['created', 4])
+own change field saved 5 ('Log', b'hello', ['created', 5])
+own change field copied (['created'], ['created'], {'_changes': ['created']}, {'_changes': ['created']})
+change noted, Watched ((b'aa', [b'XY', b'cc']), (b'aa', [b'XY', b'cc']))
+change noted, Kept ((b'aa', [b'XY', b'cc']), (b'aa', [b'XY', b'cc']))
+array a_item ([(4, 6), (6, 8)], True)
+array a_piece ([(6, 8)], True)
+array a_turned ([(3, 5), (5, 7)], True)
+finditer unchanged array (500, (998, 1000), b'ab')
+same-named subclass, private name (42, b'a', [b'z', b'c'], 'bytearray', b'azc', 42, ['_bytearray__changes'])
