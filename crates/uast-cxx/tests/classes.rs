@@ -1083,6 +1083,30 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
     );
 }
 
+/// A virtual function's parameter may have the name of a global, which
+/// it hides: the method of the `trait` and of each `impl` has the
+/// parameter's name, and the global is given another, since a
+/// parameter does not hide a `static` in Rust.
+#[test]
+fn a_method_s_parameter_may_have_the_name_of_a_global() {
+    let (main, fallbacks) = translated(
+        "interface_parameter_global",
+        include_str!("classes/interface_parameter_global.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; fn grow ( & mut self , count : i32 ) ; \
+             fn shrink ( & mut self , by : i32 ) ; }",
+            "fn grow ( & mut self , count : i32 ) { unsafe { Square :: grow ( self , count ) } }",
+            "fn shrink ( & mut self , by : i32 ) { Square :: shrink ( self , by ) }",
+            "static mut count_ : i32 = 0i32 ;",
+            "static mut by_ : i32 = 2i32 ;",
+        ],
+    );
+}
+
 /// A constructor writes what its object is before anything else, so
 /// its body may lend the object as the interface and call a virtual
 /// function on it: the class is still a `struct` that implements the

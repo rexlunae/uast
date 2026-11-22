@@ -27,10 +27,11 @@ pub(crate) struct Names {
 
 impl Names {
     /// Rust names for `program`'s records and globals. A global's name is kept
-    /// unless a function, parameter or local binding uses it (Rust does not let a
-    /// local binding hide a static), in which case `_` is appended until it is
-    /// unique; one spelled as a name the lowering binds for itself (`vector_a`,
-    /// `lane`, with any `_` after) gets `_global` first.
+    /// unless a function, a parameter of a function or of a method of an
+    /// interface, or a local binding uses it (Rust does not let a local binding
+    /// hide a static), in which case `_` is appended until it is unique; one
+    /// spelled as a name the lowering binds for itself (`vector_a`, `lane`, with
+    /// any `_` after) gets `_global` first.
     pub(crate) fn of(program: &Program) -> Result<Self> {
         let mut types = vec![];
         let mut taken_types = HashSet::new();
@@ -60,6 +61,15 @@ impl Names {
             bound(&f.body, &mut used)?;
         }
         bound(&program.body, &mut used)?;
+        // A method's parameters are those of its `trait` item and of
+        // each `impl` of it.
+        for definition in &program.types {
+            if let TypeDefinition::Interface { methods, .. } = definition {
+                for p in methods.iter().flat_map(|m| &m.parameters) {
+                    used.insert(identifier(&p.name)?);
+                }
+            }
+        }
         let mut globals = HashMap::new();
         let mut constants = HashSet::new();
         let mut taken: HashSet<String> = HashSet::new();

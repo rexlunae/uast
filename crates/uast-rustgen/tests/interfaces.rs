@@ -392,6 +392,79 @@ fn an_interface_is_a_trait_called_through_dyn() {
     assert!(!main.contains("unsafe {"), "{main}");
 }
 
+/// A parameter of a method is named as a parameter of a function is.
+/// It has the name of nothing the program calls, since the method
+/// written out passes it on to the function that implements it, by
+/// name: one that has is refused, and
+/// `Program::name_variables_apart` gives it a name of its own. It may
+/// have the name of a global, which it hides; the Rust, where a
+/// parameter does not hide a `static`, gives the global another name.
+#[test]
+fn a_method_s_parameters_are_named_as_a_function_s_are() {
+    let parameter = |program: &mut Program, name: &str| {
+        let TypeDefinition::Interface { methods, .. } = &mut program.types[0] else {
+            panic!("an interface");
+        };
+        methods[1].parameters[1].name = name.into();
+    };
+    // Named as the function that implements the method for a record.
+    let mut program = with_shapes();
+    parameter(&mut program, "rect_grow");
+    let errors = program.check().expect_err("refused");
+    assert!(
+        errors.iter().any(|d| d.message.contains("\"rect_grow\"")),
+        "{errors:?}"
+    );
+    program.name_variables_apart();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks apart: {e:?}"));
+    let TypeDefinition::Interface { methods, .. } = &program.types[0] else {
+        panic!("an interface");
+    };
+    assert_eq!(methods[1].parameters[1].name, "rect_grow_");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "shapes_parameter_function");
+    assert_eq!(status, 27, "{main}");
+    assert!(
+        main.contains(
+            "fn grow ( & mut self , rect_grow_ : i32 ) { rect_grow ( self , rect_grow_ ) }"
+        ),
+        "{main}"
+    );
+
+    // Named as a global, which `run` reads where no parameter hides it.
+    let mut program = with_shapes();
+    program.globals.push(Global {
+        name: "by".into(),
+        value_type: I32,
+        value: int(1),
+        span: Span::EMPTY,
+        constant: false,
+    });
+    let run = program.functions.len() - 1;
+    for statement in &mut program.functions[run].body {
+        if let Statement::Let {
+            name: bound, value, ..
+        } = statement
+            && bound == "g"
+        {
+            *value = call("grown", vec![lend("q", vec![], WRITES), name("by")]);
+        }
+    }
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "shapes_parameter_global");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "static mut by_ : i32 = 1i32 ;",
+        "fn grow ( & mut self , by : i32 ) { rect_grow ( self , by ) }",
+        "grown ( & mut q , unsafe { by_ } )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
 /// What is stated of an interface is checked.
 #[test]
 fn interfaces_are_held_to_what_is_stated() {

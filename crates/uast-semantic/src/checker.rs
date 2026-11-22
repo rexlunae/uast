@@ -411,6 +411,29 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // A parameter of a method is named as a parameter of a function
+        // is: the method written out passes it on by name to the
+        // function that implements it, and a name that something called
+        // has would be that function's there. Every name called is
+        // known now.
+        for definition in &self.program.types {
+            let TypeDefinition::Interface { name, methods, .. } = definition else {
+                continue;
+            };
+            for method in methods {
+                for p in &method.parameters {
+                    if self.functions.contains_key(p.name.as_str()) {
+                        self.error(
+                            p.span,
+                            &format!(
+                                "function-conflicting parameter {:?} of method {:?} of {name:?}",
+                                p.name, method.name
+                            ),
+                        );
+                    }
+                }
+            }
+        }
     }
     /// The record definition of `ty`, with its fields.
     fn record(&self, ty: ValueType) -> Option<(&'a [Field], bool)> {

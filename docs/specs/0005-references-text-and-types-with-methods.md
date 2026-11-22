@@ -1035,7 +1035,10 @@ keeps it in the object (C++, Java, C#, Swift classes) and one that keeps
 it beside the address (Go, Rust) lower to the same statement.
 
 **Checker.** An interface has a name of its own and methods whose names
-and whose `function`s differ; an implementation names an interface and
+and whose `function`s differ; a method's parameters have names that
+differ, none the name of anything the program calls, as a function's
+parameters have (`Program::name_variables_apart` gives one that has a
+name of its own); an implementation names an interface and
 a record, and one function per method with the signature above; a
 `Borrow` to an interface reference is of a record with an implementation
 or of another such reference's target, and a borrow that writes is made
@@ -1075,6 +1078,11 @@ an array.
 | `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
 | call of a method | `receiver.name(..)` |
 | call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
+
+A method's parameters are written under their own names in the `trait`
+and in each `impl`. A global of the same name is given another name in
+the Rust, as it is for a parameter of a function: a parameter does not
+hide a `static`.
 
 Dispatch is dynamic (`dyn`) wherever the record is not known where the
 call is written. A parameter that is always passed one record could be

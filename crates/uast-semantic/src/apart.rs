@@ -107,9 +107,10 @@ impl Apart<'_> {
 }
 
 impl Program {
-    /// Gives a name of its own to each variable of a function that has
-    /// the name of something the program calls: a function, a
-    /// declaration, or a method of an interface.
+    /// Gives a name of its own to each variable of a function, and each
+    /// parameter of a method of an interface, that has the name of
+    /// something the program calls: a function, a declaration, or a
+    /// method of an interface.
     /// [`check`](Self::check) takes no such variable, since a call by
     /// that name could then be of either. A frontend that names its
     /// variables before it knows every function there will be (one
@@ -205,6 +206,30 @@ impl Program {
                     && let Some(encoding) = parameters.remove(&from)
                 {
                     parameters.insert(to.clone(), encoding);
+                }
+            }
+        }
+        // A method names nothing but its parameters.
+        for definition in &mut self.types {
+            let TypeDefinition::Interface { methods, .. } = definition else {
+                continue;
+            };
+            for method in methods {
+                if !method.parameters.iter().any(|p| called.contains(&p.name)) {
+                    continue;
+                }
+                let mut taken: BTreeSet<String> =
+                    method.parameters.iter().map(|p| p.name.clone()).collect();
+                for p in &mut method.parameters {
+                    if !called.contains(&p.name) {
+                        continue;
+                    }
+                    let mut to = format!("{}_", p.name);
+                    while called.contains(&to) || globals.contains(&to) || taken.contains(&to) {
+                        to.push('_');
+                    }
+                    taken.insert(to.clone());
+                    p.name = to;
                 }
             }
         }
