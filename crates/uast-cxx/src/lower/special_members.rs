@@ -453,7 +453,13 @@ impl<'p, 's> Body<'p, 's> {
         let constant = !moving && body.copies_from_const(def, true);
         let to = body.direct_base_places(def, name(THIS), at)?;
         let from = body.direct_base_places(def, name(THAT), at)?;
+        // A base stated as an interface has nothing but the tag, which
+        // the object assigned to keeps.
+        let implements = body.p.implements(def);
         for ((_, b, target), (_, _, source)) in to.into_iter().zip(from) {
+            if implements {
+                continue;
+            }
             let left = Operand::Object(Lvalue::Memory(target), b, Category::LValue);
             let from = body.source_type(b, constant);
             let right = Operand::Object(Lvalue::Memory(source), from, category);

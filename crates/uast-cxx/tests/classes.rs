@@ -1009,6 +1009,31 @@ fn a_copy_of_an_object_writes_its_own_number() {
     assert!(!main.contains("tag__ = a__1"), "{main}");
 }
 
+/// The assignment of an object of a class that implements an interface,
+/// written member by member since a member has an assignment of its
+/// own, assigns no base stated as the interface, as the constructor
+/// makes none and the destructor ends none: the base has nothing but
+/// the number, which the object assigned to keeps, so the assignment
+/// reads and writes no number. The assignment gives the object assigned
+/// to, whose address it is, so it stays an address, and with it the
+/// object, which the interface then is not made for.
+#[test]
+fn an_assignment_member_by_member_keeps_the_number() {
+    let (main, fallbacks) = translated(
+        "interface_assigned",
+        include_str!("classes/interface_assigned.cc"),
+    );
+    assert!(!main.contains("that__ . tag__"), "{main}");
+    assert!(
+        fallbacks.contains(
+            &"`this__` in `Square_copy_assignment` stays an address: \
+              it is used as an address in its own right"
+                .to_string()
+        ),
+        "{fallbacks:?}"
+    );
+}
+
 /// A class that implements an interface and has no data of its own is
 /// a record of its number alone, and implements the interface as a
 /// class with data does: one such class among those of an interface

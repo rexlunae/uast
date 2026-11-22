@@ -1398,9 +1398,15 @@ the method is read as the class was written. An object of such a class
 copied by the copy the language gives it is copied without the bytes
 of its tag: a copy that makes an object writes the class's own number
 as a constant first, as a constructor does, and an assignment leaves
-the number of what is assigned to. The number is so written only as
-itself, and a class whose objects are copied is still a record that
-implements the interface (tested, `interface_copied.cc`).
+the number of what is assigned to; one written out member by member
+(where a member has an assignment of its own) assigns no base stated
+as the interface, as a constructor makes none. The number is so written
+only as itself, and a class whose objects are copied is still a record
+that implements the interface (tested, `interface_copied.cc`). An
+assignment written out as a function gives the object assigned to,
+whose address it is: that address stays one, and so does the object,
+so the interface is not made where one is assigned so (tested,
+`interface_assigned.cc`).
 
 An interface and the classes that implement it may be declared in a
 namespace or made from a template, and named by their spelling as a
