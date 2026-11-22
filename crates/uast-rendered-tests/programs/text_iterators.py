@@ -323,6 +323,18 @@ for nl in ("\n", None):
     say("stream helper %r" % (nl,), lambda: (lambda f: (f.write(Loud("abc")), f.getvalue()))(Helped(newline=nl)))
     say("stream helper initial %r" % (nl,), lambda: Helped(Loud("abc"), newline=nl).getvalue())
 
+# a stream subclass may use `_kind` for itself; what it writes stays text
+class Kinded(io.StringIO):
+    _kind = "log"
+class ShortLen(str):
+    def __len__(self):
+        return 0
+def kinded():
+    f = Kinded("12345")
+    n = f.write(ShortLen("ab"))
+    return n, f.tell(), f.getvalue()
+say("stream with its own _kind", kinded)
+
 # a bytearray subclass keeps what it keeps under the names it uses
 class Tagged(bytearray):
     def __init__(self, *given):

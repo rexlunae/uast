@@ -461,8 +461,8 @@ class _Memory:
     def write(self, data):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
-        if type(data) is not self._kind:
-            data = _plain_of(self._kind, data)
+        if type(data) is not self._Memory__kind:
+            data = _plain_of(self._Memory__kind, data)
         # What the caller is told was written is what it gave.
         written = len(data)
         if self._translates:
@@ -581,7 +581,7 @@ _LINE_ENDS = (
 class StringIO(_Memory, TextIOBase):
     _empty = ""
     _newline = "\n"
-    _kind = str
+    _Memory__kind = str
     line_buffering = False
 
     def __init__(self, initial_value="", newline="\n"):
@@ -673,7 +673,7 @@ class StringIO(_Memory, TextIOBase):
 class BytesIO(_Memory, BufferedIOBase):
     _empty = b""
     _newline = b"\n"
-    _kind = bytes
+    _Memory__kind = bytes
 
     def __init__(self, initial_bytes=b""):
         if initial_bytes is None:
