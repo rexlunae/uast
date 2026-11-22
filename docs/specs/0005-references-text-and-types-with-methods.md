@@ -27,7 +27,7 @@ language that wrote it. It also fixes the **analyses** that find an intent
 in a program that only has addresses, the **evidence** each analysis
 requires, and how `uast-rustgen` renders each intent as Rust.
 
-Three rules govern all of it.
+Four rules govern all of it.
 
 1. **The capability is in the semantic layer.** A frontend lowers source
    constructs to the neutral form: addresses where the source has addresses,
@@ -44,6 +44,18 @@ Three rules govern all of it.
    bytes, as long as every program that had defined behavior behaves the
    same. Where the source's behavior was undefined (a null dereference), the
    translation stops the program.
+4. **Equivalent translation, not call-for-call shadowing.** What is kept
+   is what the program does, not the source's calls, signatures or
+   parameter lists. Two consequences are planned work of this
+   specification (§4, tranches 3b and 3c). A parameter that an intent has
+   made redundant is removed: the count beside a pointer, once the pointer
+   is a view whose length is that count. A library call that copies,
+   moves, fills or compares a counted amount of data becomes the
+   language's own operation on runs and values (in Rust: assignment,
+   `copy_from_slice`, `copy_within`, `fill`, `==`), which needs no foreign
+   call and which the compiler may turn into vector instructions. Rule 2
+   still holds for both: each acts only on evidence, and what does not
+   meet it is left as stated with its reason.
 
 ## 1. Intents
 
@@ -497,7 +509,10 @@ An index outside the run stops the program, where the source read or
 wrote outside the object and left the behavior undefined. That check
 replaces any proof about indices: **no bound is inferred**, and a length
 parameter beside the pointer (`n`, `len`, `count` mean nothing to the
-analysis) is left as the integer it is.
+analysis) is left as the integer it is. That is the state of this
+tranche and not the aim: a count that only repeats the length of the
+view beside it is to be detected and removed (§0 rule 4; §4, tranche
+3b), by evidence and not by its name.
 
 What has to be shown instead is that the run the reference is given is
 the whole object the source's pointer pointed into, so that an index the
@@ -1133,6 +1148,8 @@ programs built directly in the semantic IR.
 | 2a | `Hold::Owned`; `Own`; `Move`; allocator and release roles; an owner in one function | `Box<T>`, `drop` |
 | 2b | Owners that move: fields, returns, owning parameters (implemented, but for chains of records) | `Option<Box<T>>`, `take`, moves |
 | 3 | `View`; pointer-and-length inference; owned views | `&[T]`, `&mut [T]`, `Vec<T>` |
+| 3b | Counts a view already carries: a count parameter shown to equal the length of the view beside it is removed, at the definition and at every call. Then a caller's prefix passed as a view of that length, only where the function is shown never to reach an element at or past its count (one that reads a delimiter at `p[n]` keeps the whole run and its count) and the caller's count is shown to fit its run (planned) | `fn copy(dst: &mut [u8], src: &[u8])`, `p.len()`, `&buf[..n]` |
+| 3c | Library calls that copy, move, fill or compare a counted amount of data, and loops that do the same, as operations on runs and values; no foreign call (planned) | assignment, `copy_from_slice`, `copy_within`, `fill`, `==` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
 | 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |
 | 6 | Interfaces; `Hold::Shared` | `trait`, `dyn`, `Rc`, `Arc` |
