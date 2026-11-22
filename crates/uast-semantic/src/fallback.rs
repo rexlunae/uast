@@ -10,16 +10,21 @@ use std::fmt;
 /// [`Exposed`](crate::FallbackReason::Exposed) or
 /// [`Renumbered`](crate::FallbackReason::Renumbered), a value for which
 /// it left the interface of that value's record written out as
-/// functions; or, with the reason
-/// [`Unchecked`](crate::FallbackReason::Unchecked) and a name, an
-/// interface it left so.
+/// functions; with the reason
+/// [`InterfaceUnchecked`](crate::FallbackReason::InterfaceUnchecked),
+/// an interface it left so; with
+/// [`OwnerUnchecked`](crate::FallbackReason::OwnerUnchecked), a field it
+/// left an address; or, with
+/// [`Unchecked`](crate::FallbackReason::Unchecked) and no name, that it
+/// changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fallback {
     /// The function it is a parameter or variable of, or the record it is
     /// a field of; empty for what is no part of either.
     pub function: String,
     /// Its name there; the name of an interface left written out, with
-    /// the reason [`Unchecked`](crate::FallbackReason::Unchecked).
+    /// the reason
+    /// [`InterfaceUnchecked`](crate::FallbackReason::InterfaceUnchecked).
     pub name: String,
     pub reason: FallbackReason,
 }
@@ -32,8 +37,15 @@ impl fmt::Display for Fallback {
             FallbackReason::Unnumbered | FallbackReason::Exposed | FallbackReason::Renumbered => {
                 "a value found by the number it holds"
             }
-            FallbackReason::Unchecked if !self.name.is_empty() => {
-                "written out as the functions that find a record by its number"
+            FallbackReason::InterfaceUnchecked => {
+                return write!(
+                    f,
+                    "`{}` stays written out as the functions that find a record by its number: {}",
+                    self.name, self.reason
+                );
+            }
+            FallbackReason::Unchecked if self.name.is_empty() && self.function.is_empty() => {
+                return write!(f, "nothing is changed: {}", self.reason);
             }
             _ => "an address",
         };

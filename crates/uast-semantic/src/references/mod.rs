@@ -1381,7 +1381,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             if !owning.is_empty() {
                 // Tried again with no field an owner.
                 for part in std::mem::take(&mut parts) {
-                    refuted.push((part, FallbackReason::Unchecked));
+                    refuted.push((part, FallbackReason::OwnerUnchecked));
                 }
                 continue;
             }
@@ -1417,7 +1417,8 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
 
 /// What [`infer`] gives where `program` with its references in place did
 /// not check. With interfaces stated, they are left written out and the
-/// rest is inferred without them, each interface reported by its name;
+/// rest is inferred without them, each interface reported by its name
+/// ([`FallbackReason::InterfaceUnchecked`]);
 /// where that does not check either, or none is stated, nothing is
 /// changed and the one report names nothing.
 fn unchecked(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
@@ -1447,7 +1448,7 @@ fn unchecked(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             fallbacks.push(Fallback {
                 function: String::new(),
                 name: name.clone(),
-                reason: FallbackReason::Unchecked,
+                reason: FallbackReason::InterfaceUnchecked,
             });
         }
     }

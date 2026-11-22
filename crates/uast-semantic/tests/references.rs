@@ -1800,3 +1800,33 @@ fn text_is_utf8_unless_it_is_stated_to_be_bytes() {
     }
     assert_eq!(fallbacks.len(), 3);
 }
+
+/// What a program with its references made that does not check gives
+/// up is named, with why: the whole inference, an interface left written
+/// out, or a field left an address where it would have owned what it
+/// holds.
+#[test]
+fn what_a_failed_check_gives_up_is_named() {
+    let text = |function: &str, name: &str, reason| {
+        Fallback {
+            function: function.into(),
+            name: name.into(),
+            reason,
+        }
+        .to_string()
+    };
+    assert_eq!(
+        text("", "", FallbackReason::Unchecked),
+        "nothing is changed: the program with references did not pass its check"
+    );
+    assert_eq!(
+        text("", "Shape", FallbackReason::InterfaceUnchecked),
+        "`Shape` stays written out as the functions that find a record by its number: \
+         the program with the interface made did not pass its check"
+    );
+    assert_eq!(
+        text("buf", "data", FallbackReason::OwnerUnchecked),
+        "`data` in `buf` stays an address: the program with the field an owner did not \
+         pass its check"
+    );
+}

@@ -292,8 +292,12 @@ argument and the parameter is `Option<&T>`.
 **Rewrite.** Loads and stores through a reference become `Target` reads
 and `Set`s; the variable a reference reaches is read and written in place
 and the variables that held its address are removed; arguments become
-`Borrow`s. The result is checked; if it fails, nothing is changed
-(`Unchecked`).
+`Borrow`s. The result is checked; if it fails with fields made owners,
+it is made again with none, each field reported with its record
+(`OwnerUnchecked`), and with interfaces made, again without them
+(`InterfaceUnchecked`, §2.4e); if it fails with neither, nothing is
+changed (`Unchecked`, which names nothing). Each report says what was
+given up and why.
 
 ### 2.3 Owned references (tranche 2)
 
@@ -1289,7 +1293,7 @@ made as they would be without the one.
 The program with its references made is checked before any of this.
 Where it does not pass with interfaces stated (a frontend that states
 what the checker refuses, two methods of one name for one), no
-interface is made, each is reported by its name (`Unchecked`), and the
+interface is made, each is reported by its name (`InterfaceUnchecked`), and the
 rest is inferred as if none were stated; where that does not pass
 either, nothing is changed, and the one report names nothing.
 

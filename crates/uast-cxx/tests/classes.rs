@@ -1168,7 +1168,7 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
     let interface = |reason: Reason| {
         matches!(
             reason,
-            Reason::Unchecked | Reason::Unnumbered | Reason::Exposed | Reason::Renumbered
+            Reason::InterfaceUnchecked | Reason::Unnumbered | Reason::Exposed | Reason::Renumbered
         )
     };
     // What is left of the program where `kept` is made and `left` is
@@ -1295,8 +1295,8 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
     assert_eq!(
         reported,
         [
-            ("", "Shape", Reason::Unchecked),
-            ("", "Named", Reason::Unchecked)
+            ("", "Shape", Reason::InterfaceUnchecked),
+            ("", "Named", Reason::InterfaceUnchecked)
         ]
     );
     program.check().expect("checks with references");

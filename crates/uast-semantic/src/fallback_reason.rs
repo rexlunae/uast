@@ -61,13 +61,20 @@ pub enum FallbackReason {
     /// bytes that end at a zero: text it is given is not well-formed
     /// UTF-8, or it shares its text with a parameter that holds bytes.
     Encoding,
-    /// The program with the references in place did not pass its check.
-    /// With the name of an interface, it did not with the interfaces a
-    /// frontend states made of the functions that find a record by its
-    /// number: none of those is made, and the rest is inferred as if
-    /// nothing were stated of them. With no name, it did not without
-    /// them either, and nothing was changed.
+    /// The program with the references in place did not pass its check,
+    /// with no interface made and no field an owner either, and nothing
+    /// was changed.
     Unchecked,
+    /// The program with the interfaces a frontend states made of the
+    /// functions that find a record by its number did not pass its
+    /// check: this interface, named, is not made, nor is any other of
+    /// those, and the rest is inferred as if nothing were stated of
+    /// them.
+    InterfaceUnchecked,
+    /// The program with the fields that may own what they hold made
+    /// owners did not pass its check: this field, of its record, is not
+    /// made one, nor is any other, and the rest is inferred with none.
+    OwnerUnchecked,
     /// It is a value of a record that says which record it is by a number
     /// it holds, and it is lent as the interface the record implements
     /// where the number is not shown to have been written and to have
@@ -121,6 +128,10 @@ impl fmt::Display for FallbackReason {
             Self::Copied => "its record is copied whole, or reached by address",
             Self::Encoding => "text it is given or gives on is not known to be UTF-8",
             Self::Unchecked => "the program with references did not pass its check",
+            Self::InterfaceUnchecked => {
+                "the program with the interface made did not pass its check"
+            }
+            Self::OwnerUnchecked => "the program with the field an owner did not pass its check",
             Self::Unnumbered => {
                 "it is lent as an interface where its record's number is not shown to be written"
             }
