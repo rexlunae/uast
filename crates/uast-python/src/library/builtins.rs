@@ -1397,7 +1397,13 @@ pub(crate) fn is_builtin_type(native: &Native) -> bool {
     TYPES.contains(&&*native.name)
         || matches!(&*native.name, "bool" | "object" | "type")
         || LAZY_TYPES.contains(&&*native.name)
+        || native.fields.try_borrow().is_ok_and(|f| f.has_str(KIND))
 }
+
+/// Where a type of values that have no class here (what the `types`
+/// module names: a function's, a generator's) says that it is one. A
+/// function that merely has such a name is a function.
+pub(crate) const KIND: &str = "$kind";
 
 /// Python's types whose objects make each element when it is asked for.
 const LAZY_TYPES: [&str; 4] = ["enumerate", "zip", "map", "filter"];
@@ -2264,13 +2270,11 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
     i.host().global(name).unwrap_or(Value::None)
 }
 
-/// The type `name` of the `types` module.
+/// The type the `types` module was made with under `name`.
 fn value_type(i: &mut Interpreter, name: &str) -> Value {
-    let types = i.host_as::<PythonHost>().and_then(|h| h.native("types"));
-    match types {
-        Some(Value::Map(types)) => types.borrow().get_str(name).unwrap_or(Value::None),
-        _ => Value::None,
-    }
+    i.host_as::<PythonHost>()
+        .and_then(|host| host.kind(name))
+        .unwrap_or(Value::None)
 }
 
 /// `isinstance(value, class)`.
@@ -2352,6 +2356,8 @@ fn subclass(c: &Value, base: &Value) -> bool {
         (Value::Native(c), Value::Native(b)) => {
             Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
         }
+        // Each of Python's own types derives from `object`.
+        (Value::Native(c), Value::Class(b)) => is_builtin_type(c) && &*b.name == "object",
         // A class deriving from a named tuple type.
         (Value::Class(_), Value::Native(b)) => {
             crate::library::named_tuples::derives_from_type(c, b)

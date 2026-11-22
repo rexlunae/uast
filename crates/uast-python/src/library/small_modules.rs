@@ -493,128 +493,145 @@ pub(crate) fn importlib() -> Map {
     )
 }
 
-/// Python's types: the types of functions, methods and modules, which a
-/// program tests values against with `isinstance`, and `ModuleType` and
-/// `SimpleNamespace` to make values of.
-pub(crate) fn types() -> Map {
+/// The types of the values that have no class of their own here (a
+/// function, a generator, `None`), each under the name the `types` module
+/// has for it. A program tests values against them with `isinstance`;
+/// none of them makes a value when called. Two names of one type are one
+/// value.
+pub(crate) fn kinds() -> Vec<(&'static str, Value)> {
     let kind = |name: &'static str| {
-        native(name, move |i, _| {
+        let kind = native(name, move |i, _| {
             Err(fail(
                 i,
                 ErrorKind::Type,
                 format!("cannot create '{name}' instances"),
             ))
-        })
+        });
+        if let Value::Native(made) = &kind {
+            made.fields
+                .borrow_mut()
+                .insert_str(crate::library::builtins::KIND, Value::Bool(true));
+        }
+        kind
     };
-    module_of(
-        "types",
-        vec![
-            ("FunctionType", kind("function")),
-            ("LambdaType", kind("function")),
-            ("MethodType", kind("method")),
-            ("BuiltinFunctionType", kind("builtin_function_or_method")),
-            ("BuiltinMethodType", kind("builtin_function_or_method")),
-            ("GeneratorType", kind("generator")),
-            ("CoroutineType", kind("coroutine")),
-            ("AsyncGeneratorType", kind("async_generator")),
-            ("CodeType", kind("code")),
-            ("FrameType", kind("frame")),
-            ("TracebackType", kind("traceback")),
-            ("NoneType", kind("NoneType")),
-            ("EllipsisType", kind("ellipsis")),
-            ("MemberDescriptorType", kind("member_descriptor")),
-            ("GetSetDescriptorType", kind("getset_descriptor")),
-            ("WrapperDescriptorType", kind("wrapper_descriptor")),
-            ("MethodWrapperType", kind("method-wrapper")),
-            ("MethodDescriptorType", kind("method_descriptor")),
-            ("ClassMethodDescriptorType", kind("classmethod_descriptor")),
-            ("NotImplementedType", kind("NotImplementedType")),
-            // `list[int]` means what `list` does here: subscripting a class
-            // gives the class.
-            (
-                "GenericAlias",
-                native("GenericAlias", |i, a| arg(i, &a, 0, "origin")),
-            ),
-            // A read-only view of a mapping: the mapping itself.
-            (
-                "MappingProxyType",
-                native("MappingProxyType", |i, a| arg(i, &a, 0, "mapping")),
-            ),
-            // The bases a class statement would use for `bases`: one that
-            // is no class and has `__mro_entries__` gives its own in its
-            // place. With none of those, `bases` itself.
-            (
-                "resolve_bases",
-                native("resolve_bases", |i, a| {
-                    let bases = arg(i, &a, 0, "bases")?;
-                    let given = i.elements(&bases)?;
-                    let mut resolved = vec![];
-                    let mut changed = false;
-                    for base in &given {
-                        let entries = match base {
-                            Value::Class(_) | Value::Native(_) => None,
-                            // Only a missing one is none: any other
-                            // failure of the lookup is the caller's.
-                            _ => match i.member(base, "__mro_entries__") {
-                                Ok(entries) => Some(entries),
-                                Err(e) if crate::library::builtins::is_attribute_error(i, &e) => {
-                                    None
-                                }
-                                Err(e) => return Err(e),
-                            },
-                        };
-                        match entries {
-                            Some(entries) => {
-                                let given = uast_eval::Arguments::new(vec![bases.clone()]);
-                                let own = i.call(&entries, given)?;
-                                if !matches!(own, Value::Tuple(_)) {
-                                    return Err(fail(
-                                        i,
-                                        ErrorKind::Type,
-                                        "__mro_entries__ must return a tuple",
-                                    ));
-                                }
-                                resolved.extend(i.elements(&own)?);
-                                changed = true;
+    let function = kind("function");
+    let builtin = kind("builtin_function_or_method");
+    vec![
+        ("FunctionType", function.clone()),
+        ("LambdaType", function),
+        ("MethodType", kind("method")),
+        ("BuiltinFunctionType", builtin.clone()),
+        ("BuiltinMethodType", builtin),
+        ("GeneratorType", kind("generator")),
+        ("CoroutineType", kind("coroutine")),
+        ("AsyncGeneratorType", kind("async_generator")),
+        ("CodeType", kind("code")),
+        ("FrameType", kind("frame")),
+        ("TracebackType", kind("traceback")),
+        ("NoneType", kind("NoneType")),
+        ("EllipsisType", kind("ellipsis")),
+        ("MemberDescriptorType", kind("member_descriptor")),
+        ("GetSetDescriptorType", kind("getset_descriptor")),
+        ("WrapperDescriptorType", kind("wrapper_descriptor")),
+        ("MethodWrapperType", kind("method-wrapper")),
+        ("MethodDescriptorType", kind("method_descriptor")),
+        ("ClassMethodDescriptorType", kind("classmethod_descriptor")),
+        ("NotImplementedType", kind("NotImplementedType")),
+    ]
+}
+
+/// Python's types: `kinds`, the types of functions, methods and the like,
+/// and `ModuleType` and `SimpleNamespace` to make values of.
+pub(crate) fn types(kinds: Vec<(&'static str, Value)>) -> Map {
+    let mut types = module_of("types", kinds);
+    let rest: Vec<(&str, Value)> = vec![
+        // `list[int]` means what `list` does here: subscripting a class
+        // gives the class.
+        (
+            "GenericAlias",
+            native("GenericAlias", |i, a| arg(i, &a, 0, "origin")),
+        ),
+        // A read-only view of a mapping: the mapping itself.
+        (
+            "MappingProxyType",
+            native("MappingProxyType", |i, a| arg(i, &a, 0, "mapping")),
+        ),
+        // The bases a class statement would use for `bases`: one that
+        // is no class and has `__mro_entries__` gives its own in its
+        // place. With none of those, `bases` itself.
+        (
+            "resolve_bases",
+            native("resolve_bases", |i, a| {
+                let bases = arg(i, &a, 0, "bases")?;
+                let given = i.elements(&bases)?;
+                let mut resolved = vec![];
+                let mut changed = false;
+                for base in &given {
+                    let entries = match base {
+                        Value::Class(_) | Value::Native(_) => None,
+                        // Only a missing one is none: any other
+                        // failure of the lookup is the caller's.
+                        _ => match i.member(base, "__mro_entries__") {
+                            Ok(entries) => Some(entries),
+                            Err(e) if crate::library::builtins::is_attribute_error(i, &e) => None,
+                            Err(e) => return Err(e),
+                        },
+                    };
+                    match entries {
+                        Some(entries) => {
+                            let given = uast_eval::Arguments::new(vec![bases.clone()]);
+                            let own = i.call(&entries, given)?;
+                            if !matches!(own, Value::Tuple(_)) {
+                                return Err(fail(
+                                    i,
+                                    ErrorKind::Type,
+                                    "__mro_entries__ must return a tuple",
+                                ));
                             }
-                            None => resolved.push(base.clone()),
+                            resolved.extend(i.elements(&own)?);
+                            changed = true;
                         }
+                        None => resolved.push(base.clone()),
                     }
-                    Ok(if changed {
-                        Value::tuple(resolved)
-                    } else {
-                        bases
-                    })
-                }),
-            ),
-            (
-                "ModuleType",
-                native("module", |i, a| {
-                    let name = arg(i, &a, 0, "name")?;
-                    let mut module = Map::namespace();
-                    module.insert_str("__name__", name);
-                    module.insert_str("__doc__", opt(&a, 1, "doc").unwrap_or(Value::None));
-                    Ok(Value::map(module))
-                }),
-            ),
-            (
-                "SimpleNamespace",
-                native("SimpleNamespace", |_, a| {
-                    // A namespace's keys are its attributes, so the
-                    // dictionary given is copied into a fresh map rather
-                    // than cloned, which would keep its keys data only.
-                    let mut namespace = Map::new();
-                    if let Some(Value::Map(given)) = a.positional.first() {
-                        namespace.extend_keyed(&given.borrow());
-                    }
-                    for (k, v) in a.keywords {
-                        namespace.insert_str(&k, v);
-                    }
-                    Ok(Value::map(namespace))
-                }),
-            ),
-        ],
-    )
+                }
+                Ok(if changed {
+                    Value::tuple(resolved)
+                } else {
+                    bases
+                })
+            }),
+        ),
+        (
+            "ModuleType",
+            native("module", |i, a| {
+                let name = arg(i, &a, 0, "name")?;
+                let mut module = Map::namespace();
+                module.insert_str("__name__", name);
+                module.insert_str("__doc__", opt(&a, 1, "doc").unwrap_or(Value::None));
+                Ok(Value::map(module))
+            }),
+        ),
+        (
+            "SimpleNamespace",
+            native("SimpleNamespace", |_, a| {
+                // A namespace's keys are its attributes, so the
+                // dictionary given is copied into a fresh map rather
+                // than cloned, which would keep its keys data only.
+                let mut namespace = Map::new();
+                if let Some(Value::Map(given)) = a.positional.first() {
+                    namespace.extend_keyed(&given.borrow());
+                }
+                for (k, v) in a.keywords {
+                    namespace.insert_str(&k, v);
+                }
+                Ok(Value::map(namespace))
+            }),
+        ),
+    ];
+    for (name, value) in rest {
+        types.insert_str(name, value);
+    }
+    types
 }
 
 /// `_gc`: the interpreter's cycle collector, under lib/gc.py.

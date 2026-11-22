@@ -454,7 +454,7 @@ g = (y for y in [1, 2, 3])
 say("gen partial", lambda: (2 in g, list(g)))
 say("not in gen", lambda: x not in (y for y in [1]))
 
-import struct, io, csv, os, collections, tempfile
+import struct, io, csv, os, collections, tempfile, shutil, types
 
 # A source that is an iterator already is not read ahead.
 def after(make_lazy, source):
@@ -487,12 +487,36 @@ say("map deque iter", lambda: after(lambda s: map(str, s), iter(collections.dequ
 d = tempfile.mkdtemp()
 open(os.path.join(d, "a"), "w").close(); open(os.path.join(d, "b"), "w").close()
 say("map scandir", lambda: (lambda s: (lambda lazy: (next(s) is not None, len(list(lazy))))(map(lambda e: e.name, s)))(os.scandir(d)))
+shutil.rmtree(d)
+say("scandir cleaned", lambda: os.path.exists(d))
 say("map islice", lambda: after(lambda s: map(str, s), itertools.islice([1, 2, 3, 4], 3)))
 say("map callable iter", lambda: after(lambda s: map(str, s), iter(iter([1, 2, 3, 0]).__next__, 0)))
 
 # __class__ is what type() gives.
 say("class", lambda: [x.__class__ is t for x, t in ((map(str, ""), map), (zip(), zip), (enumerate(""), enumerate), (filter(None, ""), filter))])
 say("type name", lambda: [type(x).__name__ for x in (map(str, ""), zip(), enumerate(""), filter(None, ""), (n for n in ()))])
+
+# A generator's type is a type like the others, and is not what a program
+# binds types.GeneratorType to afterwards.
+g = (n for n in ())
+say("generator class", lambda: (g.__class__ is type(g), g.__class__ is types.GeneratorType, isinstance(g.__class__, type), issubclass(g.__class__, object), type(type(g)) is type))
+say("generator class shown", lambda: (repr(type(g)), g.__class__.__name__, isinstance(g, type(g)), isinstance(1, type(g))))
+say("generator class called", lambda: types.GeneratorType())
+say("kinds", lambda: [(isinstance(t, type), issubclass(t, object), t.__name__) for t in (types.FunctionType, types.MethodType, types.BuiltinFunctionType, types.NoneType)])
+say("kinds twice named", lambda: (types.LambdaType is types.FunctionType, types.BuiltinMethodType is types.BuiltinFunctionType))
+say("own types derive", lambda: [issubclass(t, object) for t in (int, str, bytes, float, bool, list, tuple, dict, set, frozenset, type, map, zip, enumerate, filter)])
+say("none class", lambda: (None.__class__ is types.NoneType, isinstance(None.__class__, type), issubclass(type(None), object)))
+def plain(): pass
+class Holder:
+    def m(self): pass
+say("function class", lambda: (plain.__class__ is types.FunctionType, (lambda: 0).__class__ is type(plain), len.__class__ is types.BuiltinFunctionType, [].append.__class__ is type(len), int.__class__ is type, plain.__class__.__name__))
+say("method class", lambda: (Holder().m.__class__ is types.MethodType, Holder.m.__class__ is types.FunctionType, type(Holder().m) is Holder().m.__class__))
+kept = types.GeneratorType
+types.GeneratorType = int
+say("generator class, name bound again", lambda: (g.__class__ is kept, type(g) is kept, g.__class__.__name__))
+del types.GeneratorType
+say("generator class, name deleted", lambda: (g.__class__ is kept, type(g) is kept))
+types.GeneratorType = kept
 say("isinstance class", lambda: isinstance(zip(), zip().__class__))
 say("gen class", lambda: (n for n in ()).__class__ is type((n for n in ())))
 say("dir has", lambda: [hasattr(map(str, ""), n) for n in ("__next__", "__iter__", "__len__", "__getitem__", "__class__")])

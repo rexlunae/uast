@@ -48,19 +48,22 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             }
             // A generator's, as type() gives it: types.GeneratorType.
             Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
-                return match host.native("types") {
-                    Some(Value::Map(types)) => types.borrow().get_str("GeneratorType"),
-                    _ => None,
-                };
+                return host.kind("GeneratorType");
             }
+            // A function's, a method's and a built-in's, as type() gives
+            // them: a built-in bound to an object is a built-in.
+            Value::Function(_) => return host.kind("FunctionType"),
+            Value::Method(m) if matches!(m.function, Value::Native(_)) => {
+                return host.kind("BuiltinFunctionType");
+            }
+            Value::Method(_) => return host.kind("MethodType"),
+            Value::Native(n) if crate::library::builtins::is_builtin_type(n) => "type",
+            Value::Native(_) => return host.kind("BuiltinFunctionType"),
             // What `property(...)` made, as type() gives it.
             Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {
                 // The same type as type() gives: types.NoneType.
-                return match host.native("types") {
-                    Some(Value::Map(types)) => types.borrow().get_str("NoneType"),
-                    _ => None,
-                };
+                return host.kind("NoneType");
             }
             Value::Class(c) => match c.member("__metaclass__") {
                 Some(meta) => return Some(meta),

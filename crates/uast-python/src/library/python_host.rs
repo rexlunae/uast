@@ -55,6 +55,11 @@ pub struct PythonHost {
     /// The classes Python's own types are as bases, made when first
     /// derived from, by name.
     pub(crate) type_classes: HashMap<String, Value>,
+    /// The types of the values that have no class here (a function, a
+    /// generator, `None`), by the name the `types` module was made with
+    /// for each. A value's type is the one here, whatever a program has
+    /// bound the module's name to since.
+    pub(crate) kinds: HashMap<&'static str, Value>,
     /// The members read through Python's types (`dict.__repr__`), made
     /// once each so that reading one again gives the same function.
     pub(crate) type_members: HashMap<(String, String), Value>,
@@ -115,6 +120,7 @@ impl PythonHost {
             environ: None,
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
+            kinds: HashMap::new(),
             type_members: HashMap::new(),
             lines: HashMap::new(),
             archives: HashMap::new(),
@@ -323,6 +329,16 @@ impl PythonHost {
         }
     }
 
+    /// The type of the values the `types` module names `name`
+    /// (`GeneratorType`), as that module was made.
+    pub(crate) fn kind(&mut self, name: &str) -> Option<Value> {
+        if self.kinds.is_empty() {
+            // Made with the module.
+            self.native("types")?;
+        }
+        self.kinds.get(name).cloned()
+    }
+
     /// The native module `module`, built the first time it is asked for.
     pub(crate) fn native(&mut self, module: &str) -> Option<Value> {
         if let Some(native) = self.natives.get(module) {
@@ -480,6 +496,7 @@ impl Host for PythonHost {
         for class in std::mem::take(&mut self.type_classes).into_values() {
             empty(&class);
         }
+        self.kinds.clear();
         self.type_members.clear();
         if let Ok(mut path) = self.path.try_borrow_mut() {
             path.clear();
