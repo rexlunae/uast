@@ -1107,6 +1107,7 @@ an array.
 | call of a method whose name a value has whatever its type (`into`, `try_into`, `clone`, `clone_from`, `to_owned`, `clone_into`, `as_ref`, `as_mut`, `drop`, and `simd_into` of the `fearless_simd` prelude, which the crate imports where its vector operations are carried out by it) | `I::name(receiver, ..)` |
 | call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
 | call of a member whose name is another function's method in a `trait` its record implements, or one a value has whatever its type | `T::name(value, ..)` |
+| call written by its path whose first argument lends a place (a variable, or a part reached by fields and references) to write that another argument reads | `{ let argument = ..; T::name(&mut place, argument) }`: the other arguments first, in order, then the borrow, which `value.name(..)` makes only once they are evaluated and a borrow written as an argument holds from where it is written; lending the place does nothing else, so the program computes the same (tested, `a_member_called_by_its_path_lends_its_receiver_after_the_other_arguments`) |
 
 `value.name(..)` is Rust's choice among the methods of that name in
 reach of the value, made by how much of the value each borrows before

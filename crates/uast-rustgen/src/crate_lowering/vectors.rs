@@ -841,7 +841,7 @@ pub(crate) fn is_temporary(name: &str) -> bool {
 }
 
 /// `base`, with `_` added until no identifier in `uses` is spelled so.
-fn fresh_against(base: &str, uses: &[&S]) -> String {
+pub(crate) fn fresh_against(base: &str, uses: &[&S]) -> String {
     let mut name = base.to_string();
     while uses.iter().any(|tree| uses_identifier(tree, &name)) {
         name.push('_');

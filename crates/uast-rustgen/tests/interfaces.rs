@@ -1001,6 +1001,102 @@ fn a_member_named_as_a_method_of_the_simd_prelude_is_called_by_its_path() {
     }
 }
 
+/// A member called by its path, as one named as a method every value
+/// has is, whose receiver it borrows to write, while another argument
+/// reads the variable the receiver is a part of: the other arguments are
+/// evaluated first, into variables of their own, as Rust evaluates them
+/// before it uses the borrow where the call is written `q.as_mut(q.n)`,
+/// so that the borrow lasts through no read of what it borrows.
+#[test]
+fn a_member_called_by_its_path_lends_its_receiver_after_the_other_arguments() {
+    const COUNTER: ValueType = ValueType::Aggregate(TypeId(0));
+    const HOLDER: ValueType = ValueType::Aggregate(TypeId(1));
+    const COUNTER_WRITES: ValueType = ValueType::Reference(TypeId(2));
+    let field = |value: Expression, f: &str| {
+        e(ExpressionKind::Field {
+            value: Box::new(value),
+            field: f.into(),
+        })
+    };
+    let program = Program {
+        types: vec![
+            record("counter", &["n"]),
+            TypeDefinition::Record {
+                name: "holder".into(),
+                fields: vec![Field {
+                    name: "c".into(),
+                    value_type: COUNTER,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            access(COUNTER, true),
+        ],
+        functions: vec![
+            function(
+                "counter_as_mut",
+                &[("c", COUNTER_WRITES), ("by", I32)],
+                ValueType::Unit,
+                vec![set("c", "n", add(reached("c", "n"), name("by")))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("q", COUNTER, made(COUNTER, &[("n", 1)])),
+                    // 2
+                    Statement::Evaluate {
+                        value: call(
+                            "counter_as_mut",
+                            vec![lend("q", vec![], COUNTER_WRITES), field(name("q"), "n")],
+                        ),
+                    },
+                    bind(
+                        "h",
+                        HOLDER,
+                        e(ExpressionKind::Record {
+                            value_type: HOLDER,
+                            fields: vec![("c".into(), made(COUNTER, &[("n", 5)]))],
+                        }),
+                    ),
+                    // 10
+                    Statement::Evaluate {
+                        value: call(
+                            "counter_as_mut",
+                            vec![
+                                lend("h", vec![Projection::Field("c".into())], COUNTER_WRITES),
+                                field(field(name("h"), "c"), "n"),
+                            ],
+                        ),
+                    },
+                    ret(add(
+                        field(name("q"), "n"),
+                        field(field(name("h"), "c"), "n"),
+                    )),
+                ],
+            ),
+        ],
+        members: vec![Member {
+            of: TypeId(0),
+            function: "counter_as_mut".into(),
+            name: "as_mut".into(),
+            role: MemberRole::Method,
+        }],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 12);
+    let (status, main) = compiled(&program, "two_phase");
+    assert_eq!(status, 12, "{main}");
+    for expected in [
+        "{ let argument = q . n ; counter :: as_mut ( & mut q , argument ) }",
+        "{ let argument = h . c . n ; counter :: as_mut ( & mut h . c , argument ) }",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
 /// A global that holds a reference that may reach nothing is read as
 /// the reference its block holds, and set through it: one that reaches
 /// nothing tests null, as in Rust, where it is an `Option` that is

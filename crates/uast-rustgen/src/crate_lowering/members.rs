@@ -142,7 +142,61 @@ pub(crate) fn called_by_path(program: &Program) -> Result<HashSet<&str>> {
     Ok(by_path)
 }
 
+/// The name, with `_` added where it is taken, of each variable an
+/// argument of a call is evaluated into before the place the call lends
+/// to write ([`Lowerer::lent_last`]); no global is spelled so.
+pub(crate) const ARGUMENT: &str = "argument";
+
 impl Lowerer<'_> {
+    /// The arguments of a call written by its path, `f(&mut q, q.n)`,
+    /// whose first lends a place to write that another reads: Rust holds
+    /// the borrow from where it is written, and refuses the read, where
+    /// a call written on the value, `q.m(q.n)`, lends it only once the
+    /// other arguments are evaluated. The other arguments are evaluated
+    /// first, in order, each into a variable of its own, and the place is
+    /// lent after them, as the program computes: lending a variable, or a
+    /// part of one reached by fields and references, does nothing else.
+    /// Gives the `let`s and the arguments of the call; nothing for any
+    /// other call.
+    pub(crate) fn lent_last(&self, args: &[Expression]) -> Result<Option<(Vec<S>, Vec<S>)>> {
+        let Some((receiver, rest)) = args.split_first() else {
+            return Ok(None);
+        };
+        let K::Borrow { place, value_type } = &receiver.kind else {
+            return Ok(None);
+        };
+        let writes = matches!(
+            self.access(*value_type)?,
+            Some((_, Hold::Borrowed { mutable: true }, _))
+        );
+        let plain = place
+            .path
+            .iter()
+            .all(|step| matches!(step, Projection::Field(_) | Projection::Target));
+        let read = rest
+            .iter()
+            .any(|a| super::aggregates::mentions(a, &place.root));
+        if !(writes && plain && read) {
+            return Ok(None);
+        }
+        let lent = self.argument(receiver)?;
+        let values = rest
+            .iter()
+            .map(|a| self.argument(a))
+            .collect::<Result<Vec<_>>>()?;
+        let uses: Vec<&S> = std::iter::once(&lent).chain(&values).collect();
+        let mut base = ARGUMENT.to_string();
+        let mut lets = vec![];
+        let mut arguments = vec![lent.clone()];
+        for value in &values {
+            let name = super::vectors::fresh_against(&base, &uses);
+            base = format!("{name}_");
+            lets.push(super::references::let_binding(&name, value.clone()));
+            arguments.push(S::leaf("identifier", name));
+        }
+        Ok(Some((lets, arguments)))
+    }
+
     /// Whether the first parameter of `f` is written `&self` or `&mut
     /// self`: `f` is a method of a record, the parameter is a borrow of
     /// that record that always reaches one, and the body uses its name

@@ -81,7 +81,7 @@ impl Names {
     /// interface, or a local binding uses it (Rust does not let a local binding
     /// hide a static), in which case `_` is appended until it is unique; one
     /// spelled as a name the lowering binds for itself (`vector_a`, `lane`,
-    /// `lent`, with any `_` after) gets `_global` first.
+    /// `lent`, `argument`, with any `_` after) gets `_global` first.
     pub(crate) fn of(program: &Program) -> Result<Self> {
         let mut types = vec![];
         let mut taken_types = HashSet::new();
@@ -132,6 +132,7 @@ impl Names {
             // unused; a global is never spelled as one of them.
             if super::vectors::is_temporary(&rust)
                 || rust.trim_end_matches('_') == super::interfaces::LENT
+                || rust.trim_end_matches('_') == super::members::ARGUMENT
             {
                 rust.push_str("_global");
             }

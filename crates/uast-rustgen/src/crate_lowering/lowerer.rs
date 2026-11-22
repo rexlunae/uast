@@ -842,14 +842,22 @@ impl<'a> Lowerer<'a> {
                     }
                     None => None,
                 };
-                let c = match on {
-                    Some(c) => c,
-                    None => call(self.callee(function)?, lowered(args)?),
+                let (lets, c) = match on {
+                    Some(c) => (vec![], c),
+                    None => match self.lent_last(args)? {
+                        Some((lets, args)) => (lets, call(self.callee(function)?, args)),
+                        None => (vec![], call(self.callee(function)?, lowered(args)?)),
+                    },
                 };
-                if self.unsafe_functions.contains(function) {
+                let c = if self.unsafe_functions.contains(function) {
                     unsafe_block(c)
                 } else {
                     c
+                };
+                if lets.is_empty() {
+                    c
+                } else {
+                    block(lets.into_iter().chain([c]).collect())
                 }
             }
             K::Unary { op, operand: x } if matches!(self.type_of(x)?, ValueType::Vector { .. }) => {

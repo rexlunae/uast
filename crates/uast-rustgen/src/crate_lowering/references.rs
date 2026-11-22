@@ -108,7 +108,7 @@ fn fresh(base: &str, expressions: &[&Expression]) -> String {
     name
 }
 
-fn let_binding(name: &str, value: S) -> S {
+pub(crate) fn let_binding(name: &str, value: S) -> S {
     S::node(
         "let_declaration",
         vec![
