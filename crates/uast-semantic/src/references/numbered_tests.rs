@@ -1,0 +1,559 @@
+//! [`Numbered`] on programs whose pointers are references already, each
+//! with one way to reach a record's number that is not a statement
+//! naming it.
+use super::Numbered;
+use crate::{
+    BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Fallback,
+    FallbackReason, Field, Function, Global, Hold, Implementation, InterfaceMethod, Literal,
+    Parameter, Place, Program, Projection, Signedness, Statement, Tagged, TypeDefinition, TypeId,
+    ValueType,
+};
+use uast_core::Span;
+
+const I32: ValueType = ValueType::Fixed {
+    bits: 32,
+    signedness: Signedness::Signed,
+};
+const U64: ValueType = ValueType::Fixed {
+    bits: 64,
+    signedness: Signedness::Unsigned,
+};
+const SHAPE: ValueType = ValueType::Aggregate(TypeId(0));
+const SQUARE: ValueType = ValueType::Aggregate(TypeId(1));
+/// `&dyn shape`.
+const READS: ValueType = ValueType::Reference(TypeId(2));
+const SQUARE_WRITES: ValueType = ValueType::Reference(TypeId(3));
+const SQUARE_READS: ValueType = ValueType::Reference(TypeId(4));
+const I32_WRITES: ValueType = ValueType::Reference(TypeId(5));
+/// A record that holds a `&mut square`.
+const HOLDER: ValueType = ValueType::Aggregate(TypeId(6));
+/// A record that holds a `&mut i32`.
+const CELL: ValueType = ValueType::Aggregate(TypeId(7));
+
+fn e(kind: K) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+fn fixed(value: i64, ty: ValueType) -> Expression {
+    let ValueType::Fixed { bits, signedness } = ty else {
+        unreachable!()
+    };
+    e(K::Literal(Literal::Fixed {
+        value: value.to_string(),
+        bits,
+        signedness,
+    }))
+}
+fn name(n: &str) -> Expression {
+    e(K::Name(n.into()))
+}
+fn call(function: &str, arguments: Vec<Expression>) -> Expression {
+    e(K::Call {
+        function: function.into(),
+        arguments,
+    })
+}
+fn place(root: &str, path: Vec<Projection>) -> Place {
+    Place {
+        root: root.into(),
+        path,
+    }
+}
+fn field(f: &str) -> Projection {
+    Projection::Field(f.into())
+}
+fn lend(root: &str, path: Vec<Projection>, value_type: ValueType) -> Expression {
+    e(K::Borrow {
+        place: place(root, path),
+        value_type,
+    })
+}
+fn address(root: &str, path: Vec<Projection>) -> Expression {
+    e(K::Address(place(root, path)))
+}
+fn bind(n: &str, ty: ValueType, value: Expression) -> Statement {
+    Statement::Let {
+        name: n.into(),
+        value_type: Some(ty),
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn set(root: &str, path: Vec<Projection>, value: Expression) -> Statement {
+    Statement::Set {
+        place: place(root, path),
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn evaluate(value: Expression) -> Statement {
+    Statement::Evaluate { value }
+}
+fn ret(value: Expression) -> Statement {
+    Statement::Return { value }
+}
+fn store(address: Expression, value: Expression) -> Statement {
+    Statement::Store {
+        address,
+        value,
+        order: Some(uast_core::ByteOrder::Little),
+    }
+}
+fn parameters(of: &[(&str, ValueType)]) -> Vec<Parameter> {
+    of.iter()
+        .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
+        .collect()
+}
+fn function(
+    n: &str,
+    of: &[(&str, ValueType)],
+    returns: ValueType,
+    body: Vec<Statement>,
+) -> Function {
+    Function {
+        name: n.into(),
+        parameters: parameters(of),
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    }
+}
+fn record(n: &str, fields: &[(&str, ValueType)], overlapping: bool) -> TypeDefinition {
+    TypeDefinition::Record {
+        name: n.into(),
+        fields: fields
+            .iter()
+            .map(|(f, t)| Field {
+                name: (*f).into(),
+                value_type: *t,
+            })
+            .collect(),
+        overlapping,
+        span: Span::EMPTY,
+    }
+}
+fn access(target: ValueType, mutable: bool) -> TypeDefinition {
+    TypeDefinition::Access {
+        target,
+        hold: Hold::Borrowed { mutable },
+        nullable: false,
+    }
+}
+fn global(n: &str, ty: ValueType) -> Global {
+    Global {
+        name: n.into(),
+        value_type: ty,
+        value: e(K::Zero(ty)),
+        span: Span::EMPTY,
+        constant: false,
+    }
+}
+fn declared(n: &str, of: &[(&str, ValueType)], kind: DeclarationKind) -> Declaration {
+    Declaration {
+        name: n.into(),
+        parameters: parameters(of),
+        return_type: ValueType::Unit,
+        span: Span::EMPTY,
+        kind,
+    }
+}
+/// The field `f` of the square the reference `root` reaches.
+fn reached(root: &str, f: &str) -> Expression {
+    e(K::Field {
+        value: Box::new(e(K::Target {
+            reference: Box::new(name(root)),
+        })),
+        field: f.into(),
+    })
+}
+
+/// A `square` that holds its number, 1, and implements `shape`. Its
+/// constructor writes the number, then the side, and then lends the
+/// value as the interface to read its area into `seen`, which `run`
+/// gives. A global `keep` holds an address, and `smash` writes the
+/// eight bytes before the address it is given.
+fn shapes() -> Program {
+    let mut program = Program {
+        types: vec![
+            TypeDefinition::Interface {
+                name: "shape".into(),
+                methods: vec![InterfaceMethod {
+                    name: "area".into(),
+                    function: "shape_area".into(),
+                    parameters: parameters(&[("s", READS)]),
+                    return_type: I32,
+                }],
+                span: Span::EMPTY,
+            },
+            record(
+                "square",
+                &[("tag__", U64), ("side", I32), ("seen", I32)],
+                false,
+            ),
+            access(SHAPE, false),
+            access(SQUARE, true),
+            access(SQUARE, false),
+            access(I32, true),
+            record("holder", &[("s", SQUARE_WRITES)], false),
+            record("cell", &[("at", I32_WRITES)], false),
+        ],
+        globals: vec![global("keep", ValueType::Pointer)],
+        functions: vec![
+            function(
+                "square_area",
+                &[("q", SQUARE_READS)],
+                I32,
+                vec![ret(e(K::Binary {
+                    op: BinaryOp::Multiply,
+                    left: Box::new(reached("q", "side")),
+                    right: Box::new(reached("q", "side")),
+                }))],
+            ),
+            function(
+                "square_new",
+                &[("this", SQUARE_WRITES), ("s", I32)],
+                ValueType::Unit,
+                vec![
+                    set(
+                        "this",
+                        vec![Projection::Target, field("tag__")],
+                        fixed(1, U64),
+                    ),
+                    set("this", vec![Projection::Target, field("side")], name("s")),
+                    set(
+                        "this",
+                        vec![Projection::Target, field("seen")],
+                        call("ask", vec![lend("this", vec![Projection::Target], READS)]),
+                    ),
+                ],
+            ),
+            function(
+                "ask",
+                &[("s", READS)],
+                I32,
+                vec![ret(call("shape_area", vec![name("s")]))],
+            ),
+            function(
+                "smash",
+                &[("p", ValueType::Pointer)],
+                ValueType::Unit,
+                vec![store(
+                    e(K::Binary {
+                        op: BinaryOp::Subtract,
+                        left: Box::new(name("p")),
+                        right: Box::new(fixed(8, U64)),
+                    }),
+                    fixed(0, U64),
+                )],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("q", SQUARE, e(K::Zero(SQUARE))),
+                    evaluate(call(
+                        "square_new",
+                        vec![lend("q", vec![], SQUARE_WRITES), fixed(3, I32)],
+                    )),
+                    ret(e(K::Field {
+                        value: Box::new(name("q")),
+                        field: "seen".into(),
+                    })),
+                ],
+            ),
+        ],
+        implementations: vec![Implementation {
+            interface: TypeId(0),
+            of: TypeId(1),
+            functions: vec!["square_area".into()],
+        }],
+        ..Program::default()
+    };
+    program.claims.tagged.insert(
+        TypeId(1),
+        Tagged {
+            interface: TypeId(0),
+            field: "tag__".into(),
+            tag: 1,
+        },
+    );
+    program
+}
+
+fn body<'a>(program: &'a mut Program, function: &str) -> &'a mut Vec<Statement> {
+    &mut program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == function)
+        .expect("the function")
+        .body
+}
+
+/// What [`Numbered::shown`] gives of `program`, which checks.
+fn shown(program: &Program) -> Result<(), Fallback> {
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    Numbered::shown(program, &program.claims, &[])
+}
+
+/// A `holder` of a reference that writes to the variable `root`.
+fn holding(root: &str) -> Expression {
+    e(K::Record {
+        value_type: HOLDER,
+        fields: vec![("s".into(), lend(root, vec![], SQUARE_WRITES))],
+    })
+}
+
+/// A `cell` of the reference `at`.
+fn cell(at: Expression) -> Expression {
+    e(K::Record {
+        value_type: CELL,
+        fields: vec![("at".into(), at)],
+    })
+}
+
+/// What is given where the bytes of `name`, in `function`, are reached.
+fn exposed(function: &str, name: &str) -> Result<(), Fallback> {
+    Err(Fallback {
+        function: function.into(),
+        name: name.into(),
+        reason: FallbackReason::Exposed,
+    })
+}
+
+/// The constructor's own lending is shown, since it comes after the
+/// number is written. What is not guarded is reached as before: the
+/// address is taken of a variable that holds a number of its own and
+/// of one that holds a reference to it, a reference to it is given to
+/// a function the program declares, and the value is stored through an
+/// address and loaded from it.
+#[test]
+fn a_constructor_that_writes_the_number_first_is_shown() {
+    let mut program = shapes();
+    assert_eq!(shown(&program), Ok(()));
+
+    program.declarations.push(declared(
+        "scan",
+        &[("into", I32_WRITES)],
+        DeclarationKind::Function,
+    ));
+    let run = body(&mut program, "run");
+    run.insert(0, bind("pad", U64, fixed(0, U64)));
+    run.insert(1, bind("n", I32, fixed(0, I32)));
+    run.insert(2, evaluate(call("smash", vec![address("n", vec![])])));
+    run.insert(
+        3,
+        evaluate(call("scan", vec![lend("n", vec![], I32_WRITES)])),
+    );
+    run.insert(4, store(name("keep"), name("n")));
+    run.insert(5, bind("c", CELL, cell(lend("n", vec![], I32_WRITES))));
+    run.insert(6, evaluate(call("smash", vec![address("c", vec![])])));
+    run.insert(
+        7,
+        bind(
+            "m",
+            I32,
+            e(K::Load {
+                value_type: I32,
+                address: Box::new(name("keep")),
+                order: Some(uast_core::ByteOrder::Little),
+            }),
+        ),
+    );
+    assert_eq!(shown(&program), Ok(()));
+}
+
+/// An address reaches every byte of its block: where one is made of a
+/// value that holds a number, or of a value that holds a reference to
+/// one, a store through it may write the number, and no statement that
+/// names the number says so.
+#[test]
+fn no_address_is_made_of_what_holds_a_number() {
+    // Of the variable itself, kept where a function the constructor
+    // calls finds it.
+    let mut program = shapes();
+    program.functions.push(function(
+        "wipe",
+        &[],
+        ValueType::Unit,
+        vec![evaluate(call(
+            "smash",
+            vec![e(K::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(name("keep")),
+                right: Box::new(fixed(8, U64)),
+            })],
+        ))],
+    ));
+    body(&mut program, "run").insert(1, set("keep", vec![], address("q", vec![])));
+    body(&mut program, "square_new").insert(2, evaluate(call("wipe", vec![])));
+    assert_eq!(shown(&program), exposed("run", "q"));
+
+    // Of a part of it.
+    let mut program = shapes();
+    body(&mut program, "run").insert(
+        1,
+        evaluate(call("smash", vec![address("q", vec![field("side")])])),
+    );
+    assert_eq!(shown(&program), exposed("run", "q"));
+
+    // Of a value that holds a reference to it, whose bytes are its
+    // address.
+    let mut program = shapes();
+    let run = body(&mut program, "run");
+    run.insert(1, bind("h", HOLDER, holding("q")));
+    run.insert(2, evaluate(call("smash", vec![address("h", vec![])])));
+    assert_eq!(shown(&program), exposed("run", "h"));
+}
+
+/// A reference to a part of a value that holds a number reaches into
+/// that value's block: it is kept from what the program does not
+/// define as a reference to the value is, and so is every reference of
+/// its type, which may be that one.
+#[test]
+fn a_reference_to_a_part_of_what_holds_a_number_is_kept_as_one_to_it() {
+    let lent = |program: &mut Program| {
+        program.functions.push(function(
+            "grow",
+            &[("side", I32_WRITES)],
+            ValueType::Unit,
+            vec![set("side", vec![Projection::Target], fixed(4, I32))],
+        ));
+        body(program, "square_new").insert(
+            2,
+            evaluate(call(
+                "grow",
+                vec![lend(
+                    "this",
+                    vec![Projection::Target, field("side")],
+                    I32_WRITES,
+                )],
+            )),
+        );
+    };
+    // Lent to a function of the program, it is no address.
+    let mut program = shapes();
+    lent(&mut program);
+    assert_eq!(shown(&program), Ok(()));
+
+    // Held by a value whose address is taken.
+    let mut program = shapes();
+    lent(&mut program);
+    let grow = body(&mut program, "grow");
+    grow.insert(
+        0,
+        bind(
+            "c",
+            CELL,
+            cell(lend("side", vec![Projection::Target], I32_WRITES)),
+        ),
+    );
+    grow.insert(1, evaluate(call("smash", vec![address("c", vec![])])));
+    assert_eq!(shown(&program), exposed("grow", "c"));
+
+    // Given to a function the program declares, which takes a
+    // reference of that type from wherever one is lent.
+    let mut program = shapes();
+    lent(&mut program);
+    program.declarations.push(declared(
+        "scan",
+        &[("into", I32_WRITES)],
+        DeclarationKind::Function,
+    ));
+    assert_eq!(shown(&program), exposed("", "scan"));
+}
+
+/// Nor is a reference to one turned into an address another way: in a
+/// value stored through an address or loaded from one, given to what
+/// the program does not define, or held in a record whose other fields
+/// read its bytes.
+#[test]
+fn no_reference_to_what_holds_a_number_leaves_the_program_s_hands() {
+    // Stored where an address reaches it.
+    let mut program = shapes();
+    let run = body(&mut program, "run");
+    run.insert(1, bind("h", HOLDER, holding("q")));
+    run.insert(2, store(name("keep"), name("h")));
+    assert_eq!(shown(&program), exposed("run", "h"));
+
+    // Loaded from where an address reaches.
+    let mut program = shapes();
+    body(&mut program, "run").insert(
+        1,
+        bind(
+            "h",
+            HOLDER,
+            e(K::Load {
+                value_type: HOLDER,
+                address: Box::new(name("keep")),
+                order: Some(uast_core::ByteOrder::Little),
+            }),
+        ),
+    );
+    assert_eq!(shown(&program), exposed("run", "keep"));
+
+    // Given to a function the program declares, as one more argument.
+    let mut program = shapes();
+    program.declarations.push(declared(
+        "printf",
+        &[("format", ValueType::Pointer)],
+        DeclarationKind::VariadicFunction,
+    ));
+    body(&mut program, "square_new").insert(
+        2,
+        evaluate(call(
+            "printf",
+            vec![name("keep"), lend("this", vec![Projection::Target], READS)],
+        )),
+    );
+    assert_eq!(shown(&program), exposed("square_new", "this"));
+
+    // Or as what the function is declared to take.
+    let mut program = shapes();
+    program.declarations.push(declared(
+        "watch",
+        &[("s", READS)],
+        DeclarationKind::Function,
+    ));
+    assert_eq!(shown(&program), exposed("", "watch"));
+
+    // Given to a function called by its address.
+    let mut program = shapes();
+    body(&mut program, "run").insert(
+        2,
+        evaluate(e(K::CallAddress {
+            address: Box::new(name("keep")),
+            arguments: vec![lend("q", vec![], SQUARE_READS)],
+            return_type: ValueType::Unit,
+        })),
+    );
+    assert_eq!(shown(&program), exposed("run", "q"));
+
+    // In a record whose fields overlap.
+    let mut program = shapes();
+    program
+        .types
+        .push(record("either", &[("whole", SQUARE), ("word", U64)], true));
+    assert_eq!(shown(&program), exposed("", "either"));
+}
+
+/// A function called from where the call is not seen is given what its
+/// caller holds an address of: it takes no value that holds a number.
+#[test]
+fn no_unseen_caller_gives_what_holds_a_number() {
+    let mut program = shapes();
+    program.claims.exported.insert("square_new".into());
+    assert_eq!(shown(&program), exposed("square_new", "this"));
+
+    let mut program = shapes();
+    body(&mut program, "run").insert(
+        0,
+        set(
+            "keep",
+            vec![],
+            e(K::FunctionAddress {
+                name: "square_new".into(),
+            }),
+        ),
+    );
+    assert_eq!(shown(&program), exposed("square_new", "this"));
+}

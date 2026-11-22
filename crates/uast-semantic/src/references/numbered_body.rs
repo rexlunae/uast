@@ -263,18 +263,10 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                 function,
                 arguments,
             } => {
-                let defined = self.numbered.defined.contains(function.as_str());
                 for (index, argument) in arguments.iter().enumerate() {
                     if self.numbered.needs.contains(&(function.clone(), index)) {
                         self.given(argument, shown);
-                    } else if !defined {
-                        self.kept(argument);
                     }
-                }
-            }
-            K::CallAddress { arguments, .. } => {
-                for argument in arguments {
-                    self.kept(argument);
                 }
             }
             _ => {}
@@ -306,20 +298,6 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                 });
                 self.unshown.get_or_insert(named);
             }
-        }
-    }
-
-    /// Holds `argument`, given to code the program does not hold, not
-    /// to reach a record that holds a number: such code may write it.
-    fn kept(&mut self, argument: &Expression) {
-        let (name, ty) = match &argument.kind {
-            K::Borrow { place, value_type } => (&place.root, Some(*value_type)),
-            K::Name(name) => (name, self.types.get(name).copied().flatten()),
-            _ => return,
-        };
-        let reaches = ty.is_none_or(|ty| self.numbered.reaches(ty));
-        if reaches {
-            self.unshown.get_or_insert_with(|| name.clone());
         }
     }
 

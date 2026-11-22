@@ -1174,18 +1174,47 @@ kinds of value are shown to:
   call a virtual function on it.
 - What any other parameter reaches, where every call of its function
   gives it such a variable, what such a parameter of the caller
-  reaches, or nothing. Every call is then one the program holds: the
-  function is not exported and its address is not taken. Where the
-  function is the method of an interface for some record, the same is
-  asked at each call of the method, of every argument but the receiver,
-  which was lent as the interface and held its number there.
+  reaches, or nothing. Every call is one the program holds (below).
+  Where the function is the method of an interface for some record, the
+  same is asked at each call of the method, of every argument but the
+  receiver, which was lent as the interface and held its number there.
 
 And nothing unwrites a number once written. No statement writes whole a
 value that is, or has in it, a stated record: the record itself, a
 record or array that holds one, or an element of a run of them. What a
-reference to such a value reaches is not moved and its address is not
-taken. No reference to one is given to a function the program does not
-define, or to a call through an address.
+reference to such a value reaches is not moved.
+
+*A number is written only by a statement that names it*
+(`references::Enclosed`). The statements above are all there is to
+read only where nothing reaches a stated record as bytes: an address
+reaches every byte of its block, at whatever offset is computed for
+it, and what the program does not define may write what it is given. A
+value is *guarded* when it is a stated record, has one in it, or has in
+it a reference that reaches a guarded value or a part of one; a
+reference to an interface, and one whose target is not known, reach
+one. A reference reaches a part of a guarded value where it is borrowed
+from a variable that holds one, and every reference of that type is
+then taken to. On the program as it stands, however it came to have its
+references:
+
+- no `Address` is of a variable that holds a guarded value (the checker
+  already refuses the address of what a reference reaches);
+- no guarded value is the value of a `Store` or of a `Load`;
+- no function the program declares takes or gives a guarded value, none
+  is given one as an argument it does not declare, and none is passed
+  to a call through an address or given by one;
+- no function that is exported, or whose address is taken, takes or
+  gives a guarded value: its callers are not seen, and may hold an
+  address of what they pass;
+- no record whose fields overlap has a guarded field, which its other
+  fields would write.
+
+An index into a run writes no number either. Where the evaluator runs
+it, a run reaches on to the end of the block it starts in and no
+further back than its start; the number of a value shown to hold it is
+the first thing in its block (the value is a variable, and the number
+its first field), and no run starts there but one of the variable
+whole, whose one element is the record.
 
 A value reached any other way is not shown to hold its number: a member
 of another object, an element of an array, a global, what an owner
@@ -1194,18 +1223,38 @@ the above does not hold, no interface of the program is made: the
 inference runs as if `dispatchers` and `tagged` were not stated, the
 dispatchers stay functions called with addresses, the program does
 exactly what it did, and the value is reported with its function and
-name (`Unnumbered`). The decline is of the whole program and not of the
-one interface.
+name, as `Unnumbered` where it is lent and not shown to hold its
+number, and as `Exposed` where its bytes are reached. The decline is of
+the whole program and not of the one interface.
+
+The second check reads the program as it stands, and not how it was
+made. The inference itself takes the address of a variable only to lend
+it for one call, to a parameter that does not keep it, with no
+reference to the variable held meanwhile, which is not a way to write a
+number between the statement that writes it and the one that lends the
+value; a program that came with references of its own has no such
+limit. The check costs the programs that lend the address of a stated
+record's variable at all: they keep their dispatchers.
 
 Tested (`uast-cxx`, `tests/classes.rs`): an object written over whole
 after its constructor ran, one lent before its constructor ran, a
 constructor that lends its object before it writes the number, and a
 constructor that runs on one path only each leave the dispatchers and
 are reported, where before the first three ran the record's function
-for a value the dispatcher stops at; a function that lends what its
-parameter reaches is a function of `&T` where every caller's object is
-made, and leaves the dispatchers where it is exported or is given an
-object no constructor ran on.
+for a value the dispatcher stops at; so does an object whose address is
+lent to a function that writes the bytes there; a function that lends
+what its parameter reaches is a function of `&T` where every caller's
+object is made, and leaves the dispatchers where it is exported or is
+given an object no constructor ran on. Tested on programs that have
+their references already (`uast-semantic`,
+`references/numbered_tests.rs`), one for each way to reach a number's
+bytes: an address of the variable, of a part of it, and of a value that
+holds a reference to it; such a value stored through an address or
+loaded from one; a reference given to a declared function, as a
+parameter or as one more argument, or to a call through an address; a
+record whose fields overlap; a function exported, or with its address
+taken; and a reference to a part of the record, held where an address
+is taken or given to a declared function.
 
 **C++ (`uast-cxx`, `lower_classes`).** A class is stated as an
 interface when it has no bases and no data, every member function is

@@ -19,12 +19,15 @@ mod candidate_kind;
 mod constant;
 mod dispatch;
 mod dispatched;
+mod enclosed;
 mod fields;
 mod flow;
 mod function_facts;
 mod indexed;
 mod numbered;
 mod numbered_body;
+#[cfg(test)]
+mod numbered_tests;
 mod pointer_use;
 mod return_source;
 mod rewriter;
@@ -38,6 +41,7 @@ use candidate_kind::CandidateKind;
 use constant::Constant;
 use dispatch::Dispatch;
 use dispatched::Dispatched;
+use enclosed::Enclosed;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use indexed::Indexed;
@@ -1319,16 +1323,12 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         // number the value holds: where a value lent is not shown to
         // hold its number, the methods stay written out, and the rest
         // is inferred as if nothing were stated of them.
-        if let Err((function, name)) = Numbered::shown(&tried, claims, &direct) {
+        if let Err(unshown) = Numbered::shown(&tried, claims, &direct) {
             let mut plain = claims.clone();
             plain.dispatchers.clear();
             plain.tagged.clear();
             let mut fallbacks = infer(program, &plain);
-            fallbacks.push(Fallback {
-                function,
-                name,
-                reason: FallbackReason::Unnumbered,
-            });
+            fallbacks.push(unshown);
             return fallbacks;
         }
         fallbacks.extend(refuted.into_iter().map(|((record, field), reason)| {

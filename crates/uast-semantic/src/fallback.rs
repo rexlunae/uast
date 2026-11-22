@@ -6,8 +6,9 @@ use std::fmt;
 /// left as an address, and why; or, with the reason
 /// [`Encoding`](crate::FallbackReason::Encoding), a reference to text it
 /// left as bytes; or, with the reason
-/// [`Unnumbered`](crate::FallbackReason::Unnumbered), a value for which
-/// it left the program's interfaces written out as functions.
+/// [`Unnumbered`](crate::FallbackReason::Unnumbered) or
+/// [`Exposed`](crate::FallbackReason::Exposed), a value for which it
+/// left the program's interfaces written out as functions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fallback {
     /// The function it is a parameter or variable of, or the record it is
@@ -23,7 +24,9 @@ impl fmt::Display for Fallback {
         // What fell back for its encoding is a reference still, to bytes.
         let stays = match self.reason {
             FallbackReason::Encoding => "a reference to bytes that end at a zero",
-            FallbackReason::Unnumbered => "a value found by the number it holds",
+            FallbackReason::Unnumbered | FallbackReason::Exposed => {
+                "a value found by the number it holds"
+            }
             _ => "an address",
         };
         write!(

@@ -9,7 +9,7 @@ use std::{fs, process::Command};
 
 use uast_core::Span;
 use uast_preprocessor::{Config, Files, preprocess};
-use uast_semantic::{Expression, ExpressionKind, Program, Statement};
+use uast_semantic::{Expression, ExpressionKind, FallbackReason as Reason, Program, Statement};
 
 struct Memory(HashMap<PathBuf, String>);
 
@@ -654,11 +654,12 @@ fn calls(statement: &Statement, name: &str) -> bool {
 }
 
 /// Makes references of the pointers of `program` and holds that no
-/// interface was made, because a value lent as one is not shown to hold
-/// its number: the methods written out, `kept`, are functions still,
-/// and the program does what it did, which is returned (nothing where
-/// it stops).
-fn declined(mut program: Program, entry: &str, case: &str, kept: &[&str]) -> Option<i32> {
+/// interface was made, for the `reason` given: a value lent as one is
+/// not shown to hold its number, or is reached as bytes. The methods
+/// written out, `kept`, are functions still, and the program does what
+/// it did, which is returned (nothing where it stops).
+fn declined(mut program: Program, entry: &str, case: (&str, Reason), kept: &[&str]) -> Option<i32> {
+    let (case, reason) = case;
     program
         .check()
         .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
@@ -668,9 +669,7 @@ fn declined(mut program: Program, entry: &str, case: &str, kept: &[&str]) -> Opt
         .check()
         .unwrap_or_else(|e| panic!("{case} checks with references: {e:?}"));
     assert!(
-        fallbacks
-            .iter()
-            .any(|f| f.reason == uast_semantic::FallbackReason::Unnumbered),
+        fallbacks.iter().any(|f| f.reason == reason),
         "{case}: {fallbacks:?}"
     );
     assert_eq!(methods(&program), Vec::<String>::new(), "{case}");
@@ -904,7 +903,87 @@ fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
             span: Span::EMPTY,
         },
     );
-    assert_eq!(declined(program, &entry, "written over", &kept), None);
+    assert_eq!(
+        declined(program, &entry, ("written over", Reason::Unnumbered), &kept),
+        None
+    );
+
+    // The object's address lent, once its constructor has run, to a
+    // function that writes the bytes there: the number goes, and no
+    // statement names it.
+    let (mut program, entry) = shapes();
+    let (name, _) = object(&program, &entry);
+    let word = |value: &str, signedness| {
+        Expression::new(
+            K::Literal(uast_semantic::Literal::Fixed {
+                value: value.into(),
+                bits: 64,
+                signedness,
+            }),
+            Span::EMPTY,
+        )
+    };
+    let signed = ValueType::Fixed {
+        bits: 64,
+        signedness: uast_semantic::Signedness::Signed,
+    };
+    program.functions.push(uast_semantic::Function {
+        name: "wipe".into(),
+        parameters: vec![
+            uast_semantic::Parameter::new("p", ValueType::Pointer, Span::EMPTY),
+            uast_semantic::Parameter::new("at", signed, Span::EMPTY),
+        ],
+        return_type: ValueType::Unit,
+        body: vec![S::Store {
+            address: Expression::new(
+                K::Binary {
+                    op: uast_semantic::BinaryOp::Add,
+                    left: Box::new(Expression::new(K::Name("p".into()), Span::EMPTY)),
+                    right: Box::new(Expression::new(K::Name("at".into()), Span::EMPTY)),
+                },
+                Span::EMPTY,
+            ),
+            value: word("0", uast_semantic::Signedness::Unsigned),
+            order: Some(uast_core::ByteOrder::Little),
+        }],
+        span: Span::EMPTY,
+    });
+    let main = function(&program, &entry);
+    let made = program.functions[main]
+        .body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    program.functions[main].body.insert(
+        made + 1,
+        S::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function: "wipe".into(),
+                    arguments: vec![
+                        Expression::new(
+                            K::Address(Place {
+                                root: name,
+                                path: vec![],
+                            }),
+                            Span::EMPTY,
+                        ),
+                        word("0", uast_semantic::Signedness::Signed),
+                    ],
+                },
+                Span::EMPTY,
+            ),
+        },
+    );
+    assert_eq!(
+        declined(
+            program,
+            &entry,
+            ("its address lent", Reason::Exposed),
+            &kept
+        ),
+        None
+    );
 
     // The object lent before its constructor has run.
     let (mut program, entry) = shapes();
@@ -920,7 +999,10 @@ fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
         .position(|s| calls(s, "grown"))
         .expect("the object is lent");
     body.insert(lent + 1, constructor);
-    assert_eq!(declined(program, &entry, "lent first", &kept), None);
+    assert_eq!(
+        declined(program, &entry, ("lent first", Reason::Unnumbered), &kept),
+        None
+    );
 
     // A constructor that lends its object before it writes the number.
     let (mut program, entry) = shapes();
@@ -947,7 +1029,12 @@ fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
         },
     );
     assert_eq!(
-        declined(program, &entry, "lent by its constructor", &kept),
+        declined(
+            program,
+            &entry,
+            ("lent by its constructor", Reason::Unnumbered),
+            &kept
+        ),
         None
     );
 
@@ -979,7 +1066,12 @@ fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
         },
     );
     assert_eq!(
-        declined(program, &entry, "made on one path", &kept),
+        declined(
+            program,
+            &entry,
+            ("made on one path", Reason::Unnumbered),
+            &kept
+        ),
         expected
     );
 }
@@ -1016,7 +1108,10 @@ fn what_a_parameter_reaches_is_shown_by_every_call() {
     program.claims.exported.insert("shared".into());
     let expected = outcome(&program, &entry);
     assert!(expected.is_some());
-    assert_eq!(declined(program, &entry, "exported", &kept), expected);
+    assert_eq!(
+        declined(program, &entry, ("exported", Reason::Exposed), &kept),
+        expected
+    );
 
     // An object no constructor has run on, given to the function that
     // gives it on to the one that lends it.
@@ -1069,7 +1164,15 @@ fn what_a_parameter_reaches_is_shown_by_every_call() {
             },
         ],
     );
-    assert_eq!(declined(program, &entry, "not constructed", &kept), None);
+    assert_eq!(
+        declined(
+            program,
+            &entry,
+            ("not constructed", Reason::Unnumbered),
+            &kept
+        ),
+        None
+    );
 }
 
 /// A base that is an interface has nothing to make, but what a
@@ -1123,9 +1226,9 @@ fn an_interface_base_made_by_a_conversion_is_an_error() {
     let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
     assert!(unit.errors.is_empty(), "{:?}", unit.errors);
     let mut sema = uast_cxx::sema::Sema::new(unit);
-    let error = uast_cxx::lower::lower_classes(&mut sema, "main")
-        .err()
-        .expect("not lowered");
+    let Err(error) = uast_cxx::lower::lower_classes(&mut sema, "main") else {
+        panic!("not lowered");
+    };
     assert!(
         error
             .message

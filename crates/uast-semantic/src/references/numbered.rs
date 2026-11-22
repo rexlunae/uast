@@ -1,7 +1,7 @@
-use super::NumberedBody;
+use super::{Enclosed, NumberedBody};
 use crate::{
-    Claims, Expression, ExpressionKind as K, Function, Literal, Place, Program, Projection,
-    Statement, TypeDefinition, TypeId, ValueType,
+    Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Literal, Place,
+    Program, Projection, Statement, TypeDefinition, TypeId, ValueType,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uast_core::Span;
@@ -35,13 +35,17 @@ use uast_core::Span;
 /// - Any other parameter that is lent as an interface, or passed on
 ///   where one has to hold its number, [needs](Self::needs) every call
 ///   of its function to give it a value that does: such a variable, or
-///   such a parameter of the caller. Every call of it is then one the
-///   program holds.
+///   such a parameter of the caller. Every call of it is one the
+///   program holds, since nothing else is given such a value
+///   ([`Enclosed`]).
 /// - Nothing writes whole a value that is such a record or has one in
-///   it, nothing moves or takes the address of what a reference to one
-///   reaches, and nothing the program does not define is given a
-///   reference to one: the number, once written, is only written again
-///   as itself.
+///   it, and nothing moves what a reference to one reaches: the number,
+///   once written, is only written again as itself, by a statement that
+///   names it.
+/// - Nothing reaches such a value but by its variable or a reference,
+///   so that there is no other write to read ([`Enclosed`]): no address
+///   is made of it, and nothing the program does not define is given
+///   it.
 ///
 /// A value reached any other way (a part of another value, a global,
 /// what an owner holds, what a function returned) is not shown to hold
@@ -74,16 +78,16 @@ fn number(e: &Expression) -> Option<u64> {
 
 impl<'a> Numbered<'a> {
     /// Whether each value `program` lends as an interface is shown to
-    /// hold its record's number; if not, a function and a name in it
-    /// that is not shown to. `direct` pairs each method written out for
-    /// one record with the function it called: where that method is no
-    /// longer in the program, a call of the function stands for a call
-    /// of it, which found the record by its number.
+    /// hold its record's number; if not, what is not shown to: a name
+    /// and its function, with the reason. `direct` pairs each method
+    /// written out for one record with the function it called: where
+    /// that method is no longer in the program, a call of the function
+    /// stands for a call of it, which found the record by its number.
     pub(crate) fn shown(
         program: &'a Program,
         claims: &'a Claims,
         direct: &[(String, String)],
-    ) -> Result<(), (String, String)> {
+    ) -> Result<(), Fallback> {
         if claims.tagged.is_empty() {
             return Ok(());
         }
@@ -114,7 +118,33 @@ impl<'a> Numbered<'a> {
             body: program.body.clone(),
             span: Span::EMPTY,
         };
-        numbered.written_over(&body)?;
+        let fallback = |reason| {
+            move |(function, name)| Fallback {
+                function,
+                name,
+                reason,
+            }
+        };
+        // First that every write of a number is a statement that names
+        // it, and then what those statements show.
+        Enclosed::new(&numbered, &body)
+            .held()
+            .map_err(fallback(FallbackReason::Exposed))?;
+        numbered
+            .lent(&body, direct)
+            .map_err(fallback(FallbackReason::Unnumbered))
+    }
+
+    /// A function and a name in it that is lent as an interface where
+    /// it is not shown to hold its number; nothing where each is.
+    fn lent(
+        &mut self,
+        body: &Function,
+        direct: &[(String, String)],
+    ) -> Result<(), (String, String)> {
+        let program = self.program;
+        let numbered = self;
+        numbered.written_over(body)?;
         numbered.find_fills();
         for (written, called) in direct {
             if !program.functions.iter().any(|f| f.name == *written) {
@@ -127,8 +157,8 @@ impl<'a> Numbered<'a> {
         // added.
         loop {
             let before = numbered.needs.len();
-            for function in program.functions.iter().chain([&body]) {
-                let mut read = NumberedBody::new(&numbered, function, function.name.is_empty());
+            for function in program.functions.iter().chain([body]) {
+                let mut read = NumberedBody::new(numbered, function, function.name.is_empty());
                 read.run();
                 for index in read.asked {
                     numbered.needs.insert((function.name.clone(), index));
@@ -155,52 +185,24 @@ impl<'a> Numbered<'a> {
             }
         }
         // Each call is then seen to give what is needed.
-        for function in program.functions.iter().chain([&body]) {
-            let mut read = NumberedBody::new(&numbered, function, function.name.is_empty());
+        for function in program.functions.iter().chain([body]) {
+            let mut read = NumberedBody::new(numbered, function, function.name.is_empty());
             read.run();
             if let Some(name) = read.unshown {
                 return Err((function.name.clone(), name));
             }
         }
         // What a global is bound to lends nothing that is shown.
-        let mut read = NumberedBody::new(&numbered, &body, true);
+        let mut read = NumberedBody::new(numbered, body, true);
         for global in &program.globals {
             read.expression(&global.value, &BTreeSet::new());
         }
         if let Some(name) = read.unshown {
             return Err((String::new(), name));
         }
-        // And every call of a function that needs is one of these.
-        let mut addressed: BTreeSet<String> = BTreeSet::new();
-        let mut note = |e: &Expression| {
-            NumberedBody::each(e, &mut |part| {
-                if let K::FunctionAddress { name } = &part.kind {
-                    addressed.insert(name.clone());
-                }
-            });
-        };
-        for global in &program.globals {
-            note(&global.value);
-        }
-        for function in program.functions.iter().chain([&body]) {
-            crate::names::each_statement(&function.body, &mut |statement| {
-                crate::names::expressions(statement)
-                    .into_iter()
-                    .for_each(&mut note);
-            });
-        }
-        for (name, index) in &numbered.needs {
-            let Some(function) = program.functions.iter().find(|f| f.name == *name) else {
-                continue;
-            };
-            if claims.exported.contains(name) || addressed.contains(name) {
-                let parameter = function.parameters.get(*index);
-                return Err((
-                    name.clone(),
-                    parameter.map(|p| p.name.clone()).unwrap_or_default(),
-                ));
-            }
-        }
+        // Every call of a function that needs is one of these: none
+        // that takes such a value is called from where the call is not
+        // seen ([`Enclosed`]).
         Ok(())
     }
 
@@ -338,8 +340,8 @@ impl<'a> Numbered<'a> {
 
     /// A function and a name in it through which a value that is, or
     /// has in it, a record that holds a number is written whole, or
-    /// what a reference to one reaches is moved or has its address
-    /// taken: the number is then not known to stay.
+    /// what a reference to one reaches is moved: the number is then not
+    /// known to stay.
     fn written_over(&self, body: &Function) -> Result<(), (String, String)> {
         for function in self.program.functions.iter().chain([body]) {
             let types = self.types(function);
@@ -369,7 +371,7 @@ impl<'a> Numbered<'a> {
                         K::Assign { name, .. } if named(name) => {
                             found.get_or_insert_with(|| name.clone());
                         }
-                        K::Address(place) | K::Move { place } | K::Resize { place, .. } => {
+                        K::Move { place } | K::Resize { place, .. } => {
                             let through = types
                                 .get(&place.root)
                                 .copied()

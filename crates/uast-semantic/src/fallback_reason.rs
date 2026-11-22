@@ -71,6 +71,13 @@ pub enum FallbackReason {
     /// what no reference to an interface does, so no interface of the
     /// program is made of them.
     Unnumbered,
+    /// It holds a record that says which record it is by a number, or
+    /// reaches one, and it is reached as bytes: at an address made of
+    /// it, or by what the program does not define and is given it. The
+    /// number may then be written where no statement names it, so no
+    /// interface of the program is made of the functions that find a
+    /// record by its number.
+    Exposed,
 }
 
 impl fmt::Display for FallbackReason {
@@ -100,6 +107,9 @@ impl fmt::Display for FallbackReason {
             Self::Unchecked => "the program with references did not pass its check",
             Self::Unnumbered => {
                 "it is lent as an interface where its record's number is not shown to be written"
+            }
+            Self::Exposed => {
+                "it holds or reaches a record's number where an address, or what the program does not define, reaches its bytes"
             }
         })
     }
