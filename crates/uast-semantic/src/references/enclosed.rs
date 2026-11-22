@@ -1,9 +1,12 @@
-use super::{Numbered, NumberedBody};
+use super::{Declined, Numbered, NumberedBody};
 use crate::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Statement, TypeDefinition,
-    TypeId, UnaryOp, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, FallbackReason, Function, Literal, Statement,
+    TypeDefinition, TypeId, UnaryOp, ValueType,
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// The interfaces of a value that is not guarded.
+static NONE: BTreeSet<TypeId> = BTreeSet::new();
 
 /// Shows that a record that holds a number
 /// ([`Claims::tagged`](crate::Claims::tagged)) is reached only as what
@@ -18,8 +21,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// holds one, by whatever way the program comes to have references. A
 /// value is *guarded* when it is such a record, has one in it, or has
 /// in it a reference that reaches a guarded value or a part of one
-/// ([`inner`](Self::inner)); a reference to an interface, and one whose
-/// target is not known, reach one. Then:
+/// ([`inner`](Self::inner)); a reference to an interface reaches the
+/// records that implement it, and one whose target is not known may
+/// reach any. It is guarded for the interfaces of the records it holds
+/// or reaches so ([`guards`](Self::guards)), and what is found here is
+/// found for those interfaces: the others are made. Then:
 ///
 /// - the address is taken of no variable that holds a guarded value
 ///   (of what a reference reaches there is no address: the checker
@@ -49,12 +55,20 @@ pub(crate) struct Enclosed<'a, 'b> {
     read: Vec<(&'b Function, BTreeMap<String, Option<ValueType>>)>,
     /// What a call of each name gives: a function's result, a
     /// declaration's or a method's.
-    gives: BTreeMap<&'b str, ValueType>,
+    gives: HashMap<&'b str, ValueType>,
+    /// What each constant the program declares holds.
+    constants: HashMap<&'b str, ValueType>,
+    /// The records each interface is implemented by.
+    implemented: HashMap<TypeId, Vec<TypeId>>,
     /// The types that a reference to may reach as a part of a guarded
-    /// value, or in the block of one: each is the target of a reference
-    /// borrowed from a variable that holds a guarded value. Where such
-    /// a reference is read as bytes, it is an address in that block.
-    inner: HashSet<ValueType>,
+    /// value, or in the block of one, with the interfaces that value is
+    /// guarded for: each is the target of a reference borrowed from a
+    /// variable that holds a guarded value. Where such a reference is
+    /// read as bytes, it is an address in that block.
+    inner: HashMap<ValueType, BTreeSet<TypeId>>,
+    /// For each type, by its place among the program's, the interfaces
+    /// a value of it is guarded for.
+    guard: Vec<BTreeSet<TypeId>>,
 }
 
 impl<'a, 'b> Enclosed<'a, 'b> {
@@ -62,10 +76,15 @@ impl<'a, 'b> Enclosed<'a, 'b> {
     /// those of `body`.
     pub(crate) fn new(numbered: &'b Numbered<'a>, body: &'b Function) -> Self {
         let program = numbered.program;
-        let mut gives = BTreeMap::new();
+        let mut gives = HashMap::new();
+        let mut constants = HashMap::new();
         for declaration in &program.declarations {
             if declaration.kind.is_function() {
                 gives.insert(declaration.name.as_str(), declaration.return_type);
+            } else {
+                constants
+                    .entry(declaration.name.as_str())
+                    .or_insert(declaration.return_type);
             }
         }
         for definition in &program.types {
@@ -78,6 +97,21 @@ impl<'a, 'b> Enclosed<'a, 'b> {
         for function in &program.functions {
             gives.insert(function.name.as_str(), function.return_type);
         }
+        // What implements an interface is stated, by the number each
+        // record holds or by the functions that are its methods.
+        let mut implemented: HashMap<TypeId, Vec<TypeId>> = HashMap::new();
+        for (record, stated) in &numbered.claims.tagged {
+            implemented
+                .entry(stated.interface)
+                .or_default()
+                .push(*record);
+        }
+        for implementation in &program.implementations {
+            implemented
+                .entry(implementation.interface)
+                .or_default()
+                .push(implementation.of);
+        }
         let mut enclosed = Self {
             numbered,
             read: program
@@ -87,26 +121,92 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 .map(|function| (function, numbered.types(function)))
                 .collect(),
             gives,
-            inner: HashSet::new(),
+            constants,
+            implemented,
+            inner: HashMap::new(),
+            guard: vec![BTreeSet::new(); program.types.len()],
         };
+        enclosed.settle();
         // What is borrowed from a guarded variable makes its target one
         // more that references reach inside guarded values, which makes
         // more variables guarded: until nothing is added.
         loop {
-            let mut found = HashSet::new();
+            let mut found: HashMap<ValueType, BTreeSet<TypeId>> = HashMap::new();
             enclosed.each_expression(&mut |_, types, part| {
                 if let K::Borrow { place, value_type } = &part.kind
                     && let Some(target) = numbered.reached(*value_type)
-                    && !enclosed.inner.contains(&target)
-                    && enclosed.holds(types, &place.root)
                 {
-                    found.insert(target);
+                    let held = enclosed.holds(types, &place.root);
+                    let known = enclosed.inner.get(&target).unwrap_or(&NONE);
+                    if !held.is_subset(known) {
+                        found
+                            .entry(target)
+                            .or_default()
+                            .extend(held.iter().copied());
+                    }
                 }
             });
             if found.is_empty() {
                 return enclosed;
             }
-            enclosed.inner.extend(found);
+            for (target, of) in found {
+                enclosed.inner.entry(target).or_default().extend(of);
+            }
+            enclosed.settle();
+        }
+    }
+
+    /// Settles what each type is guarded for by what its parts are,
+    /// with the types references reach inside guarded values as they
+    /// are known so far: until nothing is added. A type that holds only
+    /// itself adds nothing to itself.
+    fn settle(&mut self) {
+        let numbered = self.numbered;
+        loop {
+            let mut grown = false;
+            for (at, definition) in numbered.program.types.iter().enumerate() {
+                let id = TypeId(at as u32);
+                let mut of = std::mem::take(&mut self.guard[at]);
+                let before = of.len();
+                if let Some(stated) = numbered.tagged.get(&id) {
+                    of.insert(stated.interface);
+                }
+                match definition {
+                    TypeDefinition::Record { fields, .. } => {
+                        for field in fields {
+                            of.extend(self.guards(field.value_type).iter().copied());
+                        }
+                    }
+                    TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. } => {
+                        of.extend(self.guards(*element).iter().copied());
+                    }
+                    TypeDefinition::Access { target, .. } => {
+                        of.extend(self.guards(*target).iter().copied());
+                        if let Some(inner) = self.inner.get(target) {
+                            of.extend(inner.iter().copied());
+                        }
+                    }
+                    // What is lent as an interface is one of the
+                    // records that implement it.
+                    TypeDefinition::Interface { .. } => {
+                        if numbered.interfaces.contains(&id) {
+                            of.insert(id);
+                        }
+                        for record in self.implemented.get(&id).into_iter().flatten() {
+                            of.extend(self.guards(ValueType::Aggregate(*record)).iter().copied());
+                        }
+                    }
+                    // What else a reference reaches is not read.
+                    TypeDefinition::Object { .. } | TypeDefinition::List { .. } => {
+                        of.extend(numbered.interfaces.iter().copied());
+                    }
+                }
+                grown |= of.len() != before;
+                self.guard[at] = of;
+            }
+            if !grown {
+                return;
+            }
         }
     }
 
@@ -153,62 +253,40 @@ impl<'a, 'b> Enclosed<'a, 'b> {
         }
     }
 
-    /// Whether a value of type `ty` is guarded.
-    pub(crate) fn guards(&self, ty: ValueType) -> bool {
-        self.guards_within(ty, &mut BTreeSet::new())
-    }
-
-    /// Whether a value of type `ty` is guarded by what is in it apart
-    /// from the types `seen`, which are being read: a type that holds
-    /// only itself guards nothing.
-    fn guards_within(&self, ty: ValueType, seen: &mut BTreeSet<TypeId>) -> bool {
-        let id = match ty {
-            ValueType::Aggregate(id) | ValueType::Reference(id) => id,
-            // What it holds is not known.
-            ValueType::Dynamic => return true,
-            _ => return false,
-        };
-        if self.numbered.claims.tagged.contains_key(&id) {
-            return true;
-        }
-        if !seen.insert(id) {
-            return false;
-        }
-        match self.numbered.program.definition(id) {
-            Some(TypeDefinition::Record { fields, .. }) => fields
-                .iter()
-                .any(|field| self.guards_within(field.value_type, seen)),
-            Some(TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. }) => {
-                self.guards_within(*element, seen)
-            }
-            Some(TypeDefinition::Access { target, .. }) => {
-                self.inner.contains(target) || self.guards_within(*target, seen)
-            }
-            // A value lent as an interface holds a number; what else a
-            // reference reaches is not read.
-            Some(
-                TypeDefinition::Interface { .. }
-                | TypeDefinition::Object { .. }
-                | TypeDefinition::List { .. },
-            )
-            | None => true,
+    /// The interfaces a value of type `ty` is guarded for: those of the
+    /// records with a number that it holds or reaches. None where it is
+    /// not guarded; all where what it holds is not known.
+    pub(crate) fn guards(&self, ty: ValueType) -> &BTreeSet<TypeId> {
+        match ty {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => self
+                .guard
+                .get(id.0 as usize)
+                .unwrap_or(&self.numbered.interfaces),
+            ValueType::Dynamic => &self.numbered.interfaces,
+            _ => &NONE,
         }
     }
 
-    /// Whether the variable `name` holds a guarded value, or may: its
-    /// type is not known.
-    fn holds(&self, types: &BTreeMap<String, Option<ValueType>>, name: &str) -> bool {
-        types
-            .get(name)
-            .copied()
-            .flatten()
-            .is_none_or(|ty| self.guards(ty))
+    /// The interfaces the variable `name` holds a guarded value for:
+    /// all where its type is not known.
+    fn holds(&self, types: &BTreeMap<String, Option<ValueType>>, name: &str) -> &BTreeSet<TypeId> {
+        match self.numbered.named(types, name) {
+            Some(ty) => self.guards(ty),
+            None => &self.numbered.interfaces,
+        }
     }
 
-    /// Whether what `e` gives is guarded, or may be: its type is not
-    /// known.
-    fn guarded(&self, types: &BTreeMap<String, Option<ValueType>>, e: &Expression) -> bool {
-        self.type_of(types, e).is_none_or(|ty| self.guards(ty))
+    /// The interfaces what `e` gives is guarded for: all where its type
+    /// is not known.
+    fn guarded(
+        &self,
+        types: &BTreeMap<String, Option<ValueType>>,
+        e: &Expression,
+    ) -> &BTreeSet<TypeId> {
+        match self.type_of(types, e) {
+            Some(ty) => self.guards(ty),
+            None => &self.numbered.interfaces,
+        }
     }
 
     /// The type of what `e` gives, where it is told without doubt.
@@ -233,14 +311,15 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 Literal::Bytes(_) => ValueType::Bytes,
                 Literal::Unit => ValueType::Unit,
             }),
+            // A variable, or a constant the program declares.
             K::Name(name) => match types.get(name) {
                 Some(ty) => *ty,
-                // A constant the program declares.
-                None => program
-                    .declarations
-                    .iter()
-                    .find(|d| d.name == *name && !d.kind.is_function())
-                    .map(|d| d.return_type),
+                None => self
+                    .numbered
+                    .globals
+                    .get(name.as_str())
+                    .or_else(|| self.constants.get(name.as_str()))
+                    .copied(),
             },
             K::Convert { to, .. } => Some(*to),
             K::Target { reference } => self.numbered.reached(self.type_of(types, reference)?),
@@ -327,10 +406,22 @@ impl<'a, 'b> Enclosed<'a, 'b> {
         named
     }
 
-    /// A function and a name in it by which a guarded value is, or may
-    /// be, reached as bytes at an address; nothing where none is.
-    pub(crate) fn held(&self) -> Result<(), (String, String)> {
+    /// Each name by which a guarded value is, or may be, reached as
+    /// bytes at an address, with its function and the interfaces the
+    /// value is guarded for; nothing where none is.
+    pub(crate) fn held(&self) -> Vec<Declined> {
         let program = self.numbered.program;
+        let mut declined: Vec<Declined> = vec![];
+        let mut exposed = |function: &str, name: &str, of: &BTreeSet<TypeId>| {
+            if !of.is_empty() {
+                declined.push(Numbered::declined(
+                    function,
+                    name,
+                    FallbackReason::Exposed,
+                    of.clone(),
+                ));
+            }
+        };
         for definition in &program.types {
             if let TypeDefinition::Record {
                 name,
@@ -338,27 +429,26 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 overlapping: true,
                 ..
             } = definition
-                && fields.iter().any(|field| self.guards(field.value_type))
             {
-                return Err((String::new(), name.clone()));
+                for field in fields {
+                    exposed("", name, self.guards(field.value_type));
+                }
             }
         }
         // What the program does not define takes and gives nothing
         // guarded.
         for declaration in &program.declarations {
-            if self.guards(declaration.return_type)
-                || declaration
-                    .parameters
-                    .iter()
-                    .any(|p| self.guards(p.value_type))
-            {
-                return Err((String::new(), declaration.name.clone()));
+            exposed("", &declaration.name, self.guards(declaration.return_type));
+            for parameter in &declaration.parameters {
+                exposed("", &declaration.name, self.guards(parameter.value_type));
             }
         }
         // Nor does a function that it may call.
-        let mut addressed: BTreeSet<String> = BTreeSet::new();
+        let mut addressed: HashSet<String> = HashSet::new();
         self.each_expression(&mut |_, _, part| {
-            if let K::FunctionAddress { name } = &part.kind {
+            if let K::FunctionAddress { name } = &part.kind
+                && !addressed.contains(name)
+            {
                 addressed.insert(name.clone());
             }
         });
@@ -368,60 +458,63 @@ impl<'a, 'b> Enclosed<'a, 'b> {
             {
                 continue;
             }
-            if let Some(parameter) = function
-                .parameters
-                .iter()
-                .find(|p| self.guards(p.value_type))
-            {
-                return Err((function.name.clone(), parameter.name.clone()));
+            for parameter in &function.parameters {
+                exposed(
+                    &function.name,
+                    &parameter.name,
+                    self.guards(parameter.value_type),
+                );
             }
-            if self.guards(function.return_type) {
-                return Err((function.name.clone(), String::new()));
-            }
+            exposed(&function.name, "", self.guards(function.return_type));
         }
-        let mut found: Option<(String, String)> = None;
         self.each_statement(&mut |function, types, statement| {
-            if let Statement::Store { value, .. } = statement
-                && self.guarded(types, value)
-            {
-                found.get_or_insert_with(|| (function.name.clone(), Self::named(value)));
+            if let Statement::Store { value, .. } = statement {
+                let of = self.guarded(types, value);
+                if !of.is_empty() {
+                    exposed(&function.name, &Self::named(value), of);
+                }
             }
         });
-        self.each_expression(&mut |function, types, part| {
-            let named = match &part.kind {
-                K::Address(place) => self.holds(types, &place.root).then(|| place.root.clone()),
-                K::Load {
-                    value_type,
-                    address,
-                    ..
-                } => self.guards(*value_type).then(|| Self::named(address)),
-                K::Call {
-                    function: callee,
-                    arguments,
-                } if !self.numbered.defined.contains(callee.as_str()) => arguments
-                    .iter()
-                    .find(|argument| self.guarded(types, argument))
-                    .map(Self::named),
-                K::CallAddress {
-                    arguments,
-                    return_type,
-                    ..
-                } => {
-                    if self.guards(*return_type) {
-                        Some(String::new())
-                    } else {
-                        arguments
-                            .iter()
-                            .find(|argument| self.guarded(types, argument))
-                            .map(Self::named)
+        self.each_expression(&mut |function, types, part| match &part.kind {
+            K::Address(place) => {
+                exposed(&function.name, &place.root, self.holds(types, &place.root))
+            }
+            K::Load {
+                value_type,
+                address,
+                ..
+            } => {
+                let of = self.guards(*value_type);
+                if !of.is_empty() {
+                    exposed(&function.name, &Self::named(address), of);
+                }
+            }
+            K::Call {
+                function: callee,
+                arguments,
+            } if !self.numbered.defined.contains(callee.as_str()) => {
+                for argument in arguments {
+                    let of = self.guarded(types, argument);
+                    if !of.is_empty() {
+                        exposed(&function.name, &Self::named(argument), of);
                     }
                 }
-                _ => None,
-            };
-            if let Some(name) = named {
-                found.get_or_insert_with(|| (function.name.clone(), name));
             }
+            K::CallAddress {
+                arguments,
+                return_type,
+                ..
+            } => {
+                exposed(&function.name, "", self.guards(*return_type));
+                for argument in arguments {
+                    let of = self.guarded(types, argument);
+                    if !of.is_empty() {
+                        exposed(&function.name, &Self::named(argument), of);
+                    }
+                }
+            }
+            _ => {}
         });
-        found.map_or(Ok(()), Err)
+        declined
     }
 }

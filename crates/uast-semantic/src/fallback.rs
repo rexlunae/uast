@@ -6,15 +6,20 @@ use std::fmt;
 /// left as an address, and why; or, with the reason
 /// [`Encoding`](crate::FallbackReason::Encoding), a reference to text it
 /// left as bytes; or, with the reason
-/// [`Unnumbered`](crate::FallbackReason::Unnumbered) or
-/// [`Exposed`](crate::FallbackReason::Exposed), a value for which it
-/// left the program's interfaces written out as functions.
+/// [`Unnumbered`](crate::FallbackReason::Unnumbered),
+/// [`Exposed`](crate::FallbackReason::Exposed) or
+/// [`Renumbered`](crate::FallbackReason::Renumbered), a value for which
+/// it left the interface of that value's record written out as
+/// functions; or, with the reason
+/// [`Unchecked`](crate::FallbackReason::Unchecked) and a name, an
+/// interface it left so.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fallback {
     /// The function it is a parameter or variable of, or the record it is
-    /// a field of.
+    /// a field of; empty for what is no part of either.
     pub function: String,
-    /// Its name there.
+    /// Its name there; the name of an interface left written out, with
+    /// the reason [`Unchecked`](crate::FallbackReason::Unchecked).
     pub name: String,
     pub reason: FallbackReason,
 }
@@ -24,8 +29,11 @@ impl fmt::Display for Fallback {
         // What fell back for its encoding is a reference still, to bytes.
         let stays = match self.reason {
             FallbackReason::Encoding => "a reference to bytes that end at a zero",
-            FallbackReason::Unnumbered | FallbackReason::Exposed => {
+            FallbackReason::Unnumbered | FallbackReason::Exposed | FallbackReason::Renumbered => {
                 "a value found by the number it holds"
+            }
+            FallbackReason::Unchecked if !self.name.is_empty() => {
+                "written out as the functions that find a record by its number"
             }
             _ => "an address",
         };

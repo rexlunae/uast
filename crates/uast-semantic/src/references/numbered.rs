@@ -1,10 +1,13 @@
-use super::{Enclosed, NumberedBody};
+use super::{Declined, Enclosed, NumberedBody};
 use crate::{
     Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Literal, Place,
-    Program, Projection, Statement, TypeDefinition, TypeId, ValueType,
+    Program, Projection, Statement, Tagged, TypeDefinition, TypeId, ValueType,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uast_core::Span;
+
+/// The interfaces of a value that holds no record's number.
+static NONE: BTreeSet<TypeId> = BTreeSet::new();
 
 /// Shows that each value lent as an interface holds its record's number
 /// where it is lent ([`Claims::tagged`]), on a program whose pointers
@@ -16,7 +19,7 @@ use uast_core::Span;
 /// the value was borrowed as. The two agree only where the number has
 /// been written by then and is not written over after, which is a
 /// matter of the program and not of what a frontend states. It is shown
-/// here, or the interfaces are not made:
+/// here, for each interface apart, or that interface is not made:
 ///
 /// - A variable of a record that holds a number is bound to the
 ///   record's zero and, before anything else names it, given its number
@@ -25,7 +28,7 @@ use uast_core::Span;
 ///   [fills](Self::fills) what it reaches. From that statement on, to
 ///   the end of the list, the variable holds its number. So does one
 ///   bound to the record written out whole, which
-///   [`tags_hold`](super::Dispatch::tags_hold) holds to its number.
+///   [`unheld`](super::Dispatch::unheld) holds to its number.
 /// - A parameter fills what it reaches when the first statement of its
 ///   function that names it writes the number through it, or passes it
 ///   on to a parameter that fills, and nothing comes before but
@@ -54,18 +57,32 @@ use uast_core::Span;
 pub(crate) struct Numbered<'a> {
     pub(crate) program: &'a Program,
     pub(crate) claims: &'a Claims,
-    /// Each parameter, by its function and its place among the
-    /// function's parameters, through which the function writes the
+    /// The records whose numbers the program goes by
+    /// ([`Dispatch::made`](super::Dispatch::made)), with what is stated
+    /// of each.
+    pub(crate) tagged: BTreeMap<TypeId, &'a Tagged>,
+    /// The interfaces those records implement.
+    pub(crate) interfaces: BTreeSet<TypeId>,
+    /// What each global holds.
+    pub(crate) globals: HashMap<&'a str, ValueType>,
+    /// For each type, by its place among the program's: the interfaces
+    /// of the records that hold a number which a value of the type is,
+    /// or has in it.
+    inside: Vec<BTreeSet<TypeId>>,
+    /// The parameters, by the name of their function and their places
+    /// among the function's, through which the function writes the
     /// number of the value it reaches before it does anything else with
     /// it.
-    pub(crate) fills: BTreeSet<(String, usize)>,
-    /// Each parameter, of a function or of a method by the name it is
-    /// called by, that has to be given a value that holds its number.
-    pub(crate) needs: BTreeSet<(String, usize)>,
+    pub(crate) fills: HashMap<&'a str, BTreeSet<usize>>,
+    /// The parameters, of a function or of a method by the name it is
+    /// called by and their places among its parameters, that have to be
+    /// given a value that holds its number: each with the interfaces it
+    /// is needed for.
+    pub(crate) needs: HashMap<String, BTreeMap<usize, BTreeSet<TypeId>>>,
     /// The names the program's functions and the methods of its
     /// interfaces are called by: a call of any other name is of code
     /// the program does not hold.
-    pub(crate) defined: BTreeSet<&'a str>,
+    pub(crate) defined: HashSet<&'a str>,
 }
 
 /// The number `e` is, when it is a constant that is not negative.
@@ -77,25 +94,37 @@ fn number(e: &Expression) -> Option<u64> {
 }
 
 impl<'a> Numbered<'a> {
-    /// Whether each value `program` lends as an interface is shown to
-    /// hold its record's number; if not, what is not shown to: a name
-    /// and its function, with the reason. `direct` pairs each method
-    /// written out for one record with the function it called: where
-    /// that method is no longer in the program, a call of the function
+    /// The values `program` lends as an interface that are not shown to
+    /// hold their record's number, and those whose bytes are reached
+    /// where no statement names the number: each by a name and its
+    /// function, with the reason and the interfaces it is not shown
+    /// for. Nothing where each is shown. `tagged` are the records whose
+    /// numbers the program goes by. `direct` pairs each method written
+    /// out for one record with the function it called: where that
+    /// method is no longer in the program, a call of the function
     /// stands for a call of it, which found the record by its number.
     pub(crate) fn shown(
         program: &'a Program,
         claims: &'a Claims,
+        tagged: BTreeMap<TypeId, &'a Tagged>,
         direct: &[(String, String)],
-    ) -> Result<(), Fallback> {
-        if claims.tagged.is_empty() {
-            return Ok(());
+    ) -> Vec<Declined> {
+        if tagged.is_empty() {
+            return vec![];
         }
         let mut numbered = Self {
             program,
             claims,
-            fills: BTreeSet::new(),
-            needs: BTreeSet::new(),
+            interfaces: tagged.values().map(|stated| stated.interface).collect(),
+            globals: program
+                .globals
+                .iter()
+                .map(|global| (global.name.as_str(), global.value_type))
+                .collect(),
+            inside: Self::inside(program, &tagged),
+            tagged,
+            fills: HashMap::new(),
+            needs: HashMap::new(),
             defined: program
                 .functions
                 .iter()
@@ -118,37 +147,106 @@ impl<'a> Numbered<'a> {
             body: program.body.clone(),
             span: Span::EMPTY,
         };
-        let fallback = |reason| {
-            move |(function, name)| Fallback {
-                function,
-                name,
-                reason,
-            }
-        };
         // First that every write of a number is a statement that names
         // it, and then what those statements show.
-        Enclosed::new(&numbered, &body)
-            .held()
-            .map_err(fallback(FallbackReason::Exposed))?;
-        numbered
-            .lent(&body, direct)
-            .map_err(fallback(FallbackReason::Unnumbered))
+        let mut declined = Enclosed::new(&numbered, &body).held();
+        declined.extend(numbered.lent(&body, direct));
+        declined
     }
 
-    /// A function and a name in it that is lent as an interface where
-    /// it is not shown to hold its number; nothing where each is.
-    fn lent(
-        &mut self,
-        body: &Function,
-        direct: &[(String, String)],
-    ) -> Result<(), (String, String)> {
+    /// For each type of `program`, the interfaces of the records of
+    /// `tagged` that a value of it is or has in it.
+    fn inside(program: &Program, tagged: &BTreeMap<TypeId, &Tagged>) -> Vec<BTreeSet<TypeId>> {
+        let mut inside: Vec<BTreeSet<TypeId>> = vec![BTreeSet::new(); program.types.len()];
+        for (record, stated) in tagged {
+            if let Some(of) = inside.get_mut(record.0 as usize) {
+                of.insert(stated.interface);
+            }
+        }
+        // A value has in it what its parts have: until nothing is added.
+        // A type defined in terms of itself adds nothing to itself.
+        loop {
+            let mut grown = false;
+            for (at, definition) in program.types.iter().enumerate() {
+                let mut of = std::mem::take(&mut inside[at]);
+                let before = of.len();
+                let mut part = |ty: ValueType| {
+                    if let ValueType::Aggregate(id) = ty
+                        && let Some(has) = inside.get(id.0 as usize)
+                    {
+                        of.extend(has.iter().copied());
+                    }
+                };
+                match definition {
+                    TypeDefinition::Record { fields, .. } => {
+                        fields.iter().for_each(|field| part(field.value_type));
+                    }
+                    TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. } => {
+                        part(*element);
+                    }
+                    _ => {}
+                }
+                grown |= of.len() != before;
+                inside[at] = of;
+            }
+            if !grown {
+                return inside;
+            }
+        }
+    }
+
+    /// What is reported of `name` in `function`, for the interfaces
+    /// `interfaces`.
+    pub(crate) fn declined(
+        function: &str,
+        name: &str,
+        reason: FallbackReason,
+        interfaces: BTreeSet<TypeId>,
+    ) -> Declined {
+        Declined {
+            fallback: Fallback {
+                function: function.to_string(),
+                name: name.to_string(),
+                reason,
+            },
+            interfaces,
+        }
+    }
+
+    /// Holds the parameter at `index` of what is called by `function`
+    /// to be given a value that holds its number, for the interfaces
+    /// `of`; whether that was not held of it for all of them before.
+    fn need(&mut self, function: &str, index: usize, of: &BTreeSet<TypeId>) -> bool {
+        if !self.needs.contains_key(function) {
+            self.needs.insert(function.to_string(), BTreeMap::new());
+        }
+        let Some(needed) = self.needs.get_mut(function) else {
+            return false;
+        };
+        let needed = needed.entry(index).or_default();
+        let before = needed.len();
+        needed.extend(of.iter().copied());
+        needed.len() != before
+    }
+
+    /// Each name that is lent as an interface where it is not shown to
+    /// hold its number, with its function; nothing where each is.
+    fn lent(&mut self, body: &Function, direct: &[(String, String)]) -> Vec<Declined> {
         let program = self.program;
         let numbered = self;
-        numbered.written_over(body)?;
+        let mut declined = numbered.written_over(body);
         numbered.find_fills();
-        for (written, called) in direct {
-            if !program.functions.iter().any(|f| f.name == *written) {
-                numbered.needs.insert((called.clone(), 0));
+        if !direct.is_empty() {
+            let functions: HashSet<&str> =
+                program.functions.iter().map(|f| f.name.as_str()).collect();
+            for (written, called) in direct {
+                if !functions.contains(written.as_str())
+                    && let Some(stated) = numbered.claims.dispatchers.get(written)
+                    && let Some(tagged) = numbered.tagged.get(&stated.of)
+                {
+                    let of = BTreeSet::from([tagged.interface]);
+                    numbered.need(called, 0, &of);
+                }
             }
         }
         // What is needed of a parameter is needed of each parameter
@@ -156,12 +254,12 @@ impl<'a> Numbered<'a> {
         // function that is the method for some record: until nothing is
         // added.
         loop {
-            let before = numbered.needs.len();
+            let mut grown = false;
             for function in program.functions.iter().chain([body]) {
                 let mut read = NumberedBody::new(numbered, function, function.name.is_empty());
                 read.run();
-                for index in read.asked {
-                    numbered.needs.insert((function.name.clone(), index));
+                for (index, of) in read.asked {
+                    grown |= numbered.need(&function.name, index, &of);
                 }
             }
             for implementation in &program.implementations {
@@ -173,14 +271,19 @@ impl<'a> Numbered<'a> {
                 for (method, function) in methods.iter().zip(&implementation.functions) {
                     // The value a method is called on was lent as the
                     // interface, and held its number there.
-                    for index in 1..method.parameters.len() {
-                        if numbered.needs.contains(&(function.clone(), index)) {
-                            numbered.needs.insert((method.function.clone(), index));
-                        }
+                    let Some(needed) = numbered.needs.get(function.as_str()) else {
+                        continue;
+                    };
+                    let passed: Vec<(usize, BTreeSet<TypeId>)> = needed
+                        .range(1..method.parameters.len().max(1))
+                        .map(|(index, of)| (*index, of.clone()))
+                        .collect();
+                    for (index, of) in passed {
+                        grown |= numbered.need(&method.function, index, &of);
                     }
                 }
             }
-            if numbered.needs.len() == before {
+            if !grown {
                 break;
             }
         }
@@ -188,29 +291,35 @@ impl<'a> Numbered<'a> {
         for function in program.functions.iter().chain([body]) {
             let mut read = NumberedBody::new(numbered, function, function.name.is_empty());
             read.run();
-            if let Some(name) = read.unshown {
-                return Err((function.name.clone(), name));
+            for (name, of) in read.unshown {
+                declined.push(Self::declined(
+                    &function.name,
+                    &name,
+                    FallbackReason::Unnumbered,
+                    of,
+                ));
             }
         }
         // What a global is bound to lends nothing that is shown.
         let mut read = NumberedBody::new(numbered, body, true);
+        read.unshown.clear();
         for global in &program.globals {
             read.expression(&global.value, &BTreeSet::new());
         }
-        if let Some(name) = read.unshown {
-            return Err((String::new(), name));
+        for (name, of) in read.unshown {
+            declined.push(Self::declined("", &name, FallbackReason::Unnumbered, of));
         }
         // Every call of a function that needs is one of these: none
         // that takes such a value is called from where the call is not
         // seen ([`Enclosed`]).
-        Ok(())
+        declined
     }
 
     /// The record that holds a number which `ty` is, with what is
     /// stated of it.
-    pub(crate) fn record(&self, ty: ValueType) -> Option<(TypeId, &'a crate::Tagged)> {
+    pub(crate) fn record(&self, ty: ValueType) -> Option<(TypeId, &'a Tagged)> {
         match ty {
-            ValueType::Aggregate(id) => Some((id, self.claims.tagged.get(&id)?)),
+            ValueType::Aggregate(id) => Some((id, *self.tagged.get(&id)?)),
             _ => None,
         }
     }
@@ -226,48 +335,52 @@ impl<'a> Numbered<'a> {
         }
     }
 
-    /// Whether a value of type `ty` is, or has in it, a record that
-    /// holds a number.
-    pub(crate) fn holds(&self, ty: ValueType) -> bool {
-        self.holds_within(ty, self.program.types.len())
-    }
-
-    fn holds_within(&self, ty: ValueType, depth: usize) -> bool {
-        let ValueType::Aggregate(id) = ty else {
-            return false;
-        };
-        if self.claims.tagged.contains_key(&id) {
-            return true;
-        }
-        // A type defined in terms of itself has no values.
-        let Some(depth) = depth.checked_sub(1) else {
-            return false;
-        };
-        match self.program.definition(id) {
-            Some(TypeDefinition::Record { fields, .. }) => fields
-                .iter()
-                .any(|field| self.holds_within(field.value_type, depth)),
-            Some(TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. }) => {
-                self.holds_within(*element, depth)
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether `ty` is a reference to a value that is, or has in it, a
-    /// record that holds a number, or may be: what it reaches is not
-    /// known.
-    pub(crate) fn reaches(&self, ty: ValueType) -> bool {
+    /// The interfaces of the records that hold a number which a value
+    /// of type `ty` is, or has in it.
+    pub(crate) fn within(&self, ty: ValueType) -> &BTreeSet<TypeId> {
         match ty {
-            ValueType::Reference(_) => self.reached(ty).is_none_or(|target| self.holds(target)),
-            _ => false,
+            ValueType::Aggregate(id) => self.inside.get(id.0 as usize).unwrap_or(&NONE),
+            _ => &NONE,
         }
     }
 
-    /// Whether `ty` is a reference to an interface.
-    pub(crate) fn lends(&self, ty: ValueType) -> bool {
-        self.reached(ty)
-            .is_some_and(|target| self.program.interface(target).is_some())
+    /// The interfaces of the records that hold a number which a
+    /// reference of type `ty` reaches, or reaches a value that has in
+    /// it: all of them where what it reaches is not known.
+    pub(crate) fn through(&self, ty: ValueType) -> &BTreeSet<TypeId> {
+        match ty {
+            ValueType::Reference(_) => match self.reached(ty) {
+                Some(target) => self.within(target),
+                None => &self.interfaces,
+            },
+            _ => &NONE,
+        }
+    }
+
+    /// The interface `ty` is a reference to.
+    pub(crate) fn lent_as(&self, ty: ValueType) -> Option<TypeId> {
+        match self.reached(ty)? {
+            ValueType::Aggregate(id) => matches!(
+                self.program.definition(id),
+                Some(TypeDefinition::Interface { .. })
+            )
+            .then_some(id),
+            _ => None,
+        }
+    }
+
+    /// What the variable `name` holds, where `types` are those of the
+    /// names its function binds: a name the function does not bind is
+    /// a global's. Nothing where it is not known.
+    pub(crate) fn named(
+        &self,
+        types: &BTreeMap<String, Option<ValueType>>,
+        name: &str,
+    ) -> Option<ValueType> {
+        match types.get(name) {
+            Some(ty) => *ty,
+            None => self.globals.get(name).copied(),
+        }
     }
 
     /// The type of `place` where each name has the type `types` gives
@@ -277,7 +390,7 @@ impl<'a> Numbered<'a> {
         types: &BTreeMap<String, Option<ValueType>>,
         place: &Place,
     ) -> Option<ValueType> {
-        let mut ty = types.get(&place.root).copied().flatten()?;
+        let mut ty = self.named(types, &place.root)?;
         for step in &place.path {
             let definition = match (step, ty) {
                 (Projection::Target, _) => {
@@ -301,11 +414,14 @@ impl<'a> Numbered<'a> {
         Some(ty)
     }
 
-    /// The types of the names of `function`: a name bound to values of
-    /// two types has none.
+    /// The types of the names `function` binds: a name bound to values
+    /// of two types has none, a global of the name being one more that
+    /// it is bound to. What it does not bind is read by
+    /// [`named`](Self::named).
     pub(crate) fn types(&self, function: &Function) -> BTreeMap<String, Option<ValueType>> {
         let mut types: BTreeMap<String, Option<ValueType>> = BTreeMap::new();
         let mut bind = |name: &str, ty: Option<ValueType>| {
+            let ty = ty.filter(|ty| self.globals.get(name).is_none_or(|global| global == ty));
             types
                 .entry(name.to_string())
                 .and_modify(|known| {
@@ -315,9 +431,6 @@ impl<'a> Numbered<'a> {
                 })
                 .or_insert(ty);
         };
-        for global in &self.program.globals {
-            bind(&global.name, Some(global.value_type));
-        }
         for parameter in &function.parameters {
             bind(&parameter.name, Some(parameter.value_type));
         }
@@ -338,79 +451,87 @@ impl<'a> Numbered<'a> {
         types
     }
 
-    /// A function and a name in it through which a value that is, or
-    /// has in it, a record that holds a number is written whole, or
-    /// what a reference to one reaches is moved: the number is then not
+    /// Each name through which a value that is, or has in it, a record
+    /// that holds a number is written whole, or what a reference to one
+    /// reaches is moved, with its function: the number is then not
     /// known to stay.
-    fn written_over(&self, body: &Function) -> Result<(), (String, String)> {
+    fn written_over(&self, body: &Function) -> Vec<Declined> {
+        let mut declined = vec![];
         for function in self.program.functions.iter().chain([body]) {
             let types = self.types(function);
             // A place whose type is not known may be such a value.
-            let whole = |place: &Place| {
-                self.place_type(&types, place)
-                    .is_none_or(|ty| self.holds(ty))
+            let whole = |place: &Place| match self.place_type(&types, place) {
+                Some(ty) => self.within(ty),
+                None => &self.interfaces,
             };
-            let named = |name: &String| {
-                whole(&Place {
-                    root: name.clone(),
-                    path: vec![],
-                })
+            let named = |name: &String| match self.named(&types, name) {
+                Some(ty) => self.within(ty),
+                None => &self.interfaces,
             };
-            let mut found = None;
+            let mut over = |name: &String, of: &BTreeSet<TypeId>| {
+                if !of.is_empty() {
+                    declined.push(Self::declined(
+                        &function.name,
+                        name,
+                        FallbackReason::Unnumbered,
+                        of.clone(),
+                    ));
+                }
+            };
             crate::names::each_statement(&function.body, &mut |statement| {
-                let over = match statement {
-                    Statement::Set { place, .. } if whole(place) => Some(&place.root),
-                    Statement::Assign { name, .. } if named(name) => Some(name),
-                    _ => None,
-                };
-                if let Some(name) = over {
-                    found.get_or_insert_with(|| name.clone());
+                match statement {
+                    Statement::Set { place, .. } => over(&place.root, whole(place)),
+                    Statement::Assign { name, .. } => over(name, named(name)),
+                    _ => {}
                 }
                 for expression in crate::names::expressions(statement) {
                     NumberedBody::each(expression, &mut |part| match &part.kind {
-                        K::Assign { name, .. } if named(name) => {
-                            found.get_or_insert_with(|| name.clone());
-                        }
+                        K::Assign { name, .. } => over(name, named(name)),
                         K::Move { place } | K::Resize { place, .. } => {
-                            let through = types
-                                .get(&place.root)
-                                .copied()
-                                .flatten()
-                                .is_none_or(|ty| self.reaches(ty));
-                            if through {
-                                found.get_or_insert_with(|| place.root.clone());
-                            }
+                            let through = match self.named(&types, &place.root) {
+                                Some(ty) => self.through(ty),
+                                None => &self.interfaces,
+                            };
+                            over(&place.root, through);
                         }
                         _ => {}
                     });
                 }
             });
-            if let Some(name) = found {
-                return Err((function.name.clone(), name));
-            }
         }
-        Ok(())
+        declined
     }
 
     /// Finds the parameters that fill what they reach: the least set
     /// in which each is seen to, by its own write or by a call of one
     /// already in it.
     fn find_fills(&mut self) {
+        let program = self.program;
         loop {
-            let before = self.fills.len();
-            for function in &self.program.functions {
+            let mut grown = false;
+            for function in &program.functions {
                 for index in 0..function.parameters.len() {
-                    if !self.fills.contains(&(function.name.clone(), index))
-                        && self.fills_through(function, index)
-                    {
-                        self.fills.insert((function.name.clone(), index));
+                    if !self.filling(&function.name, index) && self.fills_through(function, index) {
+                        self.fills
+                            .entry(function.name.as_str())
+                            .or_default()
+                            .insert(index);
+                        grown = true;
                     }
                 }
             }
-            if self.fills.len() == before {
+            if !grown {
                 return;
             }
         }
+    }
+
+    /// Whether the parameter at `index` of `function` fills what it
+    /// reaches.
+    pub(crate) fn filling(&self, function: &str, index: usize) -> bool {
+        self.fills
+            .get(function)
+            .is_some_and(|fills| fills.contains(&index))
     }
 
     /// Whether the first statement of `function` that names its
@@ -454,7 +575,7 @@ impl<'a> Numbered<'a> {
         statement: &Statement,
         name: &str,
         through: bool,
-        tagged: &crate::Tagged,
+        tagged: &Tagged,
     ) -> bool {
         match statement {
             Statement::Set { place, value, .. } => {
@@ -490,7 +611,7 @@ impl<'a> Numbered<'a> {
                             }
                             _ => false,
                         };
-                        passed && self.fills.contains(&(callee.clone(), at))
+                        passed && self.filling(callee, at)
                     })
             }
             _ => false,

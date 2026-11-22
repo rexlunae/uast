@@ -61,23 +61,39 @@ pub enum FallbackReason {
     /// bytes that end at a zero: text it is given is not well-formed
     /// UTF-8, or it shares its text with a parameter that holds bytes.
     Encoding,
-    /// The program with the references in place did not pass its check, so
-    /// nothing was changed.
+    /// The program with the references in place did not pass its check.
+    /// With the name of an interface, it did not with the interfaces a
+    /// frontend states made of the functions that find a record by its
+    /// number: none of those is made, and the rest is inferred as if
+    /// nothing were stated of them. With no name, it did not without
+    /// them either, and nothing was changed.
     Unchecked,
     /// It is a value of a record that says which record it is by a number
     /// it holds, and it is lent as the interface the record implements
     /// where the number is not shown to have been written and to have
     /// stayed. The functions that find a record by its number then do
-    /// what no reference to an interface does, so no interface of the
-    /// program is made of them.
+    /// what no reference to an interface does, so the interface its
+    /// record implements is not made of them; the program's other
+    /// interfaces are.
     Unnumbered,
     /// It holds a record that says which record it is by a number, or
     /// reaches one, and it is reached as bytes: at an address made of
     /// it, or by what the program does not define and is given it. The
-    /// number may then be written where no statement names it, so no
-    /// interface of the program is made of the functions that find a
-    /// record by its number.
+    /// number may then be written where no statement names it, so the
+    /// interface that record implements is not made of the functions
+    /// that find a record by its number; the program's other interfaces
+    /// are.
     Exposed,
+    /// It is, or reaches, a value of a record that says which record it
+    /// is by a number, and the number is written there as something
+    /// other than that record's number, or its field is reached in a
+    /// way that is no write of that number: borrowed, addressed, moved
+    /// or measured, or left out of the record written whole. A value of
+    /// the record may then hold another number than its own, so the
+    /// interface the record implements is not made of the functions
+    /// that find a record by its number; the program's other interfaces
+    /// are.
+    Renumbered,
 }
 
 impl fmt::Display for FallbackReason {
@@ -110,6 +126,9 @@ impl fmt::Display for FallbackReason {
             }
             Self::Exposed => {
                 "it holds or reaches a record's number where an address, or what the program does not define, reaches its bytes"
+            }
+            Self::Renumbered => {
+                "its record's number is written as another, or its field is reached otherwise than by a write of the number"
             }
         })
     }

@@ -13,6 +13,9 @@ use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{EntityId, EntityKind, FunctionKind, TypeId};
 use crate::syntax::{Definition, Tokens};
 
+/// How many bytes the word that says which class an object is takes.
+const TAG_BYTES: u64 = 8;
+
 /// The address `offset` bytes past `address`.
 fn plus(address: Expression, offset: u64, at: usize) -> Result<Expression> {
     Ok(if offset == 0 {
@@ -588,6 +591,17 @@ impl Body<'_, '_> {
             return self.copy_bytes(target, source, size, at, out);
         }
         let target = self.kept(target, ValueType::Pointer, out);
+        // A class kept as a record that says which class it is in its
+        // first word: that word is no part of what is copied. A new
+        // object is given its own before anything else of it is
+        // written, as its constructor gives it; the target of an
+        // assignment keeps the one it has.
+        if self.p.implements(def) {
+            if !assign {
+                self.set_tags(def, target.clone(), at, out)?;
+            }
+            return self.copy_bytes_from(target, source, TAG_BYTES, size, at, out);
+        }
         let restore = if assign {
             self.saved_tags(def, target.clone(), at, out)?
         } else {
@@ -611,6 +625,20 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
+        self.copy_bytes_from(target, source, 0, size, at, out)
+    }
+
+    /// Copies the bytes from `start` to `size` of what is at `source`
+    /// to the same place in what is at `target`.
+    fn copy_bytes_from(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        start: u64,
+        size: u64,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
         let to = self.temporary();
         let from = self.temporary();
         out.push(Statement::Let {
@@ -625,7 +653,7 @@ impl Body<'_, '_> {
             value: source,
             span: Span::EMPTY,
         });
-        let mut offset = 0u64;
+        let mut offset = start.min(size);
         for width in [8u64, 4, 2, 1] {
             while size - offset >= width {
                 let vt = ValueType::Fixed {

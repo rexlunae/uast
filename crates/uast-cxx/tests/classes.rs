@@ -655,9 +655,10 @@ fn calls(statement: &Statement, name: &str) -> bool {
 
 /// Makes references of the pointers of `program` and holds that no
 /// interface was made, for the `reason` given: a value lent as one is
-/// not shown to hold its number, or is reached as bytes. The methods
-/// written out, `kept`, are functions still, and the program does what
-/// it did, which is returned (nothing where it stops).
+/// not shown to hold its number, is reached as bytes, or is of a record
+/// not held to its number. The methods written out, `kept`, are
+/// functions still, and the program does what it did, which is
+/// returned (nothing where it stops).
 fn declined(mut program: Program, entry: &str, case: (&str, Reason), kept: &[&str]) -> Option<i32> {
     let (case, reason) = case;
     program
@@ -682,6 +683,20 @@ fn declined(mut program: Program, entry: &str, case: (&str, Reason), kept: &[&st
     }
     assert_eq!(outcome(&program, entry), before, "{case}");
     before
+}
+
+/// The methods of the interface `interface` of `program`, by name.
+fn methods_of(program: &Program, interface: &str) -> Vec<String> {
+    program
+        .types
+        .iter()
+        .find_map(|t| match t {
+            uast_semantic::TypeDefinition::Interface { name, methods, .. } if name == interface => {
+                Some(methods.iter().map(|m| m.name.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{interface}"))
 }
 
 /// The methods of the program's one interface, by name.
@@ -723,8 +738,9 @@ fn what_is_stated_of_dispatch_is_checked() {
     assert_eq!(evaluated(&program, &entry), expected);
 
     // A constructor that writes another number than the one stated of
-    // its class: nothing is made a reference.
-    let (mut program, _) = shapes();
+    // its class: the interface is not made, the constructor is
+    // reported for it, and the program does what it did.
+    let (mut program, entry) = shapes();
     let at = function(&program, "Square_Square");
     let written = program.functions[at]
         .body
@@ -739,13 +755,21 @@ fn what_is_stated_of_dispatch_is_checked() {
     };
     // The other class's number.
     *value = if value == "1" { "2" } else { "1" }.to_string();
-    program.check().expect("checks");
-    let before = program.clone();
+    let renumbered = program.clone();
+    declined(
+        program,
+        &entry,
+        ("another number", Reason::Renumbered),
+        &["virtual_Shape_grow", "virtual_Shape_area"],
+    );
+    let mut program = renumbered;
     let fallbacks = program.infer_references();
-    assert_eq!(fallbacks.len(), 1, "{fallbacks:?}");
-    assert_eq!(program.functions, before.functions);
-    assert_eq!(program.types, before.types);
-    assert!(program.implementations.is_empty());
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "Square_Square" && f.reason == Reason::Renumbered),
+        "{fallbacks:?}"
+    );
 
     // A function stated to be a method that also reads past the number:
     // it stays a function, and what is passed to it an address. The
@@ -831,6 +855,209 @@ fn what_is_stated_of_dispatch_is_checked() {
     assert_eq!(evaluated(&program, &entry), expected);
 }
 
+/// An object of a class that implements an interface is copied by its
+/// members: the copy is given its own class's number as a constant, as
+/// a constructor gives it, and an assignment leaves the number of what
+/// is assigned to as it is. The number is then written only as itself,
+/// and the class is a `struct` that implements the `trait` where its
+/// objects are copied too.
+#[test]
+fn a_copy_of_an_object_writes_its_own_number() {
+    let (main, fallbacks) = translated(
+        "interface_copied",
+        include_str!("classes/interface_copied.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Counter { fn area ( & self ) -> i32 { Counter :: area ( self ) } }",
+            "impl Shape for Other {",
+            "b__2 . tag__ = 1u64 ; b__2 . n = a__1 . n ;",
+            "let mut c__6 : Counter = Counter :: new ( 7i32 as u64 ) ; c__6 . n = a__1 . n ;",
+            "fn bump ( mut k__1 : & mut i32 )",
+            "measure ( & b__2 )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+    assert!(!main.contains("tag__ = a__1"), "{main}");
+}
+
+/// What keeps one interface from being made leaves the program's other
+/// interfaces and its other references as they are: the value is
+/// reported with its reason, the methods of its record's interface
+/// stay written out, and nothing else is given up.
+#[test]
+fn what_one_interface_is_not_made_for_leaves_the_others() {
+    use uast_semantic::{ExpressionKind as K, Statement as S, ValueType};
+    let source = include_str!("classes/interface_two.cc");
+    let (main, fallbacks) = translated("interface_two", source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "pub trait Named { fn length ( & self ) -> i32 ; }",
+            "impl Shape for Square {",
+            "impl Named for Label {",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+    let expected = built("interface_two_declined", source);
+    // The interfaces that are not made, by what is reported.
+    let interface = |reason: Reason| {
+        matches!(
+            reason,
+            Reason::Unchecked | Reason::Unnumbered | Reason::Exposed | Reason::Renumbered
+        )
+    };
+    // What is left of the program where `kept` is made and `left` is
+    // not, the function that found a record of `left` still there.
+    let rest = |program: &Program, entry: &str, case: &str, kept: &str, left: &str| {
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks with references: {e:?}"));
+        assert_eq!(methods_of(program, left), Vec::<String>::new(), "{case}");
+        assert_eq!(methods_of(program, kept).len(), 1, "{case}");
+        assert_eq!(program.implementations.len(), 1, "{case}");
+        let bump = &program.functions[function(program, "bump")];
+        assert!(
+            matches!(bump.parameters[0].value_type, ValueType::Reference(_)),
+            "{case}: {bump:?}"
+        );
+        assert_eq!(evaluated(program, entry), expected, "{case}");
+        let (status, main) = compiled(program, entry, &format!("interface_two_{case}"));
+        assert_eq!(status, expected, "{case}: {main}");
+        main
+    };
+
+    // A function that takes a reference to one interface, called from
+    // where the calls are not seen.
+    let (mut program, entry) = lowered(source);
+    program.claims.exported.insert("measure".into());
+    let fallbacks = program.infer_references();
+    let reported: Vec<String> = fallbacks
+        .iter()
+        .filter(|f| interface(f.reason))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            "`s__1` in `measure` stays a value found by the number it holds: it holds or \
+             reaches a record's number where an address, or what the program does not define, \
+             reaches its bytes"
+        ],
+    );
+    let main = rest(&program, &entry, "exported", "Named", "Shape");
+    has(
+        &main,
+        &[
+            "pub trait Named { fn length ( & self ) -> i32 ; }",
+            "impl Named for Label {",
+            "fn count ( mut n__1 : & dyn Named ) -> i32",
+            "unsafe fn virtual_Shape_area (",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+    assert!(!main.contains("dyn Shape"), "{main}");
+
+    // A constructor that writes its object's number a second time, as
+    // what it reads there and not as the constant.
+    let (mut program, entry) = lowered(source);
+    let at = function(&program, "Label_Label");
+    let this = program.functions[at].parameters[0].name.clone();
+    let word = ValueType::Fixed {
+        bits: 64,
+        signedness: uast_semantic::Signedness::Unsigned,
+    };
+    let here = || Box::new(Expression::new(K::Name(this.clone()), Span::EMPTY));
+    let first = program.functions[at]
+        .body
+        .iter()
+        .position(|s| matches!(s, S::Store { .. }))
+        .expect("the number is stored");
+    program.functions[at].body.insert(
+        first + 1,
+        S::Store {
+            address: *here(),
+            value: Expression::new(
+                K::Load {
+                    value_type: word,
+                    address: here(),
+                    order: Some(uast_core::ByteOrder::Little),
+                },
+                Span::EMPTY,
+            ),
+            order: Some(uast_core::ByteOrder::Little),
+        },
+    );
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program, &entry), expected);
+    let fallbacks = program.infer_references();
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| interface(f.reason))
+        .map(|f| (f.function.as_str(), f.reason))
+        .collect();
+    assert_eq!(reported, [("Label_Label", Reason::Renumbered)]);
+    let main = rest(&program, &entry, "renumbered", "Shape", "Named");
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square {",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+            "unsafe fn virtual_Named_length (",
+        ],
+    );
+    assert!(!main.contains("dyn Named"), "{main}");
+
+    // A function stated to be a method with no name, which the check
+    // of the program with its interfaces refuses: neither interface is
+    // made, each is reported by its name, and the rest is inferred.
+    let (mut program, entry) = lowered(source);
+    program
+        .claims
+        .dispatchers
+        .get_mut("virtual_Named_length")
+        .expect("a method written out")
+        .method
+        .clear();
+    let fallbacks = program.infer_references();
+    let reported: Vec<(&str, &str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| interface(f.reason))
+        .map(|f| (f.function.as_str(), f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("", "Shape", Reason::Unchecked),
+            ("", "Named", Reason::Unchecked)
+        ]
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    let bump = &program.functions[function(&program, "bump")];
+    assert!(
+        matches!(bump.parameters[0].value_type, ValueType::Reference(_)),
+        "{bump:?}"
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_two_unnamed");
+    assert_eq!(status, expected, "{main}");
+    has(
+        &main,
+        &[
+            "unsafe fn virtual_Shape_area (",
+            "unsafe fn virtual_Named_length (",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+}
+
 /// A constructor writes what its object is before anything else, so
 /// its body may lend the object as the interface and call a virtual
 /// function on it: the class is still a `struct` that implements the
@@ -910,7 +1137,9 @@ fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
 
     // The object's address lent, once its constructor has run, to a
     // function that writes the bytes there: the number goes, and no
-    // statement names it.
+    // statement names it. The object is then reached by its address
+    // and not through references alone, so it is lent as no interface
+    // and no method is made.
     let (mut program, entry) = shapes();
     let (name, _) = object(&program, &entry);
     let word = |value: &str, signedness| {
@@ -979,7 +1208,7 @@ fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
         declined(
             program,
             &entry,
-            ("its address lent", Reason::Exposed),
+            ("its address lent", Reason::SharedVariable),
             &kept
         ),
         None

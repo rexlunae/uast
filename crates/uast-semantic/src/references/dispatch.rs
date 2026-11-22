@@ -1,9 +1,9 @@
-use super::Dispatched;
+use super::{Declined, Dispatched};
 use crate::{
-    BinaryOp, Claims, Expression, ExpressionKind as K, Function, Literal, Program, Statement,
-    TypeDefinition, TypeId, ValueType,
+    BinaryOp, Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Literal,
+    Program, Statement, Tagged, TypeDefinition, TypeId, ValueType,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The functions a frontend states to be methods of an interface
 /// written out ([`Claims::dispatchers`]) whose bodies are that: one
@@ -299,33 +299,88 @@ impl<'a> Dispatch<'a> {
                 .is_some_and(|written| ValueType::Aggregate(written.of) == target)
     }
 
-    /// Whether the number each record stated to implement an interface
-    /// holds is the one stated wherever `program`, its pointers made
-    /// references, writes it: each write of the field is of that
-    /// number, each value of the record written out whole has it, and
-    /// nothing reaches the field any other way. A method written out
-    /// finds a record by the number, and a reference to an interface by
-    /// the record the value was borrowed as: they agree where every
-    /// value of the record holds the record's number.
-    pub(crate) fn tags_hold(program: &Program, claims: &Claims) -> bool {
+    /// The records stated to hold a number whose number `program`, its
+    /// pointers made references, goes by, with what is stated of each:
+    /// those of an interface it has methods of, to which a value is lent
+    /// by the record it is borrowed as; and those with a method written
+    /// out for the one record that is no longer in the program (`direct`
+    /// pairs each such method with the function it called), a call of
+    /// which is now a call of that function. A record of an interface
+    /// no method was made of is found by its number as before, by the
+    /// functions that read it: nothing is asked of it.
+    pub(crate) fn made<'c>(
+        program: &Program,
+        claims: &'c Claims,
+        direct: &[(String, String)],
+    ) -> BTreeMap<TypeId, &'c Tagged> {
         if claims.tagged.is_empty() {
-            return true;
+            return BTreeMap::new();
         }
-        let globals: Vec<(String, ValueType)> = program
+        let mut interfaces: BTreeSet<TypeId> = program
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, definition)| {
+                matches!(
+                    definition,
+                    TypeDefinition::Interface { methods, .. } if !methods.is_empty()
+                )
+            })
+            .map(|(id, _)| TypeId(id as u32))
+            .collect();
+        if !direct.is_empty() {
+            let functions: HashSet<&str> =
+                program.functions.iter().map(|f| f.name.as_str()).collect();
+            for (written, _) in direct {
+                if !functions.contains(written.as_str())
+                    && let Some(stated) = claims.dispatchers.get(written)
+                    && let Some(tagged) = claims.tagged.get(&stated.of)
+                {
+                    interfaces.insert(tagged.interface);
+                }
+            }
+        }
+        claims
+            .tagged
+            .iter()
+            .filter(|(_, tagged)| interfaces.contains(&tagged.interface))
+            .map(|(record, tagged)| (*record, tagged))
+            .collect()
+    }
+
+    /// Where `program`, its pointers made references, does not hold a
+    /// record of `tagged` to the number stated of it: each write of the
+    /// field that is not of that number, each value of the record
+    /// written out whole without it, and each place that reaches the
+    /// field any other way (borrowed, addressed, moved, measured or
+    /// resized), with its function, the variable it is reached by and
+    /// the interface the record implements. A method written out finds
+    /// a record by the number, and a reference to an interface by the
+    /// record the value was borrowed as: they agree where every value
+    /// of the record holds the record's number, so the interface of a
+    /// record named here is not made.
+    pub(crate) fn unheld(program: &Program, tagged: &BTreeMap<TypeId, &Tagged>) -> Vec<Declined> {
+        if tagged.is_empty() {
+            return vec![];
+        }
+        let globals: HashMap<&str, ValueType> = program
             .globals
             .iter()
-            .map(|g| (g.name.clone(), g.value_type))
+            .map(|g| (g.name.as_str(), g.value_type))
             .collect();
         let bodies = program
             .functions
             .iter()
-            .map(|f| (f.parameters.as_slice(), &f.body))
-            .chain([(&[][..], &program.body)]);
-        for (parameters, body) in bodies {
-            // What each variable holds; none where a name is bound to
-            // values of two types.
-            let mut types: BTreeMap<String, Option<ValueType>> = BTreeMap::new();
+            .map(|f| (f.name.as_str(), f.parameters.as_slice(), &f.body))
+            .chain([("", &[][..], &program.body)]);
+        let mut declined: Vec<Declined> = vec![];
+        for (function, parameters, body) in bodies {
+            // What each variable the body binds holds; none where a
+            // name is bound to values of two types, a global's among
+            // them. A name the body does not bind is a global's.
+            let mut types: HashMap<String, Option<ValueType>> = HashMap::new();
             let mut bind = |name: &str, ty: Option<ValueType>| {
+                let ty = ty.filter(|ty| globals.get(name).is_none_or(|global| global == ty));
                 types
                     .entry(name.to_string())
                     .and_modify(|known| {
@@ -335,9 +390,6 @@ impl<'a> Dispatch<'a> {
                     })
                     .or_insert(ty);
             };
-            for (name, ty) in &globals {
-                bind(name, Some(*ty));
-            }
             for parameter in parameters {
                 bind(&parameter.name, Some(parameter.value_type));
             }
@@ -349,14 +401,28 @@ impl<'a> Dispatch<'a> {
                     bind(name, *value_type);
                 }
             });
-            let mut holds = true;
+            let root = |name: &str| match types.get(name) {
+                Some(ty) => *ty,
+                None => globals.get(name).copied(),
+            };
+            let mut unheld = |name: &str, interfaces: BTreeSet<TypeId>| {
+                declined.push(Declined {
+                    fallback: Fallback {
+                        function: function.to_string(),
+                        name: name.to_string(),
+                        reason: FallbackReason::Renumbered,
+                    },
+                    interfaces,
+                });
+            };
             crate::names::each_statement(body, &mut |statement| {
                 if let Statement::Set { place, value, .. } = statement {
-                    holds &= match Self::tag_reached(program, claims, &types, place) {
-                        Ok(None) => true,
-                        Ok(Some(tag)) => number(value) == Some(tag),
-                        Err(()) => false,
-                    };
+                    match Self::tag_reached(program, tagged, &root, place) {
+                        Ok(None) => {}
+                        Ok(Some(stated)) if number(value) == Some(stated.tag) => {}
+                        Ok(Some(stated)) => unheld(&place.root, BTreeSet::from([stated.interface])),
+                        Err(interfaces) => unheld(&place.root, interfaces),
+                    }
                 }
                 for expression in crate::names::expressions(statement) {
                     crate::names::each(expression, &mut |part| match &part.kind {
@@ -365,41 +431,46 @@ impl<'a> Dispatch<'a> {
                         | K::Move { place }
                         | K::Measure { place, .. }
                         | K::Resize { place, .. } => {
-                            holds &= Self::tag_reached(program, claims, &types, place) == Ok(None);
+                            match Self::tag_reached(program, tagged, &root, place) {
+                                Ok(None) => {}
+                                Ok(Some(stated)) => {
+                                    unheld(&place.root, BTreeSet::from([stated.interface]));
+                                }
+                                Err(interfaces) => unheld(&place.root, interfaces),
+                            }
                         }
                         K::Record {
                             value_type: ValueType::Aggregate(record),
                             fields,
                         } => {
-                            if let Some(tagged) = claims.tagged.get(record) {
-                                holds &= fields.iter().any(|(name, value)| {
-                                    *name == tagged.field && number(value) == Some(tagged.tag)
-                                });
+                            if let Some(stated) = tagged.get(record)
+                                && !fields.iter().any(|(name, value)| {
+                                    *name == stated.field && number(value) == Some(stated.tag)
+                                })
+                            {
+                                unheld("", BTreeSet::from([stated.interface]));
                             }
                         }
                         _ => {}
                     });
                 }
             });
-            if !holds {
-                return false;
-            }
         }
-        true
+        declined
     }
 
-    /// The number the field `place` is must hold, when it is the field
-    /// of a record that holds its number; nothing when `place` is not
-    /// in such a field. An error where it is a part of one, or may be
-    /// one: the type of what it is in is not known.
-    fn tag_reached(
+    /// What is stated of the record whose number the field `place` is
+    /// holds; nothing when `place` is not in such a field. An error
+    /// where it is a part of one, or may be one, the type of what it is
+    /// in not being known: the interfaces of the records it may be of.
+    fn tag_reached<'t>(
         program: &Program,
-        claims: &Claims,
-        types: &BTreeMap<String, Option<ValueType>>,
+        tagged: &BTreeMap<TypeId, &'t Tagged>,
+        root: &impl Fn(&str) -> Option<ValueType>,
         place: &crate::Place,
-    ) -> Result<Option<u64>, ()> {
+    ) -> Result<Option<&'t Tagged>, BTreeSet<TypeId>> {
         use crate::Projection as P;
-        let mut ty = types.get(&place.root).copied().flatten();
+        let mut ty = root(&place.root);
         for (at, step) in place.path.iter().enumerate() {
             let last = at + 1 == place.path.len();
             let definition = match ty {
@@ -410,10 +481,14 @@ impl<'a> Dispatch<'a> {
                 (Some(TypeDefinition::Access { target, .. }), P::Target) => Some(*target),
                 (Some(TypeDefinition::Record { fields, .. }), P::Field(name)) => {
                     if let Some(ValueType::Aggregate(record)) = ty
-                        && let Some(tagged) = claims.tagged.get(&record)
-                        && tagged.field == *name
+                        && let Some(stated) = tagged.get(&record)
+                        && stated.field == *name
                     {
-                        return if last { Ok(Some(tagged.tag)) } else { Err(()) };
+                        return if last {
+                            Ok(Some(*stated))
+                        } else {
+                            Err(BTreeSet::from([stated.interface]))
+                        };
                     }
                     fields
                         .iter()
@@ -428,8 +503,16 @@ impl<'a> Dispatch<'a> {
                 ) => Some(*element),
                 // Not known: a field of the name a number is kept in
                 // may be one.
-                (_, P::Field(name)) if claims.tagged.values().any(|t| t.field == *name) => {
-                    return Err(());
+                (_, P::Field(name)) => {
+                    let may: BTreeSet<TypeId> = tagged
+                        .values()
+                        .filter(|stated| stated.field == *name)
+                        .map(|stated| stated.interface)
+                        .collect();
+                    if !may.is_empty() {
+                        return Err(may);
+                    }
+                    None
                 }
                 _ => None,
             };

@@ -17,6 +17,7 @@ mod call_site;
 mod candidate;
 mod candidate_kind;
 mod constant;
+mod declined;
 mod dispatch;
 mod dispatched;
 mod enclosed;
@@ -39,6 +40,7 @@ use call_site::CallSite;
 use candidate::Candidate;
 use candidate_kind::CandidateKind;
 use constant::Constant;
+use declined::Declined;
 use dispatch::Dispatch;
 use dispatched::Dispatched;
 use enclosed::Enclosed;
@@ -1302,34 +1304,28 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             }
             continue;
         }
-        // What checks, with each record that holds its number holding it.
-        let sound = tried.check().is_ok() && Dispatch::tags_hold(&tried, claims);
-        if !sound && !owning.is_empty() {
-            // Tried again with no field an owner.
-            for part in std::mem::take(&mut parts) {
-                refuted.push((part, FallbackReason::Unchecked));
+        // What checks.
+        if tried.check().is_err() {
+            if !owning.is_empty() {
+                // Tried again with no field an owner.
+                for part in std::mem::take(&mut parts) {
+                    refuted.push((part, FallbackReason::Unchecked));
+                }
+                continue;
             }
-            continue;
-        }
-        if !sound {
-            return vec![Fallback {
-                function: String::new(),
-                name: String::new(),
-                reason: FallbackReason::Unchecked,
-            }];
+            return unchecked(program, claims);
         }
         // A reference to an interface finds a value's record by what
         // the value was borrowed as, and a method written out by the
-        // number the value holds: where a value lent is not shown to
-        // hold its number, the methods stay written out, and the rest
-        // is inferred as if nothing were stated of them.
-        if let Err(unshown) = Numbered::shown(&tried, claims, &direct) {
-            let mut plain = claims.clone();
-            plain.dispatchers.clear();
-            plain.tagged.clear();
-            let mut fallbacks = infer(program, &plain);
-            fallbacks.push(unshown);
-            return fallbacks;
+        // number the value holds: where a record is not held to its
+        // number, or a value lent is not shown to hold it, the methods
+        // of that record's interface stay written out, and the rest is
+        // inferred as if nothing were stated of them.
+        let made = Dispatch::made(&tried, claims, &direct);
+        let mut declined = Dispatch::unheld(&tried, &made);
+        declined.extend(Numbered::shown(&tried, claims, made, &direct));
+        if !declined.is_empty() {
+            return without(program, claims, declined);
         }
         fallbacks.extend(refuted.into_iter().map(|((record, field), reason)| {
             let record = match program.definition(record) {
@@ -1345,6 +1341,76 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         *program = tried;
         return fallbacks;
     }
+}
+
+/// What [`infer`] gives where `program` with its references in place did
+/// not check. With interfaces stated, they are left written out and the
+/// rest is inferred without them, each interface reported by its name;
+/// where that does not check either, or none is stated, nothing is
+/// changed and the one report names nothing.
+fn unchecked(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    let whole = Fallback {
+        function: String::new(),
+        name: String::new(),
+        reason: FallbackReason::Unchecked,
+    };
+    if claims.dispatchers.is_empty() && claims.tagged.is_empty() {
+        return vec![whole];
+    }
+    let mut plain = claims.clone();
+    plain.dispatchers.clear();
+    plain.tagged.clear();
+    let mut fallbacks = infer(program, &plain);
+    if fallbacks.contains(&whole) {
+        return fallbacks;
+    }
+    let interfaces: BTreeSet<TypeId> = claims
+        .tagged
+        .values()
+        .map(|stated| stated.interface)
+        .chain(claims.dispatchers.values().map(|stated| stated.of))
+        .collect();
+    for interface in interfaces {
+        if let Some(TypeDefinition::Interface { name, .. }) = program.definition(interface) {
+            fallbacks.push(Fallback {
+                function: String::new(),
+                name: name.clone(),
+                reason: FallbackReason::Unchecked,
+            });
+        }
+    }
+    fallbacks
+}
+
+/// What [`infer`] gives where interfaces are not made for the values
+/// `declined`: `program` inferred with nothing stated of the interfaces
+/// those name, their records and the methods written out for them, and
+/// each value reported with its reason. Where they name no interface
+/// that anything is stated of, none is made.
+fn without(program: &mut Program, claims: &Claims, declined: Vec<Declined>) -> Vec<Fallback> {
+    let declined = Declined::merged(declined);
+    let interfaces: BTreeSet<TypeId> = declined
+        .iter()
+        .flat_map(|one| one.interfaces.iter().copied())
+        .collect();
+    let mut left = claims.clone();
+    left.tagged
+        .retain(|_, stated| !interfaces.contains(&stated.interface));
+    if left.tagged.len() == claims.tagged.len() {
+        left.tagged.clear();
+        left.dispatchers.clear();
+    } else {
+        left.dispatchers.retain(|_, stated| {
+            !interfaces.contains(&stated.of)
+                && claims
+                    .tagged
+                    .get(&stated.of)
+                    .is_none_or(|record| !interfaces.contains(&record.interface))
+        });
+    }
+    let mut fallbacks = infer(program, &left);
+    fallbacks.extend(declined.into_iter().map(|one| one.fallback));
+    fallbacks
 }
 
 /// The functions that return whenever they are called: those with no

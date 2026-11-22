@@ -1,5 +1,7 @@
 use super::Numbered;
-use crate::{Expression, ExpressionKind as K, Function, Place, Projection, Statement, ValueType};
+use crate::{
+    Expression, ExpressionKind as K, Function, Place, Projection, Statement, TypeId, ValueType,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One function as [`Numbered`] reads it: which of the values it lends
@@ -9,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct NumberedBody<'a, 'b> {
     numbered: &'b Numbered<'a>,
     function: &'b Function,
-    /// The type of each name of the function.
+    /// The type of each name the function binds.
     types: BTreeMap<String, Option<ValueType>>,
     /// The variables that are the function's own throughout: each is
     /// bound once, never assigned, written whole or moved, and its
@@ -21,11 +23,13 @@ pub(crate) struct NumberedBody<'a, 'b> {
     /// and never assigned, with where it is among the function's.
     fixed: BTreeMap<String, usize>,
     /// The parameters that have to be given a value that holds its
-    /// number, by where each is among the function's.
-    pub(crate) asked: BTreeSet<usize>,
-    /// A name that is lent as an interface, or passed where a value
-    /// has to hold its number, and is not shown to hold it there.
-    pub(crate) unshown: Option<String>,
+    /// number, by where each is among the function's, with the
+    /// interfaces each is asked for.
+    pub(crate) asked: BTreeMap<usize, BTreeSet<TypeId>>,
+    /// Each name that is lent as an interface, or passed where a value
+    /// has to hold its number, and is not shown to hold it there, with
+    /// the interfaces it is not shown for.
+    pub(crate) unshown: Vec<(String, BTreeSet<TypeId>)>,
 }
 
 impl<'a, 'b> NumberedBody<'a, 'b> {
@@ -91,9 +95,13 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
             types: numbered.types(function),
             steady,
             fixed,
-            asked: BTreeSet::new(),
+            asked: BTreeMap::new(),
             // What is not read may lend anything.
-            unshown: unread.then(String::new),
+            unshown: if unread {
+                vec![(String::new(), numbered.interfaces.clone())]
+            } else {
+                vec![]
+            },
         }
     }
 
@@ -169,11 +177,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
         let waiting = self
             .fixed
             .iter()
-            .filter(|(_, index)| {
-                self.numbered
-                    .fills
-                    .contains(&(function.name.clone(), **index))
-            })
+            .filter(|(_, index)| self.numbered.filling(&function.name, **index))
             .map(|(name, _)| name.clone())
             .collect();
         self.list(&function.body, &BTreeSet::new(), waiting);
@@ -233,7 +237,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
     /// parameter `name` reaches, its number.
     fn fills(&self, statement: &Statement, name: &str) -> bool {
         let through = self.fixed.contains_key(name);
-        let Some(ty) = self.types.get(name).copied().flatten() else {
+        let Some(ty) = self.numbered.named(&self.types, name) else {
             return false;
         };
         let of = if through {
@@ -248,24 +252,39 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
     /// Reads what `e` lends and passes, where the names in `shown`
     /// hold their numbers.
     pub(crate) fn expression(&mut self, e: &Expression, shown: &BTreeSet<String>) {
+        let numbered = self.numbered;
         Self::each(e, &mut |part| match &part.kind {
-            K::Borrow { place, value_type } if self.numbered.lends(*value_type) => {
-                match self.numbered.place_type(&self.types, place) {
-                    // An interface lent on, and a record that holds no
-                    // number, which no number found.
-                    Some(ty) if self.numbered.program.interface(ty).is_some() => {}
-                    Some(ValueType::Aggregate(of))
-                        if !self.numbered.claims.tagged.contains_key(&of) => {}
-                    _ => self.demand(place, shown),
+            K::Borrow { place, value_type } => {
+                let Some(interface) = numbered.lent_as(*value_type) else {
+                    return;
+                };
+                let of = match numbered.place_type(&self.types, place) {
+                    // An interface lent on.
+                    Some(ty) if numbered.program.interface(ty).is_some() => return,
+                    Some(ValueType::Aggregate(record)) => match numbered.tagged.get(&record) {
+                        Some(stated) => stated.interface,
+                        // A record that holds no number the program
+                        // goes by, which no number found.
+                        None => return,
+                    },
+                    // What is lent is not known: any record of the
+                    // interface it is lent as.
+                    _ => interface,
+                };
+                if numbered.interfaces.contains(&of) {
+                    self.demand(place, shown, &BTreeSet::from([of]));
                 }
             }
             K::Call {
                 function,
                 arguments,
             } => {
-                for (index, argument) in arguments.iter().enumerate() {
-                    if self.numbered.needs.contains(&(function.clone(), index)) {
-                        self.given(argument, shown);
+                let Some(needed) = numbered.needs.get(function.as_str()) else {
+                    return;
+                };
+                for (index, of) in needed {
+                    if let Some(argument) = arguments.get(*index) {
+                        self.given(argument, shown, of);
                     }
                 }
             }
@@ -274,16 +293,17 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
     }
 
     /// Holds `argument`, given to a parameter that needs a value that
-    /// holds its number, to be one.
-    fn given(&mut self, argument: &Expression, shown: &BTreeSet<String>) {
+    /// holds its number for the interfaces `of`, to be one.
+    fn given(&mut self, argument: &Expression, shown: &BTreeSet<String>, of: &BTreeSet<TypeId>) {
         match &argument.kind {
-            K::Borrow { place, .. } => self.demand(place, shown),
+            K::Borrow { place, .. } => self.demand(place, shown, of),
             K::Name(name) => self.demand(
                 &Place {
                     root: name.clone(),
                     path: vec![Projection::Target],
                 },
                 shown,
+                of,
             ),
             // No value at all.
             K::Zero(_) => {}
@@ -296,26 +316,27 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                         named.clone_from(name);
                     }
                 });
-                self.unshown.get_or_insert(named);
+                self.unshown.push((named, of.clone()));
             }
         }
     }
 
-    /// Holds the value at `place` to hold its number: a variable shown
-    /// to, or what a parameter reaches, which is shown to or is asked
-    /// of every caller.
-    fn demand(&mut self, place: &Place, shown: &BTreeSet<String>) {
+    /// Holds the value at `place` to hold its number, for the
+    /// interfaces `of`: a variable shown to, or what a parameter
+    /// reaches, which is shown to or is asked of every caller.
+    fn demand(&mut self, place: &Place, shown: &BTreeSet<String>, of: &BTreeSet<TypeId>) {
         let parameter = self.fixed.get(&place.root).copied();
         match (place.path.as_slice(), parameter) {
             ([], None) if shown.contains(&place.root) => {}
             ([Projection::Target], Some(index)) => {
                 if !shown.contains(&place.root) {
-                    self.asked.insert(index);
+                    self.asked
+                        .entry(index)
+                        .or_default()
+                        .extend(of.iter().copied());
                 }
             }
-            _ => {
-                self.unshown.get_or_insert_with(|| place.root.clone());
-            }
+            _ => self.unshown.push((place.root.clone(), of.clone())),
         }
     }
 }

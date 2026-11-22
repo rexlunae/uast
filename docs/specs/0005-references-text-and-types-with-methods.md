@@ -1141,13 +1141,20 @@ a reference to an interface finds it by the record the value was
 borrowed as. They agree where a value, when it is lent as the
 interface, holds its record's number and keeps it. None of that is
 taken from the frontend: the inference shows it, on the program with
-its references made, or does not make the interfaces.
+its references made, for each interface apart, or does not make that
+interface. It is asked of the interfaces the program with its
+references goes by (`Dispatch::made`): those a method was made of, and
+those of a record whose own dispatcher became a call of its function. A
+record of an interface no dispatcher stands of is found by its number
+as before, and nothing is asked of it.
 
 *The number is the stated one wherever it is written*
-(`Dispatch::tags_hold`): every write of such a field writes the stated
+(`Dispatch::unheld`): every write of such a field writes the stated
 number, every value of such a record written out whole has it, and the
-field is reached in no other way (not borrowed, addressed or moved). If
-not, nothing is made a reference (`Unchecked`).
+field is reached in no other way (not borrowed, addressed, moved or
+measured). Where not, the interface of that record is not made, and
+the variable the field is reached by is reported with its function
+(`Renumbered`).
 
 *A value lent holds its number* (`references::Numbered`). Every
 `Borrow` that lends a stated record as its interface, and every
@@ -1191,11 +1198,13 @@ reaches every byte of its block, at whatever offset is computed for
 it, and what the program does not define may write what it is given. A
 value is *guarded* when it is a stated record, has one in it, or has in
 it a reference that reaches a guarded value or a part of one; a
-reference to an interface, and one whose target is not known, reach
-one. A reference reaches a part of a guarded value where it is borrowed
-from a variable that holds one, and every reference of that type is
-then taken to. On the program as it stands, however it came to have its
-references:
+reference to an interface reaches the records that implement it, and
+one whose target is not known may reach any. A reference reaches a
+part of a guarded value where it is borrowed from a variable that holds
+one, and every reference of that type is then taken to. A value is
+guarded for the interfaces of the records it holds or reaches so, and
+for every interface where what it holds is not known. On the program
+as it stands, however it came to have its references:
 
 - no `Address` is of a variable that holds a guarded value (the checker
   already refuses the address of what a reference reaches);
@@ -1219,13 +1228,25 @@ whole, whose one element is the record.
 A value reached any other way is not shown to hold its number: a member
 of another object, an element of an array, a global, what an owner
 holds, what a function returned. Where such a value is lent, or any of
-the above does not hold, no interface of the program is made: the
-inference runs as if `dispatchers` and `tagged` were not stated, the
-dispatchers stay functions called with addresses, the program does
-exactly what it did, and the value is reported with its function and
-name, as `Unnumbered` where it is lent and not shown to hold its
-number, and as `Exposed` where its bytes are reached. The decline is of
-the whole program and not of the one interface.
+the above does not hold, the interface of that value's record is not
+made (each of them, where the value holds or reaches records of
+several, and every one where what it holds is not known): the
+inference runs again as if `dispatchers` and `tagged` stated nothing of
+that interface, its dispatchers stay functions called with addresses,
+the program does exactly what it did, and the value is reported with
+its function and name, as `Renumbered` where its number is not held to
+the one stated, as `Unnumbered` where it is lent and not shown to hold
+its number, and as `Exposed` where its bytes are reached. Every value
+found is reported, and the interfaces of all of them are left out
+together. The program's other interfaces and its other references are
+made as they would be without the one.
+
+The program with its references made is checked before any of this.
+Where it does not pass with interfaces stated (a frontend that states
+what the checker refuses, two methods of one name for one), no
+interface is made, each is reported by its name (`Unchecked`), and the
+rest is inferred as if none were stated; where that does not pass
+either, nothing is changed, and the one report names nothing.
 
 The second check reads the program as it stands, and not how it was
 made. The inference itself takes the address of a variable only to lend
@@ -1241,11 +1262,18 @@ after its constructor ran, one lent before its constructor ran, a
 constructor that lends its object before it writes the number, and a
 constructor that runs on one path only each leave the dispatchers and
 are reported, where before the first three ran the record's function
-for a value the dispatcher stops at; so does an object whose address is
-lent to a function that writes the bytes there; a function that lends
+for a value the dispatcher stops at; an object whose address is lent to
+a function that writes the bytes there is reached by that address, so
+that it is lent as no interface; a function that lends
 what its parameter reaches is a function of `&T` where every caller's
 object is made, and leaves the dispatchers where it is exported or is
-given an object no constructor ran on. Tested on programs that have
+given an object no constructor ran on. In a program of two interfaces,
+a function of one that is exported, and a constructor of the other
+that writes the number as what it read there, each leave that
+interface's dispatcher and are reported, and the other interface and a
+pointer that is neither's are made as before; a dispatcher stated with
+no method name leaves both, reported by their names, and the pointer
+is still a reference. Tested on programs that have
 their references already (`uast-semantic`,
 `references/numbered_tests.rs`), one for each way to reach a number's
 bytes: an address of the variable, of a part of it, and of a value that
@@ -1273,7 +1301,13 @@ the one for a virtual function called on the derived class as a
 dispatcher of that record; a derived class of which objects are made is
 stated `tagged` with its tag. A dispatcher's parameters have the names
 the virtual function declares, where it names each one differently, so
-the method is read as the class was written.
+the method is read as the class was written. An object of such a class
+copied by the copy the language gives it is copied without the bytes
+of its tag: a copy that makes an object writes the class's own number
+as a constant first, as a constructor does, and an assignment leaves
+the number of what is assigned to. The number is so written only as
+itself, and a class whose objects are copied is still a record that
+implements the interface (tested, `interface_copied.cc`).
 
 Left as bytes with the lowering's own dispatch, and tested to run the
 same: a base with data members, with a virtual function that has a
@@ -1289,8 +1323,7 @@ which a heap object reached through a pointer to its base needs, and
 with them a virtual destructor run through such a pointer; references
 to an interface kept in fields, arrays and globals; a member object, an
 element of an array or a global object lent as an interface, none of
-which is shown to hold its number yet; one interface made where another
-of the same program is not; dropping the tag
+which is shown to hold its number yet; dropping the tag
 field from a record once nothing reads it; a method called by a name
 that matches the member's where a class overloads a virtual function
 (the trait's methods are numbered in the order of the dispatchers'

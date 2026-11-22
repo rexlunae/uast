@@ -1,13 +1,14 @@
 //! [`Numbered`] on programs whose pointers are references already, each
 //! with one way to reach a record's number that is not a statement
 //! naming it.
-use super::Numbered;
+use super::{Declined, Dispatch, Numbered};
 use crate::{
     BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Fallback,
     FallbackReason, Field, Function, Global, Hold, Implementation, InterfaceMethod, Literal,
     Parameter, Place, Program, Projection, Signedness, Statement, Tagged, TypeDefinition, TypeId,
     ValueType,
 };
+use std::collections::BTreeSet;
 use uast_core::Span;
 
 const I32: ValueType = ValueType::Fixed {
@@ -289,10 +290,21 @@ fn body<'a>(program: &'a mut Program, function: &str) -> &'a mut Vec<Statement> 
         .body
 }
 
-/// What [`Numbered::shown`] gives of `program`, which checks.
-fn shown(program: &Program) -> Result<(), Fallback> {
+/// What [`Numbered::shown`] gives of `program`, which checks, with its
+/// interfaces: nothing, or each value that is not shown.
+fn all_shown(program: &Program) -> Vec<Declined> {
     program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
-    Numbered::shown(program, &program.claims, &[])
+    let made = Dispatch::made(program, &program.claims, &[]);
+    Declined::merged(Numbered::shown(program, &program.claims, made, &[]))
+}
+
+/// The first value of `program`, which checks, that [`Numbered::shown`]
+/// does not show.
+fn shown(program: &Program) -> Result<(), Fallback> {
+    match all_shown(program).into_iter().next() {
+        Some(first) => Err(first.fallback),
+        None => Ok(()),
+    }
 }
 
 /// A `holder` of a reference that writes to the variable `root`.
@@ -556,4 +568,90 @@ fn no_unseen_caller_gives_what_holds_a_number() {
         ),
     );
     assert_eq!(shown(&program), exposed("square_new", "this"));
+}
+
+/// What is found of a value is found for the interfaces of the records
+/// whose numbers it holds or reaches, and for no other: the address of
+/// a `label`, which implements `named`, says nothing of `shape`, and
+/// the address of a record with a `square` and a `label` in it is
+/// found for both.
+#[test]
+fn what_is_found_of_a_value_is_found_for_its_own_interfaces() {
+    let mut program = shapes();
+    let named = TypeId(program.types.len() as u32);
+    let label = TypeId(named.0 + 1);
+    let both = TypeId(named.0 + 2);
+    let label_reads = ValueType::Reference(TypeId(named.0 + 3));
+    let named_reads = ValueType::Reference(TypeId(named.0 + 4));
+    program.types.extend([
+        TypeDefinition::Interface {
+            name: "named".into(),
+            methods: vec![InterfaceMethod {
+                name: "length".into(),
+                function: "named_length".into(),
+                parameters: parameters(&[("n", named_reads)]),
+                return_type: I32,
+            }],
+            span: Span::EMPTY,
+        },
+        record("label", &[("tag__", U64), ("letters", I32)], false),
+        record(
+            "both",
+            &[("q", SQUARE), ("l", ValueType::Aggregate(label))],
+            false,
+        ),
+        access(ValueType::Aggregate(label), false),
+        access(ValueType::Aggregate(named), false),
+    ]);
+    program.functions.push(function(
+        "label_length",
+        &[("l", label_reads)],
+        I32,
+        vec![ret(reached("l", "letters"))],
+    ));
+    program.implementations.push(Implementation {
+        interface: named,
+        of: label,
+        functions: vec!["label_length".into()],
+    });
+    program.claims.tagged.insert(
+        label,
+        Tagged {
+            interface: named,
+            field: "tag__".into(),
+            tag: 1,
+        },
+    );
+    assert_eq!(all_shown(&program), vec![]);
+
+    program.functions.push(function(
+        "peek",
+        &[],
+        ValueType::Unit,
+        vec![
+            bind(
+                "l",
+                ValueType::Aggregate(label),
+                e(K::Zero(ValueType::Aggregate(label))),
+            ),
+            evaluate(call("smash", vec![address("l", vec![])])),
+        ],
+    ));
+    let found = all_shown(&program);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(Err(found[0].fallback.clone()), exposed("peek", "l"));
+    assert_eq!(found[0].interfaces, BTreeSet::from([named]));
+
+    body(&mut program, "peek").extend([
+        bind(
+            "b",
+            ValueType::Aggregate(both),
+            e(K::Zero(ValueType::Aggregate(both))),
+        ),
+        evaluate(call("smash", vec![address("b", vec![])])),
+    ]);
+    let found = all_shown(&program);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(Err(found[1].fallback.clone()), exposed("peek", "b"));
+    assert_eq!(found[1].interfaces, BTreeSet::from([TypeId(0), named]));
 }
