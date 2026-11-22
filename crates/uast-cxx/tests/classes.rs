@@ -981,7 +981,9 @@ fn an_interface_no_method_is_called_on_is_implemented() {
             "fn log ( mut unnamed__1 : & dyn Shape ) -> i32",
             "log ( & q__1 )",
             "fn twice ( mut k__1 : & mut i32 )",
-            "twice ( & mut k__2 )",
+            "twice ( & mut k__3 )",
+            "fn bump ( & mut self )",
+            "c__2 . bump ( ) ;",
         ],
     );
 }
@@ -1053,11 +1055,13 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
         assert_eq!(methods_of(program, left), Vec::<String>::new(), "{case}");
         assert_eq!(methods_of(program, kept).len(), 1, "{case}");
         assert_eq!(program.implementations.len(), 1, "{case}");
-        let bump = &program.functions[function(program, "bump")];
-        assert!(
-            matches!(bump.parameters[0].value_type, ValueType::Reference(_)),
-            "{case}: {bump:?}"
-        );
+        for name in ["bump", "Tally_add"] {
+            let f = &program.functions[function(program, name)];
+            assert!(
+                matches!(f.parameters[0].value_type, ValueType::Reference(_)),
+                "{case}: {f:?}"
+            );
+        }
         assert_eq!(evaluated(program, entry), expected, "{case}");
         let (status, main) = compiled(program, entry, &format!("interface_two_{case}"));
         assert_eq!(status, expected, "{case}: {main}");
@@ -1172,11 +1176,13 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
     );
     program.check().expect("checks with references");
     assert!(program.implementations.is_empty());
-    let bump = &program.functions[function(&program, "bump")];
-    assert!(
-        matches!(bump.parameters[0].value_type, ValueType::Reference(_)),
-        "{bump:?}"
-    );
+    for name in ["bump", "Tally_add"] {
+        let f = &program.functions[function(&program, name)];
+        assert!(
+            matches!(f.parameters[0].value_type, ValueType::Reference(_)),
+            "{f:?}"
+        );
+    }
     assert_eq!(evaluated(&program, &entry), expected);
     let (status, main) = compiled(&program, &entry, "interface_two_unnamed");
     assert_eq!(status, expected, "{main}");
@@ -1186,6 +1192,7 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
             "unsafe fn virtual_Shape_area (",
             "unsafe fn virtual_Named_length (",
             "fn bump ( mut k__1 : & mut i32 )",
+            "fn add ( & mut self , mut by__1 : i32 )",
         ],
     );
 }
