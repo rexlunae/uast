@@ -294,10 +294,14 @@ fn finalized(
         || function.return_type != ValueType::Unit
         || index.finalized.contains(&of)
         || index.outside.contains(destructor)
+        || index.refused.contains(&of)
     {
         return None;
     }
     let holding = index.holds.get(&of);
+    if holding.is_some_and(|holding| holding.iter().any(|at| index.labelled.contains(at))) {
+        return None;
+    }
     let mut made = vec![];
     for at in index.tried(of, destructor) {
         let f = &program.functions[at];
@@ -440,6 +444,8 @@ pub(crate) fn run(program: &mut Program) {
     // takes out calls that broke nothing, so a program that checked
     // before and checks with every finalizer made checks with each of
     // them made in turn: it is then checked once, not once for each.
+    // What the check would refuse of a record's finalizer is declined
+    // before (Called::refused), so this is the path a program takes.
     let changed = promote(program, &destructors, false);
     if changed.members.is_empty() || program.check().is_ok() {
         return;

@@ -5005,6 +5005,69 @@ fn records_ended(count: u32) -> Program {
     program
 }
 
+/// What the check holds a finalizer to that the records' types and the
+/// values made of them show is declined before the program is checked:
+/// a record that is a global's type, one held by a function with a label,
+/// and one a value of which is made and not bound. The others are made
+/// finalizers' with the program checked twice in all, not once for each:
+/// the time this takes stays that of a few checks however many there are.
+#[test]
+fn what_the_check_refuses_of_a_finalizer_is_declined_before_it() {
+    const COUNT: u32 = 400;
+    let mut program = records_ended(COUNT);
+    // The first record is a global's type.
+    program.globals.push(Global {
+        name: "kept".into(),
+        value_type: ValueType::Aggregate(TypeId(0)),
+        value: e(ExpressionKind::Zero(ValueType::Aggregate(TypeId(0)))),
+        span: Span::EMPTY,
+        constant: false,
+    });
+    // The second is held where a label is.
+    let hold_1 = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "hold_1")
+        .unwrap();
+    hold_1.body.insert(0, Statement::Label { name: "l".into() });
+    // A value of the third is made and read, and not bound.
+    let hold_2 = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "hold_2")
+        .unwrap();
+    hold_2.body.insert(
+        0,
+        Statement::Evaluate {
+            value: e(ExpressionKind::Field {
+                value: Box::new(e(ExpressionKind::Zero(ValueType::Aggregate(TypeId(4))))),
+                field: "id".into(),
+            }),
+        },
+    );
+    program.check().expect("checks");
+    let before = evaluated(&program);
+    assert_eq!(before, i128::from(COUNT * (COUNT + 1) / 2));
+    let started = std::time::Instant::now();
+    program.finalize();
+    let took = started.elapsed();
+    let roles: Vec<MemberRole> = program.members.iter().map(|m| m.role).collect();
+    assert_eq!(&roles[..3], &[MemberRole::Destructor; 3]);
+    assert!(roles[3..].iter().all(|r| *r == MemberRole::Finalizer));
+    program.check().expect("checks with the finalizers");
+    assert_eq!(evaluated(&program), before);
+    // Without the screen, each of the others cost a check of the whole
+    // program: hundreds of checks of hundreds of functions.
+    let mut once = program.clone();
+    let checking = std::time::Instant::now();
+    once.check().expect("checks");
+    let check = checking.elapsed();
+    assert!(
+        took < check * 40 + std::time::Duration::from_millis(500),
+        "finalize took {took:?}, one check {check:?}"
+    );
+}
+
 /// A program that does not check is left as it is: a function listed as
 /// a member twice, a method of one record and the destructor of another,
 /// keeps both roles.

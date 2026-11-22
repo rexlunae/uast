@@ -982,7 +982,15 @@ an interface method that gives it (`Program::returns`). Otherwise it
 stays a method the program calls, and the program is as it was. A
 program that does not check is left as it is (tested, `uast-rustgen`,
 `tests/borrows.rs`,
-`a_program_that_does_not_check_has_no_destructor_made_a_finalizer`). The
+`a_program_that_does_not_check_has_no_destructor_made_a_finalizer`).
+What of the checker's rules the records' types and the values made of
+them show is read once, before any check, and declines a destructor:
+its record is a part of a type, a global's or a parameter's type, or
+made other than as what a `Let` of a function binds or a `Return`
+gives, or a function with a label holds it. The program is then checked
+once with every finalizer made, and only where that fails is each kept
+with a check of its own (tested, `uast-rustgen`, `tests/borrows.rs`,
+`what_the_check_refuses_of_a_finalizer_is_declined_before_it`). The
 destructors are tried in the
 order of the members, again until a round makes no finalizer, since
 one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
