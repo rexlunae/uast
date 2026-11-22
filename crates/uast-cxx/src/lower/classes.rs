@@ -8,13 +8,10 @@ use uast_core::Span;
 use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::{Result, THIS};
-use super::conversions::{binary, constant, name, offset_integer};
+use super::conversions::{binary, constant, name, offset_integer, order};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{EntityId, EntityKind, FunctionKind, TypeId};
 use crate::syntax::{Definition, Tokens};
-
-/// How many bytes the word that says which class an object is takes.
-const TAG_BYTES: u64 = 8;
 
 /// The address `offset` bytes past `address`.
 fn plus(address: Expression, offset: u64, at: usize) -> Result<Expression> {
@@ -600,7 +597,7 @@ impl Body<'_, '_> {
             if !assign {
                 self.set_tags(def, target.clone(), at, out)?;
             }
-            return self.copy_bytes_from(target, source, TAG_BYTES, size, at, out);
+            return self.copy_fields(target, source, def, at, out);
         }
         let restore = if assign {
             self.saved_tags(def, target.clone(), at, out)?
@@ -616,25 +613,71 @@ impl Body<'_, '_> {
         Ok(())
     }
 
+    /// Copies each field but the tag of the record the class `def`, which
+    /// implements an interface, is kept as, from `source` to `target`:
+    /// a load and a store of the field whole, at its offset and as its
+    /// type, so that each reaches one field. Padding is no field, and
+    /// is not copied.
+    fn copy_fields(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        def: EntityId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let (record, tag) = self
+            .p
+            .implementing
+            .get(&(self.p.unit, def))
+            .map(|i| (i.record, i.field.clone()))
+            .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
+        let Some(uast_semantic::TypeDefinition::Record { fields, .. }) =
+            self.p.program.definition(record).cloned()
+        else {
+            return Err(LowerError::at(at, "a class kept as no record"));
+        };
+        let to = self.temporary();
+        let from = self.temporary();
+        out.push(Statement::Let {
+            name: to.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: target,
+            span: Span::EMPTY,
+        });
+        out.push(Statement::Let {
+            name: from.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: source,
+            span: Span::EMPTY,
+        });
+        for field in fields.iter().filter(|f| f.name != tag) {
+            let (offset, ty) = self
+                .p
+                .program
+                .field_offset(record, &field.name)
+                .ok_or_else(|| LowerError::at(at, "a field with no offset"))?;
+            out.push(Statement::Store {
+                address: plus(name(&to), offset, at)?,
+                value: Expression::new(
+                    K::Load {
+                        value_type: ty,
+                        address: Box::new(plus(name(&from), offset, at)?),
+                        order: order(ty),
+                    },
+                    Span::EMPTY,
+                ),
+                order: order(ty),
+            });
+        }
+        Ok(())
+    }
+
     /// Copies `size` bytes from `source` to `target`.
     pub(crate) fn copy_bytes(
         &mut self,
         target: Expression,
         source: Expression,
-        size: u64,
-        at: usize,
-        out: &mut Vec<Statement>,
-    ) -> Result<()> {
-        self.copy_bytes_from(target, source, 0, size, at, out)
-    }
-
-    /// Copies the bytes from `start` to `size` of what is at `source`
-    /// to the same place in what is at `target`.
-    fn copy_bytes_from(
-        &mut self,
-        target: Expression,
-        source: Expression,
-        start: u64,
         size: u64,
         at: usize,
         out: &mut Vec<Statement>,
@@ -653,7 +696,7 @@ impl Body<'_, '_> {
             value: source,
             span: Span::EMPTY,
         });
-        let mut offset = start.min(size);
+        let mut offset = 0;
         for width in [8u64, 4, 2, 1] {
             while size - offset >= width {
                 let vt = ValueType::Fixed {

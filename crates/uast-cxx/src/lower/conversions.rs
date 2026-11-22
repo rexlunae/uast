@@ -101,7 +101,7 @@ pub(crate) fn address_of_binding(binding: &str) -> Expression {
 }
 
 /// The byte order a load or store of `vt` states.
-fn order(vt: ValueType) -> Option<ByteOrder> {
+pub(crate) fn order(vt: ValueType) -> Option<ByteOrder> {
     match vt {
         ValueType::Boolean => None,
         ValueType::Fixed { bits: 8, .. } => None,

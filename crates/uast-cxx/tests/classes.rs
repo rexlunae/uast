@@ -983,9 +983,10 @@ fn what_is_stated_of_dispatch_is_checked() {
 /// An object of a class that implements an interface is copied by its
 /// members: the copy is given its own class's number as a constant, as
 /// a constructor gives it, and an assignment leaves the number of what
-/// is assigned to as it is. The number is then written only as itself,
-/// and the class is a `struct` that implements the `trait` where its
-/// objects are copied too.
+/// is assigned to as it is. The other members are copied each whole, as
+/// its type, whatever its width and the padding after or in it. The
+/// number is then written only as itself, and the class is a `struct`
+/// that implements the `trait` where its objects are copied too.
 #[test]
 fn a_copy_of_an_object_writes_its_own_number() {
     let (main, fallbacks) = translated(
@@ -1003,10 +1004,19 @@ fn a_copy_of_an_object_writes_its_own_number() {
             "let mut c__6 : Counter = Counter :: new ( 7i32 as u64 ) ; c__6 . n = a__1 . n ;",
             "fn bump ( mut k__1 : & mut i32 )",
             "measure ( & b__2 )",
+            // Each field is copied whole, whatever its width and the
+            // padding after or in it.
+            "impl Shape for Mixed {",
+            "p__12 . tag__ = 2u64 ; p__12 . side = m__11 . side ; \
+             p__12 . mark = m__11 . mark ; p__12 . pad = m__11 . pad ;",
+            "let mut q__16 : Mixed = Mixed :: new ( 1i32 ) ; q__16 . side = m__11 . side ; \
+             q__16 . mark = m__11 . mark ; q__16 . pad = m__11 . pad ;",
+            "measure ( & p__12 )",
         ],
     );
     assert!(!main.contains("virtual_"), "{main}");
     assert!(!main.contains("tag__ = a__1"), "{main}");
+    assert!(!main.contains("tag__ = m__11"), "{main}");
 }
 
 /// The assignment of an object of a class that implements an interface,

@@ -1395,10 +1395,12 @@ dispatcher of that record; a derived class of which objects are made is
 stated `tagged` with its tag. A dispatcher's parameters have the names
 the virtual function declares, where it names each one differently, so
 the method is read as the class was written. An object of such a class
-copied by the copy the language gives it is copied without the bytes
-of its tag: a copy that makes an object writes the class's own number
-as a constant first, as a constructor does, and an assignment leaves
-the number of what is assigned to; one written out member by member
+copied by the copy the language gives it is copied member by member,
+each member whole as its field's type (so that each load and store
+reaches one field, whatever its width and the padding after or in it),
+and without its tag: a copy that makes an object writes the class's own
+number as a constant first, as a constructor does, and an assignment
+leaves the number of what is assigned to; one written out member by member
 (where a member has an assignment of its own) assigns no base stated
 as the interface, as a constructor makes none. The number is so written
 only as itself, and a class whose objects are copied is still a record
