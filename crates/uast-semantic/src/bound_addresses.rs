@@ -111,17 +111,18 @@ impl Program {
     }
 }
 
-/// Names `to` what `from` named, in the calls and addresses of functions
-/// in `e`.
+/// Names `to` what `from` named in `e`: where the function is called,
+/// where its address is taken, and where it is a value.
 fn rename(e: &mut Expression, from: &str, to: &str) {
-    if let K::Call { function: name, .. } | K::FunctionAddress { name } = &mut e.kind
-        && name == from
-    {
-        *name = to.to_string();
-    }
-    for child in children_mut(e) {
-        rename(child, from, to);
-    }
+    crate::names::each_mut(e, &mut |part| match &mut part.kind {
+        K::Call { function: name, .. } | K::FunctionAddress { name } | K::Function { name }
+            if name == from =>
+        {
+            *name = to.to_string();
+        }
+        K::Namespace { body } => rename_in(body, from, to),
+        _ => {}
+    });
 }
 
 /// [`rename`], in the statements of `body`.
@@ -138,7 +139,11 @@ fn rename_in(body: &mut [Statement], from: &str, to: &str) {
 
 impl Program {
     /// Gives the function `from` the name `to`, which nothing has, where
-    /// it is defined, called, has its address taken and is stated of.
+    /// it is defined, called, has its address taken, is a value, and is
+    /// stated of: as a member, as the function a record implements a
+    /// method by, and in what a frontend claims of it. `from` may be
+    /// the name a method of an interface is called by instead, which
+    /// is then `to`.
     pub fn rename_function(&mut self, from: &str, to: &str) {
         for function in &mut self.functions {
             if function.name == from {
@@ -162,6 +167,33 @@ impl Program {
             if member.function == from {
                 member.function = to.to_string();
             }
+        }
+        for implementation in &mut self.implementations {
+            for function in &mut implementation.functions {
+                if function == from {
+                    *function = to.to_string();
+                }
+            }
+        }
+        for definition in &mut self.types {
+            let crate::TypeDefinition::Interface { methods, .. } = definition else {
+                continue;
+            };
+            for method in methods {
+                if method.function == from {
+                    method.function = to.to_string();
+                }
+                for default in method
+                    .parameters
+                    .iter_mut()
+                    .filter_map(|p| p.default.as_mut())
+                {
+                    rename(default, from, to);
+                }
+            }
+        }
+        if let Some(dispatcher) = self.claims.dispatchers.remove(from) {
+            self.claims.dispatchers.insert(to.to_string(), dispatcher);
         }
         if let Some(targets) = self.claims.targets.remove(from) {
             self.claims.targets.insert(to.to_string(), targets);

@@ -123,6 +123,128 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
     }
 }
 
+/// Calls `visit` with `expression` and each expression inside it,
+/// outermost first, to change: what `visit` leaves in an expression is
+/// what is gone into. The statements a
+/// [`Namespace`](ExpressionKind::Namespace) holds are not gone into.
+pub(crate) fn each_mut(expression: &mut Expression, visit: &mut impl FnMut(&mut Expression)) {
+    visit(expression);
+    match &mut expression.kind {
+        ExpressionKind::Literal(_) | ExpressionKind::Name(_) => {}
+        ExpressionKind::Binary { left, right, .. } => {
+            each_mut(left, visit);
+            each_mut(right, visit);
+        }
+        ExpressionKind::Unary { operand, .. } => each_mut(operand, visit),
+        ExpressionKind::Call { arguments, .. } => {
+            for argument in arguments {
+                each_mut(argument, visit);
+            }
+        }
+        ExpressionKind::FunctionAddress { .. } => {}
+        ExpressionKind::CallAddress {
+            address, arguments, ..
+        } => {
+            each_mut(address, visit);
+            for argument in arguments {
+                each_mut(argument, visit);
+            }
+        }
+        ExpressionKind::Convert { value, .. } => each_mut(value, visit),
+        ExpressionKind::Target { reference } => each_mut(reference, visit),
+        ExpressionKind::Own { value, .. } => each_mut(value, visit),
+        ExpressionKind::Repeat { value, count, .. } => {
+            each_mut(value, visit);
+            each_mut(count, visit);
+        }
+        ExpressionKind::Resize {
+            place,
+            value,
+            count,
+        } => {
+            for index in indices_mut(place) {
+                each_mut(index, visit);
+            }
+            each_mut(value, visit);
+            each_mut(count, visit);
+        }
+        ExpressionKind::Load { address, .. } => each_mut(address, visit),
+        ExpressionKind::Field { value, .. } => each_mut(value, visit),
+        ExpressionKind::Index { value, index } => {
+            each_mut(value, visit);
+            each_mut(index, visit);
+        }
+        ExpressionKind::Record { fields, .. } | ExpressionKind::New { fields, .. } => {
+            for (_, field) in fields {
+                each_mut(field, visit);
+            }
+        }
+        ExpressionKind::Array { elements, .. } => {
+            for (_, element) in elements {
+                each_mut(element, visit);
+            }
+        }
+        ExpressionKind::Zero(_) | ExpressionKind::Text { .. } => {}
+        ExpressionKind::Address(place)
+        | ExpressionKind::Measure { place, .. }
+        | ExpressionKind::Move { place }
+        | ExpressionKind::Borrow { place, .. } => {
+            for index in indices_mut(place) {
+                each_mut(index, visit);
+            }
+        }
+        ExpressionKind::Sequence { elements, .. } | ExpressionKind::Tuple { elements } => {
+            for element in elements {
+                each_mut(element, visit);
+            }
+        }
+        ExpressionKind::Length { value, .. } => each_mut(value, visit),
+        ExpressionKind::Map { entries } => {
+            for (key, value) in entries {
+                each_mut(key, visit);
+                each_mut(value, visit);
+            }
+        }
+        ExpressionKind::Function { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Namespace { .. }
+        | ExpressionKind::Bound { .. } => {}
+        ExpressionKind::Assign { value, .. } => each_mut(value, visit),
+        ExpressionKind::Invoke { callee, arguments } => {
+            each_mut(callee, visit);
+            for argument in arguments {
+                each_mut(argument_value_mut(argument), visit);
+            }
+        }
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            each_mut(condition, visit);
+            each_mut(then_value, visit);
+            each_mut(else_value, visit);
+        }
+        ExpressionKind::Slice {
+            value,
+            start,
+            stop,
+            step,
+        } => {
+            each_mut(value, visit);
+            for bound in [start, stop, step].into_iter().flatten() {
+                each_mut(bound, visit);
+            }
+        }
+        ExpressionKind::Class { bases, members, .. } => {
+            for base in bases {
+                each_mut(base, visit);
+            }
+            each_mut(members, visit);
+        }
+    }
+}
+
 /// The expression an argument passes.
 pub(crate) fn argument_value(argument: &crate::Argument) -> &Expression {
     match argument {

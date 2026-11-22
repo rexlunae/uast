@@ -1134,3 +1134,60 @@ fn an_interface_base_made_by_a_conversion_is_an_error() {
         error.message
     );
 }
+
+/// A function given another name has it wherever the program names it:
+/// where it is stated to be a method written out, where it is the
+/// function a record implements a method by, and where it is the name a
+/// method is called by.
+#[test]
+fn a_renamed_function_is_renamed_where_it_is_stated() {
+    // Before the interfaces are made: a method written out and a
+    // function it calls. Both are still what they were stated to be.
+    let (mut program, entry) = shapes();
+    let expected = evaluated(&program, &entry);
+    program.rename_function("virtual_Shape_area", "find_area");
+    program.rename_function("Square_area", "square_surface");
+    program.check().expect("checks renamed");
+    assert!(program.claims.dispatchers.contains_key("find_area"));
+    assert!(
+        !program
+            .claims
+            .dispatchers
+            .contains_key("virtual_Shape_area")
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), ["area", "grow"]);
+    assert_eq!(program.implementations.len(), 2);
+    assert!(
+        program
+            .implementations
+            .iter()
+            .any(|i| i.functions.contains(&"square_surface".to_string()))
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+
+    // Once they are made: the function a record implements a method by,
+    // and the name a method is called by.
+    let (mut program, entry) = shapes();
+    program.infer_references();
+    program.rename_function("Rect_grow", "widen");
+    program.rename_function("virtual_Shape_grow", "enlarge");
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks renamed with references: {e:?}"));
+    assert!(
+        program
+            .implementations
+            .iter()
+            .any(|i| i.functions.contains(&"widen".to_string()))
+    );
+    assert_eq!(
+        program.interface_method("enlarge").map(|(_, at)| at),
+        Some(1)
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "renamed");
+    assert_eq!(status, expected, "{main}");
+}

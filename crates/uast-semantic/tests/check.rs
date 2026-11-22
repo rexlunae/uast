@@ -704,3 +704,57 @@ fn vectors_act_lane_by_lane_and_keep_their_width() {
         assert!(evaluate(vec![value]).check().is_err(), "{shown}");
     }
 }
+
+/// A function given another name has it wherever an expression names
+/// it, however deep: in the arms of a conditional, in what is assigned,
+/// and where the function is a value.
+#[test]
+fn a_renamed_function_is_renamed_inside_every_expression() {
+    let call = || {
+        e(ExpressionKind::Call {
+            function: "one".into(),
+            arguments: vec![],
+        })
+    };
+    let mut program = Program {
+        functions: vec![Function {
+            name: "one".into(),
+            parameters: vec![],
+            return_type: ValueType::Integer,
+            body: vec![Statement::Return { value: int() }],
+            span: Span::EMPTY,
+        }],
+        body: vec![
+            Statement::Let {
+                name: "chosen".into(),
+                value_type: None,
+                value: e(ExpressionKind::Conditional {
+                    condition: Box::new(e(ExpressionKind::Literal(Literal::Boolean(true)))),
+                    then_value: Box::new(call()),
+                    else_value: Box::new(e(ExpressionKind::Tuple {
+                        elements: vec![call()],
+                    })),
+                }),
+                span: Span::EMPTY,
+            },
+            Statement::Let {
+                name: "held".into(),
+                value_type: None,
+                value: e(ExpressionKind::Function { name: "one".into() }),
+                span: Span::EMPTY,
+            },
+            Statement::Evaluate {
+                value: e(ExpressionKind::Assign {
+                    name: "chosen".into(),
+                    value: Box::new(call()),
+                }),
+            },
+        ],
+        ..Program::default()
+    };
+    program.rename_function("one", "uno");
+    assert_eq!(program.functions[0].name, "uno");
+    let written = format!("{:?}", program.body);
+    assert!(!written.contains("\"one\""), "{written}");
+    assert_eq!(written.matches("\"uno\"").count(), 4, "{written}");
+}
