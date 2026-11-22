@@ -61,7 +61,9 @@ pub(crate) struct Numbered<'a> {
     /// ([`Dispatch::made`](super::Dispatch::made)), with what is stated
     /// of each.
     pub(crate) tagged: BTreeMap<TypeId, &'a Tagged>,
-    /// The interfaces those records implement.
+    /// The interfaces those records implement, and those the program
+    /// has methods of because they were stated written out, though no
+    /// record is stated to implement them.
     pub(crate) interfaces: BTreeSet<TypeId>,
     /// What each global holds.
     pub(crate) globals: HashMap<&'a str, ValueType>,
@@ -98,24 +100,27 @@ impl<'a> Numbered<'a> {
     /// hold their record's number, and those whose bytes are reached
     /// where no statement names the number: each by a name and its
     /// function, with the reason and the interfaces it is not shown
-    /// for. Nothing where each is shown. `tagged` are the records whose
-    /// numbers the program goes by. `direct` pairs each method written
+    /// for. Nothing where each is shown. `made` is what of the
+    /// interfaces stated the program goes by: the records whose numbers
+    /// it goes by, and the interfaces it has methods of because they
+    /// were stated written out. `direct` pairs each method written
     /// out for one record with the function it called: where that
     /// method is no longer in the program, a call of the function
     /// stands for a call of it, which found the record by its number.
     pub(crate) fn shown(
         program: &'a Program,
         claims: &'a Claims,
-        tagged: BTreeMap<TypeId, &'a Tagged>,
+        made: super::dispatch::Made<'a>,
         direct: &[(String, String)],
     ) -> Vec<Declined> {
-        if tagged.is_empty() {
+        if made.interfaces.is_empty() {
             return vec![];
         }
+        let tagged = made.records;
         let mut numbered = Self {
             program,
             claims,
-            interfaces: tagged.values().map(|stated| stated.interface).collect(),
+            interfaces: made.interfaces,
             globals: program
                 .globals
                 .iter()

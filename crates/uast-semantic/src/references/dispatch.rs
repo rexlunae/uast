@@ -5,6 +5,18 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// What of the interfaces stated a program goes by
+/// ([`Dispatch::made`]).
+#[derive(Debug, Default)]
+pub(crate) struct Made<'c> {
+    /// The records stated to hold a number that the program goes by,
+    /// with what is stated of each.
+    pub(crate) records: BTreeMap<TypeId, &'c Tagged>,
+    /// The interfaces those records implement, and those the program
+    /// has methods of because they were stated written out.
+    pub(crate) interfaces: BTreeSet<TypeId>,
+}
+
 /// The functions a frontend states to be methods of an interface
 /// written out ([`Claims::dispatchers`]) whose bodies are that: one
 /// reads the number the record of its first argument holds and, for
@@ -312,34 +324,44 @@ impl<'a> Dispatch<'a> {
                 .is_some_and(|written| ValueType::Aggregate(written.of) == target)
     }
 
-    /// The records stated to hold a number whose number `program`, its
-    /// pointers made references, goes by, with what is stated of each:
-    /// those of an interface it has methods of, to which a value is lent
-    /// by the record it is borrowed as; and those with a method written
-    /// out for the one record that is no longer in the program (`direct`
-    /// pairs each such method with the function it called), a call of
-    /// which is now a call of that function. A record of an interface
-    /// no method was made of is found by its number as before, by the
+    /// The interfaces `program`, its pointers made references, has
+    /// methods of because they were stated written out (by
+    /// `claims.dispatchers`), and the records stated to hold a number
+    /// that it goes by, with what is stated of each: those of such an
+    /// interface, to which a value is lent by the record it is borrowed
+    /// as; and those with a method written out for the one record that
+    /// is no longer in the program (`direct` pairs each such method with
+    /// the function it called), a call of which is now a call of that
+    /// function. An interface no record is stated to implement is among
+    /// them: a method written out for it does what it does where no
+    /// number is found for every value it is given, which only a value
+    /// the program did not make reaches. A record of an interface no
+    /// method was made of is found by its number as before, by the
     /// functions that read it: nothing is asked of it.
     pub(crate) fn made<'c>(
         program: &Program,
         claims: &'c Claims,
         direct: &[(String, String)],
-    ) -> BTreeMap<TypeId, &'c Tagged> {
-        if claims.tagged.is_empty() {
-            return BTreeMap::new();
+    ) -> Made<'c> {
+        if claims.tagged.is_empty() && claims.dispatchers.is_empty() {
+            return Made::default();
         }
-        let mut interfaces: BTreeSet<TypeId> = program
-            .types
-            .iter()
-            .enumerate()
-            .filter(|(_, definition)| {
+        // What the claims state of: an interface a method was stated
+        // of, or a record of.
+        let stated: BTreeSet<TypeId> = claims
+            .dispatchers
+            .values()
+            .map(|stated| stated.of)
+            .chain(claims.tagged.values().map(|stated| stated.interface))
+            .collect();
+        let mut interfaces: BTreeSet<TypeId> = stated
+            .into_iter()
+            .filter(|id| {
                 matches!(
-                    definition,
-                    TypeDefinition::Interface { methods, .. } if !methods.is_empty()
+                    program.definition(*id),
+                    Some(TypeDefinition::Interface { methods, .. }) if !methods.is_empty()
                 )
             })
-            .map(|(id, _)| TypeId(id as u32))
             .collect();
         if !direct.is_empty() {
             let functions: HashSet<&str> =
@@ -353,12 +375,16 @@ impl<'a> Dispatch<'a> {
                 }
             }
         }
-        claims
+        let records = claims
             .tagged
             .iter()
             .filter(|(_, tagged)| interfaces.contains(&tagged.interface))
             .map(|(record, tagged)| (*record, tagged))
-            .collect()
+            .collect();
+        Made {
+            records,
+            interfaces,
+        }
     }
 
     /// Where `program`, its pointers made references, does not hold a

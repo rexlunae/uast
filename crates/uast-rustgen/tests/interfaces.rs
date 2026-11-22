@@ -1104,3 +1104,140 @@ fn a_number_written_where_no_statement_names_it_leaves_the_interface() {
         assert_eq!(i128::from(status), expected, "{case}: {main}");
     }
 }
+
+/// A method written out for an interface no record is stated to
+/// implement does what it does where no number is found for every value
+/// it is given: here it gives 100. A function the program exports may
+/// be given such a value by a caller the program does not hold, so the
+/// interface is not made, and the function is reported; the interface
+/// whose records the program makes is made as before. With no function
+/// that may be given one from outside, a call of the method is of a
+/// value the program made, and the interface is made.
+#[test]
+fn a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_seen() {
+    const U64: ValueType = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    const SOLID: ValueType = ValueType::Aggregate(TypeId(3));
+    let null = || {
+        e(ExpressionKind::Convert {
+            to: ValueType::Pointer,
+            value: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                value: "0".into(),
+                bits: 64,
+                signedness: Signedness::Unsigned,
+            }))),
+        })
+    };
+    let with_solid = |exported: bool| {
+        let mut program = numbered(vec![]);
+        program.types.push(TypeDefinition::Interface {
+            name: "solid".into(),
+            methods: vec![],
+            span: Span::EMPTY,
+        });
+        program.functions.push(Function {
+            name: "volume".into(),
+            parameters: vec![Parameter::new("this", ValueType::Pointer, Span::EMPTY)],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "t",
+                    U64,
+                    e(ExpressionKind::Load {
+                        value_type: U64,
+                        address: Box::new(name("this")),
+                        order: Some(uast_core::ByteOrder::Little),
+                    }),
+                ),
+                ret(int(100)),
+            ],
+            span: Span::EMPTY,
+        });
+        program.functions.push(Function {
+            name: "peek".into(),
+            parameters: vec![Parameter::new("s", ValueType::Pointer, Span::EMPTY)],
+            return_type: I32,
+            body: vec![
+                Statement::If {
+                    condition: binary(BinaryOp::Equal, name("s"), null()),
+                    then_body: vec![ret(int(0))],
+                    else_body: vec![],
+                },
+                ret(call("volume", vec![name("s")])),
+            ],
+            span: Span::EMPTY,
+        });
+        let run = program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "run")
+            .expect("run");
+        let Some(Statement::Return { value }) = run.body.pop() else {
+            panic!("run returns");
+        };
+        run.body.push(ret(add(value, call("peek", vec![null()]))));
+        let claims = &mut program.claims;
+        claims.dispatchers.insert(
+            "volume".into(),
+            Dispatcher {
+                of: TypeId(3),
+                method: "volume".into(),
+            },
+        );
+        for function in ["volume", "peek"] {
+            claims.targets.insert(function.into(), vec![Some(SOLID)]);
+        }
+        if exported {
+            claims.exported.insert("peek".into());
+        }
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+    let methods = |program: &Program, of: u32| match &program.types[of as usize] {
+        TypeDefinition::Interface { methods, .. } => methods.len(),
+        other => panic!("{other:?}"),
+    };
+
+    let mut program = with_solid(true);
+    assert_eq!(evaluated(&program), 5);
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks with references: {e:?}"));
+    assert_eq!(
+        fallbacks
+            .iter()
+            .filter(|f| f.reason == FallbackReason::Exposed)
+            .map(|f| (f.function.as_str(), f.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("peek", "s")],
+        "{fallbacks:?}"
+    );
+    assert_eq!(methods(&program, 3), 0, "{fallbacks:?}");
+    assert!(program.functions.iter().any(|f| f.name == "volume"));
+    assert_eq!(methods(&program, 0), 1, "{fallbacks:?}");
+    assert_eq!(program.implementations.len(), 2, "{fallbacks:?}");
+    assert_eq!(evaluated(&program), 5);
+    let (status, main) = compiled(&program, "solid_exported");
+    assert_eq!(status, 5, "{main}");
+    assert!(
+        main.contains("fn r#use ( mut s : & dyn shape ) -> i32 { return s . area ( ) ; }"),
+        "{main}"
+    );
+    assert!(!main.contains("dyn solid"), "{main}");
+
+    let mut program = with_solid(false);
+    let fallbacks = program.infer_references();
+    assert!(
+        !fallbacks
+            .iter()
+            .any(|f| f.reason == FallbackReason::Exposed),
+        "{fallbacks:?}"
+    );
+    assert_eq!(methods(&program, 3), 1, "{fallbacks:?}");
+    assert_eq!(evaluated(&program), 5);
+    let (status, main) = compiled(&program, "solid_held");
+    assert_eq!(status, 5, "{main}");
+}

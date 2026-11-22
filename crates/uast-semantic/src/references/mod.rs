@@ -1394,7 +1394,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         // of that record's interface stay written out, and the rest is
         // inferred as if nothing were stated of them.
         let made = Dispatch::made(&tried, claims, &direct);
-        let mut declined = Dispatch::unheld(&tried, &made);
+        let mut declined = Dispatch::unheld(&tried, &made.records);
         declined.extend(Numbered::shown(&tried, claims, made, &direct));
         if !declined.is_empty() {
             return without(program, claims, declined);
@@ -1468,17 +1468,18 @@ fn without(program: &mut Program, claims: &Claims, declined: Vec<Declined>) -> V
     let mut left = claims.clone();
     left.tagged
         .retain(|_, stated| !interfaces.contains(&stated.interface));
-    if left.tagged.len() == claims.tagged.len() {
+    left.dispatchers.retain(|_, stated| {
+        !interfaces.contains(&stated.of)
+            && claims
+                .tagged
+                .get(&stated.of)
+                .is_none_or(|record| !interfaces.contains(&record.interface))
+    });
+    if left.tagged.len() == claims.tagged.len()
+        && left.dispatchers.len() == claims.dispatchers.len()
+    {
         left.tagged.clear();
         left.dispatchers.clear();
-    } else {
-        left.dispatchers.retain(|_, stated| {
-            !interfaces.contains(&stated.of)
-                && claims
-                    .tagged
-                    .get(&stated.of)
-                    .is_none_or(|record| !interfaces.contains(&record.interface))
-        });
     }
     let mut fallbacks = infer(program, &left);
     fallbacks.extend(declined.into_iter().map(|one| one.fallback));

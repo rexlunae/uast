@@ -1183,7 +1183,15 @@ interface. It is asked of the interfaces the program with its
 references goes by (`Dispatch::made`): those a method was made of, and
 those of a record whose own dispatcher became a call of its function. A
 record of an interface no dispatcher stands of is found by its number
-as before, and nothing is asked of it.
+as before, and nothing is asked of it. An interface no record is stated
+to implement is among those asked of where a method was made of it: its
+dispatcher does what it does where no number is found for every value
+it is given, which only a value the program did not make reaches, so a
+function the program exports, or whose address it takes, that takes or
+gives a reference to it leaves the interface (`Exposed`, below), and
+the other interfaces are made as before (tested, `uast-rustgen`,
+`tests/interfaces.rs`,
+`a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_seen`).
 
 *The number is the stated one wherever it is written*
 (`Dispatch::unheld`): every write of such a field writes the stated
