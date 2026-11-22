@@ -82,6 +82,12 @@ pub(crate) struct ProgramLowering<'s> {
     /// it, whose body may name its members only in unevaluated operands:
     /// by its unit and closure class.
     pub(crate) uncaptured_this: HashMap<(usize, EntityId), crate::sema::TypeId>,
+    /// Whether classes are kept as records with their members
+    /// ([`lower_classes`](super::lower_classes)).
+    pub(crate) typed: bool,
+    /// The record each class is held as where classes are kept, by its
+    /// unit and definition: none for a class that is not plain.
+    pub(crate) records: HashMap<(usize, EntityId), Option<ValueType>>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -117,6 +123,8 @@ impl<'s> ProgramLowering<'s> {
             deduced: None,
             unevaluated: HashMap::new(),
             uncaptured_this: HashMap::new(),
+            typed: false,
+            records: HashMap::new(),
             function_names: HashMap::new(),
         }
     }
@@ -159,7 +167,11 @@ impl<'s> ProgramLowering<'s> {
         // again when making them reached more functions or classes.
         loop {
             while let Some(pending) = self.queue.pop() {
-                let function = self.in_unit(pending.unit, |p| Body::function(p, &pending))?;
+                let function = self.in_unit(pending.unit, |p| {
+                    let function = Body::function(p, &pending)?;
+                    p.describe(&pending, &function);
+                    Ok(function)
+                })?;
                 self.program.functions.push(function);
             }
             let known = (self.tags.len(), self.dispatchers.len());
@@ -529,8 +541,11 @@ impl<'s> ProgramLowering<'s> {
     }
 
     /// The value type an object of type `t` that is not a scalar is held
-    /// in: an array of its bytes.
+    /// in: an array of its bytes, or the record a class is kept as.
     pub(crate) fn storage(&mut self, t: TypeId, at: usize) -> Result<ValueType> {
+        if let Some(record) = self.record(t) {
+            return Ok(record);
+        }
         let size = self.size_of(t, at)?.max(1);
         let id = match self.bytes.get(&size) {
             Some(id) => *id,

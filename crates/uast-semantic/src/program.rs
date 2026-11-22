@@ -25,12 +25,28 @@ pub struct Program {
     /// [`infer_references`](Self::infer_references) to check.
     #[serde(default)]
     pub claims: crate::Claims,
+    /// The functions that belong to a record, and as what: its methods,
+    /// its constructors and its finalizer.
+    #[serde(default)]
+    pub members: Vec<crate::Member>,
 }
 
 impl Program {
+    /// The finalizer of the record `of`, when it has one.
+    pub fn finalizer(&self, of: crate::TypeId) -> Option<&crate::Member> {
+        self.members
+            .iter()
+            .find(|m| m.of == of && m.role == crate::MemberRole::Finalizer)
+    }
+
+    /// Whether a value of type `ty` is a record with a finalizer.
+    pub fn finalized(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Aggregate(id) if self.finalizer(id).is_some())
+    }
+
     /// Whether a value of type `ty` is, or has as a part, a reference
-    /// that owns what it reaches: such a value has one holder and is
-    /// moved, never copied.
+    /// that owns what it reaches or a record with a finalizer: such a
+    /// value has one holder and is moved, never copied.
     pub fn holds_owner(&self, ty: ValueType) -> bool {
         fn holds(program: &Program, ty: ValueType, depth: usize) -> bool {
             let Some(depth) = depth.checked_sub(1) else {
@@ -47,9 +63,12 @@ impl Program {
                         ..
                     }),
                 ) => true,
-                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => fields
-                    .iter()
-                    .any(|field| holds(program, field.value_type, depth)),
+                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => {
+                    program.finalizer(id).is_some()
+                        || fields
+                            .iter()
+                            .any(|field| holds(program, field.value_type, depth))
+                }
                 (
                     ValueType::Aggregate(_),
                     Some(
@@ -285,8 +304,40 @@ impl Program {
             .collect();
         let globals: std::collections::HashSet<&str> =
             self.globals.iter().map(|g| g.name.as_str()).collect();
+        // What makes a value with a finalizer binds a variable whose end
+        // runs it, stated or not: such a body is left as it is.
+        let finalized = |ty: ValueType| self.finalized(ty);
+        let makes = |body: &[Statement]| {
+            let mut makes = false;
+            crate::names::each_statement(body, &mut |statement| {
+                for expression in crate::names::expressions(statement) {
+                    crate::names::each(expression, &mut |e| {
+                        makes |= match &e.kind {
+                            crate::ExpressionKind::Call { function, .. } => {
+                                returns.get(function).is_some_and(|ty| finalized(*ty))
+                            }
+                            crate::ExpressionKind::CallAddress { return_type, .. } => {
+                                finalized(*return_type)
+                            }
+                            crate::ExpressionKind::Load { value_type, .. } => {
+                                finalized(*value_type)
+                            }
+                            _ => false,
+                        };
+                    });
+                }
+            });
+            makes
+        };
+        let kept: std::collections::HashSet<String> = self
+            .functions
+            .iter()
+            .filter(|f| makes(&f.body))
+            .map(|f| f.name.clone())
+            .collect();
         for function in &mut self.functions {
             if crate::names::plain(&function.body, &globals)
+                && !kept.contains(&function.name)
                 && !function.parameters.iter().any(|p| {
                     matches!(
                         p.value_type,

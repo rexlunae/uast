@@ -1,0 +1,277 @@
+//! Functions that belong to a record ([`uast_semantic::Member`]): each
+//! is written in the `impl` block of its type under the name it has
+//! there, with `&self` or `&mut self` for a first parameter that is a
+//! borrow of the record used as nothing else.
+use super::*;
+use uast_semantic::{Hold, MemberRole, Place, Projection};
+
+/// Whether `place` leaves the variable `name` as it is: it is not the
+/// variable itself, only what the variable reaches.
+fn place_keeps(place: &Place, name: &str) -> bool {
+    (place.root != name || matches!(place.path.first(), Some(Projection::Target)))
+        && place.path.iter().all(|step| match step {
+            Projection::Index(index) => keeps(index, name),
+            Projection::Field(_) | Projection::Target => true,
+        })
+}
+
+/// Whether `e` only reads the variable `name`: nothing in it takes the
+/// variable's address, borrows it or moves out of it.
+fn keeps(e: &Expression, name: &str) -> bool {
+    let all = |of: &[&Expression]| of.iter().all(|e| keeps(e, name));
+    match &e.kind {
+        K::Name(_) | K::Literal(_) | K::Zero(_) | K::Text { .. } | K::FunctionAddress { .. } => {
+            true
+        }
+        K::Binary { left, right, .. } => all(&[left, right]),
+        K::Index { value, index } => all(&[value, index]),
+        K::Repeat { value, count, .. } => all(&[value, count]),
+        K::Unary { operand: value, .. }
+        | K::Convert { value, .. }
+        | K::Field { value, .. }
+        | K::Length { value, .. }
+        | K::Load { address: value, .. }
+        | K::Target { reference: value }
+        | K::Own { value, .. } => keeps(value, name),
+        K::Call { arguments, .. }
+        | K::Sequence {
+            elements: arguments,
+            ..
+        } => arguments.iter().all(|a| keeps(a, name)),
+        K::CallAddress {
+            address, arguments, ..
+        } => keeps(address, name) && arguments.iter().all(|a| keeps(a, name)),
+        K::New { fields, .. } | K::Record { fields, .. } => {
+            fields.iter().all(|(_, v)| keeps(v, name))
+        }
+        K::Array { elements, .. } => elements.iter().all(|(_, v)| keeps(v, name)),
+        K::Resize {
+            place,
+            value,
+            count,
+        } => place_keeps(place, name) && all(&[value, count]),
+        K::Address(place)
+        | K::Measure { place, .. }
+        | K::Move { place }
+        | K::Borrow { place, .. } => place_keeps(place, name),
+        // `check` rejects dynamic expressions before lowering.
+        K::Map { .. }
+        | K::Tuple { .. }
+        | K::Function { .. }
+        | K::Invoke { .. }
+        | K::Conditional { .. }
+        | K::Slice { .. }
+        | K::Import { .. }
+        | K::Namespace { .. }
+        | K::Class { .. }
+        | K::Bound { .. }
+        | K::Assign { .. } => false,
+    }
+}
+
+/// Whether `body` neither assigns the variable `name` nor binds the name
+/// again, and uses it only for its value.
+fn kept(body: &[Statement], name: &str) -> bool {
+    body.iter().all(|s| match s {
+        Statement::Let {
+            name: bound, value, ..
+        }
+        | Statement::Assign {
+            name: bound, value, ..
+        } => bound != name && keeps(value, name),
+        Statement::Set { place, value, .. } => place_keeps(place, name) && keeps(value, name),
+        Statement::If {
+            condition,
+            then_body,
+            else_body,
+        } => keeps(condition, name) && kept(then_body, name) && kept(else_body, name),
+        Statement::While {
+            condition, body, ..
+        } => keeps(condition, name) && kept(body, name),
+        Statement::Return { value }
+        | Statement::Evaluate { value }
+        | Statement::Assert { condition: value } => keeps(value, name),
+        Statement::Print { values } => values.iter().all(|v| keeps(v, name)),
+        Statement::Store { address, value, .. }
+        | Statement::Push {
+            list: address,
+            value,
+        } => keeps(address, name) && keeps(value, name),
+        Statement::Break { .. }
+        | Statement::Continue { .. }
+        | Statement::Goto { .. }
+        | Statement::Label { .. } => true,
+        _ => false,
+    })
+}
+
+impl Lowerer<'_> {
+    /// Whether the first parameter of `f` is written `&self` or `&mut
+    /// self`: `f` is a method of a record, the parameter is a borrow of
+    /// that record that always reaches one, and the body uses its name
+    /// for nothing but the borrow it was given.
+    pub(crate) fn takes_self(&self, f: &Function) -> Result<bool> {
+        let Some(member) = self.members.get(f.name.as_str()) else {
+            return Ok(false);
+        };
+        let Some(first) = f.parameters.first() else {
+            return Ok(false);
+        };
+        Ok(
+            matches!(member.role, MemberRole::Method | MemberRole::Finalizer)
+                && !self.addressed.contains(&f.name)
+                && matches!(
+                    self.access(first.value_type)?,
+                    Some((target, Hold::Borrowed { .. }, false))
+                        if target == ValueType::Aggregate(member.of)
+                )
+                && f.parameters[1..].iter().all(|p| p.name != first.name)
+                && kept(&f.body, &first.name),
+        )
+    }
+
+    /// A local variable by its name: `self` for the receiver of the
+    /// method being written.
+    pub(crate) fn local(&self, name: &str) -> Result<S> {
+        if self.receiver.as_deref() == Some(name) {
+            return Ok(S::leaf("self", "self"));
+        }
+        Ok(S::leaf("identifier", identifier(name)?))
+    }
+
+    /// `&self` or `&mut self`, for a receiver of the type `ty`.
+    pub(crate) fn self_parameter(&self, ty: ValueType) -> Result<S> {
+        let mut children = vec![tok("&")];
+        if let Some((_, Hold::Borrowed { mutable: true }, _)) = self.access(ty)? {
+            children.push(S::leaf("mutable_specifier", "mut"));
+        }
+        children.push(S::leaf("self", "self"));
+        Ok(S::node("self_parameter", children))
+    }
+
+    /// The path that names the member `function`: `T::name`.
+    pub(crate) fn member_path(&self, function: &str) -> Result<Option<S>> {
+        let Some(member) = self.members.get(function) else {
+            return Ok(None);
+        };
+        let of = self.names.types[member.of.0 as usize]
+            .as_deref()
+            .context("a member's record has a name")?;
+        Ok(Some(S::node(
+            "scoped_identifier",
+            vec![
+                S::leaf("identifier", of).at("path"),
+                tok("::"),
+                S::leaf("identifier", identifier(&member.name)?).at("name"),
+            ],
+        )))
+    }
+
+    /// A call of a method on what its first argument borrows:
+    /// `place.name(rest)`, where the method takes `self` and the argument
+    /// is a borrow of a place or a variable that holds one. `rest` is
+    /// the other arguments, lowered.
+    pub(crate) fn method_call(
+        &self,
+        function: &str,
+        receiver: &Expression,
+        rest: Vec<S>,
+    ) -> Result<Option<S>> {
+        if !self.receivers.contains(function) {
+            return Ok(None);
+        }
+        let on = match &receiver.kind {
+            K::Name(n) if self.global(n).is_none() => self.local(n)?,
+            K::Borrow { place, value_type }
+                if matches!(self.access(*value_type)?, Some((_, _, false))) =>
+            {
+                // The target of a reference is what the reference is
+                // called on.
+                let place = match place.path.split_last() {
+                    Some((Projection::Target, before)) => Place {
+                        root: place.root.clone(),
+                        path: before.to_vec(),
+                    },
+                    _ => place.clone(),
+                };
+                let (on, unchecked, ty) = self.place(&place, receiver.span)?;
+                if unchecked || matches!(self.access(ty)?, Some((_, _, true))) {
+                    return Ok(None);
+                }
+                on
+            }
+            _ => return Ok(None),
+        };
+        let name = identifier(&self.members[function].name)?;
+        Ok(Some(method(on, &name, rest)))
+    }
+
+    /// `impl T { members }`.
+    pub(crate) fn impl_item(&self, of: usize, members: Vec<S>) -> Result<S> {
+        let name = self.names.types[of]
+            .clone()
+            .context("a member's record has a name")?;
+        let mut body = vec![tok("{")];
+        body.extend(members);
+        body.push(tok("}"));
+        Ok(S::node(
+            "impl_item",
+            vec![
+                tok("impl"),
+                S::leaf("type_identifier", name).at("type"),
+                S::node("declaration_list", body).at("body"),
+            ],
+        ))
+    }
+
+    /// `impl Drop for T { fn drop(&mut self) { self.finalizer() } }`: the
+    /// finalizer of a record runs where a value of it ends.
+    pub(crate) fn drop_item(&self, of: usize, finalizer: &str) -> Result<S> {
+        let name = self.names.types[of]
+            .clone()
+            .context("a member's record has a name")?;
+        let this = S::leaf("self", "self");
+        let mut run = if self.receivers.contains(finalizer) {
+            method(this, &identifier(&self.members[finalizer].name)?, vec![])
+        } else {
+            call(self.callee(finalizer)?, vec![this])
+        };
+        if self.unsafe_functions.contains(finalizer) {
+            run = unsafe_block(run);
+        }
+        let drop = S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                S::leaf("identifier", "drop").at("name"),
+                S::node(
+                    "parameters",
+                    vec![
+                        tok("("),
+                        S::node(
+                            "self_parameter",
+                            vec![
+                                tok("&"),
+                                S::leaf("mutable_specifier", "mut"),
+                                S::leaf("self", "self"),
+                            ],
+                        ),
+                        tok(")"),
+                    ],
+                )
+                .at("parameters"),
+                block(vec![statement(run)]).at("body"),
+            ],
+        );
+        Ok(S::node(
+            "impl_item",
+            vec![
+                tok("impl"),
+                S::leaf("type_identifier", "Drop").at("trait"),
+                tok("for"),
+                S::leaf("type_identifier", name).at("type"),
+                S::node("declaration_list", vec![tok("{"), drop, tok("}")]).at("body"),
+            ],
+        ))
+    }
+}

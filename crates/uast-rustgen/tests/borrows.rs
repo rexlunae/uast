@@ -3338,3 +3338,878 @@ fn text_that_is_utf8_is_a_string() {
         "{errors:?}"
     );
 }
+
+/// `record counter { count: i32; step: i32 }`, with a shared and a
+/// writing borrow of it as types 1 and 2.
+fn counter_types() -> Vec<TypeDefinition> {
+    vec![
+        TypeDefinition::Record {
+            name: "counter".into(),
+            fields: vec![
+                Field {
+                    name: "count".into(),
+                    value_type: I32,
+                },
+                Field {
+                    name: "step".into(),
+                    value_type: I32,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+        TypeDefinition::Access {
+            target: ValueType::Aggregate(TypeId(0)),
+            hold: Hold::Borrowed { mutable: false },
+            nullable: false,
+        },
+        TypeDefinition::Access {
+            target: ValueType::Aggregate(TypeId(0)),
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        },
+    ]
+}
+
+fn member(function: &str, name: &str, role: MemberRole) -> Member {
+    Member {
+        of: TypeId(0),
+        function: function.into(),
+        name: name.into(),
+        role,
+    }
+}
+
+/// A borrow of the variable `root`, or of what it reaches.
+fn lend(root: &str, path: Vec<Projection>, value_type: ValueType) -> Expression {
+    e(ExpressionKind::Borrow {
+        place: Place {
+            root: root.into(),
+            path,
+        },
+        value_type,
+    })
+}
+
+/// The field `field` of the record the reference `root` reaches.
+fn reached_field(root: &str, field: &str) -> Expression {
+    e(ExpressionKind::Field {
+        value: Box::new(e(ExpressionKind::Target {
+            reference: Box::new(name(root)),
+        })),
+        field: field.into(),
+    })
+}
+
+/// A program whose functions belong to `counter`, as a frontend whose
+/// language has methods (C++, Java, Swift, Go, Rust) states them.
+fn with_members() -> Program {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let shared = ValueType::Reference(TypeId(1));
+    let writing = ValueType::Reference(TypeId(2));
+    Program {
+        functions: vec![
+            function(
+                "counter_new",
+                &[("step", I32)],
+                counter,
+                vec![ret(e(ExpressionKind::Record {
+                    value_type: counter,
+                    fields: vec![("count".into(), int(0, 32)), ("step".into(), name("step"))],
+                }))],
+            ),
+            function(
+                "counter_get",
+                &[("c", shared)],
+                I32,
+                vec![ret(reached_field("c", "count"))],
+            ),
+            function(
+                "counter_bump",
+                &[("c", writing)],
+                ValueType::Unit,
+                vec![Statement::Set {
+                    place: Place {
+                        root: "c".into(),
+                        path: vec![Projection::Target, Projection::Field("count".into())],
+                    },
+                    value: add(reached_field("c", "count"), reached_field("c", "step")),
+                    span: Span::EMPTY,
+                }],
+            ),
+            // Calls its own type's methods on what it was lent.
+            function(
+                "counter_twice",
+                &[("c", writing)],
+                I32,
+                vec![
+                    Statement::Evaluate {
+                        value: call(
+                            "counter_bump",
+                            vec![lend("c", vec![Projection::Target], writing)],
+                        ),
+                    },
+                    Statement::Evaluate {
+                        value: call(
+                            "counter_bump",
+                            vec![lend("c", vec![Projection::Target], writing)],
+                        ),
+                    },
+                    ret(call(
+                        "counter_get",
+                        vec![lend("c", vec![Projection::Target], shared)],
+                    )),
+                ],
+            ),
+            function("counter_zero", &[], I32, vec![ret(int(0, 32))]),
+            // Assigns its receiver: no `self`.
+            function(
+                "counter_again",
+                &[("c", shared)],
+                I32,
+                vec![
+                    Statement::Assign {
+                        name: "c".into(),
+                        value: name("c"),
+                        span: Span::EMPTY,
+                    },
+                    ret(call("counter_get", vec![name("c")])),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("k", counter, call("counter_new", vec![int(3, 32)])),
+                    Statement::Evaluate {
+                        value: call("counter_bump", vec![lend("k", vec![], writing)]),
+                    },
+                    bind(
+                        "twice",
+                        I32,
+                        call("counter_twice", vec![lend("k", vec![], writing)]),
+                    ),
+                    ret(add(
+                        add(
+                            name("twice"),
+                            call("counter_get", vec![lend("k", vec![], shared)]),
+                        ),
+                        add(
+                            call("counter_zero", vec![]),
+                            call("counter_again", vec![lend("k", vec![], shared)]),
+                        ),
+                    )),
+                ],
+            ),
+        ],
+        types: counter_types(),
+        members: vec![
+            member("counter_new", "new", MemberRole::Constructor),
+            member("counter_get", "get", MemberRole::Method),
+            member("counter_bump", "bump", MemberRole::Method),
+            member("counter_twice", "twice", MemberRole::Method),
+            member("counter_zero", "zero", MemberRole::Associated),
+            member("counter_again", "again", MemberRole::Method),
+        ],
+        ..Program::default()
+    }
+}
+
+/// The functions a frontend states to belong to a record are written in
+/// its `impl`, under their names there: a method takes `&self` or `&mut
+/// self` and is called on a value, a constructor and an associated
+/// function are called on the type. What the program computes is what it
+/// computed as functions.
+#[test]
+fn members_are_written_with_their_type() {
+    let program = with_members();
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "members");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "impl counter { fn new ( mut step : i32 ) -> counter",
+        "fn get ( & self ) -> i32 { return self . count ; }",
+        "fn bump ( & mut self ) { self . count = self . count . wrapping_add ( self . step ) ; }",
+        "fn twice ( & mut self ) -> i32 { self . bump ( ) ; self . bump ( ) ; return self . get ( ) ; }",
+        "fn zero ( ) -> i32",
+        "fn again ( mut c : & counter ) -> i32 { c = c ; return c . get ( ) ; }",
+        "let mut k : counter = counter :: new ( 3i32 ) ;",
+        "k . bump ( ) ;",
+        "k . twice ( )",
+        "k . get ( )",
+        "counter :: zero ( )",
+        "counter :: again ( & k )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    // Without the table the same program is functions.
+    let mut plain = program.clone();
+    plain.members.clear();
+    let (status, main) = compiled(&plain, "members_plain");
+    assert_eq!(status, 27, "{main}");
+    assert!(!main.contains("impl "), "{main}");
+}
+
+/// What is stated of a member is checked: it is a function of the
+/// program, of a record, under a name of its own there, and its
+/// parameters and result are those of its role.
+#[test]
+fn members_are_held_to_their_roles() {
+    let refused = |change: &dyn Fn(&mut Program)| {
+        let mut program = with_members();
+        change(&mut program);
+        let errors = program.check().expect_err("refused");
+        errors
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    for (change, expected) in [
+        (
+            (&|p: &mut Program| p.members[1].of = TypeId(1)) as &dyn Fn(&mut Program),
+            "belongs to what is not a record",
+        ),
+        (
+            &|p: &mut Program| p.members[1].name = "new".into(),
+            "duplicate member name",
+        ),
+        (
+            &|p: &mut Program| p.members[1].function = "absent".into(),
+            "is no function of the program",
+        ),
+        (
+            &|p: &mut Program| p.members[1].function = "counter_bump".into(),
+            "is a member more than once",
+        ),
+        (
+            &|p: &mut Program| p.members[4].role = MemberRole::Method,
+            "a method's first parameter is a borrow of its record",
+        ),
+        (
+            &|p: &mut Program| p.members[1].role = MemberRole::Constructor,
+            "a constructor gives its record",
+        ),
+        (
+            &|p: &mut Program| p.members[1].role = MemberRole::Finalizer,
+            "a finalizer takes one borrow of its record that writes",
+        ),
+    ] {
+        let errors = refused(change);
+        assert!(errors.contains(expected), "`{expected}` not in: {errors}");
+    }
+}
+
+/// A program whose record `tag { id: i32 }` has a finalizer that adds
+/// its `id` as a digit to the global `log`. `run` gives the log after
+/// `body`, its own statements, has run and every variable it binds has
+/// ended.
+fn with_a_finalizer(body: Vec<Statement>) -> Program {
+    let tag = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(1));
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    Program {
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            function(
+                "tag_new",
+                &[("id", I32)],
+                tag,
+                vec![ret(e(ExpressionKind::Record {
+                    value_type: tag,
+                    fields: vec![("id".into(), name("id"))],
+                }))],
+            ),
+            function(
+                "tag_end",
+                &[("t", writing)],
+                ValueType::Unit,
+                vec![assign(
+                    "log",
+                    add(
+                        binary(BinaryOp::Multiply, name("log"), int(10, 32)),
+                        reached_field("t", "id"),
+                    ),
+                )],
+            ),
+            function("body", &[], ValueType::Unit, body),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    Statement::Evaluate {
+                        value: call("body", vec![]),
+                    },
+                    ret(name("log")),
+                ],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Record {
+                name: "tag".into(),
+                fields: vec![Field {
+                    name: "id".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: tag,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        members: vec![
+            member("tag_new", "new", MemberRole::Constructor),
+            member("tag_end", "end", MemberRole::Finalizer),
+        ],
+        ..Program::default()
+    }
+}
+
+/// A variable bound to a new `tag` with the `id` given.
+fn tagged(n: &str, id: i64) -> Statement {
+    bind(
+        n,
+        ValueType::Aggregate(TypeId(0)),
+        call("tag_new", vec![int(id, 32)]),
+    )
+}
+
+/// The finalizer of a record runs once for each variable that holds
+/// one, where the variable ends: at the end of its scope, the last bound
+/// first; when a `Return` leaves, after its value is computed; and when
+/// a `Break` or `Continue` leaves an iteration. The evaluator and the
+/// Rust, where it is `impl Drop`, run them in the same order.
+#[test]
+fn a_finalizer_runs_where_its_variable_ends() {
+    let unit = || e(ExpressionKind::Literal(Literal::Unit));
+    let less = |left, right| binary(BinaryOp::Less, left, right);
+    let equal = |left, right| binary(BinaryOp::Equal, left, right);
+    let cases: Vec<(&str, Vec<Statement>, i128)> = vec![
+        // The last bound ends first; an inner scope ends before the
+        // rest of the outer one runs.
+        (
+            "scopes",
+            vec![
+                tagged("a", 1),
+                tagged("b", 2),
+                Statement::If {
+                    condition: less(int(0, 32), int(1, 32)),
+                    then_body: vec![tagged("c", 3), tagged("d", 4)],
+                    else_body: vec![],
+                },
+                tagged("f", 5),
+            ],
+            43521,
+        ),
+        // A return ends every scope it leaves, innermost first.
+        (
+            "returns",
+            vec![
+                tagged("a", 1),
+                Statement::If {
+                    condition: less(int(0, 32), int(1, 32)),
+                    then_body: vec![tagged("b", 2), ret(unit())],
+                    else_body: vec![],
+                },
+                tagged("c", 3),
+            ],
+            21,
+        ),
+        // Each iteration's variable ends with it, however it is left.
+        (
+            "loops",
+            vec![
+                bind("i", I32, int(0, 32)),
+                tagged("a", 9),
+                Statement::While {
+                    condition: less(name("i"), int(8, 32)),
+                    body: vec![
+                        Statement::Assign {
+                            name: "i".into(),
+                            value: add(name("i"), int(1, 32)),
+                            span: Span::EMPTY,
+                        },
+                        bind(
+                            "t",
+                            ValueType::Aggregate(TypeId(0)),
+                            call("tag_new", vec![name("i")]),
+                        ),
+                        Statement::If {
+                            condition: equal(name("i"), int(2, 32)),
+                            then_body: vec![tagged("u", 7), Statement::Continue { label: None }],
+                            else_body: vec![],
+                        },
+                        Statement::If {
+                            condition: equal(name("i"), int(3, 32)),
+                            then_body: vec![Statement::Break { label: None }],
+                            else_body: vec![],
+                        },
+                    ],
+                    label: None,
+                },
+            ],
+            17239,
+        ),
+        // A variable in a scope inside may have the name of one
+        // outside: each ends once, the inner one first, when a return
+        // leaves both.
+        (
+            "shadowed_return",
+            vec![
+                tagged("x", 1),
+                Statement::If {
+                    condition: less(int(0, 32), int(1, 32)),
+                    then_body: vec![tagged("x", 2), ret(unit())],
+                    else_body: vec![],
+                },
+            ],
+            21,
+        ),
+        // And when a jump out of a loop by its label leaves them.
+        (
+            "shadowed_exit",
+            vec![
+                tagged("x", 1),
+                Statement::While {
+                    condition: less(int(0, 32), int(1, 32)),
+                    body: vec![
+                        tagged("x", 2),
+                        Statement::While {
+                            condition: less(int(0, 32), int(1, 32)),
+                            body: vec![
+                                tagged("x", 3),
+                                bind("y", I32, int(0, 32)),
+                                Statement::Break {
+                                    label: Some("outer".into()),
+                                },
+                            ],
+                            label: None,
+                        },
+                    ],
+                    label: Some("outer".into()),
+                },
+                tagged("y", 4),
+            ],
+            3241,
+        ),
+        // A variable whose type is not stated holds what its value
+        // gives, called by name or through an address.
+        (
+            "unstated",
+            vec![
+                Statement::Let {
+                    name: "a".into(),
+                    value_type: None,
+                    value: call("tag_new", vec![int(1, 32)]),
+                    span: Span::EMPTY,
+                },
+                Statement::Let {
+                    name: "b".into(),
+                    value_type: None,
+                    value: e(ExpressionKind::CallAddress {
+                        address: Box::new(e(ExpressionKind::FunctionAddress {
+                            name: "tag_new".into(),
+                        })),
+                        arguments: vec![int(2, 32)],
+                        return_type: ValueType::Aggregate(TypeId(0)),
+                    }),
+                    span: Span::EMPTY,
+                },
+            ],
+            21,
+        ),
+    ];
+    for (case, body, expected) in cases {
+        let program = with_a_finalizer(body);
+        // Simplifying leaves a variable that is only ended where it is.
+        let mut simplified = program.clone();
+        simplified.simplify();
+        simplified
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks simplified: {e:?}"));
+        assert_eq!(evaluated(&simplified), expected, "{case} simplified");
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        assert_eq!(evaluated(&program), expected, "{case}");
+        let (status, main) = compiled(&program, &format!("finalizer_{case}"));
+        assert_eq!(
+            i128::from(status),
+            expected.rem_euclid(256),
+            "{case}: {main}"
+        );
+        for expected in [
+            "pub struct tag { pub id : i32 } impl tag {",
+            "fn new ( mut id : i32 ) -> tag",
+            "impl Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }",
+        ] {
+            assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+        }
+        assert!(!main.contains("derive"), "{main}");
+    }
+}
+
+/// A change made to a program before it is checked.
+type Change = Box<dyn Fn(&mut Program)>;
+
+/// A value with a finalizer is held by a variable of a function from
+/// where it is made: it is not copied, moved, made for nothing, kept in
+/// a part of another value or a global, or held where a jump to a label
+/// could pass its end.
+#[test]
+fn a_value_with_a_finalizer_has_one_place() {
+    let tag = ValueType::Aggregate(TypeId(0));
+    let refused = |change: &dyn Fn(&mut Program)| {
+        let mut program = with_a_finalizer(vec![tagged("a", 1)]);
+        change(&mut program);
+        let errors = program.check().expect_err("refused");
+        errors
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let body = |statements: Vec<Statement>| {
+        move |p: &mut Program| p.functions[2].body = statements.clone()
+    };
+    let made = "a value with a finalizer is made where a variable";
+    let part = "a record with a finalizer is held by a variable";
+    let cases: Vec<(Change, &str)> = vec![
+        // Made and held by nothing.
+        (
+            Box::new(body(vec![Statement::Evaluate {
+                value: call("tag_new", vec![int(1, 32)]),
+            }])),
+            made,
+        ),
+        // Copied.
+        (
+            Box::new(body(vec![tagged("a", 1), bind("b", tag, name("a"))])),
+            "an owner is not copied",
+        ),
+        // Moved.
+        (
+            Box::new(body(vec![
+                tagged("a", 1),
+                bind(
+                    "b",
+                    tag,
+                    e(ExpressionKind::Move {
+                        place: Place {
+                            root: "a".into(),
+                            path: vec![],
+                        },
+                    }),
+                ),
+            ])),
+            made,
+        ),
+        // Held by the top level, which no function ends.
+        (
+            Box::new(|p: &mut Program| p.body = vec![tagged("a", 1)]),
+            made,
+        ),
+        // A part of another record.
+        (
+            Box::new(|p: &mut Program| {
+                p.types.push(TypeDefinition::Record {
+                    name: "pair".into(),
+                    fields: vec![Field {
+                        name: "first".into(),
+                        value_type: ValueType::Aggregate(TypeId(0)),
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                })
+            }),
+            part,
+        ),
+        // A parameter.
+        (
+            Box::new(|p: &mut Program| {
+                p.functions.push(function(
+                    "takes",
+                    &[("t", ValueType::Aggregate(TypeId(0)))],
+                    ValueType::Unit,
+                    vec![],
+                ))
+            }),
+            part,
+        ),
+        // Where a jump could pass its end.
+        (
+            Box::new(body(vec![
+                tagged("a", 1),
+                Statement::Label {
+                    name: "again".into(),
+                },
+            ])),
+            "a function with a jump to a label holds no value with a finalizer",
+        ),
+        // Two finalizers.
+        (
+            Box::new(|p: &mut Program| {
+                let mut second = p.functions[1].clone();
+                second.name = "tag_end_again".into();
+                p.functions.push(second);
+                p.members
+                    .push(member("tag_end_again", "again", MemberRole::Finalizer));
+            }),
+            "a record has one finalizer",
+        ),
+    ];
+    for (change, expected) in cases {
+        let errors = refused(&*change);
+        assert!(errors.contains(expected), "`{expected}` not in: {errors}");
+    }
+}
+
+/// What is outside every function is written with no function's names
+/// in scope: a global whose value is the address of another is that
+/// global's address, though the last function written has a parameter
+/// of the same name.
+#[test]
+fn a_global_is_not_hidden_by_the_last_function_s_parameter() {
+    let global = |n: &str, value_type, value| Global {
+        name: n.into(),
+        value_type,
+        value,
+        span: Span::EMPTY,
+        constant: false,
+    };
+    let program = Program {
+        globals: vec![
+            global("g", I32, int(20, 32)),
+            global("at", POINTER, address("g")),
+        ],
+        functions: vec![
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(add(
+                    load(I32, name("at")),
+                    call("last", vec![int(7, 32)]),
+                ))],
+            ),
+            function("last", &[("g", I32)], I32, vec![ret(name("g"))]),
+        ],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "global_scope");
+    assert_eq!(status, 27, "{main}");
+}
+
+/// A function given another name has it wherever its address is held:
+/// in a global, and in a part of one.
+#[test]
+fn a_renamed_function_is_renamed_where_a_global_holds_its_address() {
+    let holder = ValueType::Aggregate(TypeId(0));
+    let global = |n: &str, value_type, value| Global {
+        name: n.into(),
+        value_type,
+        value,
+        span: Span::EMPTY,
+        constant: false,
+    };
+    let of = |n: &str| e(ExpressionKind::FunctionAddress { name: n.into() });
+    let through = |address: Expression| {
+        e(ExpressionKind::CallAddress {
+            address: Box::new(address),
+            arguments: vec![int(9, 32)],
+            return_type: I32,
+        })
+    };
+    let mut program = Program {
+        globals: vec![
+            global("direct", POINTER, of("triple")),
+            global(
+                "held",
+                holder,
+                e(ExpressionKind::Record {
+                    value_type: holder,
+                    fields: vec![("count".into(), int(0, 32)), ("call".into(), of("triple"))],
+                }),
+            ),
+        ],
+        functions: vec![
+            function(
+                "triple",
+                &[("n", I32)],
+                I32,
+                vec![ret(binary(BinaryOp::Multiply, name("n"), int(3, 32)))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(binary(
+                    BinaryOp::Subtract,
+                    add(
+                        through(name("direct")),
+                        through(e(ExpressionKind::Field {
+                            value: Box::new(name("held")),
+                            field: "call".into(),
+                        })),
+                    ),
+                    call("triple", vec![int(9, 32)]),
+                ))],
+            ),
+        ],
+        types: vec![TypeDefinition::Record {
+            name: "holder".into(),
+            fields: vec![
+                Field {
+                    name: "count".into(),
+                    value_type: I32,
+                },
+                Field {
+                    name: "call".into(),
+                    value_type: POINTER,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    program.rename_function("triple", "thrice");
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks renamed: {e:?}"));
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "renamed_in_globals");
+    assert_eq!(status, 27, "{main}");
+    assert!(!main.contains("triple"), "{main}");
+}
+
+/// The name an address is bound to is the name of nothing else: not of
+/// a function the program defines.
+#[test]
+fn a_bound_address_has_no_function_s_name() {
+    let (mut program, _) = with_addresses();
+    program
+        .functions
+        .insert(0, function("at__1", &[], I32, vec![ret(int(0, 32))]));
+    let run = program.functions.last_mut().unwrap();
+    // `swap(pu, pv)` with the address of `u` taken where it is passed.
+    for statement in &mut run.body {
+        if let Statement::Evaluate { value } = statement
+            && let ExpressionKind::Call {
+                function,
+                arguments,
+            } = &mut value.kind
+            && function == "swap"
+        {
+            arguments[0] = address("u");
+        }
+    }
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    program.bind_addresses();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks with its addresses bound: {e:?}"));
+    assert_eq!(evaluated(&program), 27);
+}
+
+/// A frontend that takes an address where it uses it (`bump(&x, 3)`,
+/// `*(&u)`) has each bound to a name of its own first
+/// ([`Program::bind_addresses`]): the program gives what it gave, and
+/// the references are found as they are for one that binds them itself.
+/// A function is given another name wherever it is named.
+#[test]
+fn addresses_taken_where_they_are_used_are_bound_first() {
+    let (mut program, claims) = with_addresses();
+    // `run`, with each pointer variable's address written where the
+    // variable was used.
+    let run = program.functions.last_mut().unwrap();
+    let mut addresses = std::collections::HashMap::new();
+    run.body.retain(|statement| match statement {
+        Statement::Let { name, value, .. } if matches!(value.kind, ExpressionKind::Address(_)) => {
+            addresses.insert(name.clone(), value.clone());
+            false
+        }
+        _ => true,
+    });
+    fn inline(e: &mut Expression, addresses: &std::collections::HashMap<String, Expression>) {
+        if let ExpressionKind::Name(n) = &e.kind
+            && let Some(address) = addresses.get(n)
+        {
+            *e = address.clone();
+            return;
+        }
+        match &mut e.kind {
+            ExpressionKind::Call { arguments, .. } => {
+                arguments.iter_mut().for_each(|a| inline(a, addresses))
+            }
+            ExpressionKind::Binary { left, right, .. } => {
+                inline(left, addresses);
+                inline(right, addresses);
+            }
+            ExpressionKind::Convert { value, .. } | ExpressionKind::Load { address: value, .. } => {
+                inline(value, addresses)
+            }
+            _ => {}
+        }
+    }
+    for statement in &mut run.body {
+        match statement {
+            Statement::Evaluate { value } | Statement::Return { value } => {
+                inline(value, &addresses)
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(addresses.len(), 3);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+
+    // As it is, no address is followed: nothing becomes a reference.
+    let mut unbound = program.clone();
+    let fallbacks = infer(&mut unbound, &claims);
+    assert!(!fallbacks.is_empty());
+    let (_, main) = compiled(&unbound, "addresses_unbound");
+    assert!(main.contains("unsafe fn bump ( mut p : * mut u8"), "{main}");
+
+    program.bind_addresses();
+    program.check().expect("checks with its addresses bound");
+    assert_eq!(evaluated(&program), 27);
+    program.rename_function("bump", "raise");
+    let mut claims = claims;
+    let targets = claims.targets.remove("bump").unwrap();
+    claims.targets.insert("raise".into(), targets);
+    assert_eq!(infer(&mut program, &claims), vec![]);
+    program.check().expect("checks with references");
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "addresses_bound");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "fn raise ( mut p : & mut pair , mut k : i32 )",
+        "raise ( & mut x , 3i32 ) ;",
+        "swap ( & mut u , & mut v ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
