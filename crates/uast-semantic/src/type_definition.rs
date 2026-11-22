@@ -82,4 +82,25 @@ pub enum TypeDefinition {
         #[serde(default)]
         utf8: bool,
     },
+    /// A set of methods a value may be called by whatever record it is
+    /// of: the intent of an interface in Go, Java, C# or Kotlin, a
+    /// protocol in Swift or Objective-C, a trait in Rust, and a C++ class
+    /// of virtual functions. No variable holds an interface; it is the
+    /// `target` of an [`Access`](Self::Access), and a reference to that
+    /// access reaches one value of some record that implements the
+    /// interface ([`Program::implementations`](crate::Program::implementations)).
+    /// Which record is a matter of the reference and not of its type.
+    /// Such a reference is made by a [`Borrow`](crate::ExpressionKind::Borrow)
+    /// of a value of a record that implements the interface, or of the
+    /// target of another reference to it. All that is done with it is to
+    /// call the interface's methods, each by its
+    /// [`function`](crate::InterfaceMethod::function), which runs the
+    /// implementing function of the record the reference was borrowed
+    /// from; to lend it on; and to compare it with the zero of its type
+    /// when it may reach nothing.
+    Interface {
+        name: String,
+        methods: Vec<crate::InterfaceMethod>,
+        span: Span,
+    },
 }

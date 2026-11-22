@@ -19,6 +19,7 @@ use uast_semantic::{
 
 mod addressed;
 mod aggregates;
+mod interfaces;
 mod lowerer;
 mod members;
 mod position_file;
@@ -540,6 +541,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     lowerer.receiver = None;
     let mut items = vec![allow_attribute()];
     items.extend(lowerer.type_items(&mut members)?);
+    items.extend(lowerer.interface_items()?);
     items.extend(lowerer.global_items()?);
     items.extend(lowerer.declaration_items()?);
     items.extend(functions);

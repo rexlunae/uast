@@ -1,0 +1,556 @@
+//! Interfaces (`uast_semantic::TypeDefinition::Interface`): a program
+//! that calls methods through references to an interface gives the same
+//! in the evaluator and compiled as the Rust it is written out as, where
+//! the interface is a `trait`, each implementation an `impl` of it, and
+//! a reference to it `&dyn`.
+use std::collections::HashSet;
+use std::{fs, path::Path, process::Command};
+use uast_core::Span;
+use uast_semantic::*;
+
+const I32: ValueType = ValueType::Fixed {
+    bits: 32,
+    signedness: Signedness::Signed,
+};
+const SHAPE: ValueType = ValueType::Aggregate(TypeId(0));
+const SQUARE: ValueType = ValueType::Aggregate(TypeId(1));
+const RECT: ValueType = ValueType::Aggregate(TypeId(2));
+/// `&dyn shape` and `&mut dyn shape`.
+const READS: ValueType = ValueType::Reference(TypeId(3));
+const WRITES: ValueType = ValueType::Reference(TypeId(4));
+const SQUARE_READS: ValueType = ValueType::Reference(TypeId(5));
+const SQUARE_WRITES: ValueType = ValueType::Reference(TypeId(6));
+const RECT_READS: ValueType = ValueType::Reference(TypeId(7));
+const RECT_WRITES: ValueType = ValueType::Reference(TypeId(8));
+
+fn e(kind: ExpressionKind) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+fn int(value: i64) -> Expression {
+    e(ExpressionKind::Literal(Literal::Fixed {
+        value: value.to_string(),
+        bits: 32,
+        signedness: Signedness::Signed,
+    }))
+}
+fn name(n: &str) -> Expression {
+    e(ExpressionKind::Name(n.into()))
+}
+fn binary(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    e(ExpressionKind::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+fn add(left: Expression, right: Expression) -> Expression {
+    binary(BinaryOp::Add, left, right)
+}
+fn call(function: &str, arguments: Vec<Expression>) -> Expression {
+    e(ExpressionKind::Call {
+        function: function.into(),
+        arguments,
+    })
+}
+fn bind(n: &str, ty: ValueType, value: Expression) -> Statement {
+    Statement::Let {
+        name: n.into(),
+        value_type: Some(ty),
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn ret(value: Expression) -> Statement {
+    Statement::Return { value }
+}
+fn parameters(of: &[(&str, ValueType)]) -> Vec<Parameter> {
+    of.iter()
+        .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
+        .collect()
+}
+fn function(
+    n: &str,
+    of: &[(&str, ValueType)],
+    returns: ValueType,
+    body: Vec<Statement>,
+) -> Function {
+    Function {
+        name: n.into(),
+        parameters: parameters(of),
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    }
+}
+/// A borrow of the variable `root`, or of what it reaches.
+fn lend(root: &str, path: Vec<Projection>, value_type: ValueType) -> Expression {
+    e(ExpressionKind::Borrow {
+        place: Place {
+            root: root.into(),
+            path,
+        },
+        value_type,
+    })
+}
+/// The field `field` of the record the reference `root` reaches.
+fn reached(root: &str, field: &str) -> Expression {
+    e(ExpressionKind::Field {
+        value: Box::new(e(ExpressionKind::Target {
+            reference: Box::new(name(root)),
+        })),
+        field: field.into(),
+    })
+}
+fn set(root: &str, field: &str, value: Expression) -> Statement {
+    Statement::Set {
+        place: Place {
+            root: root.into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn record(n: &str, fields: &[&str]) -> TypeDefinition {
+    TypeDefinition::Record {
+        name: n.into(),
+        fields: fields
+            .iter()
+            .map(|f| Field {
+                name: (*f).into(),
+                value_type: I32,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    }
+}
+fn access(target: ValueType, mutable: bool) -> TypeDefinition {
+    TypeDefinition::Access {
+        target,
+        hold: Hold::Borrowed { mutable },
+        nullable: false,
+    }
+}
+fn made(ty: ValueType, fields: &[(&str, i64)]) -> Expression {
+    e(ExpressionKind::Record {
+        value_type: ty,
+        fields: fields.iter().map(|(f, v)| ((*f).into(), int(*v))).collect(),
+    })
+}
+
+/// A program with an interface `shape` (`area`, which reads, and
+/// `grow`, which writes) that the records `square` and `rect`
+/// implement, as a frontend whose language has interfaces (Go, Java,
+/// Swift, Rust, C++ with virtual functions) states them. `run` gives 27.
+fn with_shapes() -> Program {
+    let method = |n: &str, function: &str, of: &[(&str, ValueType)], returns| InterfaceMethod {
+        name: n.into(),
+        function: function.into(),
+        parameters: parameters(of),
+        return_type: returns,
+    };
+    let member = |of: u32, function: &str, n: &str| Member {
+        of: TypeId(of),
+        function: function.into(),
+        name: n.into(),
+        role: MemberRole::Method,
+    };
+    Program {
+        types: vec![
+            TypeDefinition::Interface {
+                name: "shape".into(),
+                methods: vec![
+                    method("area", "shape_area", &[("s", READS)], I32),
+                    method(
+                        "grow",
+                        "shape_grow",
+                        &[("s", WRITES), ("by", I32)],
+                        ValueType::Unit,
+                    ),
+                ],
+                span: Span::EMPTY,
+            },
+            record("square", &["side"]),
+            record("rect", &["w", "h"]),
+            access(SHAPE, false),
+            access(SHAPE, true),
+            access(SQUARE, false),
+            access(SQUARE, true),
+            access(RECT, false),
+            access(RECT, true),
+        ],
+        functions: vec![
+            function(
+                "square_area",
+                &[("q", SQUARE_READS)],
+                I32,
+                vec![ret(binary(
+                    BinaryOp::Multiply,
+                    reached("q", "side"),
+                    reached("q", "side"),
+                ))],
+            ),
+            function(
+                "square_grow",
+                &[("q", SQUARE_WRITES), ("by", I32)],
+                ValueType::Unit,
+                vec![set("q", "side", add(reached("q", "side"), name("by")))],
+            ),
+            function(
+                "rect_area",
+                &[("r", RECT_READS)],
+                I32,
+                vec![ret(binary(
+                    BinaryOp::Multiply,
+                    reached("r", "w"),
+                    reached("r", "h"),
+                ))],
+            ),
+            function(
+                "rect_grow",
+                &[("r", RECT_WRITES), ("by", I32)],
+                ValueType::Unit,
+                vec![set("r", "w", add(reached("r", "w"), name("by")))],
+            ),
+            // Which record each reaches is not known here.
+            function(
+                "total",
+                &[("a", READS), ("b", READS)],
+                I32,
+                vec![ret(add(
+                    call("shape_area", vec![name("a")]),
+                    call("shape_area", vec![name("b")]),
+                ))],
+            ),
+            // Writes through the interface, then lends it on to read.
+            function(
+                "grown",
+                &[("s", WRITES), ("by", I32)],
+                I32,
+                vec![
+                    Statement::Evaluate {
+                        value: call(
+                            "shape_grow",
+                            vec![lend("s", vec![Projection::Target], WRITES), name("by")],
+                        ),
+                    },
+                    ret(call(
+                        "shape_area",
+                        vec![lend("s", vec![Projection::Target], READS)],
+                    )),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("q", SQUARE, made(SQUARE, &[("side", 3)])),
+                    bind("r", RECT, made(RECT, &[("w", 2), ("h", 5)])),
+                    // 16
+                    bind(
+                        "g",
+                        I32,
+                        call("grown", vec![lend("q", vec![], WRITES), int(1)]),
+                    ),
+                    // 16 + 10
+                    bind(
+                        "t",
+                        I32,
+                        call(
+                            "total",
+                            vec![lend("q", vec![], READS), lend("r", vec![], READS)],
+                        ),
+                    ),
+                    // A reference kept in a variable.
+                    bind("kept", READS, lend("r", vec![], READS)),
+                    // 10, twice
+                    bind("d", I32, call("shape_area", vec![lend("r", vec![], READS)])),
+                    bind("k", I32, call("shape_area", vec![name("kept")])),
+                    ret(binary(
+                        BinaryOp::Subtract,
+                        add(add(name("g"), name("t")), add(name("d"), name("k"))),
+                        int(35),
+                    )),
+                ],
+            ),
+        ],
+        members: vec![
+            member(1, "square_area", "area"),
+            member(1, "square_grow", "grow"),
+            member(2, "rect_area", "area"),
+        ],
+        implementations: vec![
+            Implementation {
+                interface: TypeId(0),
+                of: TypeId(1),
+                functions: vec!["square_area".into(), "square_grow".into()],
+            },
+            Implementation {
+                interface: TypeId(0),
+                of: TypeId(2),
+                functions: vec!["rect_area".into(), "rect_grow".into()],
+            },
+        ],
+        ..Program::default()
+    }
+}
+
+/// What `run` gives when the evaluator runs `program`.
+fn evaluated(program: &Program) -> i128 {
+    let mut program = program.clone();
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: call("run", vec![]),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .unwrap_or_else(|e| panic!("runs: {:?}", e.value));
+    let uast_eval::Value::Map(map) = module else {
+        panic!("a module");
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => n,
+        other => panic!("run gave {other:?}"),
+    }
+}
+
+/// Compiles `program` to a Rust binary whose exit status is what `run`
+/// gives; returns that status and the program's source, its tokens
+/// separated by single spaces.
+fn compiled(program: &Program, package: &str) -> (i32, String) {
+    let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), package)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let files = uast_rustgen::render_crate(&tree).unwrap_or_else(|e| panic!("{e}"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-rustgen-interfaces")
+        .join(package);
+    let _ = fs::remove_dir_all(&dir);
+    let mut main = String::new();
+    for (path, contents) in &files {
+        let target = dir.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        if path == "src/main.rs" {
+            main = contents.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        fs::write(target, contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    let status = output
+        .status
+        .code()
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    (status, main)
+}
+
+/// An interface is a `trait`, each record that implements it has an
+/// `impl` whose methods call the functions the program names, a
+/// reference to the interface is `&dyn`, and a call of a method runs
+/// the function of the record the reference was borrowed from: in the
+/// evaluator and in the Rust.
+#[test]
+fn an_interface_is_a_trait_called_through_dyn() {
+    let program = with_shapes();
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "shapes");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "pub trait shape { fn area ( & self ) -> i32 ; fn grow ( & mut self , by : i32 ) ; }",
+        "impl shape for square { fn area ( & self ) -> i32 { square :: area ( self ) } \
+         fn grow ( & mut self , by : i32 ) { square :: grow ( self , by ) } }",
+        // A function that is no member of its record is called as it is.
+        "impl shape for rect { fn area ( & self ) -> i32 { rect :: area ( self ) } \
+         fn grow ( & mut self , by : i32 ) { rect_grow ( self , by ) } }",
+        "fn total ( mut a : & dyn shape , mut b : & dyn shape ) -> i32 { \
+         return a . area ( ) . wrapping_add ( b . area ( ) ) ; }",
+        "fn grown ( mut s : & mut dyn shape , mut by : i32 ) -> i32 { \
+         s . grow ( by ) ; return s . area ( ) ; }",
+        "grown ( & mut q , 1i32 )",
+        "total ( & q , & r )",
+        "let mut kept : & dyn shape = & r ;",
+        // The record is known where the value is borrowed.
+        "let mut d : i32 = r . area ( ) ;",
+        "let mut k : i32 = kept . area ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe {"), "{main}");
+}
+
+/// What is stated of an interface is checked.
+#[test]
+fn interfaces_are_held_to_what_is_stated() {
+    let refused = |change: &dyn Fn(&mut Program)| {
+        let mut program = with_shapes();
+        change(&mut program);
+        let errors = program.check().expect_err("refused");
+        errors
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let body = |function: usize, statements: Vec<Statement>| {
+        move |p: &mut Program| p.functions[function].body = statements.clone()
+    };
+    type Change = Box<dyn Fn(&mut Program)>;
+    let cases: Vec<(Change, &str)> = vec![
+        // A record that does not implement the interface is not lent as it.
+        (
+            Box::new(|p: &mut Program| {
+                p.implementations.pop();
+            }),
+            "borrows a",
+        ),
+        // An implementation names a function for each method.
+        (
+            Box::new(|p: &mut Program| {
+                p.implementations[0].functions.pop();
+            }),
+            "names a function for each method",
+        ),
+        // Whose signature is the method's: `rect_area` takes a `rect`.
+        (
+            Box::new(|p: &mut Program| p.implementations[0].functions[0] = "rect_area".into()),
+            "implements \"area\" of \"shape\"",
+        ),
+        // One that writes does not implement a method that only reads.
+        (
+            Box::new(|p: &mut Program| {
+                p.functions[0].parameters[0].value_type = SQUARE_WRITES;
+            }),
+            "implements \"area\" of \"shape\"",
+        ),
+        // A record implements an interface once.
+        (
+            Box::new(|p: &mut Program| {
+                let again = p.implementations[0].clone();
+                p.implementations.push(again);
+            }),
+            "more than once",
+        ),
+        // A method is called by a name of its own.
+        (
+            Box::new(|p: &mut Program| {
+                let TypeDefinition::Interface { methods, .. } = &mut p.types[0] else {
+                    unreachable!()
+                };
+                methods[0].function = "total".into();
+            }),
+            "duplicate function name",
+        ),
+        // No variable holds an interface.
+        (
+            Box::new(body(
+                4,
+                vec![
+                    bind(
+                        "v",
+                        SHAPE,
+                        e(ExpressionKind::Target {
+                            reference: Box::new(name("a")),
+                        }),
+                    ),
+                    ret(int(0)),
+                ],
+            )),
+            "is not a defined record or array",
+        ),
+        // Its target is not read.
+        (
+            Box::new(body(
+                4,
+                vec![
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Target {
+                            reference: Box::new(name("a")),
+                        }),
+                    },
+                    ret(int(0)),
+                ],
+            )),
+            "is lent, and nothing else",
+        ),
+        // Nor its address taken.
+        (
+            Box::new(body(
+                4,
+                vec![
+                    bind(
+                        "p",
+                        ValueType::Pointer,
+                        e(ExpressionKind::Address(Place {
+                            root: "a".into(),
+                            path: vec![Projection::Target],
+                        })),
+                    ),
+                    ret(int(0)),
+                ],
+            )),
+            "is lent, and nothing else",
+        ),
+        // A method has no address.
+        (
+            Box::new(body(
+                4,
+                vec![
+                    bind(
+                        "p",
+                        ValueType::Pointer,
+                        e(ExpressionKind::FunctionAddress {
+                            name: "shape_area".into(),
+                        }),
+                    ),
+                    ret(int(0)),
+                ],
+            )),
+            "has no address",
+        ),
+        // A reference that only reads is not lent on to write.
+        (
+            Box::new(body(
+                4,
+                vec![
+                    Statement::Evaluate {
+                        value: call(
+                            "shape_grow",
+                            vec![lend("a", vec![Projection::Target], WRITES), int(1)],
+                        ),
+                    },
+                    ret(int(0)),
+                ],
+            )),
+            "borrows to write through a reference that only reads",
+        ),
+        // An interface is not owned.
+        (
+            Box::new(|p: &mut Program| {
+                p.types.push(TypeDefinition::Access {
+                    target: SHAPE,
+                    hold: Hold::Owned,
+                    nullable: false,
+                });
+            }),
+            "owns an interface",
+        ),
+    ];
+    for (change, expected) in cases {
+        let errors = refused(&*change);
+        assert!(errors.contains(expected), "`{expected}` not in: {errors}");
+    }
+}

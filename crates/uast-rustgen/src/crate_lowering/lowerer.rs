@@ -259,7 +259,7 @@ impl<'a> Lowerer<'a> {
     /// An argument of a call. A reference that may be null and writes
     /// (`Option<&mut T>`) is lent again, not moved, so that the caller can
     /// use it after the call.
-    fn argument(&self, e: &Expression) -> Result<S> {
+    pub(crate) fn argument(&self, e: &Expression) -> Result<S> {
         let value = self.expression(e)?;
         if let K::Name(_) = &e.kind
             && let Some((_, uast_semantic::Hold::Borrowed { mutable: true }, true)) =
@@ -331,6 +331,9 @@ impl<'a> Lowerer<'a> {
             K::CallAddress { return_type, .. } => *return_type,
             K::Call { function, .. } => match self.signatures.get(function.as_str()) {
                 Some(f) => f.return_type,
+                None if let Some((_, method)) = self.interface_method(function) => {
+                    method.return_type
+                }
                 None => {
                     self.declared
                         .get(function.as_str())
@@ -799,6 +802,12 @@ impl<'a> Lowerer<'a> {
                 arguments: args,
                 return_type,
             } => self.call_address(address, args, *return_type)?,
+            K::Call {
+                function,
+                arguments: args,
+            } if let Some((interface, method)) = self.interface_method(function) => {
+                self.dispatch(interface, method, args)?
+            }
             K::Call {
                 function,
                 arguments: args,

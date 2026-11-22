@@ -1,4 +1,4 @@
-use crate::{MemoryRole, TextEncodings, TypeId, ValueType};
+use crate::{Dispatcher, MemoryRole, Tagged, TextEncodings, TypeId, ValueType};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,4 +36,15 @@ pub struct Claims {
     /// bytes, for all of it or for a function or parameter by name.
     #[serde(default)]
     pub text: TextEncodings,
+    /// The functions that are methods of an interface written out, by
+    /// name: each reads the number its first argument's record holds
+    /// ([`tagged`](Self::tagged)) and calls the function that is the
+    /// method for that record. A lowering that wrote its own dispatch
+    /// states them, so that a call of one can be a call of the method.
+    #[serde(default)]
+    pub dispatchers: BTreeMap<String, Dispatcher>,
+    /// The records that implement an interface and say so in each of
+    /// their values, by a number in their first field.
+    #[serde(default)]
+    pub tagged: BTreeMap<TypeId, Tagged>,
 }

@@ -116,7 +116,12 @@ impl Scanner<'_> {
             }
             let target = claimed
                 .and_then(|targets| targets.get(index).copied().flatten())
-                .filter(|target| self.program.layout(*target).is_some());
+                // An interface is reached too, though it has no bytes
+                // of its own.
+                .filter(|target| {
+                    self.program.layout(*target).is_some()
+                        || self.program.interface(*target).is_some()
+                });
             let dead = if self.facts.dynamic {
                 Some(FallbackReason::Escapes)
             } else if target.is_none() {
@@ -340,7 +345,12 @@ impl Scanner<'_> {
                 .get(&place.root)
                 .filter(|_| self.facts.bound_once(&place.root))
                 .and_then(|root| place_type(self.program, *root, &place.path))
-                .filter(|target| self.program.layout(*target).is_some());
+                // An interface is reached too, though it has no bytes
+                // of its own.
+                .filter(|target| {
+                    self.program.layout(*target).is_some()
+                        || self.program.interface(*target).is_some()
+                });
             let base = self
                 .facts
                 .types

@@ -29,9 +29,50 @@ pub struct Program {
     /// its constructors and its finalizer.
     #[serde(default)]
     pub members: Vec<crate::Member>,
+    /// The records that implement an
+    /// [`Interface`](TypeDefinition::Interface), each with the function
+    /// that is each method for it.
+    #[serde(default)]
+    pub implementations: Vec<crate::Implementation>,
 }
 
 impl Program {
+    /// The interface `ty` is, with its methods.
+    pub fn interface(&self, ty: ValueType) -> Option<&[crate::InterfaceMethod]> {
+        match ty {
+            ValueType::Aggregate(id) => match self.definition(id)? {
+                TypeDefinition::Interface { methods, .. } => Some(methods),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The interface method called by the name `function`: its
+    /// interface, and where it is among the interface's methods.
+    pub fn interface_method(&self, function: &str) -> Option<(crate::TypeId, usize)> {
+        self.types.iter().enumerate().find_map(|(id, definition)| {
+            let TypeDefinition::Interface { methods, .. } = definition else {
+                return None;
+            };
+            let at = methods.iter().position(|m| m.function == function)?;
+            Some((crate::TypeId(id as u32), at))
+        })
+    }
+
+    /// The implementation of the interface `interface` for the record
+    /// `of`, and where it is among the program's implementations.
+    pub fn implementation(
+        &self,
+        interface: crate::TypeId,
+        of: crate::TypeId,
+    ) -> Option<(usize, &crate::Implementation)> {
+        self.implementations
+            .iter()
+            .enumerate()
+            .find(|(_, i)| i.interface == interface && i.of == of)
+    }
+
     /// The finalizer of the record `of`, when it has one.
     pub fn finalizer(&self, of: crate::TypeId) -> Option<&crate::Member> {
         self.members
@@ -196,8 +237,10 @@ impl Program {
                     TypeDefinition::Object { .. }
                     | TypeDefinition::List { .. }
                     | TypeDefinition::Access { .. }
-                    // How many elements a run has is not in its type.
-                    | TypeDefinition::Run { .. } => None,
+                    // How many elements a run has is not in its type, nor
+                    // which record implements an interface.
+                    | TypeDefinition::Run { .. }
+                    | TypeDefinition::Interface { .. } => None,
                 }
             }
         }

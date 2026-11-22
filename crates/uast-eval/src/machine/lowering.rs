@@ -16,7 +16,8 @@ type Lowered = (Expression, Option<ValueType>, bool);
 /// Rewrites a program's machine constructs into what the evaluator runs:
 /// see [`lower`](super::lower).
 pub(crate) struct Lowering {
-    /// The program's types, for layouts and fields.
+    /// The program's types, for layouts and fields, and which records
+    /// implement its interfaces.
     shape: Program,
     /// What each function the program defines or declares returns.
     returns: HashMap<String, ValueType>,
@@ -82,6 +83,7 @@ impl Lowering {
         Self {
             shape: Program {
                 types: program.types.clone(),
+                implementations: program.implementations.clone(),
                 ..Program::default()
             },
             returns,
@@ -1121,6 +1123,21 @@ impl Lowering {
             }
             // A reference to an access is the address of what it reaches.
             K::Borrow { place, value_type } => match self.place(place, span) {
+                // A value of a record lent as an interface: the
+                // reference holds which implementation it is lent as,
+                // above its address.
+                Some((address, ValueType::Aggregate(of)))
+                    if let Some(ValueType::Aggregate(interface)) =
+                        self.access_target(*value_type)
+                        && interface != of
+                        && let Some((index, _)) = self.shape.implementation(interface, of) =>
+                {
+                    (
+                        add(address, int(super::interfaces::mark(index)), span),
+                        Some(*value_type),
+                        false,
+                    )
+                }
                 Some((address, _)) => (address, Some(*value_type), false),
                 None => (
                     unsupported(

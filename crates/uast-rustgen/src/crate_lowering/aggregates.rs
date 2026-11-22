@@ -36,7 +36,9 @@ impl Names {
         let mut taken_types = HashSet::new();
         for definition in &program.types {
             types.push(match definition {
-                TypeDefinition::Record { name, .. } | TypeDefinition::Object { name, .. } => {
+                TypeDefinition::Record { name, .. }
+                | TypeDefinition::Object { name, .. }
+                | TypeDefinition::Interface { name, .. } => {
                     let mut rust = identifier(name)?;
                     while PRIMITIVES.contains(&rust.as_str()) || !taken_types.insert(rust.clone()) {
                         rust.push('_');
@@ -228,6 +230,7 @@ impl Lowerer<'_> {
                 "array_type",
                 vec![tok("["), self.ty(*element)?.at("element"), tok("]")],
             ),
+            TypeDefinition::Interface { .. } => self.interface_type(id)?,
             TypeDefinition::Object { .. }
             | TypeDefinition::List { .. }
             | TypeDefinition::Access { .. } => {

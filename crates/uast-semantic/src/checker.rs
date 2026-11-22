@@ -27,6 +27,11 @@ struct Checker<'a> {
     /// The value a `Return` gives, until it is checked: a variable that
     /// holds a value with a finalizer is moved out of there.
     given: Option<*const Expression>,
+    /// Whether the place being checked is lent, which the target of a
+    /// reference to an interface may be and nothing else.
+    lent: bool,
+    /// The names interface methods are called by.
+    methods: HashSet<&'a str>,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
@@ -44,6 +49,8 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         reaching: false,
         placed: None,
         given: None,
+        lent: false,
+        methods: HashSet::new(),
     };
     for f in &program.functions {
         if f.name.is_empty()
@@ -93,6 +100,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         }
     }
     c.types();
+    c.implementations();
     // Globals are the outermost scope: every body sees them, and may hide them.
     c.scopes.push(HashMap::new());
     for d in program
@@ -263,6 +271,85 @@ impl<'a> Checker<'a> {
                             &format!(
                                 "type {index} is a run of {element:?} that ends at a zero, which only a fixed integer is"
                             ),
+                        );
+                    }
+                    continue;
+                }
+                TypeDefinition::Interface {
+                    name,
+                    methods,
+                    span,
+                } => {
+                    if name.is_empty() || !records.insert(name.as_str()) {
+                        self.error(
+                            *span,
+                            &format!("empty or duplicate interface name {name:?}"),
+                        );
+                    }
+                    let mut names = HashSet::new();
+                    for method in methods {
+                        if method.name.is_empty() || !names.insert(method.name.as_str()) {
+                            self.error(
+                                *span,
+                                &format!("empty or duplicate method {:?} in {name:?}", method.name),
+                            );
+                        }
+                        let mut parameters = HashSet::new();
+                        for p in &method.parameters {
+                            self.check_type(p.value_type, p.span);
+                            if p.name.is_empty()
+                                || !parameters.insert(p.name.as_str())
+                                || p.default.is_some()
+                                || p.kind != crate::ParameterKind::Positional
+                            {
+                                self.error(
+                                    p.span,
+                                    &format!(
+                                        "empty, duplicate or optional parameter {:?} of a method",
+                                        p.name
+                                    ),
+                                );
+                            }
+                        }
+                        self.check_type(method.return_type, *span);
+                        let receiver = method.parameters.first().is_some_and(|p| {
+                            matches!(p.value_type, ValueType::Reference(id) if matches!(
+                                self.program.definition(id),
+                                Some(TypeDefinition::Access {
+                                    target: ValueType::Aggregate(of),
+                                    hold: Hold::Borrowed { .. },
+                                    nullable: false,
+                                }) if of.0 as usize == index
+                            ))
+                        });
+                        if !receiver {
+                            self.error(
+                                *span,
+                                &format!(
+                                    "method {:?} of {name:?} takes first a borrow of its interface that reaches one",
+                                    method.name
+                                ),
+                            );
+                        }
+                        if method.function.is_empty()
+                            || self
+                                .functions
+                                .insert(&method.function, (&method.parameters, method.return_type))
+                                .is_some()
+                        {
+                            self.error(*span, "empty or duplicate function name");
+                        }
+                        self.methods.insert(&method.function);
+                    }
+                    continue;
+                }
+                TypeDefinition::Access { target, hold, .. }
+                    if self.program.interface(*target).is_some() =>
+                {
+                    if !matches!(hold, Hold::Borrowed { .. }) {
+                        self.error(
+                            Span::EMPTY,
+                            &format!("type {index} owns an interface, which is only borrowed"),
                         );
                     }
                     continue;
@@ -439,6 +526,7 @@ impl<'a> Checker<'a> {
     /// The type of a place, and whether its path goes through a reference, so
     /// it is part of a shared object or list rather than of the variable.
     fn place_reached(&mut self, place: &Place, span: Span) -> Option<(ValueType, bool)> {
+        let lent = std::mem::take(&mut self.lent);
         let mut ty = self.lookup(&place.root, span)?;
         let mut shared = false;
         for step in &place.path {
@@ -448,6 +536,13 @@ impl<'a> Checker<'a> {
                 Projection::Index(index) => self.element(ty, index, span)?,
                 Projection::Target => self.access(ty, span)?.0,
             };
+        }
+        if !lent && self.program.interface(ty).is_some() {
+            self.error(
+                span,
+                "the target of a reference to an interface is lent, and nothing else",
+            );
+            return None;
         }
         Some((ty, shared))
     }
@@ -791,6 +886,98 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Checks that each implementation is of an interface by a record,
+    /// once, and names for each method a function of the program that
+    /// takes a borrow of the record and then what the method takes, and
+    /// gives what it gives.
+    fn implementations(&mut self) {
+        let program = self.program;
+        let mut seen = HashSet::new();
+        for implementation in &program.implementations {
+            let Some(TypeDefinition::Interface { name, methods, .. }) =
+                program.definition(implementation.interface)
+            else {
+                self.error(Span::EMPTY, "an implementation is of an interface");
+                continue;
+            };
+            if !matches!(
+                program.definition(implementation.of),
+                Some(TypeDefinition::Record { .. })
+            ) {
+                self.error(
+                    Span::EMPTY,
+                    &format!("{name:?} is implemented by what is not a record"),
+                );
+                continue;
+            }
+            if !seen.insert((implementation.interface, implementation.of)) {
+                self.error(
+                    Span::EMPTY,
+                    &format!("a record implements {name:?} more than once"),
+                );
+            }
+            if implementation.functions.len() != methods.len() {
+                self.error(
+                    Span::EMPTY,
+                    &format!("an implementation of {name:?} names a function for each method"),
+                );
+                continue;
+            }
+            for (method, function) in methods.iter().zip(&implementation.functions) {
+                let Some(f) = program.functions.iter().find(|f| f.name == *function) else {
+                    self.error(
+                        Span::EMPTY,
+                        &format!(
+                            "{function:?}, which implements {name:?}, is no function of the program"
+                        ),
+                    );
+                    continue;
+                };
+                // Whether a borrow writes, for one that always reaches
+                // a value of `target`.
+                let borrow = |ty: ValueType, target: TypeId| match ty {
+                    ValueType::Reference(id) => match program.definition(id) {
+                        Some(TypeDefinition::Access {
+                            target: ValueType::Aggregate(reached),
+                            hold: Hold::Borrowed { mutable },
+                            nullable: false,
+                        }) if *reached == target => Some(*mutable),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let receiver = match (method.parameters.first(), f.parameters.first()) {
+                    (Some(of), Some(by)) => {
+                        match (
+                            borrow(of.value_type, implementation.interface),
+                            borrow(by.value_type, implementation.of),
+                        ) {
+                            (Some(may), Some(does)) => may || !does,
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
+                let rest = method.parameters.len() == f.parameters.len()
+                    && method
+                        .parameters
+                        .iter()
+                        .zip(&f.parameters)
+                        .skip(1)
+                        .all(|(of, by)| of.value_type == by.value_type);
+                if !receiver || !rest || method.return_type != f.return_type {
+                    self.error(
+                        f.span,
+                        &format!(
+                            "{function:?} implements {:?} of {name:?}: it takes a borrow of its record, which writes only where the method's receiver does, then what the method takes, and gives what it gives",
+                            method.name
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     /// Checks that each member is a function of the program that belongs
     /// to one record, under a name no other member of that record has,
     /// with the parameters and result its role says.
@@ -916,7 +1103,7 @@ impl<'a> Checker<'a> {
                     hold: Hold::Owned,
                     ..
                 } => vec![*target],
-                TypeDefinition::Access { .. } => vec![],
+                TypeDefinition::Access { .. } | TypeDefinition::Interface { .. } => vec![],
             };
             if parts.iter().any(|ty| program.finalized(*ty)) {
                 self.error(Span::EMPTY, part);
@@ -1091,6 +1278,12 @@ impl<'a> Checker<'a> {
                 Some(return_type)
             }
             ExpressionKind::FunctionAddress { name } => {
+                if self.methods.contains(name.as_str()) {
+                    self.error(
+                        expression.span,
+                        &format!("{name:?} is a method of an interface, which has no address"),
+                    );
+                }
                 if !self.functions.contains_key(name.as_str()) {
                     self.error(expression.span, &format!("unknown function {name:?}"));
                 }
@@ -1244,6 +1437,13 @@ impl<'a> Checker<'a> {
                 self.reaching = placed(reference);
                 let ty = self.expression(reference)?;
                 let target = self.access(ty, expression.span)?.0;
+                if self.program.interface(target).is_some() {
+                    self.error(
+                        expression.span,
+                        "the target of a reference to an interface is lent, and nothing else",
+                    );
+                    return None;
+                }
                 self.uncopied(target, reaching, expression.span);
                 if !reaching && self.run(target).is_some() {
                     self.error(
@@ -1333,7 +1533,9 @@ impl<'a> Checker<'a> {
             ExpressionKind::Borrow { place, value_type } => {
                 self.check_type(*value_type, expression.span);
                 let read_only = self.read_only(place);
+                self.lent = true;
                 let ty = self.place(place, expression.span);
+                self.lent = false;
                 if let Some(root) = self.root_type(&place.root)
                     && crate::references::overlaps(self.program, root, &place.path)
                 {
@@ -1367,9 +1569,18 @@ impl<'a> Checker<'a> {
                                     && self.array(ty).is_some_and(|(of, _)| of == element))
                         })
                     });
+                // A value of a record that implements an interface is
+                // lent as the interface.
+                let implements = matches!(
+                    (target, ty),
+                    (ValueType::Aggregate(interface), Some(ValueType::Aggregate(of)))
+                        if self.program.interface(target).is_some()
+                            && self.program.implementation(interface, of).is_some()
+                );
                 if let Some(ty) = ty
                     && ty != target
                     && !several
+                    && !implements
                 {
                     self.error(
                         expression.span,
