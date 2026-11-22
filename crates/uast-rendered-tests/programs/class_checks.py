@@ -2,6 +2,7 @@
 interpreter's own classes and not whatever a program gives those names."""
 import builtins, types
 from collections import namedtuple
+from dataclasses import dataclass
 
 def say(label, f):
     try:
@@ -51,6 +52,30 @@ for name in ("P", "type", "int", "object", "list", "function"):
     say(name + " subclasses", lambda: (issubclass(Child, Record), issubclass(Meta, Record), issubclass(Plain, Record), issubclass(Record, Record), issubclass(Record, tuple), issubclass(Record, object), issubclass(Child, tuple), issubclass(int, Record), issubclass(type, Record)))
     say(name + " instances", lambda: (isinstance(r, Record), isinstance(Child(2), Record), isinstance(5, Record), isinstance(Plain, Record), isinstance(Plain(), Record), isinstance((1,), Record), isinstance(len, Record), isinstance([], Record), isinstance(r, tuple), isinstance(Record, type), isinstance(Child, type)))
     say(name + " type", lambda: (type(Record) is type, type(r) is Record, r.__class__ is Record, Record.__name__))
+
+# Nor does it have what the built-in of its name has. A named tuple called
+# `list` is hashed as a tuple is and has a tuple's methods, so a dataclass
+# takes one as a default where it refuses a list.
+OWN = {"list": list, "dict": dict, "set": set, "bytearray": bytearray, "str": str, "int": int}
+for name in ("P", "list", "dict", "set", "bytearray", "str", "int"):
+    Record = namedtuple(name, "field other")
+    r = Record(1, "a")
+    real = OWN.get(name)
+    def default():
+        @dataclass
+        class Data:
+            r: Record = Record(1, "a")
+        return Data().r == r, Data().r is Data.r
+    say(name + " as a default", default)
+    say(name + " hashed", lambda: (Record.__hash__ is not None, r.__class__.__hash__ is not None, hash(r) == hash((1, "a")), type(r).__hash__ is tuple.__hash__, {r: 1}[r], len({Record: 1, real: 2})))
+    say(name + " members", lambda: (hasattr(Record, "append"), hasattr(Record, "keys"), hasattr(Record, "add"), hasattr(Record, "upper"), hasattr(Record, "count"), hasattr(Record, "index"), hasattr(Record, "_make"), Record._fields))
+    say(name + " through the type", lambda: (Record.count(r, 1), Record.index(r, "a"), Record.__len__(r), Record.__getitem__(r, 1), Record.__contains__(r, "a"), Record.__eq__(r, (1, "a")), Record.__add__(r, (3,)), list(Record.__iter__(r))))
+    say(name + " not the built-in", lambda: real is not None and (Record is real, Record == real, isinstance(r, real), issubclass(Record, real), type(r) == real, isinstance(real(), Record)))
+def refused():
+    @dataclass
+    class Data:
+        r: list = []
+say("a list as a default", refused)
 
 # A class of the program's that is named `object` is its own class.
 real = object

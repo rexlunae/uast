@@ -278,6 +278,18 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Native(n) if n.fields.borrow().get_str(name).is_some() => {
             n.fields.borrow().get_str(name)
         }
+        // A named tuple type has the name its program gave it, which says
+        // nothing of what it is: one called `list` is no list. Beyond its
+        // own members it has a tuple's, and how it is made is its own.
+        Value::Native(n) if crate::library::named_tuples::is_type(n) => match name {
+            "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
+            "__doc__" => Some(Value::None),
+            "__new__" | "__init__" | "__class_getitem__" => None,
+            _ => {
+                let tuple = host.builtins.get_str("tuple")?;
+                member(host, &tuple, name)
+            }
+        },
         Value::Native(n) => match (&*n.name, name) {
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
             ("type", "__new__") => Some(crate::library::helpers::native(
