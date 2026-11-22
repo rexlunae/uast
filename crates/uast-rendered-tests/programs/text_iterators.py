@@ -107,3 +107,125 @@ say("keyword initial", lambda: io.StringIO(initial_value="q\n", newline="\r\n").
 say("print into", lambda: (lambda s: (print("a", "b", file=s), print("c", end="", file=s), s.getvalue())[2])(io.StringIO(newline="\r\n")))
 say("line_buffering", lambda: io.StringIO("a").line_buffering)
 say("writelines", lambda: (lambda s: (s.writelines(["a\n", "b\r\n"]), s.getvalue())[1])(io.StringIO(newline=None)))
+
+# finditer looks for each match when it is asked for it
+def edited(pattern, text, change, pos=0):
+    buf = bytearray(text)
+    it = re.compile(pattern).finditer(buf, pos)
+    first = next(it)
+    change(buf)
+    return first.span(), bytes(first.group()), [(m.span(), bytes(m.group())) for m in it]
+def ahead(buf):
+    buf[2:4] = b"xx"
+def behind(buf):
+    buf[0:2] = b"zz"
+def high(buf):
+    buf[0] = 0x41
+say("finditer edited ahead", lambda: edited(b"a.", b"abacad", ahead))
+say("finditer edited behind", lambda: edited(b"a.", b"abacad", behind))
+say("finditer edited high bytes", lambda: edited(b"a(.)", b"\xe9a1\xe9a2\xe9a3", high, 1))
+def viewed():
+    buf = bytearray(b"a1a2a3")
+    it = re.finditer(b"a.", memoryview(buf))
+    first = next(it).span()
+    buf[2:4] = b"\xff\xfe"
+    return first, [(m.span(), bytes(m.group())) for m in it]
+say("finditer edited view", viewed)
+def left_early():
+    it = re.compile("a").finditer("banana", 2)
+    for m in it:
+        break
+    return m.start(), [m.start() for m in it], next(it, "spent")
+say("finditer left early", left_early)
+say("finditer window", lambda: [m.span() for m in re.compile("a").finditer("banana", 2, 4)])
+say("finditer wide text", lambda: ([m.span() for m in re.finditer("é+", "aéébé")], [m.span() for m in re.finditer("", "é")]))
+say("finditer through map", lambda: [m.span() for m in map(lambda m: m, re.finditer("a", "aa"))])
+say("finditer unpacked", lambda: (lambda a, b: (a.start(), b.start()))(*re.finditer("a", "aa")))
+say("finditer own next", lambda: (lambda it: (it.__next__().start(), it.__iter__() is it, len(tuple(it))))(re.finditer("a", "aaa")))
+def delegated():
+    def each():
+        yield from re.finditer("b", "abba")
+    return [m.start() for m in each()]
+say("finditer yield from", delegated)
+class Index:
+    def __index__(self):
+        return 1
+say("finditer pos by index", lambda: [m.span() for m in re.compile("a").finditer("aaa", Index())])
+say("finditer pos no index", lambda: re.compile("a").finditer("a", "x"))
+say("finditer of no text", lambda: re.finditer("a", 1))
+say("finditer bytes in text", lambda: re.finditer(b"a", "a"))
+
+# a class deriving from StringIO is not asked to write what it is made of
+class Refusing(io.StringIO):
+    def write(self, text):
+        raise RuntimeError("no writes")
+say("subclass write not called", lambda: (Refusing("abc").read(), Refusing("a\r\nb", newline=None).readline()))
+class Counting(io.StringIO):
+    calls = 0
+    def write(self, text):
+        Counting.calls += 1
+        return io.StringIO.write(self, text)
+def counted():
+    f = Counting("abc\n")
+    made = Counting.calls
+    f.seek(0, 2)
+    return made, f.write("d"), Counting.calls, f.getvalue()
+say("subclass write counted", counted)
+
+# the line ends StringIO has met
+def met(nl):
+    f = io.StringIO("a\nb", newline=nl)
+    seen = [f.newlines]
+    f.seek(0, 2)
+    for piece in ("c\rd", "e\r", "\nf", "\r\n"):
+        f.write(piece)
+        seen.append(f.newlines)
+    return seen, f.getvalue()
+for nl in (None, "", "\n", "\r", "\r\n"):
+    say("newlines %r" % (nl,), lambda: [io.StringIO(text, newline=nl).newlines for text in ("abc", "a\nb", "a\rb", "a\r\nb", "a\nb\r\nc\rd", "a\r\n\rb", "a\n\r\nb")])
+    say("newlines %r written" % (nl,), lambda: met(nl))
+say("newlines default", lambda: (io.StringIO("a\r\nb").newlines, io.StringIO().newlines))
+def kept():
+    f = io.StringIO("a\r\nb", newline="")
+    f.truncate(0)
+    f.seek(0)
+    return f.newlines, f.getvalue()
+say("newlines after truncate", kept)
+def closed_newlines():
+    f = io.StringIO("a\r\n", newline=None)
+    f.close()
+    return f.newlines
+say("newlines closed", closed_newlines)
+
+# made again, a stream keeps nothing of how it was made before
+def again(first, second, text="a\rb\nc"):
+    f = io.StringIO("x\r\ny", newline=first)
+    f.__init__(text, newline=second)
+    return f.getvalue(), list(f), f.tell(), f.newlines
+for first, second in (("\r\n", None), (None, "\r\n"), ("", "\n"), ("\n", ""), ("\r", "\n"), ("\r\n", "\n"), ("\r", ""), ("\r\n", "\r")):
+    say("again %r %r" % (first, second), lambda: again(first, second))
+def again_default():
+    f = io.StringIO("x\r\ny", newline="\r\n")
+    f.__init__("a\nb")
+    return f.getvalue(), f.write("\n"), f.getvalue(), list(f)
+say("again default", again_default)
+def again_closed():
+    f = io.StringIO("abc")
+    f.read(2)
+    f.close()
+    f.__init__("def")
+    return f.closed, f.tell(), f.read()
+say("again closed", again_closed)
+def again_bytes():
+    f = io.BytesIO(b"abc")
+    f.read(1)
+    f.__init__(b"defg")
+    return f.tell(), f.read()
+say("again bytes", again_bytes)
+def within():
+    class At:
+        def __eq__(self, other):
+            return other.start() == 1
+    it = re.finditer("a", "aaaa")
+    return At() in it, [m.start() for m in it], None in it, None not in re.finditer("a", "a")
+say("finditer within", within)

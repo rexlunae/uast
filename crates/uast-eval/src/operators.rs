@@ -97,6 +97,7 @@ impl Interpreter {
                     {
                         left.clone()
                     }
+                    Value::Opaque(_) if self.host().steps_itself(right) => left.clone(),
                     other => match self.host().key_map(other) {
                         Some(map) => self.key_in(left, &map)?,
                         None => {
@@ -699,10 +700,13 @@ impl Interpreter {
             }
             return Ok(Some(false));
         }
-        // One that makes its elements when asked, and a generator, make
-        // them as far as the first equal one.
+        // One that makes its elements when asked, a generator, and an
+        // iterator the host steps through itself make them as far as the
+        // first equal one.
         if let Value::Opaque(any) = container
-            && (any.is::<crate::Lazy>() || any.is::<crate::Generator>())
+            && (any.is::<crate::Lazy>()
+                || any.is::<crate::Generator>()
+                || self.host().steps_itself(container))
         {
             let mut steps = self.steps(container)?;
             while let Some(v) = self.step(&mut steps)? {

@@ -155,6 +155,12 @@ fn buffer_class(class: &Rc<Class>) -> Option<Rc<Class>> {
     }
 }
 
+/// Whether `value` is one of the library's buffers of bytes, whose bytes
+/// may be others the next time they are read.
+pub(crate) fn is_buffer(value: &Value) -> bool {
+    matches!(value, Value::Object(o) if buffer_class(&o.class).is_some())
+}
+
 /// Whether `value` is a bytearray, or of a class deriving from it.
 pub(crate) fn is_bytearray(value: &Value) -> bool {
     matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| &*c.name == "bytearray"))
@@ -968,6 +974,18 @@ fn whole(i: &mut Interpreter, v: &Value) -> Result<Option<i128>, Exception> {
 fn values(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     if let Some(held) = bytes_like(i, v)? {
         return Ok(held);
+    }
+    // A list of plain numbers that are each a byte's is read at once:
+    // reading a plain number runs nothing that could change the list.
+    if let Value::List(list) = v {
+        let plain = |element: &Value| match element {
+            Value::Int(n) => u8::try_from(*n).ok(),
+            _ => None,
+        };
+        let bytes: Option<Vec<u8>> = list.borrow().iter().map(plain).collect();
+        if let Some(bytes) = bytes {
+            return Ok(bytes.into());
+        }
     }
     let class = class_name(i, v);
     let mut steps = match i.steps(v) {

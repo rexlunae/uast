@@ -345,6 +345,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if v.opaque::<Lazy>().is_some()
                 || v.opaque::<Cursor>().is_some()
                 || v.opaque::<uast_eval::Generator>().is_some()
+                || v.opaque::<StructIter>().is_some()
+                || i.host().steps_itself(&v)
             {
                 let class = crate::library::sys_module::class_name(i, &v);
                 return Err(fail(
@@ -679,6 +681,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             }
             if let Some(records) = v.opaque::<StructIter>() {
                 return match (records.next_record(), a.positional.get(1)) {
+                    (Some(value), _) => Ok(value),
+                    (None, Some(default)) => Ok(default.clone()),
+                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                };
+            }
+            if let Some(scanner) = v.opaque::<crate::library::py_scanner::PyScanner>() {
+                return match (scanner.step(i)?, a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
                     (None, None) => Err(raise(i, "StopIteration", vec![])),

@@ -547,6 +547,20 @@ class _Memory:
         return False
 
 
+# What `StringIO.newlines` says for each set of line ends met: "\r" is
+# 1, "\n" is 2 and "\r\n" is 4.
+_LINE_ENDS = (
+    None,
+    "\r",
+    "\n",
+    ("\r", "\n"),
+    "\r\n",
+    ("\r", "\r\n"),
+    ("\n", "\r\n"),
+    ("\r", "\n", "\r\n"),
+)
+
+
 class StringIO(_Memory, TextIOBase):
     _empty = ""
     _newline = "\n"
@@ -567,24 +581,50 @@ class StringIO(_Memory, TextIOBase):
         # What is written is kept as `newline` says: with None, "\r\n"
         # and "\r" become "\n"; with "\r" or "\r\n", "\n" becomes that,
         # and a line ends there. With "", nothing is changed and a line
-        # ends at any of the three.
+        # ends at any of the three. All of it is said anew each time, so
+        # a stream made again keeps nothing of how it was made before.
         self._universal = newline is None
         self._any_end = newline == ""
-        if newline:
-            self._newline = newline
-        self._translates = newline is None or newline in ("\r", "\r\n")
+        self._newline = newline or "\n"
+        self._translates = newline != "\n"
+        self._seen = 0
         _Memory.__init__(self, "")
         if initial_value:
-            self.write(initial_value)
+            # Written as the stream itself writes: a class deriving from
+            # this one is not asked (its `write` may count, or refuse).
+            _Memory.write(self, initial_value)
             self._at = 0
+
+    @property
+    def newlines(self):
+        # The line ends met in what was written, where they are told
+        # apart at all (`newline` None or ""): one, or those met in the
+        # order "\r", "\n", "\r\n".
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+        return _LINE_ENDS[self._seen]
 
     def _pad(self, count):
         return "\0" * count
 
     def _translated(self, data):
-        if self._universal:
-            return data.replace("\r\n", "\n").replace("\r", "\n")
-        return data.replace("\n", self._newline)
+        if not (self._universal or self._any_end):
+            return data.replace("\n", self._newline)
+        # Each piece written is whole: a "\r" at its end is a line end
+        # by itself, whatever the next piece starts with.
+        if "\r" in data or "\n" in data:
+            pairs = data.count("\r\n")
+            seen = self._seen
+            if data.count("\r") > pairs:
+                seen |= 1
+            if data.count("\n") > pairs:
+                seen |= 2
+            if pairs:
+                seen |= 4
+            self._seen = seen
+            if self._universal:
+                return data.replace("\r\n", "\n").replace("\r", "\n")
+        return data
 
     def readline(self, size=-1):
         if not self._any_end:
