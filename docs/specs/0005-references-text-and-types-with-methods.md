@@ -874,7 +874,14 @@ an ordinary first parameter, and the function is still in the `impl`.
 The zero of a record that has members is written out field by field
 (`T { a: 0, b: 0 }`) where every part has a zero Rust can write, and not
 as `core::mem::zeroed()`: the bytes between its fields are then not
-set, which no program that reads the record by its fields sees.
+set, which no program that reads the record by its fields sees. A
+record written with some of its fields is `T { a: x, ..zero }`, but
+for a record with a finalizer or one that holds an owner, whose fields
+left out are each written as their zero (`T { a: x, b: 0 }`): `..`
+would make a second value, which Rust would end, and could not move an
+owner out of a value with `Drop` (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`a_record_with_a_finalizer_written_in_part_is_one_value`).
 
 **Constructors from initializers (`Program::construct`).** Languages
 whose constructors fill an object where it stands (C++, Objective-C,

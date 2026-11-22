@@ -1245,11 +1245,35 @@ impl Lowerer<'_> {
                     ));
                 }
                 if !overlapping && fields.len() < declared.len() {
-                    body.push(tok(","));
-                    body.push(S::node(
-                        "base_field_initializer",
-                        vec![tok(".."), self.zero(*value_type)?],
-                    ));
+                    // A record that ends with a finalizer, or holds an
+                    // owner, is one value with its other fields zero:
+                    // `..` would make a second, which Rust would end,
+                    // and move an owner out of it.
+                    let whole = self.program.finalizer(*id).is_some()
+                        || self.program.holds_owner(*value_type);
+                    if whole {
+                        for field in declared {
+                            if fields.iter().any(|(given, _)| *given == field.name) {
+                                continue;
+                            }
+                            body.push(tok(","));
+                            body.push(S::node(
+                                "field_initializer",
+                                vec![
+                                    S::leaf("field_identifier", identifier(&field.name)?)
+                                        .at("field"),
+                                    tok(":"),
+                                    self.zero(field.value_type)?.at("value"),
+                                ],
+                            ));
+                        }
+                    } else {
+                        body.push(tok(","));
+                        body.push(S::node(
+                            "base_field_initializer",
+                            vec![tok(".."), self.zero(*value_type)?],
+                        ));
+                    }
                 }
                 body.push(tok("}"));
                 S::node(

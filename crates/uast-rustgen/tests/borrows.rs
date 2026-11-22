@@ -4955,6 +4955,51 @@ fn a_record_named_drop_hides_no_finalizer() {
     assert!(main.contains("impl core :: ops :: Drop for tag"), "{main}");
 }
 
+/// A record with a finalizer written with some of its fields is one
+/// value: the fields left out are written as their zeros, and no second
+/// value of the record is made for them, which Rust would end. A field
+/// left out may be an owner, which holds nothing.
+#[test]
+fn a_record_with_a_finalizer_written_in_part_is_one_value() {
+    let tag = ValueType::Aggregate(TypeId(0));
+    for (case, extra) in [("number", I32), ("owner", ValueType::Reference(TypeId(2)))] {
+        let mut program = with_a_finalizer(vec![
+            Statement::If {
+                condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+                then_body: vec![tagged("c", 3)],
+                else_body: vec![],
+            },
+            bind(
+                "b",
+                tag,
+                e(ExpressionKind::Record {
+                    value_type: tag,
+                    fields: vec![("id".into(), int(2, 32))],
+                }),
+            ),
+        ]);
+        let TypeDefinition::Record { fields, .. } = &mut program.types[0] else {
+            panic!("a record");
+        };
+        fields.push(Field {
+            name: "extra".into(),
+            value_type: extra,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Owned,
+            nullable: true,
+        });
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        assert_eq!(evaluated(&program), 32, "{case}");
+        let (status, main) = compiled(&program, &format!("finalized_in_part_{case}"));
+        assert_eq!(status, 32, "{case}: {main}");
+        assert!(!main.contains(".."), "{case}: {main}");
+    }
+}
+
 /// A change made to a program before it is checked.
 type Change = Box<dyn Fn(&mut Program)>;
 
