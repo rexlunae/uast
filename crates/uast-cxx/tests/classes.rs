@@ -1596,7 +1596,8 @@ fn what_an_interface_base_s_initializer_evaluates_runs() {
 /// A base that is an interface is copied from an object given in
 /// braces as from one given bare: the list of one item is what the
 /// copy constructor's reference is bound to, and the item is evaluated
-/// once.
+/// once, as the base's full-expression, whose temporaries end before
+/// the members are initialized.
 #[test]
 fn an_interface_base_is_copied_from_an_object_in_braces() {
     let (main, fallbacks) = translated(
@@ -1613,10 +1614,21 @@ fn an_interface_base_is_copied_from_an_object_in_braces() {
     );
     // The one item with an effect is evaluated once, before the object
     // is made.
-    assert_eq!(main.matches("write_unaligned").count(), 1, "{main}");
+    assert_eq!(
+        main.matches(". wrapping_add ( 1i32 ) . to_le_bytes ( )")
+            .count(),
+        1,
+        "{main}"
+    );
     has(
         &main,
-        &[". wrapping_add ( 1i32 ) . to_le_bytes ( ) ) } self . tag__ = 1u64 ;"],
+        &[
+            ". wrapping_add ( 1i32 ) . to_le_bytes ( ) ) } self . tag__ = 1u64 ;",
+            // A temporary the item makes ends with the base's
+            // full-expression, before the members are made.
+            "let mut t__6 : Tracker = Tracker :: new ( ) ; unsafe { t__6 . destroy ( ) } \
+             self . tag__ = 1u64 ; self . side = from__1 . side . wrapping_add (",
+        ],
     );
     assert!(!main.contains("virtual_"), "{main}");
 }
