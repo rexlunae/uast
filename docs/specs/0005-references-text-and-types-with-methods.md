@@ -885,9 +885,18 @@ and filled by the method in the next statement, with nothing else of
 the variable used there, is bound to what a new function gives. That
 function takes the method's other parameters, binds a variable to the
 zero, runs the method on it and returns it; it is a `Constructor` of
-the record named `new` (`new_2`, ... beside others). A borrow does not
-outlast the call it is passed to, so the value is the same wherever it
-was filled. The method stays, for a value filled where it stands: a
+the record named `new` (`new_2`, ... beside others). The function's
+variable ends when it returns, so this is done only where the method
+holds the borrow it is given for the call alone: it reads and writes
+through it (and measures or resizes a run there), and passes it, or a
+borrow of a part of what it reaches, only to a parameter of a function
+of the program that holds it so too (a fixed point, so a method that
+passes it on to itself holds it so). A method that keeps it in a
+record, a global, a value it gives, or passes it to what the program
+does not define, makes no constructor, and its values are filled where
+they are bound (tested, `uast-rustgen`, `tests/borrows.rs`,
+`an_initializer_that_keeps_its_borrow_makes_no_constructor`). The
+value is then the same wherever it was filled. The method stays, for a value filled where it stands: a
 field of another record, or the place a caller gives. Nothing is made
 of an initializer no variable is made by. `infer_references` runs this
 once the pointers are references.

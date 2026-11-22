@@ -5,6 +5,7 @@ mod apart;
 mod argument;
 pub use argument::Argument;
 mod claims;
+mod confined;
 mod dispatcher;
 pub use dispatcher::Dispatcher;
 mod tagged;

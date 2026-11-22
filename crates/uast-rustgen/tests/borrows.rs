@@ -3804,6 +3804,178 @@ fn an_initializer_makes_a_constructor() {
     assert_eq!(unused, before);
 }
 
+/// A constructor is made of an initializer only where the borrow it is
+/// given of the value it fills is held for the call alone: written and
+/// read through, and passed on only to a function that holds it so.
+/// Where the initializer keeps the borrow, in a record the caller holds
+/// or through a function it passes it to, the value stays where the
+/// caller bound it, since the constructor's own variable would end when
+/// the constructor returns.
+#[test]
+fn an_initializer_that_keeps_its_borrow_makes_no_constructor() {
+    let t = ValueType::Aggregate(TypeId(0));
+    let fills = ValueType::Reference(TypeId(1));
+    let kept = ValueType::Reference(TypeId(2));
+    let keeper = ValueType::Aggregate(TypeId(3));
+    let keeps = ValueType::Reference(TypeId(4));
+    let set = |root: &str, field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: root.into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let keep = |from: &str| set("keep", "last", convert(kept, name(from)));
+    // `T_init` is the initializer; `run` gives what `x` holds, or what
+    // `k` keeps a reference to.
+    let program = |init: Vec<Statement>, others: Vec<Function>, read_kept: bool| {
+        let read = if read_kept {
+            e(ExpressionKind::Field {
+                value: Box::new(e(ExpressionKind::Target {
+                    reference: Box::new(e(ExpressionKind::Field {
+                        value: Box::new(name("k")),
+                        field: "last".into(),
+                    })),
+                })),
+                field: "v".into(),
+            })
+        } else {
+            e(ExpressionKind::Field {
+                value: Box::new(name("x")),
+                field: "v".into(),
+            })
+        };
+        let mut functions = vec![function(
+            "T_init",
+            &[("t", fills), ("keep", keeps), ("v", I32)],
+            ValueType::Unit,
+            init,
+        )];
+        functions.extend(others);
+        functions.push(function(
+            "run",
+            &[],
+            I32,
+            vec![
+                bind("k", keeper, e(ExpressionKind::Zero(keeper))),
+                bind("x", t, e(ExpressionKind::Zero(t))),
+                Statement::Evaluate {
+                    value: call(
+                        "T_init",
+                        vec![
+                            lend("x", vec![], fills),
+                            lend("k", vec![], keeps),
+                            int(7, 32),
+                        ],
+                    ),
+                },
+                ret(read),
+            ],
+        ));
+        let program = Program {
+            functions,
+            types: vec![
+                TypeDefinition::Record {
+                    name: "T".into(),
+                    fields: vec![Field {
+                        name: "v".into(),
+                        value_type: I32,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: t,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+                TypeDefinition::Access {
+                    target: t,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: true,
+                },
+                TypeDefinition::Record {
+                    name: "Keeper".into(),
+                    fields: vec![Field {
+                        name: "last".into(),
+                        value_type: kept,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: keeper,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+            ],
+            members: vec![member("T_init", "init", MemberRole::Initializer)],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+    let fill = function(
+        "T_fill",
+        &[("t", fills), ("v", I32)],
+        ValueType::Unit,
+        vec![set("t", "v", name("v"))],
+    );
+    let lend_on = function(
+        "T_lend",
+        &[("t", fills), ("keep", keeps)],
+        ValueType::Unit,
+        vec![keep("t")],
+    );
+    let kept_cases = vec![
+        (
+            "kept",
+            program(vec![set("t", "v", name("v")), keep("t")], vec![], true),
+        ),
+        (
+            "lent_on",
+            program(
+                vec![
+                    set("t", "v", name("v")),
+                    Statement::Evaluate {
+                        value: call("T_lend", vec![name("t"), name("keep")]),
+                    },
+                ],
+                vec![lend_on],
+                true,
+            ),
+        ),
+    ];
+    for (case, mut program) in kept_cases {
+        assert_eq!(evaluated(&program), 7, "{case}");
+        let before = program.clone();
+        program.construct();
+        assert_eq!(program, before, "{case}");
+        assert_eq!(evaluated(&program), 7, "{case}");
+    }
+    // Passed on to a function that writes through it and keeps nothing.
+    let mut program = program(
+        vec![Statement::Evaluate {
+            value: call("T_fill", vec![name("t"), name("v")]),
+        }],
+        vec![fill],
+        false,
+    );
+    assert_eq!(evaluated(&program), 7);
+    program.construct();
+    program.check().expect("checks with a constructor");
+    assert!(
+        program
+            .members
+            .iter()
+            .any(|m| m.role == MemberRole::Constructor),
+        "{:?}",
+        program.members
+    );
+    assert_eq!(evaluated(&program), 7);
+}
+
 /// What is stated of a member is checked: it is a function of the
 /// program, of a record, under a name of its own there, and its
 /// parameters and result are those of its role.

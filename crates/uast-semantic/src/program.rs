@@ -437,8 +437,12 @@ impl Program {
     /// initializer stays a method, which is what fills a value where it
     /// stands: a field of another record, or a place the caller gives.
     ///
-    /// A borrow does not outlast the call it is passed to, so the value
-    /// filled is the same wherever it stands. The function moves the
+    /// The function's variable ends when it returns, so an initializer
+    /// makes one only where it holds the borrow it is given for the call
+    /// alone: it reads and writes through it, and passes it on only to
+    /// a parameter of a function of the program that holds it so too.
+    /// The value filled is then the same wherever it stands. The
+    /// function moves the
     /// variable out where the record has a finalizer, which then runs
     /// for the caller's variable only.
     /// [`infer_references`](Self::infer_references) runs this once the

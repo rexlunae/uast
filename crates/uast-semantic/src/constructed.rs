@@ -133,12 +133,25 @@ impl Constructed {
 
 /// See [`Program::construct`].
 pub(crate) fn run(program: &mut Program) {
-    let initializers: HashMap<String, Initializer> = program
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    for (at, f) in program.functions.iter().enumerate() {
+        named.entry(f.name.as_str()).or_insert(at);
+    }
+    let stated: Vec<(&Member, usize)> = program
         .members
         .iter()
         .filter(|m| m.role == MemberRole::Initializer)
-        .filter_map(|m| {
-            let f = program.functions.iter().find(|f| f.name == m.function)?;
+        .filter_map(|m| Some((m, *named.get(m.function.as_str())?)))
+        .collect();
+    // The value filled is the constructor's own variable, which ends
+    // when the constructor returns: the initializer holds the borrow of
+    // it for the call alone, or nothing is made of it.
+    let held = crate::confined::held_for_the_call(program, stated.iter().map(|(_, at)| (*at, 0)));
+    let initializers: HashMap<String, Initializer> = stated
+        .iter()
+        .filter(|(_, at)| held.contains(&(*at, 0)))
+        .filter_map(|&(m, at)| {
+            let f = &program.functions[at];
             let (first, rest) = f.parameters.split_first()?;
             let ValueType::Reference(id) = first.value_type else {
                 return None;
