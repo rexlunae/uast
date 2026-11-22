@@ -158,11 +158,12 @@ of a Python class is fixed lowers it to the static form (as
 ### 1.5 Interface (tranche 6)
 
 `TypeDefinition::Interface { name, methods }` is a set of method
-signatures; a type with methods *implements* it by naming a method for
-each. A reference to "some value that implements I" is an access whose
-target is the interface. Rust: `trait I`, `impl I for T`, and `&dyn I` /
-`Box<dyn I>` where the implementing type is not known where the call is
-made, a type parameter where it is.
+signatures, and `Program::implementations` says which records implement
+it, naming a function of the program for each method. A reference to
+"some value that implements I" is an access whose target is the
+interface. Rust: `trait I`, `impl I for T`, and `&dyn I` where the
+implementing type is not known where the call is made. §2.4e has the
+statement, its rules and its rendering.
 
 Direct lowering: C++ classes with virtual functions (the interface is the
 set of virtuals; data stays in the record, by composition); Java, C#,
@@ -969,6 +970,107 @@ C-like part of C++ through the C frontend).
 **Base records.** A record whose first field is its base record states
 that with `Member`s of the base called on a borrow of that field; no new
 intent is needed.
+
+### 2.4e Interfaces (tranche 6; proposed)
+
+An interface is stated, never inferred from how a program calls: which
+function runs for a call through one is a fact of the source language.
+
+**Intent.** Three things, each language-neutral:
+
+- `TypeDefinition::Interface { name, methods }`, each method an
+  `InterfaceMethod { name, function, parameters, return_type, writes }`.
+  `function` is the name the method is called by: a
+  `Call { function, arguments }` whose first argument is the receiver.
+  No function, declaration or global of the program has that name.
+  `parameters` are those after the receiver; `writes` says whether the
+  receiver is a borrow that writes.
+- A reference to the interface is a `Reference` to
+  `Access { target: Aggregate(interface), hold, nullable }`: it reaches
+  one value of some record that implements the interface, and which
+  record is a matter of the reference and not of its type. No variable,
+  field or element holds an interface itself, nothing reads the target
+  of such a reference as a value and no field is reached through it:
+  all that is done with it is to call the interface's methods, lend it
+  on, and compare it with the zero of its type when it is `nullable`.
+- `Program::implementations`, a list of `Implementation { interface,
+  of, functions }`: the record `of` implements `interface`, and
+  `functions[i]` is the function of the program that is method `i` for
+  it. That function takes a borrow of `of` that always reaches one
+  (one that writes only where the method `writes`), then the method's
+  parameters, and gives the method's result. A record implements an
+  interface once. The function is usually a `Member` of `of` as well.
+
+A reference to an interface is made by `Borrow { place, value_type }`
+where `place` is a value of a record that implements it: the one point
+where the record is known and from which it is carried. It is lent on
+by a `Borrow` of the target of another reference to the same interface.
+A call of an interface method runs the implementing function of the
+record the receiver was borrowed from, on a borrow of that value.
+
+Nothing is said about how a value knows its record. A language that
+keeps it in the object (C++, Java, C#, Swift classes) and one that keeps
+it beside the address (Go, Rust) lower to the same statement.
+
+**Checker.** An interface has a name of its own and methods whose names
+and whose `function`s differ; an implementation names an interface and
+a record, and one function per method with the signature above; a
+`Borrow` to an interface reference is of a record with an implementation
+or of another such reference's target, and a borrow that writes is made
+only from a place that may be written; a call of a method passes a
+reference to its interface that writes where the method does.
+
+**Evaluator.** A reference to an interface is the address of the value
+with the number of its record's implementation above it, put there by
+the `Borrow` that made it. Before the program runs, each method is
+written out as a function of its name that calls the implementing
+function for that number on the address (`uast-eval`, beside the pass
+that writes out finalizers). A reference that is null calls nothing and
+stops the program, as reading through one does.
+
+**Rendering.**
+
+| Semantic | Rust |
+|---|---|
+| `Interface` | `trait I { fn name(&self, ..) -> R; }`, `&mut self` where the method `writes` |
+| `Implementation` | `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }`, where `f` is the member the function is, or the function called with `self` |
+| reference, borrowed | `&dyn I`, `&mut dyn I`; `Option<..>` when nullable |
+| reference, owned | `Box<dyn I>` (not in the first build) |
+| `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
+| call of a method | `receiver.name(..)` |
+
+Dispatch is dynamic (`dyn`) everywhere in the first build. A parameter
+that is always passed one record could be a type parameter
+(`impl I`); that is a later refinement and changes no statement.
+
+**What a frontend states: C++ (`uast-cxx`).** A class with virtual
+functions, no data members and no bases is an interface: its virtual
+functions are the methods. A plain class whose one base is such a class
+is a record that implements it, its first field the eight bytes where
+the layout keeps the class's tag (the lowering still writes the tag;
+the field is otherwise unused), and its overriders the implementing
+functions. The lowering's own dispatcher for a virtual function, which
+reads the tag, is stated to be the interface's method
+(`Claims::dispatchers`: the function, and the method's name), and
+`Claims::targets` says a pointer or reference to the base reaches the
+interface. `infer_references` then makes each such pointer a reference
+to the interface, the address of a derived object passed for one a
+`Borrow` of it, and a call of the dispatcher a call of the method; the
+dispatcher, called no more, is dropped. Where a pointer to the base is
+not seen to be a reference it stays an address and the dispatcher stays
+what is called, as before.
+
+Not in the first build, and left as bytes with the lowering's tables: a
+base class with data members or non-virtual member functions called
+through it, more than one base, virtual bases, a class that is both
+derived from and derived, `dynamic_cast` and `typeid`, a virtual
+destructor run through a pointer to the base (`delete p`), and owning
+pointers to an interface.
+
+**Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
+protocol and a Rust trait state the interface and the implementations
+directly and call the methods by name; none needs `Claims::dispatchers`,
+which is for a lowering that already wrote its own dispatch.
 
 ### 2.5 Interfaces from tables of functions (tranche 6, proposed)
 
