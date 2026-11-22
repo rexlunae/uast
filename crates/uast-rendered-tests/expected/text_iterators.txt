@@ -114,3 +114,35 @@ again default ('a\nb', 1, '\n\nb', ['\n', 'b'])
 again closed (False, 0, 'def')
 again bytes (0, b'defg')
 finditer within (True, [2, 3], False, True)
+changed by item (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by piece (([(6, 8)], True), ([(6, 8)], True))
+changed by stepped (([], True), ([], True))
+changed by turned (([(3, 5), (5, 7)], True), ([(3, 5), (5, 7)], True))
+changed by through_view (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by through_view_piece (([(6, 8)], True), ([(6, 8)], True))
+changed by through_part (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by packed (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by read_into (([], True), ([], True))
+changed under two iterators (((0, 2), (0, 2)), (4, 6), [], [])
+finditer unchanged buffer (500, (998, 1000), b'ab')
+bound edits, search (3, 4)
+bound edits, match (3, 4)
+bound edits, fullmatch (3, 4)
+bound edits, findall [b'a']
+bound edits, finditer [(3, 4)]
+bound before subject TypeError 'str' object cannot be interpreted as an integer
+bound before kind TypeError 'str' object cannot be interpreted as an integer
+subclass text '\n' (5, 'ax\ny\r\n', None, 'str')
+subclass initial '\n' ('p\r\nq', None, 'str')
+subclass text None (5, 'ax\ny\n', ('\n', '\r\n'), 'str')
+subclass initial None ('p\nq', '\r\n', 'str')
+subclass text '' (5, 'ax\ny\r\n', ('\n', '\r\n'), 'str')
+subclass initial '' ('p\r\nq', '\r\n', 'str')
+subclass text '\r' (5, 'ax\ry\r\r', None, 'str')
+subclass initial '\r' ('p\r\rq', None, 'str')
+subclass text '\r\n' (5, 'ax\r\ny\r\r\n', None, 'str')
+subclass initial '\r\n' ('p\r\r\nq', None, 'str')
+subclass newline 'a\r\nb'
+subclass writelines 'a\nb'
+write bytes TypeError string argument expected, got 'bytes'
+write none TypeError string argument expected, got 'NoneType'

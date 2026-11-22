@@ -438,6 +438,10 @@ class _Memory:
         self._at = 0
         self.closed = False
 
+    def _plain(self, data):
+        # What is written, where it is not of the stream's own kind.
+        return data
+
     def getvalue(self):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
@@ -446,6 +450,8 @@ class _Memory:
     def write(self, data):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
+        if type(data) is not self._kind:
+            data = self._plain(data)
         # What the caller is told was written is what it gave.
         written = len(data)
         if self._translates:
@@ -564,6 +570,7 @@ _LINE_ENDS = (
 class StringIO(_Memory, TextIOBase):
     _empty = ""
     _newline = "\n"
+    _kind = str
     line_buffering = False
 
     def __init__(self, initial_value="", newline="\n"):
@@ -571,6 +578,8 @@ class StringIO(_Memory, TextIOBase):
             raise TypeError(
                 "newline must be str or None, not %s" % type(newline).__name__
             )
+        if newline is not None:
+            newline = self._plain(newline)
         if newline not in (None, "", "\n", "\r", "\r\n"):
             raise ValueError("illegal newline value: %r" % (newline,))
         if initial_value is not None and not isinstance(initial_value, str):
@@ -606,6 +615,16 @@ class StringIO(_Memory, TextIOBase):
 
     def _pad(self, count):
         return "\0" * count
+
+    def _plain(self, data):
+        # The text an object of a class deriving from `str` is, which is
+        # what is written: the class is asked nothing (it may say anew
+        # how it is counted, searched or added to).
+        if not isinstance(data, str):
+            raise TypeError(
+                "string argument expected, got '%s'" % type(data).__name__
+            )
+        return str.__str__(data)
 
     def _translated(self, data):
         if not (self._universal or self._any_end):
@@ -649,6 +668,7 @@ class StringIO(_Memory, TextIOBase):
 class BytesIO(_Memory, BufferedIOBase):
     _empty = b""
     _newline = b"\n"
+    _kind = bytes
 
     def __init__(self, initial_bytes=b""):
         if initial_bytes is None:

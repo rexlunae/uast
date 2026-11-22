@@ -68,6 +68,25 @@ print(all(n.outer is c and c.outer is root for root, _ in held for c in root.inn
     assert_eq!(out, "78 True\nTrue\n");
 }
 
+/// An iterator over matches that has no more of them lets go of what it
+/// searched, though the program keeps the iterator: each one kept is
+/// then one value watched, and no more. One that is part way keeps what
+/// it searches, and all that reaches.
+#[test]
+fn a_spent_finditer_lets_go_of_what_it_searched() {
+    let kept = |count: usize, read: &str| {
+        watched_after(&format!(
+            "{SHAPES}\nclass Buffer(bytearray): pass\nkept = []\nfor _ in range({count}):\n    \
+             held = Buffer(b'aa')\n    held.root = tree(Node)\n    \
+             kept.append(re.finditer(b'a', held))\n    {read}\ndel held\n"
+        ))
+    };
+    let each = |read: &str| (kept(60, read) - kept(3, read)) / 57;
+    assert_eq!(each("list(kept[-1])"), 1);
+    assert_eq!(each("[next(kept[-1], 0) for _ in range(3)]"), 1);
+    assert!(each("next(kept[-1])") > 5);
+}
+
 /// Generators stopped part way (in a loop, giving another's values, in a
 /// handler, not yet started) go on where they stopped after collections,
 /// with what only the variable of a loop's turn held, and a closure made

@@ -799,7 +799,7 @@ impl Host for PythonHost {
         }
         // So do the matches yet to be looked for.
         if let Some(scanner) = value.opaque::<crate::library::py_scanner::PyScanner>() {
-            return Some(vec![scanner.subject.clone()]);
+            return Some(scanner.subject().into_iter().collect());
         }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![
@@ -831,7 +831,7 @@ impl Host for PythonHost {
                 .is_some_and(|found| matches!(found.subject, Value::Object(_)))
             || value
                 .opaque::<crate::library::py_scanner::PyScanner>()
-                .is_some_and(|scanner| matches!(scanner.subject, Value::Object(_)))
+                .is_some_and(|scanner| matches!(scanner.subject(), Some(Value::Object(_))))
             || value
                 .opaque::<crate::library::super_proxy::SuperProxy>()
                 .is_some()

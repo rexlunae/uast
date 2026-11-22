@@ -127,7 +127,7 @@ fn compiled_of(value: &Value) -> Option<Rc<PyPattern>> {
 
 /// Bytes as the string of their Latin-1 characters, so that a bytes
 /// pattern or subject is matched by the same engine, one character a byte.
-fn latin1(bytes: &[u8]) -> String {
+pub(crate) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
@@ -427,15 +427,20 @@ fn subject(
     at: usize,
 ) -> Result<(Value, Rc<str>, usize, usize), Exception> {
     let given = arg(i, a, at, "string")?;
+    // The bounds are made whole numbers before the subject is read, as
+    // CPython takes its arguments: what makes one (`__index__`) may
+    // change the subject, and what is no bound is refused first.
+    let mut bound = |at: usize, name: &str| match opt(a, at, name) {
+        Some(v) => index(i, &v).map(Some),
+        None => Ok(None),
+    };
+    let (pos, endpos) = (bound(at + 1, "pos")?, bound(at + 2, "endpos")?);
     let s = subject_of(i, p, &given)?;
     let length = s.chars().count();
-    let window = |v: Option<Value>, i: &mut Interpreter, default: usize| match v {
-        Some(v) => index(i, &v).map(|n| n.clamp(0, length as i128) as usize),
-        None => Ok(default),
-    };
-    let pos = window(opt(a, at + 1, "pos"), i, 0)?;
-    let endpos = window(opt(a, at + 2, "endpos"), i, length)?;
-    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos.max(pos)));
+    let place = |n: i128| n.clamp(0, length as i128) as usize;
+    let pos = pos.map_or(0, place);
+    let endpos = endpos.map_or(length, place).max(pos);
+    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos));
     Ok((given, s, pos, endpos))
 }
 

@@ -229,3 +229,81 @@ def within():
     it = re.finditer("a", "aaaa")
     return At() in it, [m.start() for m in it], None in it, None not in re.finditer("a", "a")
 say("finditer within", within)
+
+# every way of changing a buffer's bytes without resizing it is seen by
+# an iterator that is part way through it
+import struct
+PAIRS = re.compile(b"a.")
+def changed(change, view=False):
+    buf = bytearray(b"abacadae")
+    it = PAIRS.finditer(memoryview(buf) if view else buf)
+    first = next(it)
+    change(buf)
+    rest = [m.span() for m in it]
+    return rest, rest == [m.span() for m in PAIRS.finditer(bytes(buf), first.end())]
+def item(b): b[2] = 0x7a
+def piece(b): b[2:6] = b"zzzz"
+def stepped(b): b[2::2] = b"zzz"
+def turned(b): b.reverse()
+def through_view(b): memoryview(b)[2] = 0x7a
+def through_view_piece(b): memoryview(b)[2:6] = b"zzzz"
+def through_part(b): memoryview(b)[2:][0:2] = b"zz"
+def packed(b): struct.pack_into("BB", b, 2, 0x7a, 0x7a)
+def read_into(b): io.BytesIO(b"zzzzzzzz").readinto(b)
+for change in (item, piece, stepped, turned, through_view, through_view_piece, through_part, packed, read_into):
+    say("changed by " + change.__name__, lambda: (changed(change), changed(change, view=True)))
+def two_iterators():
+    buf = bytearray(b"abacad")
+    one, other = PAIRS.finditer(buf), PAIRS.finditer(buf)
+    first = next(one).span(), next(other).span()
+    buf[2] = 0x7a
+    second = next(one).span()
+    buf[4] = 0x7a
+    return first, second, list(other), list(one)
+say("changed under two iterators", two_iterators)
+def many():
+    buf = bytearray(b"ab" * 500)
+    found = list(PAIRS.finditer(buf))
+    return len(found), found[-1].span(), bytes(found[250].group())
+say("finditer unchanged buffer", many)
+
+# the bounds of a search are made whole numbers before its subject is read
+class Edits:
+    def __init__(self, buf, new, value):
+        self.buf, self.new, self.value = buf, new, value
+    def __index__(self):
+        self.buf[:] = self.new
+        return self.value
+def bounded(method, new, value, *more):
+    buf = bytearray(b"aa")
+    found = getattr(re.compile(b"a"), method)(buf, Edits(buf, new, value), *more)
+    if method == "finditer":
+        return [m.span() for m in found]
+    return found.span() if hasattr(found, "span") else found
+for method in ("search", "match", "fullmatch", "findall", "finditer"):
+    say("bound edits, " + method, lambda: bounded(method, b"xxxa", 3))
+say("bound before subject", lambda: re.compile("a").search(1, "x"))
+say("bound before kind", lambda: re.compile("a").finditer(b"a", 0, "x"))
+
+# a class deriving from str is written as the text it is, and asked nothing
+class Loud(str):
+    def refuse(self, *a):
+        raise RuntimeError("asked")
+    count = replace = find = __contains__ = __add__ = __radd__ = __getitem__ = __eq__ = refuse
+    def __len__(self):
+        return 99
+    def __str__(self):
+        return "other"
+    __hash__ = str.__hash__
+for nl in ("\n", None, "", "\r", "\r\n"):
+    def written():
+        f = io.StringIO("ab", newline=nl)
+        f.seek(1)
+        n = f.write(Loud("x\ny\r\n"))
+        return n, f.getvalue(), f.newlines, type(f.getvalue()).__name__
+    say("subclass text %r" % (nl,), written)
+    say("subclass initial %r" % (nl,), lambda: (lambda f: (f.getvalue(), f.newlines, type(f.read()).__name__))(io.StringIO(Loud("p\r\nq"), newline=nl)))
+say("subclass newline", lambda: io.StringIO("a\nb", newline=Loud("\r\n")).getvalue())
+say("subclass writelines", lambda: (lambda f: (f.writelines([Loud("a\n"), "b"]), f.getvalue())[1])(io.StringIO()))
+say("write bytes", lambda: io.StringIO().write(b"a"))
+say("write none", lambda: io.StringIO().write(None))

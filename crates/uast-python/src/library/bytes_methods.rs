@@ -161,6 +161,33 @@ pub(crate) fn is_buffer(value: &Value) -> bool {
     matches!(value, Value::Object(o) if buffer_class(&o.class).is_some())
 }
 
+/// How many times the bytes the buffer `value` holds have been changed,
+/// where that is counted: by a bytearray, and for a view by what it is
+/// a view of (bytes never change). While the count stands the buffer
+/// holds what it held. `None` for what keeps no count and has to be
+/// read to be known: an array, a view that was released.
+pub(crate) fn buffer_changes(value: &Value) -> Option<i128> {
+    let Value::Object(object) = value else {
+        return None;
+    };
+    let class = buffer_class(&object.class)?;
+    let fields = object.fields.borrow();
+    match &*class.name {
+        "bytearray" => Some(match fields.get_str("_changes") {
+            Some(Value::Int(changes)) => changes,
+            _ => 0,
+        }),
+        "memoryview" => match (fields.get_str("_released"), fields.get_str("_object")) {
+            (Some(Value::Bool(false)), Some(Value::Bytes(_))) => Some(0),
+            (Some(Value::Bool(false)), Some(viewed)) if is_bytearray(&viewed) => {
+                buffer_changes(&viewed)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether `value` is a bytearray, or of a class deriving from it.
 pub(crate) fn is_bytearray(value: &Value) -> bool {
     matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| &*c.name == "bytearray"))
