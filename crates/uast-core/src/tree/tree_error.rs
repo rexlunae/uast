@@ -77,6 +77,15 @@ pub enum TreeError {
         expected: String,
         found: String,
     },
+    /// A node's attribute names a production rule it cannot have: a math
+    /// `Script` carrying a limit's `position`, or the reverse. The rule is
+    /// not merely unknown, so `production` reports it rather than `None`.
+    InvalidProductionAttribute {
+        id: NodeId,
+        node: String,
+        attribute: String,
+        found: String,
+    },
 }
 
 impl fmt::Display for TreeError {
@@ -150,6 +159,15 @@ impl fmt::Display for TreeError {
             } => write!(
                 f,
                 "embedded language at {id:?} opens on {found:?}, expected {expected:?}"
+            ),
+            Self::InvalidProductionAttribute {
+                id,
+                node,
+                attribute,
+                found,
+            } => write!(
+                f,
+                "{node} at {id:?} has {attribute}={found:?}, which names no rule for it"
             ),
         }
     }

@@ -366,6 +366,37 @@ The child constraints in §5.2 are the production rules. Beyond them:
 
 A tree satisfying all child constraints and PR-1..PR-6 is **well-formed**.
 
+### 6.1 Reading a rule before a node closes
+
+`Tree::production(id)` returns the node's rule as an `Arity` — a least and an
+optional most, counted over structural children — so a producer that builds a
+tree one action at a time can ask what a node may still accept instead of
+learning after the fact that the closed node broke a rule.
+
+- The rule is read from the node's own type and attributes, so it is known
+  the moment the node opens. `None` means the type has no arity rule, or the
+  rule is read from an attribute the node does not carry yet (a math `Script`
+  before its `position`).
+- An `Arity` may carry a **stride**: a rule that admits a count and then
+  every *n*th count above it. A `Prescript` is a base and whole pairs of
+  scripts, so it is `at_least_every(3, 2)` — three, five, seven — and never
+  four. The stride gates *closing*, not growth: at three children a
+  `Prescript` must still accept a fourth on its way to a legal five.
+- A node whose attributes name a rule it cannot have is not "unknown": a
+  script carrying a limit's `position` is rejected by `check`, and
+  `production` reports `InvalidProductionAttribute` rather than `None`.
+  `None` is reserved for a rule that is genuinely not determined yet.
+- A math leaf (an identifier, number, operator, text or space) is a leaf
+  exactly as a core leaf type is: its spelling is its span, so it takes no
+  children at all.
+- **AG-1 (agreement).** For every node, closing it at a count
+  `production(id)` admits passes `check`'s arity test, and closing it at any
+  other count fails it. The agreement test walks every core family and every
+  math kind at every count 0–6, so a rule that a contiguous count cannot
+  express is a failing test rather than a latent disagreement. Child *types*
+  (`Member` keys, `Object` members, a trailing `Block`, a `Fenced`'s fences)
+  are not arities and remain `check`'s concern alone.
+
 ## 7. Dialect inheritance
 
 ### 7.1 What a dialect may do

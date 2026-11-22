@@ -144,6 +144,7 @@ tree-sitter-cpp = "0.23"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-javascript = "0.25.0"
+tree-sitter-yaml = "0.7.2"
 unicode-general-category = "1.1"
 # The characters Python's `\N{NAME}` escapes name.
 unicode_names2 = "4"
