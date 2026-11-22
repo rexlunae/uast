@@ -2730,3 +2730,23 @@ fn an_interface_not_made_leaves_those_a_method_s_other_versions_reach_in_one_mor
         assert_eq!(status, expected, "{links}: {main}");
     }
 }
+
+/// An object declared `extern` before it is defined is one global, made
+/// once where it is defined: what reads it through the first declaration
+/// and what writes it after the definition reach the same object.
+#[test]
+fn an_object_declared_before_it_is_defined_is_one_global() {
+    let source = include_str!("classes/extern_global.cc");
+    let (program, _) = lowered(source);
+    let squares: Vec<&str> = program
+        .globals
+        .iter()
+        .filter(|g| matches!(g.value_type, uast_semantic::ValueType::Aggregate(_)))
+        .map(|g| g.name.as_str())
+        .collect();
+    assert_eq!(squares.len(), 1, "{:?}", program.globals);
+    // The object is made once, by the one initializer of the one global.
+    let (main, _) = translated("extern_global", source);
+    assert_eq!(main.matches("fn g_initializer").count(), 1, "{main}");
+    assert!(!main.contains("g_2"), "{main}");
+}

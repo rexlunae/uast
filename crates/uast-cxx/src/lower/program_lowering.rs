@@ -674,19 +674,35 @@ impl<'s> ProgramLowering<'s> {
             error.undefined = Some(spelled);
             return Err(error);
         }
-        // The declaration that defines it, with its initializer.
+        // The declaration that defines it, with its initializer; with no
+        // initializer anywhere, the one not declared `extern`.
         let mut def = e;
         if v.initializer.is_none() {
             let name = self.sema.entity(e).name.clone();
             if let Some(parent) = self.sema.entity(e).parent {
+                let mut bare = None;
                 for other in self.sema.lookup_in(parent, &name) {
-                    if let EntityKind::Variable(o) = &self.sema.entity(other).kind
-                        && o.initializer.is_some()
-                    {
-                        def = other;
+                    if let EntityKind::Variable(o) = &self.sema.entity(other).kind {
+                        if o.initializer.is_some() {
+                            def = other;
+                        } else if !o.is_extern && bare.is_none() {
+                            bare = Some(other);
+                        }
                     }
                 }
+                if def == e
+                    && v.is_extern
+                    && let Some(bare) = bare
+                {
+                    def = bare;
+                }
             }
+        }
+        // Made already where it was named by the declaration that defines
+        // it: one object, whichever declaration names it.
+        if let Some(name) = self.globals.get(&(self.unit, def)).cloned() {
+            self.globals.insert((self.unit, e), name.clone());
+            return Ok(name);
         }
         let ty = self.sema.declared_type(def);
         let spelling = self.sema.qualified_spelling(def);
