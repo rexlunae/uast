@@ -21,6 +21,9 @@ struct Checker<'a> {
     /// Whether the name being checked is where a reference is reached or
     /// compared with the zero of its type, the uses that do not copy it.
     reaching: bool,
+    /// The value a `Let` binds or a `Return` gives, being checked: the
+    /// one place a value with a finalizer is made.
+    placed: Option<*const Expression>,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
@@ -36,6 +39,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         },
         errors: vec![],
         reaching: false,
+        placed: None,
     };
     for f in &program.functions {
         if f.name.is_empty()
@@ -52,6 +56,8 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         }
         c.check_type(f.return_type, f.span);
     }
+    c.members();
+    c.finalized();
     for d in &program.declarations {
         let mut names = HashSet::new();
         for p in &d.parameters {
@@ -640,11 +646,23 @@ impl<'a> Checker<'a> {
                     if let Some(annotated) = value_type {
                         self.check_type(*annotated, *span);
                     }
+                    // What a function's variable holds may have a
+                    // finalizer, which runs where the variable ends.
+                    if returns.is_some() {
+                        self.placed = Some(value);
+                    }
                     if let Some(actual) = self.expression(value) {
                         if value_type.is_some_and(|t| t != actual) {
                             self.error(*span, "binding annotation does not match initializer");
                         }
                         self.declare(name, value_type.unwrap_or(actual), *span);
+                        if self.program.finalized(actual) && !self.labels.is_empty() {
+                            self.error(
+                                *span,
+                                "a function with a jump to a label holds no value with a \
+                                 finalizer",
+                            );
+                        }
                         if self.owned(value_type.unwrap_or(actual)) {
                             self.held(name, &body[at + 1..], *span);
                         }
@@ -709,6 +727,7 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Return { value } => {
                     if let Some(ty) = returns {
+                        self.placed = Some(value);
                         self.expect(value, ty);
                     } else {
                         self.error(value.span, "return outside function");
@@ -767,6 +786,147 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Checks that each member is a function of the program that belongs
+    /// to one record, under a name no other member of that record has,
+    /// with the parameters and result its role says.
+    fn members(&mut self) {
+        let mut functions = HashSet::new();
+        let mut names = HashSet::new();
+        let mut finalized = HashSet::new();
+        for member in &self.program.members {
+            let record = matches!(
+                self.program.definition(member.of),
+                Some(TypeDefinition::Record { .. })
+            );
+            if !record {
+                self.error(
+                    Span::EMPTY,
+                    &format!("member {:?} belongs to what is not a record", member.name),
+                );
+                continue;
+            }
+            if member.name.is_empty() || !names.insert((member.of, member.name.as_str())) {
+                self.error(
+                    Span::EMPTY,
+                    &format!("empty or duplicate member name {:?}", member.name),
+                );
+            }
+            let Some(function) = self
+                .program
+                .functions
+                .iter()
+                .find(|f| f.name == member.function)
+            else {
+                self.error(
+                    Span::EMPTY,
+                    &format!("member {:?} is no function of the program", member.function),
+                );
+                continue;
+            };
+            if !functions.insert(member.function.as_str()) {
+                self.error(
+                    function.span,
+                    &format!("{:?} is a member more than once", member.function),
+                );
+            }
+            let of = ValueType::Aggregate(member.of);
+            // The hold of the borrow of the record a parameter is.
+            let borrow = |ty: ValueType| match ty {
+                ValueType::Reference(id) => match self.program.definition(id) {
+                    Some(TypeDefinition::Access {
+                        target,
+                        hold: Hold::Borrowed { mutable },
+                        nullable,
+                    }) if *target == of => Some((*mutable, *nullable)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let first = function.parameters.first().map(|p| p.value_type);
+            let fits = match member.role {
+                MemberRole::Method => first
+                    .is_some_and(|first| first == ValueType::Pointer || borrow(first).is_some()),
+                MemberRole::Associated => true,
+                MemberRole::Constructor => {
+                    function.return_type == of
+                        || matches!(function.return_type, ValueType::Reference(id) if matches!(
+                            self.program.definition(id),
+                            Some(TypeDefinition::Access { target, hold: Hold::Owned, .. })
+                                if *target == of
+                        ))
+                }
+                MemberRole::Finalizer => {
+                    function.parameters.len() == 1
+                        && first.and_then(borrow) == Some((true, false))
+                        && function.return_type == ValueType::Unit
+                }
+            };
+            if !fits {
+                let wanted = match member.role {
+                    MemberRole::Method => "a method's first parameter is a borrow of its record",
+                    MemberRole::Associated => "",
+                    MemberRole::Constructor => {
+                        "a constructor gives its record, or a new owner of it"
+                    }
+                    MemberRole::Finalizer => {
+                        "a finalizer takes one borrow of its record that writes, and gives nothing"
+                    }
+                };
+                self.error(function.span, wanted);
+            }
+            if member.role == MemberRole::Finalizer && !finalized.insert(member.of) {
+                self.error(function.span, "a record has one finalizer");
+            }
+        }
+    }
+
+    /// Checks that a record with a finalizer is held by nothing but a
+    /// variable: it is no part of another value, no parameter and no
+    /// global, and nothing owns it.
+    fn finalized(&mut self) {
+        let program = self.program;
+        if !program
+            .members
+            .iter()
+            .any(|m| m.role == MemberRole::Finalizer)
+        {
+            return;
+        }
+        let part = "a record with a finalizer is held by a variable, not as a part of a value, \
+                    a parameter, a global or what an owner reaches";
+        for definition in &program.types {
+            let parts: Vec<ValueType> = match definition {
+                TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => {
+                    fields.iter().map(|f| f.value_type).collect()
+                }
+                TypeDefinition::Array { element, .. }
+                | TypeDefinition::Run { element, .. }
+                | TypeDefinition::List { element } => vec![*element],
+                TypeDefinition::Access {
+                    target,
+                    hold: Hold::Owned,
+                    ..
+                } => vec![*target],
+                TypeDefinition::Access { .. } => vec![],
+            };
+            if parts.iter().any(|ty| program.finalized(*ty)) {
+                self.error(Span::EMPTY, part);
+            }
+        }
+        for g in &program.globals {
+            if program.finalized(g.value_type) {
+                self.error(g.span, part);
+            }
+        }
+        for f in &program.functions {
+            for p in &f.parameters {
+                if program.finalized(p.value_type) {
+                    self.error(p.span, part);
+                }
+            }
+        }
+    }
+
     /// Checks a [`Resize`](ExpressionKind::Resize), which stands where a
     /// statement evaluates it for nothing.
     fn resize(&mut self, expression: &Expression) {
@@ -819,6 +979,32 @@ impl<'a> Checker<'a> {
     }
 
     fn expression(&mut self, expression: &Expression) -> Option<ValueType> {
+        let placed = self.placed.take() == Some(expression as *const Expression);
+        let ty = self.computed(expression)?;
+        // A value with a finalizer is held by a variable from where it
+        // is made, or given to the caller, who holds it so.
+        let read = matches!(
+            expression.kind,
+            ExpressionKind::Name(_)
+                | ExpressionKind::Field { .. }
+                | ExpressionKind::Index { .. }
+                | ExpressionKind::Target { .. }
+        );
+        if self.program.finalized(ty)
+            && !read
+            && (!placed || matches!(expression.kind, ExpressionKind::Move { .. }))
+        {
+            self.error(
+                expression.span,
+                "a value with a finalizer is made where a variable of a function is bound \
+                 to it or a function returns it, and is not moved",
+            );
+        }
+        Some(ty)
+    }
+
+    /// The type of `expression`, checked.
+    fn computed(&mut self, expression: &Expression) -> Option<ValueType> {
         use ValueType as T;
         match &expression.kind {
             ExpressionKind::Literal(value) => Some(match value {

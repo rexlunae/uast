@@ -244,7 +244,7 @@ impl Lowerer<'_> {
 
     /// The items for the records: `#[repr(C)] #[derive(Clone, Copy)] struct`s,
     /// or `union`s for overlapping ones.
-    pub(crate) fn type_items(&self) -> Result<Vec<S>> {
+    pub(crate) fn type_items(&self, members: &mut HashMap<usize, Vec<S>>) -> Result<Vec<S>> {
         let mut items = vec![];
         for (index, definition) in self.program.types.iter().enumerate() {
             if let Some(item) = self.object_item(index)? {
@@ -295,6 +295,12 @@ impl Lowerer<'_> {
                     S::node("field_declaration_list", body).at("body"),
                 ],
             ));
+            if let Some(members) = members.remove(&index) {
+                items.push(self.impl_item(index, members)?);
+            }
+            if let Some(finalizer) = self.program.finalizer(TypeId(index as u32)) {
+                items.push(self.drop_item(index, &finalizer.function)?);
+            }
         }
         Ok(items)
     }
@@ -400,7 +406,7 @@ impl Lowerer<'_> {
         let (mut node, global, mut ty) = match self.global(&place.root) {
             Some((rust, ty)) => (S::leaf("identifier", rust.clone()), true, *ty),
             None => (
-                ident(&place.root)?,
+                self.local(&place.root)?,
                 false,
                 self.type_of(&Expression::new(
                     K::Name(place.root.clone()),

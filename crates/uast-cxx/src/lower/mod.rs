@@ -66,6 +66,7 @@ mod special_members;
 mod statements;
 mod storage;
 mod tag;
+mod typed;
 mod virtual_bases;
 mod virtuals;
 
@@ -93,6 +94,44 @@ use storage::Storage;
 /// namespace scope (`main`), with every function it may call.
 pub fn lower(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
     ProgramLowering::new(vec![sema]).run(entry)
+}
+
+/// [`lower`], with classes kept: each class whose layout is that of a
+/// record of its fields (it has no bases, virtual functions or
+/// bit-fields) is held as that record, and the program states which
+/// functions are the class's members ([`uast_semantic::Program::members`])
+/// and what each function's pointers reach
+/// ([`uast_semantic::Claims::targets`]), for
+/// [`uast_semantic::Program::infer_references`] to make references of
+/// them. The program computes what [`lower`]'s does. A function named
+/// `main` is given another name (`cxx_main`), which the entry returned
+/// is when it was `main`.
+pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
+    let mut lowering = ProgramLowering::new(vec![sema]);
+    lowering.typed = true;
+    let mut lowered = lowering.run(entry)?;
+    // Each address taken where it is used has a name, which
+    // `infer_references` follows.
+    lowered.program.bind_addresses();
+    // A backend's own entry point is `main`.
+    if lowered.program.functions.iter().any(|f| f.name == "main") {
+        // A name nothing the program binds has.
+        let program = &lowered.program;
+        let taken = |name: &str| {
+            program.functions.iter().any(|f| f.name == name)
+                || program.globals.iter().any(|g| g.name == name)
+                || program.declarations.iter().any(|d| d.name == name)
+        };
+        let mut name = String::from("cxx_main");
+        while taken(&name) {
+            name.push('_');
+        }
+        lowered.program.rename_function("main", &name);
+        if lowered.entry == "main" {
+            lowered.entry = name;
+        }
+    }
+    Ok(lowered)
 }
 
 /// Lowers the program made by linking the translation units `units`, in

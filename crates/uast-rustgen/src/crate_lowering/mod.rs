@@ -20,6 +20,7 @@ use uast_semantic::{
 mod addressed;
 mod aggregates;
 mod lowerer;
+mod members;
 mod position_file;
 mod positions;
 mod references;
@@ -483,20 +484,65 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         uses_text_element: std::cell::Cell::new(false),
         addressed: addressed::addressed(program),
         positions: shape.positions,
+        members: program
+            .members
+            .iter()
+            .map(|m| (m.function.as_str(), m))
+            .collect(),
+        receivers: HashSet::new(),
+        receiver: None,
     };
     let binary = shape.entry.is_some();
+    // The functions, and the members of each record. A member that
+    // lowers to more than one item (one that chooses its instructions
+    // when the program runs) is written as a function instead, and the
+    // rest again, since calls of it are written differently.
+    let (functions, mut members) = loop {
+        let mut receivers = HashSet::new();
+        for f in &program.functions {
+            if lowerer.takes_self(f)? {
+                receivers.insert(f.name.clone());
+            }
+        }
+        lowerer.receivers = receivers;
+        let mut functions = vec![];
+        let mut members: HashMap<usize, Vec<S>> = HashMap::new();
+        let mut outside = vec![];
+        for f in &program.functions {
+            let member = lowerer.members.get(f.name.as_str()).copied();
+            let name = identifier(member.map_or(&f.name, |m| &m.name))?;
+            if binary && member.is_none() && name == "main" {
+                bail!(
+                    "a function named `main` other than the entry point cannot be kept in a binary"
+                );
+            }
+            let public = !binary && shape.exported.contains(&f.name);
+            let lowered = lowerer.function(f, public, &name)?;
+            match member {
+                Some(member) if lowered.len() == 1 => members
+                    .entry(member.of.0 as usize)
+                    .or_default()
+                    .extend(lowered),
+                Some(_) => outside.push(f.name.as_str()),
+                None => functions.extend(lowered),
+            }
+        }
+        if outside.is_empty() {
+            break (functions, members);
+        }
+        for name in outside {
+            lowerer.members.remove(name);
+        }
+    };
+    // What follows is outside every function: no parameter or variable
+    // of the last one lowered hides a global there.
+    lowerer.scopes.clear();
+    lowerer.receiver = None;
     let mut items = vec![allow_attribute()];
-    items.extend(lowerer.type_items()?);
+    items.extend(lowerer.type_items(&mut members)?);
     items.extend(lowerer.global_items()?);
     items.extend(lowerer.declaration_items()?);
-    for f in &program.functions {
-        let name = identifier(&f.name)?;
-        if binary && name == "main" {
-            bail!("a function named `main` other than the entry point cannot be kept in a binary");
-        }
-        let public = !binary && shape.exported.contains(&f.name);
-        items.extend(lowerer.function(f, public, &name)?);
-    }
+    items.extend(functions);
     if lowerer.uses_text_element.get() {
         items.push(lowerer.text_element_item());
     }
@@ -513,7 +559,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         {
             bail!("entry point must return a 32-bit int");
         }
-        let mut run = call(ident(entry)?, vec![]);
+        let mut run = call(lowerer.callee(entry)?, vec![]);
         if lowerer.unsafe_functions.contains(entry) {
             run = unsafe_block(run);
         }

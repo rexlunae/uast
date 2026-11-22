@@ -13,6 +13,7 @@
 //! arithmetic is kept to its width. A program with none of these runs as
 //! it is.
 mod entry;
+mod finalizers;
 mod format;
 mod format_argument;
 mod format_error;
@@ -38,6 +39,8 @@ pub(crate) fn lower(program: Program) -> Program {
     if !needs(&program) {
         return program;
     }
+    let mut program = program;
+    finalizers::run(&mut program);
     Lowering::new(&program).program(program)
 }
 
