@@ -6,16 +6,19 @@ use uast_core::Span;
 
 /// Gives each address of a variable taken where it is used a name of its
 /// own.
-struct Binder {
+struct Binder<'a> {
     /// What an address named is not the address of: the globals and
     /// what the system defines.
-    outside: HashSet<String>,
+    outside: &'a HashSet<String>,
+    /// The names no variable has: those of [`outside`](Self::outside)
+    /// and of the functions.
+    named: &'a HashSet<String>,
     /// Every name the function binds.
     taken: HashSet<String>,
     made: usize,
 }
 
-impl Binder {
+impl Binder<'_> {
     fn block(&mut self, body: &mut Vec<Statement>) {
         let mut out = Vec::with_capacity(body.len());
         for mut statement in std::mem::take(body) {
@@ -53,7 +56,7 @@ impl Binder {
             let name = loop {
                 self.made += 1;
                 let name = format!("at__{}", self.made);
-                if self.taken.insert(name.clone()) {
+                if !self.named.contains(&name) && self.taken.insert(name.clone()) {
                     break name;
                 }
             };
@@ -89,8 +92,13 @@ impl Program {
             .map(|g| g.name.clone())
             .chain(self.declarations.iter().map(|d| d.name.clone()))
             .collect();
-        // A variable has the name of no function either.
-        let functions: Vec<String> = self.functions.iter().map(|f| f.name.clone()).collect();
+        // A variable has the name of no function either. The names are
+        // gathered once, for every function.
+        let named: HashSet<String> = outside
+            .iter()
+            .cloned()
+            .chain(self.functions.iter().map(|f| f.name.clone()))
+            .collect();
         for function in &mut self.functions {
             let mut taken: HashSet<String> =
                 function.parameters.iter().map(|p| p.name.clone()).collect();
@@ -99,10 +107,9 @@ impl Program {
                     taken.insert(name.clone());
                 }
             });
-            taken.extend(outside.iter().cloned());
-            taken.extend(functions.iter().cloned());
             let mut binder = Binder {
-                outside: outside.clone(),
+                outside: &outside,
+                named: &named,
                 taken,
                 made: 0,
             };

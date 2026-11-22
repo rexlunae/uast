@@ -1830,3 +1830,54 @@ fn what_a_failed_check_gives_up_is_named() {
          pass its check"
     );
 }
+
+/// [`Program::bind_addresses`] takes time near linear in the program:
+/// the names no variable may have, those of the globals and of the
+/// functions, are gathered once and not for each function. With 3000
+/// functions that each take an address where they use it, it takes no
+/// longer than copying the program a few dozen times; and the name each
+/// address is bound to is still that of no function.
+#[test]
+fn binding_addresses_takes_time_near_linear_in_the_functions() {
+    const COUNT: usize = 3000;
+    let mut functions = vec![
+        function("use_it", &[("p", POINTER)], ValueType::Unit, vec![]),
+        function("at__1", &[], ValueType::Unit, vec![]),
+    ];
+    for i in 0..COUNT {
+        functions.push(function(
+            &format!("f{i}"),
+            &[],
+            ValueType::Unit,
+            vec![
+                bind("x", I32, int(0, 32)),
+                evaluate(call("use_it", vec![address("x")])),
+            ],
+        ));
+    }
+    let mut program = Program {
+        functions,
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    let started = std::time::Instant::now();
+    let copy = program.clone();
+    let copied = started.elapsed();
+    drop(copy);
+    let started = std::time::Instant::now();
+    program.bind_addresses();
+    let took = started.elapsed();
+    program.check().expect("checks with the addresses bound");
+    assert!(
+        matches!(
+            &program.functions[2].body[1],
+            Statement::Let { name, .. } if name == "at__2"
+        ),
+        "{:?}",
+        program.functions[2].body
+    );
+    assert!(
+        took < copied * 40 + std::time::Duration::from_millis(200),
+        "binding took {took:?}, a copy {copied:?}"
+    );
+}
