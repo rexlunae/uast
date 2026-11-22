@@ -1043,14 +1043,27 @@ only from a place that may be written; the target of a reference to an
 interface is not read, addressed or reached into; no reference owns an
 interface; the address of a method is not taken.
 
+**Layout.** A reference to an interface takes sixteen bytes aligned to
+eight (`Program::layout`): the address of the value and, beside it,
+which implementation it was lent as, as Rust's `&dyn` is. Every other
+reference to an access takes eight.
+
 **Evaluator.** A reference to an interface is the address of the value
-with the number of its record's implementation above it (above bit 48,
-past every address memory has), put there by the `Borrow` that made it.
-Before the program runs, each method is written out as a function of
-its name that calls the implementing function for that number on the
-address (`uast-eval`, beside the pass that writes out finalizers). A
-reference with no such number calls nothing and stops the program, as
-reading through a null reference does.
+with the number of its record's implementation above it: one more than
+where the implementation is among the program's, above bit 64, past
+every bit an address has, put there by the `Borrow` that made it.
+Memory holds it in its sixteen bytes. No count of implementations is
+taken for another: the number has the 63 bits the evaluator's integers
+leave above an address, more than a list of implementations in memory
+has entries, and a `Borrow` whose number had no room would stop the
+program where it ran (`interfaces::mark`). Before the program runs,
+each method is written out as a function of its name that calls the
+implementing function for that number on the address (`uast-eval`,
+beside the pass that writes out finalizers). A reference with no such
+number calls nothing and stops the program, as reading through a null
+reference does. Tested by `uast-eval/tests/interfaces.rs`, with 65,537
+implementations, the last two lent, passed, and held in a record and in
+an array.
 
 **Rendering.**
 

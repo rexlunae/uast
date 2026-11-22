@@ -803,9 +803,21 @@ impl Lowering {
     }
 
     /// How a value of `ty` lies in memory, when it is one scalar: a
-    /// reference to an access is the address of what it reaches.
+    /// reference to an access is the address of what it reaches, and one
+    /// to an interface that address with which implementation above it,
+    /// sixteen bytes.
     fn scalar(&self, ty: ValueType) -> Option<Scalar> {
-        Scalar::of(ty).or_else(|| self.access_target(ty).map(|_| Scalar::Pointer))
+        Scalar::of(ty).or_else(|| {
+            let target = self.access_target(ty)?;
+            Some(if self.shape.interface(target).is_some() {
+                Scalar::Integer {
+                    bits: 128,
+                    signed: false,
+                }
+            } else {
+                Scalar::Pointer
+            })
+        })
     }
 
     /// Whether `ty` is a reference that owns what it reaches.
@@ -1132,11 +1144,15 @@ impl Lowering {
                         && interface != of
                         && let Some((index, _)) = self.shape.implementation(interface, of) =>
                 {
-                    (
-                        add(address, int(super::interfaces::mark(index)), span),
-                        Some(*value_type),
-                        false,
-                    )
+                    let lent = match super::interfaces::mark(index) {
+                        Some(mark) => add(address, wide(mark), span),
+                        None => unsupported(
+                            "a reference to an interface with more implementations than \
+                             a reference numbers",
+                            span,
+                        ),
+                    };
+                    (lent, Some(*value_type), false)
                 }
                 Some((address, _)) => (address, Some(*value_type), false),
                 None => (
@@ -1866,6 +1882,11 @@ fn name(n: &str, span: Span) -> Expression {
 }
 
 fn int(n: u64) -> Expression {
+    Expression::new(K::Literal(Literal::Integer(n.to_string())), Span::EMPTY)
+}
+
+/// An integer wider than an address.
+fn wide(n: i128) -> Expression {
     Expression::new(K::Literal(Literal::Integer(n.to_string())), Span::EMPTY)
 }
 

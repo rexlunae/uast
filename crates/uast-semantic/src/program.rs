@@ -132,7 +132,10 @@ impl Program {
     /// are not 8, 16, 32, 64 or 128) or one defined in terms of itself.
     ///
     /// A `Fixed` integer takes its bytes and is aligned to them; a `Boolean` takes
-    /// one byte; a `Pointer` and a `Float` take eight. A record puts each field at the
+    /// one byte; a `Pointer` and a `Float` take eight. A reference to an access
+    /// takes eight, the address of what it reaches; one to an interface sixteen,
+    /// aligned to eight: that address, and beside it which implementation the
+    /// value was lent as, as Rust's `&dyn` is. A record puts each field at the
     /// next multiple of its alignment, or every field at 0 when it overlaps, and is
     /// aligned to its most aligned field, its size rounded up to that alignment. An
     /// array is its elements end to end, aligned as one element. This is the C
@@ -191,8 +194,12 @@ impl Program {
             ValueType::Float32 => scalar(4),
             ValueType::Pointer | ValueType::Float => scalar(8),
             // A reference to an access is held as the address of what it
-            // reaches.
+            // reaches; one to an interface with which implementation the
+            // value was lent as beside it, which no address has room for.
             ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Access { target, .. } if self.interface(*target).is_some() => {
+                    Some(Layout { size: 16, align: 8 })
+                }
                 TypeDefinition::Access { .. } => scalar(8),
                 _ => None,
             },

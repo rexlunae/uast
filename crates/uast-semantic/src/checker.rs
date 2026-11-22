@@ -893,6 +893,11 @@ impl<'a> Checker<'a> {
     fn implementations(&mut self) {
         let program = self.program;
         let mut seen = HashSet::new();
+        // The first function of each name, found once for them all.
+        let mut named: HashMap<&str, &Function> = HashMap::new();
+        for f in program.functions.iter().rev() {
+            named.insert(&f.name, f);
+        }
         for implementation in &program.implementations {
             let Some(TypeDefinition::Interface { name, methods, .. }) =
                 program.definition(implementation.interface)
@@ -924,7 +929,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             for (method, function) in methods.iter().zip(&implementation.functions) {
-                let Some(f) = program.functions.iter().find(|f| f.name == *function) else {
+                let Some(f) = named.get(function.as_str()).copied() else {
                     self.error(
                         Span::EMPTY,
                         &format!(

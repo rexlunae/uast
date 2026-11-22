@@ -6,17 +6,24 @@ use uast_semantic::{
 
 /// How far above the address of a value the number of the implementation
 /// it was borrowed as is kept in a reference to an interface: above every
-/// address a block of memory has.
-pub(crate) const ABOVE: u64 = 48;
+/// bit an address has, so that no address reaches into it.
+pub(crate) const ABOVE: u32 = 64;
 
 /// What a reference to an interface holds for a value borrowed as the
-/// implementation at `index` among the program's: added to its address.
-pub(crate) fn mark(index: usize) -> u64 {
-    (index as u64 + 1) << ABOVE
+/// implementation at `index` among the program's, added to its address:
+/// one more than `index`, above the address. None where the evaluator's
+/// integers have no room for it, which is from the implementation
+/// numbered 2^63 on: more than a program states, since a list of that
+/// many is longer than any that fits in memory.
+pub(crate) fn mark(index: usize) -> Option<i128> {
+    let number = i64::try_from(index).ok()?.checked_add(1)?;
+    Some(i128::from(number) << ABOVE)
 }
 
+/// A reference to an interface as the number it is: its address and,
+/// above it, which implementation.
 const WORD: ValueType = ValueType::Fixed {
-    bits: 64,
+    bits: 128,
     signedness: Signedness::Unsigned,
 };
 
@@ -24,10 +31,10 @@ fn e(kind: K) -> Expression {
     Expression::new(kind, Span::EMPTY)
 }
 
-fn word(value: u64) -> Expression {
+fn word(value: u128) -> Expression {
     e(K::Literal(Literal::Fixed {
         value: value.to_string(),
-        bits: 64,
+        bits: 128,
         signedness: Signedness::Unsigned,
     }))
 }
@@ -62,7 +69,7 @@ pub(crate) fn run(program: &mut Program) {
             let Some((receiver, rest)) = method.parameters.split_first() else {
                 continue;
             };
-            let held = || convert(WORD, e(K::Name(receiver.name.clone())));
+            let held = || e(K::Name(receiver.name.clone()));
             // Names of its own, which no parameter has.
             let mut which = String::from("$which");
             let mut value = String::from("$value");
@@ -76,7 +83,7 @@ pub(crate) fn run(program: &mut Program) {
                 Statement::Let {
                     name: which.clone(),
                     value_type: Some(WORD),
-                    value: binary(BinaryOp::ShiftRight, held(), word(ABOVE)),
+                    value: binary(BinaryOp::ShiftRight, held(), word(u128::from(ABOVE))),
                     span: Span::EMPTY,
                 },
                 Statement::Let {
@@ -116,7 +123,9 @@ pub(crate) fn run(program: &mut Program) {
                     condition: binary(
                         BinaryOp::Equal,
                         e(K::Name(which.clone())),
-                        word(index as u64 + 1),
+                        // A number no reference holds where `mark`
+                        // gives none.
+                        word(index as u128 + 1),
                     ),
                     then_body,
                     else_body: vec![],
@@ -143,7 +152,7 @@ pub(crate) fn run(program: &mut Program) {
             });
             let mut parameters = method.parameters.clone();
             // The receiver is read as the number it is.
-            parameters[0].value_type = ValueType::Pointer;
+            parameters[0].value_type = WORD;
             made.push(Function {
                 name: method.function.clone(),
                 parameters,
