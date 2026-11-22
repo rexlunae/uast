@@ -368,6 +368,23 @@ fn a_buffer_keeps_its_size_while_its_bytes_are_held() {
 }
 
 #[test]
+fn in_memory_files_write_seek_and_close_as_pythons() {
+    // `io.StringIO` and `io.BytesIO`: what is written at the end is kept
+    // as pieces until it is read, so a file built of many small writes
+    // costs what is written; written elsewhere, past the end or after a
+    // truncation, it is what CPython's holds.
+    assert_eq!(prints_as_python("in_memory_files.py", &[]), []);
+}
+
+#[test]
+fn text_is_searched_between_two_places() {
+    // `str.find`, `count`, `startswith` and their kin with a start and
+    // an end, which the interpreter finds the bytes of without walking
+    // the string each time.
+    assert_eq!(prints_as_python("text_places.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

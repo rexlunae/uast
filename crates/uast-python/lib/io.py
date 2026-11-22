@@ -428,60 +428,99 @@ class TextIOWrapper(TextIOBase):
         return self.buffer.name
 
 
+def _refuse_closed(stream, own=True):
+    # Refuses what a closed in-memory stream is asked, in CPython's
+    # words: a StringIO's own methods say it without the full stop; those
+    # all streams share (`own` false), and a BytesIO's, say it with one.
+    if own and isinstance(stream, StringIO):
+        raise ValueError("I/O operation on closed file")
+    raise ValueError("I/O operation on closed file.")
+
+
+def _whole(stream):
+    # What an in-memory stream holds, as one value: `_value`, and then
+    # the pieces of `_tail` written at its end since it was last made one.
+    if stream._tail:
+        stream._tail.insert(0, stream._value)
+        stream._value = stream._empty.join(stream._tail)
+        stream._tail = []
+    return stream._value
+
+
 def _put(stream, data, pad):
     # Writes `data`, of the kind an in-memory stream holds, where the
     # stream is, over what is there; `pad` fills the way to a place past
-    # the end. What the streams do to write is here and in the functions
-    # by it, not in methods: a class deriving from one of them has the
-    # names of its methods for its own.
-    value = stream._value
+    # the end. What is written at the end is kept as a piece, so it costs
+    # the piece and not all that is before it. What the streams do to
+    # write is here and in the functions by it, not in methods: a class
+    # deriving from one of them has the names of its methods for its own.
     at = stream._at
-    if at > len(value):
-        value = value + pad * (at - len(value))
-    stream._value = value[:at] + data + value[at + len(data):]
+    size = stream._size
+    if at == size:
+        if data:
+            stream._tail.append(data)
+    else:
+        value = _whole(stream)
+        if at > size:
+            value = value + pad * (at - size)
+        stream._value = value[:at] + data + value[at + len(data):]
     stream._at = at + len(data)
+    if stream._at > size:
+        stream._size = stream._at
 
 
 class _Memory:
     _empty = ""
 
     def __init__(self, initial=None):
+        # What it holds is `_value` and then the pieces of `_tail`, which
+        # were written at its end since `_value` was last made whole
+        # (`_whole`). `_size` is how long the two are together.
         self._value = self._empty if initial is None else initial
+        self._tail = []
+        self._size = len(self._value)
         self._at = 0
         self.closed = False
 
     def getvalue(self):
         if self.closed:
-            raise ValueError("I/O operation on closed file.")
-        return self._value
+            _refuse_closed(self)
+        return _whole(self)
 
     def writelines(self, lines):
         # Asked before any line is looked at: a closed stream refuses even
         # no lines, and a line that is not its kind of data.
         if self.closed:
-            raise ValueError("I/O operation on closed file.")
+            _refuse_closed(self, False)
         for line in lines:
             self.write(line)
 
     def read(self, size=-1):
+        if self.closed:
+            _refuse_closed(self)
         if size is None or size < 0:
-            end = len(self._value)
+            end = self._size
         else:
-            end = min(len(self._value), self._at + size)
-        data = self._value[self._at:end]
+            end = min(self._size, self._at + size)
+        data = _whole(self)[self._at:end]
         self._at = max(self._at, end)
         return data
 
     def readline(self, size=-1):
-        end = self._value.find(self._newline, self._at)
-        end = len(self._value) if end < 0 else end + len(self._newline)
+        if self.closed:
+            _refuse_closed(self)
+        value = _whole(self)
+        end = value.find(self._newline, self._at)
+        end = len(value) if end < 0 else end + len(self._newline)
         if size is not None and size >= 0:
             end = min(end, self._at + size)
-        data = self._value[self._at:end]
+        data = value[self._at:end]
         self._at = max(self._at, end)
         return data
 
     def readlines(self, hint=-1):
+        if self.closed:
+            _refuse_closed(self, False)
         lines = []
         while True:
             line = self.readline()
@@ -490,54 +529,74 @@ class _Memory:
             lines.append(line)
 
     def __iter__(self):
-        if self.closed:
-            raise ValueError("I/O operation on closed file.")
+        # A closed BytesIO is still its own iterator; a StringIO refuses.
+        if self.closed and isinstance(self, StringIO):
+            _refuse_closed(self, False)
         return self
 
     def __next__(self):
         if self.closed:
-            raise ValueError("I/O operation on closed file")
+            _refuse_closed(self)
         line = self.readline()
         if not line:
             raise StopIteration
         return line
 
     def seek(self, offset, whence=0):
+        if self.closed:
+            _refuse_closed(self)
         if whence == 1:
             offset += self._at
         elif whence == 2:
-            offset += len(self._value)
+            offset += self._size
         self._at = max(0, offset)
         return self._at
 
     def tell(self):
+        if self.closed:
+            _refuse_closed(self)
         return self._at
 
     def truncate(self, size=None):
+        if self.closed:
+            _refuse_closed(self)
         if size is None:
             size = self._at
-        self._value = self._value[:size]
+        self._value = _whole(self)[:size]
+        self._size = len(self._value)
         return size
 
     def flush(self):
-        pass
+        # A closed StringIO lets this be; a BytesIO refuses.
+        if self.closed and not isinstance(self, StringIO):
+            _refuse_closed(self)
 
     def close(self):
         self.closed = True
 
     def readable(self):
+        if self.closed:
+            _refuse_closed(self)
         return True
 
     def writable(self):
+        if self.closed:
+            _refuse_closed(self)
         return True
 
     def seekable(self):
+        if self.closed:
+            _refuse_closed(self)
         return True
 
     def isatty(self):
+        if self.closed:
+            _refuse_closed(self, False)
         return False
 
     def __enter__(self):
+        if self.closed:
+            _refuse_closed(self, False)
         return self
 
     def __exit__(self, *exc):
@@ -649,7 +708,7 @@ class StringIO(_Memory, TextIOBase):
         # What is no text is refused before a closed stream is.
         data = _text(data)
         if self.closed:
-            raise ValueError("I/O operation on closed file")
+            _refuse_closed(self)
         return _write_text(self, data)
 
     @property
@@ -658,13 +717,15 @@ class StringIO(_Memory, TextIOBase):
         # apart at all (`newline` None or ""): one, or those met in the
         # order "\r", "\n", "\r\n".
         if self.closed:
-            raise ValueError("I/O operation on closed file")
+            _refuse_closed(self)
         return _LINE_ENDS[self._seen]
 
     def readline(self, size=-1):
         if not self._any_end:
             return _Memory.readline(self, size)
-        value = self._value
+        if self.closed:
+            _refuse_closed(self)
+        value = _whole(self)
         at = self._at
         feed = value.find("\n", at)
         back = value.find("\r", at)
@@ -695,12 +756,14 @@ class BytesIO(_Memory, BufferedIOBase):
         # view, an array of numbers), counted by its bytes.
         data = _buffer_bytes(data)
         if self.closed:
-            raise ValueError("I/O operation on closed file.")
+            _refuse_closed(self)
         _put(self, data, b"\0")
         return len(data)
 
     def getbuffer(self):
-        return self._value
+        if self.closed:
+            _refuse_closed(self)
+        return _whole(self)
 
 
 def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True):

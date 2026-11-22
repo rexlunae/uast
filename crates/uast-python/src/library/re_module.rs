@@ -453,17 +453,63 @@ fn subject(
     // CPython takes its arguments: what makes one (`__index__`) may
     // change the subject, and what is no bound is refused first.
     let mut bound = |at: usize, name: &str| match opt(a, at, name) {
-        Some(v) => index(i, &v).map(Some),
+        Some(v) => place_given(i, &v).map(Some),
         None => Ok(None),
     };
-    let (pos, endpos) = (bound(at + 1, "pos")?, bound(at + 2, "endpos")?);
+    let bounds = [bound(at + 1, "pos")?, bound(at + 2, "endpos")?];
     let s = subject_of(i, p, &given)?;
-    let length = s.chars().count();
-    let place = |n: i128| n.clamp(0, length as i128) as usize;
-    let pos = pos.map_or(0, place);
-    let endpos = endpos.map_or(length, place).max(pos);
-    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos));
+    let (pos, endpos) = window(i, p.bytes, &s, bounds);
     Ok((given, s, pos, endpos))
+}
+
+/// A place a program gives a pattern to start or stop at: anything that
+/// can be an index, and no more than the machine counts places with.
+fn place_given(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
+    let n = index(i, v)?;
+    if i64::try_from(n).is_err() {
+        let message = "Python int too large to convert to C ssize_t";
+        return Err(raise(i, "OverflowError", vec![Value::str(message)]));
+    }
+    Ok(n)
+}
+
+/// The bytes of `s` that lie between the places `pos` and `endpos`, which
+/// a program counts in characters and may give past either end. Text a
+/// program holds is found in the interpreter's index of it, so a loop
+/// that matches on from where the last match ended does not count the
+/// text again each time; the text made of a run of bytes is new on every
+/// call and is counted here.
+fn window(
+    i: &mut Interpreter,
+    bytes: bool,
+    s: &Rc<str>,
+    bounds: [Option<i128>; 2],
+) -> (usize, usize) {
+    let [pos, endpos] = bounds;
+    if pos.is_none() && endpos.is_none() {
+        return (0, s.len());
+    }
+    let within = |length: usize| {
+        let place = |n: i128| n.clamp(0, length as i128) as usize;
+        let pos = pos.map_or(0, place);
+        (pos, endpos.map_or(length, place).max(pos))
+    };
+    if bytes {
+        let (pos, endpos) = within(s.chars().count());
+        return (byte_of(s, pos), byte_of(s, endpos));
+    }
+    let index = i.text_index(s);
+    let (pos, endpos) = within(index.len());
+    (index.byte(pos), index.byte(endpos))
+}
+
+/// The place of byte `byte` of the text `m` was found in, as a program
+/// counts places.
+fn place(i: &mut Interpreter, m: &PyMatch, byte: usize) -> usize {
+    if m.bytes {
+        return chars_before(&m.string, byte);
+    }
+    i.text_index(&m.string).place(byte)
 }
 
 /// The match of `p` at `spans` of `s`, the text of the subject `given`.
@@ -904,10 +950,7 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
                 None => 0,
             };
             let (start, end) = match m.groups[n] {
-                Some((a, b)) => (
-                    chars_before(&m.string, a) as i128,
-                    chars_before(&m.string, b) as i128,
-                ),
+                Some((a, b)) => (place(i, m, a) as i128, place(i, m, b) as i128),
                 None => (-1, -1),
             };
             return Ok(match which.as_str() {
