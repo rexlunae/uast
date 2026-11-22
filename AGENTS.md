@@ -1,5 +1,55 @@
 # AGENTS.md
 
+## Translation principles
+
+These come from the project owner. They bind every pass in `uast-semantic`
+and `uast-rustgen` and every frontend that feeds them. The specifications in
+`docs/specs/` say how each capability is built; these say what the work is
+for. When a design or a review is unsure which way to go, it goes this way.
+
+1. **Equivalent semantic translation, not call-for-call shadowing of the
+   input.** In the owner's words: "We're doing equivalent semantic
+   translation, not literal call for call shadowing of the input." What has
+   to match is what the program does. The source's calls, signatures,
+   parameter lists and statement shapes are not kept for their own sake: a
+   call need not stay a call, and a parameter need not stay a parameter.
+   The output is what a Rust programmer would write for the same behavior.
+2. **A parameter the Rust types make redundant is removed.** C passes a
+   count (`size_t n`) beside a pointer because the pointer carries none.
+   Once the pointer is a slice, a `Vec` or text, a count that only repeats
+   the length the value already has is detected and removed, at the
+   definition and at every call: `fn copy(dst: &mut [u8], src: &[u8])`, not
+   `fn copy(dst: &mut [u8], src: &[u8], n: usize)`.
+3. **A library call becomes a basic language feature where the two mean
+   the same.** Calls that copy, move, fill or compare a counted amount of
+   data (`memcpy`, `memmove`, `memset`, `memcmp` and their kin in any
+   language) become Rust's own operations on values, arrays and slices:
+   assignment, `copy_from_slice`, `copy_within`, `fill`, `==`. Those need no
+   foreign call, and the compiler can turn them into SSE, NEON or other
+   vector instructions. A call stays a call only where no such form is
+   equivalent.
+4. **Equivalence is shown, never guessed.** The translation is a
+   deterministic compiler. No model takes part, and nothing is decided by
+   how a name is spelled (`n`, `len` and `count` mean nothing). A rewrite
+   that cannot be shown to keep every behavior the source defined is
+   declined with a recorded reason and the construct is left as stated; a
+   program that cannot be translated at all is an error.
+5. **The semantic layer is for all languages.** Intents and analyses in
+   `uast-semantic` are language-neutral. A frontend states facts about its
+   program and does not carry its language's spellings into the layer, so
+   that what is built for C serves every other frontend.
+6. **What the source relied on survives.** Code written to run in constant
+   time stays constant-time: a comparison built not to exit early does not
+   become `==`. A name from outside the translated program stays a name,
+   and system headers are not read.
+7. **No built-in caps.** There is no fixed limit on size, count or depth.
+   A limit exists only as a flag someone chose to pass.
+
+Principles 1 to 3 were stated on 2026-11-22 and are being built as the
+passes of specification 0005 that follow views (section 4 there lists
+them). Where a specification falls short of a principle, it describes
+the state of the work and not its aim.
+
 ## Structure
 
 - Keep the repository as a workspace with shared types in `uast-core` and language-specific logic in language crates.
