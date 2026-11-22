@@ -984,6 +984,108 @@ fn a_class_with_no_data_implements_its_interface() {
     assert!(!main.contains("virtual_"), "{main}");
 }
 
+/// An interface and the classes that implement it may be declared in a
+/// namespace or made from a template, and an interface's destructor
+/// may be defaulted: each is named by its spelling, as a plain class
+/// is.
+#[test]
+fn an_interface_in_a_namespace_is_a_trait() {
+    let (main, fallbacks) = translated(
+        "interface_scoped",
+        include_str!("classes/interface_scoped.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait geo__Shape { fn area ( & self ) -> i32 ; }",
+            "impl geo__Shape for geo__Square {",
+            "impl geo__Shape for Box_int_ {",
+            "impl geo__Shape for Box_long_ {",
+            "fn measure ( mut s__1 : & dyn geo__Shape ) -> i32",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// What is left as bytes, with the lowering's own dispatch, runs as
+/// the C++ build does: a class with two bases or a virtual base, a
+/// base with a member that is not a pure virtual function, and a
+/// pointer that may be null given to a virtual call with no test of it
+/// before, which leaves every object it may reach an address.
+#[test]
+fn what_is_left_as_bytes_runs_the_same() {
+    let (main, _) = translated(
+        "interface_bases",
+        include_str!("classes/interface_bases.cc"),
+    );
+    assert!(!main.contains(" for Square"), "{main}");
+    assert!(!main.contains(" for Dot"), "{main}");
+    assert!(!main.contains(" for Crate"), "{main}");
+    has(
+        &main,
+        &[
+            "unsafe fn virtual_Shape_area (",
+            "unsafe fn virtual_Named_length (",
+            "unsafe fn virtual_Sized_size (",
+        ],
+    );
+
+    let (main, fallbacks) = translated(
+        "interface_untested",
+        include_str!("classes/interface_untested.cc"),
+    );
+    assert!(!main.contains("impl Shape for"), "{main}");
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.starts_with("`s__1` in `maybe` stays an address")),
+        "{fallbacks:?}"
+    );
+    has(
+        &main,
+        &[
+            "unsafe fn maybe ( mut s__1 : * mut u8 , mut use__2 : bool ) -> i32",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+}
+
+/// `dynamic_cast` and `typeid` read what the lowering keeps of a class
+/// to find it when the program runs, which it does not lower yet: a
+/// program that uses either is not lowered, and says why. (No system
+/// header is read, so `typeid` is used here with no `<typeinfo>`.)
+#[test]
+fn dynamic_cast_and_typeid_are_not_lowered() {
+    for (name, used) in [
+        ("dynamic_cast", "dynamic_cast<Square*>(s) ? 0 : 1"),
+        ("typeid", "typeid(*s) == typeid(Square) ? 0 : 1"),
+    ] {
+        let source = format!(
+            "struct Shape {{ virtual ~Shape() {{}} virtual int area() const = 0; }};\n\
+             struct Square : Shape {{ int side; Square(int v) : side(v) {{}} \
+             int area() const override {{ return side * side; }} }};\n\
+             int main() {{ Square q(3); Shape* s = &q; return {used}; }}\n"
+        );
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source)]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let Err(error) = uast_cxx::lower::lower_classes(&mut sema, "main") else {
+            panic!("{name} is lowered");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("`{name}` has no lowering yet")),
+            "{name}: {error}"
+        );
+    }
+}
+
 /// A function may take a reference to an interface and call nothing on
 /// it, in a program that calls no virtual function through the
 /// interface at all: the `trait` has no methods, the class given

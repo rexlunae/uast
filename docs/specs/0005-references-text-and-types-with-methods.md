@@ -1343,8 +1343,8 @@ class is kept as a record that implements it when that interface is its
 one base and the rest is what a plain class has: the record's first
 field (`tag__`) is the eight bytes where the layout keeps the tag, and
 its other fields the members; a class with no data members is a record
-of its tag alone (tested, `interface_stateless.cc`). Its constructors do not run the base's,
-and its destructor does not run the base's: either would only write
+of its tag alone (tested, `interface_stateless.cc`). Its constructors
+do not run the base's, and its destructor does not run the base's: either would only write
 the base's tag where the class's own is written next or nothing reads
 again. What a constructor's initializer of the base evaluates still
 runs, as one full-expression: the base is made from nothing, or copied
@@ -1367,16 +1367,27 @@ the number of what is assigned to. The number is so written only as
 itself, and a class whose objects are copied is still a record that
 implements the interface (tested, `interface_copied.cc`).
 
-Left as bytes with the lowering's own dispatch, and tested to run the
-same: a base with data members, with a virtual function that has a
-body, or with other members; more than one base, virtual bases, and a
-class that is both derived from and derived; `dynamic_cast` and
-`typeid`. A program that deletes an object through a pointer to its
-base, keeps pointers to the base in an array, a field or a global, or
-passes one that may be null to a virtual call without a test has those
-pointers stay addresses, and with them every object they may reach.
+An interface and the classes that implement it may be declared in a
+namespace or made from a template, and named by their spelling as a
+plain class is (`geo__Shape`, `Box_int_`), and an interface's
+destructor may be defaulted (tested, `interface_scoped.cc`).
 
-**Not built.** References to an interface that own (`Box<dyn I>`),
+Left as bytes with the lowering's own dispatch, and tested to run the
+same: a base with data members (`interface_kept.cc`), with a virtual
+function that has a body (`interface_default.cc`), or with other
+members; more than one base, and virtual bases (these three,
+`interface_bases.cc`); and a class that is both derived from and
+derived (`interface_derived.cc`). A program that deletes an object
+through a pointer to its base (`interface_deleted.cc`), keeps pointers
+to the base in an array, a field or a global (an array and a global,
+`interface_stored.cc`), or passes
+one that may be null to a virtual call without a test
+(`interface_untested.cc`) has those pointers stay addresses, and with
+them every object they may reach.
+
+**Not built.** `dynamic_cast` and `typeid`: the lowering does not
+lower either yet, and a program that uses one is an error that says so
+(tested). References to an interface that own (`Box<dyn I>`),
 which a heap object reached through a pointer to its base needs, and
 with them a virtual destructor run through such a pointer; references
 to an interface kept in fields, arrays and globals; a member object, an
