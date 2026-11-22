@@ -1071,3 +1071,66 @@ fn what_a_parameter_reaches_is_shown_by_every_call() {
     );
     assert_eq!(declined(program, &entry, "not constructed", &kept), None);
 }
+
+/// A base that is an interface has nothing to make, but what a
+/// constructor's initializer of it evaluates still runs, once, with its
+/// temporaries ended where the initializer ends: an argument with an
+/// effect, and a temporary object with a destructor.
+#[test]
+fn what_an_interface_base_s_initializer_evaluates_runs() {
+    let (main, fallbacks) = translated(
+        "interface_base_initialized",
+        include_str!("classes/interface_base_initialized.cc"),
+    );
+    // What runs before a constructor writes what its object is leaves
+    // the class a `struct` that implements the `trait`.
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            // The temporary is made and ended before the object is.
+            "let mut t__4 : Square = Square :: new ( from__1 . side . wrapping_add ( more__2 ) ) ; \
+             unsafe { t__4 . destroy ( ) } self . tag__ = 1u64 ;",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// An initializer of an interface base that would run more than its
+/// arguments, a conversion function of another class, is not lowered
+/// with the classes kept: it is an error, and nothing is dropped.
+#[test]
+fn an_interface_base_made_by_a_conversion_is_an_error() {
+    let source = "struct Shape { virtual int area() const = 0; };\n\
+                  static int asked = 0;\n\
+                  struct Other {\n    const Shape* shape;\n\
+                  \x20   operator const Shape&() const { asked++; return *shape; }\n};\n\
+                  struct Square : Shape {\n    int side;\n    Square(int s) : side(s) {}\n\
+                  \x20   Square(const Other& o) : Shape(o), side(1) {}\n\
+                  \x20   int area() const override { return side; }\n};\n\
+                  int main() { Square a(3); Other o{&a}; Square b(o); return b.area() + asked; }\n";
+    assert_eq!(built("interface_converted", source), 2);
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = uast_cxx::lower::lower_classes(&mut sema, "main")
+        .err()
+        .expect("not lowered");
+    assert!(
+        error
+            .message
+            .contains("a base kept as an interface is initialized from what is no object of it"),
+        "{}",
+        error.message
+    );
+}

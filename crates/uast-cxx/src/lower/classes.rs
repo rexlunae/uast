@@ -1005,6 +1005,74 @@ impl Body<'_, '_> {
         made
     }
 
+    /// Runs what the initializer `init` of the base `bdef`, of type `b`,
+    /// evaluates, where the base is a class stated as an interface and
+    /// has nothing of its own to make: read as
+    /// [`initialize_named_base`](Self::initialize_named_base) reads it.
+    fn evaluate_interface_base(
+        &mut self,
+        bdef: EntityId,
+        b: TypeId,
+        init: Init,
+        init_at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let element = self
+            .base_elements
+            .iter()
+            .position(|(d, ..)| *d == bdef)
+            .map(|i| self.base_elements.remove(i));
+        let Some((_, ctx, locals)) = element else {
+            return self.evaluate_interface_initializer(b, init, init_at, out);
+        };
+        let saved = std::mem::replace(&mut self.ctx, ctx);
+        self.scopes.push(super::Scope {
+            locals,
+            ..super::Scope::default()
+        });
+        let made = self.evaluate_interface_initializer(b, init, init_at, out);
+        self.scopes.pop();
+        self.ctx = saved;
+        made
+    }
+
+    /// Runs the arguments of `init`, the initializer of a base of type
+    /// `b` that is a class stated as an interface, as one
+    /// full-expression: what they do is done, and the temporaries they
+    /// make end. Such a class has no constructor but the implicit ones,
+    /// which make nothing but the tag: the default one, and the copy or
+    /// move from an object of the class or of one derived from it. An
+    /// initializer that would run anything else (a conversion function
+    /// of another class) is not lowered.
+    fn evaluate_interface_initializer(
+        &mut self,
+        b: TypeId,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let mark = self.temporaries.len();
+        let args = match init {
+            Init::Default => vec![],
+            Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
+            Init::Expression(r) => vec![self.operand_in(r, out)?],
+            Init::Operand(op, _) => vec![op],
+        };
+        let base = self.p.sema.canonical(b);
+        let base = self.p.sema.unqualified(base);
+        match args.as_slice() {
+            [] => {}
+            [Operand::Object(_, from, _)] if self.base_path(*from, base).is_some() => {}
+            _ => {
+                return Err(LowerError::at(
+                    at,
+                    "a base kept as an interface is initialized from what is no object of it",
+                ));
+            }
+        }
+        self.end_temporaries(mark, out)
+    }
+
     /// Initializes the bases and fields of the object `this` points to,
     /// a `def`, in declaration order.
     pub(crate) fn member_initializations(
@@ -1068,8 +1136,10 @@ impl Body<'_, '_> {
                 None => (Init::Default, at),
             };
             // A base stated as an interface has nothing to make but its
-            // tag, which the object's own is written over next.
+            // tag, which the object's own is written over next. What its
+            // initializer evaluates still runs.
             if implements {
+                self.evaluate_interface_base(bdef, b, init, init_at, out)?;
                 continue;
             }
             // A base made where the object's tag is overwrites it: what

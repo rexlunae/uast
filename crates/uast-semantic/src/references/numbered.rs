@@ -28,8 +28,9 @@ use uast_core::Span;
 ///   [`tags_hold`](super::Dispatch::tags_hold) holds to its number.
 /// - A parameter fills what it reaches when the first statement of its
 ///   function that names it writes the number through it, or passes it
-///   on to a parameter that fills, and nothing but bindings and calls
-///   come before. From that statement on what it reaches holds its
+///   on to a parameter that fills, and nothing comes before but
+///   statements that run on to the next (bindings, assignments, writes
+///   and calls). From that statement on what it reaches holds its
 ///   number.
 /// - Any other parameter that is lent as an interface, or passed on
 ///   where one has to hold its number, [needs](Self::needs) every call
@@ -413,7 +414,8 @@ impl<'a> Numbered<'a> {
     /// Whether the first statement of `function` that names its
     /// parameter at `index` writes the number of the record the
     /// parameter reaches through it, or passes it on to a parameter
-    /// that fills, with only bindings and calls before.
+    /// that fills, with only statements that run on to the next
+    /// before it: bindings, assignments, writes and calls.
     fn fills_through(&self, function: &Function, index: usize) -> bool {
         let parameter = &function.parameters[index];
         let Some((_, tagged)) = self
@@ -424,9 +426,14 @@ impl<'a> Numbered<'a> {
         };
         for statement in &function.body {
             if NumberedBody::uses(statement, &parameter.name) == 0 {
+                // What runs on to the next statement, or not at all.
                 if matches!(
                     statement,
-                    Statement::Let { .. } | Statement::Evaluate { .. }
+                    Statement::Let { .. }
+                        | Statement::Assign { .. }
+                        | Statement::Set { .. }
+                        | Statement::Store { .. }
+                        | Statement::Evaluate { .. }
                 ) {
                     continue;
                 }

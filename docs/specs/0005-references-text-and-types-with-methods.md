@@ -1154,7 +1154,9 @@ kinds of value are shown to:
 - What a parameter reaches, where the parameter fills it: the first
   statement of its function that names the parameter writes the number
   through it, or passes it on to a parameter that fills, and only
-  bindings and calls come before. It holds its number from that
+  statements that run on to the next come before (bindings,
+  assignments, writes and calls, as where a constructor's initializer
+  of its base has an effect). It holds its number from that
   statement on, so a constructor may lend the object it is making and
   call a virtual function on it.
 - What any other parameter reaches, where every call of its function
