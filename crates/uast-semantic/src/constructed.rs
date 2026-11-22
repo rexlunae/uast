@@ -3,22 +3,14 @@
 //! [`Initializer`](crate::MemberRole::Initializer) is bound to what a
 //! function that does both gives, a
 //! [`Constructor`](crate::MemberRole::Constructor) of the record.
+use crate::initializer::Initializer;
 use crate::names::{bodies_mut, each};
 use crate::{
     Expression, ExpressionKind as K, Function, Hold, Member, MemberRole, Parameter, ParameterKind,
-    Place, Program, Statement, TypeDefinition, TypeId, ValueType,
+    Place, Program, Statement, TypeDefinition, ValueType,
 };
 use std::collections::{HashMap, HashSet};
 use uast_core::Span;
-
-/// An initializer that can make a value: the record it fills, the
-/// borrow of it the initializer takes, and the constructor made of it,
-/// once a variable is made by it.
-struct Initializer {
-    of: TypeId,
-    borrow: ValueType,
-    constructor: Option<String>,
-}
 
 /// Whether `e` names the variable `name` or reaches into it.
 fn uses(e: &Expression, name: &str) -> bool {
@@ -191,6 +183,7 @@ pub(crate) fn run(program: &mut Program) {
     for f in &mut made.functions {
         constructed.block(&mut f.body);
     }
+    let taken = constructed.taken;
     let mut constructors: Vec<(String, Initializer)> = constructed
         .initializers
         .into_iter()
@@ -207,8 +200,10 @@ pub(crate) fn run(program: &mut Program) {
         let parameters: Vec<Parameter> = f.parameters[1..].to_vec();
         let span = f.span;
         let record = ValueType::Aggregate(made_by.of);
+        // A name no parameter has and nothing the program calls or
+        // names everywhere has, the constructors among them.
         let mut value = String::from("made");
-        while parameters.iter().any(|p| p.name == value) {
+        while parameters.iter().any(|p| p.name == value) || taken.contains(&value) {
             value.push('_');
         }
         let read = |name: &str| Expression::new(K::Name(name.to_string()), Span::EMPTY);

@@ -219,6 +219,27 @@ fn objects_are_passed_by_reference() {
     assert!(!main.contains("* mut u8"), "{main}");
 }
 
+/// A function of the program named as the variable a constructor makes
+/// would be (`made`) does not keep constructors from being made.
+#[test]
+fn a_constructor_s_variable_has_no_function_s_name() {
+    let source = include_str!("classes/counter.cc").replace(
+        "int main() {",
+        "static int made() { return 4; }\nint main() {\n    int extra = made();",
+    );
+    let source = source.replace("return k.get();", "return k.get() + extra;");
+    let (main, fallbacks) = translated("made", &source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "fn made ( ) -> i32",
+            "let mut k__3 : Counter = Counter :: new ( 3i32 ) ;",
+            "let mut made_ : Counter = Counter { count : 0i32 , step : 0i32 } ; made_ . init ( s__1 ) ; return made_ ;",
+        ],
+    );
+}
+
 /// A destructor is `Drop` where every object of the class is a variable
 /// that ends with its scope: at the end of a function, of a branch and
 /// of a loop's turn, and where a `return`, `break` or `continue` leaves

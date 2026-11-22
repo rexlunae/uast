@@ -4043,6 +4043,160 @@ fn a_destructor_called_where_values_end_is_a_finalizer() {
     }
 }
 
+/// A destructor stays called where a finalizer in its place would run
+/// at another time: before a `return` that gives what the destructor
+/// may change, and where a variable with a finalizer already, bound
+/// later, would then end first. Destructors that are finalizers' once
+/// another is one become so too.
+#[test]
+fn a_destructor_stays_called_where_a_finalizer_would_run_later() {
+    let tag = ValueType::Aggregate(TypeId(0));
+    let mark = ValueType::Aggregate(TypeId(2));
+    // `body` gives a number, which `run` gives.
+    let returning = |body: Vec<Statement>| {
+        let mut program = with_a_finalizer(body);
+        program.members[1].role = MemberRole::Destructor;
+        program.functions[2].return_type = I32;
+        program.functions[3].body = vec![ret(call("body", vec![]))];
+        program.check().expect("checks");
+        program
+    };
+    for (case, body, expected) in [
+        // The global the destructor writes.
+        (
+            "global",
+            vec![tagged("a", 1), ended("a"), ret(name("log"))],
+            1,
+        ),
+        // A variable whose address is taken.
+        (
+            "addressed",
+            vec![
+                bind("n", I32, int(7, 32)),
+                bind("p", POINTER, address("n")),
+                tagged("a", 1),
+                ended("a"),
+                ret(name("n")),
+            ],
+            7,
+        ),
+    ] {
+        let mut program = returning(body);
+        let before = program.clone();
+        program.finalize();
+        assert_eq!(program, before, "{case}");
+        assert_eq!(evaluated(&program), expected, "{case}");
+        let (status, main) = compiled(&program, &format!("destructor_returns_{case}"));
+        assert_eq!(i128::from(status), expected, "{case}: {main}");
+    }
+    // A variable of the function nothing else reaches is given as it is.
+    let mut program = returning(vec![
+        bind("n", I32, int(7, 32)),
+        tagged("a", 1),
+        ended("a"),
+        ret(name("n")),
+    ]);
+    program.finalize();
+    assert_eq!(program.members[1].role, MemberRole::Finalizer);
+    assert_eq!(evaluated(&program), 7);
+
+    // A second record, `mark`, ended as `tag` is.
+    let with_marks = |body: Vec<Statement>, tag_role: MemberRole| {
+        let mut program = with_a_finalizer(body);
+        program.members[1].role = tag_role;
+        program.types.push(TypeDefinition::Record {
+            name: "mark".into(),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: mark,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        let mut end = program.functions[1].clone();
+        end.name = "mark_end".into();
+        end.parameters[0].value_type = ValueType::Reference(TypeId(3));
+        program.functions.push(end);
+        program.members.push(Member {
+            of: TypeId(2),
+            function: "mark_end".into(),
+            name: "end".into(),
+            role: MemberRole::Destructor,
+        });
+        program.check().expect("checks");
+        program
+    };
+    let marked = |n: &str, id: i64| {
+        bind(
+            n,
+            mark,
+            e(ExpressionKind::Record {
+                value_type: mark,
+                fields: vec![("id".into(), int(id, 32))],
+            }),
+        )
+    };
+    let mark_ended = |n: &str| Statement::Evaluate {
+        value: call(
+            "mark_end",
+            vec![lend(n, vec![], ValueType::Reference(TypeId(3)))],
+        ),
+    };
+    let roles = |program: &Program| (program.members[1].role, program.members[2].role);
+    use MemberRole::{Destructor, Finalizer};
+    let _ = tag;
+    for (case, body, tag_role, expected, after) in [
+        // `b`, bound later, has a finalizer: it would end before `a`.
+        (
+            "later",
+            vec![marked("a", 1), tagged("b", 2), mark_ended("a")],
+            Finalizer,
+            12,
+            (Finalizer, Destructor),
+        ),
+        // Bound earlier, it ends after `a` either way.
+        (
+            "earlier",
+            vec![tagged("b", 2), marked("a", 1), mark_ended("a")],
+            Finalizer,
+            12,
+            (Finalizer, Finalizer),
+        ),
+        // `tag`'s is a finalizer's once `mark`'s, called after it, is.
+        (
+            "nested",
+            vec![marked("a", 1), tagged("b", 2), ended("b"), mark_ended("a")],
+            Destructor,
+            21,
+            (Finalizer, Finalizer),
+        ),
+        // Ended in the order they were bound: only the last is.
+        (
+            "crossed",
+            vec![marked("a", 1), tagged("b", 2), mark_ended("a"), ended("b")],
+            Destructor,
+            12,
+            (Finalizer, Destructor),
+        ),
+    ] {
+        let mut program = with_marks(body, tag_role);
+        assert_eq!(evaluated(&program), expected, "{case} as stated");
+        program.finalize();
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        assert_eq!(roles(&program), after, "{case}");
+        assert_eq!(evaluated(&program), expected, "{case}");
+        let (status, main) = compiled(&program, &format!("destructor_order_{case}"));
+        assert_eq!(i128::from(status), expected, "{case}: {main}");
+    }
+}
+
 /// A constructor made of an initializer moves the variable it filled
 /// out to its caller where the record has a finalizer, which runs once,
 /// for the caller's variable.

@@ -20,6 +20,7 @@ pub use memory_role::MemoryRole;
 mod bound_addresses;
 mod constructed;
 mod ended;
+mod initializer;
 mod member;
 pub use member::Member;
 mod member_role;

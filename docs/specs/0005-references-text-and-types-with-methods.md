@@ -904,11 +904,16 @@ takes one borrow of the record that always reaches one and gives
 nothing; every variable that holds the record is ended by a call of it
 at the end of the variable's scope, the last bound first, and before
 each `Return`, `Break` or `Continue` that leaves the scope, where the
-`Return` gives a variable, a literal or a zero; it is called and named
-nowhere else; no function that holds the record binds a name twice;
-and the program then passes the checker's rules for a value with a
-finalizer. Otherwise it stays a method the program calls, and the
-program is as it was. `infer_references` runs this before `construct`,
+`Return` gives a literal, a zero, or a variable of the function whose
+address is not taken and which is not borrowed (so no call changes
+it); no variable that has a finalizer already and was bound later ends
+in the same place (it would then end first, where it ended after); it
+is called and named nowhere else; no function that holds the record
+binds a name twice; and the program then passes the checker's rules
+for a value with a finalizer. Otherwise it stays a method the program
+calls, and the program is as it was. The destructors are tried in the
+order of the members, again until a round makes no finalizer, since
+one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
 whose constructor for a record with a finalizer moves its variable out.
 
 Not built: a value with a finalizer that is moved anywhere but out of
