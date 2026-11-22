@@ -31,7 +31,12 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Float(_) => "float",
             Value::Bool(_) => "bool",
             Value::List(_) => "list",
-            Value::Tuple(_) => "tuple",
+            // A named tuple's is the type `namedtuple` made, as type()
+            // gives it.
+            Value::Tuple(tuple) => match host.named.entry(tuple) {
+                Some((_, Some(made))) => return Some(Value::Native(made)),
+                _ => "tuple",
+            },
             Value::Map(_) => "dict",
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.view) => {
                 // The same class as type() gives.

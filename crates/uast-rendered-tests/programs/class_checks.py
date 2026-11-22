@@ -1,6 +1,7 @@
 """isinstance and issubclass against object and type, which are the
 interpreter's own classes and not whatever a program gives those names."""
 import builtins, types
+from collections import namedtuple
 
 def say(label, f):
     try:
@@ -26,6 +27,30 @@ say("hook", lambda: (issubclass(str, Hooked), issubclass(int, Hooked)))
 say("not a class", lambda: issubclass(1, object))
 say("not a class second", lambda: issubclass(int, 1))
 say("tuple of classes", lambda: (issubclass(int, (str, object)), isinstance(1, (str, object)), issubclass(int, (str, bytes))))
+
+say("module types", lambda: [(isinstance(t, type), issubclass(t, object), type(t) is type) for t in (types.ModuleType, types.SimpleNamespace)])
+say("module type shown", lambda: (repr(types.ModuleType), isinstance(types, types.ModuleType), isinstance({}, types.ModuleType)))
+
+# A class deriving from one of Python's own types is a subclass of it.
+class L(list): pass
+class D(dict): pass
+class S(str): pass
+class I(int): pass
+class T(tuple): pass
+class E(Exception): pass
+say("own types as bases", lambda: (issubclass(L, list), issubclass(D, dict), issubclass(S, str), issubclass(I, int), issubclass(T, tuple), issubclass(L, dict), issubclass(L, object), issubclass(E, Exception), issubclass(E, BaseException), issubclass(I, (str, int))))
+say("their instances", lambda: (isinstance(L(), list), isinstance(I(3), int), isinstance(T(), tuple), isinstance(L(), dict), isinstance(S("a"), str)))
+say("bool and int", lambda: (issubclass(bool, int), issubclass(int, bool), issubclass(bool, object), issubclass(bool, bool)))
+
+# A named tuple type is a type of tuples, whatever the program calls it:
+# one called `type` or `int` is not Python's own.
+for name in ("P", "type", "int", "object", "list", "function"):
+    Record = namedtuple(name, "field")
+    class Child(Record): pass
+    r = Record(1)
+    say(name + " subclasses", lambda: (issubclass(Child, Record), issubclass(Meta, Record), issubclass(Plain, Record), issubclass(Record, Record), issubclass(Record, tuple), issubclass(Record, object), issubclass(Child, tuple), issubclass(int, Record), issubclass(type, Record)))
+    say(name + " instances", lambda: (isinstance(r, Record), isinstance(Child(2), Record), isinstance(5, Record), isinstance(Plain, Record), isinstance(Plain(), Record), isinstance((1,), Record), isinstance(len, Record), isinstance([], Record), isinstance(r, tuple), isinstance(Record, type), isinstance(Child, type)))
+    say(name + " type", lambda: (type(Record) is type, type(r) is Record, r.__class__ is Record, Record.__name__))
 
 # A class of the program's that is named `object` is its own class.
 real = object

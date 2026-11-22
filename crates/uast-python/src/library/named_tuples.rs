@@ -269,6 +269,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         itself.replace(Some(Rc::downgrade(n)));
         let made = Rc::downgrade(n);
         let mut members = n.fields.borrow_mut();
+        members.insert_str(MADE, Value::Bool(true));
         members.insert_str("_fields", field_values.clone());
         let field_defaults = Value::map(field_defaults);
         members.insert_str("_field_defaults", field_defaults.clone());
@@ -405,6 +406,17 @@ pub(crate) fn instance_of(i: &mut Interpreter, v: &Value, class: &Value) -> bool
 
 /// Where a named tuple type keeps the class it stands for as a base.
 const BASE: &str = "$base";
+
+/// Where a named tuple type says that it is one.
+const MADE: &str = "$namedtuple";
+
+/// Whether the function `n` is a named tuple type, which has the name the
+/// program gave it: one called `type` or `int` is not Python's own.
+pub(crate) fn is_type(n: &Native) -> bool {
+    n.fields
+        .try_borrow()
+        .is_ok_and(|fields| fields.has_str(MADE))
+}
 
 /// Whether `class` derives from the named tuple type `n`, through the class
 /// the type stood for as a base.

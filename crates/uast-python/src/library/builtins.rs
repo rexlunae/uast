@@ -1400,12 +1400,25 @@ pub(crate) fn is_builtin_type(native: &Native) -> bool {
         || matches!(&*native.name, "bool" | "object" | "type")
         || LAZY_TYPES.contains(&&*native.name)
         || native.fields.try_borrow().is_ok_and(|f| f.has_str(KIND))
+        || crate::library::named_tuples::is_type(native)
 }
 
-/// Where a type of values that have no class here (what the `types`
-/// module names: a function's, a generator's) says that it is one. A
-/// function that merely has such a name is a function.
+/// Where a type that is not known by its name says that it is one: what
+/// the `types` module names (a function's type, a generator's, a
+/// module's). A function that merely has such a name is a function.
 pub(crate) const KIND: &str = "$kind";
+
+/// `function` as one of Python's types: an instance of `type`, shown as
+/// a class.
+pub(crate) fn as_type(function: Value) -> Value {
+    if let Value::Native(native) = &function {
+        native
+            .fields
+            .borrow_mut()
+            .insert_str(KIND, Value::Bool(true));
+    }
+    function
+}
 
 /// Python's types whose objects make each element when it is asked for.
 const LAZY_TYPES: [&str; 4] = ["enumerate", "zip", "map", "filter"];
@@ -2321,6 +2334,9 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
             }
             _ => false,
         },
+        // A named tuple type has the name the program gave it, and is
+        // asked as one (`named_tuples::instance_of`).
+        Value::Native(n) if crate::library::named_tuples::is_type(n) => false,
         Value::Native(n) => match (&*n.name, v) {
             (name, Value::Object(o)) if !matches!(name, "function" | "method") => {
                 matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
@@ -2371,16 +2387,30 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
     match (c, base) {
         (_, Value::Tuple(bases)) => bases.iter().any(|b| subclass(c, b, own)),
         (Value::Class(c), Value::Class(b)) => c.derives(b) || own.is_object(b),
+        // A named tuple type has the name the program gave it: it is
+        // itself, and what derives from it, whatever it is called.
+        (_, Value::Native(b)) if crate::library::named_tuples::is_type(b) => match c {
+            Value::Native(c) => Rc::ptr_eq(c, b),
+            _ => crate::library::named_tuples::derives_from_type(c, b),
+        },
+        // And it is a type of tuples.
+        (Value::Native(c), Value::Native(b)) if crate::library::named_tuples::is_type(c) => {
+            &*b.name == "tuple"
+        }
         (Value::Native(c), Value::Native(b)) => {
             Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
         }
         (Value::Native(c), Value::Class(b)) => is_builtin_type(c) && own.is_object(b),
         // A metaclass derives from `type`.
-        (Value::Class(c), Value::Native(b)) if &*b.name == "type" => own.is_metaclass(c),
-        // A class deriving from a named tuple type.
-        (Value::Class(_), Value::Native(b)) => {
-            crate::library::named_tuples::derives_from_type(c, b)
-        }
+        (Value::Class(c), Value::Native(b)) if own.is_type_itself(b) => own.is_metaclass(c),
+        // A class deriving from one of Python's own types, which it
+        // keeps as its `$builtin`.
+        (Value::Class(c), Value::Native(b)) => match c.member("$builtin") {
+            Some(Value::Native(of)) => {
+                of.name == b.name || (&*of.name == "bool" && &*b.name == "int")
+            }
+            _ => false,
+        },
         _ => false,
     }
 }

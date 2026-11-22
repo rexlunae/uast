@@ -510,12 +510,7 @@ pub(crate) fn kinds() -> HashMap<Kind, Value> {
                     format!("cannot create '{name}' instances"),
                 ))
             });
-            if let Value::Native(made) = &made {
-                made.fields
-                    .borrow_mut()
-                    .insert_str(crate::library::builtins::KIND, Value::Bool(true));
-            }
-            (kind, made)
+            (kind, crate::library::builtins::as_type(made))
         })
         .collect()
 }
@@ -591,17 +586,17 @@ pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
         ),
         (
             "ModuleType",
-            native("module", |i, a| {
+            crate::library::builtins::as_type(native("module", |i, a| {
                 let name = arg(i, &a, 0, "name")?;
                 let mut module = Map::namespace();
                 module.insert_str("__name__", name);
                 module.insert_str("__doc__", opt(&a, 1, "doc").unwrap_or(Value::None));
                 Ok(Value::map(module))
-            }),
+            })),
         ),
         (
             "SimpleNamespace",
-            native("SimpleNamespace", |_, a| {
+            crate::library::builtins::as_type(native("SimpleNamespace", |_, a| {
                 // A namespace's keys are its attributes, so the
                 // dictionary given is copied into a fresh map rather
                 // than cloned, which would keep its keys data only.
@@ -613,7 +608,7 @@ pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
                     namespace.insert_str(&k, v);
                 }
                 Ok(Value::map(namespace))
-            }),
+            })),
         ),
     ];
     for (name, value) in rest {
