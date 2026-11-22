@@ -11,9 +11,10 @@ const PRIMITIVES: &[&str] = &[
     "i128", "isize", "f32", "f64", "std", "core",
 ];
 
-/// The names Rust's prelude gives every module, which a record or an
-/// interface named so would hide from the Rust written out (`Option<&T>`,
-/// `Some`, `None`, `Box<dyn I>`, `Vec`, the traits a value has).
+/// The names Rust's prelude (that of the 2024 edition the crate is
+/// written in) gives every module, which a record or an interface named
+/// so would hide from the Rust written out (`Option<&T>`, `Some`, `None`,
+/// `Box<dyn I>`, `Vec`, the traits a value has).
 const PRELUDE: &[&str] = &[
     "Copy",
     "Send",
@@ -53,6 +54,8 @@ const PRELUDE: &[&str] = &[
     "TryFrom",
     "TryInto",
     "FromIterator",
+    "Future",
+    "IntoFuture",
 ];
 
 /// The Rust names of what a program defines at the top: its records and globals.
