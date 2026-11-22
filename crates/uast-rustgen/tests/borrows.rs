@@ -1463,6 +1463,58 @@ fn a_role_names_its_arguments_by_index() {
     assert!(!owned([16, 1], MemoryRole::Allocates { size: 2 }));
 }
 
+/// An array of owners that may hold nothing is made holding nothing,
+/// each element made anew: `core::array::from_fn(|_| None)`, whose
+/// closure takes the element's index as the pattern `_`.
+#[test]
+fn an_array_of_owners_is_made_holding_nothing() {
+    let owner = ValueType::Reference(TypeId(0));
+    let pair = ValueType::Aggregate(TypeId(1));
+    let mut program = Program {
+        types: vec![
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            TypeDefinition::Array {
+                element: owner,
+                length: 2,
+            },
+        ],
+        ..Program::default()
+    };
+    program.functions.push(function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("p", pair, e(ExpressionKind::Zero(pair))),
+            Statement::If {
+                condition: binary(
+                    BinaryOp::Equal,
+                    e(ExpressionKind::Index {
+                        value: Box::new(name("p")),
+                        index: Box::new(int(1, 32)),
+                    }),
+                    e(ExpressionKind::Zero(owner)),
+                ),
+                then_body: vec![ret(int(7, 32))],
+                else_body: vec![],
+            },
+            ret(int(0, 32)),
+        ],
+    ));
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 7);
+    let (status, main) = compiled(&program, "owners_array");
+    assert_eq!(status, 7, "{main}");
+    assert!(
+        main.contains("core :: array :: from_fn ( | _ | None )"),
+        "{main}"
+    );
+}
+
 /// A record whose field owns a value, as a frontend whose language states
 /// ownership builds it (a Rust `Option<Box<T>>` field, a C++
 /// `std::unique_ptr` member, a Swift optional of a class with one

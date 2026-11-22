@@ -1026,11 +1026,8 @@ impl Lowerer<'_> {
                         vec![S::node(
                             "closure_expression",
                             vec![
-                                S::node(
-                                    "closure_parameters",
-                                    vec![tok("|"), S::leaf("identifier", "_"), tok("|")],
-                                )
-                                .at("parameters"),
+                                S::node("closure_parameters", vec![tok("|"), tok("_"), tok("|")])
+                                    .at("parameters"),
                                 zero.at("body"),
                             ],
                         )],
