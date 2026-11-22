@@ -1,7 +1,7 @@
 """re.finditer gives an iterator, an in-memory file is its own iterator and
 reads a line at each step, and io.StringIO keeps newlines as its `newline`
 says."""
-import io, re
+import io, pickle, re
 
 def say(label, f):
     try:
@@ -307,3 +307,37 @@ say("subclass newline", lambda: io.StringIO("a\nb", newline=Loud("\r\n")).getval
 say("subclass writelines", lambda: (lambda f: (f.writelines([Loud("a\n"), "b"]), f.getvalue())[1])(io.StringIO()))
 say("write bytes", lambda: io.StringIO().write(b"a"))
 say("write none", lambda: io.StringIO().write(None))
+
+# text that says it is empty is still the text it is
+class Quiet(str):
+    def __len__(self):
+        return 0
+say("falsy initial", lambda: (lambda f: (f.getvalue(), f.read()))(io.StringIO(Quiet("abc"))))
+say("falsy initial newline", lambda: io.StringIO(Quiet("a\r\nb"), newline=None).getvalue())
+
+# a stream class with a helper of its own is no part of how text is written
+class Helped(io.StringIO):
+    def _plain(self, data):
+        return "replacement"
+for nl in ("\n", None):
+    say("stream helper %r" % (nl,), lambda: (lambda f: (f.write(Loud("abc")), f.getvalue()))(Helped(newline=nl)))
+    say("stream helper initial %r" % (nl,), lambda: Helped(Loud("abc"), newline=nl).getvalue())
+
+# a bytearray subclass keeps what it keeps under the names it uses
+class Tagged(bytearray):
+    def __init__(self, *given):
+        super().__init__(*given)
+        self._changes = ["made"]
+def tagged():
+    t = Tagged(b"aab")
+    t[0] = 98
+    scan = re.finditer(b"a", t)
+    t[1] = 99
+    return t._changes, bytes(t), [m.span() for m in scan]
+say("bytearray subclass keeps its own _changes", tagged)
+say("bytearray subclass saved", lambda: (lambda back: (type(back).__name__, bytes(back), back._changes))(pickle.loads(pickle.dumps(Tagged(b"ab")))))
+class Counted(bytearray):
+    def __init__(self, *given):
+        super().__init__(*given)
+        self._changes = "x"
+say("bytearray subclass with a text _changes written to", lambda: (lambda t: (t.__setitem__(0, 66), bytes(t), t._changes)[1:])(Counted(b"ab")))

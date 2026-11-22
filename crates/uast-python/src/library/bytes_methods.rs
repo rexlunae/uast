@@ -173,7 +173,7 @@ pub(crate) fn buffer_changes(value: &Value) -> Option<i128> {
     let class = buffer_class(&object.class)?;
     let fields = object.fields.borrow();
     match &*class.name {
-        "bytearray" => Some(match fields.get_str("_changes") {
+        "bytearray" => Some(match fields.get_str("_bytearray__changes") {
             Some(Value::Int(changes)) => changes,
             _ => 0,
         }),

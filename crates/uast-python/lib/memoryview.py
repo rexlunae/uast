@@ -195,7 +195,7 @@ class memoryview:
         values = self._values()
         if not isinstance(index, slice):
             values[self._at(index)] = self._byte(value)
-            self._object._changes += 1
+            self._object._bytearray__changes += 1
             return
         # What a slice is set to is a buffer of items of the same kind
         # and number, read before any is written: it may be of the same
@@ -211,7 +211,7 @@ class memoryview:
             raise ValueError('memoryview assignment: lvalue and rvalue have different structures')
         for n, byte in enumerate(given):
             values[part._start + n * part._step] = byte
-        self._object._changes += 1
+        self._object._bytearray__changes += 1
 
     def __delitem__(self, index):
         raise TypeError('cannot delete memory')

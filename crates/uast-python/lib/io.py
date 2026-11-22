@@ -428,6 +428,21 @@ class TextIOWrapper(TextIOBase):
         return self.buffer.name
 
 
+def _plain_of(kind, data):
+    # What is written, as a stream of `kind` holds it. Text is the text
+    # an object of a class deriving from `str` is: the class is asked
+    # nothing (it may say anew how it is counted, searched or added to),
+    # and neither is the stream's own class, which may have a helper of
+    # the same name.
+    if kind is str:
+        if not isinstance(data, str):
+            raise TypeError(
+                "string argument expected, got '%s'" % type(data).__name__
+            )
+        return str.__str__(data)
+    return data
+
+
 class _Memory:
     _empty = ""
     # Whether what is written is changed on its way in (`_translated`).
@@ -438,10 +453,6 @@ class _Memory:
         self._at = 0
         self.closed = False
 
-    def _plain(self, data):
-        # What is written, where it is not of the stream's own kind.
-        return data
-
     def getvalue(self):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
@@ -451,7 +462,7 @@ class _Memory:
         if self.closed:
             raise ValueError("I/O operation on closed file.")
         if type(data) is not self._kind:
-            data = self._plain(data)
+            data = _plain_of(self._kind, data)
         # What the caller is told was written is what it gave.
         written = len(data)
         if self._translates:
@@ -579,7 +590,7 @@ class StringIO(_Memory, TextIOBase):
                 "newline must be str or None, not %s" % type(newline).__name__
             )
         if newline is not None:
-            newline = self._plain(newline)
+            newline = _plain_of(str, newline)
         if newline not in (None, "", "\n", "\r", "\r\n"):
             raise ValueError("illegal newline value: %r" % (newline,))
         if initial_value is not None and not isinstance(initial_value, str):
@@ -598,11 +609,15 @@ class StringIO(_Memory, TextIOBase):
         self._translates = newline != "\n"
         self._seen = 0
         _Memory.__init__(self, "")
-        if initial_value:
+        if initial_value is not None:
             # Written as the stream itself writes: a class deriving from
             # this one is not asked (its `write` may count, or refuse).
-            _Memory.write(self, initial_value)
-            self._at = 0
+            # Whether there is anything to write is said of the text the
+            # value is, not of what its class says of its truth.
+            text = _plain_of(str, initial_value)
+            if text:
+                _Memory.write(self, text)
+                self._at = 0
 
     @property
     def newlines(self):
@@ -615,16 +630,6 @@ class StringIO(_Memory, TextIOBase):
 
     def _pad(self, count):
         return "\0" * count
-
-    def _plain(self, data):
-        # The text an object of a class deriving from `str` is, which is
-        # what is written: the class is asked nothing (it may say anew
-        # how it is counted, searched or added to).
-        if not isinstance(data, str):
-            raise TypeError(
-                "string argument expected, got '%s'" % type(data).__name__
-            )
-        return str.__str__(data)
 
     def _translated(self, data):
         if not (self._universal or self._any_end):

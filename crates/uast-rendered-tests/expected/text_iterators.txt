@@ -146,3 +146,12 @@ subclass newline 'a\r\nb'
 subclass writelines 'a\nb'
 write bytes TypeError string argument expected, got 'bytes'
 write none TypeError string argument expected, got 'NoneType'
+falsy initial ('abc', 'abc')
+falsy initial newline 'a\nb'
+stream helper '\n' (3, 'abc')
+stream helper initial '\n' 'abc'
+stream helper None (3, 'abc')
+stream helper initial None 'abc'
+bytearray subclass keeps its own _changes (['made'], b'bcb', [])
+bytearray subclass saved ('Tagged', b'ab', ['made'])
+bytearray subclass with a text _changes written to (b'Bb', 'x')

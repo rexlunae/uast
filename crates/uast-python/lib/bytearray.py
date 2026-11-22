@@ -187,14 +187,14 @@ def _number(value):
 # What a bytearray keeps for itself among its attributes: its bytes and
 # how many times they were changed. They are no part of what it is saved
 # and made again with.
-_OWN = ('_b', '_changes')
+_OWN = ('_b', '_bytearray__changes')
 
 
 class bytearray:
     # How many times its bytes have been changed, counted where each
     # change is made: what goes through them a piece at a time
     # (`re.finditer`) reads them again only when this has moved on.
-    _changes = 0
+    _bytearray__changes = 0
 
     def __init__(self, *given, **named):
         count = len(given) + len(named)
@@ -223,7 +223,7 @@ class bytearray:
             self._b = []
         else:
             self._b = _made(source)
-        self._changes += 1
+        self._bytearray__changes += 1
 
     @classmethod
     def fromhex(cls, text):
@@ -272,7 +272,7 @@ class bytearray:
                 raise TypeError('bytearray indices must be integers or slices, not %s' % _name(index))
             byte = _byte(value)
             self._b[self._place(place)] = byte
-            self._changes += 1
+            self._bytearray__changes += 1
             return
         # A slice's bounds are read before the value is looked at.
         start, stop, step = index.indices(len(self._b))
@@ -286,21 +286,21 @@ class bytearray:
             if not values:
                 # Nothing put in the places a step picks takes them out.
                 del self._b[_plain(start, stop, step)]
-                self._changes += 1
+                self._bytearray__changes += 1
                 return
             count = len(range(start, stop, step))
             if count != len(values):
                 raise ValueError('attempt to assign bytes of size %d to extended slice of size %d'
                                  % (len(values), count))
         self._b[_plain(start, stop, step)] = values
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def __delitem__(self, index):
         if isinstance(index, slice):
             del self._b[_plain(*index.indices(len(self._b)))]
         else:
             del self._b[self._place(index)]
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def __eq__(self, other):
         if isinstance(other, bytearray):
@@ -375,7 +375,7 @@ class bytearray:
             if result is not NotImplemented:
                 return result
         self._b.extend(self._after(other))
-        self._changes += 1
+        self._bytearray__changes += 1
         return self
 
     def _times(self, count):
@@ -444,7 +444,7 @@ class bytearray:
             return result
         # The same list, for what is going through it.
         self._b[:] = self._times(count)
-        self._changes += 1
+        self._bytearray__changes += 1
         return self
 
     def __mod__(self, values):
@@ -457,7 +457,7 @@ class bytearray:
 
     def append(self, value):
         self._b.append(_byte(value))
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def extend(self, values):
         if isinstance(values, (bytes, bytearray, memoryview)):
@@ -465,26 +465,26 @@ class bytearray:
             if held is None:
                 raise TypeError("can't set bytearray slice from %s" % _name(values))
             self._b.extend(held)
-            self._changes += 1
+            self._bytearray__changes += 1
             return
         if isinstance(values, str):
             raise TypeError("expected iterable of integers; got: 'str'")
         held = _buffer(values)
         if held is not None:
             self._b.extend(held)
-            self._changes += 1
+            self._bytearray__changes += 1
             return
         try:
             values = iter(values)
         except TypeError:
             raise TypeError("can't extend bytearray with %s" % _name(values)) from None
         self._b.extend([_byte(value) for value in values])
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def insert(self, index, value):
         index = _index(index)
         self._b.insert(index, _byte(value))
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def pop(self, index=-1):
         index = _index(index)
@@ -493,7 +493,7 @@ class bytearray:
         if not -len(self._b) <= index < len(self._b):
             raise IndexError('pop index out of range')
         value = self._b.pop(index)
-        self._changes += 1
+        self._bytearray__changes += 1
         return value
 
     def remove(self, value):
@@ -501,15 +501,15 @@ class bytearray:
         if value not in self._b:
             raise ValueError('value not found in bytearray')
         self._b.remove(value)
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def clear(self):
         self._b.clear()
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def reverse(self):
         self._b.reverse()
-        self._changes += 1
+        self._bytearray__changes += 1
 
     def copy(self):
         return _of(list(self._b))
