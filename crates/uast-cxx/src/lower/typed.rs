@@ -102,10 +102,10 @@ impl ProgramLowering<'_> {
                 },
             );
         }
-        let name = self.type_name(t);
+        let (name, base, number) = self.type_name(t);
         let id = uast_semantic::TypeId(self.program.types.len() as u32);
         self.program.types.push(TypeDefinition::Record {
-            name,
+            name: name.clone(),
             fields,
             overlapping: false,
             span: Span::EMPTY,
@@ -124,6 +124,7 @@ impl ProgramLowering<'_> {
             self.program.types.pop();
             return None;
         }
+        self.take_type_name(name, base, number);
         if let Some(interface) = interface {
             self.implementing.insert(
                 (self.unit, def),
@@ -138,32 +139,41 @@ impl ProgramLowering<'_> {
     }
 
     /// The name of the type `t`, spelled as an identifier, that no
-    /// record or interface of the program has yet.
-    fn type_name(&mut self, t: TypeId) -> String {
-        let mut name: String = self
+    /// record or interface of the program has yet, with the spelling
+    /// and the number put after it (1 for none): the spelling, or the
+    /// first of `_2`, `_3`, .. after it that is free, counted on from
+    /// the last given to a type spelled so, so that each name is found
+    /// in a few lookups however many classes spell alike.
+    fn type_name(&mut self, t: TypeId) -> (String, String, usize) {
+        let mut base: String = self
             .sema
             .spelling(t)
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-            name.insert(0, '_');
+        if !base.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            base.insert(0, '_');
         }
-        // Two classes may spell alike so (`Box<int>` and `Box_int_`):
-        // each has a name of its own.
-        let base = name.clone();
-        let mut n = 1;
-        while self.program.types.iter().any(|d| {
-            matches!(
-                d,
-                TypeDefinition::Record { name: other, .. }
-                | TypeDefinition::Interface { name: other, .. } if *other == name
-            )
-        }) {
+        // Two classes may spell alike so (`Box<int>` and `Box_int_`, or
+        // `a::S` and `b::S`): each has a name of its own.
+        let mut n = self.type_numbers.get(&base).copied().unwrap_or(0);
+        loop {
             n += 1;
-            name = format!("{base}_{n}");
+            let name = match n {
+                1 => base.clone(),
+                _ => format!("{base}_{n}"),
+            };
+            if !self.type_names.contains(&name) {
+                return (name, base, n);
+            }
         }
-        name
+    }
+
+    /// Takes `name`, given by [`type_name`](Self::type_name) with
+    /// `base` and `number`, for the record or interface made of it.
+    fn take_type_name(&mut self, name: String, base: String, number: usize) {
+        self.type_names.insert(name);
+        self.type_numbers.insert(base, number);
     }
 
     /// The interface a class is stated as, when classes are kept and
@@ -231,7 +241,8 @@ impl ProgramLowering<'_> {
         if methods == 0 {
             return None;
         }
-        let name = self.type_name(t);
+        let (name, base, number) = self.type_name(t);
+        self.take_type_name(name.clone(), base, number);
         let id = uast_semantic::TypeId(self.program.types.len() as u32);
         self.program.types.push(TypeDefinition::Interface {
             name,
@@ -361,17 +372,21 @@ impl ProgramLowering<'_> {
             return self.record(t);
         };
         let element = self.part(element)?;
-        let known = self.program.types.iter().position(|d| {
-            matches!(d, TypeDefinition::Array { element: e, length } if *e == element && *length == size)
-        });
-        let id = known.unwrap_or_else(|| {
-            self.program.types.push(TypeDefinition::Array {
-                element,
-                length: size,
-            });
-            self.program.types.len() - 1
-        });
-        Some(ValueType::Aggregate(uast_semantic::TypeId(id as u32)))
+        Some(ValueType::Aggregate(self.array(element, size)))
+    }
+
+    /// The program's array of `length` elements of `element`, made the
+    /// first time.
+    pub(crate) fn array(&mut self, element: ValueType, length: u64) -> uast_semantic::TypeId {
+        if let Some(id) = self.arrays.get(&(element, length)) {
+            return *id;
+        }
+        let id = uast_semantic::TypeId(self.program.types.len() as u32);
+        self.program
+            .types
+            .push(TypeDefinition::Array { element, length });
+        self.arrays.insert((element, length), id);
+        id
     }
 
     /// What an address of a value of type `t` reaches, when it can be

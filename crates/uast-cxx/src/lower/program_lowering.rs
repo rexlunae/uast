@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use uast_core::Span;
-use uast_semantic::{Program, Signedness, TypeDefinition, ValueType};
+use uast_semantic::{Program, Signedness, ValueType};
 
 use super::initial::Initial;
 use super::{Body, FunctionKey, LowerError, Lowered, Pending, PendingKind};
@@ -35,8 +35,9 @@ pub(crate) struct ProgramLowering<'s> {
     functions: HashMap<FunctionKey, String>,
     /// Functions named and not yet lowered.
     queue: Vec<Pending>,
-    /// The array of bytes a class object or array of each size is held in.
-    bytes: HashMap<u64, uast_semantic::TypeId>,
+    /// The program's arrays, by element and length: among them the array
+    /// of bytes a class object or array of each size is held in.
+    pub(crate) arrays: HashMap<(ValueType, u64), uast_semantic::TypeId>,
     /// The global holding each variable at namespace scope or static
     /// member, by its unit and declaration.
     globals: HashMap<(usize, EntityId), String>,
@@ -94,6 +95,12 @@ pub(crate) struct ProgramLowering<'s> {
     /// The interface each class is stated as where classes are kept, by
     /// its unit and definition: none for a class that is not one.
     pub(crate) interfaces: HashMap<(usize, EntityId), Option<ValueType>>,
+    /// The names of the program's records and interfaces.
+    pub(crate) type_names: HashSet<String>,
+    /// For each spelling of a class as an identifier, the number put
+    /// after it in the last name given a record or interface spelled
+    /// so (1 for the spelling alone).
+    pub(crate) type_numbers: HashMap<String, usize>,
     /// The classes kept as records that implement an interface: each
     /// by its unit and definition, with its record, the interface and
     /// the field its tag is in.
@@ -118,7 +125,7 @@ impl<'s> ProgramLowering<'s> {
             program: Program::default(),
             functions: HashMap::new(),
             queue: vec![],
-            bytes: HashMap::new(),
+            arrays: HashMap::new(),
             globals: HashMap::new(),
             specialization_globals: HashMap::new(),
             specialization_patterns: HashMap::new(),
@@ -137,6 +144,8 @@ impl<'s> ProgramLowering<'s> {
             typed: false,
             records: HashMap::new(),
             interfaces: HashMap::new(),
+            type_names: HashSet::new(),
+            type_numbers: HashMap::new(),
             implementing: BTreeMap::new(),
             function_names: HashMap::new(),
         }
@@ -564,21 +573,11 @@ impl<'s> ProgramLowering<'s> {
             return Ok(record);
         }
         let size = self.size_of(t, at)?.max(1);
-        let id = match self.bytes.get(&size) {
-            Some(id) => *id,
-            None => {
-                let id = uast_semantic::TypeId(self.program.types.len() as u32);
-                self.program.types.push(TypeDefinition::Array {
-                    element: ValueType::Fixed {
-                        bits: 8,
-                        signedness: Signedness::Unsigned,
-                    },
-                    length: size,
-                });
-                self.bytes.insert(size, id);
-                id
-            }
+        let byte = ValueType::Fixed {
+            bits: 8,
+            signedness: Signedness::Unsigned,
         };
+        let id = self.array(byte, size);
         Ok(ValueType::Aggregate(id))
     }
 
