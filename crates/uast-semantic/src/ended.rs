@@ -3,12 +3,14 @@
 //! ([`Destructor`](crate::MemberRole::Destructor)) is the record's
 //! [`Finalizer`](crate::MemberRole::Finalizer) when every call of it is
 //! one a finalizer runs, and the calls are then no longer written.
+use crate::called::{Called, bound};
 use crate::names::{each, each_statement, expressions};
+use crate::promoted::Promoted;
 use crate::{
     Expression, ExpressionKind as K, Hold, MemberRole, Program, Statement, TypeDefinition, TypeId,
     ValueType,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Takes out of a function the calls of one record's destructor that
 /// stand where the record's finalizer would run.
@@ -17,8 +19,8 @@ struct Ended<'a> {
     of: ValueType,
     /// Its destructor.
     destructor: &'a str,
-    /// The program, for the records that have a finalizer already.
-    program: &'a Program,
+    /// The records that have a finalizer already.
+    finalized: &'a HashSet<TypeId>,
     /// What each function, defined or declared, returns.
     returns: &'a HashMap<String, ValueType>,
     /// The variables that hold the record or one with a finalizer, by
@@ -38,17 +40,11 @@ impl Ended<'_> {
     /// Whether a `Let` of `value` as `stated` binds the record, or
     /// (`false`) another that has a finalizer; neither is `None`.
     fn held(&self, stated: Option<ValueType>, value: &Expression) -> Option<bool> {
-        let ty = stated.or(match &value.kind {
-            K::Call { function, .. } => self.returns.get(function).copied(),
-            K::CallAddress { return_type, .. } => Some(*return_type),
-            K::Record { value_type, .. } | K::Load { value_type, .. } => Some(*value_type),
-            K::Zero(ty) => Some(*ty),
-            _ => None,
-        })?;
+        let ty = bound(stated, value, self.returns)?;
         if ty == self.of {
             Some(true)
         } else {
-            self.program.finalized(ty).then_some(false)
+            matches!(ty, ValueType::Aggregate(id) if self.finalized.contains(&id)).then_some(false)
         }
     }
 
@@ -242,10 +238,17 @@ fn rebinds(body: &[Statement], parameters: &[crate::Parameter]) -> bool {
     twice
 }
 
-/// `program` with the destructor `destructor` of the record `of` its
-/// finalizer, when that is what the program's calls of it are.
-fn finalized(program: &Program, of: TypeId, destructor: &str) -> Option<Program> {
-    let function = program.functions.iter().find(|f| f.name == destructor)?;
+/// The functions of `program` that change, each with its body without
+/// the calls, when the destructor `destructor` of the record `of` is its
+/// finalizer: that is what the program's calls of it are. Nothing of the
+/// program is changed, and only the bodies that call it are copied.
+fn finalized(
+    program: &Program,
+    index: &Called,
+    of: TypeId,
+    destructor: &str,
+) -> Option<Vec<(usize, Vec<Statement>)>> {
+    let function = &program.functions[*index.functions.get(destructor)?];
     let [object] = function.parameters.as_slice() else {
         return None;
     };
@@ -260,26 +263,25 @@ fn finalized(program: &Program, of: TypeId, destructor: &str) -> Option<Program>
             nullable: false,
         }) if *target == ValueType::Aggregate(of)
     );
-    if !ends || function.return_type != ValueType::Unit || program.finalizer(of).is_some() {
-        return None;
-    }
-    let returns: HashMap<String, ValueType> = program
-        .functions
-        .iter()
-        .map(|f| (f.name.clone(), f.return_type))
-        .chain(
-            program
-                .declarations
-                .iter()
-                .map(|d| (d.name.clone(), d.return_type)),
-        )
-        .collect();
-    let mut made = program.clone();
-    if names(&made.body, destructor) || made.globals.iter().any(|g| mentions(&g.value, destructor))
+    if !ends
+        || function.return_type != ValueType::Unit
+        || index.finalized.contains(&of)
+        || index.outside.contains(destructor)
     {
         return None;
     }
-    for f in &mut made.functions {
+    let holding = index.holds.get(&of);
+    let mut made = vec![];
+    for at in index.tried(of, destructor) {
+        let f = &program.functions[at];
+        if !holding.is_some_and(|holding| holding.contains(&at)) && !names(&f.body, destructor) {
+            continue;
+        }
+        // Each call names the variable it ends, which no other variable
+        // of the function is named as.
+        if rebinds(&f.body, &f.parameters) {
+            return None;
+        }
         let mut stable: HashSet<String> = f.parameters.iter().map(|p| p.name.clone()).collect();
         let mut reached = HashSet::new();
         each_statement(&f.body, &mut |statement| {
@@ -303,63 +305,104 @@ fn finalized(program: &Program, of: TypeId, destructor: &str) -> Option<Program>
         let mut ended = Ended {
             of: ValueType::Aggregate(of),
             destructor,
-            program,
-            returns: &returns,
+            finalized: &index.finalized,
+            returns: &index.returns,
             scopes: vec![],
             loops: vec![],
             stable,
         };
-        let mut holds = false;
-        each_statement(&f.body, &mut |statement| {
-            if let Statement::Let {
-                value_type, value, ..
-            } = statement
-            {
-                holds |= ended.held(*value_type, value) == Some(true);
-            }
-        });
-        if !holds && !names(&f.body, destructor) {
+        let body = ended.block(f.body.clone())?;
+        // What is left of the destructor's calls is no finalizer's.
+        if names(&body, destructor) {
+            return None;
+        }
+        made.push((at, body));
+    }
+    index.members.contains_key(destructor).then_some(made)
+}
+
+/// Makes finalizers of the destructors of `program` that are called as
+/// one, in place, and gives what it changed.
+///
+/// A destructor that is not a finalizer's while another is still called
+/// after it may be one once that other is a finalizer, so each is tried
+/// in the order of the members, round after round, until a round
+/// changes nothing. Past the first round only those are tried whose
+/// answer may have changed: the destructors called in, or of a record
+/// held in, a function the last ones made finalizers were tried against.
+/// Whether a destructor is a finalizer's is read from those functions
+/// alone, so this gives what trying every one each round gives.
+///
+/// With `checked`, each is kept only if the program then checks, and
+/// every other is tried again once one is kept: what checks is read
+/// from the whole program.
+fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: bool) -> Promoted {
+    let mut index = Called::new(program, destructors);
+    let mut changed = Promoted::default();
+    let mut left: BTreeSet<usize> = (0..destructors.len()).collect();
+    let mut done = vec![false; destructors.len()];
+    let mut from = 0;
+    // The next of the round, or the first of the next round.
+    while let Some(&at) = left.range(from..).next().or_else(|| left.iter().next()) {
+        left.remove(&at);
+        from = at + 1;
+        let (of, destructor) = &destructors[at];
+        let Some(made) = finalized(program, &index, *of, destructor) else {
+            continue;
+        };
+        let member = index.members[destructor.as_str()];
+        let mut one = Promoted::default();
+        for (function, body) in made {
+            let old = std::mem::replace(&mut program.functions[function].body, body);
+            one.bodies.push((function, old));
+        }
+        program.members[member].role = MemberRole::Finalizer;
+        one.members.push(member);
+        if checked && program.check().is_err() {
+            one.undo(program);
             continue;
         }
-        // Each call names the variable it ends, which no other variable
-        // of the function is named as.
-        if rebinds(&f.body, &f.parameters) {
-            return None;
+        index.finalized.insert(program.members[member].of);
+        done[at] = true;
+        if checked {
+            left.extend((0..destructors.len()).filter(|other| !done[*other]));
+        } else {
+            let mut read = index.tried(*of, destructor);
+            if let Some(holding) = index.holds.get(&program.members[member].of) {
+                read.extend(holding);
+            }
+            for function in read {
+                left.extend(index.within[function].iter().filter(|other| !done[**other]));
+            }
         }
-        f.body = ended.block(std::mem::take(&mut f.body))?;
-        // What is left of the destructor's calls is no finalizer's.
-        if names(&f.body, destructor) {
-            return None;
-        }
+        changed.bodies.extend(one.bodies);
+        changed.members.extend(one.members);
     }
-    let member = made.members.iter_mut().find(|m| m.function == destructor)?;
-    member.role = MemberRole::Finalizer;
-    made.check().is_ok().then_some(made)
+    changed
 }
 
 /// See [`Program::finalize`].
 pub(crate) fn run(program: &mut Program) {
-    // A destructor that is not a finalizer's while another is still
-    // called after it may be one once that other is a finalizer: each
-    // is tried again, in the order of the members, until a round
-    // changes nothing. A round only makes finalizers of destructors, so
-    // there are no more rounds than destructors.
-    loop {
-        let destructors: Vec<(TypeId, String)> = program
-            .members
-            .iter()
-            .filter(|m| m.role == MemberRole::Destructor)
-            .map(|m| (m.of, m.function.clone()))
-            .collect();
-        let mut changed = false;
-        for (of, destructor) in destructors {
-            if let Some(made) = finalized(program, of, &destructor) {
-                *program = made;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+    let destructors: Vec<(TypeId, String)> = program
+        .members
+        .iter()
+        .filter(|m| m.role == MemberRole::Destructor)
+        .map(|m| (m.of, m.function.clone()))
+        .collect();
+    if destructors.is_empty() {
+        return;
     }
+    // Making a finalizer of a destructor holds the program to more and
+    // takes out calls that broke nothing, so a program that checked
+    // before and checks with every finalizer made checks with each of
+    // them made in turn: it is then checked once, not once for each.
+    if program.check().is_ok() {
+        let changed = promote(program, &destructors, false);
+        if changed.members.is_empty() || program.check().is_ok() {
+            return;
+        }
+        changed.undo(program);
+    }
+    // Otherwise each is kept only if the program checks with it.
+    promote(program, &destructors, true);
 }
