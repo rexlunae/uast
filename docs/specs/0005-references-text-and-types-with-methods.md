@@ -1342,7 +1342,8 @@ destructor that does nothing (defaulted or with an empty body). A
 class is kept as a record that implements it when that interface is its
 one base and the rest is what a plain class has: the record's first
 field (`tag__`) is the eight bytes where the layout keeps the tag, and
-its other fields the members. Its constructors do not run the base's,
+its other fields the members; a class with no data members is a record
+of its tag alone (tested, `interface_stateless.cc`). Its constructors do not run the base's,
 and its destructor does not run the base's: either would only write
 the base's tag where the class's own is written next or nothing reads
 again. What a constructor's initializer of the base evaluates still

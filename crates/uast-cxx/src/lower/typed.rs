@@ -76,7 +76,9 @@ impl ProgramLowering<'_> {
             offsets.push((name.clone(), *layout.fields.get(&m)?));
             fields.push(Field { name, value_type });
         }
-        if fields.is_empty() {
+        // A class with no data of its own is no record, but one that
+        // implements an interface is: of its number alone.
+        if fields.is_empty() && interface.is_none() {
             return None;
         }
         // Where the layout keeps the class's tag: a field of its own,

@@ -961,6 +961,29 @@ fn a_copy_of_an_object_writes_its_own_number() {
     assert!(!main.contains("tag__ = a__1"), "{main}");
 }
 
+/// A class that implements an interface and has no data of its own is
+/// a record of its number alone, and implements the interface as a
+/// class with data does: one such class among those of an interface
+/// leaves none of them as bytes.
+#[test]
+fn a_class_with_no_data_implements_its_interface() {
+    let (main, fallbacks) = translated(
+        "interface_stateless",
+        include_str!("classes/interface_stateless.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Unit { pub tag__ : u64 }",
+            "impl Shape for Square {",
+            "impl Shape for Unit { fn area ( & self ) -> i32 { Unit :: area ( self ) } }",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
 /// A function may take a reference to an interface and call nothing on
 /// it, in a program that calls no virtual function through the
 /// interface at all: the `trait` has no methods, the class given
