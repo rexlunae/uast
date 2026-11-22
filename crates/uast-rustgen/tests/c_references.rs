@@ -268,10 +268,20 @@ fn exported_functions_take_references() {
         // cannot share bytes are apart.
         "pub fn total ( mut a : & account , mut b : & account ) -> i64",
         "pub fn add_small ( mut a : & mut account , mut n : & i16 )",
+        // What the call writes by an address it is not given as a
+        // reference, one that stays an address beside it, one a global
+        // or a field holds, or a global's own, a caller may have pointed
+        // at what it passes too: what may reach it stays an address.
+        "pub unsafe fn stamp ( mut bytes : * mut u8 , mut n : i32 , mut q : * mut u8 ) -> i32",
+        "pub unsafe fn bump_watched ( mut q : * mut u8 ) -> i32",
+        "pub unsafe fn note ( mut l : & ledger , mut q : * mut u8 ) -> i32",
+        "pub unsafe fn bump_tally ( mut q : * mut u8 ) -> i32",
+        // What it reaches so cannot share bytes with this one.
+        "pub unsafe fn sum_into ( mut xs : * mut u8 , mut n : i32 , mut out : Option < & mut i16 > )",
     ] {
         assert!(lib.contains(expected), "missing `{expected}` in:\n{lib}");
     }
-    assert_eq!(lib.matches("unsafe fn").count(), 2, "{lib}");
+    assert_eq!(lib.matches("unsafe fn").count(), 8, "{lib}");
     let c_source = dir.join("bank.c");
     fs::write(&c_source, source).unwrap();
     let object = dir.join("bank.o");
@@ -332,7 +342,16 @@ mod c {
         pub fn total(a: *const Account, b: *const Account) -> i64;
         pub fn add_small(a: *mut Account, n: *const i16);
         pub fn rename_to(a: *mut Account, id: *const i32);
+        pub fn stamp(bytes: *mut u8, n: i32, q: *const i32) -> i32;
+        pub fn sum_into(xs: *const i64, n: i32, out: *mut i16);
+        pub fn watch(p: *mut i32);
+        pub fn bump_watched(q: *const i32) -> i32;
+        pub fn note(l: *const Ledger, q: *const i32) -> i32;
+        pub fn tally_at() -> *mut i32;
+        pub fn bump_tally(q: *const i32) -> i32;
     }
+    #[repr(C)]
+    pub struct Ledger { pub total: i64, pub seen: *mut i32 }
 }
 fn main() {
     let mut state = 0x9e3779b97f4a7c15u64;
@@ -374,6 +393,36 @@ fn main() {
         assert_eq!(a, b);
         bank::store_if(None, 0, v);
         unsafe { c::store_if(std::ptr::null_mut(), 0, v) };
+        // Each given what another address of the call reaches.
+        let (mut rust_x, mut c_x) = (v, v);
+        let rust_at = &raw mut rust_x;
+        let c_at = &raw mut c_x;
+        let stamped = unsafe { bank::stamp(rust_at.cast(), 4, rust_at.cast()) };
+        assert_eq!(stamped, unsafe { c::stamp(c_at.cast(), 4, c_at) }, "round {round}");
+        assert_eq!(rust_x, c_x);
+        let (mut rust_x, mut c_x) = (v, v);
+        let rust_at = &raw mut rust_x;
+        let c_at = &raw mut c_x;
+        unsafe { bank::watch(rust_at.cast()) };
+        unsafe { c::watch(c_at) };
+        let bumped = unsafe { bank::bump_watched(rust_at.cast()) };
+        assert_eq!(bumped, unsafe { c::bump_watched(c_at) }, "round {round}");
+        assert_eq!(rust_x, c_x);
+        let (mut rust_x, mut c_x) = (v, v);
+        let rust_at = &raw mut rust_x;
+        let c_at = &raw mut c_x;
+        let ledger = bank::ledger { total: 0, seen: rust_at.cast() };
+        let noted = unsafe { bank::note(&ledger, rust_at.cast()) };
+        let c_ledger = c::Ledger { total: 0, seen: c_at };
+        assert_eq!(noted, unsafe { c::note(&c_ledger, c_at) }, "round {round}");
+        assert_eq!(rust_x, c_x);
+        let tallied = unsafe { bank::bump_tally(bank::tally_at()) };
+        assert_eq!(tallied, unsafe { c::bump_tally(c::tally_at()) }, "round {round}");
+        let xs = [next() as i64, next() as i64, next() as i64];
+        let (mut rust_sum, mut c_sum) = (small, small);
+        unsafe { bank::sum_into(xs.as_ptr().cast_mut().cast(), 3, Some(&mut rust_sum)) };
+        unsafe { c::sum_into(xs.as_ptr(), 3, &mut c_sum) };
+        assert_eq!(rust_sum, c_sum);
     }
 }
 "#;

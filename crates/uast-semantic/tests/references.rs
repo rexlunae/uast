@@ -498,6 +498,67 @@ fn unseen_callers_may_pass_one_value_twice() {
     assert_eq!(reference(&program, "copy", 1), Some((false, false)));
 }
 
+/// What a function whose callers are not seen reaches by an address it is
+/// not given as a reference may be what one of its references reaches: a
+/// pointer that stays an address beside it, or an address a global holds,
+/// read by it or by a function it calls. Where either writes, the
+/// reference stays an address; where both only read, it stands.
+#[test]
+fn what_else_an_unseen_caller_points_at_a_reference_reaches_is_weighed() {
+    let twice = || ret(add(load(I32, name("b")), load(I32, name("b"))));
+    // `a` reaches past its first value, a run no caller gives the count
+    // of, so stays an address; it writes, or only reads.
+    let second = || add(name("a"), int(4, 64));
+    let beside = |n: &str, access: Statement| {
+        function(
+            n,
+            &[("a", POINTER), ("b", POINTER)],
+            I32,
+            vec![access, twice()],
+        )
+    };
+    // Through the address the global holds, here or in what it calls.
+    let held = |n: &str, body: Vec<Statement>| {
+        let mut body = body;
+        body.push(ret(load(I32, name("b"))));
+        function(n, &[("b", POINTER)], I32, body)
+    };
+    let poke = function(
+        "poke",
+        &[],
+        ValueType::Unit,
+        vec![store(name("kept"), int(1, 32))],
+    );
+    let (program, fallbacks) = infer(
+        vec![
+            beside("writes_beside", store(second(), int(1, 32))),
+            beside("reads_beside", evaluate(load(I32, second()))),
+            held("writes_held", vec![store(name("kept"), int(1, 32))]),
+            held("reads_held", vec![evaluate(load(I32, name("kept")))]),
+            held("calls_poke", vec![evaluate(call("poke", vec![]))]),
+            poke,
+        ],
+        &[
+            "writes_beside",
+            "reads_beside",
+            "writes_held",
+            "reads_held",
+            "calls_poke",
+        ],
+    );
+    for (function, index) in [("writes_beside", 1), ("writes_held", 0), ("calls_poke", 0)] {
+        assert_eq!(reference(&program, function, index), None, "{function}");
+        assert!(
+            fallbacks.iter().any(|f| f.function == function
+                && f.name == "b"
+                && f.reason == FallbackReason::CallersMayAlias),
+            "{function}: {fallbacks:?}"
+        );
+    }
+    assert_eq!(reference(&program, "reads_beside", 1), Some((false, false)));
+    assert_eq!(reference(&program, "reads_held", 0), Some((false, false)));
+}
+
 /// The address one past the last element of an array is an address a
 /// program may hold and compare, and reaches no element: it is not a
 /// reference. The address of an element is.

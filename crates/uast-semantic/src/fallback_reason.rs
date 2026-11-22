@@ -44,7 +44,8 @@ pub enum FallbackReason {
     Aliased,
     /// Its function may be called from where the calls are not seen, with
     /// another of its pointers reaching the same value or a part of it,
-    /// and one of the two writes.
+    /// or an address the call reaches some other way (one a global or
+    /// memory holds), and one of the two writes.
     CallersMayAlias,
     /// It is the address of a variable whose address is also used some
     /// other way, so the variable is not reached through references alone.

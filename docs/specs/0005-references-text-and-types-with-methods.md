@@ -257,9 +257,22 @@ Rust lowering accepts.
   value. Two targets may share bytes when they are of one type, when one
   is a part of the other, or when one is a single byte or an integer as
   wide as the other; other pairs rest on the frontend's claim that a value
-  is reached as its own type (C's rule on the type of an access). The rule
-  is applied after mutability is known, and what falls is solved again.
-  (`CallersMayAlias`)
+  is reached as its own type (C's rule on the type of an access). So too
+  a parameter and what else the call reaches by an address such a caller
+  may have pointed at the same value: a pointer parameter that stays an
+  address (the values its uses read and write, and any value where a use
+  is not followed), and what the function, or any function it calls,
+  reads or writes by an address it did not get from its parameters or its
+  own variables (one a global or any memory holds, one a call gives back),
+  by the name of a global whose address is taken, or by handing such an
+  address to a function the program does not define or to a call through
+  an address. A Rust reference is the one way to its value for the whole
+  call, so where either side may write it the parameter stays an address.
+  A global never written, as C's string literals are, is reached by no
+  reference that writes. The rule is applied after mutability is known,
+  and what falls is solved again. What the calls reach so is found once
+  for each function and carried to its callers, each call once for each
+  type read or written so. (`CallersMayAlias`)
 - *The variable is reached no other way.* For the address of a variable:
   no other `Address` of it exists, and every candidate to it stands.
   (`SharedVariable`)

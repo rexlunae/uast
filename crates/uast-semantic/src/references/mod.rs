@@ -36,6 +36,7 @@ mod offsets;
 mod offsets_tests;
 mod origin;
 mod pointer_use;
+mod reached;
 mod return_source;
 mod rewriter;
 mod scanner;
@@ -60,6 +61,7 @@ use numbered_body::NumberedBody;
 pub(crate) use offsets::Offsets;
 use origin::Origin;
 use pointer_use::PointerUse;
+use reached::Reached;
 use return_source::ReturnSource;
 use rewriter::Rewriter;
 use scanner::Scanner;
@@ -716,8 +718,13 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
 
         // A caller that is not known may pass one value twice, or a value and
         // a part of it. Two references that only read may share it; one that
-        // writes may not.
+        // writes may not. Nor may a reference share it with what else the
+        // call reaches by an address that caller may have pointed at it: a
+        // parameter that stays an address, or what the call does not get
+        // from its parameters (Reached).
         let mut fell = false;
+        let reached = Reached::of_functions(program, claims, &candidates, &parameters, &facts);
+        let mut falling = vec![];
         for (name, of) in &parameters {
             if !claims.exported.contains(name) {
                 continue;
@@ -727,19 +734,31 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 .copied()
                 .filter(|number| candidates[*number].live())
                 .collect();
+            let beside: Vec<Reached> = of
+                .values()
+                .filter(|number| !candidates[**number].live())
+                .map(|number| Reached::by(&candidates, &parameters, &candidates[*number]))
+                .collect();
             for &one in &live {
+                let (target, writes) = (candidates[one].target, candidates[one].mutable);
                 let shares = live.iter().any(|&other| {
                     other != one
-                        && (candidates[one].mutable || candidates[other].mutable)
-                        && candidates[one]
-                            .target
+                        && (writes || candidates[other].mutable)
+                        && target
                             .zip(candidates[other].target)
                             .is_some_and(|(a, b)| may_overlap(program, a, b))
                 });
-                if shares {
-                    fell |= candidates[one].kill(FallbackReason::CallersMayAlias);
+                let reaches = beside
+                    .iter()
+                    .chain([&reached[candidates[one].function]])
+                    .any(|other| other.conflicts(program, target, writes));
+                if shares || reaches {
+                    falling.push(one);
                 }
             }
+        }
+        for one in falling {
+            fell |= candidates[one].kill(FallbackReason::CallersMayAlias);
         }
         // Constant text is not written: what writes through what it is
         // given is given none.
