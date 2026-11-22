@@ -62,12 +62,14 @@ pub fn identifier(name: &str) -> Result<String> {
 /// from the traits that are in scope everywhere: `Into` and `TryInto`,
 /// which every type implements; `Clone` and `ToOwned`, which the records
 /// this lowering writes do, and a `Box` of one; `AsRef` and `AsMut`,
-/// which a `Box` does; and `Drop`, which a record with a finalizer does.
-/// `value.name(..)` with one of these names may be Rust's method and not
-/// the program's (it is, where Rust's takes the value as it stands or
+/// which a `Box` does; `Drop`, which a record with a finalizer does; and
+/// `SimdInto`, which every type implements and the `fearless_simd`
+/// prelude brings in where the crate carries out its vector operations by
+/// it. `value.name(..)` with one of these names may be Rust's method and
+/// not the program's (it is, where Rust's takes the value as it stands or
 /// borrows less of it), so a function of the program with such a name is
 /// called by its path.
-pub(crate) const EVERY_VALUE_HAS: [&str; 9] = [
+pub(crate) const EVERY_VALUE_HAS: [&str; 10] = [
     "into",
     "try_into",
     "clone",
@@ -77,6 +79,7 @@ pub(crate) const EVERY_VALUE_HAS: [&str; 9] = [
     "as_ref",
     "as_mut",
     "drop",
+    "simd_into",
 ];
 
 pub(crate) fn tok(text: &str) -> S {

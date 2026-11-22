@@ -1097,7 +1097,7 @@ an array.
 | `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
 | `Borrow`, as a reference that may be null, of what a reference `q` that may be null reaches: a record, or the interface where the borrow writes | `q.map(\|lent\| lent as &dyn I)`, `q.as_deref_mut().map(\|lent\| lent as &mut dyn I)`: inside an `Option` Rust makes no `&dyn I` of a `&T`, and lends a `&mut dyn I` on for no shorter than it was made for |
 | call of a method | `receiver.name(..)` |
-| call of a method whose name a value has whatever its type (`into`, `try_into`, `clone`, `clone_from`, `to_owned`, `clone_into`, `as_ref`, `as_mut`, `drop`) | `I::name(receiver, ..)` |
+| call of a method whose name a value has whatever its type (`into`, `try_into`, `clone`, `clone_from`, `to_owned`, `clone_into`, `as_ref`, `as_mut`, `drop`, and `simd_into` of the `fearless_simd` prelude, which the crate imports where its vector operations are carried out by it) | `I::name(receiver, ..)` |
 | call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
 | call of a member whose name is another function's method in a `trait` its record implements, or one a value has whatever its type | `T::name(value, ..)` |
 
@@ -1110,7 +1110,8 @@ call is of the function the program names, so where another method of
 the name is in reach it is written by its path (tested,
 `interface_named_alike.cc`: a `const` override `get` beside a member
 `get` that writes, `size` overloaded, and members and methods named
-`into` and `clone`).
+`into` and `clone`; `uast-rustgen`, `tests/interfaces.rs`,
+`a_member_named_as_a_method_of_the_simd_prelude_is_called_by_its_path`).
 
 A method's parameters are written under their own names in the `trait`
 and in each `impl`. A global of the same name is given another name in

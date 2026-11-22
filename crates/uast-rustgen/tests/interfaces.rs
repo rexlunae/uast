@@ -324,8 +324,17 @@ fn evaluated(program: &Program) -> i128 {
 /// gives; returns that status and the program's source, its tokens
 /// separated by single spaces.
 fn compiled(program: &Program, package: &str) -> (i32, String) {
+    compiled_with(program, package, uast_rustgen::SimdBackend::default())
+}
+
+/// [`compiled`], with vector operations carried out by `simd`.
+fn compiled_with(
+    program: &Program,
+    package: &str,
+    simd: uast_rustgen::SimdBackend,
+) -> (i32, String) {
     let exported: HashSet<String> = program.claims.exported.iter().cloned().collect();
-    let tree = uast_rustgen::compile_program(program, &exported, Some("run"), package)
+    let tree = uast_rustgen::compile_program_with(program, &exported, Some("run"), package, simd)
         .unwrap_or_else(|e| panic!("{e}"));
     let files = uast_rustgen::render_crate(&tree).unwrap_or_else(|e| panic!("{e}"));
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -866,6 +875,130 @@ fn a_value_a_method_gives_is_held_as_a_function_s_is() {
     assert_eq!(evaluated(&program), 120);
     let (status, main) = compiled(&program, "made_ordered");
     assert_eq!(status, 120, "{main}");
+}
+
+/// A member, or a method of an interface, named `simd_into` is called by
+/// its path where the crate holds vector operations carried out by
+/// `fearless_simd`, whose prelude, which the crate imports, has a
+/// `simd_into` that every value has and that takes it as it stands:
+/// `q.simd_into(1)` would be that one, and fail to compile.
+#[test]
+fn a_member_named_as_a_method_of_the_simd_prelude_is_called_by_its_path() {
+    const U128: ValueType = ValueType::Fixed {
+        bits: 128,
+        signedness: Signedness::Unsigned,
+    };
+    const U32X4: ValueType = ValueType::Vector {
+        lanes: 4,
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+    const T: ValueType = ValueType::Aggregate(TypeId(0));
+    const SPIN: ValueType = ValueType::Aggregate(TypeId(1));
+    const T_READS: ValueType = ValueType::Reference(TypeId(2));
+    const SPIN_READS: ValueType = ValueType::Reference(TypeId(3));
+    const SPIN_WRITES: ValueType = ValueType::Reference(TypeId(4));
+    let convert = |to, value| {
+        e(ExpressionKind::Convert {
+            to,
+            value: Box::new(value),
+        })
+    };
+    let program = Program {
+        types: vec![
+            record("t", &["n"]),
+            TypeDefinition::Interface {
+                name: "spin".into(),
+                methods: vec![InterfaceMethod {
+                    name: "simd_into".into(),
+                    function: "spin_simd_into".into(),
+                    parameters: parameters(&[("s", SPIN_READS), ("x", I32)]),
+                    return_type: I32,
+                }],
+                span: Span::EMPTY,
+            },
+            access(T, false),
+            access(SPIN, false),
+            access(SPIN, true),
+        ],
+        functions: vec![
+            function(
+                "t_simd_into",
+                &[("q", T_READS), ("x", I32)],
+                I32,
+                vec![ret(add(reached("q", "n"), name("x")))],
+            ),
+            // Called on a `&mut dyn spin`.
+            function(
+                "turned",
+                &[("s", SPIN_WRITES)],
+                I32,
+                vec![ret(call(
+                    "spin_simd_into",
+                    vec![lend("s", vec![Projection::Target], SPIN_READS), int(2)],
+                ))],
+            ),
+            // A vector operation, which the crate carries out by
+            // `fearless_simd`.
+            function(
+                "doubled",
+                &[("a", U128)],
+                U128,
+                vec![ret(convert(
+                    U128,
+                    add(convert(U32X4, name("a")), convert(U32X4, name("a"))),
+                ))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("q", T, made(T, &[("n", 4)])),
+                    // 5
+                    bind(
+                        "a",
+                        I32,
+                        call("t_simd_into", vec![lend("q", vec![], T_READS), int(1)]),
+                    ),
+                    // 6
+                    bind(
+                        "b",
+                        I32,
+                        call("turned", vec![lend("q", vec![], SPIN_WRITES)]),
+                    ),
+                    ret(add(name("a"), name("b"))),
+                ],
+            ),
+        ],
+        members: vec![Member {
+            of: TypeId(0),
+            function: "t_simd_into".into(),
+            name: "simd_into".into(),
+            role: MemberRole::Method,
+        }],
+        implementations: vec![Implementation {
+            interface: TypeId(1),
+            of: TypeId(0),
+            functions: vec!["t_simd_into".into()],
+        }],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 11);
+    let (status, main) = compiled_with(
+        &program,
+        "simd_named",
+        uast_rustgen::SimdBackend::FearlessSimd,
+    );
+    assert_eq!(status, 11, "{main}");
+    for expected in [
+        "use :: fearless_simd :: prelude :: * ;",
+        "t :: simd_into ( & q , 1i32 )",
+        "spin :: simd_into ( & * s , 2i32 )",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
 }
 
 /// No record or interface of the program hides a name Rust's prelude
