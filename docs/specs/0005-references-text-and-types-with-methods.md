@@ -1310,13 +1310,15 @@ object is made, and leaves the dispatchers where it is exported or is
 given an object no constructor ran on. In a program of two interfaces,
 a function of one that is exported, and a constructor of the other
 that writes the number as what it read there, each leave that
-interface's dispatcher and are reported, and the other interface and a
-pointer that is neither's are made as before; a dispatcher stated with
-no method name leaves both, reported by their names, and the pointer
-is still a reference. A function that takes a reference to an
-interface and calls nothing on it, in a program that calls no virtual
-function through the interface, takes `&dyn` of a `trait` with no
-methods that the class implements. Tested on a program of addresses with
+interface's dispatcher and are reported, and the other interface, a
+pointer that is neither's and a plain class's method on its object are
+made as before; a dispatcher stated with no method name leaves both,
+reported by their names, and the pointer and the method's object are
+still references (`interface_two.cc`). A function that takes a
+reference to an interface and calls nothing on it, in a program that
+calls no virtual function through the interface, takes `&dyn` of a
+`trait` with no methods that the class implements, and a plain class's
+method still takes `&mut self` (`interface_unused.cc`). Tested on a program of addresses with
 its dispatch written out (`uast-rustgen`, `tests/interfaces.rs`,
 `a_number_written_where_no_statement_names_it_leaves_the_interface`):
 a number written through the variable's address by a function of
