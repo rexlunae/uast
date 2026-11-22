@@ -29,8 +29,6 @@ pub(crate) struct Called {
     pub(crate) returns: HashMap<String, ValueType>,
     /// Where each function is among the program's, the first of a name.
     pub(crate) functions: HashMap<String, usize>,
-    /// Where the first member of each function is among the program's.
-    pub(crate) members: HashMap<String, usize>,
     /// The functions that bind a variable to each record, in order.
     pub(crate) holds: HashMap<TypeId, BTreeSet<usize>>,
     /// The functions that named each destructor when the index was
@@ -48,19 +46,17 @@ pub(crate) struct Called {
 }
 
 impl Called {
-    pub(crate) fn new(program: &Program, destructors: &[(TypeId, String)]) -> Self {
+    /// The index of `program` for `destructors`: each the member that
+    /// states it, its record and its function.
+    pub(crate) fn new(program: &Program, destructors: &[(usize, TypeId, String)]) -> Self {
         let returns = program.returns();
         let mut functions = HashMap::new();
         for (at, f) in program.functions.iter().enumerate() {
             functions.entry(f.name.clone()).or_insert(at);
         }
-        let mut members = HashMap::new();
-        for (at, m) in program.members.iter().enumerate() {
-            members.entry(m.function.clone()).or_insert(at);
-        }
         let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut by_record: HashMap<TypeId, Vec<usize>> = HashMap::new();
-        for (at, (of, destructor)) in destructors.iter().enumerate() {
+        for (at, (_, of, destructor)) in destructors.iter().enumerate() {
             by_name.entry(destructor).or_default().push(at);
             by_record.entry(*of).or_default().push(at);
         }
@@ -115,7 +111,6 @@ impl Called {
         Self {
             returns,
             functions,
-            members,
             holds,
             named,
             outside,

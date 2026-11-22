@@ -418,7 +418,8 @@ impl Program {
     /// function that holds the record binds a name twice; and the
     /// program then passes [`check`](Self::check), which holds a value
     /// with a finalizer to a variable of a function. Otherwise the
-    /// destructor stays a method the program calls.
+    /// destructor stays a method the program calls. A program that does
+    /// not check is left as it is.
     /// [`infer_references`](Self::infer_references) runs this once the
     /// pointers are references, before [`construct`](Self::construct).
     pub fn finalize(&mut self) {

@@ -352,7 +352,7 @@ fn finalized(
         }
         made.push((at, body));
     }
-    index.members.contains_key(destructor).then_some(made)
+    Some(made)
 }
 
 /// Makes finalizers of the destructors of `program` that are called as
@@ -370,7 +370,11 @@ fn finalized(
 /// With `checked`, each is kept only if the program then checks, and
 /// every other is tried again once one is kept: what checks is read
 /// from the whole program. Nothing is then given to put back.
-fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: bool) -> Promoted {
+fn promote(
+    program: &mut Program,
+    destructors: &[(usize, TypeId, String)],
+    checked: bool,
+) -> Promoted {
     let mut index = Called::new(program, destructors);
     let mut changed = Promoted::default();
     let mut left: BTreeSet<usize> = (0..destructors.len()).collect();
@@ -380,11 +384,11 @@ fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: boo
     while let Some(&at) = left.range(from..).next().or_else(|| left.iter().next()) {
         left.remove(&at);
         from = at + 1;
-        let (of, destructor) = &destructors[at];
+        let (member, of, destructor) = &destructors[at];
+        let member = *member;
         let Some(made) = finalized(program, &index, *of, destructor) else {
             continue;
         };
-        let member = index.members[destructor.as_str()];
         let mut one = Promoted::default();
         for (function, body) in made {
             let old = std::mem::replace(&mut program.functions[function].body, body);
@@ -420,26 +424,27 @@ fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: boo
 
 /// See [`Program::finalize`].
 pub(crate) fn run(program: &mut Program) {
-    let destructors: Vec<(TypeId, String)> = program
+    let destructors: Vec<(usize, TypeId, String)> = program
         .members
         .iter()
-        .filter(|m| m.role == MemberRole::Destructor)
-        .map(|m| (m.of, m.function.clone()))
+        .enumerate()
+        .filter(|(_, m)| m.role == MemberRole::Destructor)
+        .map(|(at, m)| (at, m.of, m.function.clone()))
         .collect();
-    if destructors.is_empty() {
+    // What does not check is left as it is: what the check holds a
+    // finalizer to cannot be read from it.
+    if destructors.is_empty() || program.check().is_err() {
         return;
     }
     // Making a finalizer of a destructor holds the program to more and
     // takes out calls that broke nothing, so a program that checked
     // before and checks with every finalizer made checks with each of
     // them made in turn: it is then checked once, not once for each.
-    if program.check().is_ok() {
-        let changed = promote(program, &destructors, false);
-        if changed.members.is_empty() || program.check().is_ok() {
-            return;
-        }
-        changed.undo(program);
+    let changed = promote(program, &destructors, false);
+    if changed.members.is_empty() || program.check().is_ok() {
+        return;
     }
+    changed.undo(program);
     // Otherwise each is kept only if the program checks with it.
     promote(program, &destructors, true);
 }

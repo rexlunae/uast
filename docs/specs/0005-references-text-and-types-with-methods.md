@@ -979,7 +979,11 @@ binds a name twice; and the program then passes the checker's rules
 for a value with a finalizer. A variable holds the record where its
 `Let` states it, or, stating no type, binds a call of a function or of
 an interface method that gives it (`Program::returns`). Otherwise it
-stays a method the program calls, and the program is as it was. The destructors are tried in the
+stays a method the program calls, and the program is as it was. A
+program that does not check is left as it is (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`a_program_that_does_not_check_has_no_destructor_made_a_finalizer`). The
+destructors are tried in the
 order of the members, again until a round makes no finalizer, since
 one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
 whose constructor for a record with a finalizer moves its variable out.

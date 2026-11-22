@@ -4929,6 +4929,103 @@ fn a_destructor_of_a_record_held_as_a_part_stays_one() {
     assert_eq!(evaluated(&program), 32_121);
 }
 
+/// Records each with a destructor called where its variable ends, as
+/// many as `count`: `end_i` adds the id of what it is given to `log`, and
+/// `hold_i` binds a variable of `r_i` and ends it. `run` calls each
+/// `hold_i` and gives `log`.
+fn records_ended(count: u32) -> Program {
+    let record = |i: u32| ValueType::Aggregate(TypeId(2 * i));
+    let borrow = |i: u32| ValueType::Reference(TypeId(2 * i + 1));
+    let mut program = Program {
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        ..Program::default()
+    };
+    let mut run = vec![];
+    for i in 0..count {
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record(i),
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        program.functions.push(function(
+            &format!("end_{i}"),
+            &[("t", borrow(i))],
+            ValueType::Unit,
+            vec![Statement::Assign {
+                name: "log".into(),
+                value: add(name("log"), reached_field("t", "id")),
+                span: Span::EMPTY,
+            }],
+        ));
+        program.functions.push(function(
+            &format!("hold_{i}"),
+            &[],
+            ValueType::Unit,
+            vec![
+                bind(
+                    "v",
+                    record(i),
+                    e(ExpressionKind::Record {
+                        value_type: record(i),
+                        fields: vec![("id".into(), int(i64::from(i) + 1, 32))],
+                    }),
+                ),
+                Statement::Evaluate {
+                    value: call(&format!("end_{i}"), vec![lend("v", vec![], borrow(i))]),
+                },
+            ],
+        ));
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("end_{i}"),
+            name: "end".into(),
+            role: MemberRole::Destructor,
+        });
+        run.push(Statement::Evaluate {
+            value: call(&format!("hold_{i}"), vec![]),
+        });
+    }
+    run.push(ret(name("log")));
+    program.functions.push(function("run", &[], I32, run));
+    program
+}
+
+/// A program that does not check is left as it is: a function listed as
+/// a member twice, a method of one record and the destructor of another,
+/// keeps both roles.
+#[test]
+fn a_program_that_does_not_check_has_no_destructor_made_a_finalizer() {
+    let mut program = records_ended(2);
+    program.members.insert(
+        0,
+        Member {
+            of: TypeId(0),
+            function: "end_1".into(),
+            name: "also".into(),
+            role: MemberRole::Method,
+        },
+    );
+    assert!(program.check().is_err());
+    let before = program.clone();
+    program.finalize();
+    assert_eq!(program, before);
+}
+
 /// A constructor made of an initializer moves the variable it filled
 /// out to its caller where the record has a finalizer, which runs once,
 /// for the caller's variable.
