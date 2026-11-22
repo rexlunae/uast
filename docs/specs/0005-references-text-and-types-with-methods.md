@@ -1148,7 +1148,7 @@ programs built directly in the semantic IR.
 | 2a | `Hold::Owned`; `Own`; `Move`; allocator and release roles; an owner in one function | `Box<T>`, `drop` |
 | 2b | Owners that move: fields, returns, owning parameters (implemented, but for chains of records) | `Option<Box<T>>`, `take`, moves |
 | 3 | `View`; pointer-and-length inference; owned views | `&[T]`, `&mut [T]`, `Vec<T>` |
-| 3b | Counts a view already carries: a count parameter shown to equal the length of the view beside it is removed, at the definition and at every call; then a caller's prefix passed as a view of that length (planned) | `fn copy(dst: &mut [u8], src: &[u8])`, `p.len()`, `&buf[..n]` |
+| 3b | Counts a view already carries: a count parameter shown to equal the length of the view beside it is removed, at the definition and at every call. Then a caller's prefix passed as a view of that length, only where the function is shown never to reach an element at or past its count (one that reads a delimiter at `p[n]` keeps the whole run and its count) and the caller's count is shown to fit its run (planned) | `fn copy(dst: &mut [u8], src: &[u8])`, `p.len()`, `&buf[..n]` |
 | 3c | Library calls that copy, move, fill or compare a counted amount of data, and loops that do the same, as operations on runs and values; no foreign call (planned) | assignment, `copy_from_slice`, `copy_within`, `fill`, `==` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
 | 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |
