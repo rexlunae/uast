@@ -1301,7 +1301,10 @@ constructor that runs on one path only each leave the dispatchers and
 are reported, where before the first three ran the record's function
 for a value the dispatcher stops at; an object whose address is lent to
 a function that writes the bytes there is reached by that address, so
-that it is lent as no interface; a function that lends
+that it is lent as no interface, and so is one another class's object
+is made over in place (placement `new`, `interface_placed.cc`) and one
+whose constructor, stated to reach nothing, writes another number
+through the address it is given; a function that lends
 what its parameter reaches is a function of `&T` where every caller's
 object is made, and leaves the dispatchers where it is exported or is
 given an object no constructor ran on. In a program of two interfaces,
@@ -1313,9 +1316,17 @@ no method name leaves both, reported by their names, and the pointer
 is still a reference. A function that takes a reference to an
 interface and calls nothing on it, in a program that calls no virtual
 function through the interface, takes `&dyn` of a `trait` with no
-methods that the class implements. Tested on programs that have
+methods that the class implements. Tested on a program of addresses with
+its dispatch written out (`uast-rustgen`, `tests/interfaces.rs`,
+`a_number_written_where_no_statement_names_it_leaves_the_interface`):
+a number written through the variable's address by a function of
+addresses, the zero of the record written over the value, and a copy
+of a global that holds another number each leave the interface, and
+the program runs the function of the number its value holds. Tested on
+programs that have
 their references already (`uast-semantic`,
-`references/numbered_tests.rs`), one for each way to reach a number's
+`references/numbered_tests.rs`), a value written whole after its number
+(its zero, a global's copy) and one for each way to reach a number's
 bytes: an address of the variable, of a part of it, and of a value that
 holds a reference to it; such a value stored through an address or
 loaded from one; a reference given to a declared function, as a

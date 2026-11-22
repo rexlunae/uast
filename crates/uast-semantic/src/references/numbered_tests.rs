@@ -655,3 +655,55 @@ fn what_is_found_of_a_value_is_found_for_its_own_interfaces() {
     assert_eq!(Err(found[1].fallback.clone()), exposed("peek", "b"));
     assert_eq!(found[1].interfaces, BTreeSet::from([TypeId(0), named]));
 }
+
+/// What is written whole over a value that holds its number is not
+/// shown to hold it: the zero of its record, or a copy of a global,
+/// whose number no statement of the program writes. A value lent after
+/// either is not shown to hold its number.
+#[test]
+fn a_value_written_whole_is_not_shown_to_hold_its_number() {
+    let unnumbered = |function: &str, name: &str| {
+        Err(Fallback {
+            function: function.into(),
+            name: name.into(),
+            reason: FallbackReason::Unnumbered,
+        })
+    };
+    // Its record's zero, written over it after its constructor ran.
+    let mut program = shapes();
+    let run = body(&mut program, "run");
+    run.insert(
+        2,
+        Statement::Assign {
+            name: "q".into(),
+            value: e(K::Zero(SQUARE)),
+            span: Span::EMPTY,
+        },
+    );
+    run.insert(3, evaluate(call("ask", vec![lend("q", vec![], READS)])));
+    let found = all_shown(&program);
+    assert!(
+        found
+            .iter()
+            .any(|d| d.fallback.function == "run" && d.fallback.name == "q"),
+        "{found:?}"
+    );
+
+    // A copy of a global that holds another number.
+    let mut program = shapes();
+    let mut g = global("g", SQUARE);
+    g.value = e(K::Record {
+        value_type: SQUARE,
+        fields: vec![
+            ("tag__".into(), fixed(7, U64)),
+            ("side".into(), fixed(5, I32)),
+            ("seen".into(), fixed(0, I32)),
+        ],
+    });
+    program.globals.push(g);
+    *body(&mut program, "run") = vec![
+        bind("q", SQUARE, name("g")),
+        ret(call("ask", vec![lend("q", vec![], READS)])),
+    ];
+    assert_eq!(shown(&program), unnumbered("run", "q"));
+}

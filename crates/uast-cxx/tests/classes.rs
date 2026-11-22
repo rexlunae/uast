@@ -828,13 +828,24 @@ fn what_is_stated_of_dispatch_is_checked() {
         ("another number", Reason::Renumbered),
         &["virtual_Shape_grow", "virtual_Shape_area"],
     );
-    let mut program = renumbered;
+    let mut program = renumbered.clone();
     let fallbacks = program.infer_references();
     assert!(
         fallbacks
             .iter()
             .any(|f| f.function == "Square_Square" && f.reason == Reason::Renumbered),
         "{fallbacks:?}"
+    );
+    // The same constructor stated to reach nothing: its object is given
+    // to it as an address, through which the number is written, and the
+    // object's bytes are reached by that address.
+    let mut program = renumbered;
+    program.claims.targets.remove("Square_Square");
+    declined(
+        program,
+        &entry,
+        ("another number through an address", Reason::Exposed),
+        &["virtual_Shape_grow", "virtual_Shape_area"],
     );
 
     // A function stated to be a method that also reads past the number:
@@ -971,6 +982,36 @@ fn an_interface_no_method_is_called_on_is_implemented() {
             "log ( & q__1 )",
             "fn twice ( mut k__1 : & mut i32 )",
             "twice ( & mut k__2 )",
+        ],
+    );
+}
+
+/// An object made over another where it stands (placement `new` over
+/// a variable) is made through the variable's address, which reaches
+/// the bytes of its number: the variable is lent as no interface, the
+/// program runs the class whose number it holds, and the rest of its
+/// pointers are references.
+#[test]
+fn an_object_made_over_another_is_reached_by_its_address() {
+    let (main, fallbacks) = translated(
+        "interface_placed",
+        include_str!("classes/interface_placed.cc"),
+    );
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.starts_with("`a__1` in `cxx_main`")
+                && f.ends_with(
+                    "where an address, or what the program does not define, reaches its bytes"
+                )),
+        "{fallbacks:?}"
+    );
+    assert!(!main.contains("impl Shape for"), "{main}");
+    has(
+        &main,
+        &[
+            "unsafe fn virtual_Shape_area ( mut this__ : * mut u8 ) -> i32",
+            "fn bump ( mut k__1 : & mut i32 ) -> i32",
         ],
     );
 }

@@ -827,3 +827,280 @@ fn a_value_a_method_gives_is_held_as_a_function_s_is() {
     let (status, main) = compiled(&program, "made_ordered");
     assert_eq!(status, 120, "{main}");
 }
+
+/// A program whose lowering wrote its own dispatch over addresses, as
+/// `Claims::dispatchers` and `Claims::tagged` state it: an interface
+/// `shape` that the records `a` (number 1) and `b` (number 2) implement,
+/// with the method `area` written out as the function `area`, which
+/// gives 100 for a number no record has; `use` calls it on what it is
+/// given. `run` is `main`, whose `a` is lent to `use` after `before`.
+fn numbered(before: Vec<Statement>) -> Program {
+    const U64: ValueType = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    const A: ValueType = ValueType::Aggregate(TypeId(1));
+    let pointer = |n: &str| Parameter::new(n, ValueType::Pointer, Span::EMPTY);
+    let raw = |n: &str, parameters: Vec<Parameter>, returns, body| Function {
+        name: n.into(),
+        parameters,
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    };
+    let at = |offset: i64| {
+        e(ExpressionKind::Binary {
+            op: BinaryOp::Add,
+            left: Box::new(name("this")),
+            right: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                value: offset.to_string(),
+                bits: 64,
+                signedness: Signedness::Signed,
+            }))),
+        })
+    };
+    let load = |ty: ValueType, address: Expression| {
+        e(ExpressionKind::Load {
+            value_type: ty,
+            address: Box::new(address),
+            order: Some(uast_core::ByteOrder::Little),
+        })
+    };
+    let number = |n: i64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: n.to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let case = |n: i64, function: &str| Statement::If {
+        condition: binary(BinaryOp::Equal, name("t"), number(n)),
+        then_body: vec![ret(call(function, vec![name("this")]))],
+        else_body: vec![],
+    };
+    let record = |n: &str, field: &str| TypeDefinition::Record {
+        name: n.into(),
+        fields: vec![
+            Field {
+                name: "tag__".into(),
+                value_type: U64,
+            },
+            Field {
+                name: field.into(),
+                value_type: I32,
+            },
+        ],
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let mut run = vec![bind(
+        "a",
+        A,
+        e(ExpressionKind::Record {
+            value_type: A,
+            fields: vec![("tag__".into(), number(1)), ("x".into(), int(5))],
+        }),
+    )];
+    run.extend(before);
+    run.push(bind(
+        "p",
+        ValueType::Pointer,
+        e(ExpressionKind::Address(Place {
+            root: "a".into(),
+            path: vec![],
+        })),
+    ));
+    run.push(ret(call("use", vec![name("p")])));
+    let mut program = Program {
+        types: vec![
+            TypeDefinition::Interface {
+                name: "shape".into(),
+                methods: vec![],
+                span: Span::EMPTY,
+            },
+            record("a", "x"),
+            record("b", "y"),
+        ],
+        functions: vec![
+            raw(
+                "a_area",
+                vec![pointer("this")],
+                I32,
+                vec![ret(load(I32, at(8)))],
+            ),
+            raw(
+                "b_area",
+                vec![pointer("this")],
+                I32,
+                vec![ret(add(load(I32, at(8)), int(100)))],
+            ),
+            raw(
+                "area",
+                vec![pointer("this")],
+                I32,
+                vec![
+                    bind("t", U64, load(U64, name("this"))),
+                    case(1, "a_area"),
+                    case(2, "b_area"),
+                    ret(int(100)),
+                ],
+            ),
+            raw(
+                "use",
+                vec![pointer("s")],
+                I32,
+                vec![ret(call("area", vec![name("s")]))],
+            ),
+            raw(
+                "scramble",
+                vec![pointer("p")],
+                ValueType::Unit,
+                vec![Statement::Store {
+                    address: name("p"),
+                    value: number(2),
+                    order: Some(uast_core::ByteOrder::Little),
+                }],
+            ),
+            raw("run", vec![], I32, run),
+        ],
+        ..Program::default()
+    };
+    let claims = &mut program.claims;
+    for (record, tag) in [(1, 1), (2, 2)] {
+        claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(0),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    claims.dispatchers.insert(
+        "area".into(),
+        Dispatcher {
+            of: TypeId(0),
+            method: "area".into(),
+        },
+    );
+    for (function, target) in [
+        ("area", SHAPE),
+        ("a_area", ValueType::Aggregate(TypeId(1))),
+        ("b_area", ValueType::Aggregate(TypeId(2))),
+        ("use", SHAPE),
+    ] {
+        claims.targets.insert(function.into(), vec![Some(target)]);
+    }
+    program
+}
+
+/// A number written where no statement names it is seen, and the
+/// interface is not made: through an address the variable is lent as,
+/// to a function that stays one of addresses; as the zero of the record
+/// written over the value; and as what a global holds, copied. The
+/// program runs the function the number it holds says, before its
+/// references are made, after, and as Rust.
+#[test]
+fn a_number_written_where_no_statement_names_it_leaves_the_interface() {
+    const A: ValueType = ValueType::Aggregate(TypeId(1));
+    let p = |root: &str| {
+        e(ExpressionKind::Address(Place {
+            root: root.into(),
+            path: vec![],
+        }))
+    };
+    // Written only where it is named: `use` takes `&dyn shape`.
+    let mut program = numbered(vec![]);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 5);
+    let fallbacks = program.infer_references();
+    assert_eq!(program.implementations.len(), 2, "{fallbacks:?}");
+    assert!(!program.functions.iter().any(|f| f.name == "area"));
+    assert_eq!(evaluated(&program), 5);
+    let (status, main) = compiled(&program, "numbered");
+    assert_eq!(status, 5, "{main}");
+    assert!(
+        main.contains("fn r#use ( mut s : & dyn shape ) -> i32 { return s . area ( ) ; }"),
+        "{main}"
+    );
+
+    // Each case, what it gives, and why `run`'s `a` is lent as no
+    // interface.
+    let cases: Vec<(&str, Program, i128, FallbackReason)> = vec![
+        (
+            "scrambled",
+            numbered(vec![Statement::Evaluate {
+                value: call("scramble", vec![p("a")]),
+            }]),
+            105,
+            FallbackReason::SharedVariable,
+        ),
+        (
+            "zeroed",
+            numbered(vec![Statement::Assign {
+                name: "a".into(),
+                value: e(ExpressionKind::Zero(A)),
+                span: Span::EMPTY,
+            }]),
+            100,
+            FallbackReason::Unnumbered,
+        ),
+        (
+            "copied",
+            {
+                let mut program = numbered(vec![Statement::Assign {
+                    name: "a".into(),
+                    value: name("g"),
+                    span: Span::EMPTY,
+                }]);
+                program.globals.push(Global {
+                    name: "g".into(),
+                    value_type: A,
+                    value: e(ExpressionKind::Record {
+                        value_type: A,
+                        fields: vec![
+                            (
+                                "tag__".into(),
+                                e(ExpressionKind::Literal(Literal::Fixed {
+                                    value: "7".into(),
+                                    bits: 64,
+                                    signedness: Signedness::Unsigned,
+                                })),
+                            ),
+                            ("x".into(), int(5)),
+                        ],
+                    }),
+                    span: Span::EMPTY,
+                    constant: false,
+                });
+                program
+            },
+            100,
+            FallbackReason::Unnumbered,
+        ),
+    ];
+    for (case, mut program, expected, reason) in cases {
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        assert_eq!(evaluated(&program), expected, "{case}");
+        let fallbacks = program.infer_references();
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks with references: {e:?}"));
+        assert!(program.implementations.is_empty(), "{case}: {fallbacks:?}");
+        assert!(
+            fallbacks
+                .iter()
+                .any(|f| f.function == "run" && f.name == "a" && f.reason == reason),
+            "{case}: {fallbacks:?}"
+        );
+        assert!(
+            program.functions.iter().any(|f| f.name == "area"),
+            "{case}: {fallbacks:?}"
+        );
+        assert_eq!(evaluated(&program), expected, "{case} with references");
+        let (status, main) = compiled(&program, case);
+        assert_eq!(i128::from(status), expected, "{case}: {main}");
+    }
+}
