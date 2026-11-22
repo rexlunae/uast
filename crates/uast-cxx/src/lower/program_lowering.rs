@@ -194,6 +194,9 @@ impl<'s> ProgramLowering<'s> {
             }
         }
         let entry = self.run_initializers_first(&name);
+        // A variable was named before every function there would be was
+        // known: one that has the name of something called gets its own.
+        self.program.name_variables_apart();
         Ok(Lowered {
             program: self.program,
             entry,

@@ -1,6 +1,7 @@
 //! Typed semantics, scalars and compound values, layered above the lossless UAST spine.
 //! Source-language lowering and target emission belong to consumers.
 mod analysis;
+mod apart;
 mod argument;
 pub use argument::Argument;
 mod claims;

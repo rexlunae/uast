@@ -131,6 +131,8 @@ pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError
         if lowered.entry == "main" {
             lowered.entry = name;
         }
+        // No variable has the name the function now has.
+        lowered.program.name_variables_apart();
     }
     Ok(lowered)
 }

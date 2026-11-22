@@ -5057,3 +5057,14 @@ M2:
 "#,
     );
 }
+
+/// A variable the lowering names is no function's namesake: a function
+/// of the program named as the lowering names an unnamed parameter of a
+/// virtual function (`p0`), or as it names a local, a temporary or an
+/// address (`x__1`, `t__2`, `at__1`), is still called, and the variable
+/// has a name of its own.
+#[test]
+fn a_variable_has_no_function_s_name() {
+    same("named_p0", include_str!("classes/named_p0.cc"));
+    same("named_locals", include_str!("classes/named_locals.cc"));
+}

@@ -758,3 +758,99 @@ fn a_renamed_function_is_renamed_inside_every_expression() {
     assert!(!written.contains("\"one\""), "{written}");
     assert_eq!(written.matches("\"uno\"").count(), 4, "{written}");
 }
+
+/// A variable that has the name of a function is given a name of its
+/// own where the name is the variable's, and a call by the name is
+/// still of the function: a parameter throughout its function, a
+/// variable a statement binds from there to the end of its list.
+#[test]
+fn a_variable_named_as_a_function_gets_a_name_of_its_own() {
+    let call = || {
+        e(ExpressionKind::Call {
+            function: "one".into(),
+            arguments: vec![],
+        })
+    };
+    let bind = |n: &str, value: Expression| Statement::Let {
+        name: n.into(),
+        value_type: Some(U32),
+        value,
+        span: Span::EMPTY,
+    };
+    let function = |n: &str, parameters: Vec<Parameter>, body: Vec<Statement>| Function {
+        name: n.into(),
+        parameters,
+        return_type: U32,
+        body,
+        span: Span::EMPTY,
+    };
+    let add = |left, right| binary(BinaryOp::Add, left, right);
+    let mut program = Program {
+        functions: vec![
+            function(
+                "one",
+                vec![],
+                vec![Statement::Return {
+                    value: fixed("1", 32, Signedness::Unsigned),
+                }],
+            ),
+            // A parameter, with the name it would be given taken.
+            function(
+                "two",
+                vec![Parameter::new("one", U32, Span::EMPTY)],
+                vec![
+                    bind("one_", add(name("one"), call())),
+                    Statement::Return {
+                        value: add(name("one_"), name("one")),
+                    },
+                ],
+            ),
+            // A variable of one list: the call before it and the call
+            // after its list are of the function.
+            function(
+                "three",
+                vec![],
+                vec![
+                    bind("first", call()),
+                    Statement::If {
+                        condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+                        then_body: vec![
+                            bind("one", add(call(), name("first"))),
+                            Statement::Return {
+                                value: add(name("one"), call()),
+                            },
+                        ],
+                        else_body: vec![],
+                    },
+                    Statement::Return {
+                        value: add(name("first"), call()),
+                    },
+                ],
+            ),
+        ],
+        ..Program::default()
+    };
+    program.claims.locals.insert(
+        "three".into(),
+        std::collections::BTreeMap::from([("one".to_string(), U32)]),
+    );
+    assert!(program.check().is_err());
+    program.name_variables_apart();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks apart: {e:?}"));
+    assert_eq!(program.functions[1].parameters[0].name, "one__");
+    let two = format!("{:?}", program.functions[1].body);
+    assert_eq!(two.matches("Name(\"one__\")").count(), 2, "{two}");
+    assert_eq!(two.matches("function: \"one\"").count(), 1, "{two}");
+    let three = format!("{:?}", program.functions[2].body);
+    assert_eq!(three.matches("name: \"one_\"").count(), 1, "{three}");
+    assert_eq!(three.matches("Name(\"one_\")").count(), 1, "{three}");
+    assert_eq!(three.matches("function: \"one\"").count(), 4, "{three}");
+    assert!(program.claims.locals["three"].contains_key("one_"));
+    assert!(!program.claims.locals["three"].contains_key("one"));
+    // Nothing is left to rename.
+    let named = program.clone();
+    program.name_variables_apart();
+    assert_eq!(program, named);
+}

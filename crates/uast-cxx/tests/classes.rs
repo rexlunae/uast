@@ -1191,3 +1191,38 @@ fn a_renamed_function_is_renamed_where_it_is_stated() {
     let (status, main) = compiled(&program, &entry, "renamed");
     assert_eq!(status, expected, "{main}");
 }
+
+/// A parameter of a virtual function named as something the program
+/// calls is a parameter still: as a function the lowering declares for
+/// itself (`abort`, which a method written out calls where no class has
+/// the number), as a function of the program, or, where the virtual
+/// function leaves it unnamed, as a function named as the lowering
+/// would name it (`p0`). So is a local named as a function. The
+/// method's parameter has a name of its own.
+#[test]
+fn a_parameter_has_no_function_s_name() {
+    let (main, fallbacks) = translated("named_abort", include_str!("classes/named_abort.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Stopper { fn stop ( & self , abort_ : bool ) -> i32 ; }",
+            "fn stop ( & self , mut abort__1 : bool ) -> i32",
+        ],
+    );
+    let (main, fallbacks) = translated(
+        "named_parameters",
+        include_str!("classes/named_parameters.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn grow ( & mut self , total_ : i32 , by_ : i32 ) -> i32 ; }",
+            "fn total ( mut a__1 : i32 ) -> i32",
+            "fn by ( mut a__1 : i32 ) -> i32",
+        ],
+    );
+    translated("named_p0", include_str!("classes/named_p0.cc"));
+    translated("named_locals", include_str!("classes/named_locals.cc"));
+}
