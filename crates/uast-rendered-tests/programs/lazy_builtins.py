@@ -453,3 +453,85 @@ say("int in gen", lambda: 1 in (y for y in [1]))
 g = (y for y in [1, 2, 3])
 say("gen partial", lambda: (2 in g, list(g)))
 say("not in gen", lambda: x not in (y for y in [1]))
+
+import struct, io, csv, os, collections, tempfile
+
+# A source that is an iterator already is not read ahead.
+def after(make_lazy, source):
+    lazy = make_lazy(source)
+    first = next(source, "none")
+    return first, list(lazy)
+records = lambda: struct.iter_unpack("<B", b"\x01\x02\x03")
+say("map struct", lambda: after(lambda s: map(lambda r: r[0], s), records()))
+say("enumerate struct", lambda: after(enumerate, records()))
+say("zip struct", lambda: after(lambda s: zip(s, "abc"), records()))
+say("filter struct", lambda: after(lambda s: filter(None, s), records()))
+say("iter struct", lambda: (lambda s: iter(s) is s)(records()))
+say("map csv", lambda: after(lambda s: map(tuple, s), csv.reader(["a,b", "c,d", "e,f"])))
+say("map chain", lambda: after(lambda s: map(str, s), itertools.chain([1, 2], [3])))
+say("map count", lambda: (lambda s: (lambda lazy: (next(s), next(lazy), next(s)))(map(str, s)))(itertools.count()))
+say("map gen", lambda: after(lambda s: map(str, s), (n for n in [1, 2, 3])))
+say("map iter list", lambda: after(lambda s: map(str, s), iter([1, 2, 3])))
+say("map iter tuple", lambda: after(lambda s: map(str, s), iter((1, 2, 3))))
+say("map iter str", lambda: after(lambda s: map(str, s), iter("abc")))
+say("map iter dict", lambda: after(lambda s: map(str, s), iter({"a": 1, "b": 2})))
+say("map iter set", lambda: after(lambda s: map(str, s), iter({7})))
+say("map iter range", lambda: after(lambda s: map(str, s), iter(range(3))))
+say("map iter bytes", lambda: after(lambda s: map(str, s), iter(b"ab")))
+say("map dict items iter", lambda: after(lambda s: map(str, s), iter({"a": 1, "b": 2}.items())))
+say("map reversed", lambda: after(lambda s: map(str, s), reversed([1, 2, 3])))
+say("map reversed tuple", lambda: after(lambda s: map(str, s), reversed((1, 2, 3))))
+say("map enumerate", lambda: after(lambda s: map(str, s), enumerate("ab")))
+say("map zip", lambda: after(lambda s: map(str, s), zip("ab", "cd")))
+say("map deque iter", lambda: after(lambda s: map(str, s), iter(collections.deque([1, 2, 3]))))
+d = tempfile.mkdtemp()
+open(os.path.join(d, "a"), "w").close(); open(os.path.join(d, "b"), "w").close()
+say("map scandir", lambda: (lambda s: (lambda lazy: (next(s) is not None, len(list(lazy))))(map(lambda e: e.name, s)))(os.scandir(d)))
+say("map islice", lambda: after(lambda s: map(str, s), itertools.islice([1, 2, 3, 4], 3)))
+say("map callable iter", lambda: after(lambda s: map(str, s), iter(iter([1, 2, 3, 0]).__next__, 0)))
+
+# __class__ is what type() gives.
+say("class", lambda: [x.__class__ is t for x, t in ((map(str, ""), map), (zip(), zip), (enumerate(""), enumerate), (filter(None, ""), filter))])
+say("type name", lambda: [type(x).__name__ for x in (map(str, ""), zip(), enumerate(""), filter(None, ""), (n for n in ()))])
+say("isinstance class", lambda: isinstance(zip(), zip().__class__))
+say("gen class", lambda: (n for n in ()).__class__ is type((n for n in ())))
+say("dir has", lambda: [hasattr(map(str, ""), n) for n in ("__next__", "__iter__", "__len__", "__getitem__", "__class__")])
+
+# __reversed__ is found and bound as a special method is.
+class St:
+    @staticmethod
+    def __reversed__():
+        return iter("static")
+class Cl:
+    @classmethod
+    def __reversed__(cls):
+        return iter(cls.__name__)
+class Pr:
+    @property
+    def __reversed__(self):
+        return lambda: iter("prop")
+class Inst:
+    def __init__(self):
+        self.__reversed__ = lambda: iter("instance")
+    def __len__(self): return 2
+    def __getitem__(self, n): return "ab"[n]
+class Call:
+    class R:
+        def __call__(self):
+            return iter("callable")
+    __reversed__ = R()
+class Bad:
+    __reversed__ = 5
+class Sub(St):
+    pass
+class NotIter:
+    def __reversed__(self):
+        return 5
+say("static", lambda: "".join(reversed(St())))
+say("classmethod", lambda: "".join(reversed(Cl())))
+say("property", lambda: "".join(reversed(Pr())))
+say("instance attr", lambda: "".join(reversed(Inst())))
+say("callable object", lambda: "".join(reversed(Call())))
+say("not callable", lambda: reversed(Bad()))
+say("inherited static", lambda: "".join(reversed(Sub())))
+say("returns int", lambda: reversed(NotIter()))

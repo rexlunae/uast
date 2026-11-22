@@ -46,6 +46,13 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                     .builtins
                     .get_str(crate::library::builtins::lazy_name(value)?);
             }
+            // A generator's, as type() gives it: types.GeneratorType.
+            Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
+                return match host.native("types") {
+                    Some(Value::Map(types)) => types.borrow().get_str("GeneratorType"),
+                    _ => None,
+                };
+            }
             // What `property(...)` made, as type() gives it.
             Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {
