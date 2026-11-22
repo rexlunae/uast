@@ -1,5 +1,5 @@
 pub use uast_core::{
-    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AssemblySyntax,
+    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, Arity, AssemblySyntax,
     AttributeValue, AxisOrder, BaseDimension, ByteOrder, Character, CharacterCategory,
     CharacterOccurrence, Component, ComponentRole, CoordinateDimension, CrsAuthority, CrsId,
     CrsInfo, CrsKind, Decimal, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation,

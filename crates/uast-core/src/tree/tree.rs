@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Arity, AttributeValue, MachineNode, Node, NodeId, NodeType, TreeError};
+use super::{Arity, AttributeValue, MachineNode, MathRule, Node, NodeId, NodeType, TreeError};
 use crate::{ByteOrder, DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
@@ -407,6 +407,23 @@ impl Tree {
         if is_leaf_node_type(node.node_type) {
             return Ok(Some(Arity::exactly(0)));
         }
+        // A math node whose attributes name another kind's rule can satisfy
+        // no count, which is an error rather than an unknown rule.
+        if let Some(kind) = MathNode::from_type(node.node_type)
+            && Arity::classify_math(kind, node) == MathRule::Invalid
+        {
+            let found = node
+                .attribute("position")
+                .and_then(AttributeValue::as_text)
+                .unwrap_or_default()
+                .to_owned();
+            return Err(TreeError::InvalidProductionAttribute {
+                id,
+                node: kind.name().to_string(),
+                attribute: "position".to_string(),
+                found,
+            });
+        }
         Ok(Arity::of(node))
     }
 
@@ -432,7 +449,11 @@ impl Tree {
             .filter(|&c| self.node(c).node_type != NodeType::TOKEN)
             .collect();
         let count = children.len() as u32;
-        if is_leaf_node_type(node.node_type) && !node.children.is_empty() {
+        // A math symbol's spelling is its span, not tokens below it, so a
+        // math leaf is as childless as a core one.
+        let is_leaf = is_leaf_node_type(node.node_type)
+            || MathNode::from_type(node.node_type).is_some_and(MathNode::is_leaf);
+        if is_leaf && !node.children.is_empty() {
             return Err(TreeError::UnexpectedArity {
                 id,
                 node: node_name,
@@ -513,16 +534,9 @@ impl Tree {
                 }
             }
         } else if let Some(kind) = MathNode::from_type(node.node_type) {
-            // The counts are in `production`; what it cannot express is a
-            // whole number of base/script pairs.
-            if !kind.is_leaf() && !kind.accepts_count(count) {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: kind.name().to_string(),
-                    expected: "a base and whole pairs of scripts".to_string(),
-                    found: count,
-                });
-            }
+            // The counts are in `production`, stride included (a prescript's
+            // base-and-pairs rule is an arity stride, not a separate check);
+            // what remains here is the child *kinds*.
             if !kind.is_leaf() {
                 self.check_math_children(id, kind, &children)?;
             }

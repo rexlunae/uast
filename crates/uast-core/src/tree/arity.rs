@@ -1,4 +1,4 @@
-use super::{Node, NodeType};
+use super::{MathRule, Node, NodeType};
 use crate::math::{LimitPosition, MathNode, ScriptPosition};
 
 /// How many children a node type's production rule admits (spec 0001 §5.2).
@@ -7,38 +7,52 @@ use crate::math::{LimitPosition, MathNode, ScriptPosition};
 /// and any interior node may interleave them (§5.4), so they never count
 /// against an arity. A rule that also constrains child *types* cannot be
 /// expressed here; [`Tree::check`](super::Tree::check) still enforces those.
+///
+/// A rule may also admit a *stride*: a `Prescript` is a base and whole pairs
+/// of scripts, so it takes 3, 5, 7, … children and never an even count.
+/// Modelling that here rather than leaving it to `check` is what keeps AG-1
+/// true for every rule, not only the contiguous ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Arity {
     least: u32,
     most: Option<u32>,
+    stride: u32,
 }
 
 impl Arity {
     /// Between `least` and `most` children; `None` leaves the upper bound
     /// open.
     pub const fn new(least: u32, most: Option<u32>) -> Self {
-        Self { least, most }
+        Self {
+            least,
+            most,
+            stride: 1,
+        }
     }
 
     /// Exactly `count` children.
     pub const fn exactly(count: u32) -> Self {
-        Self {
-            least: count,
-            most: Some(count),
-        }
+        Self::new(count, Some(count))
     }
 
     /// Between `least` and `most` inclusive.
     pub const fn between(least: u32, most: u32) -> Self {
-        Self {
-            least,
-            most: Some(most),
-        }
+        Self::new(least, Some(most))
     }
 
     /// At least `least` children.
     pub const fn at_least(least: u32) -> Self {
-        Self { least, most: None }
+        Self::new(least, None)
+    }
+
+    /// At least `least` children, and then every `stride`th count from there:
+    /// a `Prescript` is `at_least_every(3, 2)`, three or five or seven.
+    pub const fn at_least_every(least: u32, stride: u32) -> Self {
+        Self {
+            least,
+            most: None,
+            stride: if stride == 0 { 1 } else { stride },
+        }
     }
 
     /// The rule for `node`'s type and attributes, or `None` when the type
@@ -83,35 +97,50 @@ impl Arity {
 
     /// The math dialect's rules: a symbol's spelling is its span rather than
     /// tokens below it, and a structure gets the children its kind requires.
-    ///
-    /// `None` means the kind's `position` attribute is absent, so the count
-    /// is not known yet. A `position` that is present but names another
-    /// family's position (a limit's on a script, or the reverse) is a
-    /// malformed node: it also yields `None` here, and `check` rejects it
-    /// because no count it could carry satisfies the rule.
     fn of_math(kind: MathNode, node: &Node) -> Option<Self> {
+        match Self::classify_math(kind, node) {
+            MathRule::Known(arity) => Some(arity),
+            MathRule::Unknown => None,
+            // A node whose attributes name a rule it cannot have is not
+            // "unknown": it can satisfy no count. `Arity` cannot say that, so
+            // `check` rejects it; `production` reports the same node as an
+            // error (spec 0001 §6.1).
+            MathRule::Invalid => None,
+        }
+    }
+
+    /// Which of the three cases a math node's rule falls into: a rule, no
+    /// rule *yet* (its `position` is absent), or a rule it cannot have (its
+    /// `position` names the other family's positions).
+    pub(super) fn classify_math(kind: MathNode, node: &Node) -> MathRule {
         let (least, most) = kind.arity();
         match kind {
             MathNode::Script | MathNode::UnderOver => {
-                let position = node
+                let Some(position) = node
                     .attribute("position")
-                    .and_then(crate::AttributeValue::as_text)?;
+                    .and_then(crate::AttributeValue::as_text)
+                else {
+                    return MathRule::Unknown;
+                };
                 let operands = if kind == MathNode::Script {
-                    let script = ScriptPosition::from_name(position)?;
-                    match script {
-                        ScriptPosition::Sub | ScriptPosition::Sup => 1,
-                        ScriptPosition::SubSup | ScriptPosition::SupSub => 2,
+                    match ScriptPosition::from_name(position) {
+                        Some(ScriptPosition::Sub | ScriptPosition::Sup) => 1,
+                        Some(ScriptPosition::SubSup | ScriptPosition::SupSub) => 2,
+                        None => return MathRule::Invalid,
                     }
                 } else {
-                    let limit = LimitPosition::from_name(position)?;
-                    match limit {
-                        LimitPosition::Under | LimitPosition::Over => 1,
-                        LimitPosition::UnderOver | LimitPosition::OverUnder => 2,
+                    match LimitPosition::from_name(position) {
+                        Some(LimitPosition::Under | LimitPosition::Over) => 1,
+                        Some(LimitPosition::UnderOver | LimitPosition::OverUnder) => 2,
+                        None => return MathRule::Invalid,
                     }
                 };
-                Some(Arity::exactly(operands + 1))
+                MathRule::Known(Arity::exactly(operands + 1))
             }
-            _ => Some(Self::new(least, most)),
+            // A prescript is its base and whole pairs of scripts: 3, 5, 7, …
+            // `MathNode::arity` says `(3, None)`, which would admit 4.
+            MathNode::Prescript => MathRule::Known(Arity::at_least_every(3, 2)),
+            _ => MathRule::Known(Self::new(least, most)),
         }
     }
 
@@ -125,12 +154,23 @@ impl Arity {
         self.most
     }
 
+    /// The count's offset from the least the rule admits.
+    const fn offset(&self, count: u32) -> u32 {
+        count.saturating_sub(self.least)
+    }
+
     /// Whether `count` children satisfy the rule.
     pub fn admits(&self, count: u32) -> bool {
-        count >= self.least && self.most.is_none_or(|most| count <= most)
+        count >= self.least
+            && self.most.is_none_or(|most| count <= most)
+            && self.offset(count).is_multiple_of(self.stride)
     }
 
     /// Whether another child may still be added at `count` children.
+    ///
+    /// A stride decides when a node may *close*, not when it may grow: a
+    /// `Prescript` at 3 must accept a fourth child on its way to a legal 5,
+    /// so only the upper bound stops growth.
     pub fn admits_more(&self, count: u32) -> bool {
         self.most.is_none_or(|most| count < most)
     }
@@ -142,12 +182,17 @@ impl Arity {
 
     /// The rule in words, for a diagnostic that has to say what was wanted.
     pub fn describe(&self) -> String {
-        match self.most {
+        let base = match self.most {
             Some(0) => "a leaf".to_string(),
+            Some(1) if self.least == 1 => "exactly 1 child".to_string(),
             Some(most) if most == self.least => format!("exactly {most} children"),
             Some(most) => format!("{} to {most} children", self.least),
             None => format!("at least {} children", self.least),
+        };
+        if self.stride == 1 {
+            return base;
         }
+        format!("{base}, in steps of {} from {}", self.stride, self.least)
     }
 }
 
