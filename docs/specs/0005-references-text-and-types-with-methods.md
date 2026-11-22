@@ -857,7 +857,7 @@ no match on `TypeDefinition` breaks. The roles (`MemberRole`):
 | `Destructor` | a `Method` the program itself calls on a value as the last thing done with it | a method; `Program::finalize` makes it the `Finalizer` where its calls are a finalizer's |
 | `Associated` | belongs to the type and is called on no value | `impl T { fn name(..) }` |
 | `Constructor` | an `Associated` function that gives a new `of`, or a new owner of one | `impl T { fn new(..) -> T }` |
-| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl Drop for T` |
+| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl core::ops::Drop for T` |
 
 The checker's rules: `of` is a record; `function` is a function of the
 program and a member once; the names of one type's members differ; each
@@ -912,7 +912,10 @@ type is no field, element, parameter or global and nothing owns it; and
 a function with a label holds none. The evaluator writes the calls out
 before it runs the program (`uast-eval`, `machine::finalizers`). In
 Rust the finalizer is a method of the `impl` like any other, and
-`impl Drop for T { fn drop(&mut self) { self.name() } }` calls it.
+`impl core::ops::Drop for T { fn drop(&mut self) { self.name() } }`
+calls it; the trait is named by its path, since a record of the
+program may be named `Drop` (tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_record_named_drop_hides_no_finalizer`).
 
 **Finalizers from destructors (`Program::finalize`).** A frontend that
 writes out where each value ends (as `uast-cxx` does, which calls a

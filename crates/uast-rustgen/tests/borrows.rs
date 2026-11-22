@@ -3940,7 +3940,7 @@ fn a_finalizer_runs_where_its_variable_ends() {
         for expected in [
             "pub struct tag { pub id : i32 } impl tag {",
             "fn new ( mut id : i32 ) -> tag",
-            "impl Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }",
+            "impl core :: ops :: Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }",
         ] {
             assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
         }
@@ -4001,7 +4001,7 @@ fn a_destructor_called_where_values_end_is_a_finalizer() {
         main.contains("b . end ( ) ; a . end ( ) ; return ;"),
         "{main}"
     );
-    assert!(!main.contains("impl Drop"), "{main}");
+    assert!(!main.contains("impl core :: ops :: Drop"), "{main}");
 
     program.finalize();
     program.check().expect("checks with a finalizer");
@@ -4010,7 +4010,9 @@ fn a_destructor_called_where_values_end_is_a_finalizer() {
     let (status, main) = compiled(&program, "destructor_finalizer");
     assert_eq!(status, 21, "{main}");
     assert!(
-        main.contains("impl Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }"),
+        main.contains(
+            "impl core :: ops :: Drop for tag { fn drop ( & mut self ) { self . end ( ) ; } }"
+        ),
         "{main}"
     );
     assert_eq!(main.matches(". end ( )").count(), 1, "{main}");
@@ -4039,7 +4041,7 @@ fn a_destructor_called_where_values_end_is_a_finalizer() {
         assert_eq!(evaluated(&program), expected, "{case}");
         let (status, main) = compiled(&program, &format!("destructor_{case}"));
         assert_eq!(i128::from(status), expected, "{case}: {main}");
-        assert!(!main.contains("impl Drop"), "{case}: {main}");
+        assert!(!main.contains("impl core :: ops :: Drop"), "{case}: {main}");
     }
 }
 
@@ -4484,7 +4486,7 @@ fn a_constructor_moves_out_a_value_with_a_finalizer() {
         "fn new_2 ( mut id : i32 ) -> tag { let mut made : tag = tag { id : 0i32 } ; \
          made . init ( id ) ; return made ; }",
         "let mut a : tag = tag :: new_2 ( 4i32 ) ; let mut b : tag = tag :: new_2 ( 2i32 ) ;",
-        "impl Drop for tag",
+        "impl core :: ops :: Drop for tag",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
@@ -4504,6 +4506,39 @@ fn a_constructor_moves_out_a_value_with_a_finalizer() {
     ]);
     moved.functions[2].return_type = ValueType::Unit;
     assert!(moved.check().is_err());
+}
+
+/// A finalizer is `impl` of the trait by its whole path, so that a
+/// record of the program named `Drop` does not hide it.
+#[test]
+fn a_record_named_drop_hides_no_finalizer() {
+    let named = ValueType::Aggregate(TypeId(2));
+    let mut program = with_a_finalizer(vec![
+        tagged("a", 4),
+        bind(
+            "d",
+            named,
+            e(ExpressionKind::Record {
+                value_type: named,
+                fields: vec![("n".into(), int(0, 32))],
+            }),
+        ),
+    ]);
+    program.types.push(TypeDefinition::Record {
+        name: "Drop".into(),
+        fields: vec![Field {
+            name: "n".into(),
+            value_type: I32,
+        }],
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 4);
+    let (status, main) = compiled(&program, "record_named_drop");
+    assert_eq!(status, 4, "{main}");
+    assert!(main.contains("pub struct Drop"), "{main}");
+    assert!(main.contains("impl core :: ops :: Drop for tag"), "{main}");
 }
 
 /// A change made to a program before it is checked.

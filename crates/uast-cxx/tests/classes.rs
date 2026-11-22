@@ -235,7 +235,7 @@ fn objects_are_passed_by_reference() {
             "fn new ( mut a__1 : i32 , mut b__2 : i32 , mut c__3 : i32 , mut d__4 : i32 ) -> Rect",
             // The destructor runs where the one `Rect` ends: `Drop`.
             "fn destroy ( & mut self )",
-            "impl Drop for Rect { fn drop ( & mut self ) { self . destroy ( ) ; } }",
+            "impl core :: ops :: Drop for Rect { fn drop ( & mut self ) { self . destroy ( ) ; } }",
             "fn twice ( mut p__1 : & mut Point ) -> i32 { p__1 . scale ( 2i32 ) ;",
             "fn bump ( mut n__1 : & mut i32 )",
             "Point :: origin ( )",
@@ -279,7 +279,7 @@ fn a_destructor_is_drop() {
         &main,
         &[
             "pub struct Tag { pub id : i32 }",
-            "impl Drop for Tag { fn drop ( & mut self ) { unsafe { self . destroy ( ) } } }",
+            "impl core :: ops :: Drop for Tag { fn drop ( & mut self ) { unsafe { self . destroy ( ) } } }",
             "let mut a__2 : Tag = Tag :: new ( 1i32 ) ;",
             "fn new ( mut i__1 : i32 ) -> Tag { let mut made : Tag = Tag { id : 0i32 } ; \
              made . init ( i__1 ) ; return made ; }",
@@ -307,7 +307,7 @@ fn a_destructor_of_a_member_is_called() {
             "lone__1 . destroy ( )",
         ],
     );
-    assert!(!main.contains("impl Drop"), "{main}");
+    assert!(!main.contains("impl core :: ops :: Drop"), "{main}");
 }
 
 /// Classes in a namespace and made from a template, overloaded
@@ -670,7 +670,7 @@ fn what_is_no_interface_keeps_the_lowering_s_dispatch() {
         // No class implements a trait none of whose methods was made.
         assert_eq!(
             main.matches(" for ").count(),
-            main.matches("impl Drop for ").count(),
+            main.matches("impl core :: ops :: Drop for ").count(),
             "{name}: {main}"
         );
         has(&main, &[&format!("unsafe fn {dispatcher} (")]);

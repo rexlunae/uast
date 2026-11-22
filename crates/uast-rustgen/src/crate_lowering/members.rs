@@ -270,7 +270,7 @@ impl Lowerer<'_> {
         ))
     }
 
-    /// `impl Drop for T { fn drop(&mut self) { self.finalizer() } }`: the
+    /// `impl core::ops::Drop for T { fn drop(&mut self) { self.finalizer() } }`: the
     /// finalizer of a record runs where a value of it ends.
     pub(crate) fn drop_item(&self, of: usize, finalizer: &str) -> Result<S> {
         let name = self.names.types[of]
@@ -313,7 +313,9 @@ impl Lowerer<'_> {
             "impl_item",
             vec![
                 tok("impl"),
-                S::leaf("type_identifier", "Drop").at("trait"),
+                // By its path: a record of the program may be named
+                // `Drop`.
+                scoped_type(&["core", "ops", "Drop"]).at("trait"),
                 tok("for"),
                 S::leaf("type_identifier", name).at("type"),
                 S::node("declaration_list", vec![tok("{"), drop, tok("}")]).at("body"),
