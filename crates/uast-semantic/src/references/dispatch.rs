@@ -1,21 +1,9 @@
-use super::{Declined, Dispatched};
+use super::{Declined, Dispatched, Made};
 use crate::{
     BinaryOp, Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Literal,
     Program, Statement, Tagged, TypeDefinition, TypeId, ValueType,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
-/// What of the interfaces stated a program goes by
-/// ([`Dispatch::made`]).
-#[derive(Debug, Default)]
-pub(crate) struct Made<'c> {
-    /// The records stated to hold a number that the program goes by,
-    /// with what is stated of each.
-    pub(crate) records: BTreeMap<TypeId, &'c Tagged>,
-    /// The interfaces those records implement, and those the program
-    /// has methods of because they were stated written out.
-    pub(crate) interfaces: BTreeSet<TypeId>,
-}
 
 /// The functions a frontend states to be methods of an interface
 /// written out ([`Claims::dispatchers`]) whose bodies are that: one

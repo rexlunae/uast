@@ -110,7 +110,7 @@ impl<'a> Numbered<'a> {
     pub(crate) fn shown(
         program: &'a Program,
         claims: &'a Claims,
-        made: super::dispatch::Made<'a>,
+        made: super::Made<'a>,
         direct: &[(String, String)],
     ) -> Vec<Declined> {
         if made.interfaces.is_empty() {

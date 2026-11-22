@@ -25,6 +25,7 @@ mod fields;
 mod flow;
 mod function_facts;
 mod indexed;
+mod made;
 mod numbered;
 mod numbered_body;
 #[cfg(test)]
@@ -47,6 +48,7 @@ use enclosed::Enclosed;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use indexed::Indexed;
+use made::Made;
 use numbered::Numbered;
 use numbered_body::NumberedBody;
 use pointer_use::PointerUse;
