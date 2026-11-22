@@ -1084,6 +1084,8 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             direct.insert((*name).clone(), to.clone());
         }
     }
+    // The interfaces stated that no method stands of.
+    let mut bare: BTreeSet<TypeId> = BTreeSet::new();
     for (record, tagged) in &claims.tagged {
         let stated = matches!(
             program.definition(tagged.interface),
@@ -1108,15 +1110,18 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             .collect();
         // A record with no function for a method implements nothing;
         // every method that stands has one for each. Where no method
-        // stands there is nothing to implement.
-        if let Some(functions) = functions
-            && !functions.is_empty()
-        {
-            program.implementations.push(crate::Implementation {
-                interface: tagged.interface,
-                of: *record,
-                functions,
-            });
+        // stands there is nothing to implement, unless a value is lent
+        // as the interface all the same, which is seen below.
+        if let Some(functions) = functions {
+            if functions.is_empty() {
+                bare.insert(tagged.interface);
+            } else {
+                program.implementations.push(crate::Implementation {
+                    interface: tagged.interface,
+                    of: *record,
+                    functions,
+                });
+            }
         }
     }
     for index in &touched {
@@ -1156,6 +1161,59 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             }
         }
         program.functions[*index] = function;
+    }
+    // A record lent as an interface implements it, though no method
+    // stands of the interface: a function may take a reference to the
+    // interface and call nothing on it. Its records then implement it
+    // with no functions.
+    if !bare.is_empty() {
+        let mut lent: BTreeSet<TypeId> = BTreeSet::new();
+        let mut note = |e: &Expression| {
+            crate::names::each(e, &mut |part| {
+                if let K::Borrow {
+                    value_type: ValueType::Reference(id),
+                    ..
+                } = &part.kind
+                    && let Some(TypeDefinition::Access {
+                        target: ValueType::Aggregate(interface),
+                        ..
+                    }) = program.definition(*id)
+                    && bare.contains(interface)
+                {
+                    lent.insert(*interface);
+                }
+            });
+        };
+        for global in &program.globals {
+            note(&global.value);
+        }
+        let bodies = program
+            .functions
+            .iter()
+            .map(|f| &f.body)
+            .chain([&program.body]);
+        for body in bodies {
+            crate::names::each_statement(body, &mut |statement| {
+                crate::names::expressions(statement)
+                    .into_iter()
+                    .for_each(&mut note);
+            });
+        }
+        for (record, tagged) in &claims.tagged {
+            if lent.contains(&tagged.interface)
+                && matches!(
+                    program.definition(*record),
+                    Some(TypeDefinition::Record { .. })
+                )
+                && program.implementation(tagged.interface, *record).is_none()
+            {
+                program.implementations.push(crate::Implementation {
+                    interface: tagged.interface,
+                    of: *record,
+                    functions: vec![],
+                });
+            }
+        }
     }
     if !direct.is_empty() {
         fn renamed(e: &mut Expression, direct: &HashMap<String, String>) {

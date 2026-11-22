@@ -884,6 +884,31 @@ fn a_copy_of_an_object_writes_its_own_number() {
     assert!(!main.contains("tag__ = a__1"), "{main}");
 }
 
+/// A function may take a reference to an interface and call nothing on
+/// it, in a program that calls no virtual function through the
+/// interface at all: the `trait` has no methods, the class given
+/// implements it all the same, and the rest of the program has its
+/// references.
+#[test]
+fn an_interface_no_method_is_called_on_is_implemented() {
+    let (main, fallbacks) = translated(
+        "interface_unused",
+        include_str!("classes/interface_unused.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { }",
+            "impl Shape for Square { }",
+            "fn log ( mut unnamed__1 : & dyn Shape ) -> i32",
+            "log ( & q__1 )",
+            "fn twice ( mut k__1 : & mut i32 )",
+            "twice ( & mut k__2 )",
+        ],
+    );
+}
+
 /// What keeps one interface from being made leaves the program's other
 /// interfaces and its other references as they are: the value is
 /// reported with its reason, the methods of its record's interface

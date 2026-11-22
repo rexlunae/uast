@@ -1132,7 +1132,10 @@ method. A dispatcher stated of one record alone (a call the lowering
 could not prove was not virtual) has one call, and each call of it
 becomes a call of that function. A declaration that only the functions
 dropped called (what a dispatcher runs for a number no record has) is
-dropped with them.
+dropped with them. Where no dispatcher of an interface stands, a
+function may still take a reference to the interface and call nothing
+on it: the interface then has no methods, and each stated record
+implements it with no functions.
 
 *What is taken from the frontend and what is checked.* The dispatcher
 finds a record by the number in the value, and does what the lowering
@@ -1273,7 +1276,10 @@ that writes the number as what it read there, each leave that
 interface's dispatcher and are reported, and the other interface and a
 pointer that is neither's are made as before; a dispatcher stated with
 no method name leaves both, reported by their names, and the pointer
-is still a reference. Tested on programs that have
+is still a reference. A function that takes a reference to an
+interface and calls nothing on it, in a program that calls no virtual
+function through the interface, takes `&dyn` of a `trait` with no
+methods that the class implements. Tested on programs that have
 their references already (`uast-semantic`,
 `references/numbered_tests.rs`), one for each way to reach a number's
 bytes: an address of the variable, of a part of it, and of a value that
