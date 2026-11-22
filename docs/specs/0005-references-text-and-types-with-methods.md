@@ -1065,8 +1065,11 @@ with the number of its record's implementation above it: one more than
 where the implementation is among the program's, above bit 64, past
 every bit an address has, put there by the `Borrow` that made it. A
 `Borrow` of what a reference reaches, as a reference that may reach
-nothing, gives one that reaches nothing where the first does: the
-number is put above an address, not above none.
+nothing, gives one that reaches nothing where the first does, wherever
+the first is held (a variable, a field, an element), and reads it once:
+the number is put above an address, not above none (tested,
+`uast-rustgen/tests/interfaces.rs`,
+`what_a_held_reference_that_reaches_nothing_lends_as_an_interface_reaches_nothing`).
 Memory holds it in its sixteen bytes; a global that holds a reference,
 to an interface or not, is read from its block and set through it, as
 one that holds a number is, so that one that reaches nothing tests null

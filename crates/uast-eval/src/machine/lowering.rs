@@ -796,6 +796,34 @@ impl Lowering {
         Some((address, ty))
     }
 
+    /// The type of what `path` reaches from the variable `root`, read
+    /// from the types alone.
+    fn reached(&self, root: &str, path: &[Projection]) -> Option<ValueType> {
+        let mut ty = self.variable(root)?.value_type();
+        for step in path {
+            ty = match step {
+                Projection::Target => self.access_target(ty)?,
+                Projection::Field(field) => {
+                    let ValueType::Aggregate(id) = ty else {
+                        return None;
+                    };
+                    self.shape.field_offset(id, field)?.1
+                }
+                Projection::Index(_) => {
+                    let ValueType::Aggregate(id) = ty else {
+                        return None;
+                    };
+                    match self.shape.definition(id)? {
+                        TypeDefinition::Array { element, .. }
+                        | TypeDefinition::Run { element, .. } => *element,
+                        _ => return None,
+                    }
+                }
+            };
+        }
+        Some(ty)
+    }
+
     /// What a reference of type `ty` reaches, when it is one to an access.
     fn access_target(&self, ty: ValueType) -> Option<ValueType> {
         let ValueType::Reference(id) = ty else {
@@ -1151,31 +1179,26 @@ impl Lowering {
                 {
                     // What a reference that may reach nothing reaches,
                     // lent whole as one that may reach nothing: where
-                    // it reaches nothing, so does what is lent.
-                    let may_be_none = place.path.as_slice() == [Projection::Target]
-                        && matches!(
-                            value_type,
+                    // it reaches nothing, so does what is lent, wherever
+                    // that reference is held. The address it holds is
+                    // read once.
+                    let nullable = |ty: ValueType| {
+                        matches!(
+                            ty,
                             ValueType::Reference(id) if matches!(
-                                self.shape.definition(*id),
+                                self.shape.definition(id),
                                 Some(TypeDefinition::Access { nullable: true, .. })
                             )
+                        )
+                    };
+                    let may_be_none = nullable(*value_type)
+                        && matches!(
+                            place.path.split_last(),
+                            Some((Projection::Target, before))
+                                if self.reached(&place.root, before).is_some_and(nullable)
                         );
                     let lent = match super::interfaces::mark(index) {
-                        // The address is the value of a variable, read
-                        // twice.
-                        Some(mark) if may_be_none => Expression::new(
-                            K::Conditional {
-                                condition: Box::new(binary(
-                                    BinaryOp::Equal,
-                                    address.clone(),
-                                    int(0),
-                                    span,
-                                )),
-                                then_value: Box::new(int(0)),
-                                else_value: Box::new(add(address, wide(mark), span)),
-                            },
-                            span,
-                        ),
+                        Some(mark) if may_be_none => call(O::Mark, vec![address, wide(mark)], span),
                         Some(mark) => add(address, wide(mark), span),
                         None => unsupported(
                             "a reference to an interface with more implementations than \

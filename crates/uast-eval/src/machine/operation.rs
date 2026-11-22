@@ -96,6 +96,11 @@ pub(crate) enum Operation {
     /// Moves an owner out of where it is, which holds nothing after: its
     /// block is the innermost frame's.
     Take,
+    /// An address with a number above it, or null where the address is
+    /// null: what a reference that may reach nothing lends as one to an
+    /// interface, which holds which implementation it is lent as above
+    /// the address.
+    Mark,
     /// Raises an unsupported-construct error naming the construct.
     Unsupported,
     /// C's `malloc`: a block no frame ends, or null.
@@ -144,7 +149,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 59] = [
+    const ALL: [Self; 60] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -183,6 +188,7 @@ impl Operation {
         Self::Replace,
         Self::Give,
         Self::Take,
+        Self::Mark,
         Self::Unsupported,
         Self::Malloc,
         Self::Calloc,
@@ -247,6 +253,7 @@ impl Operation {
             Self::Replace => "replace",
             Self::Give => "give",
             Self::Take => "take",
+            Self::Mark => "mark",
             Self::Unsupported => "unsupported",
             Self::Malloc => "malloc",
             Self::Calloc => "calloc",

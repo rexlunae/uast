@@ -1066,6 +1066,136 @@ fn a_global_holds_a_reference_that_reaches_nothing() {
     }
 }
 
+/// What a reference that may reach nothing reaches, lent as an interface
+/// as a reference that may reach nothing, reaches nothing where the
+/// first does, wherever that reference is held: in a variable, a field
+/// or an element. The holder is read once, so an index that calls a
+/// function calls it once, as in Rust, where the borrow is
+/// `holder.as_deref().map(|lent| lent as &dyn I)`.
+#[test]
+fn what_a_held_reference_that_reaches_nothing_lends_as_an_interface_reaches_nothing() {
+    const MAYBE: ValueType = ValueType::Reference(TypeId(9));
+    const OWN_SQUARE: ValueType = ValueType::Reference(TypeId(10));
+    const HOLDER: ValueType = ValueType::Aggregate(TypeId(11));
+    const PAIR: ValueType = ValueType::Aggregate(TypeId(12));
+    let mut program = with_shapes();
+    program.types.extend([
+        TypeDefinition::Access {
+            target: SHAPE,
+            hold: Hold::Borrowed { mutable: false },
+            nullable: true,
+        },
+        TypeDefinition::Access {
+            target: SQUARE,
+            hold: Hold::Owned,
+            nullable: true,
+        },
+        TypeDefinition::Record {
+            name: "holder".into(),
+            fields: vec![Field {
+                name: "q".into(),
+                value_type: OWN_SQUARE,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+        TypeDefinition::Array {
+            element: OWN_SQUARE,
+            length: 2,
+        },
+    ]);
+    program.globals.push(Global {
+        name: "reads".into(),
+        value_type: I32,
+        value: int(0),
+        span: Span::EMPTY,
+        constant: false,
+    });
+    let zero = |ty| e(ExpressionKind::Zero(ty));
+    let lent = |root: &str, path: Vec<Projection>| call("maybe", vec![lend(root, path, MAYBE)]);
+    let field = |f: &str| Projection::Field(f.into());
+    program.functions.extend([
+        function(
+            "maybe",
+            &[("m", MAYBE)],
+            I32,
+            vec![
+                Statement::If {
+                    condition: binary(BinaryOp::Equal, name("m"), zero(MAYBE)),
+                    then_body: vec![ret(int(10))],
+                    else_body: vec![],
+                },
+                ret(call(
+                    "shape_area",
+                    vec![lend("m", vec![Projection::Target], READS)],
+                )),
+            ],
+        ),
+        function(
+            "next",
+            &[],
+            I32,
+            vec![
+                Statement::Assign {
+                    name: "reads".into(),
+                    value: add(name("reads"), int(1)),
+                    span: Span::EMPTY,
+                },
+                ret(int(1)),
+            ],
+        ),
+    ]);
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .expect("run");
+    run.body = vec![
+        bind(
+            "h",
+            HOLDER,
+            e(ExpressionKind::Record {
+                value_type: HOLDER,
+                fields: vec![("q".into(), zero(OWN_SQUARE))],
+            }),
+        ),
+        bind(
+            "full",
+            HOLDER,
+            e(ExpressionKind::Record {
+                value_type: HOLDER,
+                fields: vec![(
+                    "q".into(),
+                    e(ExpressionKind::Own {
+                        value: Box::new(made(SQUARE, &[("side", 3)])),
+                        value_type: OWN_SQUARE,
+                    }),
+                )],
+            }),
+        ),
+        bind("p", PAIR, zero(PAIR)),
+        // 10, 9 and 10
+        bind("a", I32, lent("h", vec![field("q"), Projection::Target])),
+        bind("b", I32, lent("full", vec![field("q"), Projection::Target])),
+        bind(
+            "c",
+            I32,
+            lent(
+                "p",
+                vec![Projection::Index(call("next", vec![])), Projection::Target],
+            ),
+        ),
+        ret(add(
+            add(add(name("a"), name("b")), name("c")),
+            binary(BinaryOp::Multiply, name("reads"), int(100)),
+        )),
+    ];
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 129);
+    let (status, main) = compiled(&program, "held_none");
+    assert_eq!(status, 129, "{main}");
+}
+
 /// No record or interface of the program hides a name Rust's prelude
 /// gives every module, which the Rust written out names things by: an
 /// interface named `Drop` beside a record whose finalizer is an `impl`

@@ -419,6 +419,21 @@ impl Interpreter {
                 }
                 Value::Int(i128::from(to))
             }
+            O::Mark => {
+                let at = int(self, 0)?;
+                let mark = int(self, 1)?;
+                if at == 0 {
+                    Value::Int(0)
+                } else {
+                    let marked = at.checked_add(mark).ok_or_else(|| {
+                        self.error(
+                            ErrorKind::Overflow,
+                            &format!("{PREFIX}{name}: no room above {at} for {mark}"),
+                        )
+                    })?;
+                    Value::Int(marked)
+                }
+            }
             O::Take => {
                 let at = address(self, 0)?;
                 let held = self.pointer_at(at)?;
