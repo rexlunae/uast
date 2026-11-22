@@ -37,6 +37,26 @@ impl Body<'_, '_> {
         if let Some(op) = self.source_location(name, args.len(), at)? {
             return Ok(Some(op));
         }
+        // `__builtin_invoke(f, args...)`, `std::invoke`: `f(args...)`, a
+        // class object by its call operator.
+        if name == "__builtin_invoke" && !args.is_empty() {
+            let mut args = args;
+            let f = args.remove(0);
+            if let Operand::Object(_, t, _) | Operand::Value(_, t) = &f {
+                let c = self.p.sema.canonical(*t);
+                let c = self.p.sema.remove_reference(c);
+                let c = self.p.sema.canonical(c);
+                if matches!(self.p.sema.ty(c), Type::MemberPointer { .. }) {
+                    return Err(self.unsupported(at, "invoking a pointer to a member"));
+                }
+            }
+            if self.is_class_operand(&f) {
+                let mut operands = vec![f];
+                operands.extend(args);
+                return self.overloaded("operator()", operands, at, out).map(Some);
+            }
+            return self.call(f, args, at, out).map(Some);
+        }
         let op = match (name, args.len()) {
             // What runs is not a constant evaluation.
             ("__builtin_is_constant_evaluated", 0) => {
@@ -78,6 +98,21 @@ impl Body<'_, '_> {
                 for rest in a {
                     self.value(rest, at)?;
                 }
+                Operand::Value(p, void_pointer)
+            }
+            // A frame's return or frame address: the program runs as no
+            // machine code, so there is none to name. Null, as the compiler
+            // gives for a frame it cannot find; code that records one
+            // (base::Location's program counter) only keeps it.
+            ("__builtin_return_address" | "__builtin_frame_address", 1) => {
+                let level = args.into_iter().next().expect("one argument");
+                self.value(level, at)?;
+                Operand::Value(constant(0, ValueType::Pointer, at)?, void_pointer)
+            }
+            // A return address as written: the address itself here.
+            ("__builtin_extract_return_addr" | "__builtin_frob_return_addr", 1) => {
+                let a = args.into_iter().next().expect("one argument");
+                let p = self.value_as(a, void_pointer, at, out)?;
                 Operand::Value(p, void_pointer)
             }
             ("__builtin_addressof", 1) => match args.into_iter().next() {

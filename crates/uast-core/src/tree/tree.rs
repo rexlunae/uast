@@ -1,10 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use super::{AttributeValue, MachineNode, Node, NodeId, NodeType, TreeError};
-use crate::{
-    ByteOrder, DialectId, LanguageBearing, LanguageTag, LimitPosition, MathNode, ScriptPosition,
-    SourceLanguage,
-};
+use super::{Arity, AttributeValue, MachineNode, MathRule, Node, NodeId, NodeType, TreeError};
+use crate::{ByteOrder, DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -387,25 +384,61 @@ impl Tree {
         Ok(())
     }
 
+    /// The production rule's requirement for the node at `id` (spec 0001
+    /// §5.2), independent of the children it actually has.
+    ///
+    /// This is the symbolic half of constrained generation: a caller that
+    /// builds a tree action by action asks what a node may still accept
+    /// before it closes, rather than being told after the fact that the
+    /// closed node broke a rule. The rule is read from the node's own type
+    /// and attributes, so it is known the moment the node opens.
+    ///
+    /// `None` means the node type has no arity rule, or its rule is read
+    /// from an attribute the node does not have yet. A node whose attributes
+    /// name a rule it cannot have (a script with a limit's `position`) is an
+    /// error, not `None`: [`check`](Self::check) rejects it.
+    pub fn production(&self, id: NodeId) -> Result<Option<Arity>, TreeError> {
+        let node = self.try_node(id).ok_or(TreeError::UnknownNode { id })?;
+        // PR-1: one structural body, which `body` resolves to a lone child
+        // whatever its type. Tokens beside it are not counted (§5.4).
+        if node.node_type == NodeType::ROOT {
+            return Ok(Some(Arity::exactly(1)));
+        }
+        if is_leaf_node_type(node.node_type) {
+            return Ok(Some(Arity::exactly(0)));
+        }
+        // A math node whose attributes name another kind's rule can satisfy
+        // no count, which is an error rather than an unknown rule.
+        if let Some(kind) = MathNode::from_type(node.node_type)
+            && Arity::classify_math(kind, node) == MathRule::Invalid
+        {
+            let found = node
+                .attribute("position")
+                .and_then(AttributeValue::as_text)
+                .unwrap_or_default()
+                .to_owned();
+            return Err(TreeError::InvalidProductionAttribute {
+                id,
+                node: kind.name().to_string(),
+                attribute: "position".to_string(),
+                found,
+            });
+        }
+        Ok(Arity::of(node))
+    }
+
     /// Validates the node's production rule from spec 0001 §5.2: leaf
     /// types stay leaves and fixed-arity families get their required
     /// counts/order. Dialect-specific and remaining per-dialect grammar is
     /// a documented follow-up.
+    ///
+    /// Only what [`production`](Self::production) cannot express is checked
+    /// here — child *types* (`Member` keys, `Object` members, a trailing
+    /// `Block`) — so a node that `production` admits never fails for its
+    /// count.
     fn check_production(&self, id: NodeId) -> Result<(), TreeError> {
         let node = self.node(id);
-        let count = node.children.len() as u32;
         let node_name = node.node_type.name().unwrap_or("<dialect>").to_string();
-        if is_leaf_node_type(node.node_type) {
-            if count != 0 {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: node_name,
-                    expected: "a leaf".to_string(),
-                    found: count,
-                });
-            }
-            return Ok(());
-        }
         // Child constraints count and type only structural children: `Token`
         // children are trivia (whitespace, comments) or syntax (punctuation,
         // keywords), which any interior node may interleave (spec 0001 §5.4).
@@ -416,46 +449,63 @@ impl Tree {
             .filter(|&c| self.node(c).node_type != NodeType::TOKEN)
             .collect();
         let count = children.len() as u32;
-        if node.node_type == NodeType::MEMBER {
-            if count != 2 {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: node_name,
-                    expected: "exactly 2 children".to_string(),
-                    found: count,
-                });
-            }
-            if self.node(children[0]).node_type != NodeType::STRING {
-                return Err(TreeError::MemberKeyNotString { id });
-            }
-        } else if node.node_type == NodeType::DECORATOR || node.node_type == NodeType::ARGUMENT {
-            if count != 1 {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: node_name,
-                    expected: "exactly 1 child".to_string(),
-                    found: count,
-                });
-            }
-        } else if node.node_type == NodeType::RETURN {
-            if count > 1 {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: node_name,
-                    expected: "at most 1 child".to_string(),
-                    found: count,
-                });
-            }
-        } else if node.node_type == NodeType::IF && !(2..=3).contains(&count) {
+        // A math symbol's spelling is its span, not tokens below it, so a
+        // math leaf is as childless as a core one.
+        let is_leaf = is_leaf_node_type(node.node_type)
+            || MathNode::from_type(node.node_type).is_some_and(MathNode::is_leaf);
+        if is_leaf && !node.children.is_empty() {
             return Err(TreeError::UnexpectedArity {
                 id,
                 node: node_name,
-                expected: "condition + block + optional else".to_string(),
-                found: count,
+                expected: "a leaf".to_string(),
+                found: node.children.len() as u32,
             });
-        } else if node.node_type == NodeType::FUNCTION_DEF || node.node_type == NodeType::CLASS_DEF
+        }
+        if let Some(arity) = self.production(id)? {
+            // PR-1 admits one structural body with tokens beside it (§5.4),
+            // and a lone `Token` as a body in its own right. Every other rule
+            // counts structural children.
+            let counted = if node.node_type == NodeType::ROOT
+                && node.children.len() == 1
+                && self.node(node.children[0]).node_type == NodeType::TOKEN
+            {
+                1
+            } else {
+                count
+            };
+            if !arity.admits(counted) {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: node_name,
+                    expected: arity.describe(),
+                    found: counted,
+                });
+            }
+        } else if let Some(kind) = MathNode::from_type(node.node_type) {
+            // A script or limit without a usable `position` has no rule to
+            // satisfy. `production` returns `None` for it, but that is not
+            // permission: the count cannot be checked, so the node is
+            // rejected rather than passed unexamined.
+            if matches!(kind, MathNode::Script | MathNode::UnderOver) {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: kind.name().to_string(),
+                    expected: match kind {
+                        MathNode::Script => "a `position` naming its scripts",
+                        _ => "a `position` naming its limits",
+                    }
+                    .to_string(),
+                    found: count,
+                });
+            }
+        }
+        if node.node_type == NodeType::MEMBER
+            && self.node(children[0]).node_type != NodeType::STRING
         {
-            if count == 0 || self.node(children[count as usize - 1]).node_type != NodeType::BLOCK {
+            return Err(TreeError::MemberKeyNotString { id });
+        }
+        if node.node_type == NodeType::FUNCTION_DEF || node.node_type == NodeType::CLASS_DEF {
+            if self.node(children[count as usize - 1]).node_type != NodeType::BLOCK {
                 return Err(TreeError::ExpectedTrailingBlock {
                     id,
                     node: node_name,
@@ -484,84 +534,25 @@ impl Tree {
                 }
             }
         } else if let Some(kind) = MathNode::from_type(node.node_type) {
-            self.check_math_production(id, kind, &children)?;
+            // The counts are in `production`, stride included (a prescript's
+            // base-and-pairs rule is an arity stride, not a separate check);
+            // what remains here is the child *kinds*.
+            if !kind.is_leaf() {
+                self.check_math_children(id, kind, &children)?;
+            }
         }
         Ok(())
     }
 
-    /// The math dialect's production rules: leaves stay leaves (a symbol's
-    /// spelling is its span, not tokens below it), and structures get the
-    /// operands their kind requires — a `Fraction` two, a `Fenced` its two fences
-    /// around a row, a `Table` only rows.
-    fn check_math_production(
+    /// The math dialect's child kinds: a `Fenced` is its two fences around a
+    /// row, and the kinds that name one child kind accept only that kind.
+    fn check_math_children(
         &self,
         id: NodeId,
         kind: MathNode,
         children: &[NodeId],
     ) -> Result<(), TreeError> {
-        let node = self.node(id);
-        let found = if kind.is_leaf() {
-            node.children.len() as u32
-        } else {
-            children.len() as u32
-        };
-        let (least, most) = kind.arity();
-        if found < least || most.is_some_and(|most| found > most) {
-            let expected = match most {
-                Some(0) => "a leaf".to_string(),
-                Some(most) if most == least => format!("exactly {least} children"),
-                Some(most) => format!("{least} to {most} children"),
-                None => format!("at least {least} children"),
-            };
-            return Err(TreeError::UnexpectedArity {
-                id,
-                node: kind.name().to_string(),
-                expected,
-                found,
-            });
-        }
-        if !kind.accepts_count(found) {
-            return Err(TreeError::UnexpectedArity {
-                id,
-                node: kind.name().to_string(),
-                expected: "a base and whole pairs of scripts".to_string(),
-                found,
-            });
-        }
-        // A script or limit has the operands its `position` names: one script
-        // for `sub`, two for `subsup`.
-        if matches!(kind, MathNode::Script | MathNode::UnderOver) {
-            let position = node.attribute("position").and_then(AttributeValue::as_text);
-            let scripts = match kind {
-                MathNode::Script => position.and_then(ScriptPosition::from_name).map(|p| {
-                    if matches!(p, ScriptPosition::SubSup | ScriptPosition::SupSub) {
-                        2
-                    } else {
-                        1
-                    }
-                }),
-                _ => position.and_then(LimitPosition::from_name).map(|p| {
-                    if matches!(p, LimitPosition::UnderOver | LimitPosition::OverUnder) {
-                        2
-                    } else {
-                        1
-                    }
-                }),
-            };
-            if scripts.map(|scripts| scripts + 1) != Some(found) {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: kind.name().to_string(),
-                    expected: match position {
-                        Some(position) if scripts.is_some() => {
-                            format!("a base and the scripts `{position}` names")
-                        }
-                        _ => "a `position` attribute naming its scripts".to_string(),
-                    },
-                    found,
-                });
-            }
-        }
+        let found = children.len() as u32;
         let shaped = |child: NodeId, expected: MathNode| {
             let child_type = self.node(child).node_type;
             MathNode::from_type(child_type) == Some(expected)
@@ -884,9 +875,15 @@ fn expected_body(language: &SourceLanguage, found: NodeType) -> Option<&'static 
         // other grammar — a typed dialect such as chat or gguf, or a listed
         // language reaching the spine through `Group` roles — fixes no root type.
         SourceLanguage::Grammar(grammar) => match grammar.dialect() {
-            Some(DialectId::JSON | DialectId::YAML) if !is_data_value(found) => {
-                Some("a data value")
-            }
+            // JSON is exactly one data value, and the reader rejects anything
+            // around it, so the root shape is fixed.
+            Some(DialectId::JSON) if !is_data_value(found) => Some("a data value"),
+            // YAML is a stream, not a single value: it holds comments,
+            // directives and several documents (`---`), so its root is the
+            // stream the grammar reads. A flow-only reader used to make one
+            // value here, and this rule said so; a grammar that reads the
+            // language cannot.
+            Some(DialectId::YAML) if found != NodeType::MODULE => Some("Module"),
             Some(DialectId::PYTHON) if found != NodeType::MODULE => Some("Module"),
             Some(DialectId::MACHINE) if found != MachineNode::Program.node_type() => {
                 Some("Program")

@@ -203,24 +203,27 @@ impl Sema {
         out
     }
 
+    /// `std::strong_ordering` or another comparison category, the class
+    /// a built-in `<=>` gives: none when `<compare>` does not declare it.
+    pub(crate) fn comparison_category(&mut self, name: &str) -> Option<super::TypeId> {
+        let std = self
+            .lookup_namespace(EntityId::UNIT, "std")
+            .into_iter()
+            .find_map(|e| match self.entity(e).kind {
+                EntityKind::Namespace { first, .. } => Some(first),
+                _ => None,
+            })?;
+        let class = self
+            .lookup_namespace(std, name)
+            .into_iter()
+            .find(|e| matches!(self.entity(*e).kind, EntityKind::Record(_)))?;
+        Some(self.type_of_entity(class))
+    }
+
     /// A class's members named `name`, with those of its bases when it
     /// declares none itself. Constructors are not found by name.
     pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
-        self.instantiate_members(record);
-        let own: Vec<EntityId> = self
-            .scopes
-            .get(&record)
-            .and_then(|t| t.names.get(name))
-            .map(|ids| {
-                ids.iter()
-                    .copied()
-                    .filter(|i| {
-                        !matches!(&self.entity(*i).kind,
-                            EntityKind::Function(f) if f.kind == FunctionKind::Constructor)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let own = self.own_members(record, name);
         if !own.is_empty() || self.resolving_bases.contains(&record) {
             return own;
         }
@@ -235,12 +238,37 @@ impl Sema {
             if def == record {
                 continue;
             }
+            // A base's injected-class-name: `typename D::B` in `D`, a
+            // class derived from `B<...>`, names that base, unless the
+            // base declares a member of its own name, which hides it.
+            if *self.entity(def).name == *name && self.own_members(def, name).is_empty() {
+                return vec![b];
+            }
             let found = self.lookup_member(def, name);
             if !found.is_empty() {
                 return found;
             }
         }
         vec![]
+    }
+
+    /// The members a class itself declares named `name`, not its bases'.
+    /// Constructors are not found by name.
+    fn own_members(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
+        self.instantiate_members(record);
+        self.scopes
+            .get(&record)
+            .and_then(|t| t.names.get(name))
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|i| {
+                        !matches!(&self.entity(*i).kind,
+                            EntityKind::Function(f) if f.kind == FunctionKind::Constructor)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The members of a namespace, class or enumeration named `name`.

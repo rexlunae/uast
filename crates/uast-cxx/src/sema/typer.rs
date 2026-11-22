@@ -139,12 +139,19 @@ impl Sema {
     /// A variable's or data member's type as declared, `auto` worked out
     /// from its initializer.
     pub fn declared_type(&mut self, e: EntityId) -> TypeId {
+        let ctx = self.context_of(e);
+        self.declared_type_in(e, &ctx)
+    }
+
+    /// [`declared_type`](Self::declared_type), read in `ctx`: a variable
+    /// template's for its specialization's arguments.
+    pub fn declared_type_in(&mut self, e: EntityId, ctx: &Context) -> TypeId {
         let (ty, init) = match &self.entity(e).kind {
             EntityKind::Variable(v) => (v.ty.clone(), v.initializer.clone()),
             EntityKind::Field(f) => (f.ty.clone(), None),
             _ => return self.type_of_entity(e),
         };
-        let ctx = self.context_of(e);
+        let ctx = ctx.clone();
         let (auto, constant) = match &*ty {
             TypeName::Auto => (true, false),
             TypeName::Qualified(q, inner) if matches!(**inner, TypeName::Auto) => {
@@ -180,6 +187,73 @@ impl Sema {
             }
         }
         t
+    }
+
+    /// How many `element`s a braced list's `items` initialize, where an
+    /// element that is an array takes its own elements from the items
+    /// after it with their braces elided: `int a[][2] = {1, 2, 3, 4}` has
+    /// two. `widths` says how many items each stands for (a pack
+    /// expansion's elements).
+    pub(crate) fn elided_count(
+        &mut self,
+        element: TypeId,
+        items: &[Tokens],
+        widths: &[u64],
+    ) -> Option<u64> {
+        let c = self.canonical(element);
+        let u = self.unqualified(c);
+        if !matches!(self.ty(u), Type::ConstantArray { .. }) {
+            return Some(widths.iter().sum());
+        }
+        // Each item as many times as it stands for: a pack expansion's
+        // elements, none for an empty pack.
+        let flat: Vec<Tokens> = items
+            .iter()
+            .zip(widths)
+            .flat_map(|(r, &w)| std::iter::repeat_n(r.clone(), w as usize))
+            .collect();
+        let (mut i, mut n) = (0, 0);
+        while i < flat.len() {
+            let before = i;
+            self.elided_consume(element, &flat, &mut i);
+            // An element that takes no item, `int[][0]` from `{1}`: the
+            // list has more initializers than the array takes.
+            if i == before {
+                return None;
+            }
+            n += 1;
+        }
+        Some(n)
+    }
+
+    /// Moves `i` past the items one `t` takes from a brace-elided list.
+    fn elided_consume(&mut self, t: TypeId, items: &[Tokens], i: &mut usize) {
+        let c = self.canonical(t);
+        let u = self.unqualified(c);
+        let r = items[*i].clone();
+        if let Type::ConstantArray { element, size } = *self.ty(u)
+            && !self.tokens[r.start].is("{")
+            && !self.string_for_array(r, element)
+        {
+            for _ in 0..size {
+                if *i >= items.len() {
+                    break;
+                }
+                self.elided_consume(element, items, i);
+            }
+            return;
+        }
+        *i += 1;
+    }
+
+    /// Whether `r` is a string literal, or adjacent ones, that an array of
+    /// `element`s is initialized from as a whole.
+    pub(crate) fn string_for_array(&mut self, r: Tokens, element: TypeId) -> bool {
+        let c = self.canonical(element);
+        let u = self.unqualified(c);
+        matches!(self.ty(u), Type::Builtin(_))
+            && !r.is_empty()
+            && r.clone().all(|i| self.tokens[i].kind == TokenKind::String)
     }
 
     /// An array of unknown bound given its bound by an initializer: the
@@ -220,11 +294,15 @@ impl Sema {
         let size = match inner {
             // Its items, around template argument lists; a trailing `,`
             // ends the last.
-            Some(r) => self
-                .split_items(r, scope)
-                .into_iter()
-                .filter(|item| !item.is_empty())
-                .count() as u64,
+            Some(r) => {
+                let items: Vec<Tokens> = self
+                    .split_items(r, scope)
+                    .into_iter()
+                    .filter(|item| !item.is_empty())
+                    .collect();
+                let widths = vec![1; items.len()];
+                self.elided_count(element, &items, &widths)?
+            }
             None if init
                 .clone()
                 .all(|i| self.tokens[i].kind == TokenKind::String) =>
@@ -650,6 +728,11 @@ impl Sema {
             if let Some(explicit) = explicit {
                 let mut given = Env::default();
                 self.bind(&params, explicit, &mut given);
+                // A pack the explicit arguments do not reach is deduced:
+                // `get<0>(t)` deduces `get<size_t I, class... T>`'s `T`.
+                given
+                    .bindings
+                    .retain(|_, a| !matches!(a, Arg::Pack(items) if items.is_empty()));
                 bindings.extend(given.bindings);
             }
             // Deduce the rest from the arguments.
@@ -1797,7 +1880,19 @@ impl Typer<'_> {
         let bt = s.ty(bu).clone();
         let v = match op {
             "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=" => s.builtin(Builtin::Bool),
-            "<=>" => return Err(EvalError::Unknown),
+            // The comparison category `<compare>` declares.
+            "<=>" => {
+                let pointers = matches!(at, Type::Pointer(_)) || matches!(bt, Type::Pointer(_));
+                let common = s.arithmetic(au, bu);
+                let float = !pointers
+                    && matches!(s.ty(common), Type::Builtin(b) if !b.is_integer() && *b != Builtin::Bool);
+                let name = if float {
+                    "partial_ordering"
+                } else {
+                    "strong_ordering"
+                };
+                s.comparison_category(name).ok_or(EvalError::Unknown)?
+            }
             "<<" | ">>" => s.promote(au),
             "-" if matches!(at, Type::Pointer(_)) && matches!(bt, Type::Pointer(_)) => {
                 s.builtin(Builtin::Long)
@@ -1864,6 +1959,10 @@ impl Typer<'_> {
     fn unary(&mut self) -> Result<Typed> {
         let text = self.ev.text(0).to_string();
         match text.as_str() {
+            "__extension__" => {
+                self.ev.pos += 1;
+                self.unary()
+            }
             "!" => {
                 self.ev.pos += 1;
                 self.unary()?;
@@ -2085,6 +2184,93 @@ impl Typer<'_> {
         self.sema().expansion_envs(pattern, &ctx)
     }
 
+    /// The type and category invoking `f` with `args` gives, as
+    /// `std::invoke` does: a pointer to a member function or data member
+    /// on the first argument (an object or a pointer to one), else a call.
+    fn invoked(&mut self, f: Typed, args: &[Typed]) -> Result<Typed> {
+        let s = self.sema();
+        let fc = s.canonical(f.0);
+        let fc = s.remove_reference(fc);
+        let fc = s.canonical(fc);
+        let fu = s.unqualified(fc);
+        match s.ty(fu).clone() {
+            Type::MemberPointer { class, pointee } => {
+                let object = *args.first().ok_or(EvalError::Unknown)?;
+                let oc = s.canonical(object.0);
+                let oc = s.remove_reference(oc);
+                let oc = s.canonical(oc);
+                let ou = s.unqualified(oc);
+                // Through a pointer, an lvalue; else the object's own.
+                let (object_type, category) = match *s.ty(ou) {
+                    Type::Pointer(p) => (s.canonical(p), Category::LValue),
+                    _ => (oc, object.1),
+                };
+                // The object is of the member's class, or derived from it.
+                let owner = s.canonical(class);
+                let owner = s.unqualified(owner);
+                let of = s.unqualified(object_type);
+                let fits = of == owner
+                    || match (s.record_of(of), s.record_of(owner)) {
+                        (Some(d), Some(b)) => s.derives_from(d, b),
+                        _ => false,
+                    };
+                if !fits {
+                    return Err(EvalError::Unknown);
+                }
+                let pc = s.canonical(pointee);
+                if let Type::Function { .. } = s.ty(pc).clone() {
+                    return Self::function_called(s, pc, &args[1..]);
+                }
+                if args.len() != 1 {
+                    return Err(EvalError::Unknown);
+                }
+                let constant = matches!(*s.ty(object_type), Type::Qualified { constant: true, .. });
+                let t = s.qualify(pointee, constant, false);
+                Ok((
+                    t,
+                    if category == Category::LValue {
+                        Category::LValue
+                    } else {
+                        Category::XValue
+                    },
+                ))
+            }
+            Type::Function { .. } => Self::function_called(s, fu, args),
+            Type::Pointer(p) => {
+                let pc = s.canonical(p);
+                match s.ty(pc).clone() {
+                    Type::Function { .. } => Self::function_called(s, pc, args),
+                    _ => Err(EvalError::Unknown),
+                }
+            }
+            Type::Record(_) => self.member_operator("operator()", f, args),
+            Type::Overloaded(candidates) => s.call(&candidates, None, args),
+            _ if s.is_dependent(fu) => Err(EvalError::Dependent),
+            _ => Err(EvalError::Unknown),
+        }
+    }
+
+    /// A call of a function of type `function` with `args`: its result,
+    /// when each argument converts to its parameter and their numbers
+    /// agree.
+    fn function_called(s: &mut Sema, function: TypeId, args: &[Typed]) -> Result<Typed> {
+        let Type::Function {
+            result,
+            parameters,
+            variadic,
+        } = s.ty(function).clone()
+        else {
+            return Err(EvalError::Unknown);
+        };
+        if args.len() < parameters.len() || args.len() > parameters.len() && !variadic {
+            return Err(EvalError::Unknown);
+        }
+        for (p, a) in parameters.iter().zip(args) {
+            s.rank(*p, *a).ok_or(EvalError::Unknown)?;
+        }
+        Ok(s.as_value(result))
+    }
+
     fn postfix(&mut self, mut operand: Operand) -> Result<Operand> {
         loop {
             match self.ev.text(0) {
@@ -2117,15 +2303,15 @@ impl Typer<'_> {
                             let tc = s.canonical(t);
                             let tu = s.unqualified(tc);
                             match s.ty(tu).clone() {
-                                Type::Function { result, .. } => {
-                                    let (t, c) = s.as_value(result);
+                                Type::Function { .. } => {
+                                    let (t, c) = Self::function_called(s, tu, &args)?;
                                     Operand::Value(t, c)
                                 }
                                 Type::Pointer(f) => {
                                     let fc = s.canonical(f);
                                     match s.ty(fc).clone() {
-                                        Type::Function { result, .. } => {
-                                            let (t, c) = s.as_value(result);
+                                        Type::Function { .. } => {
+                                            let (t, c) = Self::function_called(s, fc, &args)?;
                                             Operand::Value(t, c)
                                         }
                                         _ => return Err(EvalError::Unknown),
@@ -2312,6 +2498,21 @@ impl Typer<'_> {
             return Err(EvalError::Unknown);
         }
         let token = self.ev.sema.tokens[self.ev.pos].clone();
+        // A lambda that captures nothing, as `decltype([] {})` names it: a
+        // closure type of its own. One that captures is the lowering's to
+        // make, which knows what it captures.
+        if &*token.text == "["
+            && let Some(lambda) =
+                crate::Parser::lambda_in(&self.ev.sema.tokens, self.ev.pos, self.ev.end)
+            && lambda.captures.is_empty()
+        {
+            let at = self.ev.pos;
+            let ctx = self.ev.ctx.clone();
+            let record = self.sema().closure(at, &lambda, &ctx, &[]);
+            self.ev.pos = lambda.body.end;
+            let t = self.sema().type_of_entity(record);
+            return Ok(Operand::Value(t, Category::PRValue));
+        }
         match token.kind {
             TokenKind::Number => {
                 self.ev.pos += 1;
@@ -2370,6 +2571,21 @@ impl Typer<'_> {
         }
         let text = token.text.clone();
         match &*text {
+            "__func__" | "__FUNCTION__" | "__PRETTY_FUNCTION__" => {
+                self.ev.pos += 1;
+                let scope = self.ev.ctx.scope;
+                let s = self.sema();
+                let length = s
+                    .function_name_text(scope, &*text == "__PRETTY_FUNCTION__")
+                    .len();
+                let c = s.builtin(Builtin::Char);
+                let c = s.qualify(c, true, false);
+                let t = s.intern(Type::ConstantArray {
+                    element: c,
+                    size: length as u64 + 1,
+                });
+                Ok(Operand::Value(t, Category::LValue))
+            }
             "true" | "false" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
@@ -2392,7 +2608,7 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
-            "nullptr" => {
+            "nullptr" | "__null" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
                     self.sema().builtin(Builtin::NullPtr),
@@ -2476,6 +2692,14 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
+            // `std::invoke`'s: what calling the first with the rest gives.
+            "__builtin_invoke" => {
+                self.ev.pos += 1;
+                let args = self.arguments()?;
+                let (f, rest) = args.split_first().ok_or(EvalError::Unknown)?;
+                let (t, c) = self.invoked(*f, rest)?;
+                Ok(Operand::Value(t, c))
+            }
             "__builtin_addressof" | "__builtin_launder" | "__builtin_assume_aligned" => {
                 self.ev.pos += 1;
                 let args = self.arguments()?;
@@ -2485,6 +2709,16 @@ impl Typer<'_> {
                 } else {
                     first.0
                 };
+                Ok(Operand::Value(t, Category::PRValue))
+            }
+            "__builtin_return_address"
+            | "__builtin_frame_address"
+            | "__builtin_extract_return_addr"
+            | "__builtin_frob_return_addr" => {
+                self.skip_call();
+                let s = self.sema();
+                let void = s.builtin(Builtin::Void);
+                let t = s.intern(Type::Pointer(void));
                 Ok(Operand::Value(t, Category::PRValue))
             }
             "__builtin_clear_padding" => {

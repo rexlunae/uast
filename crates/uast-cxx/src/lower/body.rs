@@ -54,6 +54,10 @@ pub(crate) struct Body<'p, 's> {
     /// runs: a subobject's first, where it has virtual bases; otherwise
     /// zero, which makes it a complete object.
     pub(crate) subobject_tag: Option<Expression>,
+    /// Bases a constructor's member initializers name in a pack
+    /// expansion, `Storage<Ts, I>(args)...`: the context and the function
+    /// parameter packs' elements each one's initializer is read with.
+    pub(crate) base_elements: Vec<(EntityId, Context, Vec<super::Local>)>,
     /// In a constructor inherited from a base: the bases it makes by a
     /// function of its own choosing, each with that function and the
     /// arguments passed on to it.
@@ -108,6 +112,7 @@ impl<'p, 's> Body<'p, 's> {
             end: 0,
             context: None,
             subobject_tag: None,
+            base_elements: vec![],
             forwarded: vec![],
             unevaluated_depth: 0,
             leave_virtual_bases: false,
@@ -302,6 +307,9 @@ impl<'p, 's> Body<'p, 's> {
         } else {
             body.block(open, close, &mut statements)?;
         }
+        // A host without jumps runs the gotos as loops and conditionals.
+        uast_semantic::structure_jumps(&mut statements, &mut |stem| body.binding(stem))
+            .map_err(|e| LowerError::at(open, e))?;
         if let Returns::Deduce = returns {
             // No `return` reached: `void`.
             return Err(body.p.deduced(None));
@@ -369,10 +377,16 @@ impl<'p, 's> Body<'p, 's> {
         let tokens = v
             .initializer
             .ok_or_else(|| LowerError::at(at, "a global with no initializer"))?;
-        let ty = p.sema.declared_type(def);
-        let global = p.global(def, at)?;
         let ctx = p.sema.context_of(def);
         let ctx = Context::new(ctx.scope, pending.env.clone().or(ctx.env));
+        // A variable template's specialization, made for its arguments.
+        let (ty, global) = match (&v.parameters, &pending.env) {
+            (Some(_), Some(env)) => (
+                p.sema.declared_type_in(def, &ctx),
+                p.specialization_global_made(def, env, at)?,
+            ),
+            _ => (p.sema.declared_type(def), p.global(def, at)?),
+        };
         let mut body = Body::new(p, ctx, None, Returns::Nothing);
         // `x{...}` and `x(...)` hold what is inside their brackets; `= e`
         // holds `e`, which may be a braced list.

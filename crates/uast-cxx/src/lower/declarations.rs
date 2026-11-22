@@ -93,6 +93,32 @@ impl Body<'_, '_> {
         }
     }
 
+    /// The template arguments written from the `<` being read through its
+    /// `>`.
+    pub(crate) fn template_arguments_written(
+        &mut self,
+    ) -> Result<Vec<crate::syntax::TemplateArgument>> {
+        let ctx = self.ctx.clone();
+        let mut ev = Evaluator {
+            sema: &mut *self.p.sema,
+            pos: self.pos,
+            end: self.end,
+            ctx,
+            locals: Rc::default(),
+            dry: false,
+            this: None,
+        };
+        let written = ev.template_arguments();
+        let pos = ev.pos;
+        match written {
+            Ok(args) => {
+                self.pos = pos;
+                Ok(args)
+            }
+            Err(_) => Err(self.error("expected template arguments")),
+        }
+    }
+
     /// The type a name names, when it names one.
     pub(crate) fn name_type(&mut self, name: &Name) -> Option<TypeId> {
         let ctx = self.ctx.clone();
@@ -239,8 +265,17 @@ impl Body<'_, '_> {
                     let alignment = match self.text(open + 1).parse::<u64>() {
                         Ok(n) if close == open + 2 => n,
                         _ => {
-                            let t = self.type_in(open + 1..close)?;
-                            self.p.sema.size_align(t).map_or(0, |(_, a)| a)
+                            // A constant expression, `alignas(T::Alignment())`,
+                            // or a type, whose alignment it is.
+                            let ctx = self.ctx.clone();
+                            let value = self.p.sema.evaluate(open + 1..close, &ctx).ok();
+                            match value.and_then(|v| v.integer()) {
+                                Some(n) => u64::try_from(n).unwrap_or(0),
+                                None => {
+                                    let t = self.type_in(open + 1..close)?;
+                                    self.p.sema.size_align(t).map_or(0, |(_, a)| a)
+                                }
+                            }
                         }
                     };
                     if alignment == 0 || alignment > 16 {
@@ -455,7 +490,13 @@ impl Body<'_, '_> {
                 let mut ty = self.pointers(base, &ops);
                 if dims.first() == Some(&None) {
                     // The first bound is left to the initializer.
-                    let n = self.initializer_length(&init, at)?;
+                    let mut element = ty;
+                    for d in dims[1..].iter().rev() {
+                        let size =
+                            d.ok_or_else(|| self.unsupported(at, "an array of unknown bound"))?;
+                        element = self.p.sema.intern(Type::ConstantArray { element, size });
+                    }
+                    let n = self.initializer_length(element, &init, at)?;
                     dims[0] = Some(n);
                 }
                 for d in dims.iter().rev() {
@@ -472,9 +513,25 @@ impl Body<'_, '_> {
                 if !dims.is_empty() {
                     return Err(self.unsupported(at, "an array of `auto`"));
                 }
-                let (op, op_at) = self.deduction_operand(init, at, out)?;
-                let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
-                (ty, Init::Operand(op, op_at))
+                // A static local's initializer runs once, inside its
+                // guard: its type is read here without its effects.
+                if is_static {
+                    let (pos, end) = (self.pos, self.end);
+                    let mark = self.temporaries.len();
+                    let mut scratch = vec![];
+                    self.unevaluated_depth += 1;
+                    let op = self.deduction_operand(init.clone(), at, &mut scratch);
+                    self.unevaluated_depth -= 1;
+                    self.temporaries.truncate(mark);
+                    (self.pos, self.end) = (pos, end);
+                    let (op, _) = op?;
+                    let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
+                    (ty, init)
+                } else {
+                    let (op, op_at) = self.deduction_operand(init, at, out)?;
+                    let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
+                    (ty, Init::Operand(op, op_at))
+                }
             }
         };
         // A type that is a reference already (an alias's, `decltype`'s),
@@ -527,7 +584,13 @@ impl Body<'_, '_> {
             _ => None,
         };
         if is_static {
-            self.static_local(declared.clone(), ty, init, at)?;
+            if self.p.scalar(ty).is_none() {
+                return self.static_object(declared, ty, init, at, out);
+            }
+            if !self.static_local(declared.clone(), ty, init.clone(), at)? {
+                // Initialized when first reached.
+                return self.static_object(declared, ty, init, at, out);
+            }
             self.local_constant(at, &declared, ty, constant_value);
             return Ok(());
         }
@@ -777,9 +840,17 @@ impl Body<'_, '_> {
     }
 
     /// How many elements an initializer gives an array of unknown bound.
-    fn initializer_length(&mut self, init: &Init, at: usize) -> Result<u64> {
+    fn initializer_length(&mut self, element: TypeId, init: &Init, at: usize) -> Result<u64> {
         match init {
-            Init::Braced(items) => self.expanded_length(items),
+            Init::Braced(items) => {
+                let widths = self.expanded_widths(items)?;
+                self.p
+                    .sema
+                    .elided_count(element, items, &widths)
+                    .ok_or_else(|| {
+                        LowerError::at(at, "more initializers than the array has elements")
+                    })
+            }
             // A string literal, or adjacent ones, which are one.
             Init::Expression(r)
                 if !r.is_empty()
@@ -905,8 +976,84 @@ impl Body<'_, '_> {
         }
     }
 
+    /// A static local of class or array type: a global, built the first
+    /// time control passes its declaration, as a flag beside it records.
+    fn static_object(
+        &mut self,
+        declared: Rc<str>,
+        ty: TypeId,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let spelling = format!("{}::{declared}", {
+            let function = self.p.sema.past_local_aliases(self.ctx.scope);
+            self.p.sema.qualified_spelling(function)
+        });
+        let global = self.p.fresh(&spelling);
+        let vt = self.p.storage(ty, at)?;
+        self.p.program.globals.push(uast_semantic::Global {
+            name: global.clone(),
+            value_type: vt,
+            value: Expression::new(K::Zero(vt), Span::EMPTY),
+            span: Span::EMPTY,
+            constant: false,
+        });
+        self.declare(Local {
+            name: declared,
+            binding: global.clone(),
+            ty,
+            declared: ty,
+            storage: Storage::Global,
+        });
+        let place = Lvalue::Memory(address_of_binding(&global));
+        // Nothing to build: `static T x;` of a class built trivially is
+        // all zeros, as the global starts.
+        if matches!(init, Init::Default) && self.p.sema.trivially_constructible(ty, &[]) {
+            return Ok(());
+        }
+        let int = self.builtin(crate::sema::Builtin::Int);
+        let int_vt = self.scalar_of(int, at)?;
+        let built = self.p.fresh(&format!("{spelling}::built"));
+        self.p.program.globals.push(uast_semantic::Global {
+            name: built.clone(),
+            value_type: int_vt,
+            value: Expression::new(K::Zero(int_vt), Span::EMPTY),
+            span: Span::EMPTY,
+            constant: false,
+        });
+        let flag = Lvalue::Memory(address_of_binding(&built));
+        let mut then_body = vec![];
+        let mark = self.temporaries.len();
+        self.initialize(&place, ty, init, at, &mut then_body)?;
+        self.end_temporaries(mark, &mut then_body)?;
+        // Marked once built: an initializer that throws leaves it to be
+        // built the next time.
+        let one = constant(1, int_vt, at)?;
+        self.store(&flag, int, one, at, &mut then_body)?;
+        let unbuilt = super::conversions::binary(
+            uast_semantic::BinaryOp::Equal,
+            self.load(&flag, int, at)?,
+            constant(0, int_vt, at)?,
+        );
+        out.push(Statement::If {
+            condition: unbuilt,
+            then_body,
+            else_body: vec![],
+        });
+        Ok(())
+    }
+
     /// A static local: a global made once, with a constant initial value.
-    fn static_local(&mut self, declared: Rc<str>, ty: TypeId, init: Init, at: usize) -> Result<()> {
+    /// Whether it was: one whose initializer is no constant is built
+    /// when first reached instead.
+    fn static_local(
+        &mut self,
+        declared: Rc<str>,
+        ty: TypeId,
+        init: Init,
+        at: usize,
+    ) -> Result<bool> {
         let Some(vt) = self.p.scalar(ty) else {
             return Err(self.unsupported(at, "a static local that is not a scalar"));
         };
@@ -922,18 +1069,16 @@ impl Body<'_, '_> {
             Init::Default => Expression::new(K::Zero(vt), Span::EMPTY),
             Init::Expression(r) => {
                 let ctx = self.ctx.clone();
-                let v = self
-                    .p
-                    .sema
-                    .evaluate(r, &ctx)
-                    .ok()
-                    .and_then(|v| v.integer())
-                    .ok_or_else(|| {
-                        self.unsupported(at, "a static local initialized when it is reached")
-                    })?;
-                constant(v, vt, at)?
+                // A call of a function that is not `constexpr` makes no
+                // constant: `static int k = count();` runs `count` once.
+                let calls = self.p.sema.nonconstant_calls;
+                let v = self.p.sema.evaluate(r, &ctx).ok().and_then(|v| v.integer());
+                match v {
+                    Some(v) if self.p.sema.nonconstant_calls == calls => constant(v, vt, at)?,
+                    _ => return Ok(false),
+                }
             }
-            _ => return Err(self.unsupported(at, "a static local with this initializer")),
+            _ => return Ok(false),
         };
         let spelling = format!("{}::{declared}", {
             let function = self.p.sema.past_local_aliases(self.ctx.scope);
@@ -954,7 +1099,7 @@ impl Body<'_, '_> {
             declared: ty,
             storage: Storage::Global,
         });
-        Ok(())
+        Ok(true)
     }
 
     /// Where a local is.
@@ -1111,28 +1256,20 @@ impl Body<'_, '_> {
             Init::Default => Ok(()),
             Init::Braced(items) => {
                 let mut inits = self.list_items(&items)?;
-                if inits.left > size {
-                    return Err(LowerError::at(
-                        at,
-                        "more initializers than the array has elements",
-                    ));
-                }
                 for i in 0..size {
                     let place = element_at(i)?;
                     let init = self
                         .next_item(&mut inits, out)?
                         .unwrap_or(Init::Braced(vec![]));
-                    if let Init::Expression(_) = init
-                        && {
-                            let c = self.p.sema.canonical(element);
-                            matches!(self.p.sema.ty(c), Type::ConstantArray { .. })
-                        }
-                    {
-                        return Err(
-                            self.unsupported(at, "an array's elements without their braces")
-                        );
-                    }
-                    self.initialize(&place, element, init, at, out)?;
+                    self.initialize_item(&place, element, init, &mut inits, at, out)?;
+                }
+                // Checked once the elements have taken theirs: an element
+                // whose braces are elided takes several.
+                if inits.left > 0 {
+                    return Err(LowerError::at(
+                        at,
+                        "more initializers than the array has elements",
+                    ));
                 }
                 Ok(())
             }
@@ -1211,6 +1348,82 @@ impl Body<'_, '_> {
             }
             _ => Err(self.unsupported(at, "an array initialized this way")),
         }
+    }
+
+    /// Initializes the element or member of type `t` at `target` from
+    /// `init`, an item of the braced list `items` is reading: an
+    /// expression where `t` is an array begins its elements, the rest read
+    /// on from the same list with their braces elided (`int[2][2]` from
+    /// `{1, 2, 3, 4}`, `std::array<bool, 3>` from `{true, false, true}`).
+    pub(crate) fn initialize_item(
+        &mut self,
+        target: &Lvalue,
+        t: TypeId,
+        init: Init,
+        items: &mut super::list_items::ListItems,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let c = self.p.sema.canonical(t);
+        let u = self.p.sema.unqualified(c);
+        if let Type::ConstantArray { element, size } = self.p.sema.ty(u).clone() {
+            let elided = match &init {
+                Init::Expression(r) => !self.p.sema.string_for_array(r.clone(), element),
+                // A pack's element, `N...`: a scalar begins the elements.
+                Init::Operand(Operand::Value(_, t) | Operand::Object(_, t, _), _) => {
+                    let c = self.p.sema.canonical(*t);
+                    !matches!(self.p.sema.ty(c), Type::ConstantArray { .. })
+                }
+                _ => false,
+            };
+            if elided {
+                return self.initialize_elided_array(target, element, size, init, items, at, out);
+            }
+        }
+        self.initialize(target, t, init, at, out)
+    }
+
+    /// Initializes the array of `size` `element`s at `target` from `first`
+    /// and the items after it in `items`, its braces elided; elements the
+    /// list leaves out are value-initialized.
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_elided_array(
+        &mut self,
+        target: &Lvalue,
+        element: TypeId,
+        size: u64,
+        first: Init,
+        items: &mut super::list_items::ListItems,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let element_size = self.p.size_of(element, at)?;
+        let base = self.address(target);
+        let mut first = Some(first);
+        for i in 0..size {
+            let place = Lvalue::Memory(if i == 0 {
+                base.clone()
+            } else {
+                super::conversions::binary(
+                    uast_semantic::BinaryOp::Add,
+                    base.clone(),
+                    constant(
+                        (i * element_size) as i128,
+                        super::conversions::offset_integer(),
+                        at,
+                    )?,
+                )
+            });
+            let init = match first.take() {
+                Some(init) => init,
+                None => match self.next_item(items, out)? {
+                    Some(init) => init,
+                    None => Init::Braced(vec![]),
+                },
+            };
+            self.initialize_item(&place, element, init, items, at, out)?;
+        }
+        Ok(())
     }
 
     /// The category an operand naming a local has.

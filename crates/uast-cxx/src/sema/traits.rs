@@ -1110,8 +1110,27 @@ impl Sema {
         let class = self.unqualified(oc);
         let r = self.record_of(class)?;
         let def = self.definition(r)?;
-        self.instantiate_members(def);
         let mut out = vec![];
+        self.class_conversions(def, constant, category, &mut out, 0);
+        Some((constant, out))
+    }
+
+    /// The conversion functions of class `def` and, those of its own not
+    /// hiding them, of its bases: `std::true_type`'s `operator bool` in
+    /// `std::is_same<int, int>`.
+    fn class_conversions(
+        &mut self,
+        def: EntityId,
+        constant: bool,
+        category: Category,
+        out: &mut Vec<(EntityId, bool, TypeId, super::Context)>,
+        depth: usize,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        self.instantiate_members(def);
+        let derived = out.len();
         for m in self.entity(def).children.clone() {
             let EntityKind::Function(f) = self.entity(m).kind.clone() else {
                 continue;
@@ -1141,9 +1160,29 @@ impl Sema {
             let rc = self.canonical(result);
             let rc = self.remove_reference(rc);
             let ru = self.unqualified(rc);
+            // One a derived class declares to the same type hides it.
+            if out[..derived].iter().any(|(_, _, t, _)| *t == ru) {
+                continue;
+            }
             out.push((m, own_const, ru, ctx));
         }
-        Some((constant, out))
+        let found = out.len();
+        for b in self.bases(def).iter().copied().collect::<Vec<_>>() {
+            let Some(r) = self.record_of(b) else { continue };
+            let Some(base) = self.definition(r) else {
+                continue;
+            };
+            if base == def {
+                continue;
+            }
+            let mut inherited = out[..found].to_vec();
+            self.class_conversions(base, constant, category, &mut inherited, depth + 1);
+            for c in inherited.into_iter().skip(found) {
+                if !out.iter().any(|o| o.0 == c.0) {
+                    out.push(c);
+                }
+            }
+        }
     }
 
     pub(crate) fn is_explicit(&self, f: EntityId) -> bool {

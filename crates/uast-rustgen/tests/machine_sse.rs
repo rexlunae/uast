@@ -180,16 +180,50 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
         ),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO"))
-        .args(["test", "--quiet", "--offline", "--manifest-path"])
-        .arg(dir.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", dir.join("target"))
-        .output()
-        .unwrap();
+    let output = test_generated_crate(&dir);
     assert!(
         output.status.success(),
         "{}\n{}\n{lib}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Runs `cargo test` on the generated crate, resolving offline when the
+/// registry cache can satisfy it and online when it cannot.
+///
+/// These two tests are the only ones here whose generated crate depends on a
+/// published crate (`wide`, `fearless_simd`), because a vector's operations
+/// come from that library. Offline resolution therefore needs a warm
+/// `CARGO_HOME`, which a fresh CI runner does not have: there the offline run
+/// fails with "no matching package named `wide`", and the test reports a
+/// missing registry cache as a defect in generated code. Asking cargo online
+/// is the same build, and it still fails if the generated manifest is wrong.
+fn test_generated_crate(dir: &Path) -> std::process::Output {
+    let run = |offline: bool| {
+        let mut command = Command::new(env!("CARGO"));
+        command.args(["test", "--quiet"]);
+        if offline {
+            command.arg("--offline");
+        }
+        command
+            .arg("--manifest-path")
+            .arg(dir.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .unwrap()
+    };
+    let output = run(true);
+    // Offline mode can fail in more than one way -- an index that cannot
+    // resolve the requirement, and a package that resolves but cannot be
+    // downloaded -- and each says so in its own words. Anything else is a
+    // real failure in the generated crate and is returned as it is.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let offline_only = stderr.contains("offline mode")
+        || stderr.contains("--offline was specified")
+        || stderr.contains("no matching package");
+    if output.status.success() || !offline_only {
+        return output;
+    }
+    run(false)
 }

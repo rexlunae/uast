@@ -243,6 +243,21 @@ impl Sema {
 
     /// The function whose body the scope `e` is in, past the aliases
     /// declared there; `e` itself when it is not such an alias.
+    /// What `__func__` and `__FUNCTION__` (its name) or
+    /// `__PRETTY_FUNCTION__` (its qualified name) hold in `scope`: empty
+    /// outside a function.
+    pub(crate) fn function_name_text(&mut self, scope: EntityId, pretty: bool) -> String {
+        let f = self.past_local_aliases(scope);
+        if !matches!(self.entity(f).kind, EntityKind::Function(_)) {
+            return String::new();
+        }
+        if pretty {
+            self.qualified_spelling(f)
+        } else {
+            self.entity(f).name.to_string()
+        }
+    }
+
     pub(crate) fn past_local_aliases(&self, mut e: EntityId) -> EntityId {
         while self.is_local_alias(e) {
             match self.entity(e).parent {

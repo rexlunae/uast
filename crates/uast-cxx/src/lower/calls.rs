@@ -731,6 +731,30 @@ impl Body<'_, '_> {
                 ));
             }
         }
+        // C++20 rewrites `a < b` as `(a <=> b) < 0`, or `0 < (b <=> a)`.
+        if let Some(op) = function.strip_prefix("operator")
+            && matches!(op, "<" | "<=" | ">" | ">=")
+            && operands.len() == 2
+        {
+            let int = self.builtin(crate::sema::Builtin::Int);
+            let int_vt = self.scalar_of(int, at)?;
+            let zero = super::conversions::constant(0, int_vt, at)?;
+            let zero = || Operand::Value(zero.clone(), int);
+            if let Some(r) = self.try_overloaded("operator<=>", operands.clone(), read, at, out)? {
+                return self.apply(op, r, zero(), at, out);
+            }
+            let reversed = vec![operands[1].clone(), operands[0].clone()];
+            let read_reversed: Vec<Option<Operand>> = match read {
+                [a, b] => vec![b.clone(), a.clone()],
+                [a] => vec![None, a.clone()],
+                _ => vec![],
+            };
+            if let Some(r) =
+                self.try_overloaded("operator<=>", reversed, &read_reversed, at, out)?
+            {
+                return self.apply(op, zero(), r, at, out);
+            }
+        }
         // A built-in operator, on a class object converted to the one
         // type its conversion functions give.
         if let Some(op) = function.strip_prefix("operator")
@@ -790,7 +814,46 @@ impl Body<'_, '_> {
 
     /// [`overloaded`](Self::overloaded) without its rewrites: nothing when
     /// no operator function takes the operands.
-    fn try_overloaded(
+    /// Whether any function named `function` is declared where a call of
+    /// it with `operands` would look: the first's class, here, or the
+    /// namespaces the operands bring.
+    pub(crate) fn operator_declared(
+        &mut self,
+        function: &str,
+        operands: &[Operand],
+        at: usize,
+    ) -> Result<bool> {
+        let Some(left) = operands.first() else {
+            return Ok(false);
+        };
+        let is_function = |s: &mut crate::sema::Sema, f: EntityId| {
+            s.follow(f)
+                .into_iter()
+                .any(|f| matches!(s.entity(f).kind, EntityKind::Function(_)))
+        };
+        if let Operand::Object(_, class, _) = left
+            && let Some(def) = self.class_definition(*class)
+        {
+            for f in self.p.sema.lookup_member(def, function) {
+                if is_function(self.p.sema, f) {
+                    return Ok(true);
+                }
+            }
+        }
+        let scope = self.ctx.scope;
+        for f in self.p.sema.lookup(function, scope) {
+            if is_function(self.p.sema, f) {
+                return Ok(true);
+            }
+        }
+        let mut typed = vec![];
+        for o in operands {
+            typed.push(self.typed(o, at)?);
+        }
+        Ok(!self.p.sema.adl(function, &typed).is_empty())
+    }
+
+    pub(crate) fn try_overloaded(
         &mut self,
         function: &str,
         operands: Vec<Operand>,

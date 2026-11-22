@@ -94,11 +94,11 @@ impl Sema {
                     return Err(EvalError::Unknown);
                 };
                 let vctx = self.context_of(e);
-                // A constant of class type.
+                // A constant of class or array type.
                 let declared = self.resolve_type(&v.ty, &vctx);
                 let dc = self.canonical(declared);
                 let dc = self.unqualified(dc);
-                if self.record_of(dc).is_some() {
+                if self.record_of(dc).is_some() || self.is_array(dc) {
                     let value = self.initialize(dc, init, &vctx);
                     if value != Err(EvalError::Dependent) {
                         self.values.insert(e, value.ok());
@@ -234,6 +234,26 @@ impl Sema {
         args: &[Arg],
         ctx: &Context,
     ) -> Result<Value, EvalError> {
+        let (pattern, env, _) = self.variable_specialization(var, args, ctx)?;
+        let EntityKind::Variable(v) = self.entity(pattern).kind.clone() else {
+            return Err(EvalError::Unknown);
+        };
+        let init = v.initializer.ok_or(EvalError::Unknown)?;
+        self.evaluate(init, &Context::new(pattern, Some(env)))
+    }
+
+    /// The declaration a variable template's specialization for `args` is
+    /// made from (the template's, a partial specialization's, or an
+    /// explicit specialization's), the parameters' values for it, and the
+    /// template's arguments completed and canonical, which name the
+    /// specialization whichever declaration it is made from.
+    #[allow(clippy::type_complexity)]
+    pub fn variable_specialization(
+        &mut self,
+        var: EntityId,
+        args: &[Arg],
+        ctx: &Context,
+    ) -> Result<(EntityId, Rc<super::Env>, Rc<[Arg]>), EvalError> {
         if args.iter().any(|a| self.arg_is_dependent(a)) {
             return Err(EvalError::Dependent);
         }
@@ -262,11 +282,7 @@ impl Sema {
                 }
             },
         };
-        let EntityKind::Variable(v) = self.entity(pattern).kind.clone() else {
-            return Err(EvalError::Unknown);
-        };
-        let init = v.initializer.ok_or(EvalError::Unknown)?;
-        self.evaluate(init, &Context::new(pattern, Some(Rc::new(env))))
+        Ok((pattern, Rc::new(env), args))
     }
 
     /// Whether class `derived` has `base` among its bases, at any depth.

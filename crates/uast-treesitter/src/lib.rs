@@ -14,6 +14,7 @@
 //! [`rust`] and [`typescript`] are the reference dialects: two grammars with
 //! different kind vocabularies sharing one walker.
 
+mod javascript;
 mod kind_mapper;
 mod parse_limits;
 mod rust;
@@ -21,6 +22,7 @@ mod spine;
 pub use parse_limits::ParseLimits;
 mod typescript;
 
+pub use javascript::{JavaScriptKindMapper, language as javascript_language, parse_javascript};
 pub use kind_mapper::{KindMapper, comment, group, literal, name, token_attributes};
 pub use rust::{RustKindMapper, language as rust_language, parse_rust};
 pub use spine::{
@@ -34,9 +36,11 @@ pub use typescript::{
 mod c_family_inference;
 mod c_family_language;
 mod syntax_support;
+mod yaml;
 pub use c_family_inference::{CFamilyInference, infer_c_family, infer_c_family_with_limits};
 pub use c_family_language::CFamilyLanguage;
 pub use syntax_support::SyntaxSupport;
+pub use yaml::{YamlKindMapper, language as yaml_language, parse_yaml};
 
 mod content;
 mod content_reader;
