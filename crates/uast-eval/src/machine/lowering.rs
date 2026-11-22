@@ -19,6 +19,9 @@ pub(crate) struct Lowering {
     /// The program's types, for layouts and fields, and which records
     /// implement its interfaces.
     shape: Program,
+    /// Where each implementation is among the program's, by its
+    /// interface and its record.
+    implemented: HashMap<(uast_semantic::TypeId, uast_semantic::TypeId), usize>,
     /// What each function the program defines or declares returns.
     returns: HashMap<String, ValueType>,
     /// The C library functions the program declares and does not define,
@@ -86,6 +89,7 @@ impl Lowering {
                 implementations: program.implementations.clone(),
                 ..Program::default()
             },
+            implemented: program.implementation_index(),
             returns,
             libc,
             scopes: vec![HashMap::new()],
@@ -1142,7 +1146,7 @@ impl Lowering {
                     if let Some(ValueType::Aggregate(interface)) =
                         self.access_target(*value_type)
                         && interface != of
-                        && let Some((index, _)) = self.shape.implementation(interface, of) =>
+                        && let Some(&index) = self.implemented.get(&(interface, of)) =>
                 {
                     // What a reference that may reach nothing reaches,
                     // lent whole as one that may reach nothing: where

@@ -68,6 +68,9 @@ pub(crate) struct ProgramLowering<'s> {
     /// The virtual functions called, by unit, whether the call deletes,
     /// and the name of each one's dispatcher.
     pub(crate) dispatchers: Vec<(usize, EntityId, bool, String)>,
+    /// Where each of `dispatchers` is, by its unit, function and
+    /// whether it deletes.
+    pub(crate) dispatcher_at: HashMap<(usize, EntityId, bool), usize>,
     /// The definitions, with their template arguments spelled, whose
     /// `auto` results are being deduced.
     pub(crate) deducing: Vec<(EntityId, String)>,
@@ -95,6 +98,8 @@ pub(crate) struct ProgramLowering<'s> {
     /// by its unit and definition, with its record, the interface and
     /// the field its tag is in.
     pub(crate) implementing: Vec<super::implementing::Implementing>,
+    /// The unit and definition of each class in `implementing`.
+    pub(crate) implemented: HashSet<(usize, EntityId)>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -126,6 +131,7 @@ impl<'s> ProgramLowering<'s> {
             virtual_base_functions: vec![],
             subobject_function: None,
             dispatchers: vec![],
+            dispatcher_at: HashMap::new(),
             deducing: vec![],
             deduced: None,
             unevaluated: HashMap::new(),
@@ -134,6 +140,7 @@ impl<'s> ProgramLowering<'s> {
             records: HashMap::new(),
             interfaces: HashMap::new(),
             implementing: vec![],
+            implemented: HashSet::new(),
             function_names: HashMap::new(),
         }
     }

@@ -1847,6 +1847,22 @@ fn a_renamed_function_is_renamed_where_it_is_stated() {
         program.interface_method("enlarge").map(|(_, at)| at),
         Some(1)
     );
+    // Read once for every name and every pair, what a backend looks
+    // them up by says the same.
+    let called = program.interface_methods();
+    assert_eq!(
+        called.get("enlarge"),
+        program.interface_method("enlarge").as_ref()
+    );
+    assert_eq!(called.get("virtual_Shape_grow"), None);
+    let index = program.implementation_index();
+    for (at, i) in program.implementations.iter().enumerate() {
+        assert_eq!(index.get(&(i.interface, i.of)), Some(&at));
+        assert_eq!(
+            program.implementation(i.interface, i.of).map(|(k, _)| k),
+            Some(at)
+        );
+    }
     assert_eq!(evaluated(&program, &entry), expected);
     let (status, main) = compiled(&program, &entry, "renamed");
     assert_eq!(status, expected, "{main}");

@@ -60,6 +60,38 @@ impl Program {
         })
     }
 
+    /// Each interface method by the name it is called by: its interface,
+    /// and where it is among the interface's methods
+    /// ([`interface_method`](Self::interface_method) of every name, read
+    /// once).
+    pub fn interface_methods(&self) -> HashMap<&str, (crate::TypeId, usize)> {
+        let mut methods = HashMap::new();
+        for (id, definition) in self.types.iter().enumerate() {
+            if let TypeDefinition::Interface { methods: of, .. } = definition {
+                for (at, method) in of.iter().enumerate() {
+                    methods
+                        .entry(method.function.as_str())
+                        .or_insert((crate::TypeId(id as u32), at));
+                }
+            }
+        }
+        methods
+    }
+
+    /// Where each implementation is among the program's, by its
+    /// interface and its record
+    /// ([`implementation`](Self::implementation) of every pair, read
+    /// once).
+    pub fn implementation_index(&self) -> HashMap<(crate::TypeId, crate::TypeId), usize> {
+        let mut index = HashMap::new();
+        for (at, implementation) in self.implementations.iter().enumerate() {
+            index
+                .entry((implementation.interface, implementation.of))
+                .or_insert(at);
+        }
+        index
+    }
+
     /// The implementation of the interface `interface` for the record
     /// `of`, and where it is among the program's implementations.
     pub fn implementation(

@@ -6,6 +6,8 @@
 //! the pointers and a backend can write the class with its methods.
 //! Nothing else about the lowered program changes: members are still
 //! read and written at their offsets.
+use std::collections::{HashMap, HashSet};
+
 use uast_core::Span;
 use uast_semantic::{
     Dispatcher, Field, Function, Member, MemberRole, Signedness, Tagged, TypeDefinition, ValueType,
@@ -123,6 +125,7 @@ impl ProgramLowering<'_> {
             return None;
         }
         if let Some(interface) = interface {
+            self.implemented.insert((self.unit, def));
             self.implementing.push(Implementing {
                 unit: self.unit,
                 definition: def,
@@ -244,11 +247,7 @@ impl ProgramLowering<'_> {
     pub(crate) fn implements(&mut self, def: EntityId) -> bool {
         let class = self.sema.type_of_entity(def);
         let unit = self.unit;
-        self.record(class).is_some()
-            && self
-                .implementing
-                .iter()
-                .any(|i| i.unit == unit && i.definition == def)
+        self.record(class).is_some() && self.implemented.contains(&(unit, def))
     }
 
     /// States, where classes are kept, which of the dispatchers `made`
@@ -260,6 +259,15 @@ impl ProgramLowering<'_> {
         if !self.typed {
             return;
         }
+        // The names of the methods stated of each, which another may not
+        // have.
+        let mut taken: HashSet<(uast_semantic::TypeId, String)> = self
+            .program
+            .claims
+            .dispatchers
+            .values()
+            .map(|d| (d.of, d.method.clone()))
+            .collect();
         for ((unit, f, deleting, name), function) in self.dispatchers.clone().into_iter().zip(made)
         {
             if function.name != name {
@@ -277,9 +285,10 @@ impl ProgramLowering<'_> {
                     let Some(class) = p.sema.entity(f).parent.filter(|_| method) else {
                         return Ok(None);
                     };
-                    let implements = p.implementing.iter().any(|i| {
-                        i.unit == p.unit && Some(i.definition) == p.sema.definition(class)
-                    });
+                    let implements = p
+                        .sema
+                        .definition(class)
+                        .is_some_and(|def| p.implemented.contains(&(p.unit, def)));
                     let class = p.sema.type_of_entity(class);
                     let of = match p.interface(class) {
                         Some(interface) => Some(interface),
@@ -307,29 +316,28 @@ impl ProgramLowering<'_> {
             let base = if spelled { base } else { name.clone() };
             let mut method = base.clone();
             let mut n = 1;
-            while self
-                .program
-                .claims
-                .dispatchers
-                .values()
-                .any(|d| d.of == of && d.method == method)
-            {
+            while taken.contains(&(of, method.clone())) {
                 n += 1;
                 method = format!("{base}_{n}");
             }
+            taken.insert((of, method.clone()));
             self.program
                 .claims
                 .dispatchers
                 .insert(name, Dispatcher { of, method });
         }
+        // The first tag of each complete object of a class, where the
+        // class is the one that behaves and is the whole.
+        let mut whole: HashMap<(usize, EntityId), usize> = HashMap::new();
+        for (at, t) in self.tags.iter().enumerate().rev() {
+            if t.offset == 0 && t.behaving == t.complete && t.behaving_offset == 0 {
+                whole.insert((t.unit, t.complete), at);
+            }
+        }
         for implementing in &self.implementing {
-            let tag = self.tags.iter().position(|t| {
-                t.unit == implementing.unit
-                    && t.complete == implementing.definition
-                    && t.offset == 0
-                    && t.behaving == implementing.definition
-                    && t.behaving_offset == 0
-            });
+            let tag = whole
+                .get(&(implementing.unit, implementing.definition))
+                .copied();
             if let Some(tag) = tag {
                 self.program.claims.tagged.insert(
                     implementing.record,

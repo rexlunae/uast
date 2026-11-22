@@ -1399,6 +1399,17 @@ member that implements it where a class overloads a virtual function
 names, the members in the order they were lowered, so `get` of the
 `trait` may be `get_2` of the `impl`; each is called by its own name).
 
+**Cost.** What is asked of the interfaces at each call, borrow or
+method (which interface method a name calls, the implementation of an
+interface by a record, the implementations of an interface, a function
+by its name, the dispatcher of a virtual function) is read once per
+pass into a map, by the checker, the inference, the evaluator, the Rust
+backend and the C++ lowering: a call costs the same whatever the
+number of types and implementations, and in a program with no
+interface it costs one lookup. Whether every value of a tagged record
+holds its number reads each function once, with the globals bound
+once for all.
+
 **Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
 protocol and a Rust trait state the interface and the implementations
 directly and call the methods by name; none needs `Claims::dispatchers`,

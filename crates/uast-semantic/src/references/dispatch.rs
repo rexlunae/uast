@@ -50,20 +50,34 @@ impl<'a> Dispatch<'a> {
     /// what is stated of it.
     pub(crate) fn read(program: &Program, claims: &'a Claims) -> Self {
         let mut functions = BTreeMap::new();
+        // Read once for every function stated: each function by its
+        // name (the first of a name), the interfaces implemented
+        // already, and the records stated of each interface, in order.
+        let mut named: HashMap<&str, &Function> = HashMap::new();
+        for f in program.functions.iter().rev() {
+            named.insert(f.name.as_str(), f);
+        }
+        let implemented: HashSet<TypeId> = program
+            .implementations
+            .iter()
+            .map(|i| i.interface)
+            .collect();
+        let mut records: HashMap<TypeId, Vec<(TypeId, &Tagged)>> = HashMap::new();
+        for (record, tagged) in &claims.tagged {
+            records
+                .entry(tagged.interface)
+                .or_default()
+                .push((*record, tagged));
+        }
         for (name, stated) in &claims.dispatchers {
-            let Some(function) = program.functions.iter().find(|f| f.name == *name) else {
+            let Some(function) = named.get(name.as_str()).copied() else {
                 continue;
             };
             // An interface with no methods yet, of which these are the
             // methods; or one record that says which it is.
             let method_of_interface = match program.definition(stated.of) {
                 Some(TypeDefinition::Interface { methods, .. }) => {
-                    if !methods.is_empty()
-                        || program
-                            .implementations
-                            .iter()
-                            .any(|i| i.interface == stated.of)
-                    {
+                    if !methods.is_empty() || implemented.contains(&stated.of) {
                         continue;
                     }
                     true
@@ -73,9 +87,16 @@ impl<'a> Dispatch<'a> {
                 }
                 _ => continue,
             };
-            let Some(cases) =
-                Self::cases(program, claims, stated.of, method_of_interface, function)
-            else {
+            // Each record of the interface, or the one record, which
+            // is stated `tagged`.
+            let one;
+            let of: &[(TypeId, &Tagged)] = if method_of_interface {
+                records.get(&stated.of).map_or(&[], Vec::as_slice)
+            } else {
+                one = [(stated.of, &claims.tagged[&stated.of])];
+                &one
+            };
+            let Some(cases) = Self::cases(program, &named, of, function) else {
                 continue;
             };
             functions.insert(
@@ -91,14 +112,14 @@ impl<'a> Dispatch<'a> {
         Self { claims, functions }
     }
 
-    /// The function `function` calls for each record of the interface
-    /// `of` (or for `of`, a record, where it is not `interface`), when
-    /// its body is a method written out for them.
+    /// The function `function` calls for each record `of`, each with
+    /// what is stated of it (those of an interface, or one record), when
+    /// its body is a method written out for them. `named` is each
+    /// function of the program by its name.
     fn cases(
         program: &Program,
-        claims: &Claims,
-        of: TypeId,
-        interface: bool,
+        named: &HashMap<&str, &Function>,
+        of: &[(TypeId, &Tagged)],
         function: &Function,
     ) -> Option<Vec<(TypeId, String)>> {
         let word = ValueType::Fixed {
@@ -180,7 +201,7 @@ impl<'a> Dispatch<'a> {
                     .iter()
                     .zip(&function.parameters)
                     .all(|(a, p)| matches!(&a.kind, K::Name(name) if *name == p.name));
-            let to = program.functions.iter().find(|f| f.name == *callee)?;
+            let to = named.get(callee.as_str()).copied()?;
             let agrees = to.return_type == function.return_type
                 && to.parameters.len() == function.parameters.len()
                 && to
@@ -215,15 +236,7 @@ impl<'a> Dispatch<'a> {
         // Each record of the interface has its call, and each call is
         // a record's.
         let mut cases = vec![];
-        for (record, tagged) in &claims.tagged {
-            let one = if interface {
-                tagged.interface == of
-            } else {
-                *record == of
-            };
-            if !one {
-                continue;
-            }
+        for (record, tagged) in of {
             let first = match program.definition(*record) {
                 Some(TypeDefinition::Record {
                     fields,

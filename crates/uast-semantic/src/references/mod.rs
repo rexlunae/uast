@@ -91,6 +91,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
 
     let dispatch = Dispatch::read(program, claims);
     let defined: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    // How many parameters each function takes, the first of a name.
+    let mut arities: HashMap<&str, usize> = HashMap::new();
+    for f in &program.functions {
+        arities.entry(f.name.as_str()).or_insert(f.parameters.len());
+    }
     let constants = Constant::all(program, claims);
     let mut candidates: Vec<Candidate> = vec![];
     let mut facts: Vec<FunctionFacts> = vec![];
@@ -426,11 +431,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 }
             }
             for call in &calls {
-                let arity = program
-                    .functions
-                    .iter()
-                    .find(|f| f.name == call.callee)
-                    .map_or(0, |f| f.parameters.len());
+                let arity = arities.get(call.callee.as_str()).copied().unwrap_or(0);
                 for index in 0..arity {
                     let Some(number) = parameter(&parameters, &call.callee, index) else {
                         continue;
@@ -656,11 +657,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             // same: what one of them writes through or finds null, each
             // is given as one that may be.
             for (name, written) in &dispatch.functions {
-                let arity = program
-                    .functions
-                    .iter()
-                    .find(|f| f.name == *name)
-                    .map_or(0, |f| f.parameters.len());
+                let arity = arities.get(name.as_str()).copied().unwrap_or(0);
                 for index in 1..arity {
                     let group: Vec<usize> = std::iter::once(name)
                         .chain(written.cases.iter().map(|(_, function)| function))
@@ -760,11 +757,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             // And each of its other parameters is to it what the same
             // parameter is to each function it calls: a reference of
             // one kind to all of them, or to none.
-            let arity = program
-                .functions
-                .iter()
-                .find(|f| f.name == *name)
-                .map_or(0, |f| f.parameters.len());
+            let arity = arities.get(name.as_str()).copied().unwrap_or(0);
             for index in 1..arity {
                 let group: Vec<Option<usize>> = std::iter::once(name)
                     .chain(written.cases.iter().map(|(_, function)| function))
@@ -1028,8 +1021,14 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .filter(|(_, written)| written.method_of_interface)
         .collect();
     let mut dropped: BTreeSet<usize> = BTreeSet::new();
+    // Where each function is among the program's, the first of a name:
+    // none is added or taken out until the dropped are.
+    let mut position: HashMap<String, usize> = HashMap::new();
+    for (index, f) in program.functions.iter().enumerate() {
+        position.entry(f.name.clone()).or_insert(index);
+    }
     for (name, written) in &methods {
-        let Some(index) = program.functions.iter().position(|f| f.name == **name) else {
+        let Some(&index) = position.get(name.as_str()) else {
             continue;
         };
         dropped.insert(index);
@@ -1068,13 +1067,13 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         if written.method_of_interface {
             continue;
         }
-        let (Some(index), Some(callee)) = (
-            program.functions.iter().position(|f| f.name == **name),
-            program.functions.iter().find(|f| f.name == *to),
-        ) else {
+        let (Some(&index), Some(&callee)) =
+            (position.get(name.as_str()), position.get(to.as_str()))
+        else {
             continue;
         };
         let function = &program.functions[index];
+        let callee = &program.functions[callee];
         let same = (0..function.parameters.len()).all(|at| {
             parameter_types.get(&(function.name.clone(), at))
                 == parameter_types.get(&(callee.name.clone(), at))
@@ -1086,6 +1085,25 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     }
     // The interfaces stated that no method stands of.
     let mut bare: BTreeSet<TypeId> = BTreeSet::new();
+    // The records that implement each interface already, and the
+    // methods that stand of each, each with the function it calls for
+    // each record: read once for all the records.
+    let mut implemented: HashSet<(TypeId, TypeId)> = program
+        .implementations
+        .iter()
+        .map(|i| (i.interface, i.of))
+        .collect();
+    let mut cases: HashMap<TypeId, Vec<HashMap<TypeId, &String>>> = HashMap::new();
+    for (_, written) in &methods {
+        cases.entry(written.of).or_default().push(
+            written
+                .cases
+                .iter()
+                .rev()
+                .map(|(of, function)| (*of, function))
+                .collect(),
+        );
+    }
     for (record, tagged) in &claims.tagged {
         let stated = matches!(
             program.definition(tagged.interface),
@@ -1094,19 +1112,14 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             program.definition(*record),
             Some(TypeDefinition::Record { .. })
         );
-        if !stated || program.implementation(tagged.interface, *record).is_some() {
+        if !stated || implemented.contains(&(tagged.interface, *record)) {
             continue;
         }
-        let functions: Option<Vec<String>> = methods
-            .iter()
-            .filter(|(_, written)| written.of == tagged.interface)
-            .map(|(_, written)| {
-                written
-                    .cases
-                    .iter()
-                    .find(|(of, _)| of == record)
-                    .map(|(_, function)| function.clone())
-            })
+        let functions: Option<Vec<String>> = cases
+            .get(&tagged.interface)
+            .into_iter()
+            .flatten()
+            .map(|of| of.get(record).map(|function| (*function).clone()))
             .collect();
         // A record with no function for a method implements nothing;
         // every method that stands has one for each. Where no method
@@ -1116,6 +1129,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             if functions.is_empty() {
                 bare.insert(tagged.interface);
             } else {
+                implemented.insert((tagged.interface, *record));
                 program.implementations.push(crate::Implementation {
                     interface: tagged.interface,
                     of: *record,
@@ -1205,7 +1219,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                     program.definition(*record),
                     Some(TypeDefinition::Record { .. })
                 )
-                && program.implementation(tagged.interface, *record).is_none()
+                && implemented.insert((tagged.interface, *record))
             {
                 program.implementations.push(crate::Implementation {
                     interface: tagged.interface,

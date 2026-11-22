@@ -39,6 +39,13 @@ pub(crate) struct Lowerer<'a> {
     /// The name of the parameter written `self` in the function being
     /// lowered.
     pub(crate) receiver: Option<String>,
+    /// Each interface method by the name it is called by, with its
+    /// interface and where it is among the interface's methods: what
+    /// every call is asked of.
+    pub(crate) methods: HashMap<&'a str, (uast_semantic::TypeId, usize)>,
+    /// Where each implementation is among the program's, by its
+    /// interface and its record.
+    pub(crate) implemented: HashMap<(uast_semantic::TypeId, uast_semantic::TypeId), usize>,
 }
 
 impl<'a> Lowerer<'a> {

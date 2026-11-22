@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use uast_core::Span;
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Program, Signedness, Statement,
-    TypeDefinition, TypeId, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, Function, Implementation, Literal, Program,
+    Signedness, Statement, TypeDefinition, TypeId, ValueType,
 };
 
 /// How far above the address of a value the number of the implementation
@@ -61,6 +62,15 @@ fn convert(to: ValueType, value: Expression) -> Expression {
 /// ([`mark`]), on that address.
 pub(crate) fn run(program: &mut Program) {
     let mut made = vec![];
+    // The implementations of each interface, with where each is among
+    // the program's: read once for every method.
+    let mut implemented: HashMap<TypeId, Vec<(usize, &Implementation)>> = HashMap::new();
+    for (index, implementation) in program.implementations.iter().enumerate() {
+        implemented
+            .entry(implementation.interface)
+            .or_default()
+            .push((index, implementation));
+    }
     for (id, definition) in program.types.iter().enumerate() {
         let TypeDefinition::Interface { methods, span, .. } = definition else {
             continue;
@@ -96,10 +106,8 @@ pub(crate) fn run(program: &mut Program) {
                     span: Span::EMPTY,
                 },
             ];
-            for (index, implementation) in program.implementations.iter().enumerate() {
-                if implementation.interface != TypeId(id as u32) {
-                    continue;
-                }
+            let of = implemented.get(&TypeId(id as u32));
+            for &(index, implementation) in of.into_iter().flatten() {
                 let Some(function) = implementation.functions.get(at) else {
                     continue;
                 };

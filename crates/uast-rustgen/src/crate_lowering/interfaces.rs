@@ -42,7 +42,7 @@ impl Lowerer<'_> {
 
     /// The method of an interface that is called by the name `function`.
     pub(crate) fn interface_method(&self, function: &str) -> Option<(TypeId, &InterfaceMethod)> {
-        let (interface, at) = self.program.interface_method(function)?;
+        let &(interface, at) = self.methods.get(function)?;
         let methods = self.program.interface(ValueType::Aggregate(interface))?;
         Some((interface, &methods[at]))
     }
@@ -95,6 +95,14 @@ impl Lowerer<'_> {
     /// each record that implements one.
     pub(crate) fn interface_items(&self) -> Result<Vec<S>> {
         let mut items = vec![];
+        // The implementations of each interface, read once for all.
+        let mut implemented: HashMap<TypeId, Vec<&uast_semantic::Implementation>> = HashMap::new();
+        for implementation in &self.program.implementations {
+            implemented
+                .entry(implementation.interface)
+                .or_default()
+                .push(implementation);
+        }
         for (index, definition) in self.program.types.iter().enumerate() {
             let TypeDefinition::Interface { methods, .. } = definition else {
                 continue;
@@ -118,10 +126,8 @@ impl Lowerer<'_> {
                     S::node("declaration_list", body).at("body"),
                 ],
             ));
-            for implementation in &self.program.implementations {
-                if implementation.interface.0 as usize != index {
-                    continue;
-                }
+            let of = implemented.get(&TypeId(index as u32));
+            for implementation in of.into_iter().flatten() {
                 let of = self.names.types[implementation.of.0 as usize]
                     .clone()
                     .context("a record that implements an interface has a name")?;
@@ -181,14 +187,14 @@ impl Lowerer<'_> {
             && let (_, _, ValueType::Aggregate(of)) = self.place(place, receiver.span)?
             && of != interface
         {
-            let (_, implementation) = self
-                .program
-                .implementation(interface, of)
+            let implementation = self
+                .implemented
+                .get(&(interface, of))
+                .map(|&at| &self.program.implementations[at])
                 .context("a record lent as an interface implements it")?;
-            let at = self
-                .program
-                .interface(ValueType::Aggregate(interface))
-                .and_then(|methods| methods.iter().position(|m| m.function == called.function))
+            let &(_, at) = self
+                .methods
+                .get(called.function.as_str())
                 .context("a method of its interface")?;
             let function = &implementation.functions[at];
             let takes = self

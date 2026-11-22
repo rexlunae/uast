@@ -32,6 +32,8 @@ struct Checker<'a> {
     lent: bool,
     /// The names interface methods are called by.
     methods: HashSet<&'a str>,
+    /// The interface and record of each implementation.
+    implemented: HashMap<(TypeId, TypeId), usize>,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
@@ -51,6 +53,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         given: None,
         lent: false,
         methods: HashSet::new(),
+        implemented: program.implementation_index(),
     };
     for f in &program.functions {
         if f.name.is_empty()
@@ -1603,7 +1606,7 @@ impl<'a> Checker<'a> {
                     (target, ty),
                     (ValueType::Aggregate(interface), Some(ValueType::Aggregate(of)))
                         if self.program.interface(target).is_some()
-                            && self.program.implementation(interface, of).is_some()
+                            && self.implemented.contains_key(&(interface, of))
                 );
                 if let Some(ty) = ty
                     && ty != target

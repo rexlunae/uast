@@ -50,16 +50,14 @@ impl ProgramLowering<'_> {
     /// object, as `delete` does.
     pub(crate) fn dispatcher(&mut self, f: EntityId, deleting: bool) -> String {
         let unit = self.unit;
-        if let Some((_, _, _, name)) = self
-            .dispatchers
-            .iter()
-            .find(|(u, g, d, _)| *u == unit && *g == f && *d == deleting)
-        {
-            return name.clone();
+        if let Some(&at) = self.dispatcher_at.get(&(unit, f, deleting)) {
+            return self.dispatchers[at].3.clone();
         }
         let kind = if deleting { "delete" } else { "virtual" };
         let spelled = format!("{kind} {}", self.sema.qualified_spelling(f));
         let name = self.fresh(&spelled);
+        self.dispatcher_at
+            .insert((unit, f, deleting), self.dispatchers.len());
         self.dispatchers.push((unit, f, deleting, name.clone()));
         name
     }
