@@ -235,3 +235,53 @@ map keyerror KeyError 1
 int in gen True
 gen partial (True, [3])
 not in gen True
+map struct ((1,), [2, 3])
+enumerate struct ((1,), [(0, (2,)), (1, (3,))])
+zip struct ((1,), [((2,), 'a'), ((3,), 'b')])
+filter struct ((1,), [(2,), (3,)])
+iter struct True
+map csv (['a', 'b'], [('c', 'd'), ('e', 'f')])
+map chain (1, ['2', '3'])
+map count (0, '1', 2)
+map gen (1, ['2', '3'])
+map iter list (1, ['2', '3'])
+map iter tuple (1, ['2', '3'])
+map iter str ('a', ['b', 'c'])
+map iter dict ('a', ['b'])
+map iter set (7, [])
+map iter range (0, ['1', '2'])
+map iter bytes (97, ['98'])
+map dict items iter (('a', 1), ["('b', 2)"])
+map reversed (3, ['2', '1'])
+map reversed tuple (3, ['2', '1'])
+map enumerate ((0, 'a'), ["(1, 'b')"])
+map zip (('a', 'c'), ["('b', 'd')"])
+map deque iter (1, ['2', '3'])
+map scandir (True, 1)
+scandir cleaned False
+map islice (1, ['2', '3'])
+map callable iter (1, ['2', '3'])
+class [True, True, True, True]
+type name ['map', 'zip', 'enumerate', 'filter', 'generator']
+generator class (True, True, True, True, True)
+generator class shown ("<class 'generator'>", 'generator', True, False)
+generator class called TypeError cannot create 'generator' instances
+kinds [(True, True, 'function'), (True, True, 'method'), (True, True, 'builtin_function_or_method'), (True, True, 'NoneType')]
+kinds twice named (True, True)
+own types derive [True, True, True, True, True, True, True, True, True, True, True, True, True, True, True]
+none class (True, True, True)
+function class (True, True, True, True, True, 'function')
+method class (True, True, True)
+generator class, name bound again (True, True, 'generator')
+generator class, name deleted (True, True)
+isinstance class True
+gen class True
+dir has [True, True, False, False, True]
+static 'static'
+classmethod 'Cl'
+property 'prop'
+instance attr 'ba'
+callable object 'callable'
+not callable TypeError 'int' object is not callable
+inherited static 'static'
+returns int 5

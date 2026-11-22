@@ -41,7 +41,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
             }
             module
         }
-        "types" => small_modules::types(),
+        "types" => small_modules::types(&host.kinds),
         "math" => crate::library::math_module::math(),
         "_ast_tree" => crate::library::exec_module::ast(),
         "_zlib" => crate::library::zlib_module::module(),

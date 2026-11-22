@@ -195,6 +195,19 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 .host_as::<crate::library::python_host::PythonHost>()
                 .and_then(|host| host.named.shape(t));
             if let Some(shape) = shape {
+                // A tuple another type's `__new__` made of this type may
+                // have more or fewer values than the type has fields,
+                // which CPython's `'P(x=%r, y=%r)' % self` refuses.
+                let refused = match t.len().cmp(&shape.fields.len()) {
+                    std::cmp::Ordering::Less => Some("not enough arguments for format string"),
+                    std::cmp::Ordering::Greater => {
+                        Some("not all arguments converted during string formatting")
+                    }
+                    std::cmp::Ordering::Equal => None,
+                };
+                if let Some(message) = refused {
+                    return Err(fail(i, ErrorKind::Type, message));
+                }
                 let mut parts = vec![];
                 for (field, value) in shape.fields.iter().zip(t.iter()) {
                     parts.push(format!("{field}={}", py_repr(i, value)?));

@@ -585,6 +585,9 @@ impl<'p> Renderer<'p> {
                 let mut round = vec![
                     child_scope(),
                     statement(method(scope(), "define", vec![string(name), id("element")])),
+                    // A generator stopped in the body keeps the turn's
+                    // scope where the collector counts it.
+                    statement(method(id("turns"), "keep", vec![scope()])),
                 ];
                 self.enclosing.push(Enclosing {
                     label: label.clone(),

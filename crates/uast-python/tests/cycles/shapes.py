@@ -202,6 +202,28 @@ def t_namedtuple(root):
     P = collections.namedtuple("P", "a b")
     root.extra = P(root, root)
 
+def t_namedtuple_type(root):
+    # A named tuple type that keeps members read from itself, which each
+    # hold it, and the tree.
+    import collections
+    P = collections.namedtuple("P", "a b")
+    P.specialize = P.__class_getitem__
+    P.again = P._make
+    P.maker = P.__new__
+    P.count_of = P.count
+    P.root = root
+    root.extra = P
+
+def t_namedtuple_defaults(root):
+    # A named tuple type whose default holds the type, its `__new__`, a
+    # class deriving from it and the tree.
+    import collections
+    held = [root]
+    P = collections.namedtuple("P", "a b", defaults=(held,))
+    class Q(P): pass
+    held.extend([P, P.__new__, Q])
+    root.extra = held
+
 def t_reduce(root):
     root.extra = functools.reduce(lambda acc, n: acc + [n], root.inner, [])
 
@@ -425,6 +447,22 @@ def t_gen_for_lazy(root):
     it = each(items)
     next(it)
     items.append(it)
+
+def t_gen_for_variable(root):
+    def each(items):
+        for item in items:
+            yield 0
+    it = each([root, root])
+    next(it)
+    root.extra = it
+
+def t_gen_for_closure(root):
+    def each(items):
+        for item in items:
+            for other in items:
+                yield lambda: (item, other)
+    it = each([root])
+    root.extra = next(it), it
 
 def t_lazy_in_its_source(root):
     items = [root]

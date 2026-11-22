@@ -3,9 +3,11 @@
 //! give them. Only `namedtuple`'s kinds have `_fields`, `_asdict` and
 //! `_replace`, and a type of their own.
 
-use crate::library::helpers::{Outcome, fail, method, native, text};
+use crate::library::helpers::{Outcome, fail, text};
+use crate::library::named_tuple_arguments::Signature;
 pub(crate) use crate::library::named_tuple_shape::Shape;
 use crate::library::python_host::PythonHost;
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -80,43 +82,8 @@ impl NamedTuples {
         let receiver = Value::Tuple(tuple.clone());
         match name {
             "_fields" => Some(fields(&shape)),
-            "_asdict" => {
-                let shape = shape.clone();
-                Some(method(name, &receiver, move |_, r, _| {
-                    let Value::Tuple(t) = r else { unreachable!() };
-                    let mut m = Map::data();
-                    for (f, v) in shape.fields.iter().zip(t.iter()) {
-                        m.insert_str(f, v.clone());
-                    }
-                    Ok(Value::map(m))
-                }))
-            }
-            "_replace" => {
-                let shape = shape.clone();
-                Some(method(name, &receiver, move |i, r, a| {
-                    let Value::Tuple(t) = r else { unreachable!() };
-                    if !a.positional.is_empty() {
-                        return Err(fail(
-                            i,
-                            ErrorKind::Type,
-                            "_replace() takes only keyword arguments",
-                        ));
-                    }
-                    let mut items = t.to_vec();
-                    for (k, v) in a.keywords {
-                        let Some(at) = shape.fields.iter().position(|f| *f == k) else {
-                            return Err(fail(
-                                i,
-                                ErrorKind::Value,
-                                format!("got unexpected field names: ['{k}']"),
-                            ));
-                        };
-                        items[at] = v;
-                    }
-                    make(i, items, shape.clone(), Some(factory.clone()))
-                }))
-            }
-            _ => None,
+            "_field_defaults" => factory.fields.borrow().get_str(name),
+            _ => crate::library::named_tuple_methods::of_tuple(&receiver, &factory, name),
         }
     }
 }
@@ -210,65 +177,28 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
     // The function knows itself weakly, to give its tuples (which hold it).
     let itself: Rc<RefCell<Option<Weak<Native>>>> = Rc::default();
     let known = itself.clone();
-    let factory = native(&typename, move |i, a| {
-        let count = shape.fields.len();
-        if a.positional.len() > count {
-            return Err(fail(
-                i,
-                ErrorKind::Type,
-                format!(
-                    "{}() takes {count} positional arguments but {} were given",
-                    shape.name,
-                    a.positional.len()
-                ),
-            ));
-        }
-        let mut items: Vec<Option<Value>> = a.positional.iter().cloned().map(Some).collect();
-        items.resize(count, None);
-        for (k, v) in a.keywords {
-            match shape.fields.iter().position(|f| *f == k) {
-                Some(at) if items[at].is_none() => items[at] = Some(v),
-                Some(_) => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("{}() got multiple values for argument '{k}'", shape.name),
-                    ));
-                }
-                None => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("{}() got an unexpected keyword argument '{k}'", shape.name),
-                    ));
-                }
-            }
-        }
-        let first_default = count - defaults.len();
-        let mut out = Vec::with_capacity(count);
-        for (at, item) in items.into_iter().enumerate() {
-            match item {
-                Some(v) => out.push(v),
-                None if at >= first_default => out.push(defaults[at - first_default].clone()),
-                None => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        format!(
-                            "{}() missing required argument: '{}'",
-                            shape.name, shape.fields[at]
-                        ),
-                    ));
-                }
-            }
-        }
+    // The defaults are the program's values, and one of them may hold the
+    // type: each function that needs them holds them where the collector
+    // sees them.
+    let defaults = Value::tuple(defaults);
+    let shaped = shape.clone();
+    let factory = Native::holding(&typename, defaults.clone(), move |i, defaults, a| {
+        let signature = Signature {
+            of: &shape.name,
+            function: "__new__",
+            taken: 1,
+            names: &shape.fields,
+            defaults: held(defaults),
+        };
+        let items = signature.bind(i, a)?;
         let factory = known.borrow().as_ref().and_then(Weak::upgrade);
-        make(i, out, shape.clone(), factory)
+        make(i, items, shape.clone(), factory)
     });
     if let Value::Native(n) = &factory {
         itself.replace(Some(Rc::downgrade(n)));
-        let made = Rc::downgrade(n);
         let mut members = n.fields.borrow_mut();
+        let kept: Rc<dyn Any> = shaped.clone();
+        members.insert_str(MADE, Value::Opaque(kept));
         members.insert_str("_fields", field_values.clone());
         let field_defaults = Value::map(field_defaults);
         members.insert_str("_field_defaults", field_defaults.clone());
@@ -282,44 +212,53 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         let base_of = Rc::downgrade(n);
         members.insert_str(
             "__mro_entries__",
-            native("__mro_entries__", move |i, _| {
-                let factory = base_of.upgrade();
-                if let Some(base) = factory
-                    .as_ref()
-                    .and_then(|f| f.fields.borrow().get_str(BASE))
-                {
-                    return Ok(Value::tuple(vec![base]));
-                }
-                let collections = i.import("collections")?;
-                let make = i.member(&collections, "_namedtuple_base")?;
-                let class = i.call(
-                    &make,
-                    Arguments::new(vec![
-                        name.clone(),
-                        field_values.clone(),
-                        kept_defaults.clone(),
-                    ]),
-                )?;
-                if let Some(factory) = factory {
-                    factory.fields.borrow_mut().insert_str(BASE, class.clone());
-                }
-                Ok(Value::tuple(vec![class]))
-            }),
+            Native::holding(
+                "__mro_entries__",
+                kept_defaults,
+                move |i, kept_defaults, _| {
+                    let factory = base_of.upgrade();
+                    if let Some(base) = factory
+                        .as_ref()
+                        .and_then(|f| f.fields.borrow().get_str(BASE))
+                    {
+                        return Ok(Value::tuple(vec![base]));
+                    }
+                    let collections = i.import("collections")?;
+                    let make = i.member(&collections, "_namedtuple_base")?;
+                    let class = i.call(
+                        &make,
+                        Arguments::new(vec![
+                            name.clone(),
+                            field_values.clone(),
+                            kept_defaults.clone(),
+                        ]),
+                    )?;
+                    if let Some(factory) = factory {
+                        factory.fields.borrow_mut().insert_str(BASE, class.clone());
+                    }
+                    Ok(Value::tuple(vec![class]))
+                },
+            ),
         );
-        // `_make(iterable)`: a tuple of the kind from the iterable's values.
+        // Its `__new__` needs the names and the defaults, not the type:
+        // the class it makes a tuple of is the one it is given.
         members.insert_str(
-            "_make",
-            native("_make", move |i, a| {
-                let source = crate::library::helpers::arg(i, &a, 0, "iterable")?;
-                let items = i.elements(&source)?;
-                let Some(factory) = made.upgrade() else {
-                    return Err(fail(i, ErrorKind::Type, "the named tuple type is gone"));
-                };
-                i.call(&Value::Native(factory), Arguments::new(items))
+            "__new__",
+            Native::holding("__new__", defaults, move |i, defaults, a| {
+                crate::library::named_tuple_types::new(i, &shaped, held(defaults), a)
             }),
         );
     }
     Ok(factory)
+}
+
+/// The defaults a function of a named tuple type holds, which are kept as
+/// a tuple.
+fn held(defaults: &Value) -> &[Value] {
+    match defaults {
+        Value::Tuple(defaults) => defaults,
+        _ => &[],
+    }
 }
 
 /// Python's keywords, which no field may be named.
@@ -405,6 +344,26 @@ pub(crate) fn instance_of(i: &mut Interpreter, v: &Value, class: &Value) -> bool
 
 /// Where a named tuple type keeps the class it stands for as a base.
 const BASE: &str = "$base";
+
+/// Where a named tuple type says that it is one, with the names its
+/// tuples have.
+const MADE: &str = "$namedtuple";
+
+/// The names of the tuples the named tuple type `n` makes.
+pub(crate) fn shape_of(n: &Native) -> Option<Rc<Shape>> {
+    let Value::Opaque(kept) = n.fields.try_borrow().ok()?.get_str(MADE)? else {
+        return None;
+    };
+    kept.downcast::<Shape>().ok()
+}
+
+/// Whether the function `n` is a named tuple type, which has the name the
+/// program gave it: one called `type` or `int` is not Python's own.
+pub(crate) fn is_type(n: &Native) -> bool {
+    n.fields
+        .try_borrow()
+        .is_ok_and(|fields| fields.has_str(MADE))
+}
 
 /// Whether `class` derives from the named tuple type `n`, through the class
 /// the type stood for as a base.

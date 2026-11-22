@@ -314,6 +314,14 @@ fn built_in_iterators_make_each_element_when_asked() {
 }
 
 #[test]
+fn object_and_type_are_the_interpreters_own_classes() {
+    // Everything is an instance of `object` and every class and type
+    // derives from it; a class of the program's that is named `object`
+    // or `type` is another class.
+    assert_eq!(prints_as_python("class_checks.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

@@ -6,8 +6,10 @@ use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
 use crate::library::format::{format_value, interpolate, is_exception, py_ascii, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
+use crate::library::kind::Kind;
 use crate::library::line_endings::LineEndings;
 use crate::library::modules::os_error;
+use crate::library::own_classes::OwnClasses;
 use crate::library::py_file::PyFile;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
@@ -1397,6 +1399,25 @@ pub(crate) fn is_builtin_type(native: &Native) -> bool {
     TYPES.contains(&&*native.name)
         || matches!(&*native.name, "bool" | "object" | "type")
         || LAZY_TYPES.contains(&&*native.name)
+        || native.fields.try_borrow().is_ok_and(|f| f.has_str(KIND))
+        || crate::library::named_tuples::is_type(native)
+}
+
+/// Where a type that is not known by its name says that it is one: what
+/// the `types` module names (a function's type, a generator's, a
+/// module's). A function that merely has such a name is a function.
+pub(crate) const KIND: &str = "$kind";
+
+/// `function` as one of Python's types: an instance of `type`, shown as
+/// a class.
+pub(crate) fn as_type(function: Value) -> Value {
+    if let Value::Native(native) = &function {
+        native
+            .fields
+            .borrow_mut()
+            .insert_str(KIND, Value::Bool(true));
+    }
+    function
 }
 
 /// Python's types whose objects make each element when it is asked for.
@@ -1701,6 +1722,7 @@ pub(crate) fn class_check(
         return Ok(false);
     }
     let instance = check == "__instancecheck__";
+    let own = own_classes(i);
     const NO_CLASS: &str = "issubclass() arg 1 must be a class";
     // What is plainly a value is no class to test against; of the two
     // sides of `issubclass` the first is named first.
@@ -1734,15 +1756,16 @@ pub(crate) fn class_check(
         let module = i.import("_argparse_class")?;
         let derived = i.member(&module, "ArgumentParser")?;
         return Ok(if instance {
-            is_instance(value, &derived)
+            is_instance(value, &derived, &own)
         } else {
-            subclass(value, &derived)
+            subclass(value, &derived, &own)
         });
     }
     let plain = if instance {
-        is_instance(value, class) || crate::library::named_tuples::instance_of(i, value, class)
+        is_instance(value, class, &own)
+            || crate::library::named_tuples::instance_of(i, value, class)
     } else {
-        subclass(value, class)
+        subclass(value, class, &own)
     };
     if plain {
         return Ok(true);
@@ -1767,9 +1790,9 @@ pub(crate) fn class_check(
         let instance = check == "__instancecheck__";
         for registered in i.elements(&registry)? {
             let found = if instance {
-                is_instance(value, &registered)
+                is_instance(value, &registered, &own)
             } else {
-                subclass(value, &registered)
+                subclass(value, &registered, &own)
             };
             if found {
                 return Ok(true);
@@ -2232,21 +2255,21 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         }
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
-        Value::None => return value_type(i, "NoneType"),
+        Value::None => return value_type(i, Kind::NoneType),
         Value::Class(c) => match c.member("__metaclass__") {
             Some(meta) => return meta,
             None => "type",
         },
         // The types the `types` module names.
-        Value::Function(_) => return value_type(i, "FunctionType"),
+        Value::Function(_) => return value_type(i, Kind::Function),
         // A built-in bound to an object is a built-in, as CPython's
         // `obj.__format__` is, not a method with a `__func__` of code.
         Value::Method(m) if matches!(m.function, Value::Native(_)) => {
-            return value_type(i, "BuiltinFunctionType");
+            return value_type(i, Kind::Builtin);
         }
-        Value::Method(_) => return value_type(i, "MethodType"),
+        Value::Method(_) => return value_type(i, Kind::Method),
         Value::Native(n) if is_builtin_type(n) => "type",
-        Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
+        Value::Native(_) => return value_type(i, Kind::Builtin),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
         Value::Opaque(_) if v.opaque::<uast_eval::Accessor>().is_some() => "property",
         Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
@@ -2257,20 +2280,25 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
             };
         }
         Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
-            return value_type(i, "GeneratorType");
+            return value_type(i, Kind::Generator);
         }
         Value::Opaque(_) => v.opaque::<Lazy>().and_then(lazy_type).unwrap_or("object"),
     };
     i.host().global(name).unwrap_or(Value::None)
 }
 
-/// The type `name` of the `types` module.
-fn value_type(i: &mut Interpreter, name: &str) -> Value {
-    let types = i.host_as::<PythonHost>().and_then(|h| h.native("types"));
-    match types {
-        Some(Value::Map(types)) => types.borrow().get_str(name).unwrap_or(Value::None),
-        _ => Value::None,
-    }
+/// The type values of `kind` have.
+fn value_type(i: &mut Interpreter, kind: Kind) -> Value {
+    i.host_as::<PythonHost>()
+        .and_then(|host| host.kind(kind))
+        .unwrap_or(Value::None)
+}
+
+/// Python's own `object` and `type`.
+fn own_classes(i: &mut Interpreter) -> OwnClasses {
+    i.host_as::<PythonHost>()
+        .map(|host| host.own_classes.clone())
+        .unwrap_or_default()
 }
 
 /// `isinstance(value, class)`.
@@ -2283,14 +2311,18 @@ pub(crate) fn file_classes(v: &Value) -> &'static [&'static str] {
     }
 }
 
-pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
+/// Whether `v` is an instance of `class`, as the classes themselves say:
+/// everything is one of `object`, which is `own`'s and not whatever
+/// class has that name.
+fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
     match class {
-        Value::Tuple(classes) => classes.iter().any(|c| is_instance(v, c)),
+        Value::Tuple(classes) => classes.iter().any(|c| is_instance(v, c, own)),
+        Value::Class(c) if own.is_object(c) => true,
         Value::Class(c) => match v {
-            Value::Object(o) => o.class.derives(c) || &*c.name == "object",
+            Value::Object(o) => o.class.derives(c),
             Value::Class(k) => match k.member("__metaclass__") {
                 Some(Value::Class(meta)) => meta.derives(c),
-                _ => &*c.name == "object" || &*c.name == "type",
+                _ => own.is_type(c),
             },
             Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
                 // A file open() made is an instance of io's classes for it.
@@ -2298,10 +2330,13 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
                     c.members.borrow().get_str("__module__"),
                     Some(Value::Str(m)) if &*m == "io"
                 );
-                &*c.name == "object" || (from_io && file_classes(v).contains(&&*c.name))
+                from_io && file_classes(v).contains(&&*c.name)
             }
-            _ => &*c.name == "object",
+            _ => false,
         },
+        // A named tuple type has the name the program gave it, and is
+        // asked as one (`named_tuples::instance_of`).
+        Value::Native(n) if crate::library::named_tuples::is_type(n) => false,
         Value::Native(n) => match (&*n.name, v) {
             (name, Value::Object(o)) if !matches!(name, "function" | "method") => {
                 matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
@@ -2345,17 +2380,37 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
     }
 }
 
-fn subclass(c: &Value, base: &Value) -> bool {
+/// Whether the class `c` derives from `base`. Every class, and each of
+/// Python's own types, derives from `object`, which is `own`'s and not
+/// whatever class has that name.
+fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
     match (c, base) {
-        (_, Value::Tuple(bases)) => bases.iter().any(|b| subclass(c, b)),
-        (Value::Class(c), Value::Class(b)) => c.derives(b) || &*b.name == "object",
+        (_, Value::Tuple(bases)) => bases.iter().any(|b| subclass(c, b, own)),
+        (Value::Class(c), Value::Class(b)) => c.derives(b) || own.is_object(b),
+        // A named tuple type has the name the program gave it: it is
+        // itself, and what derives from it, whatever it is called.
+        (_, Value::Native(b)) if crate::library::named_tuples::is_type(b) => match c {
+            Value::Native(c) => Rc::ptr_eq(c, b),
+            _ => crate::library::named_tuples::derives_from_type(c, b),
+        },
+        // And it is a type of tuples.
+        (Value::Native(c), Value::Native(b)) if crate::library::named_tuples::is_type(c) => {
+            &*b.name == "tuple"
+        }
         (Value::Native(c), Value::Native(b)) => {
             Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
         }
-        // A class deriving from a named tuple type.
-        (Value::Class(_), Value::Native(b)) => {
-            crate::library::named_tuples::derives_from_type(c, b)
-        }
+        (Value::Native(c), Value::Class(b)) => is_builtin_type(c) && own.is_object(b),
+        // A metaclass derives from `type`.
+        (Value::Class(c), Value::Native(b)) if own.is_type_itself(b) => own.is_metaclass(c),
+        // A class deriving from one of Python's own types, which it
+        // keeps as its `$builtin`.
+        (Value::Class(c), Value::Native(b)) => match c.member("$builtin") {
+            Some(Value::Native(of)) => {
+                of.name == b.name || (&*of.name == "bool" && &*b.name == "int")
+            }
+            _ => false,
+        },
         _ => false,
     }
 }

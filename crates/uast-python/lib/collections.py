@@ -11,49 +11,49 @@ def _namedtuple_base(typename, fields, field_defaults):
     fields = tuple(fields)
     count = len(fields)
 
-    def __new__(cls, *args, **kwargs):
-        if len(args) > count:
-            least = count - len(field_defaults)
-            takes = ("%d" % (count + 1) if least == count
-                     else "from %d to %d" % (least + 1, count + 1))
-            raise TypeError("%s.__new__() takes %s positional arguments but %d were given"
-                            % (typename, takes, len(args) + 1))
-        values = list(args)
-        for field in fields[len(args):]:
-            if field in kwargs:
-                values.append(kwargs.pop(field))
-            elif field in field_defaults:
-                values.append(field_defaults[field])
-            else:
-                raise TypeError("%s.__new__() missing 1 required positional argument: %r"
-                                % (typename, field))
-        for field in fields[:len(args)]:
-            if field in kwargs:
-                raise TypeError("%s.__new__() got multiple values for argument %r"
-                                % (typename, field))
-        if kwargs:
-            raise TypeError("%s.__new__() got an unexpected keyword argument %r"
-                            % (typename, list(kwargs)[0]))
-        return tuple.__new__(cls, values)
+    # Each is called as CPython's is, which is written in Python and so
+    # refuses what it is given in a Python function's words, under the
+    # type's name. A call that gives just what is needed is not looked at
+    # further.
+    def __new__(_cls, *args, **kwargs):
+        if len(args) != count or kwargs:
+            args = _bound(typename + ".__new__", 1, fields, field_defaults, args, kwargs)
+        return tuple.__new__(_cls, args)
 
-    def _make(cls, iterable):
-        result = tuple.__new__(cls, iterable)
+    def _make(cls, *given, **named):
+        # What it is given is checked before the iterable is read.
+        if len(given) != 1 or named:
+            given = _bound(typename + "._make", 1, ("iterable",), {}, given, named)
+        result = tuple.__new__(cls, given[0])
         if len(result) != count:
             raise TypeError("Expected %d arguments, got %d" % (count, len(result)))
         return result
 
-    def _replace(self, **changes):
+    def _replace(*given, **changes):
+        # The tuple is taken by place alone, so that a field may be called
+        # `self` and replaced by that name.
+        if len(given) != 1:
+            given = _bound(typename + "._replace", 0, ("self",), {}, given, {})
+        self = given[0]
         result = self._make([changes.pop(f, v) for f, v in zip(fields, self)])
         if changes:
             raise TypeError("Got unexpected field names: %r" % list(changes))
         return result
 
     def __repr__(self):
+        # A tuple another type's `__new__` made of this class may have
+        # more or fewer values than the class has fields.
+        if len(self) < count:
+            raise TypeError("not enough arguments for format string")
+        if len(self) > count:
+            raise TypeError("not all arguments converted during string formatting")
         shown = ", ".join("%s=%r" % (f, v) for f, v in zip(fields, self))
         return "%s(%s)" % (self.__class__.__name__, shown)
 
-    def _asdict(self):
-        return dict(zip(fields, self))
+    def _asdict(*given, **named):
+        if len(given) != 1 or named:
+            given = _bound(typename + "._asdict", 0, ("self",), {}, given, named)
+        return dict(zip(fields, given[0]))
 
     def __getnewargs__(self):
         return tuple(self)
@@ -76,6 +76,43 @@ def _namedtuple_base(typename, fields, field_defaults):
 
 def _item(at):
     return lambda self: self[at]
+
+
+def _bound(function, taken, names, defaults, given, named):
+    """The values of the parameters `names` of `function` that `given`
+    gives by place and `named` by name, with `defaults` (by name) for
+    those left out: what CPython binds for a function written in Python,
+    and what it refuses in its words. A name the function does not have,
+    or already given by place, is refused first, then too many values by
+    place, then the parameters it lacks. `taken` parameters come before
+    `names` and are already given (the class, the tuple)."""
+    count = len(names)
+    for key in named:
+        if key not in names:
+            raise TypeError("%s() got an unexpected keyword argument %r" % (function, key))
+        if names.index(key) < len(given):
+            raise TypeError("%s() got multiple values for argument %r" % (function, key))
+    if len(given) > count:
+        most = taken + count
+        least = most - len(defaults)
+        takes = ("%d positional argument%s" % (most, "" if most == 1 else "s")
+                 if least == most else "from %d to %d positional arguments" % (least, most))
+        raise TypeError("%s() takes %s but %d were given" % (function, takes, taken + len(given)))
+    values = list(given)
+    missing = []
+    for name in names[len(given):]:
+        if name in named:
+            values.append(named[name])
+        elif name in defaults:
+            values.append(defaults[name])
+        else:
+            missing.append(repr(name))
+    if missing:
+        listed = (" and ".join(missing) if len(missing) < 3
+                  else ", ".join(missing[:-1]) + ", and " + missing[-1])
+        raise TypeError("%s() missing %d required positional argument%s: %s"
+                        % (function, len(missing), "" if len(missing) == 1 else "s", listed))
+    return values
 
 
 class deque:

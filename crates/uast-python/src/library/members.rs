@@ -4,6 +4,7 @@
 use crate::library::container_methods::{list_member, map_member, tuple_member};
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::helpers::method;
+use crate::library::kind::Kind;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_file::PyFile;
 use crate::library::py_match::PyMatch;
@@ -30,7 +31,12 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Float(_) => "float",
             Value::Bool(_) => "bool",
             Value::List(_) => "list",
-            Value::Tuple(_) => "tuple",
+            // A named tuple's is the type `namedtuple` made, as type()
+            // gives it.
+            Value::Tuple(tuple) => match host.named.entry(tuple) {
+                Some((_, Some(made))) => return Some(Value::Native(made)),
+                _ => "tuple",
+            },
             Value::Map(_) => "dict",
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.view) => {
                 // The same class as type() gives.
@@ -46,14 +52,24 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                     .builtins
                     .get_str(crate::library::builtins::lazy_name(value)?);
             }
+            // A generator's, as type() gives it: types.GeneratorType.
+            Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
+                return host.kind(Kind::Generator);
+            }
+            // A function's, a method's and a built-in's, as type() gives
+            // them: a built-in bound to an object is a built-in.
+            Value::Function(_) => return host.kind(Kind::Function),
+            Value::Method(m) if matches!(m.function, Value::Native(_)) => {
+                return host.kind(Kind::Builtin);
+            }
+            Value::Method(_) => return host.kind(Kind::Method),
+            Value::Native(n) if crate::library::builtins::is_builtin_type(n) => "type",
+            Value::Native(_) => return host.kind(Kind::Builtin),
             // What `property(...)` made, as type() gives it.
             Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {
                 // The same type as type() gives: types.NoneType.
-                return match host.native("types") {
-                    Some(Value::Map(types)) => types.borrow().get_str("NoneType"),
-                    _ => None,
-                };
+                return host.kind(Kind::NoneType);
             }
             Value::Class(c) => match c.member("__metaclass__") {
                 Some(meta) => return Some(meta),
@@ -262,6 +278,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Native(n) if n.fields.borrow().get_str(name).is_some() => {
             n.fields.borrow().get_str(name)
         }
+        // A named tuple type has the name its program gave it, which says
+        // nothing of what it is: one called `list` is no list. Beyond its
+        // own members (how it is made among them) it has a tuple's.
+        Value::Native(n) if crate::library::named_tuples::is_type(n) => match name {
+            "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
+            "__doc__" => Some(Value::None),
+            _ => match crate::library::named_tuple_types::member(value, name) {
+                Some(own) => Some(own),
+                None => {
+                    let tuple = host.own_classes.tuple()?;
+                    member(host, &tuple, name)
+                }
+            },
+        },
         Value::Native(n) => match (&*n.name, name) {
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
             ("type", "__new__") => Some(crate::library::helpers::native(

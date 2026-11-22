@@ -757,7 +757,7 @@ except FileNotFoundError as e:
             "1 2 1 Point(x=1, y=2) True 0 ('major', 'minor', 'patch') {'major': 3, 'minor': 12, 'patch': 0}\n",
             "5 1 (1, 5) 2\n",
             "3 True 1\n",
-            "missing: Point() missing required argument: 'y'\n",
+            "missing: Point.__new__() missing 1 required positional argument: 'y'\n",
             "[Errno 2] No such file or directory: '/nowhere/file'\n",
         )
     );

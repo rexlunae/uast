@@ -75,10 +75,11 @@ pub struct Generator {
     /// The function its body runs, until it has finished. It is kept
     /// here and not on the body's stack, so that the collector sees it.
     function: RefCell<Option<Value>>,
-    /// The steps of the loops its body is in, outermost first. They are
-    /// kept here and not on the body's stack, so that the collector sees
-    /// what they hold; the loop itself holds a [`Kept`].
-    loops: RefCell<Vec<Steps>>,
+    /// The steps of the loops its body is in, outermost first, each with
+    /// the scope of the turn whose body is running. They are kept here
+    /// and not only on the body's stack, so that the collector sees what
+    /// they hold; the loop itself holds a [`Kept`].
+    loops: RefCell<Vec<(Steps, Option<Rc<crate::Scope>>)>>,
     /// The function it runs, for messages.
     pub name: String,
 }
@@ -113,8 +114,11 @@ impl Generator {
         for value in self.aside.try_borrow().ok()?.iter() {
             out(Edge::Value(value));
         }
-        for steps in self.loops.try_borrow().ok()?.iter() {
+        for (steps, turn) in self.loops.try_borrow().ok()?.iter() {
             steps.edges(out);
+            if let Some(scope) = turn {
+                out(Edge::Frame(scope));
+            }
         }
         for scope in self.calls.try_borrow().ok()?.iter() {
             out(Edge::Frame(scope));
@@ -141,27 +145,46 @@ impl Generator {
     /// the body was in already.
     pub(crate) fn begin_loop(&self, steps: Steps) -> usize {
         let mut loops = self.loops.borrow_mut();
-        loops.push(steps);
+        loops.push((steps, None));
         loops.len() - 1
     }
 
     /// The steps of the loop begun when the body was in `depth` loops,
     /// while they are asked for the loop's next element; nothing is in
-    /// their place until they are [returned](Self::return_loop).
+    /// their place until they are [returned](Self::return_loop). The
+    /// turn before is over: its scope is let go of.
     pub(crate) fn lend_loop(&self, depth: usize) -> Option<Steps> {
-        let mut loops = self.loops.try_borrow_mut().ok()?;
-        let place = loops.get_mut(depth)?;
-        Some(std::mem::replace(
-            place,
-            Steps::Elements(vec![].into_iter()),
-        ))
+        let (steps, turn) = {
+            let mut loops = self.loops.try_borrow_mut().ok()?;
+            let (place, turn) = loops.get_mut(depth)?;
+            let steps = std::mem::replace(place, Steps::Elements(vec![].into_iter()));
+            (steps, turn.take())
+        };
+        // Let go of once nothing here is borrowed.
+        drop(turn);
+        Some(steps)
+    }
+
+    /// Keeps `scope`, the scope of the turn whose body runs now in the
+    /// loop begun when the body was in `depth` loops, or lets go of the
+    /// one kept when the turn is over.
+    pub(crate) fn keep_turn(&self, depth: usize, scope: Option<Rc<crate::Scope>>) {
+        let before = match self.loops.try_borrow_mut() {
+            Ok(mut loops) => match loops.get_mut(depth) {
+                Some((_, place)) => std::mem::replace(place, scope),
+                None => scope,
+            },
+            Err(_) => scope,
+        };
+        // Let go of once nothing here is borrowed.
+        drop(before);
     }
 
     /// Takes back the steps [lent](Self::lend_loop).
     pub(crate) fn return_loop(&self, depth: usize, steps: Steps) {
         let before = match self.loops.try_borrow_mut() {
             Ok(mut loops) => match loops.get_mut(depth) {
-                Some(place) => std::mem::replace(place, steps),
+                Some((place, _)) => std::mem::replace(place, steps),
                 None => steps,
             },
             Err(_) => steps,
