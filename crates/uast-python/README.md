@@ -54,7 +54,7 @@ built-in, since on a string it formats.
 - modules found as files on `sys.path`.
 
 `re` compiles patterns and `json` encodes and decodes through rython's
-[`stdpython`](https://github.com/rexlunae/rython).
+[`stdpython`](https://crates.io/crates/stdpython).
 
 Except for explicitly allowed native libraries, everything outside the program goes through an `Environment`: files,
 directories, environment variables, the clock, the processor count, output,
