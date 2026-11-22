@@ -1144,7 +1144,33 @@ impl Lowering {
                         && interface != of
                         && let Some((index, _)) = self.shape.implementation(interface, of) =>
                 {
+                    // What a reference that may reach nothing reaches,
+                    // lent whole as one that may reach nothing: where
+                    // it reaches nothing, so does what is lent.
+                    let may_be_none = place.path.as_slice() == [Projection::Target]
+                        && matches!(
+                            value_type,
+                            ValueType::Reference(id) if matches!(
+                                self.shape.definition(*id),
+                                Some(TypeDefinition::Access { nullable: true, .. })
+                            )
+                        );
                     let lent = match super::interfaces::mark(index) {
+                        // The address is the value of a variable, read
+                        // twice.
+                        Some(mark) if may_be_none => Expression::new(
+                            K::Conditional {
+                                condition: Box::new(binary(
+                                    BinaryOp::Equal,
+                                    address.clone(),
+                                    int(0),
+                                    span,
+                                )),
+                                then_value: Box::new(int(0)),
+                                else_value: Box::new(add(address, wide(mark), span)),
+                            },
+                            span,
+                        ),
                         Some(mark) => add(address, wide(mark), span),
                         None => unsupported(
                             "a reference to an interface with more implementations than \

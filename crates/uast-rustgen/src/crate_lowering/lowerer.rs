@@ -258,14 +258,21 @@ impl<'a> Lowerer<'a> {
 
     /// An argument of a call. A reference that may be null and writes
     /// (`Option<&mut T>`) is lent again, not moved, so that the caller can
-    /// use it after the call.
+    /// use it after the call; one to an interface is lent as one for the
+    /// call ([`lent_as`](Self::lent_as)).
     pub(crate) fn argument(&self, e: &Expression) -> Result<S> {
         let value = self.expression(e)?;
         if let K::Name(_) = &e.kind
-            && let Some((_, uast_semantic::Hold::Borrowed { mutable: true }, true)) =
+            && let Some((target, uast_semantic::Hold::Borrowed { mutable: true }, true)) =
                 self.access(self.type_of(e)?)?
         {
-            return Ok(method(value, "as_deref_mut", vec![]));
+            let lent = method(value, "as_deref_mut", vec![]);
+            if let ValueType::Aggregate(interface) = target
+                && self.program.interface(target).is_some()
+            {
+                return self.lent_as(lent, interface, true);
+            }
+            return Ok(lent);
         }
         Ok(value)
     }

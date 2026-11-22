@@ -30,8 +30,8 @@ impl Names {
     /// unless a function, a parameter of a function or of a method of an
     /// interface, or a local binding uses it (Rust does not let a local binding
     /// hide a static), in which case `_` is appended until it is unique; one
-    /// spelled as a name the lowering binds for itself (`vector_a`, `lane`, with
-    /// any `_` after) gets `_global` first.
+    /// spelled as a name the lowering binds for itself (`vector_a`, `lane`,
+    /// `lent`, with any `_` after) gets `_global` first.
     pub(crate) fn of(program: &Program) -> Result<Self> {
         let mut types = vec![];
         let mut taken_types = HashSet::new();
@@ -77,7 +77,9 @@ impl Names {
             let mut rust = identifier(&g.name)?;
             // The lowering binds names of its own, with `_` added until they are
             // unused; a global is never spelled as one of them.
-            if super::vectors::is_temporary(&rust) {
+            if super::vectors::is_temporary(&rust)
+                || rust.trim_end_matches('_') == super::interfaces::LENT
+            {
                 rust.push_str("_global");
             }
             while used.contains(&rust) || taken.contains(&rust) {
@@ -1287,7 +1289,8 @@ impl Lowerer<'_> {
             // Out of a part of a value, which holds nothing after.
             K::Move { place } => method(self.place(place, e.span)?.0, "take", vec![]),
             K::Borrow { place, value_type } => {
-                let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
+                let Some((reaches, Hold::Borrowed { mutable }, nullable)) =
+                    self.access(*value_type)?
                 else {
                     bail!("{value_type:?} is not a borrowed access");
                 };
@@ -1301,13 +1304,23 @@ impl Lowerer<'_> {
                         path: before.to_vec(),
                     })
                     && let (from, false, held_as) = self.place(&holder, e.span)?
-                    && let Some((_, held, true)) = self.access(held_as)?
+                    && let Some((held_reaches, held, true)) = self.access(held_as)?
                 {
-                    return Ok(match (held, mutable) {
+                    let lent = match (held, mutable) {
                         (Hold::Borrowed { mutable: false }, _) => from,
                         (_, false) => method(from, "as_deref", vec![]),
                         (_, true) => method(from, "as_deref_mut", vec![]),
-                    });
+                    };
+                    // As an interface: a record's reference is made
+                    // one to the interface, and one that writes is
+                    // lent for the use that is made of it.
+                    if let ValueType::Aggregate(interface) = reaches
+                        && self.program.interface(reaches).is_some()
+                        && (mutable || held_reaches != reaches)
+                    {
+                        return self.lent_as(lent, interface, mutable);
+                    }
+                    return Ok(lent);
                 }
                 let (target, unchecked, lent) = self.place(place, e.span)?;
                 if unchecked {

@@ -5,7 +5,41 @@
 use super::*;
 use uast_semantic::{Hold, InterfaceMethod, Place, Projection, TypeDefinition, TypeId};
 
+/// The name what an `Option` holds is bound by where it is lent as an
+/// interface ([`Lowerer::lent_as`]). No global is spelled so, with any
+/// number of `_` after: a binding does not hide a `static`.
+pub(crate) const LENT: &str = "lent";
+
 impl Lowerer<'_> {
+    /// `from.map(|lent| lent as &dyn I)`: what `from`, an `Option` of a
+    /// reference, holds, as a reference to the interface `interface`
+    /// that writes where `mutable`. A reference to a record is one to
+    /// an interface the record implements wherever such a one is
+    /// expected, and a reference that writes to an interface is lent
+    /// on for as long as the call takes and no longer, but neither
+    /// inside an `Option`: there the reference is of the type it was
+    /// made with, for as long as what it reaches may live (`&mut` takes
+    /// no other), so each is made anew here, where it is on its own.
+    pub(crate) fn lent_as(&self, from: S, interface: TypeId, mutable: bool) -> Result<S> {
+        let mut to = vec![tok("&")];
+        if mutable {
+            to.push(S::leaf("mutable_specifier", "mut"));
+        }
+        to.push(self.interface_type(interface)?.at("type"));
+        let made = S::node(
+            "closure_expression",
+            vec![
+                S::node(
+                    "closure_parameters",
+                    vec![tok("|"), S::leaf("identifier", LENT), tok("|")],
+                )
+                .at("parameters"),
+                cast(S::leaf("identifier", LENT), S::node("reference_type", to)).at("body"),
+            ],
+        );
+        Ok(method(from, "map", vec![made]))
+    }
+
     /// The method of an interface that is called by the name `function`.
     pub(crate) fn interface_method(&self, function: &str) -> Option<(TypeId, &InterfaceMethod)> {
         let (interface, at) = self.program.interface_method(function)?;

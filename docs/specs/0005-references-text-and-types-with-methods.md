@@ -1054,7 +1054,10 @@ reference to an access takes eight.
 **Evaluator.** A reference to an interface is the address of the value
 with the number of its record's implementation above it: one more than
 where the implementation is among the program's, above bit 64, past
-every bit an address has, put there by the `Borrow` that made it.
+every bit an address has, put there by the `Borrow` that made it. A
+`Borrow` of what a reference reaches, as a reference that may reach
+nothing, gives one that reaches nothing where the first does: the
+number is put above an address, not above none.
 Memory holds it in its sixteen bytes. No count of implementations is
 taken for another: the number has the 63 bits the evaluator's integers
 leave above an address, more than a list of implementations in memory
@@ -1076,6 +1079,7 @@ an array.
 | `Implementation` | `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }`, where `f` is the member the function is, or the function called with `self` |
 | reference, borrowed | `&dyn I`, `&mut dyn I`; `Option<..>` when nullable |
 | `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
+| `Borrow`, as a reference that may be null, of what a reference `q` that may be null reaches: a record, or the interface where the borrow writes | `q.map(\|lent\| lent as &dyn I)`, `q.as_deref_mut().map(\|lent\| lent as &mut dyn I)`: inside an `Option` Rust makes no `&dyn I` of a `&T`, and lends a `&mut dyn I` on for no shorter than it was made for |
 | call of a method | `receiver.name(..)` |
 | call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
 

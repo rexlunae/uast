@@ -524,6 +524,36 @@ fn a_pointer_to_an_interface_may_be_null() {
     assert!(!main.contains("unsafe fn"), "{main}");
 }
 
+/// A pointer that may be null is null still where it is given on as a
+/// pointer to the base: one to an object of the class, which is made a
+/// reference to the interface where it holds one, and one to the base
+/// that writes, which is lent again for each call it is given to.
+#[test]
+fn a_pointer_given_on_as_the_interface_may_be_null() {
+    let (main, fallbacks) = translated(
+        "interface_null_passed",
+        include_str!("classes/interface_null_passed.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "fn of ( mut q__1 : Option < & Square > ) -> i32 { \
+             let mut t__2 : i32 = maybe ( q__1 . map ( | lent | lent as & dyn Shape ) ) ;",
+            "fn grown ( mut q__1 : Option < & mut Square > , mut by__2 : i32 ) { \
+             bump ( q__1 . as_deref_mut ( ) . map ( | lent | lent as & mut dyn Shape ) , by__2 ) ;",
+            "fn twice ( mut s__1 : Option < & mut dyn Shape > , mut by__2 : i32 ) { \
+             bump ( s__1 . as_deref_mut ( ) . map ( | lent | lent as & mut dyn Shape ) , by__2 ) ; \
+             bump ( s__1 . as_deref_mut ( ) . map ( | lent | lent as & mut dyn Shape ) , by__2 ) ;",
+            "of ( Some ( & q__1 ) )",
+            "of ( None )",
+            // A global is not spelled as what the `Option` holds is
+            // bound by.
+            "static mut lent_global : i32 = 1i32 ;",
+        ],
+    );
+}
+
 /// A base whose destructor does nothing is still an interface: an
 /// object of a derived class has nothing of the base to destroy, and
 /// its own destructor is its method.
