@@ -31,6 +31,11 @@ struct Ended<'a> {
     /// function's own assignments changes: its parameters and what it
     /// binds, but for those it takes the address of, borrows or moves.
     stable: HashSet<String>,
+    /// The parameters, and the variables of the scopes open at the
+    /// statement: a name that is none of them is a global's.
+    open: HashSet<String>,
+    /// The variables each open scope binds, innermost last.
+    binds: Vec<Vec<String>>,
     /// The loops around the statement, innermost last: each one's label
     /// and how many scopes are open outside its body.
     loops: Vec<(Option<String>, usize)>,
@@ -109,6 +114,7 @@ impl Ended<'_> {
     fn block(&mut self, body: Vec<Statement>) -> Option<Vec<Statement>> {
         use Statement as S;
         self.scopes.push(vec![]);
+        self.binds.push(vec![]);
         let depth = self.scopes.len() - 1;
         let mut out = vec![];
         let mut left = false;
@@ -127,6 +133,8 @@ impl Ended<'_> {
                     if let Some(record) = self.held(value_type, &value) {
                         self.scopes[depth].push((name.clone(), record));
                     }
+                    self.open.insert(name.clone());
+                    self.binds[depth].push(name.clone());
                     out.push(S::Let {
                         name,
                         value_type,
@@ -162,10 +170,12 @@ impl Ended<'_> {
                     // where the calls written ran before: the same thing
                     // when the value is one no call changes, a constant
                     // or a variable of the function that only the
-                    // function reaches.
+                    // function reaches. A name no variable in scope has
+                    // is a global's, whatever the function binds it to
+                    // elsewhere.
                     let computed = match &value.kind {
                         K::Literal(_) | K::Zero(_) => true,
-                        K::Name(name) => self.stable.contains(name),
+                        K::Name(name) => self.open.contains(name) && self.stable.contains(name),
                         _ => false,
                     };
                     let any = self
@@ -198,6 +208,9 @@ impl Ended<'_> {
             return None;
         }
         self.scopes.pop();
+        for name in self.binds.pop().into_iter().flatten() {
+            self.open.remove(&name);
+        }
         Some(out)
     }
 }
@@ -310,6 +323,8 @@ fn finalized(
             scopes: vec![],
             loops: vec![],
             stable,
+            open: f.parameters.iter().map(|p| p.name.clone()).collect(),
+            binds: vec![],
         };
         let body = ended.block(f.body.clone())?;
         // What is left of the destructor's calls is no finalizer's.

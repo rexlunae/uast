@@ -927,9 +927,10 @@ takes one borrow of the record that always reaches one and gives
 nothing; every variable that holds the record is ended by a call of it
 at the end of the variable's scope, the last bound first, and before
 each `Return`, `Break` or `Continue` that leaves the scope, where the
-`Return` gives a literal, a zero, or a variable of the function whose
-address is not taken and which is not borrowed (so no call changes
-it); no variable that has a finalizer already and was bound later ends
+`Return` gives a literal, a zero, or a variable of the function, in
+a scope open at the `Return`, whose address is not taken and which is
+not borrowed (so no call changes it; a name no variable in scope has
+there is a global's, though the function binds it elsewhere); no variable that has a finalizer already and was bound later ends
 in the same place (it would then end first, where it ended after); it
 is called and named nowhere else; no function that holds the record
 binds a name twice; and the program then passes the checker's rules

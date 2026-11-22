@@ -4239,6 +4239,38 @@ fn a_destructor_stays_called_where_a_finalizer_would_run_later() {
             vec![tagged("a", 1), ended("a"), ret(name("log"))],
             1,
         ),
+        // The global, where a variable of the function has its name in
+        // a scope the `return` is not in: bound in a branch before it,
+        // or after it.
+        (
+            "hidden_before",
+            vec![
+                tagged("a", 1),
+                Statement::If {
+                    condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+                    then_body: vec![bind("log", I32, int(5, 32))],
+                    else_body: vec![],
+                },
+                ended("a"),
+                ret(name("log")),
+            ],
+            1,
+        ),
+        (
+            "hidden_after",
+            vec![
+                tagged("a", 1),
+                Statement::If {
+                    condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+                    then_body: vec![ended("a"), ret(name("log"))],
+                    else_body: vec![],
+                },
+                bind("log", I32, int(5, 32)),
+                ended("a"),
+                ret(int(0, 32)),
+            ],
+            1,
+        ),
         // A variable whose address is taken.
         (
             "addressed",
