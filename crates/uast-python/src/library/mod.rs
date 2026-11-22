@@ -61,6 +61,7 @@ mod modular;
 mod modules;
 mod named_tuple_arguments;
 mod named_tuple_shape;
+mod named_tuple_types;
 mod named_tuples;
 mod nargs;
 mod not_implemented;

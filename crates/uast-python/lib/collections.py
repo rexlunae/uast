@@ -11,7 +11,7 @@ def _namedtuple_base(typename, fields, field_defaults):
     fields = tuple(fields)
     count = len(fields)
 
-    def __new__(cls, *args, **kwargs):
+    def __new__(_cls, *args, **kwargs):
         if len(args) > count:
             least = count - len(field_defaults)
             takes = ("%d" % (count + 1) if least == count
@@ -34,7 +34,7 @@ def _namedtuple_base(typename, fields, field_defaults):
         if kwargs:
             raise TypeError("%s.__new__() got an unexpected keyword argument %r"
                             % (typename, list(kwargs)[0]))
-        return tuple.__new__(cls, values)
+        return tuple.__new__(_cls, values)
 
     def _make(cls, iterable):
         result = tuple.__new__(cls, iterable)
@@ -42,7 +42,10 @@ def _namedtuple_base(typename, fields, field_defaults):
             raise TypeError("Expected %d arguments, got %d" % (count, len(result)))
         return result
 
-    def _replace(self, **changes):
+    def _replace(*given, **changes):
+        # The tuple is taken by place alone, so that a field may be called
+        # `self` and replaced by that name.
+        self, = given
         result = self._make([changes.pop(f, v) for f, v in zip(fields, self)])
         if changes:
             raise TypeError("Got unexpected field names: %r" % list(changes))

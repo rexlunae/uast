@@ -284,18 +284,13 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Native(n) if crate::library::named_tuples::is_type(n) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
             "__doc__" => Some(Value::None),
-            // `P[int]` means the type itself, as `tuple[int]` does.
-            "__class_getitem__" => {
-                let kind = value.clone();
-                Some(uast_eval::Native::value(
-                    "__class_getitem__",
-                    move |_, _| Ok(kind.clone()),
-                ))
-            }
-            _ => {
-                let tuple = host.own_classes.tuple()?;
-                member(host, &tuple, name)
-            }
+            _ => match crate::library::named_tuple_types::member(value, name) {
+                Some(own) => Some(own),
+                None => {
+                    let tuple = host.own_classes.tuple()?;
+                    member(host, &tuple, name)
+                }
+            },
         },
         Value::Native(n) => match (&*n.name, name) {
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),

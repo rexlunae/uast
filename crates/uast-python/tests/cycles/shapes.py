@@ -202,6 +202,18 @@ def t_namedtuple(root):
     P = collections.namedtuple("P", "a b")
     root.extra = P(root, root)
 
+def t_namedtuple_type(root):
+    # A named tuple type that keeps members read from itself, which each
+    # hold it, and the tree.
+    import collections
+    P = collections.namedtuple("P", "a b")
+    P.specialize = P.__class_getitem__
+    P.again = P._make
+    P.maker = P.__new__
+    P.count_of = P.count
+    P.root = root
+    root.extra = P
+
 def t_reduce(root):
     root.extra = functools.reduce(lambda acc, n: acc + [n], root.inner, [])
 

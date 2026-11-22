@@ -128,6 +128,24 @@ int made of a field twice TypeError int.__new__() got multiple values for argume
 int made of another class TypeError tuple.__new__(Plain): Plain is not a subtype of tuple
 int made of no class TypeError tuple.__new__(X): X is not a type object (int)
 int subscripted (True, (1, None))
+of another type (Other(a=1, b=2), Other(a=1, b=2), True, Other(a=1, b=5), 5, Pair(x=1, y=2), (1, 2), True)
+class by name (Pair(x=1, y=5), Other(a=1, b=2), (2, 1), Pair(x=2, y=1))
+class twice TypeError Pair.__new__() got multiple values for argument '_cls'
+class twice, fields by place TypeError Pair.__new__() got multiple values for argument '_cls'
+no class, a name unknown TypeError Pair.__new__() got an unexpected keyword argument 'z'
+no class, a field TypeError Pair.__new__() missing 1 required positional argument: '_cls'
+no class, both fields TypeError Pair.__new__() missing 1 required positional argument: '_cls'
+class by name, a field missing TypeError Pair.__new__() missing 1 required positional argument: 'x'
+class by name, a name unknown TypeError Pair.__new__() got an unexpected keyword argument 'z'
+class by name, not a class TypeError tuple.__new__(X): X is not a type object (int)
+of a type just made ((1,), Gone(x=1, y=2), Gone(x=3), True)
+made of values (Pair(x=1, y=2), Pair(x='a', y='b'), True, Other(a=1, b=2), Pair(x=3, y=4))
+made of too few TypeError Expected 2 arguments, got 1
+made of too many TypeError Expected 2 arguments, got 3
+made of nothing TypeError Pair._make() missing 1 required positional argument: 'iterable'
+made of no values TypeError 'int' object is not iterable
+a field called cls (Classed(cls=1), Classed(cls=2), Classed(cls=3), ByHand(cls=4), BySuper(cls=5), Bare(cls=6), Bare(cls=7), 1, 4, Classed(cls=9), Bare(cls=8))
+a field called self (Selfed(self=1, other=2), Selfed(self=1, other=2), Selfed(self=3, other=2), OfSelfed(self=4, other=2), 1)
 a list as a default ValueError mutable default <class 'list'> for field r is not allowed: use default_factory
 int, shadowed (False, True, True)
 class, shadowed (False, True)

@@ -94,6 +94,43 @@ for name in ("P", "list", "dict", "set", "bytearray", "str", "int"):
             field: Record[int] = None
         return f(1), Holder.field
     say(name + " subscripted", lambda: (Record[int] is not None, annotated()))
+
+# The type's `__new__` is `tuple.__new__(_cls, (fields...))`: it takes its
+# fields as a call of the type does, and makes a tuple of whatever class
+# of tuples it is given, by place or as `_cls`.
+Pair = namedtuple("Pair", "x y", defaults=(5,))
+Other = namedtuple("Other", "a b")
+say("of another type", lambda: (Pair.__new__(Other, 1, 2), Pair.__new__(Other, y=2, x=1), type(Pair.__new__(Other, 1, 2)) is Other, Pair.__new__(Other, 1), Pair.__new__(Other, 1).b, Other.__new__(Pair, 1, 2), Pair.__new__(T, 1, 2), type(Pair.__new__(T, 1, 2)) is T))
+say("class by name", lambda: (Pair.__new__(_cls=Pair, x=1), Pair.__new__(_cls=Other, x=1, y=2), Pair.__new__(_cls=tuple, y=1, x=2), Pair.__new__(y=1, x=2, _cls=Pair)))
+say("class twice", lambda: Pair.__new__(Pair, _cls=Pair, x=1))
+say("class twice, fields by place", lambda: Pair.__new__(1, 2, _cls=Pair))
+say("no class, a name unknown", lambda: Pair.__new__(z=1))
+say("no class, a field", lambda: Pair.__new__(x=1))
+say("no class, both fields", lambda: Pair.__new__(x=1, y=2))
+say("class by name, a field missing", lambda: Pair.__new__(_cls=Pair))
+say("class by name, a name unknown", lambda: Pair.__new__(_cls=Pair, x=1, z=2))
+say("class by name, not a class", lambda: Pair.__new__(_cls=5, x=1))
+# A type nothing else holds can still be asked for its members.
+say("of a type just made", lambda: (namedtuple("Gone", "x").__new__(tuple, 1), namedtuple("Gone", "x y")._make([1, 2]), namedtuple("Gone", "x")(3), namedtuple("Gone", "x")[int] is not None))
+say("made of values", lambda: (Pair._make([1, 2]), Pair._make(iter("ab")), type(Pair._make([1, 2])) is Pair, Other._make(Pair(1, 2)), Pair._make(iterable=(3, 4))))
+say("made of too few", lambda: Pair._make([1]))
+say("made of too many", lambda: Pair._make([1, 2, 3]))
+say("made of nothing", lambda: Pair._make())
+say("made of no values", lambda: Pair._make(5))
+# Fields may be called what the type's own methods call their arguments.
+Classed = namedtuple("Classed", "cls")
+class ByHand(Classed):
+    def __new__(cls, value):
+        return Classed.__new__(cls, cls=value)
+class BySuper(Classed):
+    def __new__(cls, value):
+        return super().__new__(cls, cls=value)
+class Bare(Classed): pass
+say("a field called cls", lambda: (Classed(1), Classed(cls=2), Classed.__new__(Classed, cls=3), ByHand(4), BySuper(5), Bare(cls=6), Bare(7), Classed(1).cls, ByHand(4).cls, Classed(1)._replace(cls=9), Bare(7)._replace(cls=8)))
+Selfed = namedtuple("Selfed", "self other")
+class OfSelfed(Selfed): pass
+say("a field called self", lambda: (Selfed(1, 2), Selfed(self=1, other=2), Selfed(1, 2)._replace(self=3), OfSelfed(1, 2)._replace(self=4), Selfed(1, 2).self))
+
 def refused():
     @dataclass
     class Data:
