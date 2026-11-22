@@ -324,7 +324,8 @@ fn evaluated(program: &Program) -> i128 {
 /// gives; returns that status and the program's source, its tokens
 /// separated by single spaces.
 fn compiled(program: &Program, package: &str) -> (i32, String) {
-    let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), package)
+    let exported: HashSet<String> = program.claims.exported.iter().cloned().collect();
+    let tree = uast_rustgen::compile_program(program, &exported, Some("run"), package)
         .unwrap_or_else(|e| panic!("{e}"));
     let files = uast_rustgen::render_crate(&tree).unwrap_or_else(|e| panic!("{e}"));
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -355,6 +356,45 @@ fn compiled(program: &Program, package: &str) -> (i32, String) {
         .code()
         .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&output.stderr)));
     (status, main)
+}
+
+/// Compiles `program` to a Rust library that exposes the functions it
+/// exports; returns the library's source, its tokens separated by
+/// single spaces.
+fn library(program: &Program, package: &str) -> String {
+    let exported: HashSet<String> = program.claims.exported.iter().cloned().collect();
+    let tree = uast_rustgen::compile_program(program, &exported, None, package)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let files = uast_rustgen::render_crate(&tree).unwrap_or_else(|e| panic!("{e}"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-rustgen-interfaces")
+        .join(package);
+    let _ = fs::remove_dir_all(&dir);
+    let mut lib = String::new();
+    for (path, contents) in &files {
+        let target = dir.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        if path == "src/lib.rs" {
+            lib = contents.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        fs::write(target, contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO"))
+        .args(["build", "--quiet", "--offline", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{lib}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    lib
 }
 
 /// An interface is a `trait`, each record that implements it has an
@@ -1110,9 +1150,13 @@ fn a_number_written_where_no_statement_names_it_leaves_the_interface() {
 /// it is given: here it gives 100. A function the program exports may
 /// be given such a value by a caller the program does not hold, so the
 /// interface is not made, and the function is reported; the interface
-/// whose records the program makes is made as before. With no function
-/// that may be given one from outside, a call of the method is of a
-/// value the program made, and the interface is made.
+/// whose records the program makes is made as before. Such a caller,
+/// written into the program once its references are made, gives the
+/// exported function the address of a number no record has, and the
+/// method written out runs and gives 100, in the evaluator before and
+/// after and in the Rust, where the function is exported. With no
+/// function that may be given one from outside, a call of the method is
+/// of a value the program made, and the interface is made.
 #[test]
 fn a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_seen() {
     const U64: ValueType = ValueType::Fixed {
@@ -1199,9 +1243,47 @@ fn a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_se
         TypeDefinition::Interface { methods, .. } => methods.len(),
         other => panic!("{other:?}"),
     };
+    // A caller that gives `peek` the address of a number no record
+    // has, as one outside the program may: `run` gives what it gives
+    // and what `peek` gives then.
+    let outside = |program: &Program| {
+        let mut program = program.clone();
+        let run = program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "run")
+            .expect("run");
+        let Some(Statement::Return { value }) = run.body.pop() else {
+            panic!("run returns");
+        };
+        run.body.push(bind(
+            "unseen",
+            U64,
+            e(ExpressionKind::Literal(Literal::Fixed {
+                value: "9".into(),
+                bits: 64,
+                signedness: Signedness::Unsigned,
+            })),
+        ));
+        run.body.push(ret(add(
+            value,
+            call(
+                "peek",
+                vec![e(ExpressionKind::Address(Place {
+                    root: "unseen".into(),
+                    path: vec![],
+                }))],
+            ),
+        )));
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("checks with the caller: {e:?}"));
+        program
+    };
 
     let mut program = with_solid(true);
     assert_eq!(evaluated(&program), 5);
+    assert_eq!(evaluated(&outside(&program)), 105);
     let fallbacks = program.infer_references();
     program
         .check()
@@ -1227,6 +1309,19 @@ fn a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_se
         "{main}"
     );
     assert!(!main.contains("dyn solid"), "{main}");
+    let called = outside(&program);
+    assert_eq!(evaluated(&called), 105);
+    let (status, main) = compiled(&called, "solid_exported_called");
+    assert_eq!(status, 105, "{main}");
+    assert!(main.contains("fn peek ("), "{main}");
+    assert!(main.contains("fn volume ("), "{main}");
+    // A binary makes nothing public; as a library, `peek` is.
+    let lib = library(&program, "solid_exported_library");
+    assert!(
+        lib.contains("pub unsafe fn peek ( mut s : * mut u8 ) -> i32"),
+        "{lib}"
+    );
+    assert!(!lib.contains("dyn solid"), "{lib}");
 
     let mut program = with_solid(false);
     let fallbacks = program.infer_references();
