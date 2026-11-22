@@ -1479,6 +1479,34 @@ fn what_an_interface_base_s_initializer_evaluates_runs() {
     assert!(!main.contains("virtual_"), "{main}");
 }
 
+/// A base that is an interface is copied from an object given in
+/// braces as from one given bare: the list of one item is what the
+/// copy constructor's reference is bound to, and the item is evaluated
+/// once.
+#[test]
+fn an_interface_base_is_copied_from_an_object_in_braces() {
+    let (main, fallbacks) = translated(
+        "interface_base_braced",
+        include_str!("classes/interface_base_braced.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+        ],
+    );
+    // The one item with an effect is evaluated once, before the object
+    // is made.
+    assert_eq!(main.matches("write_unaligned").count(), 1, "{main}");
+    has(
+        &main,
+        &[". wrapping_add ( 1i32 ) . to_le_bytes ( ) ) } self . tag__ = 1u64 ;"],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
 /// An initializer of an interface base that would run more than its
 /// arguments, a conversion function of another class, is not lowered
 /// with the classes kept: it is an error, and nothing is dropped.

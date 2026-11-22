@@ -1069,9 +1069,11 @@ impl Body<'_, '_> {
     /// full-expression: what they do is done, and the temporaries they
     /// make end. Such a class has no constructor but the implicit ones,
     /// which make nothing but the tag: the default one, and the copy or
-    /// move from an object of the class or of one derived from it. An
-    /// initializer that would run anything else (a conversion function
-    /// of another class) is not lowered.
+    /// move from an object of the class or of one derived from it,
+    /// given bare or as the one item of a braced list, which the
+    /// constructor's reference is then bound to. An initializer that
+    /// would run anything else (a conversion function of another
+    /// class) is not lowered.
     fn evaluate_interface_initializer(
         &mut self,
         b: TypeId,
@@ -1080,12 +1082,22 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let mark = self.temporaries.len();
-        let args = match init {
+        let mut args = match init {
             Init::Default => vec![],
             Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
             Init::Expression(r) => vec![self.operand_in(r, out)?],
             Init::Operand(op, _) => vec![op],
         };
+        // A braced list of one item, which is typed and not lowered
+        // until what it initializes is known: here it is the reference
+        // the copy or move constructor takes, bound to the item, which
+        // is evaluated as an argument given bare is.
+        while let [Operand::Braced(items, _)] = args.as_slice()
+            && let [item] = items.as_slice()
+        {
+            let item = item.clone();
+            args = self.arguments(&[item], out)?;
+        }
         let base = self.p.sema.canonical(b);
         let base = self.p.sema.unqualified(base);
         match args.as_slice() {

@@ -1308,7 +1308,13 @@ field (`tag__`) is the eight bytes where the layout keeps the tag, and
 its other fields the members. Its constructors do not run the base's,
 and its destructor does not run the base's: either would only write
 the base's tag where the class's own is written next or nothing reads
-again. `Claims::targets` says a pointer or reference to the base
+again. What a constructor's initializer of the base evaluates still
+runs, as one full-expression: the base is made from nothing, or copied
+or moved from an object of the class or of one derived from it, given
+bare or as the one item of a braced list, which the copy's reference is
+bound to (tested, `interface_base_initialized.cc` and
+`interface_base_braced.cc`); an initializer that would run anything
+else is an error with the classes kept. `Claims::targets` says a pointer or reference to the base
 reaches the interface; the lowering's dispatcher for each virtual
 function of the base is stated as a dispatcher of the interface, and
 the one for a virtual function called on the derived class as a
