@@ -4605,6 +4605,86 @@ fn a_destructor_stays_called_where_a_finalizer_would_run_later() {
     }
 }
 
+/// A destructor stays called where a variable bound after a variable of
+/// its record, in a scope still open where that one ends, has its
+/// address taken: the destructor may read it through the address, and
+/// as a finalizer it would run once that variable has ended. Bound
+/// before, the variable outlives the record's, and the destructor is a
+/// finalizer.
+#[test]
+fn a_destructor_that_may_reach_a_later_variable_stays_called() {
+    let set_seen = |from: &str| Statement::Set {
+        place: Place {
+            root: "w".into(),
+            path: vec![Projection::Field("seen".into())],
+        },
+        value: address(from),
+        span: Span::EMPTY,
+    };
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    let watching = |body: Vec<Statement>| {
+        let mut program = with_a_finalizer(body);
+        program.members[1].role = MemberRole::Destructor;
+        let TypeDefinition::Record { fields, .. } = &mut program.types[0] else {
+            panic!("a record");
+        };
+        fields.push(Field {
+            name: "seen".into(),
+            value_type: POINTER,
+        });
+        // The destructor reads what the address it holds reaches.
+        program.functions[1].body = vec![assign(
+            "log",
+            add(
+                binary(BinaryOp::Multiply, name("log"), int(10, 32)),
+                load(
+                    I32,
+                    e(ExpressionKind::Field {
+                        value: Box::new(e(ExpressionKind::Target {
+                            reference: Box::new(name("t")),
+                        })),
+                        field: "seen".into(),
+                    }),
+                ),
+            ),
+        )];
+        program.check().expect("checks");
+        program
+    };
+    let mut later = watching(vec![
+        tagged("w", 1),
+        bind("v", I32, int(5, 32)),
+        set_seen("v"),
+        assign("v", int(7, 32)),
+        ended("w"),
+    ]);
+    assert_eq!(evaluated(&later), 7);
+    let before = later.clone();
+    later.finalize();
+    assert_eq!(later, before);
+    let (status, main) = compiled(&later, "destructor_reaches_later");
+    assert_eq!(status, 7, "{main}");
+
+    let mut earlier = watching(vec![
+        bind("v", I32, int(5, 32)),
+        tagged("w", 1),
+        set_seen("v"),
+        assign("v", int(7, 32)),
+        ended("w"),
+    ]);
+    assert_eq!(evaluated(&earlier), 7);
+    earlier.finalize();
+    earlier.check().expect("checks with a finalizer");
+    assert_eq!(earlier.members[1].role, MemberRole::Finalizer);
+    assert_eq!(evaluated(&earlier), 7);
+    let (status, main) = compiled(&earlier, "destructor_reaches_earlier");
+    assert_eq!(status, 7, "{main}");
+}
+
 /// Destructors called one inside another are all finalizers', however
 /// the members are ordered: here each is one only once the one called
 /// after it is, and the members state them in the order that finds one

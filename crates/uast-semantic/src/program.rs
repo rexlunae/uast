@@ -411,7 +411,9 @@ impl Program {
     /// scope, the last bound first, and before each `Return`, `Break`
     /// or `Continue` that leaves the scope, where the `Return` gives a
     /// literal, a zero or a variable of the function, in a scope open
-    /// there, that is not addressed or borrowed; no variable with a finalizer already that
+    /// there, that is not addressed or borrowed; no variable whose
+    /// address the function takes is bound after a variable of the
+    /// record while that one's scope is open; no variable with a finalizer already that
     /// was bound later ends in the same place; it is called and named nowhere else; no
     /// function that holds the record binds a name twice; and the
     /// program then passes [`check`](Self::check), which holds a value

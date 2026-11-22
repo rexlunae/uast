@@ -36,6 +36,8 @@ struct Ended<'a> {
     open: HashSet<String>,
     /// The variables each open scope binds, innermost last.
     binds: Vec<Vec<String>>,
+    /// The variables of the function whose address it takes.
+    addressed: HashSet<String>,
     /// The loops around the statement, innermost last: each one's label
     /// and how many scopes are open outside its body.
     loops: Vec<(Option<String>, usize)>,
@@ -130,6 +132,18 @@ impl Ended<'_> {
                     value,
                     span,
                 } => {
+                    // A variable bound after one of the record, which
+                    // the destructor may reach by its address, ends
+                    // before a finalizer would run, where it ended after
+                    // the call.
+                    let later = self.addressed.contains(&name)
+                        && self
+                            .scopes
+                            .iter()
+                            .any(|scope| scope.iter().any(|(_, record)| *record));
+                    if later {
+                        return None;
+                    }
                     if let Some(record) = self.held(value_type, &value) {
                         self.scopes[depth].push((name.clone(), record));
                     }
@@ -297,12 +311,16 @@ fn finalized(
         }
         let mut stable: HashSet<String> = f.parameters.iter().map(|p| p.name.clone()).collect();
         let mut reached = HashSet::new();
+        let mut addressed = HashSet::new();
         each_statement(&f.body, &mut |statement| {
             if let Statement::Let { name, .. } = statement {
                 stable.insert(name.clone());
             }
             for expression in expressions(statement) {
                 each(expression, &mut |e| {
+                    if let K::Address(place) = &e.kind {
+                        addressed.insert(place.root.clone());
+                    }
                     if let K::Address(place)
                     | K::Borrow { place, .. }
                     | K::Move { place }
@@ -325,6 +343,7 @@ fn finalized(
             stable,
             open: f.parameters.iter().map(|p| p.name.clone()).collect(),
             binds: vec![],
+            addressed,
         };
         let body = ended.block(f.body.clone())?;
         // What is left of the destructor's calls is no finalizer's.

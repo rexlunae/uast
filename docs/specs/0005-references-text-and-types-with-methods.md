@@ -954,7 +954,12 @@ each `Return`, `Break` or `Continue` that leaves the scope, where the
 `Return` gives a literal, a zero, or a variable of the function, in
 a scope open at the `Return`, whose address is not taken and which is
 not borrowed (so no call changes it; a name no variable in scope has
-there is a global's, though the function binds it elsewhere); no variable that has a finalizer already and was bound later ends
+there is a global's, though the function binds it elsewhere); no
+variable whose address the function takes is bound after a variable of
+the record while that one's scope is open (the destructor may reach it
+by the address, and a finalizer would run once it has ended, where the
+call ran before: tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_destructor_that_may_reach_a_later_variable_stays_called`); no variable that has a finalizer already and was bound later ends
 in the same place (it would then end first, where it ended after); it
 is called and named nowhere else; no function that holds the record
 binds a name twice; and the program then passes the checker's rules
