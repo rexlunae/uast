@@ -1329,7 +1329,9 @@ the above does not hold, the interface of that value's record is not
 made (each of them, where the value holds or reaches records of
 several, and every one where what it holds is not known): the
 inference runs again as if `dispatchers` and `tagged` stated nothing of
-that interface, its dispatchers stay functions called with addresses,
+that interface, its dispatchers stay functions called with addresses
+(a dispatcher written out for one record alone is a function of a
+reference to that record),
 the program does exactly what it did, and the value is reported with
 its function and name, as `Renumbered` where its number is not held to
 the one stated, as `Unnumbered` where it is lent and not shown to hold
@@ -1352,8 +1354,14 @@ out, at once, the interfaces of the records that an address the next
 inference makes without them reaches, and so on
 (`references::Addressed`): where an interface is not made, its methods
 take an address, so a value lent as it is passed as one, and so is what
-each function that is its method for one of its records is given
-first. A parameter given an address takes one at each call of its
+each function that is its method for one of its records, as its
+implementations list them, is given first. A method written out for one
+record alone, which the inference dropped for the function it called,
+is none of them: the next inference no longer takes it for a method,
+and keeps it, and what it calls, a function of a reference to its
+record (tested, `uast-rustgen`, `tests/interfaces.rs`,
+`a_method_written_out_for_one_record_takes_no_address_where_its_interface_is_not_made`,
+where the interface of a record held beside one it is given is made). A parameter given an address takes one at each call of its
 function, and gives one wherever the function passes it, or a part of
 what it reaches, on, or returns it; a function whose result is a
 reference or an address, and no other, takes one in each value it

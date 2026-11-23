@@ -10,7 +10,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// Where an interface is not made, its methods take an address, at which
 /// the methods written out read the number of a record. So a value lent
 /// as the interface is passed as an address, and each function that is
-/// a method of it for one of its records is given one first. A
+/// a method of it for one of its records, as its implementations list
+/// them, is given one first; a method written out for one record alone,
+/// dropped for the function it called, is none, as the next inference
+/// keeps it a function of a reference to its record. A
 /// parameter given an address takes one at each call of its function,
 /// and gives one wherever its function passes it, or a part of what it
 /// reaches, on, or returns it; a function whose result is a reference
@@ -105,14 +108,8 @@ pub(crate) struct Addressed<'e> {
 }
 
 impl<'e> Addressed<'e> {
-    /// Reads the program of `numbered` as `enclosed` reads it. `direct`
-    /// pairs each method written out for one record with the function it
-    /// called, which stands for it where it is no longer in the program.
-    pub(crate) fn new(
-        numbered: &'e Numbered<'e>,
-        enclosed: &'e Enclosed<'e, 'e>,
-        direct: &'e [(String, String)],
-    ) -> Self {
+    /// Reads the program of `numbered` as `enclosed` reads it.
+    pub(crate) fn new(numbered: &'e Numbered<'e>, enclosed: &'e Enclosed<'e, 'e>) -> Self {
         let program = numbered.program;
         let read = enclosed.read();
         let count = read.len();
@@ -276,25 +273,14 @@ impl<'e> Addressed<'e> {
                 }
             }
         }
-        // A method written out for one record that is no longer in the
-        // program is called as the function it called.
-        for (written, called) in direct {
-            if !addressed.at.contains_key(written.as_str())
-                && let Some(stated) = numbered.claims.dispatchers.get(written)
-                && let Some(tagged) = numbered.tagged.get(&stated.of)
-            {
-                addressed
-                    .methods
-                    .entry(tagged.interface)
-                    .or_default()
-                    .push(called);
-                addressed
-                    .implements
-                    .entry(called)
-                    .or_default()
-                    .push((tagged.interface, written));
-            }
-        }
+        // A method written out for one record, dropped for the function
+        // it called, is none of its interface's methods here: where the
+        // interface is not made, the next inference no longer takes it
+        // for a method, and keeps it, and what it calls, a function of a
+        // reference to its record. Where the interface's own method
+        // calls that function for the record, it is that method's
+        // function for the record, an implementation's, and takes an
+        // address as such.
         addressed
     }
 

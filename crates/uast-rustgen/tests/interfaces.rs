@@ -3009,3 +3009,237 @@ fn an_owner_lent_as_an_interface_not_made_takes_what_it_is_passed_to_to_addresse
     let (status, main) = compiled(&program, "owner_lent");
     assert_eq!(status, 12, "{main}");
 }
+
+/// A method written out for one record, which the inference drops for
+/// the function it calls, takes no address where its interface is not
+/// made: the next inference, which no longer takes it for a method,
+/// keeps it a function of a reference to its record, and so what it is
+/// given, so the interface of another record held beside that one is
+/// made. `square_virtual` is `area` written out for `square` alone
+/// (number 1, `shape`), and `g` the method of `two` written out for
+/// `b` (number 2); `run` writes a byte of its own `x` through an
+/// address, so `shape` is not made, and gives `sq_area` the `square`
+/// its `h` holds beside a `b`, and `use2` a `b` of its own, lent as
+/// `two`, which is made. The program gives 10 before its references
+/// are made, after, and as Rust.
+#[test]
+fn a_method_written_out_for_one_record_takes_no_address_where_its_interface_is_not_made() {
+    const U64: ValueType = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    const SQUARE: ValueType = ValueType::Aggregate(TypeId(1));
+    const TWO: ValueType = ValueType::Aggregate(TypeId(2));
+    const B: ValueType = ValueType::Aggregate(TypeId(3));
+    const HOLDER: ValueType = ValueType::Aggregate(TypeId(4));
+    let pointer = |n: &str| Parameter::new(n, ValueType::Pointer, Span::EMPTY);
+    let raw = |n: &str, parameters: Vec<Parameter>, returns, body| Function {
+        name: n.into(),
+        parameters,
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    };
+    let number = |n: i64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: n.to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let load = |ty: ValueType, address: Expression| {
+        e(ExpressionKind::Load {
+            value_type: ty,
+            address: Box::new(address),
+            order: Some(uast_core::ByteOrder::Little),
+        })
+    };
+    let record = |n: &str, fields: &[(&str, ValueType)]| TypeDefinition::Record {
+        name: n.into(),
+        fields: fields
+            .iter()
+            .map(|(f, t)| Field {
+                name: (*f).into(),
+                value_type: *t,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let interface = |n: &str| TypeDefinition::Interface {
+        name: n.into(),
+        methods: vec![],
+        span: Span::EMPTY,
+    };
+    let dispatch = |n: &str, tag: i64, function: &str| {
+        raw(
+            n,
+            vec![pointer("this")],
+            I32,
+            vec![
+                bind("t", U64, load(U64, name("this"))),
+                Statement::If {
+                    condition: binary(BinaryOp::Equal, name("t"), number(tag)),
+                    then_body: vec![ret(call(function, vec![name("this")]))],
+                    else_body: vec![],
+                },
+                ret(int(100)),
+            ],
+        )
+    };
+    let read_side = |n: &str| {
+        raw(
+            n,
+            vec![pointer("this")],
+            I32,
+            vec![ret(load(I32, add(name("this"), number(8))))],
+        )
+    };
+    let address = |root: &str, path: Vec<Projection>| {
+        e(ExpressionKind::Address(Place {
+            root: root.into(),
+            path,
+        }))
+    };
+    let made = |of: ValueType, tag: i64, value: i64| {
+        let field = if of == SQUARE { "side" } else { "k" };
+        e(ExpressionKind::Record {
+            value_type: of,
+            fields: vec![("tag__".into(), number(tag)), (field.into(), int(value))],
+        })
+    };
+    let mut program = Program {
+        types: vec![
+            interface("shape"),
+            record("square", &[("tag__", U64), ("side", I32)]),
+            interface("two"),
+            record("b", &[("tag__", U64), ("k", I32)]),
+            record("holder", &[("sq", SQUARE), ("b", B)]),
+        ],
+        functions: vec![
+            read_side("square_area"),
+            dispatch("square_virtual", 1, "square_area"),
+            raw(
+                "sq_area",
+                vec![pointer("s")],
+                I32,
+                vec![ret(call("square_virtual", vec![name("s")]))],
+            ),
+            read_side("b_g"),
+            dispatch("g", 2, "b_g"),
+            raw(
+                "use2",
+                vec![pointer("s")],
+                I32,
+                vec![ret(call("g", vec![name("s")]))],
+            ),
+            raw(
+                "run",
+                vec![],
+                I32,
+                vec![
+                    bind("x", SQUARE, made(SQUARE, 1, 2)),
+                    bind("px", ValueType::Pointer, address("x", vec![])),
+                    Statement::Store {
+                        address: add(name("px"), number(8)),
+                        value: e(ExpressionKind::Literal(Literal::Fixed {
+                            value: "5".into(),
+                            bits: 8,
+                            signedness: Signedness::Unsigned,
+                        })),
+                        order: None,
+                    },
+                    bind(
+                        "h",
+                        HOLDER,
+                        e(ExpressionKind::Record {
+                            value_type: HOLDER,
+                            fields: vec![
+                                ("sq".into(), made(SQUARE, 1, 3)),
+                                ("b".into(), made(B, 2, 4)),
+                            ],
+                        }),
+                    ),
+                    bind("b2", B, made(B, 2, 7)),
+                    bind(
+                        "ps",
+                        ValueType::Pointer,
+                        address("h", vec![Projection::Field("sq".into())]),
+                    ),
+                    bind("pb", ValueType::Pointer, address("b2", vec![])),
+                    ret(add(
+                        call("sq_area", vec![name("ps")]),
+                        call("use2", vec![name("pb")]),
+                    )),
+                ],
+            ),
+        ],
+        ..Program::default()
+    };
+    let claims = &mut program.claims;
+    for (record, interface, tag) in [(1, 0, 1), (3, 2, 2)] {
+        claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(interface),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    claims.dispatchers.insert(
+        "square_virtual".into(),
+        Dispatcher {
+            of: TypeId(1),
+            method: "area".into(),
+        },
+    );
+    claims.dispatchers.insert(
+        "g".into(),
+        Dispatcher {
+            of: TypeId(2),
+            method: "g".into(),
+        },
+    );
+    for (function, target) in [
+        ("square_area", SQUARE),
+        ("square_virtual", SQUARE),
+        ("sq_area", SQUARE),
+        ("b_g", B),
+        ("g", TWO),
+        ("use2", TWO),
+    ] {
+        claims.targets.insert(function.into(), vec![Some(target)]);
+    }
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 10);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let said: Vec<(&str, &str, FallbackReason)> = fallbacks
+        .iter()
+        .map(|f| (f.function.as_str(), f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("run", "x", FallbackReason::OutsideTarget),
+            ("run", "x", FallbackReason::Exposed),
+            ("run", "h", FallbackReason::Unnumbered),
+        ]
+    );
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks after: {e:?}"));
+    assert_eq!(evaluated(&program), 10);
+    let (status, main) = compiled(&program, "written_for_one");
+    assert_eq!(status, 10, "{main}");
+    for expected in [
+        "fn sq_area ( mut s : & square ) -> i32 { return square_virtual ( s ) ; }",
+        "impl two for b { fn g ( & self ) -> i32 { b_g ( self ) }",
+        "fn use2 ( mut s : & dyn two ) -> i32 { return s . g ( ) ; }",
+        "return sq_area ( & h . sq ) . wrapping_add ( use2 ( & b2 ) ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}

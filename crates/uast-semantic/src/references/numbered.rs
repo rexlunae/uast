@@ -175,7 +175,7 @@ impl<'a> Numbered<'a> {
             .iter()
             .flat_map(|one| one.interfaces.iter().copied())
             .collect();
-        let closed = Addressed::new(&numbered, &enclosed, direct).closed(&found);
+        let closed = Addressed::new(&numbered, &enclosed).closed(&found);
         for interface in closed.difference(&found) {
             if let Some(TypeDefinition::Interface { name, .. }) = program.definition(*interface) {
                 declined.push(Self::declined(
