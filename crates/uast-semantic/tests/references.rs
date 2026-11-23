@@ -2298,3 +2298,109 @@ fn the_fields_of_a_record_of_many_fields_lent_by_name_are_found_in_time_near_lin
         "4000 fields took {least_many:?}, 1000 {least_few:?}"
     );
 }
+
+/// A program of `count` functions, each storing through the pointer it
+/// is given what a call of the function `one` gives, what a call of a
+/// function the program declares and does not define gives, and what a
+/// global holds; `one` is stated last.
+fn storing_calls(count: usize) -> (Program, Claims) {
+    let mut functions = vec![];
+    let mut claims = Claims::default();
+    for at in 0..count {
+        let writer = format!("w{at}");
+        functions.push(function(
+            &writer,
+            &[("p", POINTER)],
+            ValueType::Unit,
+            vec![
+                store(name("p"), call("one", vec![])),
+                store(name("p"), call("outside", vec![])),
+                store(name("p"), name("level")),
+                store(name("p"), call("one", vec![])),
+                store(name("p"), call("outside", vec![])),
+                store(name("p"), call("one", vec![])),
+            ],
+        ));
+        claims.targets.insert(writer, vec![Some(I32)]);
+    }
+    functions.push(function("one", &[], I32, vec![ret(int(1, 32))]));
+    let program = Program {
+        functions,
+        globals: vec![Global {
+            name: "level".into(),
+            value_type: I32,
+            value: int(2, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        declarations: vec![Declaration {
+            name: "outside".into(),
+            kind: DeclarationKind::Function,
+            parameters: vec![],
+            return_type: I32,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// The type of what a call gives and of what a global holds is found
+/// by name from what is read of the program once, not by a walk of its
+/// functions, declarations and globals for each: four times as many
+/// functions that each store such values through a pointer take less
+/// than eight times as long to infer, where they took more than ten.
+/// Each size is timed as the least of three runs, the two in turn.
+#[test]
+fn values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        // Each value stored is found to be what the pointer reaches.
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(reference(&program, "w0", 0), Some((true, false)));
+        took
+    };
+    let (few, many) = (storing_calls(COUNT / 4), storing_calls(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} functions took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// The rewrite reads the type of what a call gives as the scan read it,
+/// from the program as it was: a function that stores through the
+/// pointer it is given what a call of itself gives, which the rewrite
+/// found no function of while it rewrote it, takes a reference that
+/// writes, where the whole inference fell back since the program did
+/// not check.
+#[test]
+fn a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference() {
+    let (program, fallbacks) = infer(
+        vec![
+            function(
+                "f",
+                &[("p", POINTER)],
+                I32,
+                vec![
+                    store(name("p"), call("f", vec![name("p")])),
+                    ret(int(1, 32)),
+                ],
+            ),
+            caller(vec![evaluate(call("f", vec![name("px")]))]),
+        ],
+        &[],
+    );
+    assert_eq!(fallbacks, vec![]);
+    assert_eq!(reference(&program, "f", 0), Some((true, false)));
+}

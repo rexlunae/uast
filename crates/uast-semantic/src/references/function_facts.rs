@@ -1,10 +1,13 @@
-use super::{Indexed, ReturnSource};
+use super::{GlobalNames, Indexed, ReturnSource};
 use crate::{BinaryOp, Expression, ExpressionKind as K, Literal, Program, UnaryOp, ValueType};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// What is known of one function's variables while its pointers are looked at.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct FunctionFacts {
+    /// The types of the names the program binds, read once for it.
+    pub(crate) global: Rc<GlobalNames>,
     /// How many times each name is bound, as a parameter or by a `Let`.
     pub(crate) bound: HashMap<String, usize>,
     /// The type of each name bound once, when its binding states it.
@@ -28,6 +31,21 @@ pub(crate) struct FunctionFacts {
 }
 
 impl FunctionFacts {
+    /// The facts of a function not yet looked at, of a program whose
+    /// names are `global`.
+    pub(crate) fn new(global: Rc<GlobalNames>) -> Self {
+        Self {
+            global,
+            bound: HashMap::new(),
+            types: HashMap::new(),
+            origins: HashMap::new(),
+            walked: HashMap::new(),
+            dynamic: false,
+            returns: vec![],
+            called: HashMap::new(),
+        }
+    }
+
     /// The candidate a comparison tests for null, and whether the
     /// comparison holds when it is null, when `condition` is one.
     pub(crate) fn null_test(&self, condition: &Expression) -> Option<(usize, bool)> {
@@ -183,18 +201,7 @@ impl FunctionFacts {
             K::Name(name) => match self.bound.get(name) {
                 Some(1) => self.types.get(name).copied(),
                 Some(_) => None,
-                None => program
-                    .globals
-                    .iter()
-                    .find(|g| g.name == *name)
-                    .map(|g| g.value_type)
-                    .or_else(|| {
-                        program
-                            .declarations
-                            .iter()
-                            .find(|d| d.name == *name && !d.kind.is_function())
-                            .map(|d| d.return_type)
-                    }),
+                None => self.global.held(name),
             },
             K::Convert { to, .. } => Some(*to),
             K::Target { reference } => match self.type_of(program, reference)? {
@@ -211,18 +218,7 @@ impl FunctionFacts {
             | K::Borrow { value_type, .. } => Some(*value_type),
             K::CallAddress { return_type, .. } => Some(*return_type),
             K::Address(_) | K::FunctionAddress { .. } => Some(ValueType::Pointer),
-            K::Call { function, .. } => program
-                .functions
-                .iter()
-                .find(|f| f.name == *function)
-                .map(|f| f.return_type)
-                .or_else(|| {
-                    program
-                        .declarations
-                        .iter()
-                        .find(|d| d.name == *function)
-                        .map(|d| d.return_type)
-                }),
+            K::Call { function, .. } => self.global.call(function),
             K::Unary { op, operand } => match op {
                 UnaryOp::Not => Some(ValueType::Boolean),
                 UnaryOp::Negate | UnaryOp::BitNot => self.type_of(program, operand),

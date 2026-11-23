@@ -117,6 +117,7 @@ pub(crate) fn rewrite(
     if owning.is_empty() {
         return vec![];
     }
+    let global = std::rc::Rc::new(super::GlobalNames::new(program));
     let shape = program.clone();
     // Where the fields of each record of the program as it was lie.
     let offsets = super::Offsets::default();
@@ -124,7 +125,7 @@ pub(crate) fn rewrite(
     let mut seen = BTreeSet::new();
     for index in 0..program.functions.len() {
         let function = &shape.functions[index];
-        let mut facts = FunctionFacts::default();
+        let mut facts = FunctionFacts::new(global.clone());
         for parameter in &function.parameters {
             *facts.bound.entry(parameter.name.clone()).or_default() += 1;
             facts
@@ -153,7 +154,7 @@ pub(crate) fn rewrite(
         };
         walk.block(&mut program.functions[index].body);
     }
-    let facts = FunctionFacts::default();
+    let facts = FunctionFacts::new(global);
     let mut walk = Fields {
         program: &shape,
         offsets: &offsets,

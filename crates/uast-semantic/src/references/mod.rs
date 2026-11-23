@@ -25,6 +25,7 @@ mod enclosed;
 mod fields;
 mod flow;
 mod function_facts;
+mod global_names;
 mod indexed;
 mod made;
 mod numbered;
@@ -54,6 +55,7 @@ use dispatched::Dispatched;
 use enclosed::Enclosed;
 use flow::Flow;
 use function_facts::FunctionFacts;
+use global_names::GlobalNames;
 use indexed::Indexed;
 use made::Made;
 use numbered::Numbered;
@@ -113,6 +115,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         arities.entry(f.name.as_str()).or_insert(f.parameters.len());
     }
     let constants = Constant::all(program, claims);
+    let global = std::rc::Rc::new(GlobalNames::new(program));
     let mut candidates: Vec<Candidate> = vec![];
     let mut facts: Vec<FunctionFacts> = vec![];
     let mut calls: Vec<CallSite> = vec![];
@@ -126,7 +129,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             index,
             function,
             defined: &defined,
-            facts: FunctionFacts::default(),
+            facts: FunctionFacts::new(global.clone()),
             candidates: &mut candidates,
             calls: vec![],
             shared: BTreeSet::new(),
