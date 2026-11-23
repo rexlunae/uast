@@ -1394,10 +1394,16 @@ what it is of: where that is a record of another interface, the next
 inference finds it, and the references are inferred once more. The
 program's other interfaces and its other references are made as they
 would be without the one: a reference of one type that reaches a part
-of a value lent as the interface left out and a part of a record of
-another, or a variable that holds a record of each and is never lent,
-leaves the other made (tested,
-`an_interface_not_made_leaves_made_one_no_address_reaches`). Each
+of a variable's value lent as the interface left out and a part of a
+record of another, or a variable that holds a record of each and is
+never lent, leaves the other made (tested,
+`an_interface_not_made_leaves_made_one_no_address_reaches`). Where the
+value lent is a parameter's, the parameter takes an address, and so
+does the function it passes the part to, at each call of it: where one
+of those calls passes a part of a record of the other interface, that
+interface is left out too, as the next inference would leave it
+(tested,
+`an_interface_not_made_leaves_out_one_whose_part_goes_where_a_parameter_s_does`). Each
 interface, variable, parameter and function is read once, each value a
 function passes on, returns or binds a reference to, and the calls of
 each function or method once for each place of an argument that gives

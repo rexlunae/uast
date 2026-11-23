@@ -2331,6 +2331,60 @@ fn an_interface_not_made_leaves_made_one_no_address_reaches() {
     );
 }
 
+/// Two interfaces whose classes are lent by `const int&` to one
+/// function, as in [`an_interface_not_made_leaves_made_one_no_address_reaches`],
+/// where the object of the first's class whose part is lent so is a
+/// function's parameter, which it lends as the first. The first is not
+/// made, and where it is not made the parameter takes an address, and
+/// so does the function it passes its part to, at each call of it: the
+/// one that passes a part of an object of the second's class among
+/// them. So the second is left out with the first, as the next
+/// inference would leave it, and the references are inferred twice.
+/// The program does what it did.
+#[test]
+fn an_interface_not_made_leaves_out_one_whose_part_goes_where_a_parameter_s_does() {
+    let source = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct A : I1 { int n; A(int v) : n(v) {} int f() const override { return n; } };\n\
+         struct B : I2 { int k; B() : k(2) {} int g() const override { return k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int twice(const int& v) { return 2 * v; }\n\
+         static int pick() { return 0; }\n\
+         static int both(const A& x) { return use1(x) + twice(x.n); }\n\
+         int main() { A a(1); B b; \
+         return use1(pick() > 1 ? A(1) : A(10)) + both(a) + twice(b.k) + use2(b) - 9; }\n";
+    let expected = built("interface_apart_passed", source);
+    assert_eq!(expected, 10);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| (f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("t__6", Reason::Unnumbered),
+            ("I2", Reason::InterfaceReached)
+        ],
+        "{fallbacks:?}"
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_apart_passed");
+    assert_eq!(status, expected, "{main}");
+}
+
 /// Two interfaces, an object of a class of each passed by its address
 /// to one function, which lends the first's as the first where it is
 /// not null and gives whether either is: the first is not made, since
