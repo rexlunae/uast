@@ -365,6 +365,9 @@ impl ProgramLowering<'_> {
             .values()
             .map(|d| (d.of, d.method.clone()))
             .collect();
+        // The number last put after each name, so that many of one name
+        // are each named in time near constant.
+        let mut numbers: HashMap<(uast_semantic::TypeId, String), usize> = HashMap::new();
         for ((unit, f, deleting, name), function) in self.dispatchers.clone().into_iter().zip(made)
         {
             if function.name != name {
@@ -411,13 +414,19 @@ impl ProgramLowering<'_> {
             let spelled = base.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 && base.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
             let base = if spelled { base } else { name.clone() };
-            let mut method = base.clone();
-            let mut n = 1;
-            while taken.contains(&(of, method.clone())) {
+            let numbered = (of, base);
+            let mut n = numbers.get(&numbered).copied().unwrap_or(0);
+            let method = loop {
                 n += 1;
-                method = format!("{base}_{n}");
-            }
-            taken.insert((of, method.clone()));
+                let method = match n {
+                    1 => numbered.1.clone(),
+                    _ => format!("{}_{n}", numbered.1),
+                };
+                if taken.insert((of, method.clone())) {
+                    break method;
+                }
+            };
+            numbers.insert(numbered, n);
             self.program
                 .claims
                 .dispatchers
@@ -587,18 +596,25 @@ impl ProgramLowering<'_> {
         // spell.
         let spelled = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        // The names the class's members have are kept as each is
+        // stated, and the number last put after each base, so that a
+        // member of a class of many is named in time near constant,
+        // where each scanned every member stated, once for each number
+        // tried.
         let base = if spelled { name } else { function.name.clone() };
-        let mut name = base.clone();
-        let mut n = 1;
-        while self
-            .program
-            .members
-            .iter()
-            .any(|m| m.of == of && m.name == name)
-        {
+        let numbered = (of, base);
+        let mut n = self.member_numbers.get(&numbered).copied().unwrap_or(0);
+        let name = loop {
             n += 1;
-            name = format!("{base}_{n}");
-        }
+            let name = match n {
+                1 => numbered.1.clone(),
+                _ => format!("{}_{n}", numbered.1),
+            };
+            if self.member_names.insert((of, name.clone())) {
+                break name;
+            }
+        };
+        self.member_numbers.insert(numbered, n);
         self.program.members.push(Member {
             of,
             function: function.name.clone(),

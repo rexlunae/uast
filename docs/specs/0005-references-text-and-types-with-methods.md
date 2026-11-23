@@ -1822,7 +1822,15 @@ by its name, the dispatcher of a virtual function) is read once per
 pass into a map, by the checker, the inference, the evaluator, the Rust
 backend and the C++ lowering: a call costs the same whatever the
 number of types and implementations, and in a program with no
-interface it costs one lookup. The evaluator finds the function of each
+interface it costs one lookup. The C++ lowering names each member of a
+class, and each method of an interface, apart from the others of its
+class by the next number after the last one given with the same name,
+from the names kept as each is given, where each member scanned every
+member of the program for each number tried (tested, `uast-cxx`,
+`many_members_of_one_name_are_named_in_time_near_linear_in_them`, four
+times as many members of one name in less than eight times as long,
+where a quarter as many took sixty-eight times as long as a
+sixteenth). The evaluator finds the function of each
 finalizer so too, by its name in a map of the functions made once
 (tested, `uast-eval`,
 `the_function_of_each_of_many_finalizers_is_found_in_time_near_linear_in_them`,

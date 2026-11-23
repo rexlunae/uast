@@ -151,6 +151,13 @@ pub(crate) struct ProgramLowering<'s> {
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
+    /// The name of each member stated of each record, which another of
+    /// its members may not have.
+    pub(crate) member_names: HashSet<(uast_semantic::TypeId, String)>,
+    /// For each record and name a member of it was to have, the number
+    /// put after the name in the last name given one so (1 for the name
+    /// alone).
+    pub(crate) member_numbers: HashMap<(uast_semantic::TypeId, String), usize>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -200,6 +207,8 @@ impl<'s> ProgramLowering<'s> {
             implemented: HashMap::new(),
             holding: HashMap::new(),
             function_names: HashMap::new(),
+            member_names: HashSet::new(),
+            member_numbers: HashMap::new(),
         }
     }
 
