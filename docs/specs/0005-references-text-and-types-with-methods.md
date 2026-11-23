@@ -1358,7 +1358,18 @@ function, and gives one wherever the function passes it, or a part of
 what it reaches, on, or returns it; a function whose result is a
 reference or an address, and no other, takes one in each value it
 returns, and gives one wherever its result is passed on; a reference a
-function binds is what it is bound to. An address is followed through
+function binds is what it is bound to. A function that is a method of
+an interface for a record is what a call of the method may call, and
+the method's own written-out form passes each function that is it what
+it is given, and gives what each gives: so where a parameter of one
+such function takes an address, so does the same parameter of every
+other, and each call of the method gives one there; and what a call of
+the method gives is an address where one such function's result is,
+wherever it is passed on (tested,
+`an_interface_not_made_leaves_those_a_method_s_other_versions_reach_in_one_more_inference`,
+with a chain of interfaces two and four long, and
+`what_a_method_gives_is_an_address_where_a_function_that_is_it_gives_one`).
+An address is followed through
 the arithmetic of addresses and through numbers it is converted to and
 back from, and no further: a number, such as one made of null tests of
 two parameters, is no address, and gives none to either (tested,

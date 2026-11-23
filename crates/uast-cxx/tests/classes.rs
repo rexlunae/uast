@@ -2442,3 +2442,76 @@ fn an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_infer
     let (status, main) = compiled(&program, &entry, "interface_cascade_passed");
     assert_eq!(status, expected, "{main}");
 }
+
+/// A chain of `links` interfaces, each with a class whose object one
+/// function lends as it, through a method of another interface that two
+/// classes implement: one class's version lends what it is given as the
+/// interface, and the other's passes a part of it to a function that
+/// takes a `const int&`, which is also given a part of an object of the
+/// next interface's class; the last link's is given a part of an object
+/// of a class of one more interface.
+fn chained(links: usize) -> String {
+    let mut source = String::new();
+    let mut main = String::from("int main() { int r = use1(pick() > 1 ? A1(1) : A1(10)); ");
+    for k in 1..=links {
+        let next = k + 1;
+        source.push_str(&format!(
+            "struct I{k} {{ virtual int f() const = 0; }};\n\
+             struct A{k} : I{k} {{ int n; A{k}(int v) : n(v) {{}} \
+             int f() const override {{ return n; }} }};\n\
+             static int use{k}(const I{k}& s) {{ return s.f(); }}\n\
+             static int twice{k}(const int& v) {{ return 2 * v; }}\n\
+             struct J{k} {{ virtual int h(const A{k}& p) const = 0; }};\n\
+             struct R{k} : J{k} {{ int h(const A{k}& p) const override {{ return use{k}(p); }} }};\n\
+             struct T{k} : J{k} {{ int h(const A{k}& p) const override {{ return twice{k}(p.n); }} }};\n\
+             static int via{k}(const J{k}& j) {{ A{k} a(1); return j.h(a); }}\n"
+        ));
+        main.push_str(&format!(
+            "R{k} r{k}; T{k} t{k}; A{next} x{next}(1); \
+             r += via{k}(r{k}) + via{k}(t{k}) + twice{k}(x{next}.n); "
+        ));
+    }
+    let last = links + 1;
+    source.push_str(&format!(
+        "struct I{last} {{ virtual int f() const = 0; }};\n\
+         struct A{last} : I{last} {{ int n; A{last}(int v) : n(v) {{}} \
+         int f() const override {{ return n; }} }};\n\
+         static int use{last}(const I{last}& s) {{ return s.f(); }}\n"
+    ));
+    format!(
+        "{source}static int pick() {{ return 0; }}\n{main}A{last} y(2); return r + use{last}(y); }}\n"
+    )
+}
+
+/// Where the first interface of [`chained`] is not made, its methods
+/// take an address, so the function that lends what it is given as it
+/// takes one, and so does every other class's version of that method,
+/// which a call of it may be: the function the other version passes a
+/// part of what it is given to takes one too, and so does each call of
+/// it, the part of the next interface's object among them. So every
+/// interface of the chain is left out at once, and the references are
+/// inferred twice, however long the chain. The program does what it
+/// did.
+#[test]
+fn an_interface_not_made_leaves_those_a_method_s_other_versions_reach_in_one_more_inference() {
+    for links in [2, 4] {
+        let source = chained(links);
+        let name = format!("interface_chain_{links}");
+        let expected = built(&name, &source);
+        let (mut program, entry) = lowered(&source);
+        let before = Program::inferences();
+        let fallbacks = program.infer_references();
+        assert_eq!(Program::inferences() - before, 2, "{links}: {fallbacks:?}");
+        let reached: Vec<&str> = fallbacks
+            .iter()
+            .filter(|f| f.reason == Reason::InterfaceReached)
+            .map(|f| f.name.as_str())
+            .collect();
+        let interfaces: Vec<String> = (2..=links + 1).map(|k| format!("I{k}")).collect();
+        assert_eq!(reached, interfaces, "{links}: {fallbacks:?}");
+        program.check().expect("checks with references");
+        assert_eq!(evaluated(&program, &entry), expected, "{links}");
+        let (status, main) = compiled(&program, &entry, &name);
+        assert_eq!(status, expected, "{links}: {main}");
+    }
+}

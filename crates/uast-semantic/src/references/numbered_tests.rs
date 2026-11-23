@@ -1258,6 +1258,170 @@ fn a_number_made_of_null_tests_is_no_address() {
     assert_eq!(left_with(&program, "run", "a", TypeId(0)), vec![]);
 }
 
+/// The interfaces `one`, `two`, `getter` and `three`, implemented by
+/// the records `a`, `b`, `h` and `c`. `getter`'s method gives a
+/// reference to an `a`, which `h`'s function for it gives of the `a` it
+/// holds beside a `b`. `from` binds what the method gives and lends it
+/// as `one`, which no statement shows to hold its number; `from2`
+/// passes it to `look`, which `run` also lends the `a` of a `p`, which
+/// holds a `c` beside it. `run` lends an `h` as `getter` to both, and
+/// a `b` and a `c` of their own as `two` and `three`.
+fn got() -> Program {
+    let ty = |at: u32| ValueType::Aggregate(TypeId(at));
+    let reads = |at: u32| ValueType::Reference(TypeId(at));
+    let (a, b, h, c, p) = (ty(4), ty(5), ty(6), ty(7), ty(8));
+    let (one, two, getter, three) = (reads(9), reads(10), reads(11), reads(12));
+    let (reads_a, reads_b, reads_h, reads_c) = (reads(13), reads(14), reads(15), reads(16));
+    let interface =
+        |n: &str, method: &str, reads: ValueType, gives: ValueType| TypeDefinition::Interface {
+            name: n.into(),
+            methods: vec![InterfaceMethod {
+                name: method.into(),
+                function: format!("{n}_{method}"),
+                parameters: parameters(&[("s", reads)]),
+                return_type: gives,
+            }],
+            span: Span::EMPTY,
+        };
+    let mut program = Program {
+        types: vec![
+            interface("one", "f", one, I32),
+            interface("two", "g", two, I32),
+            interface("getter", "get", getter, reads_a),
+            interface("three", "h", three, I32),
+            record("a", &[("tag__", U64), ("n", I32)], false),
+            record("b", &[("tag__", U64), ("k", I32)], false),
+            record("h", &[("tag__", U64), ("a", a), ("b", b)], false),
+            record("c", &[("tag__", U64), ("m", I32)], false),
+            record("p", &[("a", a), ("c", c)], false),
+            access(ty(0), false),
+            access(ty(1), false),
+            access(ty(2), false),
+            access(ty(3), false),
+            access(a, false),
+            access(b, false),
+            access(h, false),
+            access(c, false),
+        ],
+        functions: vec![
+            function("a_f", &[("q", reads_a)], I32, vec![ret(reached("q", "n"))]),
+            function("b_g", &[("q", reads_b)], I32, vec![ret(reached("q", "k"))]),
+            function("c_h", &[("q", reads_c)], I32, vec![ret(reached("q", "m"))]),
+            function(
+                "h_get",
+                &[("q", reads_h)],
+                reads_a,
+                vec![ret(lend(
+                    "q",
+                    vec![Projection::Target, field("a")],
+                    reads_a,
+                ))],
+            ),
+            function(
+                "from",
+                &[("g", getter)],
+                I32,
+                vec![
+                    bind("t", reads_a, call("getter_get", vec![name("g")])),
+                    ret(call(
+                        "one_f",
+                        vec![lend("t", vec![Projection::Target], one)],
+                    )),
+                ],
+            ),
+            function(
+                "from2",
+                &[("g", getter)],
+                I32,
+                vec![ret(call("look", vec![call("getter_get", vec![name("g")])]))],
+            ),
+            function("look", &[("r", reads_a)], I32, vec![ret(reached("r", "n"))]),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("hh", h, e(K::Zero(h))),
+                    set("hh", vec![field("tag__")], fixed(3, U64)),
+                    bind("pp", p, e(K::Zero(p))),
+                    bind("bb", b, e(K::Zero(b))),
+                    set("bb", vec![field("tag__")], fixed(2, U64)),
+                    bind("cc", c, e(K::Zero(c))),
+                    set("cc", vec![field("tag__")], fixed(4, U64)),
+                    ret([
+                        call("from", vec![lend("hh", vec![], getter)]),
+                        call("from2", vec![lend("hh", vec![], getter)]),
+                        call("look", vec![lend("pp", vec![field("a")], reads_a)]),
+                        call("two_g", vec![lend("bb", vec![], two)]),
+                        call("three_h", vec![lend("cc", vec![], three)]),
+                    ]
+                    .into_iter()
+                    .reduce(|left, right| {
+                        e(K::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(left),
+                            right: Box::new(right),
+                        })
+                    })
+                    .expect("calls")),
+                ],
+            ),
+        ],
+        ..Program::default()
+    };
+    for (interface, record, function, tag) in [
+        (0, 4, "a_f", 1),
+        (1, 5, "b_g", 2),
+        (2, 6, "h_get", 3),
+        (3, 7, "c_h", 4),
+    ] {
+        program.implementations.push(Implementation {
+            interface: TypeId(interface),
+            of: TypeId(record),
+            functions: vec![function.into()],
+        });
+        program.claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(interface),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    program
+}
+
+/// `one` is not made, as `from`'s `t` is not shown to hold its number.
+/// Where it is not made, its methods take an address, so the reference
+/// `from` lends as it is one, and so is what `getter`'s
+/// method gives, which it is bound to: what each function that is the
+/// method for a record gives, `h_get`'s, whose `h` it is given takes
+/// one, and so `getter` is not made, and the `h` `run` lends to
+/// `from` has its bytes reached, with its `b`'s number, so neither is
+/// `two`. What the method gives is an address wherever it is passed
+/// on, too: `from2` passes it to `look`, which takes one, as does each
+/// call of it, so `run`'s `p` has its bytes reached, with its `c`'s
+/// number, and `three` is not made either.
+#[test]
+fn what_a_method_gives_is_an_address_where_a_function_that_is_it_gives_one() {
+    let found = all_shown(&got());
+    let named: Vec<(&str, FallbackReason)> = found
+        .iter()
+        .map(|d| (d.fallback.name.as_str(), d.fallback.reason))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("t", FallbackReason::Unnumbered),
+            ("two", FallbackReason::InterfaceReached),
+            ("getter", FallbackReason::InterfaceReached),
+            ("three", FallbackReason::InterfaceReached),
+        ],
+        "{found:?}"
+    );
+}
+
 /// Where the interface of a method that many records implement and
 /// many functions call is not made, and each function that is the
 /// method lends its second parameter as the interface, so that each
@@ -1266,13 +1430,13 @@ fn a_number_made_of_null_tests_is_no_address() {
 /// and where each caller passes the method what it is given, which
 /// takes an address, each function that is the method is held to take
 /// one there once, and not once for each caller. With `count` records
-/// and callers, the calls read and the functions held number five for
-/// each, and seven more ([`Addressed::reads`]): the method's calls, by
-/// the callers and `ask`, for its second parameter; the functions that
-/// are it, the callers' and `square_area`, for each of its two; each
-/// caller's call by `run`, and `peek`'s by each function that is the
-/// method; `square_new`'s, `ask`'s and `peek`, `ask` and `square_new`.
-/// Where each call were read for each function that is the method, they
+/// and callers, the calls read and the functions held number six for
+/// each, and eight more ([`Addressed::reads`]): the method's calls, by
+/// the callers and `ask`, for each of its two parameters; the functions
+/// that are it, one for each record and `square_area`, for each of its
+/// two; each caller's call by `run`, and `peek`'s by each function that
+/// is the method; and the calls of `square_new` and of `ask`, and `ask`
+/// and `peek` held. Where each call were read for each function that is the method, they
 /// would number as many for each pair. So with four times as many
 /// records and callers, what is left out is found in less than eight
 /// times as long, where a reading of each call for each record would
@@ -1292,7 +1456,7 @@ fn a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_
         assert_eq!(all_shown(program), vec![]);
         let before = Addressed::reads();
         finding(program);
-        assert_eq!(Addressed::reads() - before, 5 * count + 7, "{count}");
+        assert_eq!(Addressed::reads() - before, 6 * count + 8, "{count}");
     }
     let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
     for _ in 0..5 {

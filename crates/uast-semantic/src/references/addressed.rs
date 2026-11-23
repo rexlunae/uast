@@ -17,6 +17,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// or an address gives one in each value it returns, and wherever its
 /// result is passed on, and one whose result is anything else, such as
 /// a number made of null tests of addresses, gives none ([`Origin`]).
+/// A function that is a method of an interface for a record may be
+/// what a call of the method calls: where one takes an address at a
+/// parameter, every other that is the method does too, and a call of
+/// the method gives one where one of them does.
 /// Where such an address is of a variable or a global, its bytes are
 /// reached at it, and the number of each record it holds or reaches
 /// among them, so that their interfaces are not made either; where it is
@@ -357,6 +361,17 @@ impl<'e> Addressed<'e> {
                         if let Some(&called) = self.at.get(function) {
                             self.give(called);
                         }
+                        // What a method of an interface gives is what
+                        // each function that is it for a record gives.
+                        for at_function in
+                            0..self.implemented.get(function).map_or(0, |(_, f)| f.len())
+                        {
+                            if let Some(&called) =
+                                self.at.get(self.implemented[function].1[at_function])
+                            {
+                                self.give(called);
+                            }
+                        }
                         continue;
                     }
                 };
@@ -482,7 +497,11 @@ impl<'e> Addressed<'e> {
     /// there, and the function gives one wherever it passes the
     /// parameter on, or returns it. Where it is a reference to an
     /// interface, or the value a method of one is called on, that
-    /// interface is not made.
+    /// interface is not made. Where the function is a method of an
+    /// interface for a record, a call of the method may be a call of
+    /// it: so each call of the method gives one there, and each other
+    /// function that is the method takes one there too, as what calls
+    /// the method for a record passes each what it is given.
     fn parameter(&mut self, at: usize, index: usize) {
         let function = self.enclosed.read()[at].0;
         let parameter = &function.parameters[index];
@@ -490,12 +509,9 @@ impl<'e> Addressed<'e> {
             self.add(&BTreeSet::from([interface]));
         }
         let name = function.name.as_str();
-        for (interface, method) in self.implements.get(name).cloned().unwrap_or_default() {
-            if index == 0 {
-                self.add(&BTreeSet::from([interface]));
-            } else {
-                self.called(method, index);
-            }
+        for (_, method) in self.implements.get(name).cloned().unwrap_or_default() {
+            self.pass(method, index);
+            self.called(method, index);
         }
         self.called(name, index);
         self.passes(at, Origin::Variable(&parameter.name));
@@ -536,8 +552,9 @@ impl<'e> Addressed<'e> {
 
     /// What follows from the result of the function at `at` being an
     /// address: each value it returns is one, and each call of it gives
-    /// one wherever its result is passed on, or returned. Where it is a
-    /// reference to an interface, that interface is not made.
+    /// one wherever its result is passed on, or returned, and so does
+    /// each call of a method of an interface it is for a record. Where
+    /// it is a reference to an interface, that interface is not made.
     fn result(&mut self, at: usize) {
         let function = self.enclosed.read()[at].0;
         if let Some(interface) = self.interface(function.return_type) {
@@ -548,17 +565,20 @@ impl<'e> Addressed<'e> {
             self.reach(at, value);
         }
         let name = function.name.as_str();
-        let mut callers: Vec<usize> = self
-            .callers
-            .get(name)
-            .into_iter()
-            .flatten()
-            .map(|(caller, _)| *caller)
-            .collect();
-        callers.sort_unstable();
-        callers.dedup();
-        for caller in callers {
-            self.passes(caller, Origin::Result(name));
+        let methods = self.implements.get(name).cloned().unwrap_or_default();
+        for called in std::iter::once(name).chain(methods.into_iter().map(|(_, method)| method)) {
+            let mut callers: Vec<usize> = self
+                .callers
+                .get(called)
+                .into_iter()
+                .flatten()
+                .map(|(caller, _)| *caller)
+                .collect();
+            callers.sort_unstable();
+            callers.dedup();
+            for caller in callers {
+                self.passes(caller, Origin::Result(called));
+            }
         }
     }
 }
