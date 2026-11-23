@@ -995,7 +995,7 @@ fn what_one_allocation_returned_is_owned() {
         "let mut p : Box < pair > = Box :: new (",
         "p . b = 20i64 ;",
         "bump ( & mut * p , 7i64 )",
-        "drop ( p ) ;",
+        "core :: mem :: drop ( p ) ;",
         "fn bump ( mut p : & mut pair , mut k : i64 )",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
@@ -1086,6 +1086,119 @@ fn an_allocation_without_the_evidence_stays_an_address() {
     claims.roles.clear();
     let (program, _) = inferred(program, &claims);
     assert_eq!(bound_type(&program, "run", "p"), Some(POINTER));
+}
+
+/// The program's own names of the values Rust's prelude gives, a
+/// function `drop` or `Some` and a variable `None`, are not those the
+/// Rust written out means: an owner that ends is ended by the prelude's
+/// `drop`, named by its path, and a value of an `Option` is the
+/// prelude's `Some`, which no function or variable of the program is
+/// then called.
+#[test]
+fn a_function_or_variable_named_as_a_prelude_value_hides_none_of_it() {
+    const OWN: ValueType = ValueType::Reference(TypeId(1));
+    const MAYBE: ValueType = ValueType::Reference(TypeId(2));
+    let own = |value_type, a: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(e(ExpressionKind::Record {
+                value_type: PAIR,
+                fields: vec![("a".into(), int(a, 16)), ("b".into(), int(0, 64))],
+            })),
+            value_type,
+        })
+    };
+    let moved = |root: &str| {
+        e(ExpressionKind::Move {
+            place: Place {
+                root: root.into(),
+                path: vec![],
+            },
+        })
+    };
+    let program = Program {
+        types: vec![
+            pair(),
+            TypeDefinition::Access {
+                target: PAIR,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Access {
+                target: PAIR,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+        ],
+        globals: vec![Global {
+            name: "dropped".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            function(
+                "drop",
+                &[("q", OWN)],
+                ValueType::Unit,
+                vec![Statement::Assign {
+                    name: "dropped".into(),
+                    value: add(name("dropped"), int(1, 32)),
+                    span: Span::EMPTY,
+                }],
+            ),
+            function(
+                "Some",
+                &[("v", I32)],
+                I32,
+                vec![ret(add(name("v"), int(1, 32)))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("p", OWN, own(OWN, 1)),
+                    bind("r", OWN, own(OWN, 2)),
+                    Statement::Evaluate {
+                        value: call("drop", vec![moved("r")]),
+                    },
+                    Statement::Evaluate { value: moved("p") },
+                    bind("None", I32, call("Some", vec![name("dropped")])),
+                    bind("maybe", MAYBE, own(MAYBE, 3)),
+                    Statement::If {
+                        condition: binary(
+                            BinaryOp::NotEqual,
+                            name("maybe"),
+                            e(ExpressionKind::Zero(MAYBE)),
+                        ),
+                        then_body: vec![Statement::Assign {
+                            name: "None".into(),
+                            value: add(name("None"), int(10, 32)),
+                            span: Span::EMPTY,
+                        }],
+                        else_body: vec![],
+                    },
+                    ret(name("None")),
+                ],
+            ),
+        ],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 12);
+    let (status, main) = compiled(&program, "prelude_values");
+    assert_eq!(status, 12, "{main}");
+    for expected in [
+        "fn drop ( mut q : Box < pair > )",
+        "drop ( r ) ;",
+        "core :: mem :: drop ( p ) ;",
+        "fn Some_ ( mut v : i32 ) -> i32",
+        "let mut None_ : i32 = Some_ ( unsafe { dropped } ) ;",
+        "Some ( Box :: new (",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
 }
 
 /// An owner is the one holder of its value: it is not copied, and a new
@@ -1205,7 +1318,7 @@ fn a_function_that_returns_its_owner_gives_it() {
         "fn make ( ) -> Box < pair >",
         "return p ;",
         "let mut q : Box < pair > = make ( ) ;",
-        "drop ( q ) ;",
+        "core :: mem :: drop ( q ) ;",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
@@ -1272,7 +1385,7 @@ fn a_function_that_releases_what_it_is_passed_takes_it() {
     assert_eq!(status, 27);
     for expected in [
         "fn finish ( mut f : Box < pair > ) -> i32",
-        "drop ( f ) ;",
+        "core :: mem :: drop ( f ) ;",
         "return finish ( p ) ;",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
@@ -1401,7 +1514,7 @@ fn an_owner_that_may_hold_nothing_is_given_and_taken() {
         "let mut m : Box < pair > = Box :: new ( pair { a : 0i16 , b : 0i64 } ) ;",
         "return Some ( m ) ;",
         "fn finish ( mut f : Option < Box < pair > > ) -> i32 { if f . is_none ( ) { return 5i32 ; }",
-        "drop ( f ) ;",
+        "core :: mem :: drop ( f ) ;",
         "let mut q : Option < Box < pair > > = make ( - 1i64 ) ;",
         "finish ( q )",
     ] {
@@ -1660,7 +1773,7 @@ fn a_record_holds_an_owner_that_may_hold_nothing() {
         "# [ repr ( C ) ] pub struct holder { pub inner : Option < Box < pair > > , pub tag : i32 }",
         "h . inner = Some ( Box :: new ( pair { a : 0i16 , b : k } ) ) ;",
         "if h . inner . is_none ( ) { return 5i32 ; }",
-        "drop ( h . inner . take ( ) ) ;",
+        "core :: mem :: drop ( h . inner . take ( ) ) ;",
         "let mut h : holder = holder { inner : None , tag : 0i32 } ;",
     ] {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
@@ -2356,7 +2469,11 @@ fn an_owner_holds_a_run_it_made() {
         ] {
             assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
         }
-        assert_eq!(main.contains("drop ( v ) ;"), released, "{main}");
+        assert_eq!(
+            main.contains("core :: mem :: drop ( v ) ;"),
+            released,
+            "{main}"
+        );
     }
 
     // A run is made only for an owner of it.

@@ -1136,7 +1136,13 @@ written out, which names those, does not name the program's item
 instead (tested, `uast-rustgen`, `tests/interfaces.rs`,
 `no_record_or_interface_hides_a_name_of_the_prelude`: an interface
 `Drop` beside a finalizer, and a record `Option` beside a reference
-that may reach nothing).
+that may reach nothing). A function, variable, parameter or field named
+as a value of the prelude the Rust writes or a pattern may match
+(`Some`, `None`, `Ok`, `Err`) is given another name likewise, and an
+owner that ends is ended by `core::mem::drop`, named by its path, so
+that a function of the program named `drop` is not called in its place
+(tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_function_or_variable_named_as_a_prelude_value_hides_none_of_it`).
 
 Dispatch is dynamic (`dyn`) wherever the record is not known where the
 call is written. A parameter that is always passed one record could be
@@ -1549,9 +1555,9 @@ field by field at run time stays a record of addresses.
 | `Reference` to `Access { Owned }` | `Box<T>`; nullable: `Option<Box<T>>` |
 | `Own { value }` | `Box::new(value)` |
 | `Borrow` of what an owner reaches | `&*p`, `&mut *p`, `&mut p.field` |
-| `Evaluate { Move { p } }` | `drop(p);` |
+| `Evaluate { Move { p } }` | `core::mem::drop(p);`, by its path, so that a function of the program named `drop` is not called (tested, `a_function_or_variable_named_as_a_prelude_value_hides_none_of_it`) |
 | `Move { p }` elsewhere | `p` |
-| `Move` of a part that may hold nothing | `place.take()`; evaluated for nothing: `drop(place.take())` |
+| `Move` of a part that may hold nothing | `place.take()`; evaluated for nothing: `core::mem::drop(place.take())` |
 | a record that holds an owner | no `#[derive(Clone, Copy)]`; its zero is written out, `None` for each owner |
 | `Pointer` | `*mut u8`, as before |
 

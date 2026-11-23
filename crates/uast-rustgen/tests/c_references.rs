@@ -389,8 +389,8 @@ fn an_allocation_of_one_value_is_owned() {
         "fn boxed ( mut x : i32 ) -> i64",
         "let mut p : Box < point > = Box :: new ( point { x : 0i32 , y : 0i64 } ) ;",
         // The value ends where the source released it.
-        "let mut result : i64 = area ( & * p ) ; drop ( p ) ; return result ;",
-        "let mut early : i32 = ( * n ) . wrapping_add ( 1i32 ) ; drop ( n ) ; return early ;",
+        "let mut result : i64 = area ( & * p ) ; core :: mem :: drop ( p ) ; return result ;",
+        "let mut early : i32 = ( * n ) . wrapping_add ( 1i32 ) ; core :: mem :: drop ( n ) ; return early ;",
         "p . x = x ;",
         "move_by ( & mut * p , 2i32 ) ;",
         "area ( & * p )",
@@ -402,12 +402,12 @@ fn an_allocation_of_one_value_is_owned() {
         "fn make ( mut x : i32 ) -> Box < point >",
         "p . y = 1i64 ; return p ; }",
         "let mut made : Box < point > = make ( 4i32 ) ;",
-        "drop ( made ) ;",
+        "core :: mem :: drop ( made ) ;",
         "fn make_moved ( mut x : i32 , mut dx : i32 ) -> Box < point > { let mut p : Box < point > = make ( x ) ;",
-        "kept = kept . wrapping_add ( area ( & * moved ) ) ; drop ( moved ) ;",
+        "kept = kept . wrapping_add ( area ( & * moved ) ) ; core :: mem :: drop ( moved ) ;",
         // A function that ends what it is given takes the owner, and so
         // does one that hands it on to such a function.
-        "fn finish ( mut p : Box < point > ) -> i64 { let mut a : i64 = area ( & * p ) ; drop ( p ) ; return a ; }",
+        "fn finish ( mut p : Box < point > ) -> i64 { let mut a : i64 = area ( & * p ) ; core :: mem :: drop ( p ) ; return a ; }",
         "fn finish_moved ( mut p : Box < point > , mut dx : i32 ) -> i64 { move_by ( & mut * p , dx ) ; return finish ( p ) ; }",
         "let mut last : Box < point > = make ( 2i32 ) ; kept = kept . wrapping_add ( finish_moved ( last , 1i32 ) ) ;",
         // Ended on one path only: its caller may hold it after.
@@ -420,10 +420,10 @@ fn an_allocation_of_one_value_is_owned() {
         "fn maybe_make ( mut x : i32 ) -> Option < Box < point > > { if x < 0i32 { return None ; }",
         "p . y = 2i64 ; return Some ( p ) ; }",
         "let mut perhaps : Option < Box < point > > = maybe_make ( 3i32 ) ; if perhaps . is_some ( ) {",
-        "drop ( perhaps ) ;",
+        "core :: mem :: drop ( perhaps ) ;",
         // A function that ends what it is given when there is something
         // there takes an owner that may hold nothing.
-        "fn discard ( mut p : Option < Box < point > > ) { if ! p . is_some ( ) { return ; } drop ( p ) ; }",
+        "fn discard ( mut p : Option < Box < point > > ) { if ! p . is_some ( ) { return ; } core :: mem :: drop ( p ) ; }",
         "discard ( None ) ;",
         "discard ( Some ( whole ) ) ;",
         // What may hold nothing is lent as a reference that may be null
@@ -464,9 +464,9 @@ fn a_field_that_holds_one_allocation_owns_it() {
         "fn total ( mut h : & holder ) -> i64 { if h . inner . is_none ( ) { return - 1i64 ; } return area ( h . inner . as_deref ( ) )",
         "fn area ( mut p : Option < & point > ) -> i64",
         // Released: taken out and ended, which leaves it holding nothing.
-        "fn empty ( mut h : & mut holder ) { drop ( h . inner . take ( ) ) ; h . inner = None ; }",
+        "fn empty ( mut h : & mut holder ) { core :: mem :: drop ( h . inner . take ( ) ) ; h . inner = None ; }",
         "let mut h : holder = holder { inner : None ,",
-        "drop ( h . inner . take ( ) ) ; return",
+        "core :: mem :: drop ( h . inner . take ( ) ) ; return",
         // Copied whole: the field is an address and the record is `Copy`.
         "# [ derive ( Clone , Copy ) ] pub struct kept { pub inner : * mut u8 }",
         "let mut b : kept = a ;",
@@ -550,7 +550,7 @@ fn an_allocation_of_a_count_of_values_is_a_vec() {
         "let mut v : Vec < i32 > = Vec :: from_iter ( core :: iter :: repeat_n ( 0i32 , ( ( n as u64 ) . wrapping_mul ( 4u64 ) / 4u64 ) as usize ) ) ;",
         "v [ ( i as i64 ) as usize ] = i . wrapping_mul ( i ) ;",
         "sum ( & * v , n as u64 )",
-        "drop ( v ) ; return total ; }",
+        "core :: mem :: drop ( v ) ; return total ; }",
         // The zeroing allocator, and records.
         "let mut ps : Vec < point > = Vec :: from_iter ( core :: iter :: repeat_n ( point { x : 0i32 , y : 0i64 } , ( n . wrapping_mul ( 16u64 ) / 16u64 ) as usize ) ) ;",
         "ps [ 1u64 as usize ] . x = 3i32 ;",

@@ -609,10 +609,14 @@ impl<'a> Lowerer<'a> {
                 statement(S::node("return_expression", children))
             }
             // An owner moved out of its variable for nothing else: its
-            // value ends here.
-            Statement::Evaluate { value } if matches!(value.kind, K::Move { .. }) => statement(
-                call(S::leaf("identifier", "drop"), vec![self.expression(value)?]),
-            ),
+            // value ends here, by the prelude's `drop`, named by its path
+            // so that a function of the program named so is not called.
+            Statement::Evaluate { value } if matches!(value.kind, K::Move { .. }) => {
+                statement(call(
+                    scoped(&["core", "mem", "drop"]),
+                    vec![self.expression(value)?],
+                ))
+            }
             Statement::Evaluate { value } => {
                 let ty = self.type_of(value)?;
                 let value = self.expression(value)?;

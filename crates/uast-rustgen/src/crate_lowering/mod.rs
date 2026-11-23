@@ -41,7 +41,10 @@ const KEYWORDS: &[&str] = &[
 ];
 
 /// A Rust identifier for a source name: raw for keywords, suffixed where a
-/// raw identifier is not allowed.
+/// raw identifier is not allowed, and where it is a value of the prelude
+/// the lowering writes or a pattern may (`Some`, `None`, `Ok`, `Err`),
+/// which a function, variable or field of that name would hide or a
+/// binding of it would match.
 pub fn identifier(name: &str) -> Result<String> {
     let valid = name
         .chars()
@@ -52,7 +55,9 @@ pub fn identifier(name: &str) -> Result<String> {
         bail!("`{name}` is not an identifier Rust can spell");
     }
     Ok(match name {
-        "self" | "Self" | "super" | "crate" | "_" => format!("{name}_"),
+        "self" | "Self" | "super" | "crate" | "_" | "Some" | "None" | "Ok" | "Err" => {
+            format!("{name}_")
+        }
         _ if KEYWORDS.contains(&name) => format!("r#{name}"),
         _ => name.to_string(),
     })
