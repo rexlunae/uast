@@ -1509,11 +1509,19 @@ interface it costs one lookup. Whether every value of a tagged record
 holds its number reads each function once, with the globals bound
 once for all: which parameters fill what they reach is found from one
 reading of each, a parameter passed on waiting for the one it is
-passed to, and what is needed of the parameters reads a function again
-only where what a name it calls needs has grown since, which is at most
-once for each parameter and interface of those it calls, whatever the
-order of the functions (tested,
-`what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions`). The references are inferred once for a program
+passed to, and what is needed of the parameters is found reading the
+functions callees first, in the order a search that follows calls
+leaves them in, a method's callers after the functions that are the
+method for some record: each function is read after every function
+whose needs its reading turns on, but those that call each other, and
+again only where what one of those needs has grown since it was read,
+as in a cycle of calls, so that a function that calls many is read once
+after them all (tested,
+`what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions`,
+`a_function_that_calls_many_is_read_once_after_them`, where `run` lends
+a value to many functions that ask for its number, some directly and
+some along a chain, and a reading of `run` again for each would take
+sixteen times as long for four times as many). The references are inferred once for a program
 (`Program::inferences` counts each time), and once more where
 interfaces are not made: what is found is first closed over the types
 of the variables guarded for it, each type read once, so that what the next inference

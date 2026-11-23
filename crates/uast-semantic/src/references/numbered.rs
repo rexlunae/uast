@@ -258,6 +258,71 @@ impl<'a> Numbered<'a> {
         needed.len() != before
     }
 
+    /// The place of each of `functions` in an order where each comes
+    /// after those whose needs its reading turns on: those it `calls`,
+    /// and for a method of an interface it calls, the functions that are
+    /// that method for some record (`methods` gives each such function's
+    /// methods), but where they call each other, as in a cycle. The order
+    /// a search that follows calls from each function in turn leaves
+    /// them in, each function as the search is done with it.
+    fn callees_first(
+        functions: &[&Function],
+        calls: &[Vec<String>],
+        methods: &HashMap<&str, Vec<(&str, usize)>>,
+    ) -> Vec<usize> {
+        let index: HashMap<&str, usize> = functions
+            .iter()
+            .enumerate()
+            .map(|(at, function)| (function.name.as_str(), at))
+            .collect();
+        let mut implemented: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (function, of) in methods {
+            if let Some(&at) = index.get(function) {
+                for (method, _) in of {
+                    implemented.entry(method).or_default().push(at);
+                }
+            }
+        }
+        let after: Vec<Vec<usize>> = calls
+            .iter()
+            .map(|names| {
+                names
+                    .iter()
+                    .flat_map(|name| {
+                        index
+                            .get(name.as_str())
+                            .into_iter()
+                            .chain(implemented.get(name.as_str()).into_iter().flatten())
+                            .copied()
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut rank = vec![usize::MAX; functions.len()];
+        let mut seen = vec![false; functions.len()];
+        let mut next = 0;
+        for start in 0..functions.len() {
+            if std::mem::replace(&mut seen[start], true) {
+                continue;
+            }
+            let mut stack = vec![(start, 0)];
+            while let Some(top) = stack.last_mut() {
+                let (at, child) = *top;
+                if let Some(&callee) = after[at].get(child) {
+                    top.1 += 1;
+                    if !std::mem::replace(&mut seen[callee], true) {
+                        stack.push((callee, 0));
+                    }
+                } else {
+                    rank[at] = next;
+                    next += 1;
+                    stack.pop();
+                }
+            }
+        }
+        rank
+    }
+
     /// Each name that is lent as an interface where it is not shown to
     /// hold its number, with its function; nothing where each is.
     fn lent(&mut self, body: &Function, direct: &[(String, String)]) -> Vec<Declined> {
@@ -281,12 +346,15 @@ impl<'a> Numbered<'a> {
         // What is needed of a parameter is needed of each parameter
         // passed on to it, and of a method's where it is needed of a
         // function that is the method for some record: until nothing is
-        // added. Each function is read once, and again only where what
-        // a name it calls needs has grown since.
+        // added. The functions are read in an order where each comes
+        // after those whose needs its reading turns on, but where they
+        // call each other: each is read once, and again only where what
+        // a name it calls needs has grown since, as in a cycle of calls.
         let functions: Vec<&Function> = program.functions.iter().chain([body]).collect();
         // The functions that call each name, by their places among
-        // those.
+        // those, and the names each calls.
         let mut callers: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut calls: Vec<Vec<String>> = Vec::with_capacity(functions.len());
         for (at, function) in functions.iter().enumerate() {
             let mut called: HashSet<String> = HashSet::new();
             crate::names::each_statement(&function.body, &mut |statement| {
@@ -300,9 +368,10 @@ impl<'a> Numbered<'a> {
                     });
                 }
             });
-            for name in called {
-                callers.entry(name).or_default().push(at);
+            for name in &called {
+                callers.entry(name.clone()).or_default().push(at);
             }
+            calls.push(called.into_iter().collect());
         }
         // The methods each function is for some record, by the names
         // they are called by, with the number of parameters each takes.
@@ -318,7 +387,9 @@ impl<'a> Numbered<'a> {
                     .push((&method.function, method.parameters.len()));
             }
         }
-        let mut waiting: Vec<usize> = (0..functions.len()).rev().collect();
+        let rank = Self::callees_first(&functions, &calls, &methods);
+        let mut waiting: BTreeSet<(usize, usize)> =
+            (0..functions.len()).map(|at| (rank[at], at)).collect();
         let mut queued = vec![true; functions.len()];
         let mut grown: Vec<String> = numbered.needs.keys().cloned().collect();
         loop {
@@ -345,11 +416,11 @@ impl<'a> Numbered<'a> {
                 }
                 for &caller in callers.get(name.as_str()).into_iter().flatten() {
                     if !std::mem::replace(&mut queued[caller], true) {
-                        waiting.push(caller);
+                        waiting.insert((rank[caller], caller));
                     }
                 }
             }
-            let Some(at) = waiting.pop() else {
+            let Some((_, at)) = waiting.pop_first() else {
                 break;
             };
             queued[at] = false;

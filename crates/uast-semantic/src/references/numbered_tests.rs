@@ -942,6 +942,77 @@ fn what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions(
     );
 }
 
+/// A function that lends a value to many functions whose needs grow,
+/// some directly and some along a chain of others, is read once after
+/// them all, as the functions are read callees first: what is shown for
+/// a program four times as large takes less than eight times as long,
+/// where a reading of the caller again for each callee whose needs grew
+/// would take sixteen. Each size is timed as the least of five runs, the
+/// two sizes in turn, as a pause of the machine lengthens a run and
+/// never shortens one.
+#[test]
+fn a_function_that_calls_many_is_read_once_after_them() {
+    let finding = |program: &Program| {
+        let started = std::time::Instant::now();
+        let found = all_shown(program);
+        let took = started.elapsed();
+        assert_eq!(found, vec![]);
+        took
+    };
+    let (few, many) = (calling_many(250), calling_many(1000));
+    for program in [&few, &many] {
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    }
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(finding(&few));
+        least_many = least_many.min(finding(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "{least_many:?} for 1000 callees, {least_few:?} for 250"
+    );
+}
+
+/// The program of [`shapes`] where `run` lends `q` to each of `count`
+/// functions that lend it as the interface, and to each of a chain of
+/// `count` functions that each pass it on to the next, the last lending
+/// it as the interface.
+fn calling_many(count: usize) -> Program {
+    let mut program = shapes();
+    let asked = || call("ask", vec![lend("r", vec![Projection::Target], READS)]);
+    let mut calls = vec![];
+    for i in 0..count {
+        let next = if i + 1 < count {
+            call(&format!("pass{}", i + 1), vec![name("r")])
+        } else {
+            asked()
+        };
+        program.functions.extend([
+            function(
+                &format!("look{i}"),
+                &[("r", SQUARE_READS)],
+                I32,
+                vec![ret(asked())],
+            ),
+            function(
+                &format!("pass{i}"),
+                &[("r", SQUARE_READS)],
+                I32,
+                vec![ret(next)],
+            ),
+        ]);
+        for callee in [format!("look{i}"), format!("pass{i}")] {
+            calls.push(evaluate(call(
+                &callee,
+                vec![lend("q", vec![], SQUARE_READS)],
+            )));
+        }
+    }
+    body(&mut program, "run").splice(2..2, calls);
+    program
+}
+
 /// The program of [`shapes`] with a chain of `count` functions that
 /// each pass what they are given on to the next, the last lending it as
 /// the interface, and one that each pass it on to the next, the last
