@@ -228,6 +228,33 @@ impl Program {
         None
     }
 
+    /// The offset in bytes of each field of record `id`, in order, and its
+    /// type: [`Program::field_offset`] of each, found in one walk of the
+    /// fields.
+    pub fn field_offsets(&self, id: TypeId) -> Option<Vec<(u64, ValueType)>> {
+        let TypeDefinition::Record {
+            fields,
+            overlapping,
+            ..
+        } = self.definition(id)?
+        else {
+            return None;
+        };
+        let mut offset = 0u64;
+        let mut offsets = Vec::with_capacity(fields.len());
+        for f in fields {
+            let layout = self.layout(f.value_type)?;
+            if *overlapping {
+                offsets.push((0, f.value_type));
+                continue;
+            }
+            offset = offset.checked_next_multiple_of(layout.align)?;
+            offsets.push((offset, f.value_type));
+            offset = offset.checked_add(layout.size)?;
+        }
+        Some(offsets)
+    }
+
     /// The layout of `ty`, following at most `depth` type definitions, so a type
     /// that contains itself has none.
     fn layout_within(&self, ty: ValueType, depth: usize) -> Option<Layout> {

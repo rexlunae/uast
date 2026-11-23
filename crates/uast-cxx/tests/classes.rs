@@ -442,6 +442,72 @@ fn many_classes_spelled_alike_are_named_in_time_near_linear_in_them() {
     );
 }
 
+/// An object of a class that implements an interface is copied field by
+/// field in time linear in its fields: the offset of each is found once
+/// for the record, not walked to from the first field for each copy.
+/// With a class of 500 and of 2000 members, copied in sixteen places,
+/// half where a copy is made and half where one is assigned, lowering
+/// four times as many takes less than eight times as long, where a walk
+/// for each field would take sixteen. Each size is timed as the least of
+/// three runs, the two sizes in turn.
+#[test]
+fn an_object_with_many_members_is_copied_in_time_linear_in_them() {
+    let source = |count: usize| {
+        let members: Vec<String> = (0..count).map(|i| format!("m{i}")).collect();
+        let source = format!(
+            "struct Shape {{ virtual int area() const = 0; }};\n\
+             struct Wide : Shape {{\n int {};\n \
+             Wide(int v) {{ {} }}\n \
+             int area() const override {{ return m0 + m{}; }}\n}};\n\
+             static int measure(const Shape& s) {{ return s.area(); }}\n\
+             int main() {{\n Wide a(1);\n Wide c(2);\n{}\n return measure(a) + measure(c);\n}}\n",
+            members.join(", "),
+            members
+                .iter()
+                .map(|m| format!("{m} = v;"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            count - 1,
+            (0..8)
+                .map(|i| format!(" Wide b{i} = c;\n c = b{i};"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        (count, source)
+    };
+    let lowering = |(count, source): &(usize, String)| {
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source.clone())]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let took = started.elapsed();
+        let fields = lowered.program.types.iter().find_map(|d| match d {
+            uast_semantic::TypeDefinition::Record { name, fields, .. } if name == "Wide" => {
+                Some(fields.len())
+            }
+            _ => None,
+        });
+        // The members, and the number of the class.
+        assert_eq!(fields, Some(count + 1));
+        took
+    };
+    let (few, many) = (source(500), source(2000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "2000 members took {least_many:?}, 500 {least_few:?}"
+    );
+}
+
 /// `main` is given a name nothing else the program binds has: not that
 /// of a global.
 #[test]

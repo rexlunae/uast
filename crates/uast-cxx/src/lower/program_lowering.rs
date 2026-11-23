@@ -14,6 +14,10 @@ type Result<T> = std::result::Result<T, LowerError>;
 /// unit and definition and with why, shared with the lowering's caller.
 pub(crate) type Declining = std::rc::Rc<std::cell::RefCell<Vec<((usize, EntityId), String)>>>;
 
+/// The fields of a record, each by its name, with its offset in bytes
+/// and its type, in order.
+pub(crate) type RecordFields = Rc<[(String, u64, ValueType)]>;
+
 /// The program being lowered: the functions lowered so far, those called
 /// and still to lower, and the types and globals they use.
 ///
@@ -118,6 +122,9 @@ pub(crate) struct ProgramLowering<'s> {
     /// by its unit and definition, with its record, the interface and
     /// the field its tag is in.
     pub(crate) implementing: BTreeMap<(usize, EntityId), super::implementing::Implementing>,
+    /// The fields of each record an object is copied as field by field,
+    /// each with its offset and type, found once for every copy.
+    pub(crate) record_fields: HashMap<uast_semantic::TypeId, RecordFields>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -162,6 +169,7 @@ impl<'s> ProgramLowering<'s> {
             type_names: HashSet::new(),
             type_numbers: HashMap::new(),
             implementing: BTreeMap::new(),
+            record_fields: HashMap::new(),
             function_names: HashMap::new(),
         }
     }

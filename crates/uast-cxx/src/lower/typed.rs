@@ -115,14 +115,17 @@ impl ProgramLowering<'_> {
             span: Span::EMPTY,
         });
         let record = ValueType::Aggregate(id);
+        // The fields and their offsets are in the same order.
         let same = self
             .program
             .layout(record)
             .is_some_and(|l| l.size == layout.size)
-            && offsets.iter().all(|(field, bits)| {
-                self.program
-                    .field_offset(id, field)
-                    .is_some_and(|(offset, _)| offset * 8 == *bits)
+            && self.program.field_offsets(id).is_some_and(|found| {
+                found.len() == offsets.len()
+                    && found
+                        .iter()
+                        .zip(&offsets)
+                        .all(|((offset, _), (_, bits))| offset * 8 == *bits)
             });
         if !same {
             self.program.types.pop();
@@ -254,6 +257,27 @@ impl ProgramLowering<'_> {
             span: Span::EMPTY,
         });
         Some(ValueType::Aggregate(id))
+    }
+
+    /// The fields of the record `id`, each with its offset and type,
+    /// found in one walk of them the first time they are asked for.
+    pub(crate) fn record_fields(
+        &mut self,
+        id: uast_semantic::TypeId,
+    ) -> Option<super::program_lowering::RecordFields> {
+        if let Some(fields) = self.record_fields.get(&id) {
+            return Some(fields.clone());
+        }
+        let Some(TypeDefinition::Record { fields, .. }) = self.program.definition(id) else {
+            return None;
+        };
+        let found: super::program_lowering::RecordFields = fields
+            .iter()
+            .zip(self.program.field_offsets(id)?)
+            .map(|(field, (offset, ty))| (field.name.clone(), offset, ty))
+            .collect();
+        self.record_fields.insert(id, found.clone());
+        Some(found)
     }
 
     /// Whether the class `def` is kept as a record that implements the

@@ -632,11 +632,10 @@ impl Body<'_, '_> {
             .get(&(self.p.unit, def))
             .map(|i| (i.record, i.field.clone()))
             .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
-        let Some(uast_semantic::TypeDefinition::Record { fields, .. }) =
-            self.p.program.definition(record).cloned()
-        else {
-            return Err(LowerError::at(at, "a class kept as no record"));
-        };
+        let fields = self
+            .p
+            .record_fields(record)
+            .ok_or_else(|| LowerError::at(at, "a class kept as no record with a layout"))?;
         let to = self.temporary();
         let from = self.temporary();
         out.push(Statement::Let {
@@ -651,12 +650,7 @@ impl Body<'_, '_> {
             value: source,
             span: Span::EMPTY,
         });
-        for field in fields.iter().filter(|f| f.name != tag) {
-            let (offset, ty) = self
-                .p
-                .program
-                .field_offset(record, &field.name)
-                .ok_or_else(|| LowerError::at(at, "a field with no offset"))?;
+        for &(_, offset, ty) in fields.iter().filter(|(field, _, _)| *field != tag) {
             // A `bool` in memory is a byte, 0 or 1, and is copied as
             // that byte, as it is read and written everywhere else.
             let ty = if ty == ValueType::Boolean {
