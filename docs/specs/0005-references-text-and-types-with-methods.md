@@ -1355,10 +1355,16 @@ take an address, so a value lent as it is passed as one, and so is what
 each function that is its method for one of its records is given
 first. A parameter given an address takes one at each call of its
 function, and gives one wherever the function passes it, or a part of
-what it reaches, on, or returns it; a function whose result is an
-address takes one in each value it returns, and gives one wherever its
-result is passed on; a reference a function binds is what it is bound
-to. Where such an address is of a variable or a global, the numbers of
+what it reaches, on, or returns it; a function whose result is a
+reference or an address, and no other, takes one in each value it
+returns, and gives one wherever its result is passed on; a reference a
+function binds is what it is bound to. An address is followed through
+the arithmetic of addresses and through numbers it is converted to and
+back from, and no further: a number, such as one made of null tests of
+two parameters, is no address, and gives none to either (tested,
+`a_number_made_of_null_tests_is_no_address` and
+`an_interface_not_made_leaves_made_one_whose_object_a_null_test_reads`).
+Where such an address is of a variable or a global, the numbers of
 the records it holds or reaches are reached as bytes, and their
 interfaces are left out; where it is lent as an interface, or given
 where a method of one is, so is that interface. Each interface so left

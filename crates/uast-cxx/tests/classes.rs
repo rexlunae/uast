@@ -2331,6 +2331,60 @@ fn an_interface_not_made_leaves_made_one_no_address_reaches() {
     );
 }
 
+/// Two interfaces, an object of a class of each passed by its address
+/// to one function, which lends the first's as the first where it is
+/// not null and gives whether either is: the first is not made, since
+/// an object lent as it is made by a conditional, and where it is not
+/// made the function's first parameter takes an address. What the
+/// function gives is a number, made of null tests of both, which no
+/// address is: so its second parameter takes none, and the second
+/// interface is made. The references are inferred twice, and the
+/// program does what it did.
+#[test]
+fn an_interface_not_made_leaves_made_one_whose_object_a_null_test_reads() {
+    let source = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct A : I1 { int n; A(int v) : n(v) {} int f() const override { return n; } };\n\
+         struct B : I2 { int k; B() : k(2) {} int g() const override { return k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int pick() { return 0; }\n\
+         static int both(const A* a, const B* b) { int r = 0; if (a) r = use1(*a); \
+         return r + ((a != nullptr) | (b != nullptr)); }\n\
+         int main() { A a(1); B b; \
+         return use1(pick() > 1 ? A(1) : A(10)) + both(&a, &b) + use2(b) - 14; }\n";
+    let expected = built("interface_apart_tested", source);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<Reason> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| f.reason)
+        .collect();
+    assert_eq!(reported, [Reason::Unnumbered], "{fallbacks:?}");
+    program.check().expect("checks with references");
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_apart_tested");
+    assert_eq!(status, expected, "{main}");
+    has(
+        &main,
+        &[
+            "pub trait I2 { fn g ( & self ) -> i32 ; }",
+            "impl I2 for B {",
+            "fn use2 ( mut s__1 : & dyn I2 ) -> i32",
+            "unsafe fn virtual_I1_f (",
+        ],
+    );
+    assert!(!main.contains("dyn I1"), "{main}");
+}
+
 /// Three interfaces, each with a class that holds an object of a class
 /// of the next, as `interface_cascade.cc` has, where an object of the
 /// second's class is lent as it by a function that takes a reference to

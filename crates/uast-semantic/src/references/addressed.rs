@@ -13,9 +13,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// a method of it for one of its records is given one first. A
 /// parameter given an address takes one at each call of its function,
 /// and gives one wherever its function passes it, or a part of what it
-/// reaches, on, or returns it; a function whose result is an address
-/// gives one in each value it returns, and wherever its result is passed
-/// on. Where such an address is of a variable or a global, its bytes are
+/// reaches, on, or returns it; a function whose result is a reference
+/// or an address gives one in each value it returns, and wherever its
+/// result is passed on, and one whose result is anything else, such as
+/// a number made of null tests of addresses, gives none ([`Origin`]).
+/// Where such an address is of a variable or a global, its bytes are
 /// reached at it, and the number of each record it holds or reaches
 /// among them, so that their interfaces are not made either; where it is
 /// lent as an interface, or given where a method of one is, that
@@ -402,9 +404,15 @@ impl<'e> Addressed<'e> {
         }
     }
 
-    /// Holds the result of the function at `at` to be an address.
+    /// Holds the result of the function at `at` to be an address, where
+    /// it is a reference or one already: a function that gives anything
+    /// else gives no address.
     fn give(&mut self, at: usize) {
-        if self.giving.insert(at) {
+        if matches!(
+            self.enclosed.read()[at].0.return_type,
+            ValueType::Reference(_) | ValueType::Pointer
+        ) && self.giving.insert(at)
+        {
             self.gives.push(at);
         }
     }

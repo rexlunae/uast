@@ -1078,6 +1078,186 @@ fn a_method_many_call_and_many_records_implement_is_one_step_of_the_order() {
     );
 }
 
+/// What [`Numbered::shown`] gives of `program`, which checks, where
+/// `interface` is not made for `name`, a variable of `function`: the
+/// interfaces not made with it, besides those of what is found.
+fn left_with(program: &Program, function: &str, name: &str, interface: TypeId) -> Vec<Declined> {
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let made = Dispatch::made(program, &program.claims, &[]);
+    let declined = Numbered::declined(
+        function,
+        name,
+        FallbackReason::Unnumbered,
+        BTreeSet::from([interface]),
+    );
+    Declined::merged(Numbered::shown(
+        program,
+        &program.claims,
+        made,
+        &[],
+        vec![declined],
+    ))
+    .into_iter()
+    .filter(|d| d.fallback.reason == FallbackReason::InterfaceReached)
+    .collect()
+}
+
+/// The interfaces `one` and `two`, implemented by the records `a` and
+/// `b`, whose numbers `run` writes before it lends one of each to
+/// `both`, which lends its `a` as `one` and gives whether either is
+/// null, and `b` as `two`.
+fn tested() -> Program {
+    let one = ValueType::Aggregate(TypeId(0));
+    let two = ValueType::Aggregate(TypeId(1));
+    let (a, b) = (
+        ValueType::Aggregate(TypeId(2)),
+        ValueType::Aggregate(TypeId(3)),
+    );
+    let reads_one = ValueType::Reference(TypeId(4));
+    let reads_two = ValueType::Reference(TypeId(5));
+    let reads_a = ValueType::Reference(TypeId(6));
+    let reads_b = ValueType::Reference(TypeId(7));
+    let maybe_a = ValueType::Reference(TypeId(8));
+    let maybe_b = ValueType::Reference(TypeId(9));
+    let maybe = |target: ValueType| TypeDefinition::Access {
+        target,
+        hold: Hold::Borrowed { mutable: false },
+        nullable: true,
+    };
+    let interface = |n: &str, method: &str, reads: ValueType| TypeDefinition::Interface {
+        name: n.into(),
+        methods: vec![InterfaceMethod {
+            name: method.into(),
+            function: format!("{n}_{method}"),
+            parameters: parameters(&[("s", reads)]),
+            return_type: I32,
+        }],
+        span: Span::EMPTY,
+    };
+    // Whether `value`, a reference that may be null, is not, as a
+    // number.
+    let not_null = |value: Expression, maybe: ValueType| {
+        e(K::Convert {
+            to: I32,
+            value: Box::new(e(K::Binary {
+                op: BinaryOp::NotEqual,
+                left: Box::new(value),
+                right: Box::new(e(K::Zero(maybe))),
+            })),
+        })
+    };
+    let mut program = Program {
+        types: vec![
+            interface("one", "f", reads_one),
+            interface("two", "g", reads_two),
+            record("a", &[("tag__", U64), ("n", I32)], false),
+            record("b", &[("tag__", U64), ("k", I32)], false),
+            access(one, false),
+            access(two, false),
+            access(a, false),
+            access(b, false),
+            maybe(a),
+            maybe(b),
+        ],
+        functions: vec![
+            function("a_f", &[("q", reads_a)], I32, vec![ret(reached("q", "n"))]),
+            function("b_g", &[("q", reads_b)], I32, vec![ret(reached("q", "k"))]),
+            function(
+                "both",
+                &[("x", reads_a), ("y", maybe_b)],
+                I32,
+                vec![
+                    bind(
+                        "r",
+                        I32,
+                        call(
+                            "one_f",
+                            vec![lend("x", vec![Projection::Target], reads_one)],
+                        ),
+                    ),
+                    ret(e(K::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(name("r")),
+                        right: Box::new(e(K::Binary {
+                            op: BinaryOp::BitOr,
+                            left: Box::new(not_null(
+                                e(K::Convert {
+                                    to: maybe_a,
+                                    value: Box::new(name("x")),
+                                }),
+                                maybe_a,
+                            )),
+                            right: Box::new(not_null(name("y"), maybe_b)),
+                        })),
+                    })),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("a", a, e(K::Zero(a))),
+                    set("a", vec![field("tag__")], fixed(1, U64)),
+                    bind("b", b, e(K::Zero(b))),
+                    set("b", vec![field("tag__")], fixed(2, U64)),
+                    ret(e(K::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(call(
+                            "both",
+                            vec![
+                                lend("a", vec![], reads_a),
+                                e(K::Convert {
+                                    to: maybe_b,
+                                    value: Box::new(lend("b", vec![], reads_b)),
+                                }),
+                            ],
+                        )),
+                        right: Box::new(call("two_g", vec![lend("b", vec![], reads_two)])),
+                    })),
+                ],
+            ),
+        ],
+        implementations: vec![
+            Implementation {
+                interface: TypeId(0),
+                of: TypeId(2),
+                functions: vec!["a_f".into()],
+            },
+            Implementation {
+                interface: TypeId(1),
+                of: TypeId(3),
+                functions: vec!["b_g".into()],
+            },
+        ],
+        ..Program::default()
+    };
+    for (record, interface, tag) in [(2, 0, 1), (3, 1, 2)] {
+        program.claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(interface),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    program
+}
+
+/// Where `one` is not made, its methods take an address, so `both`'s
+/// `x`, which it lends as `one`, takes one. What `both` gives is a
+/// number, made of null tests of `x` and of `y`, which no address is:
+/// so `y` takes none, no address reaches `run`'s `b`, and `two` is
+/// made. A number that both null tests and pointer arithmetic are
+/// written in is followed only where it is the address.
+#[test]
+fn a_number_made_of_null_tests_is_no_address() {
+    let program = tested();
+    assert_eq!(all_shown(&program), vec![]);
+    assert_eq!(left_with(&program, "run", "a", TypeId(0)), vec![]);
+}
+
 /// The program of [`shapes`] with `count` more records that hold their
 /// numbers and implement the interface, each with its own function for
 /// the method, and `count` functions that each call the method on the
