@@ -2080,7 +2080,7 @@ fn the_parts_of_a_run_of_records_of_many_fields_are_reached_in_time_near_linear_
 /// a variable of the record, is reached field by field in time near
 /// linear in its fields: the field a store or a set reaches is found in
 /// an index of the record's fields by its name, made once, not by a scan
-/// from the first field for each. With 500 and with 2000 fields, making
+/// from the first field for each. With 1000 and with 4000 fields, making
 /// the references of four times as many takes less than eight times as
 /// long, where a scan for each would take sixteen. Each size is timed as
 /// the least of three runs, the two sizes in turn.
@@ -2165,7 +2165,7 @@ fn the_fields_of_a_record_of_many_addresses_are_found_in_time_near_linear_in_the
     }
     assert!(
         least_many < least_few * 8,
-        "2000 fields took {least_many:?}, 500 {least_few:?}"
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
     );
 }
 
@@ -2176,7 +2176,7 @@ fn the_fields_of_a_record_of_many_addresses_are_found_in_time_near_linear_in_the
 /// are found in an index of the record's fields by name, and whether
 /// another reference to the variable fell in one set of those that
 /// fell, not by a scan from the first field, or of every other, for
-/// each. With 500 and with 2000 fields, making the references of four
+/// each. With 1000 and with 4000 fields, making the references of four
 /// times as many takes less than eight times as long, where a scan for
 /// each would take sixteen. Each size is timed as the least of three
 /// runs, the two sizes in turn.
@@ -2234,6 +2234,6 @@ fn the_fields_of_a_record_of_many_fields_lent_by_name_are_found_in_time_near_lin
     }
     assert!(
         least_many < least_few * 8,
-        "2000 fields took {least_many:?}, 500 {least_few:?}"
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
     );
 }
