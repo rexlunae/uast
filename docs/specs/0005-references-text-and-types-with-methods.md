@@ -1623,13 +1623,14 @@ many records implement in less than eight times as many steps, where a
 step from each caller to each function that is the method would make
 sixteen times as many). The references are inferred once for a program
 (`Program::inferences` counts each time), and once more where
-interfaces are not made: what is found is first closed over the types
-of the variables guarded for it, each type read once, so that what the next inference
-leaves the values of those interfaces is what was left out already, and
-it finds none of them. It finds more only where a value reaches the
-record of an interface left out by an address that its type does not
-state (one converted from another type's), and each such step costs one
-inference more; there is no cap. A program that does not check with
+interfaces are not made: what is found is first closed over what an
+address the next inference makes without them reaches
+(`references::Addressed`, above), each interface, name, parameter and
+function read once, so that the next inference finds none of them
+again. It finds more only where an address is made of what the
+closure does not follow (a reference read out of a record, an array or
+memory, or given by a call through an address), and each such step
+costs one inference more; there is no cap. A program that does not check with
 its interfaces is inferred once more without those its faults are found
 in, and once more without any where that does not check either; its
 faults are read once. Fields made owners that the program's uses or its
