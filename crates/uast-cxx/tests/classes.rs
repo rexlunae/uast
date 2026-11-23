@@ -2016,7 +2016,10 @@ fn an_interface_base_is_copied_from_an_object_in_braces() {
 /// arguments, a conversion function of another class, leaves the class
 /// as bytes, with the lowering's own dispatch, and the lowering says so:
 /// the base is then made as it is without the classes kept, by the
-/// conversion. The rest of the program keeps its classes.
+/// conversion. A class that holds it as a member is left as bytes with
+/// it, and one that holds an array of those too, and the lowering says
+/// so of each, after the class it is for; the rest of the program keeps
+/// its classes.
 #[test]
 fn an_interface_base_made_by_a_conversion_leaves_the_class_bytes() {
     let (main, reports) = translated(
@@ -2028,20 +2031,33 @@ fn an_interface_base_made_by_a_conversion_leaves_the_class_bytes() {
          struct Square : Shape {\n    int side;\n    Square(int s) : side(s) {}\n\
          \x20   Square(const Other& o) : Shape(o), side(1) {}\n\
          \x20   int area() const override { return side; }\n};\n\
+         struct Box {\n    Square s;\n    int k;\n    Box() : s(1), k(1) {}\n\
+         \x20   Box(int v) : s(v), k(v) {}\n    int get() const { return k; }\n};\n\
+         struct Tray {\n    Box b[2];\n    int n;\n    Tray(int v) : n(v) {}\n};\n\
          struct Pair { int a; int b; };\n\
          static int sum(const Pair& p) { return p.a + p.b; }\n\
+         static int total(const Box& b) { return b.get() + b.k; }\n\
+         static int count(const Tray& t) { return t.n + t.b[1].k; }\n\
          int main() { Square a(3); Other o{&a}; Square b(o); Pair p{1, 2}; \
-         return b.area() + asked + sum(p) - 3; }\n",
+         Box x(2); Tray y(3); \
+         return b.area() + asked + sum(p) + total(x) + count(y) - 3; }\n",
     );
     assert_eq!(
-        reports.first().map(String::as_str),
+        reports.get(..3),
         Some(
-            "`Square` stays bytes: its base `Shape`, stated as an interface, is initialized \
-             from what is no object of it, by a conversion that runs where the base is made"
+            &[
+                "`Square` stays bytes: its base `Shape`, stated as an interface, is initialized \
+                 from what is no object of it, by a conversion that runs where the base is made"
+                    .to_string(),
+                "`Box` stays bytes: it holds `Square`, which stays bytes".to_string(),
+                "`Tray` stays bytes: it holds `Box`, which stays bytes".to_string(),
+            ][..]
         ),
         "{reports:?}"
     );
     assert!(!main.contains("pub struct Square"), "{main}");
+    assert!(!main.contains("pub struct Box"), "{main}");
+    assert!(!main.contains("pub struct Tray"), "{main}");
     has(
         &main,
         &["pub struct Pair {", "fn sum ( mut p__1 : & Pair ) -> i32"],

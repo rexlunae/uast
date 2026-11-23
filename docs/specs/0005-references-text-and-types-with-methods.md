@@ -1453,7 +1453,10 @@ else (a conversion function of another class) leaves the class as
 bytes, with the lowering's own dispatch, as a class that is no record
 is: the lowering finds it, states it with why in `Lowered::declined`,
 and lowers the program again with that class not kept, so that its
-base is made as it is without the classes kept (tested,
+base is made as it is without the classes kept; and each class kept
+as a record before it that holds it, as a member or as the elements of
+an array, at any depth, is left as bytes with it and stated there too,
+after it, as holding what it holds that stays bytes (tested,
 `an_interface_base_made_by_a_conversion_leaves_the_class_bytes`). `Claims::targets` says a pointer or reference to the base
 reaches the interface; the lowering's dispatcher for each virtual
 function of the base is stated as a dispatcher of the interface, and

@@ -114,12 +114,19 @@ pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError
     // as bytes, or ends.
     let mut unkept = HashSet::new();
     let mut declined = vec![];
-    let mut lowered = loop {
+    // The classes the first lowering keeps, where none is left as bytes:
+    // those that could be kept.
+    let mut first_kept = None;
+    let (mut lowered, holding) = loop {
         let mut lowering = ProgramLowering::new(vec![&mut *sema]);
         lowering.typed = true;
         lowering.unkept = unkept.clone();
+        lowering.first_kept = first_kept.clone().unwrap_or_default();
         let declining = std::rc::Rc::clone(&lowering.declining);
+        let kept = std::rc::Rc::clone(&lowering.kept);
+        let holding = std::rc::Rc::clone(&lowering.holding_bytes);
         let ran = lowering.run(entry);
+        first_kept.get_or_insert_with(|| std::rc::Rc::new(kept.take()));
         let mut more = false;
         for (class, why) in declining.take() {
             if unkept.insert(class) {
@@ -128,9 +135,12 @@ pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError
             }
         }
         if !more {
-            break ran?;
+            break (ran?, holding.take());
         }
     };
+    // Each class left as bytes because it holds one that is, in the
+    // last lowering, after those left so for themselves.
+    declined.extend(holding.into_iter().map(|(_, why)| why));
     lowered.declined = declined;
     // Each address taken where it is used has a name, which
     // `infer_references` follows.

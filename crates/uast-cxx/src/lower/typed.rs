@@ -45,6 +45,9 @@ impl ProgramLowering<'_> {
         }
         let made = self.make_record(t, def);
         self.records.insert(key, made);
+        if made.is_some() {
+            self.kept.borrow_mut().insert(key);
+        }
         made
     }
 
@@ -78,7 +81,10 @@ impl ProgramLowering<'_> {
             }
             let ctx = self.sema.context_of(m);
             let ty = self.sema.resolve_type(&f.ty, &ctx);
-            let value_type = self.part(ty)?;
+            let Some(value_type) = self.part(ty) else {
+                self.holds_bytes(t, def, ty);
+                return None;
+            };
             offsets.push((name.clone(), *layout.fields.get(&m)?));
             fields.push(Field { name, value_type });
         }
@@ -144,6 +150,34 @@ impl ProgramLowering<'_> {
             );
         }
         Some(record)
+    }
+
+    /// Says why the class `t`, `def`, is left as bytes where it was kept
+    /// as a record in the first lowering and its member of type `ty` is
+    /// no part of a record now: that member is, or is an array of, a
+    /// class that is left as bytes, which nothing else of the class
+    /// changes between the lowerings.
+    fn holds_bytes(&mut self, t: TypeId, def: EntityId, ty: TypeId) {
+        if !self.first_kept.contains(&(self.unit, def)) {
+            return;
+        }
+        let mut held = ty;
+        loop {
+            let canonical = self.sema.canonical(held);
+            held = self.sema.unqualified(canonical);
+            let Type::ConstantArray { element, .. } = self.sema.ty(held).clone() else {
+                break;
+            };
+            held = element;
+        }
+        let why = format!(
+            "`{}` stays bytes: it holds `{}`, which stays bytes",
+            self.sema.spelling(t),
+            self.sema.spelling(held),
+        );
+        self.holding_bytes
+            .borrow_mut()
+            .push(((self.unit, def), why));
     }
 
     /// The name of the type `t`, spelled as an identifier, that no

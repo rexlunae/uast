@@ -112,6 +112,17 @@ pub(crate) struct ProgramLowering<'s> {
     /// the caller, which reads it however the lowering ends and lowers
     /// again with them not kept.
     pub(crate) declining: Declining,
+    /// The classes this lowering keeps as records, by unit and
+    /// definition: shared with the caller, which reads those of the
+    /// first lowering, where no class is left as bytes for another.
+    pub(crate) kept: Rc<std::cell::RefCell<HashSet<(usize, EntityId)>>>,
+    /// The classes the first lowering kept as records
+    /// ([`kept`](Self::kept)): those that could be kept.
+    pub(crate) first_kept: Rc<HashSet<(usize, EntityId)>>,
+    /// The classes kept as records in the first lowering that this one
+    /// leaves as bytes because they hold, in a member or an array, a
+    /// class left as bytes, each with why: shared with the caller.
+    pub(crate) holding_bytes: Declining,
     /// The names of the program's records and interfaces.
     pub(crate) type_names: HashSet<String>,
     /// For each spelling of a class as an identifier, the number put
@@ -173,6 +184,9 @@ impl<'s> ProgramLowering<'s> {
             interfaces: HashMap::new(),
             unkept: HashSet::new(),
             declining: Default::default(),
+            kept: Default::default(),
+            first_kept: Default::default(),
+            holding_bytes: Default::default(),
             type_names: HashSet::new(),
             type_numbers: HashMap::new(),
             implementing: BTreeMap::new(),
