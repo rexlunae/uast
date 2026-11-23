@@ -2671,3 +2671,229 @@ fn a_function_among_many_that_measures_its_text_often_is_inferred_in_time_near_l
         COUNT / 4
     );
 }
+
+/// The holder of [`with_a_holder`], held `depth` records down in a global
+/// of the first: what holds it lives for the whole run.
+fn with_a_holder_in_a_global(depth: u32) -> Program {
+    let mut program = with_a_holder(vec![
+        bind(
+            "r",
+            I32,
+            load(
+                I32,
+                e(ExpressionKind::Field {
+                    value: Box::new(name("a")),
+                    field: "inner".into(),
+                }),
+            ),
+        ),
+        evaluate(call(
+            "dispose",
+            vec![e(ExpressionKind::Field {
+                value: Box::new(name("a")),
+                field: "inner".into(),
+            })],
+        )),
+        ret(name("r")),
+    ]);
+    for i in 0..depth {
+        program.types.push(TypeDefinition::Record {
+            name: format!("n{i}"),
+            fields: vec![Field {
+                name: "inner".into(),
+                value_type: ValueType::Aggregate(TypeId(if i + 1 < depth { i + 2 } else { 0 })),
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let outer = ValueType::Aggregate(TypeId(1));
+    program.globals.push(Global {
+        name: "kept".into(),
+        value_type: outer,
+        value: e(ExpressionKind::Zero(outer)),
+        span: Span::EMPTY,
+        constant: false,
+    });
+    program
+}
+
+/// A field does not own what it holds where its record is held, however
+/// deep, by a global, which lives for the whole run: two records down or
+/// a hundred, where only sixty-four were looked at and the field owned.
+#[test]
+fn a_field_of_a_record_held_deep_in_a_global_does_not_own() {
+    for depth in [2, 100] {
+        let mut program = with_a_holder_in_a_global(depth);
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{depth} checks: {e:?}"));
+        let fallbacks = program.infer_references();
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{depth} checks after: {e:?}"));
+        assert_eq!(inner_type(&program), POINTER, "{depth}");
+        assert_eq!(
+            fallbacks,
+            vec![Fallback {
+                function: "holder".into(),
+                name: "inner".into(),
+                reason: FallbackReason::Copied,
+            }],
+            "{depth}"
+        );
+    }
+}
+
+/// A record of `count` fields, each claimed to own a number, beside
+/// `count` globals and `count` functions called from outside the program,
+/// none of which holds the record.
+fn fields_claimed(count: usize) -> (Program, Claims) {
+    let mut claims = Claims::default();
+    let record = TypeId(0);
+    for at in 0..count {
+        claims
+            .fields
+            .entry(record)
+            .or_default()
+            .insert(format!("f{at}"), I32);
+        claims.exported.insert(format!("outside{at}"));
+    }
+    let program = Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|at| Field {
+                    name: format!("f{at}"),
+                    value_type: POINTER,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        globals: (0..count)
+            .map(|at| Global {
+                name: format!("g{at}"),
+                value_type: I32,
+                value: int(at as i64, 32),
+                span: Span::EMPTY,
+                constant: false,
+            })
+            .collect(),
+        functions: (0..count)
+            .map(|at| {
+                function(
+                    &format!("outside{at}"),
+                    &[("x", I32)],
+                    I32,
+                    vec![ret(name("x"))],
+                )
+            })
+            .collect(),
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Whether each of many fields claimed to own what it holds may, as far
+/// as its record goes, is found in time near linear in them, beside as
+/// many globals and functions called from outside the program: what is
+/// in the globals and in what those functions take is found once for all
+/// the fields, where each field scanned every global, every function and
+/// every type for its record. Four times as many take less than eight
+/// times as long, where they took eighteen.
+#[test]
+fn many_fields_claimed_to_own_are_weighed_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        took
+    };
+    let (few, many) = (fields_claimed(COUNT / 4), fields_claimed(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} claimed fields took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// A record of `count` fields, each claimed to own a number, and a
+/// function that copies one whole `count` times.
+fn fields_copied(count: usize) -> (Program, Claims) {
+    let mut claims = Claims::default();
+    let record = TypeId(0);
+    for at in 0..count {
+        claims
+            .fields
+            .entry(record)
+            .or_default()
+            .insert(format!("f{at}"), I32);
+    }
+    let whole = ValueType::Aggregate(record);
+    let mut body: Vec<Statement> = (0..count)
+        .map(|at| bind(&format!("v{at}"), whole, name("p")))
+        .collect();
+    body.push(ret(int(0, 32)));
+    let program = Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|at| Field {
+                    name: format!("f{at}"),
+                    value_type: POINTER,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![function("copies", &[("p", whole)], I32, body)],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Many fields claimed to own what they hold, in a record copied whole
+/// many times, fall in time near linear in them: the fields of a record
+/// copied once fall once, where each copy scanned every field and gave
+/// each again. Four times as many fields, copied four times as often,
+/// take less than eight times as long, where they took twenty-two.
+#[test]
+fn many_fields_claimed_to_own_copied_often_are_weighed_in_time_near_linear_in_them() {
+    const COUNT: usize = 2000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks.len(), claims.fields[&TypeId(0)].len());
+        assert!(
+            fallbacks
+                .iter()
+                .all(|f| f.function == "r" && f.reason == FallbackReason::Copied),
+            "{fallbacks:?}"
+        );
+        took
+    };
+    let (few, many) = (fields_copied(COUNT / 4), fields_copied(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} claimed fields copied {COUNT} times took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}

@@ -456,8 +456,9 @@ The record must be one the program reaches only as a record:
 
 - its fields do not overlap, and it is in no record whose fields do
   (`Overlapping`);
-- no variable that lives for the whole run holds one, and no function in
-  `Claims::exported` takes, returns or reaches one (`Copied`);
+- no variable that lives for the whole run holds one, at any depth, and
+  no function in `Claims::exported` takes, returns or reaches one
+  (`Copied`);
 - the program never reads a value that holds one whole: binding,
   assigning, passing or returning a copy of it would make a second holder
   of what the field owns. Nor does it take the address of a variable that
@@ -509,6 +510,27 @@ The field's type becomes the owned access that may be null. `Move` of
 the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
+
+What is in the records whose fields overlap, in the globals and in what
+the functions in `Claims::exported` take, return or reach is found once
+for all the fields claimed, at any depth, where each field scanned every
+type, every global and every function for its record, and looked no
+deeper than sixty-four records; each field's type is found by its name,
+and each target's layout, once for the reading. A value copied makes the
+fields of the records in it fall once, and a record whose fields fell so
+is not walked into again; a field that falls again keeps the reason it
+first fell for, and a called function is found by its name in the names
+read of the program once, where each call scanned the functions (tested,
+`tests/references.rs`,
+`a_field_of_a_record_held_deep_in_a_global_does_not_own`, a record a
+hundred records down in a global, where the field owned;
+`many_fields_claimed_to_own_are_weighed_in_time_near_linear_in_them`,
+four times as many fields beside four times as many globals and
+exported functions in less than eight times as long, where they took
+eighteen;
+`many_fields_claimed_to_own_copied_often_are_weighed_in_time_near_linear_in_them`,
+four times as many fields in a record copied four times as often, in
+less than eight times as long, where they took twenty-two).
 
 ### 2.4 Views (tranche 3, implemented)
 
