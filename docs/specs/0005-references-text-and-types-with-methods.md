@@ -1541,7 +1541,13 @@ that object's class's constant, as the holder's constructor gives it, and
 an assignment leaves those of what is assigned to (tested,
 `interface_held.cc`, with a member and an array of two, where the copy 8
 bytes at a time read and wrote the number of what was held, and left the
-interface written out). An array indexed by a number in the source is
+interface written out). The assignment of a class kept as a record that
+is written out member by member, where a member has an assignment of
+its own, assigns an array of such objects it holds so too, element by
+element into each, the number of each left as it is (tested,
+`interface_held_assigned.cc`, where the array assigned 8 bytes at a
+time read and wrote each number, and each member with the padding
+after it, so that the object assigned from stayed an address). An array indexed by a number in the source is
 indexed by its offset, the number times the element's size, written as
 one number, as a member's offset is. A class with a
 `bool` member it reads through `this` stays bytes, copied or not: the

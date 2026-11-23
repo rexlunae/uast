@@ -1307,6 +1307,79 @@ fn an_assignment_member_by_member_keeps_the_number() {
     );
 }
 
+/// The assignment of a class kept as a record with no interface of its
+/// own, written member by member since a member has an assignment of
+/// its own, assigns an array it holds of objects of a class that
+/// implements an interface element by element, into each, as one
+/// copied whole is: each element's members are assigned whole as their
+/// types, and its number is neither read nor written, so the object
+/// that gives what is assigned is a reference to the record, where an
+/// assignment of the array 8 bytes at a time read and wrote each
+/// number, and each member with the padding after it, which left it
+/// an address. The members assigned to hold other values before, so a
+/// member the assignment left out would change what the program gives.
+#[test]
+fn an_assignment_member_by_member_assigns_an_array_of_held_objects_element_by_element() {
+    let source = include_str!("classes/interface_held_assigned.cc");
+    let (program, _) = lowered(source);
+    let assignment = &program.functions[function(&program, "Row_copy_assignment")];
+    let stored: Vec<_> = assignment
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::Store { value, .. } => match &value.kind {
+                ExpressionKind::Load { value_type, .. } => Some(*value_type),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    // The side of each element, and no number.
+    assert_eq!(
+        stored,
+        vec![
+            uast_semantic::ValueType::Fixed {
+                bits: 32,
+                signedness: uast_semantic::Signedness::Signed
+            };
+            2
+        ],
+        "{:?}",
+        assignment.body
+    );
+    let (main, fallbacks) = translated("interface_held_assigned", source);
+    has(
+        &main,
+        &[
+            "unsafe fn assign ( mut this__ : * mut u8 , mut that__ : & Row ) -> * mut u8",
+            "write_unaligned ( that__ . s [ 0u64 as usize ] . side . to_le_bytes ( ) )",
+            "write_unaligned ( that__ . s [ 1u64 as usize ] . side . to_le_bytes ( ) )",
+        ],
+    );
+    assert!(
+        !main.contains("that__ . s [ 0u64 as usize ] . tag__"),
+        "{main}"
+    );
+    assert!(
+        !main.contains("that__ . s [ 1u64 as usize ] . tag__"),
+        "{main}"
+    );
+    assert!(
+        fallbacks.contains(
+            &"`this__` in `Row_copy_assignment` stays an address: \
+              it is used as an address in its own right"
+                .to_string()
+        ),
+        "{fallbacks:?}"
+    );
+    assert!(
+        !fallbacks
+            .iter()
+            .any(|f| f.starts_with("`that__` in `Row_copy_assignment`")),
+        "{fallbacks:?}"
+    );
+}
+
 /// A class that implements an interface and has no data of its own is
 /// a record of its number alone, and implements the interface as a
 /// class with data does: one such class among those of an interface

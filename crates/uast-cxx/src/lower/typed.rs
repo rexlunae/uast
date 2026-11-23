@@ -448,7 +448,7 @@ impl ProgramLowering<'_> {
 
     /// The type a part of a record is held as: a scalar, a class kept
     /// as a record, or an array of either.
-    fn part(&mut self, t: TypeId) -> Option<ValueType> {
+    pub(crate) fn part(&mut self, t: TypeId) -> Option<ValueType> {
         if let Some(scalar) = self.scalar(t) {
             return Some(scalar);
         }

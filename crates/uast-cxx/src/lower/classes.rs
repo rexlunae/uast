@@ -640,6 +640,36 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
+        let (to, from) = self.bound_addresses(target, source, out);
+        self.copy_record(&to, &from, record, 0, false, assign, at, out)
+    }
+
+    /// Copies the part of type `ty` from `source` to `target`, as
+    /// [`copy_part`](Self::copy_part) does: where it is or holds a
+    /// record that implements an interface, field by field, an array
+    /// element by element, writing the number of each such record for a
+    /// new object (not `assign`) and else keeping it.
+    pub(crate) fn copy_held(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        ty: ValueType,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let (to, from) = self.bound_addresses(target, source, out);
+        self.copy_part(&to, &from, ty, 0, assign, at, out)
+    }
+
+    /// Binds the addresses `target` and `source` to temporaries, which
+    /// it gives, so that each part copied reads each once.
+    fn bound_addresses(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        out: &mut Vec<Statement>,
+    ) -> (String, String) {
         let to = self.temporary();
         let from = self.temporary();
         out.push(Statement::Let {
@@ -654,7 +684,7 @@ impl Body<'_, '_> {
             value: source,
             span: Span::EMPTY,
         });
-        self.copy_record(&to, &from, record, 0, false, assign, at, out)
+        (to, from)
     }
 
     /// Copies each field of the record `record` at `offset` bytes past
