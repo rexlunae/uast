@@ -1280,6 +1280,213 @@ fn a_place_reached_through_a_reference_another_argument_may_write_is_not_lent_la
     );
 }
 
+/// Another argument that only asks whether a reference reaches
+/// anything reads it, and writes nothing of what the place lent first is
+/// reached through: the place is lent after it, as one reached through a
+/// reference no argument writes is. This holds of the reference whose
+/// target is lent and of one further out on the way to the place, with
+/// the lent reference present and absent. One that passes such a
+/// reference on to a call, which may write through it, still keeps the
+/// call from being written.
+#[test]
+fn a_reference_another_argument_compares_with_null_is_read_not_written() {
+    const MAYBE: ValueType = ValueType::Reference(TypeId(0));
+    const OWNER: ValueType = ValueType::Reference(TypeId(1));
+    const BOXED: ValueType = ValueType::Aggregate(TypeId(2));
+    const MAYBE_BOXED: ValueType = ValueType::Reference(TypeId(3));
+    let place = |root: &str, path: Vec<Projection>| Place {
+        root: root.into(),
+        path,
+    };
+    let p = || Projection::Field("p".into());
+    let zero = |ty| e(ExpressionKind::Zero(ty));
+    let present = |n: &str, ty| binary(BinaryOp::NotEqual, name(n), zero(ty));
+    let target = |value: Expression| {
+        e(ExpressionKind::Target {
+            reference: Box::new(value),
+        })
+    };
+    let field_p = |n: &str| {
+        e(ExpressionKind::Field {
+            value: Box::new(name(n)),
+            field: "p".into(),
+        })
+    };
+    let boxed = |value: Expression| {
+        e(ExpressionKind::Record {
+            value_type: BOXED,
+            fields: vec![("p".into(), value)],
+        })
+    };
+    let program = |second: Expression| {
+        let program = Program {
+            types: vec![
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: true,
+                },
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Owned,
+                    nullable: true,
+                },
+                TypeDefinition::Record {
+                    name: "boxed".into(),
+                    fields: vec![Field {
+                        name: "p".into(),
+                        value_type: OWNER,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: BOXED,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: true,
+                },
+            ],
+            functions: vec![
+                // Writes 7 where `q` reaches anything, and gives 1 where
+                // it was told it does.
+                function(
+                    "put",
+                    &[("q", MAYBE), ("present", ValueType::Boolean)],
+                    I32,
+                    vec![
+                        Statement::If {
+                            condition: present("q", MAYBE),
+                            then_body: vec![Statement::Set {
+                                place: place("q", vec![Projection::Target]),
+                                value: int(7),
+                                span: Span::EMPTY,
+                            }],
+                            else_body: vec![],
+                        },
+                        Statement::If {
+                            condition: name("present"),
+                            then_body: vec![ret(int(1))],
+                            else_body: vec![],
+                        },
+                        ret(int(0)),
+                    ],
+                ),
+                function(
+                    "direct",
+                    &[("p", MAYBE)],
+                    I32,
+                    vec![ret(call(
+                        "put",
+                        vec![
+                            lend("p", vec![Projection::Target], MAYBE),
+                            present("p", MAYBE),
+                        ],
+                    ))],
+                ),
+                function(
+                    "held",
+                    &[("r", MAYBE_BOXED)],
+                    I32,
+                    vec![ret(call(
+                        "put",
+                        vec![
+                            lend(
+                                "r",
+                                vec![Projection::Target, p(), Projection::Target],
+                                MAYBE,
+                            ),
+                            second,
+                        ],
+                    ))],
+                ),
+                function(
+                    "passed",
+                    &[("r", MAYBE_BOXED)],
+                    ValueType::Boolean,
+                    vec![ret(present("r", MAYBE_BOXED))],
+                ),
+                function(
+                    "run",
+                    &[],
+                    I32,
+                    vec![
+                        bind("x", I32, int(1)),
+                        bind("a", I32, call("direct", vec![lend("x", vec![], MAYBE)])),
+                        bind("b", I32, call("direct", vec![zero(MAYBE)])),
+                        bind(
+                            "full",
+                            BOXED,
+                            boxed(e(ExpressionKind::Own {
+                                value: Box::new(int(2)),
+                                value_type: OWNER,
+                            })),
+                        ),
+                        bind(
+                            "c",
+                            I32,
+                            call("held", vec![lend("full", vec![], MAYBE_BOXED)]),
+                        ),
+                        bind("empty", BOXED, boxed(zero(OWNER))),
+                        bind(
+                            "d",
+                            I32,
+                            call("held", vec![lend("empty", vec![], MAYBE_BOXED)]),
+                        ),
+                        Statement::If {
+                            condition: binary(BinaryOp::NotEqual, field_p("empty"), zero(OWNER)),
+                            then_body: vec![ret(int(200))],
+                            else_body: vec![],
+                        },
+                        // 7 + 10 + 0 + 30 + 40 + 7
+                        ret(add(
+                            add(
+                                add(name("x"), binary(BinaryOp::Multiply, name("a"), int(10))),
+                                add(
+                                    binary(BinaryOp::Multiply, name("b"), int(20)),
+                                    binary(BinaryOp::Multiply, name("c"), int(30)),
+                                ),
+                            ),
+                            add(
+                                binary(BinaryOp::Multiply, name("d"), int(40)),
+                                target(field_p("full")),
+                            ),
+                        )),
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+
+    let compared = program(present("r", MAYBE_BOXED));
+    assert_eq!(evaluated(&compared), 94);
+    let (status, main) = compiled(&compared, "null_compared");
+    assert_eq!(status, 94, "{main}");
+    for expected in [
+        "let argument = p . is_some ( ) ;",
+        "let argument = r . is_some ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    let passed = program(call("passed", vec![name("r")]));
+    assert_eq!(evaluated(&passed), 94);
+    let refused = uast_rustgen::compile_program(&passed, &HashSet::new(), Some("run"), "passed")
+        .err()
+        .map(|e| e.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some(
+            "a call of `put` lends `r.*.p.*` to write, reached through a reference \
+             another argument may write: the program lends the place before that argument \
+             runs, and Rust can lend it neither after (it may be another place) nor before \
+             (two borrows that write would be held at once)"
+        )
+    );
+}
+
 /// A global that holds a reference that may reach nothing is read as
 /// the reference its block holds, and set through it: one that reaches
 /// nothing tests null, as in Rust, where it is an `Option` that is

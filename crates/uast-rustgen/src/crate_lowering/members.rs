@@ -192,7 +192,7 @@ impl Lowerer<'_> {
         for (at, step) in place.path.iter().enumerate() {
             if let Projection::Target = step {
                 for a in rest {
-                    if self.may_write(a, &place.root, &place.path[..at], global)? {
+                    if self.may_write(a, &place.root, &place.path[..at], global, true)? {
                         let shown: String = place
                             .path
                             .iter()
@@ -237,15 +237,18 @@ impl Lowerer<'_> {
     /// variable is written only where it is named, by a borrow that
     /// writes, a move, a resize or an address of a place that holds the
     /// reference, or by passing on the reference `root` is, where it
-    /// writes what it reaches; reading through it writes nothing. A
-    /// global, which any function may set, may be written by any call
-    /// besides.
+    /// writes what it reaches. Where `e` is not `passed` on, to a call or
+    /// into a value made of it, but only read, as an operand, as what is
+    /// reached through or compared with null, naming the reference
+    /// writes nothing. A global, which any function may set, may be
+    /// written by any call besides.
     pub(crate) fn may_write(
         &self,
         e: &Expression,
         root: &str,
         path: &[Projection],
         global: bool,
+        passed: bool,
     ) -> Result<bool> {
         let holds = |place: &Place| {
             place.root == root
@@ -256,9 +259,9 @@ impl Lowerer<'_> {
                     _ => false,
                 })
         };
-        let any = |of: &[&Expression]| -> Result<bool> {
+        let any = |of: &[&Expression], passed: bool| -> Result<bool> {
             for e in of {
-                if self.may_write(e, root, path, global)? {
+                if self.may_write(e, root, path, global, passed)? {
                     return Ok(true);
                 }
             }
@@ -273,11 +276,12 @@ impl Lowerer<'_> {
                     Projection::Field(_) | Projection::Target => None,
                 })
                 .collect();
-            any(&of)
+            any(&of, false)
         };
         Ok(match &e.kind {
             K::Name(n) => {
-                n == root
+                passed
+                    && n == root
                     && matches!(path.first(), Some(Projection::Target))
                     && matches!(
                         self.access(self.type_of(e)?)?,
@@ -285,36 +289,38 @@ impl Lowerer<'_> {
                     )
             }
             K::Literal(_) | K::Zero(_) | K::Text { .. } | K::FunctionAddress { .. } => false,
-            K::Target { reference } if matches!(reference.kind, K::Name(_)) => false,
-            K::Binary { left, right, .. } => any(&[left, right])?,
-            K::Index { value, index } => any(&[value, index])?,
-            K::Repeat { value, count, .. } => any(&[value, count])?,
+            K::Binary { left, right, .. } => any(&[left, right], false)?,
+            K::Index { value, index } => any(&[value, index], false)?,
+            K::Repeat { value, count, .. } => any(&[value], true)? || any(&[count], false)?,
+            K::Convert { value, .. } => any(&[value], passed)?,
             K::Unary { operand: value, .. }
-            | K::Convert { value, .. }
             | K::Field { value, .. }
             | K::Length { value, .. }
             | K::Load { address: value, .. }
-            | K::Target { reference: value }
-            | K::Own { value, .. } => any(&[value])?,
-            K::Call { arguments, .. } => global || any(&arguments.iter().collect::<Vec<_>>())?,
+            | K::Target { reference: value } => any(&[value], false)?,
+            K::Own { value, .. } => any(&[value], true)?,
+            K::Call { arguments, .. } => {
+                global || any(&arguments.iter().collect::<Vec<_>>(), true)?
+            }
             K::CallAddress {
                 address, arguments, ..
             } => {
                 global
-                    || any(&std::iter::once(&**address)
-                        .chain(arguments)
-                        .collect::<Vec<_>>())?
+                    || any(&[address], false)?
+                    || any(&arguments.iter().collect::<Vec<_>>(), true)?
             }
-            K::Sequence { elements, .. } => any(&elements.iter().collect::<Vec<_>>())?,
+            K::Sequence { elements, .. } => any(&elements.iter().collect::<Vec<_>>(), true)?,
             K::New { fields, .. } | K::Record { fields, .. } => {
-                any(&fields.iter().map(|(_, v)| v).collect::<Vec<_>>())?
+                any(&fields.iter().map(|(_, v)| v).collect::<Vec<_>>(), true)?
             }
-            K::Array { elements, .. } => any(&elements.iter().map(|(_, v)| v).collect::<Vec<_>>())?,
+            K::Array { elements, .. } => {
+                any(&elements.iter().map(|(_, v)| v).collect::<Vec<_>>(), true)?
+            }
             K::Resize {
                 place,
                 value,
                 count,
-            } => holds(place) || any(&[value, count])? || indices(place)?,
+            } => holds(place) || any(&[value], true)? || any(&[count], false)? || indices(place)?,
             K::Borrow { place, value_type } => {
                 (holds(place)
                     && matches!(self.access(*value_type)?, Some((_, hold, _)) if hold.writes()))
