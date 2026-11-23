@@ -522,8 +522,9 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 let of = self.guarded(types, value);
                 if !of.is_empty() {
                     // A value that names nothing by the address, and one
-                    // that names nothing either by the function.
-                    let by = NumberedBody::named_or(address, &function.name);
+                    // that names nothing either by the function, or as
+                    // the top level.
+                    let by = NumberedBody::named_or(address, NumberedBody::reported(function));
                     exposed(&function.name, &NumberedBody::named_or(value, &by), of);
                 }
             }
@@ -541,7 +542,7 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 if !of.is_empty() {
                     exposed(
                         &function.name,
-                        &NumberedBody::named_or(address, &function.name),
+                        &NumberedBody::named_or(address, NumberedBody::reported(function)),
                         of,
                     );
                 }
@@ -568,7 +569,7 @@ impl<'a, 'b> Enclosed<'a, 'b> {
             } => {
                 // What it returns, by the address it calls, and an
                 // argument that names nothing by it too.
-                let called = NumberedBody::named_or(address, &function.name);
+                let called = NumberedBody::named_or(address, NumberedBody::reported(function));
                 exposed(&function.name, &called, self.guards(*return_type));
                 for argument in arguments {
                     let of = self.guarded(types, argument);

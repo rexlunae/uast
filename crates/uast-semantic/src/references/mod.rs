@@ -1360,7 +1360,16 @@ pub(crate) fn inferences() -> usize {
 
 /// See [`Program::infer_references`].
 pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
-    inferred(program, claims, true)
+    let fallbacks = inferred(program, claims, true);
+    // Each report names what it is of, but the one that says nothing is
+    // changed.
+    debug_assert!(
+        fallbacks
+            .iter()
+            .all(|f| f.reason == FallbackReason::Unchecked || !f.name.is_empty()),
+        "a report with no name: {fallbacks:?}"
+    );
+    fallbacks
 }
 
 /// What [`infer`] gives, where a program with interfaces stated that

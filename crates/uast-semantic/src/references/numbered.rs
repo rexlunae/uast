@@ -232,6 +232,10 @@ impl<'a> Numbered<'a> {
         reason: FallbackReason,
         interfaces: BTreeSet<TypeId>,
     ) -> Declined {
+        debug_assert!(
+            !name.is_empty(),
+            "a value of `{function}` reported by no name"
+        );
         Declined {
             fallback: Fallback {
                 function: function.to_string(),

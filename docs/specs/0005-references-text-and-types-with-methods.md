@@ -1343,7 +1343,10 @@ nothing, as a record written whole or an owner made of one, is named by
 where it goes: a value stored through an address by the address, and an
 argument by the function it is passed to, or for a call through an
 address, by the address (and where that names nothing either, by the
-function it is in). Every value found is reported, and the
+function it is in, or in the top-level body, which is no function, as
+`top level`, which no program names anything). No report but the one
+that says nothing is changed (`Unchecked`) is named by nothing. Every
+value found is reported, and the
 interfaces of all of them are left out together. With them are left
 out, at once, the interfaces of the records that a variable guarded for
 one of them holds or reaches (by the types the program's variables

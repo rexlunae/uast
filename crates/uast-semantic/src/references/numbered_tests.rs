@@ -1,7 +1,7 @@
 //! [`Numbered`] on programs whose pointers are references already, each
 //! with one way to reach a record's number that is not a statement
 //! naming it.
-use super::{Declined, Dispatch, Numbered};
+use super::{Declined, Dispatch, Numbered, NumberedBody};
 use crate::{
     BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Fallback,
     FallbackReason, Field, Function, Global, Hold, Implementation, InterfaceMethod, Literal,
@@ -865,6 +865,29 @@ fn a_declined_value_that_names_nothing_is_named_by_where_it_goes() {
     ] {
         assert!(found.contains(&expected), "{expected:?} in {found:?}");
     }
+    assert!(found.iter().all(|f| !f.name.is_empty()), "{found:?}");
+}
+
+/// A value declined at the top level that names nothing, stored through
+/// an address that names nothing either, is named by where it is, the
+/// top level, which is no name a program gives anything
+/// ([`NumberedBody::TOP_LEVEL`]): no report is named by nothing.
+#[test]
+fn a_value_at_the_top_level_that_names_nothing_is_named_by_it() {
+    let mut program = shapes();
+    program
+        .body
+        .push(store(e(K::Zero(ValueType::Pointer)), e(K::Zero(SQUARE))));
+    let found: Vec<Fallback> = all_shown(&program)
+        .into_iter()
+        .map(|declined| declined.fallback)
+        .collect();
+    let expected = Fallback {
+        function: String::new(),
+        name: NumberedBody::TOP_LEVEL.into(),
+        reason: FallbackReason::Exposed,
+    };
+    assert!(found.contains(&expected), "{expected:?} in {found:?}");
     assert!(found.iter().all(|f| !f.name.is_empty()), "{found:?}");
 }
 

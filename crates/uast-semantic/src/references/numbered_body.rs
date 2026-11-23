@@ -151,6 +151,22 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
         }
     }
 
+    /// What a value of the top-level body is reported by where it names
+    /// nothing and goes nowhere that has a name: no program names
+    /// anything so.
+    pub(crate) const TOP_LEVEL: &'static str = "top level";
+
+    /// The name to report what is in `function` by, where nothing nearer
+    /// names it: the function's, or [`TOP_LEVEL`](Self::TOP_LEVEL) for
+    /// the top-level body, which has none.
+    pub(crate) fn reported(function: &Function) -> &str {
+        if function.name.is_empty() {
+            Self::TOP_LEVEL
+        } else {
+            &function.name
+        }
+    }
+
     /// The name to report `e` by ([`NumberedBody::named`]), or `by`, the
     /// name of where it goes, where it names no variable and calls
     /// nothing, as a record written whole or an owner made of one.
