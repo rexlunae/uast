@@ -16,13 +16,16 @@ struct Other : Shape {
 // each made from what the constructor is given, so that an object
 // assigned to holds another value in every member before, and each
 // weighed apart in the area, so that a member the copy leaves out
-// changes it.
+// changes it. The pointer of the object copied reaches one number, and
+// that of the object assigned to another before, and the area reads
+// through it, so that a copy that leaves it null changes the area too.
 enum Hue { red = 1, green = 2 };
 struct Pad {
     char c;
     int i;
 };
 static int anchor = 5;
+static int other = 9;
 struct Mixed : Shape {
     int side;
     char mark;
@@ -32,14 +35,14 @@ struct Mixed : Shape {
     double weight;
     float scale;
     Mixed(int s)
-        : side(s), mark('a' + s), hue(s > 2 ? green : red), seen(s > 2 ? nullptr : &anchor),
+        : side(s), mark('a' + s), hue(s > 2 ? green : red), seen(s > 2 ? &anchor : &other),
           weight(s), scale(s + 1) {
         pad.c = 'b' + s;
         pad.i = s;
     }
     int area() const override {
         return side * side + (mark - 'a') * 3 + (pad.c - 'b') * 5 + pad.i * 7 + hue * 11 +
-               (seen == nullptr ? 13 : 0) + (int)(weight * 17) + (int)(scale * 19);
+               *seen * 13 + (int)(weight * 17) + (int)(scale * 19);
     }
 };
 static int measure(const Shape& s) { return s.area(); }

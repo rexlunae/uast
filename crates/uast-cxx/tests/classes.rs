@@ -1010,9 +1010,12 @@ fn what_is_stated_of_dispatch_is_checked() {
 /// is assigned to as it is. The other members are copied each whole, as
 /// its type, whatever its width and the padding after or in it. The
 /// object assigned to holds another value in every member before, so a
-/// member the copy left out would change what the program gives. The
-/// number is then written only as itself, and the class is a `struct`
-/// that implements the `trait` where its objects are copied too.
+/// member the copy left out would change what the program gives; the
+/// pointer of the object copied reaches a number the area reads, both
+/// where a copy is made and where one is assigned, so a copy that wrote
+/// it null would too. The number is then written only as itself, and
+/// the class is a `struct` that implements the `trait` where its
+/// objects are copied too.
 #[test]
 fn a_copy_of_an_object_writes_its_own_number() {
     let (main, fallbacks) = translated(
