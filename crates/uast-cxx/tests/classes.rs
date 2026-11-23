@@ -1756,14 +1756,22 @@ fn a_method_s_parameter_may_have_the_name_of_a_global() {
 /// A constructor writes what its object is before anything else, so
 /// its body may lend the object as the interface and call a virtual
 /// function on it: the class is still a `struct` that implements the
-/// `trait`.
+/// `trait`. What it lends the object to is not followed, so it is not
+/// shown to hold its borrow for the call alone, and no `new` is made of
+/// it, which is said.
 #[test]
 fn a_constructor_lends_its_object_as_the_interface() {
     let (main, fallbacks) = translated(
         "interface_constructing",
         include_str!("classes/interface_constructing.cc"),
     );
-    assert_eq!(fallbacks, Vec::<String>::new());
+    assert_eq!(
+        fallbacks,
+        [
+            "`init` in `Square_Square` stays an initializer of what it fills, with no \
+             constructor made of it: it may keep the borrow of what it fills past the call"
+        ]
+    );
     has(
         &main,
         &[

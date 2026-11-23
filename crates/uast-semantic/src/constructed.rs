@@ -3,13 +3,14 @@
 //! [`Initializer`](crate::MemberRole::Initializer) is bound to what a
 //! function that does both gives, a
 //! [`Constructor`](crate::MemberRole::Constructor) of the record.
+use crate::filling::Filling;
 use crate::initializer::Initializer;
-use crate::names::{bodies_mut, each};
+use crate::names::{bodies_mut, each, each_statement};
 use crate::{
-    Expression, ExpressionKind as K, Function, Hold, Member, MemberRole, Parameter, ParameterKind,
-    Place, Program, Statement, TypeDefinition, ValueType,
+    Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Hold, Member, MemberRole,
+    Parameter, ParameterKind, Place, Program, Statement, TypeDefinition, TypeId, ValueType,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use uast_core::Span;
 
 /// Whether `e` names the variable `name` or reaches into it.
@@ -29,13 +30,19 @@ fn uses(e: &Expression, name: &str) -> bool {
     found
 }
 
-struct Constructed {
-    initializers: HashMap<String, Initializer>,
-    /// The names of the program's functions, declarations and globals.
+struct Constructed<'a> {
+    initializers: &'a mut HashMap<String, Initializer>,
+    /// The initializers constructors are made of this time.
+    enabled: &'a BTreeSet<String>,
+    /// The names nothing of the program has: no function, declaration,
+    /// global, parameter or variable.
     taken: HashSet<String>,
+    /// The initializers that are declined where a variable is filled by
+    /// one: what is reported.
+    seen: BTreeSet<String>,
 }
 
-impl Constructed {
+impl Constructed<'_> {
     /// The initializer `second` runs on the variable `first` binds to
     /// the zero of its record, with nothing else of the variable used.
     fn site(&self, first: &Statement, second: &Statement) -> Option<String> {
@@ -88,6 +95,13 @@ impl Constructed {
                 out.push(statement);
                 continue;
             };
+            if self.initializers[&initializer].declined.is_some() {
+                self.seen.insert(initializer.clone());
+            }
+            if !self.enabled.contains(&initializer) {
+                out.push(statement);
+                continue;
+            }
             let constructor = self.constructor(&initializer);
             let (
                 Some(Statement::Let { value, .. }),
@@ -131,85 +145,41 @@ impl Constructed {
     }
 }
 
-/// See [`Program::construct`].
-pub(crate) fn run(program: &mut Program) {
-    let mut named: HashMap<&str, usize> = HashMap::new();
-    for (at, f) in program.functions.iter().enumerate() {
-        named.entry(f.name.as_str()).or_insert(at);
-    }
-    let stated: Vec<(&Member, usize)> = program
-        .members
-        .iter()
-        .filter(|m| m.role == MemberRole::Initializer)
-        .filter_map(|m| Some((m, *named.get(m.function.as_str())?)))
-        .collect();
-    // The value filled is the constructor's own variable, which ends
-    // when the constructor returns: the initializer holds the borrow of
-    // it for the call alone, or nothing is made of it.
-    let held = crate::confined::held_for_the_call(program, stated.iter().map(|(_, at)| (*at, 0)));
-    let initializers: HashMap<String, Initializer> = stated
-        .iter()
-        .filter(|(_, at)| held.contains(&(*at, 0)))
-        .filter_map(|&(m, at)| {
-            let f = &program.functions[at];
-            let (first, rest) = f.parameters.split_first()?;
-            let ValueType::Reference(id) = first.value_type else {
-                return None;
-            };
-            let fills = matches!(
-                program.definition(id),
-                Some(TypeDefinition::Access {
-                    target,
-                    hold: Hold::Borrowed { mutable: true },
-                    nullable: false,
-                }) if *target == ValueType::Aggregate(m.of)
-            );
-            let plain = rest
-                .iter()
-                .all(|p| p.kind == ParameterKind::Positional && p.default.is_none());
-            (fills && plain && f.return_type == ValueType::Unit).then(|| {
-                (
-                    m.function.clone(),
-                    Initializer {
-                        of: m.of,
-                        borrow: first.value_type,
-                        constructor: None,
-                    },
-                )
-            })
-        })
-        .collect();
-    if initializers.is_empty() {
-        return;
+/// `program` with constructors made of the initializers in `enabled`
+/// and each variable they fill bound to what one gives; and the
+/// declined initializers that fill a variable.
+fn attempt(
+    program: &Program,
+    read: &Filling,
+    initializers: &mut HashMap<String, Initializer>,
+    enabled: &BTreeSet<String>,
+) -> (Program, BTreeSet<String>, BTreeSet<String>) {
+    for initializer in initializers.values_mut() {
+        initializer.constructor = None;
     }
     let mut made = program.clone();
     let mut constructed = Constructed {
         initializers,
-        taken: made
-            .functions
-            .iter()
-            .map(|f| f.name.clone())
-            .chain(made.declarations.iter().map(|d| d.name.clone()))
-            .chain(made.globals.iter().map(|g| g.name.clone()))
-            .collect(),
+        enabled,
+        taken: read.taken.clone(),
+        seen: BTreeSet::new(),
     };
     for f in &mut made.functions {
         constructed.block(&mut f.body);
     }
-    let taken = constructed.taken;
-    let mut constructors: Vec<(String, Initializer)> = constructed
-        .initializers
-        .into_iter()
+    let Constructed { taken, seen, .. } = constructed;
+    let mut constructors: Vec<(&String, &Initializer)> = initializers
+        .iter()
         .filter(|(_, i)| i.constructor.is_some())
         .collect();
-    if constructors.is_empty() {
-        return;
-    }
-    constructors.sort_by(|a, b| a.0.cmp(&b.0));
+    constructors.sort_by(|a, b| a.0.cmp(b.0));
+    let used: BTreeSet<String> = constructors.iter().map(|(n, _)| (*n).clone()).collect();
+    let mut members = read.members.clone();
     for (initializer, made_by) in constructors {
-        let Some(f) = made.functions.iter().find(|f| f.name == initializer) else {
+        let Some(&at) = read.named.get(initializer) else {
             continue;
         };
+        let f = &made.functions[at];
         let parameters: Vec<Parameter> = f.parameters[1..].to_vec();
         let span = f.span;
         let record = ValueType::Aggregate(made_by.of);
@@ -219,7 +189,7 @@ pub(crate) fn run(program: &mut Program) {
         while parameters.iter().any(|p| p.name == value) || taken.contains(&value) {
             value.push('_');
         }
-        let read = |name: &str| Expression::new(K::Name(name.to_string()), Span::EMPTY);
+        let read_name = |name: &str| Expression::new(K::Name(name.to_string()), Span::EMPTY);
         let mut arguments = vec![Expression::new(
             K::Borrow {
                 place: Place {
@@ -230,7 +200,7 @@ pub(crate) fn run(program: &mut Program) {
             },
             Span::EMPTY,
         )];
-        arguments.extend(parameters.iter().map(|p| read(&p.name)));
+        arguments.extend(parameters.iter().map(|p| read_name(&p.name)));
         let body = vec![
             Statement::Let {
                 name: value.clone(),
@@ -241,7 +211,7 @@ pub(crate) fn run(program: &mut Program) {
             Statement::Evaluate {
                 value: Expression::new(
                     K::Call {
-                        function: initializer,
+                        function: initializer.clone(),
                         arguments,
                     },
                     Span::EMPTY,
@@ -250,7 +220,7 @@ pub(crate) fn run(program: &mut Program) {
             // A value with a finalizer is moved out to the caller, whose
             // variable ends it.
             Statement::Return {
-                value: if made.finalizer(made_by.of).is_some() {
+                value: if read.finalized.contains(&made_by.of) {
                     Expression::new(
                         K::Move {
                             place: Place {
@@ -261,21 +231,22 @@ pub(crate) fn run(program: &mut Program) {
                         Span::EMPTY,
                     )
                 } else {
-                    read(&value)
+                    read_name(&value)
                 },
             },
         ];
-        let function = made_by.constructor.expect("a constructor that is used");
+        let function = made_by
+            .constructor
+            .clone()
+            .expect("a constructor that is used");
+        let names = members.entry(made_by.of).or_default();
         let mut name = String::from("new");
         let mut n = 1;
-        while made
-            .members
-            .iter()
-            .any(|m| m.of == made_by.of && m.name == name)
-        {
+        while names.contains(&name) {
             n += 1;
             name = format!("new_{n}");
         }
+        names.insert(name.clone());
         made.members.push(Member {
             of: made_by.of,
             function: function.clone(),
@@ -290,7 +261,165 @@ pub(crate) fn run(program: &mut Program) {
             span,
         });
     }
+    (made, used, seen)
+}
+
+/// Why no constructor is made of the initializer `at`, a function of
+/// `program`, of `of` whose first parameter is `first`, where one is not.
+fn declined(
+    program: &Program,
+    read: &Filling,
+    held: &HashSet<(usize, usize)>,
+    at: usize,
+    of: TypeId,
+    first: ValueType,
+) -> Option<FallbackReason> {
+    let f = &program.functions[at];
+    let fills = matches!(
+        first,
+        ValueType::Reference(id) if matches!(
+            program.definition(id),
+            Some(TypeDefinition::Access {
+                target,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            }) if *target == ValueType::Aggregate(of)
+        )
+    );
+    let plain = f.parameters[1..]
+        .iter()
+        .all(|p| p.kind == ParameterKind::Positional && p.default.is_none());
+    let owner = |ty: ValueType| program.holds_owner_where(ty, &|id| read.finalized.contains(&id));
+    if !fills || !plain || f.return_type != ValueType::Unit {
+        Some(FallbackReason::InitializerShape)
+    } else if !held.contains(&(at, 0)) {
+        // The value filled is the constructor's own variable, which
+        // ends when the constructor returns.
+        Some(FallbackReason::BorrowKept)
+    } else if owner(ValueType::Aggregate(of)) && !read.finalized.contains(&of) {
+        // What holds an owner is moved, and only what has a finalizer
+        // is moved out of the variable a function returns.
+        Some(FallbackReason::OwnerHeld)
+    } else if f.parameters[1..].iter().any(|p| owner(p.value_type)) {
+        Some(FallbackReason::OwnerTaken)
+    } else {
+        None
+    }
+}
+
+/// See [`Program::construct`].
+pub(crate) fn run(program: &mut Program) -> Vec<Fallback> {
+    let mut read = Filling {
+        named: HashMap::new(),
+        finalized: HashSet::new(),
+        members: HashMap::new(),
+        taken: HashSet::new(),
+    };
+    for (at, f) in program.functions.iter().enumerate() {
+        read.named.entry(f.name.clone()).or_insert(at);
+        read.taken.insert(f.name.clone());
+        read.taken
+            .extend(f.parameters.iter().map(|p| p.name.clone()));
+        each_statement(&f.body, &mut |statement| {
+            if let Statement::Let { name, .. } | Statement::ForEach { name, .. } = statement {
+                read.taken.insert(name.clone());
+            }
+        });
+    }
+    each_statement(&program.body, &mut |statement| {
+        if let Statement::Let { name, .. } | Statement::ForEach { name, .. } = statement {
+            read.taken.insert(name.clone());
+        }
+    });
+    read.taken
+        .extend(program.declarations.iter().map(|d| d.name.clone()));
+    read.taken
+        .extend(program.globals.iter().map(|g| g.name.clone()));
+    for m in &program.members {
+        if m.role == MemberRole::Finalizer {
+            read.finalized.insert(m.of);
+        }
+        read.members.entry(m.of).or_default().insert(m.name.clone());
+    }
+    // The initializers that take a borrow first, which a variable they
+    // fill is passed: the others fill none.
+    let stated: Vec<(&Member, usize, ValueType)> = program
+        .members
+        .iter()
+        .filter(|m| m.role == MemberRole::Initializer)
+        .filter_map(|m| {
+            let at = *read.named.get(&m.function)?;
+            let first = program.functions[at].parameters.first()?.value_type;
+            matches!(first, ValueType::Reference(_)).then_some((m, at, first))
+        })
+        .collect();
+    let held =
+        crate::confined::held_for_the_call(program, stated.iter().map(|(_, at, _)| (*at, 0)));
+    let mut initializers: HashMap<String, Initializer> = HashMap::new();
+    for &(m, at, first) in &stated {
+        initializers
+            .entry(m.function.clone())
+            .or_insert_with(|| Initializer {
+                of: m.of,
+                borrow: first,
+                name: m.name.clone(),
+                declined: declined(program, &read, &held, at, m.of, first),
+                constructor: None,
+            });
+    }
+    if initializers.is_empty() {
+        return vec![];
+    }
+    let fallback = |initializer: &str, by: &Initializer, reason| Fallback {
+        function: initializer.to_string(),
+        name: by.name.clone(),
+        reason,
+    };
+    let enabled: BTreeSet<String> = initializers
+        .iter()
+        .filter(|(_, i)| i.declined.is_none())
+        .map(|(n, _)| n.clone())
+        .collect();
+    let (made, used, seen) = attempt(program, &read, &mut initializers, &enabled);
+    let mut fallbacks: Vec<Fallback> = seen
+        .iter()
+        .map(|n| {
+            let by = &initializers[n];
+            fallback(n, by, by.declined.expect("declined"))
+        })
+        .collect();
+    if used.is_empty() {
+        return fallbacks;
+    }
     if made.check().is_ok() {
         *program = made;
+        return fallbacks;
     }
+    // Otherwise each is kept only if the program checks with it and
+    // those kept before, in the order of their names.
+    let mut kept = BTreeSet::new();
+    let mut last: Option<Program> = None;
+    let mut unchecked = BTreeSet::new();
+    for initializer in used {
+        let mut trial = kept.clone();
+        trial.insert(initializer.clone());
+        let (made, _, _) = attempt(program, &read, &mut initializers, &trial);
+        if made.check().is_ok() {
+            kept = trial;
+            last = Some(made);
+        } else {
+            unchecked.insert(initializer);
+        }
+    }
+    for initializer in &unchecked {
+        fallbacks.push(fallback(
+            initializer,
+            &initializers[initializer],
+            FallbackReason::ConstructorUnchecked,
+        ));
+    }
+    if let Some(made) = last {
+        *program = made;
+    }
+    fallbacks
 }

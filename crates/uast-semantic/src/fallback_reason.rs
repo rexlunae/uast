@@ -112,6 +112,24 @@ pub enum FallbackReason {
     /// that find a record by its number; the program's other interfaces
     /// are.
     Renumbered,
+    /// An initializer that fills a variable is not one a constructor is
+    /// made of: its first parameter is no borrow that writes its record
+    /// and always reaches one, its other parameters are not all taken
+    /// plainly by position, or it gives a value.
+    InitializerShape,
+    /// An initializer that fills a variable may keep the borrow of it it
+    /// is given past the call, where a constructor's own variable would
+    /// have ended.
+    BorrowKept,
+    /// An initializer that fills a variable fills a record that holds an
+    /// owner and has no finalizer, which no function gives back.
+    OwnerHeld,
+    /// An initializer that fills a variable takes an owner, which a
+    /// constructor would have to hand on.
+    OwnerTaken,
+    /// The program with the constructor made of an initializer did not
+    /// pass its check.
+    ConstructorUnchecked,
 }
 
 impl fmt::Display for FallbackReason {
@@ -155,6 +173,13 @@ impl fmt::Display for FallbackReason {
             Self::Renumbered => {
                 "its record's number is written as another, or its field is reached otherwise than by a write of the number"
             }
+            Self::InitializerShape => {
+                "it does not take a borrow that writes its record first, the rest by position, and give nothing"
+            }
+            Self::BorrowKept => "it may keep the borrow of what it fills past the call",
+            Self::OwnerHeld => "its record holds an owner and has no finalizer, so none is given back",
+            Self::OwnerTaken => "it takes an owner, which a constructor would hand on",
+            Self::ConstructorUnchecked => "the program with its constructor did not pass its check",
         })
     }
 }

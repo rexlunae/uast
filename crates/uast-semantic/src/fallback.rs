@@ -15,7 +15,15 @@ use std::fmt;
 /// or [`InterfaceReached`](crate::FallbackReason::InterfaceReached),
 /// an interface it left so; with
 /// [`OwnerUnchecked`](crate::FallbackReason::OwnerUnchecked), a field it
-/// left an address; or, with
+/// left an address; with the reason
+/// [`InitializerShape`](crate::FallbackReason::InitializerShape),
+/// [`BorrowKept`](crate::FallbackReason::BorrowKept),
+/// [`OwnerHeld`](crate::FallbackReason::OwnerHeld),
+/// [`OwnerTaken`](crate::FallbackReason::OwnerTaken) or
+/// [`ConstructorUnchecked`](crate::FallbackReason::ConstructorUnchecked),
+/// an initializer that fills a variable and of which
+/// [`Program::construct`](crate::Program::construct) made no
+/// constructor: the function, and its member's name; or, with
 /// [`Unchecked`](crate::FallbackReason::Unchecked) and no name, that it
 /// changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,6 +56,13 @@ impl fmt::Display for Fallback {
             }
             FallbackReason::Unchecked if self.name.is_empty() && self.function.is_empty() => {
                 return write!(f, "nothing is changed: {}", self.reason);
+            }
+            FallbackReason::InitializerShape
+            | FallbackReason::BorrowKept
+            | FallbackReason::OwnerHeld
+            | FallbackReason::OwnerTaken
+            | FallbackReason::ConstructorUnchecked => {
+                "an initializer of what it fills, with no constructor made of it"
             }
             _ => "an address",
         };

@@ -3837,6 +3837,187 @@ fn an_initializer_makes_a_constructor() {
     assert_eq!(unused, before);
 }
 
+/// Each initializer that fills a variable and of which no constructor
+/// is made is said, with why, and the others make theirs: one that
+/// gives a value, one whose record holds an owner and has no finalizer
+/// (which no function gives back), and one that takes an owner (which a
+/// constructor would have to hand on). A constructor is named apart
+/// from every name of the program, a variable's among them.
+#[test]
+fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others() {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(2));
+    let set = |root: &str, field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: root.into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let mut program = with_members();
+    program.functions.extend([
+        function(
+            "counter_init",
+            &[("c", writing), ("step", I32)],
+            ValueType::Unit,
+            vec![set("c", "count", int(0, 32)), set("c", "step", name("step"))],
+        ),
+        // Gives a value: no constructor is made of it.
+        function(
+            "counter_reset",
+            &[("c", writing)],
+            I32,
+            vec![set("c", "count", int(0, 32)), ret(int(0, 32))],
+        ),
+    ]);
+    program.members.extend([
+        member("counter_init", "init", MemberRole::Initializer),
+        member("counter_reset", "reset", MemberRole::Initializer),
+    ]);
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.splice(
+        0..1,
+        [
+            // The name the constructor would have, a variable's here.
+            bind("counter_init_new", I32, int(1, 32)),
+            bind("k", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call(
+                    "counter_init",
+                    vec![lend("k", vec![], writing), name("counter_init_new")],
+                ),
+            },
+            bind("j", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call("counter_reset", vec![lend("j", vec![], writing)]),
+            },
+            Statement::Evaluate {
+                value: call("counter_init", vec![lend("k", vec![], writing), int(3, 32)]),
+            },
+        ],
+    );
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let fallbacks = program.construct();
+    assert_eq!(
+        fallbacks.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["`reset` in `counter_reset` stays an initializer of what it fills, with no \
+          constructor made of it: it does not take a borrow that writes its record first, \
+          the rest by position, and give nothing"],
+    );
+    program.check().expect("checks with a constructor");
+    assert!(
+        program
+            .functions
+            .iter()
+            .any(|f| f.name == "counter_init_new_"),
+        "{:?}",
+        program.functions
+    );
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "initializer_declined");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "let mut k : counter = counter :: new_2 ( counter_init_new ) ;",
+        "let mut j : counter = counter { count : 0i32 , step : 0i32 } ; let _ = j . reset ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // A record that holds an owner, and an initializer that takes one.
+    let mut program = with_held_owners();
+    let holder = TypeId(2);
+    let owner = ValueType::Reference(TypeId(1));
+    let pair_writing = ValueType::Reference(TypeId(program.types.len() as u32));
+    program.types.push(TypeDefinition::Access {
+        target: PAIR,
+        hold: Hold::Borrowed { mutable: true },
+        nullable: false,
+    });
+    program.functions.extend([
+        function(
+            "pair_init",
+            &[("p", pair_writing), ("o", owner)],
+            ValueType::Unit,
+            vec![set(
+                "p",
+                "b",
+                e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(name("o")),
+                    })),
+                    field: "b".into(),
+                }),
+            )],
+        ),
+        function(
+            "paired",
+            &[],
+            I32,
+            vec![
+                bind("x", PAIR, e(ExpressionKind::Zero(PAIR))),
+                Statement::Evaluate {
+                    value: call(
+                        "pair_init",
+                        vec![
+                            lend("x", vec![], pair_writing),
+                            e(ExpressionKind::Own {
+                                value: Box::new(e(ExpressionKind::Record {
+                                    value_type: PAIR,
+                                    fields: vec![
+                                        ("a".into(), int(0, 16)),
+                                        ("b".into(), int(6, 64)),
+                                    ],
+                                })),
+                                value_type: owner,
+                            }),
+                        ],
+                    ),
+                },
+                ret(convert(
+                    I32,
+                    e(ExpressionKind::Field {
+                        value: Box::new(name("x")),
+                        field: "b".into(),
+                    }),
+                )),
+            ],
+        ),
+    ]);
+    program.members.extend([
+        Member {
+            of: holder,
+            function: "refill".into(),
+            name: "init".into(),
+            role: MemberRole::Initializer,
+        },
+        Member {
+            of: TypeId(0),
+            function: "pair_init".into(),
+            name: "init".into(),
+            role: MemberRole::Initializer,
+        },
+    ]);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let before = program.clone();
+    let fallbacks = program.construct();
+    assert_eq!(program, before);
+    assert_eq!(
+        fallbacks.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "`init` in `pair_init` stays an initializer of what it fills, with no constructor \
+             made of it: it takes an owner, which a constructor would hand on",
+            "`init` in `refill` stays an initializer of what it fills, with no constructor \
+             made of it: its record holds an owner and has no finalizer, so none is given back",
+        ],
+    );
+}
+
 /// A constructor is made of an initializer only where the borrow it is
 /// given of the value it fills is held for the call alone: written and
 /// read through, and passed on only to a function that holds it so.
@@ -3983,8 +4164,17 @@ fn an_initializer_that_keeps_its_borrow_makes_no_constructor() {
     for (case, mut program) in kept_cases {
         assert_eq!(evaluated(&program), 7, "{case}");
         let before = program.clone();
-        program.construct();
+        let fallbacks = program.construct();
         assert_eq!(program, before, "{case}");
+        assert_eq!(
+            fallbacks,
+            [Fallback {
+                function: "T_init".into(),
+                name: "init".into(),
+                reason: FallbackReason::BorrowKept,
+            }],
+            "{case}"
+        );
         assert_eq!(evaluated(&program), 7, "{case}");
     }
     // Passed on to a function that writes through it and keeps nothing.

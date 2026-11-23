@@ -147,7 +147,22 @@ impl Program {
     /// that owns what it reaches or a record with a finalizer: such a
     /// value has one holder and is moved, never copied.
     pub fn holds_owner(&self, ty: ValueType) -> bool {
-        fn holds(program: &Program, ty: ValueType, depth: usize) -> bool {
+        self.holds_owner_where(ty, &|id| self.finalizer(id).is_some())
+    }
+
+    /// [`holds_owner`](Self::holds_owner), with what records have a
+    /// finalizer read from `finalized`.
+    pub(crate) fn holds_owner_where(
+        &self,
+        ty: ValueType,
+        finalized: &dyn Fn(crate::TypeId) -> bool,
+    ) -> bool {
+        fn holds(
+            program: &Program,
+            ty: ValueType,
+            depth: usize,
+            finalized: &dyn Fn(crate::TypeId) -> bool,
+        ) -> bool {
             let Some(depth) = depth.checked_sub(1) else {
                 return false;
             };
@@ -163,21 +178,21 @@ impl Program {
                     }),
                 ) => true,
                 (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => {
-                    program.finalizer(id).is_some()
+                    finalized(id)
                         || fields
                             .iter()
-                            .any(|field| holds(program, field.value_type, depth))
+                            .any(|field| holds(program, field.value_type, depth, finalized))
                 }
                 (
                     ValueType::Aggregate(_),
                     Some(
                         TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. },
                     ),
-                ) => holds(program, *element, depth),
+                ) => holds(program, *element, depth, finalized),
                 _ => false,
             }
         }
-        holds(self, ty, 64)
+        holds(self, ty, 64, finalized)
     }
 
     /// The definition of a type this program defines.
@@ -396,7 +411,8 @@ impl Program {
         let claims = self.claims.clone();
         let fallbacks = crate::references::infer(self, &claims);
         self.finalize();
-        self.construct();
+        let mut fallbacks = fallbacks;
+        fallbacks.extend(self.construct());
         fallbacks
     }
 
@@ -452,11 +468,30 @@ impl Program {
     /// function moves the
     /// variable out where the record has a finalizer, which then runs
     /// for the caller's variable only.
+    ///
+    /// Each initializer that fills a variable and of which no
+    /// constructor is made is given back, by its function and its
+    /// member's name, with why: it does not take such a borrow first,
+    /// takes its other parameters otherwise than plainly by position,
+    /// or gives a value
+    /// ([`InitializerShape`](crate::FallbackReason::InitializerShape));
+    /// it may keep the borrow
+    /// ([`BorrowKept`](crate::FallbackReason::BorrowKept)); its record
+    /// holds an owner and has no finalizer, so no function gives a value
+    /// of it back ([`OwnerHeld`](crate::FallbackReason::OwnerHeld)); it
+    /// takes an owner, which the function would have to hand on
+    /// ([`OwnerTaken`](crate::FallbackReason::OwnerTaken)). The others
+    /// make theirs, each function named apart from every name of the
+    /// program. The program is checked once with them all; only where
+    /// that fails is each kept with a check of its own, and the rest
+    /// given back
+    /// ([`ConstructorUnchecked`](crate::FallbackReason::ConstructorUnchecked)).
     /// [`infer_references`](Self::infer_references) runs this once the
-    /// pointers are references. The program must pass
-    /// [`check`](Self::check) before, and passes it after.
-    pub fn construct(&mut self) {
-        crate::constructed::run(self);
+    /// pointers are references, and gives these with its own. The
+    /// program must pass [`check`](Self::check) before, and passes it
+    /// after.
+    pub fn construct(&mut self) -> Vec<crate::Fallback> {
+        crate::constructed::run(self)
     }
 
     fn simplify_bodies(&mut self) {

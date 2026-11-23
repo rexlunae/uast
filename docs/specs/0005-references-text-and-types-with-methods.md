@@ -920,7 +920,24 @@ record, a global, a value it gives, or passes it to what the program
 does not define, makes no constructor, and its values are filled where
 they are bound (tested, `uast-rustgen`, `tests/borrows.rs`,
 `an_initializer_that_keeps_its_borrow_makes_no_constructor`). The
-value is then the same wherever it was filled. The method stays, for a value filled where it stands: a
+value is then the same wherever it was filled. Each initializer that
+fills a variable and of which no constructor is made is given back by
+`construct` (and by `infer_references` with its own reports), by its
+function and its member's name, with why: it does not take such a
+borrow first, takes its other parameters otherwise than plainly by
+position, or gives a value (`InitializerShape`); it may keep the borrow
+(`BorrowKept`); its record holds an owner and has no finalizer, so no
+function gives a value of it back, since only a value with a finalizer
+is moved out of the variable a function returns (`OwnerHeld`); it takes
+an owner, which the new function would have to hand on (`OwnerTaken`).
+These are read once, before anything is made, and the others make
+their constructors, each function named apart from every name of the
+program, a parameter's or a variable's among them. The program is then
+checked once with them all, and only where that fails is each kept
+with a check of its own, in the order of their names, the rest given
+back (`ConstructorUnchecked`) (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others`). The method stays, for a value filled where it stands: a
 field of another record, or the place a caller gives. Nothing is made
 of an initializer no variable is made by. `infer_references` runs this
 once the pointers are references.
