@@ -531,15 +531,10 @@ impl Rewriter<'_> {
         let Some(crate::MemoryRole::Measures { pointer }) = self.roles.get(function) else {
             return None;
         };
-        if self.program.functions.iter().any(|f| f.name == function) {
+        if self.facts.global.function(function).is_some() {
             return None;
         }
-        let value_type = self
-            .program
-            .declarations
-            .iter()
-            .find(|d| d.name == function)
-            .map(|d| d.return_type)?;
+        let value_type = self.facts.global.declared(function)?;
         let ValueType::Fixed { bits, signedness } = value_type else {
             return None;
         };

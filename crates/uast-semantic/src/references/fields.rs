@@ -492,10 +492,10 @@ impl Fields<'_> {
                 arguments,
             } => {
                 let parameters: Vec<ValueType> = self
-                    .program
-                    .functions
-                    .iter()
-                    .find(|f| f.name == *function)
+                    .facts
+                    .global
+                    .function(function)
+                    .and_then(|at| self.program.functions.get(at))
                     .map(|f| f.parameters.iter().map(|p| p.value_type).collect())
                     .unwrap_or_default();
                 for (index, argument) in arguments.iter_mut().enumerate() {

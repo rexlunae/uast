@@ -1824,7 +1824,15 @@ ten), and the type of a field of a record by its name in an index of
 the record's fields made once (tested,
 `fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them`,
 four times as many fields stored in less than eight times as long,
-where a scan of the fields for each took ten). The rewrite reads those types as the scan read them, from the
+where a scan of the fields for each took ten). So are the function a
+call names, among the functions and the declarations, for whether it
+measures text and for what it takes, and whether a name a function
+binds is a global's or a declaration's too, where each call scanned the
+functions and the declarations and each function the globals and the
+declarations (tested,
+`a_function_among_many_that_measures_its_text_often_is_inferred_in_time_near_linear_in_them`,
+four times as many in less than eight times as long, where it took
+eleven). The rewrite reads those types as the scan read them, from the
 program as it was, not from the program it is changing, where a
 function being rewritten is not found (tested, `uast-rustgen`,
 `tests/borrows.rs`,

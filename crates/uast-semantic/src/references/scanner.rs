@@ -102,14 +102,10 @@ impl Scanner<'_> {
         });
         // A name the function binds that a variable outside it has too
         // stands for either, by where it is read: it is not one variable.
-        let outside = self
-            .program
-            .globals
-            .iter()
-            .map(|g| &g.name)
-            .chain(self.program.declarations.iter().map(|d| &d.name));
-        for name in outside {
-            if let Some(count) = self.facts.bound.get_mut(name) {
+        // Each name it binds is looked up among the program's, read once.
+        let global = std::rc::Rc::clone(&self.facts.global);
+        for (name, count) in &mut self.facts.bound {
+            if global.held(name).is_some() || global.declared(name).is_some() {
                 *count += 1;
             }
         }
@@ -588,11 +584,10 @@ impl Scanner<'_> {
                 self.claims.roles.get(function),
                 Some(MemoryRole::Measures { pointer }) if *pointer == index
             )
-            && self
-                .program
-                .declarations
-                .iter()
-                .any(|d| d.name == function && matches!(d.return_type, ValueType::Fixed { .. }))
+            && matches!(
+                self.facts.global.declared(function),
+                Some(ValueType::Fixed { .. })
+            )
     }
 
     /// The argument that says how many bytes, when `value` is a call of a

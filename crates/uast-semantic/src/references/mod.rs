@@ -114,12 +114,6 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     for f in &program.functions {
         arities.entry(f.name.as_str()).or_insert(f.parameters.len());
     }
-    // The place of each function among the program's, the first of a
-    // name.
-    let mut placed: HashMap<String, usize> = HashMap::new();
-    for (index, f) in program.functions.iter().enumerate() {
-        placed.entry(f.name.clone()).or_insert(index);
-    }
     let constants = Constant::all(program, claims);
     let global = std::rc::Rc::new(GlobalNames::new(program));
     let owners = crate::Owners::new(program);
@@ -272,7 +266,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             // owner that function returns is one.
             if let CandidateKind::Owner { giver: Some(giver) } = &candidate.kind
                 && !candidate.several
-                && gives_run(&placed, &candidates, &facts, giver)
+                && gives_run(&global, &candidates, &facts, giver)
             {
                 candidates[number].several = true;
                 changed = true;
@@ -441,7 +435,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         // candidates whose every use is a reference's.
         loop {
             let mut changed = false;
-            let giving = givers(program, &placed, &candidates, &facts, &unseen, claims);
+            let giving = givers(program, &global, &candidates, &facts, &unseen, claims);
             // The variables of each function an address of which fell, as
             // each falls.
             let mut fell: HashMap<usize, HashSet<String>> = HashMap::new();
@@ -620,7 +614,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 }
             }
         }
-        let giving = givers(program, &placed, &candidates, &facts, &unseen, claims);
+        let giving = givers(program, &global, &candidates, &facts, &unseen, claims);
         loop {
             let mut changed = false;
             // A function that gives an owner gives none where it returns
@@ -1050,11 +1044,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     }
     // What each function that gives an owner returns.
     let given: HashMap<String, ValueType> =
-        givers(program, &placed, &candidates, &facts, &unseen, claims)
+        givers(program, &global, &candidates, &facts, &unseen, claims)
             .into_iter()
             .map(|(name, target)| {
                 let nullable = nullable_givers.contains(&name);
-                let target = if gives_run(&placed, &candidates, &facts, &name) {
+                let target = if gives_run(&global, &candidates, &facts, &name) {
                     run(program, target, false, false)
                 } else {
                     target
@@ -1792,7 +1786,7 @@ fn names_of(candidates: &[Candidate], facts: &[FunctionFacts], number: usize) ->
 /// caller does with the address is not known.
 fn givers(
     program: &Program,
-    placed: &HashMap<String, usize>,
+    global: &GlobalNames,
     candidates: &[Candidate],
     facts: &[FunctionFacts],
     unseen: &HashSet<&str>,
@@ -1840,7 +1834,7 @@ fn givers(
             continue;
         };
         // One value or a run of them: the same from every `Return`.
-        let several = gives_run(placed, candidates, facts, &function.name);
+        let several = gives_run(global, candidates, facts, &function.name);
         let agreed = facts[index].returns.iter().all(|source| match source {
             ReturnSource::Owner(owner) => candidates[*owner].several == several,
             _ => true,
@@ -1864,15 +1858,15 @@ fn givers(
 }
 
 /// Whether the function `name`, found by its place among the program's
-/// (`placed`), returns an owner of a run: one of its `Return`s names an
-/// owner of its own that holds one.
+/// in the names read once (`global`), returns an owner of a run: one of
+/// its `Return`s names an owner of its own that holds one.
 fn gives_run(
-    placed: &HashMap<String, usize>,
+    global: &GlobalNames,
     candidates: &[Candidate],
     facts: &[FunctionFacts],
     name: &str,
 ) -> bool {
-    placed.get(name).is_some_and(|&index| {
+    global.function(name).is_some_and(|index| {
         facts[index].returns.iter().any(
             |source| matches!(source, ReturnSource::Owner(owner) if candidates[*owner].several),
         )

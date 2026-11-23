@@ -2573,3 +2573,101 @@ fn fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them() {
         COUNT / 4
     );
 }
+
+/// A function that measures `count` times the text it is given with a
+/// function the program declares, among `count` other functions that
+/// give nothing and `count` other declarations, each named as that
+/// function is but for its last letters, as the functions of one library
+/// often are.
+fn measuring(count: usize) -> (Program, Claims) {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let i8_ = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let mut claims = Claims::default();
+    let mut functions: Vec<Function> = (0..count)
+        .map(|at| {
+            function(
+                &format!("text_extent_{at:05}"),
+                &[],
+                ValueType::Unit,
+                vec![],
+            )
+        })
+        .collect();
+    functions.push(function(
+        "size",
+        &[("s", POINTER)],
+        u64_,
+        (0..count)
+            .map(|k| {
+                bind(
+                    &format!("m{k}"),
+                    u64_,
+                    call("text_extent_bytes", vec![name("s")]),
+                )
+            })
+            .chain([ret(name("m0"))])
+            .collect(),
+    ));
+    claims.targets.insert("size".into(), vec![Some(i8_)]);
+    claims.roles.insert(
+        "text_extent_bytes".into(),
+        MemoryRole::Measures { pointer: 0 },
+    );
+    let program = Program {
+        functions,
+        declarations: (0..count)
+            .map(|at| format!("text_extent_d{at:04}"))
+            .chain(["text_extent_bytes".into()])
+            .map(|n| Declaration {
+                name: n,
+                parameters: vec![Parameter::new("a", POINTER, Span::EMPTY)],
+                return_type: u64_,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            })
+            .collect(),
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Whether a call measures text, what the function it calls gives and
+/// whether it is one the program defines, the parameters of a function
+/// called, and whether a name a function binds is one outside it too,
+/// are found in the names read of the program once, not by a scan of its
+/// functions, declarations and globals for each call or each function:
+/// a function that measures its text four times as often, among four
+/// times as many functions and declarations, takes less than eight times
+/// as long to infer, where it took eleven. Each size is timed as the
+/// least of three runs, the two in turn.
+#[test]
+fn a_function_among_many_that_measures_its_text_often_is_inferred_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(ends_at_zero(&program, "size", 0), Some(true));
+        took
+    };
+    let (few, many) = (measuring(COUNT / 4), measuring(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} functions took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
