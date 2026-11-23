@@ -518,10 +518,13 @@ impl<'a, 'b> Enclosed<'a, 'b> {
             );
         }
         self.each_statement(&mut |function, types, statement| {
-            if let Statement::Store { value, .. } = statement {
+            if let Statement::Store { address, value, .. } = statement {
                 let of = self.guarded(types, value);
                 if !of.is_empty() {
-                    exposed(&function.name, &NumberedBody::named(value), of);
+                    // A value that names nothing by the address, and one
+                    // that names nothing either by the function.
+                    let by = NumberedBody::named_or(address, &function.name);
+                    exposed(&function.name, &NumberedBody::named_or(value, &by), of);
                 }
             }
         });
@@ -536,7 +539,11 @@ impl<'a, 'b> Enclosed<'a, 'b> {
             } => {
                 let of = self.guards(*value_type);
                 if !of.is_empty() {
-                    exposed(&function.name, &NumberedBody::named(address), of);
+                    exposed(
+                        &function.name,
+                        &NumberedBody::named_or(address, &function.name),
+                        of,
+                    );
                 }
             }
             K::Call {
@@ -546,7 +553,11 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 for argument in arguments {
                     let of = self.guarded(types, argument);
                     if !of.is_empty() {
-                        exposed(&function.name, &NumberedBody::named(argument), of);
+                        exposed(
+                            &function.name,
+                            &NumberedBody::named_or(argument, callee),
+                            of,
+                        );
                     }
                 }
             }
@@ -555,16 +566,18 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 arguments,
                 return_type,
             } => {
-                // What it returns, by the address it calls.
-                exposed(
-                    &function.name,
-                    &NumberedBody::named(address),
-                    self.guards(*return_type),
-                );
+                // What it returns, by the address it calls, and an
+                // argument that names nothing by it too.
+                let called = NumberedBody::named_or(address, &function.name);
+                exposed(&function.name, &called, self.guards(*return_type));
                 for argument in arguments {
                     let of = self.guarded(types, argument);
                     if !of.is_empty() {
-                        exposed(&function.name, &NumberedBody::named(argument), of);
+                        exposed(
+                            &function.name,
+                            &NumberedBody::named_or(argument, &called),
+                            of,
+                        );
                     }
                 }
             }

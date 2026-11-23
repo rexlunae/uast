@@ -1320,7 +1320,12 @@ variable is named by what it is: a record written whole with another
 number by its record, what a function returns by the function, what a
 call through an address returns by the variable that holds the
 address, and an argument by the first variable it reaches, or else by
-the first function it calls. Every value found is reported, and the
+the first function it calls. One that reaches no variable and calls
+nothing, as a record written whole or an owner made of one, is named by
+where it goes: a value stored through an address by the address, and an
+argument by the function it is passed to, or for a call through an
+address, by the address (and where that names nothing either, by the
+function it is in). Every value found is reported, and the
 interfaces of all of them are left out together. With them are left
 out, at once, the interfaces of the records that a variable guarded for
 one of them holds or reaches (by the types the program's variables

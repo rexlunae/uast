@@ -151,6 +151,18 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
         }
     }
 
+    /// The name to report `e` by ([`NumberedBody::named`]), or `by`, the
+    /// name of where it goes, where it names no variable and calls
+    /// nothing, as a record written whole or an owner made of one.
+    pub(crate) fn named_or(e: &Expression, by: &str) -> String {
+        let named = Self::named(e);
+        if named.is_empty() {
+            by.to_string()
+        } else {
+            named
+        }
+    }
+
     /// Whether an expression of this kind holds code, or reaches
     /// names, that this does not read.
     /// Its name where it does.
@@ -318,7 +330,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
                 };
                 for (index, of) in needed {
                     if let Some(argument) = arguments.get(*index) {
-                        self.given(argument, shown, of);
+                        self.given(function, argument, shown, of);
                     }
                 }
             }
@@ -326,9 +338,15 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
         });
     }
 
-    /// Holds `argument`, given to a parameter that needs a value that
-    /// holds its number for the interfaces `of`, to be one.
-    fn given(&mut self, argument: &Expression, shown: &BTreeSet<String>, of: &BTreeSet<TypeId>) {
+    /// Holds `argument`, given to a parameter of `callee` that needs a
+    /// value that holds its number for the interfaces `of`, to be one.
+    fn given(
+        &mut self,
+        callee: &str,
+        argument: &Expression,
+        shown: &BTreeSet<String>,
+        of: &BTreeSet<TypeId>,
+    ) {
         match &argument.kind {
             K::Borrow { place, .. } => self.demand(place, shown, of),
             K::Name(name) => self.demand(
@@ -341,7 +359,9 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
             ),
             // No value at all.
             K::Zero(_) => {}
-            _ => self.unshown.push((Self::named(argument), of.clone())),
+            _ => self
+                .unshown
+                .push((Self::named_or(argument, callee), of.clone())),
         }
     }
 

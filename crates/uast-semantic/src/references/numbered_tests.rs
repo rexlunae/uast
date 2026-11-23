@@ -797,6 +797,77 @@ fn each_value_declined_is_named() {
     assert!(found.iter().all(|f| !f.name.is_empty()), "{found:?}");
 }
 
+/// A value declined that names no variable and calls nothing, a record
+/// written whole or an owner made of one, is named by where it goes: one
+/// stored through an address by the address, and an argument by the
+/// function it is passed to, one the program declares or one that needs
+/// it to hold its number.
+#[test]
+fn a_declined_value_that_names_nothing_is_named_by_where_it_goes() {
+    const OWN: ValueType = ValueType::Reference(TypeId(8));
+    let named = |function: &str, name: &str, reason: FallbackReason| Fallback {
+        function: function.into(),
+        name: name.into(),
+        reason,
+    };
+    let square = || {
+        e(K::Record {
+            value_type: SQUARE,
+            fields: vec![
+                ("tag__".into(), fixed(1, U64)),
+                ("side".into(), fixed(3, I32)),
+                ("seen".into(), fixed(0, I32)),
+            ],
+        })
+    };
+    let mut program = shapes();
+    program.types.push(TypeDefinition::Access {
+        target: SQUARE,
+        hold: Hold::Owned,
+        nullable: false,
+    });
+    program.declarations.push(declared(
+        "sink",
+        &[("s", SQUARE)],
+        DeclarationKind::Function,
+    ));
+    program.functions.push(function(
+        "consume",
+        &[("p", OWN)],
+        I32,
+        vec![ret(call(
+            "ask",
+            vec![lend("p", vec![Projection::Target], READS)],
+        ))],
+    ));
+    body(&mut program, "run").splice(
+        2..2,
+        [
+            store(name("keep"), e(K::Zero(SQUARE))),
+            evaluate(call("sink", vec![square()])),
+            evaluate(call(
+                "consume",
+                vec![e(K::Own {
+                    value: Box::new(square()),
+                    value_type: OWN,
+                })],
+            )),
+        ],
+    );
+    let found: Vec<Fallback> = all_shown(&program)
+        .into_iter()
+        .map(|declined| declined.fallback)
+        .collect();
+    for expected in [
+        named("run", "keep", FallbackReason::Exposed),
+        named("run", "sink", FallbackReason::Exposed),
+        named("run", "consume", FallbackReason::Unnumbered),
+    ] {
+        assert!(found.contains(&expected), "{expected:?} in {found:?}");
+    }
+    assert!(found.iter().all(|f| !f.name.is_empty()), "{found:?}");
+}
+
 /// A function that holds what is not read here, a `try`, keeps the
 /// program from checking, so that references are not inferred of it at
 /// all and nothing is changed; where it is read, its report is named
