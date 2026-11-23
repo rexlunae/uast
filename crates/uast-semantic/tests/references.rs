@@ -2377,3 +2377,131 @@ fn values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions
         COUNT / 4
     );
 }
+
+/// A program of `count` functions that each give an owner of a number
+/// they allocate, each called by a function of its own that binds what
+/// it gives, reads it and releases it.
+fn owners_given(count: usize) -> (Program, Claims) {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let mut functions = vec![];
+    let mut claims = Claims::default();
+    for at in 0..count {
+        let maker = format!("make{at}");
+        functions.push(function(
+            &maker,
+            &[],
+            POINTER,
+            vec![
+                bind(
+                    "p",
+                    POINTER,
+                    call(
+                        "obtain",
+                        vec![e(ExpressionKind::Literal(Literal::Fixed {
+                            value: "4".into(),
+                            bits: 64,
+                            signedness: Signedness::Unsigned,
+                        }))],
+                    ),
+                ),
+                store(name("p"), int(at as i64, 32)),
+                ret(name("p")),
+            ],
+        ));
+        claims
+            .locals
+            .entry(maker.clone())
+            .or_default()
+            .insert("p".into(), I32);
+        let user = format!("use{at}");
+        functions.push(function(
+            &user,
+            &[],
+            I32,
+            vec![
+                bind("q", POINTER, call(&maker, vec![])),
+                bind("r", I32, load(I32, name("q"))),
+                evaluate(call("dispose", vec![name("q")])),
+                ret(name("r")),
+            ],
+        ));
+        claims
+            .locals
+            .entry(user)
+            .or_default()
+            .insert("q".into(), I32);
+    }
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+    let declared = |n: &str, parameter: ValueType, returns: ValueType| Declaration {
+        name: n.into(),
+        parameters: vec![Parameter::new("a", parameter, Span::EMPTY)],
+        return_type: returns,
+        span: Span::EMPTY,
+        kind: DeclarationKind::Function,
+    };
+    let program = Program {
+        functions,
+        declarations: vec![
+            declared("obtain", u64_, POINTER),
+            declared("dispose", POINTER, ValueType::Unit),
+        ],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Which functions give an owner, and whether each gives a run, is
+/// found from the functions by their places and from the calls and the
+/// owners bound counted once for each name, not by a scan of the
+/// functions, of every function's calls and of every owner for each
+/// function that gives one, nor by a scan of the functions for each call
+/// that binds what one gives: four times as many functions that give an
+/// owner, each called once, take less than eight times as long to
+/// infer, where they took more than eighteen. Each size is timed as the
+/// least of three runs, the two in turn.
+#[test]
+fn owners_given_by_many_functions_are_found_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        let Some(Statement::Let {
+            value_type: Some(ValueType::Reference(owner)),
+            ..
+        }) = program.functions[1].body.first()
+        else {
+            panic!("an owner: {:?}", program.functions[1].body);
+        };
+        assert!(matches!(
+            program.definition(*owner),
+            Some(TypeDefinition::Access {
+                hold: Hold::Owned,
+                ..
+            })
+        ));
+        took
+    };
+    let (few, many) = (owners_given(COUNT / 4), owners_given(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} givers took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}

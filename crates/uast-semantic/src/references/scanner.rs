@@ -541,12 +541,7 @@ impl Scanner<'_> {
         if self.defined.contains(function.as_str()) {
             // A function of the program that returns an address may be
             // returning an owner; whether it is is found with the rest.
-            let returns = self
-                .program
-                .functions
-                .iter()
-                .find(|f| f.name == *function)?
-                .return_type;
+            let returns = self.facts.global.call(function)?;
             let target = declared().filter(|_| returns == ValueType::Pointer)?;
             self.offsets.size(self.program, target)?;
             return Some((target, Some(function.clone()), false));

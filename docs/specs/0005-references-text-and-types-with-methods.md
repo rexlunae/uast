@@ -1803,7 +1803,16 @@ function being rewritten is not found (tested, `uast-rustgen`,
 `tests/borrows.rs`,
 `a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference`,
 in the evaluator before and after the inference and as Rust, where the
-whole inference had fallen back). Where the inference reaches a part of a
+whole inference had fallen back). Which functions give an owner is
+found so too: each function by its place, found by its name once, and
+the calls of each and the owners bound to what each gives counted once
+for each name, where each function that gives one scanned the
+functions, every function's calls and every owner, and each call that
+binds what one gives scanned the functions (tested, `uast-semantic`,
+`tests/references.rs`,
+`owners_given_by_many_functions_are_found_in_time_near_linear_in_them`,
+four times as many in less than eight times as long, where it took
+more than eighteen). Where the inference reaches a part of a
 record at an offset, where each field lies is found in one walk of the
 record's fields for its reading of the program, and the field an offset
 is in by a search of them, where each was walked to from the first
