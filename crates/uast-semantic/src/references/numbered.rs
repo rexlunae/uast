@@ -281,39 +281,87 @@ impl<'a> Numbered<'a> {
         // What is needed of a parameter is needed of each parameter
         // passed on to it, and of a method's where it is needed of a
         // function that is the method for some record: until nothing is
-        // added.
-        loop {
-            let mut grown = false;
-            for function in program.functions.iter().chain([body]) {
-                let mut read = NumberedBody::new(numbered, function, function.name.is_empty());
-                read.run();
-                for (index, of) in read.asked {
-                    grown |= numbered.need(&function.name, index, &of);
+        // added. Each function is read once, and again only where what
+        // a name it calls needs has grown since.
+        let functions: Vec<&Function> = program.functions.iter().chain([body]).collect();
+        // The functions that call each name, by their places among
+        // those.
+        let mut callers: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, function) in functions.iter().enumerate() {
+            let mut called: HashSet<String> = HashSet::new();
+            crate::names::each_statement(&function.body, &mut |statement| {
+                for expression in crate::names::expressions(statement) {
+                    NumberedBody::each(expression, &mut |part| {
+                        if let K::Call { function, .. } = &part.kind
+                            && !called.contains(function)
+                        {
+                            called.insert(function.clone());
+                        }
+                    });
                 }
+            });
+            for name in called {
+                callers.entry(name).or_default().push(at);
             }
-            for implementation in &program.implementations {
-                let Some(methods) =
-                    program.interface(ValueType::Aggregate(implementation.interface))
-                else {
-                    continue;
-                };
-                for (method, function) in methods.iter().zip(&implementation.functions) {
+        }
+        // The methods each function is for some record, by the names
+        // they are called by, with the number of parameters each takes.
+        let mut methods: HashMap<&str, Vec<(&str, usize)>> = HashMap::new();
+        for implementation in &program.implementations {
+            let Some(of) = program.interface(ValueType::Aggregate(implementation.interface)) else {
+                continue;
+            };
+            for (method, function) in of.iter().zip(&implementation.functions) {
+                methods
+                    .entry(function)
+                    .or_default()
+                    .push((&method.function, method.parameters.len()));
+            }
+        }
+        let mut waiting: Vec<usize> = (0..functions.len()).rev().collect();
+        let mut queued = vec![true; functions.len()];
+        let mut grown: Vec<String> = numbered.needs.keys().cloned().collect();
+        loop {
+            // What is needed of a name is needed of each method it is,
+            // and its callers are read again.
+            while let Some(name) = grown.pop() {
+                for (method, count) in methods.get(name.as_str()).into_iter().flatten() {
                     // The value a method is called on was lent as the
                     // interface, and held its number there.
-                    let Some(needed) = numbered.needs.get(function.as_str()) else {
-                        continue;
-                    };
-                    let passed: Vec<(usize, BTreeSet<TypeId>)> = needed
-                        .range(1..method.parameters.len().max(1))
+                    let passed: Vec<(usize, BTreeSet<TypeId>)> = numbered
+                        .needs
+                        .get(&name)
+                        .into_iter()
+                        .flat_map(|needed| needed.range(1..(*count).max(1)))
                         .map(|(index, of)| (*index, of.clone()))
                         .collect();
+                    let mut more = false;
                     for (index, of) in passed {
-                        grown |= numbered.need(&method.function, index, &of);
+                        more |= numbered.need(method, index, &of);
+                    }
+                    if more {
+                        grown.push((*method).to_string());
+                    }
+                }
+                for &caller in callers.get(name.as_str()).into_iter().flatten() {
+                    if !std::mem::replace(&mut queued[caller], true) {
+                        waiting.push(caller);
                     }
                 }
             }
-            if !grown {
+            let Some(at) = waiting.pop() else {
                 break;
+            };
+            queued[at] = false;
+            let function = functions[at];
+            let mut read = NumberedBody::new(numbered, function, function.name.is_empty());
+            read.run();
+            let mut more = false;
+            for (index, of) in read.asked {
+                more |= numbered.need(&function.name, index, &of);
+            }
+            if more {
+                grown.push(function.name.clone());
             }
         }
         // Each call is then seen to give what is needed.
@@ -533,24 +581,25 @@ impl<'a> Numbered<'a> {
 
     /// Finds the parameters that fill what they reach: the least set
     /// in which each is seen to, by its own write or by a call of one
-    /// already in it.
+    /// already in it. Each function is read once: a parameter passed on
+    /// waits for the one it is passed to.
     fn find_fills(&mut self) {
         let program = self.program;
-        loop {
-            let mut grown = false;
-            for function in &program.functions {
-                for index in 0..function.parameters.len() {
-                    if !self.filling(&function.name, index) && self.fills_through(function, index) {
-                        self.fills
-                            .entry(function.name.as_str())
-                            .or_default()
-                            .insert(index);
-                        grown = true;
-                    }
+        let mut waiting: HashMap<(&'a str, usize), Vec<(&'a str, usize)>> = HashMap::new();
+        let mut filled: Vec<(&'a str, usize)> = vec![];
+        for function in &program.functions {
+            for index in 0..function.parameters.len() {
+                let parameter = (function.name.as_str(), index);
+                match self.fills_through(function, index) {
+                    Some(None) => filled.push(parameter),
+                    Some(Some(passed)) => waiting.entry(passed).or_default().push(parameter),
+                    None => {}
                 }
             }
-            if !grown {
-                return;
+        }
+        while let Some((function, index)) = filled.pop() {
+            if self.fills.entry(function).or_default().insert(index) {
+                filled.extend(waiting.remove(&(function, index)).into_iter().flatten());
             }
         }
     }
@@ -565,17 +614,19 @@ impl<'a> Numbered<'a> {
 
     /// Whether the first statement of `function` that names its
     /// parameter at `index` writes the number of the record the
-    /// parameter reaches through it, or passes it on to a parameter
-    /// that fills, with only statements that run on to the next
-    /// before it: bindings, assignments, writes and calls.
-    fn fills_through(&self, function: &Function, index: usize) -> bool {
+    /// parameter reaches through it (`Some(None)`), or passes it on to
+    /// a parameter, which fills where that one does (`Some` of it),
+    /// with only statements that run on to the next before it:
+    /// bindings, assignments, writes and calls.
+    fn fills_through(
+        &self,
+        function: &'a Function,
+        index: usize,
+    ) -> Option<Option<(&'a str, usize)>> {
         let parameter = &function.parameters[index];
-        let Some((_, tagged)) = self
+        let (_, tagged) = self
             .reached(parameter.value_type)
-            .and_then(|target| self.record(target))
-        else {
-            return false;
-        };
+            .and_then(|target| self.record(target))?;
         for statement in &function.body {
             if NumberedBody::uses(statement, &parameter.name) == 0 {
                 // What runs on to the next statement, or not at all.
@@ -589,11 +640,11 @@ impl<'a> Numbered<'a> {
                 ) {
                     continue;
                 }
-                return false;
+                return None;
             }
-            return self.fills_here(statement, &parameter.name, true, tagged);
+            return Self::fill(statement, &parameter.name, true, tagged);
         }
-        false
+        None
     }
 
     /// Whether `statement` gives the value `name` is (or, `through` a
@@ -606,17 +657,37 @@ impl<'a> Numbered<'a> {
         through: bool,
         tagged: &Tagged,
     ) -> bool {
+        match Self::fill(statement, name, through, tagged) {
+            Some(None) => true,
+            Some(Some((callee, at))) => self.filling(callee, at),
+            None => false,
+        }
+    }
+
+    /// Whether `statement` writes the number `tagged` to the value
+    /// `name` is (or, `through` a reference, reaches) and names it for
+    /// nothing else (`Some(None)`), or passes it, and names it for
+    /// nothing else, to the parameter of a call: `Some` of the
+    /// function called and where the parameter is among its own, which
+    /// gives the value its number where it fills what it reaches.
+    fn fill<'s>(
+        statement: &'s Statement,
+        name: &str,
+        through: bool,
+        tagged: &Tagged,
+    ) -> Option<Option<(&'s str, usize)>> {
+        if NumberedBody::uses(statement, name) != 1 {
+            return None;
+        }
         match statement {
             Statement::Set { place, value, .. } => {
                 let field = match (through, place.path.as_slice()) {
                     (true, [Projection::Target, Projection::Field(field)])
                     | (false, [Projection::Field(field)]) => field,
-                    _ => return false,
+                    _ => return None,
                 };
-                place.root == name
-                    && *field == tagged.field
-                    && number(value) == Some(tagged.tag)
-                    && NumberedBody::uses(statement, name) == 1
+                (place.root == name && *field == tagged.field && number(value) == Some(tagged.tag))
+                    .then_some(None)
             }
             Statement::Evaluate { value } => {
                 let K::Call {
@@ -624,26 +695,23 @@ impl<'a> Numbered<'a> {
                     arguments,
                 } = &value.kind
                 else {
-                    return false;
+                    return None;
                 };
-                NumberedBody::uses(statement, name) == 1
-                    && arguments.iter().enumerate().any(|(at, argument)| {
-                        let passed = match &argument.kind {
-                            K::Name(other) => through && other == name,
-                            K::Borrow { place, .. } => {
-                                place.root == name
-                                    && match place.path.as_slice() {
-                                        [] => !through,
-                                        [Projection::Target] => through,
-                                        _ => false,
-                                    }
+                let at = arguments.iter().position(|argument| match &argument.kind {
+                    K::Name(other) => through && other == name,
+                    K::Borrow { place, .. } => {
+                        place.root == name
+                            && match place.path.as_slice() {
+                                [] => !through,
+                                [Projection::Target] => through,
+                                _ => false,
                             }
-                            _ => false,
-                        };
-                        passed && self.filling(callee, at)
-                    })
+                    }
+                    _ => false,
+                })?;
+                Some(Some((callee.as_str(), at)))
             }
-            _ => false,
+            _ => None,
         }
     }
 }

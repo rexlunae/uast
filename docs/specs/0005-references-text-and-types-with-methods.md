@@ -1485,7 +1485,13 @@ backend and the C++ lowering: a call costs the same whatever the
 number of types and implementations, and in a program with no
 interface it costs one lookup. Whether every value of a tagged record
 holds its number reads each function once, with the globals bound
-once for all. The references are inferred once for a program
+once for all: which parameters fill what they reach is found from one
+reading of each, a parameter passed on waiting for the one it is
+passed to, and what is needed of the parameters reads a function again
+only where what a name it calls needs has grown since, which is at most
+once for each parameter and interface of those it calls, whatever the
+order of the functions (tested,
+`what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions`). The references are inferred once for a program
 (`Program::inferences` counts each time), and once more where
 interfaces are not made: what is found is first closed over the types
 of the variables guarded for it, each type read once, so that what the next inference

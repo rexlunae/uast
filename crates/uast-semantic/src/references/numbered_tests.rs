@@ -835,3 +835,64 @@ fn what_is_not_read_keeps_the_program_from_checking() {
         "{found:?}"
     );
 }
+
+/// What is needed of a parameter, and which parameters fill what they
+/// reach, are found in time near linear in the program, whatever the
+/// order of its functions: with a chain of functions that each pass
+/// what they are given on to the next, the last lending it as the
+/// interface, and one that each pass it on to the next, the last
+/// writing its number, each function before the one it calls, finding
+/// what is shown takes no longer than checking the program a few dozen
+/// times.
+#[test]
+fn what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions() {
+    const COUNT: usize = 1000;
+    let mut program = shapes();
+    for i in 0..COUNT {
+        let (next, fill) = if i + 1 < COUNT {
+            (
+                call(&format!("pass{}", i + 1), vec![name("r")]),
+                evaluate(call(&format!("fill{}", i + 1), vec![name("w")])),
+            )
+        } else {
+            (
+                call("ask", vec![lend("r", vec![Projection::Target], READS)]),
+                set("w", vec![Projection::Target, field("tag__")], fixed(1, U64)),
+            )
+        };
+        program.functions.extend([
+            function(
+                &format!("pass{i}"),
+                &[("r", SQUARE_READS)],
+                I32,
+                vec![ret(next)],
+            ),
+            function(
+                &format!("fill{i}"),
+                &[("w", SQUARE_WRITES)],
+                ValueType::Unit,
+                vec![fill],
+            ),
+        ]);
+    }
+    body(&mut program, "run").splice(
+        2..2,
+        [
+            evaluate(call("pass0", vec![lend("q", vec![], SQUARE_READS)])),
+            bind("z", SQUARE, e(K::Zero(SQUARE))),
+            evaluate(call("fill0", vec![lend("z", vec![], SQUARE_WRITES)])),
+            evaluate(call("ask", vec![lend("z", vec![], READS)])),
+        ],
+    );
+    let started = std::time::Instant::now();
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let checked = started.elapsed();
+    let started = std::time::Instant::now();
+    let found = all_shown(&program);
+    let took = started.elapsed();
+    assert_eq!(found, vec![]);
+    assert!(
+        took < checked * 40 + std::time::Duration::from_millis(200),
+        "finding what is shown took {took:?}, a check {checked:?}"
+    );
+}
