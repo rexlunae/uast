@@ -458,8 +458,10 @@ impl Program {
         let globals: std::collections::HashSet<&str> =
             self.globals.iter().map(|g| g.name.as_str()).collect();
         // What makes a value with a finalizer binds a variable whose end
-        // runs it, stated or not: such a body is left as it is.
-        let finalized = |ty: ValueType| self.finalized(ty);
+        // runs it, stated or not: such a body is left as it is. Which
+        // records have one is read once.
+        let owners = crate::Owners::new(self);
+        let finalized = |ty: ValueType| owners.finalized(ty);
         let makes = |body: &[Statement]| {
             let mut makes = false;
             crate::names::each_statement(body, &mut |statement| {

@@ -999,7 +999,13 @@ program's types (`Owners`), and not by a walk of a value's parts for
 each value read whole or allocated (tested,
 `a_record_of_many_fields_read_whole_many_times_is_checked_in_time_near_linear_in_them`,
 four times as many fields read whole four times as many times in less
-than eight times as long, where it took thirteen).
+than eight times as long, where it took thirteen). `Program::simplify`,
+which leaves as it is a body that makes a value with a finalizer, reads
+which records have one once, not by a scan of the members for each
+call that gives a record (tested, `uast-semantic`, `tests/simplify.rs`,
+`calls_that_give_records_of_many_with_finalizers_are_simplified_in_time_near_linear_in_them`,
+four times as many in less than eight times as long, where it took
+eleven).
 The finalizer runs once, when the holder's life ends. A frontend lowers
 a C++ destructor, a Swift `deinit` or a Rust `Drop` to it and does not
 call it itself.
