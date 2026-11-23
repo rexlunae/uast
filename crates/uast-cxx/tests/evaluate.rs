@@ -5118,3 +5118,60 @@ fn a_function_of_many_locals_is_lowered_in_time_near_linear_in_them() {
     );
     same("many_locals", &many_locals(100));
 }
+
+/// A function of `count` locals, each followed by an `if constexpr`
+/// whose condition names it and, sixteen times, the first local.
+fn many_constant_branches(count: usize) -> String {
+    let mut source = String::from("int main() {\n    int t = 0;\n");
+    let first = vec!["t"; 16].join(" + ");
+    for at in 0..count {
+        source.push_str(&format!(
+            "    int a{at} = {at};\n    if constexpr (sizeof({first}) == sizeof(a{at})) {{ t += a{at} & 1; }} else {{ t -= 1; }}\n"
+        ));
+    }
+    source.push_str("    return t & 7;\n}\n");
+    source
+}
+
+/// The condition of an `if constexpr` is given the locals it names, each
+/// found by the map of each scope, not every local of every scope open,
+/// each looked through for each name: four times as many locals, each
+/// with a branch whose condition names the first local sixteen times,
+/// are lowered in less than eight times as long, where they took twelve.
+/// Each size is timed as the least of three runs, the two in turn; the
+/// function gives what the C++ compiler's build gives.
+#[test]
+fn many_constant_branches_among_many_locals_are_lowered_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let lowering = |source: &str| {
+        let mut files = Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("lowers: {e}"));
+        started.elapsed()
+    };
+    let (few, many) = (
+        many_constant_branches(COUNT / 4),
+        many_constant_branches(COUNT),
+    );
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "lowering {COUNT} constant branches took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+    same("many_constant_branches", &many_constant_branches(100));
+}
