@@ -22,27 +22,33 @@ impl ProgramLowering<'_> {
     /// The tag the part at `offset` of a complete `def` holds.
     pub(crate) fn tag(&mut self, def: EntityId, offset: u64) -> u64 {
         let unit = self.unit;
-        match self.tags.iter().position(|t| {
-            t.unit == unit
-                && t.complete == def
-                && t.offset == offset
-                && t.behaving == def
-                && t.behaving_offset == 0
-        }) {
-            Some(i) => i as u64 + 1,
-            None => {
-                self.tags.push(super::tag::Tag {
-                    unit,
-                    complete: def,
-                    offset,
-                    behaving: def,
-                    behaving_offset: 0,
-                    virtual_bases: vec![],
-                    subobjects: vec![],
-                });
-                self.tags.len() as u64
-            }
+        match self.whole_tags.get(&(unit, def, offset)) {
+            Some(&number) => number,
+            None => self.push_tag(super::tag::Tag {
+                unit,
+                complete: def,
+                offset,
+                behaving: def,
+                behaving_offset: 0,
+                virtual_bases: vec![],
+                subobjects: vec![],
+            }),
         }
+    }
+
+    /// Keeps `tag` as the next tag, giving its number, and where its
+    /// complete object's class is the one that behaves, as the tag of its
+    /// part, if that part has none yet.
+    pub(crate) fn push_tag(&mut self, tag: super::tag::Tag) -> u64 {
+        self.tags.push(tag);
+        let number = self.tags.len() as u64;
+        let tag = &self.tags[number as usize - 1];
+        if tag.behaving == tag.complete && tag.behaving_offset == 0 {
+            self.whole_tags
+                .entry((tag.unit, tag.complete, tag.offset))
+                .or_insert(number);
+        }
+        number
     }
 
     /// The name of the dispatcher of virtual function `f`; when

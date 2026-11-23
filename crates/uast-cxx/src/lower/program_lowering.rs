@@ -65,6 +65,11 @@ pub(crate) struct ProgramLowering<'s> {
     names: HashSet<String>,
     /// What each tag an object holds says of its part, by tag less one.
     pub(crate) tags: Vec<super::tag::Tag>,
+    /// The number of the tag each part of a complete object holds where
+    /// the object's class is the one that behaves, by unit, class and the
+    /// part's offset: the first such in `tags`, found without reading the
+    /// others.
+    pub(crate) whole_tags: HashMap<(usize, EntityId, u64), u64>,
     /// The first tag of the parts of each class with virtual bases as a
     /// subobject of a complete object, by unit, the complete object's
     /// class, the subobject's offset and its class.
@@ -170,6 +175,7 @@ impl<'s> ProgramLowering<'s> {
             initializers: vec![],
             names: HashSet::new(),
             tags: vec![],
+            whole_tags: HashMap::new(),
             contexts: HashMap::new(),
             virtual_base_functions: vec![],
             subobject_function: None,

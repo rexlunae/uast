@@ -508,6 +508,83 @@ fn an_object_with_many_members_is_copied_in_time_linear_in_them() {
     );
 }
 
+/// An array of objects of a class that implements an interface, held by
+/// one kept as a record, is copied element by element in time linear in
+/// its elements and in the classes whose objects are made: the number
+/// of the class each element holds is found in an index of the numbers,
+/// not in a scan of those of every class made before it. With 250 and
+/// with 4000 classes made, and as many elements copied in sixty-four
+/// places, lowering sixteen times as many takes less than thirty-two
+/// times as long, where a scan for each element would take near two
+/// hundred and fifty-six once the scans outweigh the rest; at four times
+/// as many, the scans of the smaller size are too few to show. Each size
+/// is timed as the least of three runs, the two sizes in turn.
+#[test]
+fn an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes() {
+    let source = |count: usize| {
+        let mut source = String::from(
+            "struct Shape { virtual int area() const = 0; };\n\
+             static int measure(const Shape& s) { return s.area(); }\n",
+        );
+        for i in 0..count {
+            source.push_str(&format!(
+                "struct C{i} : Shape {{ C{i}() {{}} \
+                 int area() const override {{ return {i}; }} }};\n\
+                 static int make{i}() {{ C{i} a; return measure(a); }}\n"
+            ));
+        }
+        source.push_str(&format!(
+            "struct Cell : Shape {{ Cell() {{}} \
+             int area() const override {{ return 1; }} }};\n\
+             struct Grid {{ Cell cells[{count}]; }};\n\
+             static int dup(const Grid& g) {{\n Grid h0 = g;\n{}\n \
+             return measure(h63.cells[{}]);\n}}\n\
+             int main() {{\n static Grid g;\n int r = dup(g);\n",
+            (1..64)
+                .map(|i| format!(" Grid h{i} = h{};", i - 1))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            count - 1,
+        ));
+        for i in 0..count {
+            source.push_str(&format!(" r += make{i}();\n"));
+        }
+        source.push_str(" return r & 1;\n}\n");
+        (count, source)
+    };
+    let lowering = |(count, source): &(usize, String)| {
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source.clone())]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let took = started.elapsed();
+        let records = lowered
+            .program
+            .types
+            .iter()
+            .filter(|d| matches!(d, uast_semantic::TypeDefinition::Record { .. }))
+            .count();
+        // The classes made, `Cell` and `Grid`.
+        assert_eq!(records, count + 2);
+        took
+    };
+    let (few, many) = (source(250), source(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 32,
+        "4000 classes and elements took {least_many:?}, 250 {least_few:?}"
+    );
+}
+
 /// `main` is given a name nothing else the program binds has: not that
 /// of a global.
 #[test]

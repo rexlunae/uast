@@ -1599,12 +1599,19 @@ is in by a search of them, where each was walked to from the first
 field, and each field before it from the first again; the checker
 finds a field by its name in an index of the record's fields made once
 for its reading, and the C++ lowering copies an object field by field
-from its record's offsets found once (tested,
+from its record's offsets found once, giving each object it holds of a
+class that implements an interface the number of its class from an
+index of the numbers by class, not from a scan of those of every class
+whose objects are made (tested,
 `the_parts_of_a_record_of_many_fields_are_reached_in_time_near_linear_in_them`,
 where a record of four times as many fields, each read and written
 through a pointer, is made references of in less than eight times as
-long, where it took sixty-four; and
-`an_object_with_many_members_is_copied_in_time_linear_in_them`). Whether every value of a tagged record
+long, where it took sixty-four;
+`an_object_with_many_members_is_copied_in_time_linear_in_them`; and
+`an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes`,
+where sixteen times as many classes made and elements copied are
+lowered in less than thirty-two times as long, where it took
+over forty). Whether every value of a tagged record
 holds its number reads each function once, with the globals bound
 once for all: which parameters fill what they reach is found from one
 reading of each, a parameter passed on waiting for the one it is
