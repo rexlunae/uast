@@ -157,14 +157,21 @@ impl Lowerer<'_> {
     /// lent after them, as the program computes: lending a variable, or a
     /// part of one reached by fields and references, does nothing else,
     /// and the place is the same after them where none of them may write
-    /// a reference on the way to it ([`Lowerer::may_write`]). Where one
-    /// may, the program lends what the reference reached before, which
-    /// Rust can lend neither after the argument (it may be another
-    /// place) nor before it (two borrows that write held at once): the
-    /// call is refused, with why. The variables are named apart from
-    /// what the call is written by, `callee`, as from its arguments.
-    /// Gives the `let`s and the arguments of the call; nothing for any
-    /// other call.
+    /// a reference on the way to it. One the variable is, or that lies in
+    /// it, is written only where the variable is named
+    /// ([`Lowerer::may_write`]), unless the function lends the variable
+    /// to write or takes its address anywhere ([`Lowerer::lent`]), or it
+    /// is a global: a reference held apart from the name may then reach
+    /// it, as one may reach any that lies where a reference reaches, and
+    /// any call may write it, or any move or resize of a place that such
+    /// a reference reaches ([`Lowerer::writes_reached`]). Where an
+    /// argument may write one, the program lends what the reference
+    /// reached before, which Rust can lend neither after the argument (it
+    /// may be another place) nor before it (two borrows that write held
+    /// at once): the call is refused, with why. The variables are named
+    /// apart from what the call is written by, `callee`, as from its
+    /// arguments. Gives the `let`s and the arguments of the call; nothing
+    /// for any other call.
     pub(crate) fn lent_last(
         &self,
         function: &str,
@@ -191,11 +198,18 @@ impl Lowerer<'_> {
         if !(writes && plain && read) {
             return Ok(None);
         }
-        let global = self.global(&place.root).is_some();
+        let apart = self.global(&place.root).is_some() || self.lent.contains(&place.root);
         for (at, step) in place.path.iter().enumerate() {
             if let Projection::Target = step {
+                let on_the_way = &place.path[..at];
+                let reached = apart
+                    || on_the_way
+                        .iter()
+                        .any(|step| matches!(step, Projection::Target));
                 for a in rest {
-                    if self.may_write(a, &place.root, &place.path[..at], global, true)? {
+                    if self.may_write(a, &place.root, on_the_way, true)?
+                        || (reached && self.writes_reached(a))
+                    {
                         let shown: String = place
                             .path
                             .iter()
@@ -236,21 +250,18 @@ impl Lowerer<'_> {
     }
 
     /// Whether evaluating `e` may write the reference `root` holds at
-    /// `path`, judged by the facts the inference judges a call by: a
-    /// variable is written only where it is named, by a borrow that
-    /// writes, a move, a resize or an address of a place that holds the
-    /// reference, or by passing on the reference `root` is, where it
-    /// writes what it reaches. Where `e` is not `passed` on, to a call or
-    /// into a value made of it, but only read, as an operand, as what is
-    /// reached through or compared with null, naming the reference
-    /// writes nothing. A global, which any function may set, may be
-    /// written by any call besides.
+    /// `path` by naming `root`: by a borrow that writes, a move, a resize
+    /// or an address of a place that holds the reference, or by passing
+    /// on the reference `root` is, where it writes what it reaches. Where
+    /// `e` is not `passed` on, to a call or into a value made of it, but
+    /// only read, as an operand, as what is reached through or compared
+    /// with null, naming the reference writes nothing. What may write it
+    /// without naming `root` is [`Lowerer::writes_reached`].
     pub(crate) fn may_write(
         &self,
         e: &Expression,
         root: &str,
         path: &[Projection],
-        global: bool,
         passed: bool,
     ) -> Result<bool> {
         let holds = |place: &Place| {
@@ -264,7 +275,7 @@ impl Lowerer<'_> {
         };
         let any = |of: &[&Expression], passed: bool| -> Result<bool> {
             for e in of {
-                if self.may_write(e, root, path, global, passed)? {
+                if self.may_write(e, root, path, passed)? {
                     return Ok(true);
                 }
             }
@@ -302,16 +313,10 @@ impl Lowerer<'_> {
             | K::Load { address: value, .. }
             | K::Target { reference: value } => any(&[value], false)?,
             K::Own { value, .. } => any(&[value], true)?,
-            K::Call { arguments, .. } => {
-                global || any(&arguments.iter().collect::<Vec<_>>(), true)?
-            }
+            K::Call { arguments, .. } => any(&arguments.iter().collect::<Vec<_>>(), true)?,
             K::CallAddress {
                 address, arguments, ..
-            } => {
-                global
-                    || any(&[address], false)?
-                    || any(&arguments.iter().collect::<Vec<_>>(), true)?
-            }
+            } => any(&[address], false)? || any(&arguments.iter().collect::<Vec<_>>(), true)?,
             K::Sequence { elements, .. } => any(&elements.iter().collect::<Vec<_>>(), true)?,
             K::New { fields, .. } | K::Record { fields, .. } => {
                 any(&fields.iter().map(|(_, v)| v).collect::<Vec<_>>(), true)?
@@ -344,6 +349,75 @@ impl Lowerer<'_> {
             | K::Bound { .. }
             | K::Assign { .. } => true,
         })
+    }
+
+    /// Whether evaluating `e` may write what a reference reaches, or a
+    /// variable a reference held apart from its name may reach (one the
+    /// function lends to write or takes the address of, or a global),
+    /// without naming it: by a call, which may write whatever it is given
+    /// or a global holds, or by moving out of or resizing a place a
+    /// reference reaches, or one of those variables.
+    pub(crate) fn writes_reached(&self, e: &Expression) -> bool {
+        let mut writes = false;
+        super::addressed::each_inside(e, &mut |part| {
+            writes |= match &part.kind {
+                K::Call { .. } | K::CallAddress { .. } => true,
+                K::Move { place } | K::Resize { place, .. } => {
+                    place
+                        .path
+                        .iter()
+                        .any(|step| matches!(step, Projection::Target))
+                        || self.lent.contains(&place.root)
+                        || self.global(&place.root).is_some()
+                }
+                // `check` rejects dynamic expressions before lowering.
+                K::Map { .. }
+                | K::Tuple { .. }
+                | K::Function { .. }
+                | K::Invoke { .. }
+                | K::Conditional { .. }
+                | K::Slice { .. }
+                | K::Import { .. }
+                | K::Namespace { .. }
+                | K::Class { .. }
+                | K::Bound { .. }
+                | K::Assign { .. } => true,
+                _ => false,
+            };
+        });
+        writes
+    }
+
+    /// The variables `body` lends to write, or takes the address of, the
+    /// storage of, or a part of it: by a borrow or an address of a place
+    /// reached from the variable by fields and elements only. A borrow
+    /// that only reads writes nothing.
+    pub(crate) fn storage_lent(&self, body: &[Statement]) -> Result<HashSet<String>> {
+        let mut places = vec![];
+        super::addressed::each_expression(body, &mut |e| {
+            let (place, borrowed) = match &e.kind {
+                K::Address(place) => (place, None),
+                K::Borrow { place, value_type } => (place, Some(*value_type)),
+                _ => return,
+            };
+            if !place
+                .path
+                .iter()
+                .any(|step| matches!(step, Projection::Target))
+            {
+                places.push((place.root.clone(), borrowed));
+            }
+        });
+        let mut lent = HashSet::new();
+        for (root, borrowed) in places {
+            if let Some(ty) = borrowed
+                && let Some((_, Hold::Borrowed { mutable: false }, _)) = self.access(ty)?
+            {
+                continue;
+            }
+            lent.insert(root);
+        }
+        Ok(lent)
     }
 
     /// Whether the first parameter of `f` is written `&self` or `&mut

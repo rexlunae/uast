@@ -46,6 +46,11 @@ pub(crate) struct Lowerer<'a> {
     /// Where each implementation is among the program's, by its
     /// interface and its record.
     pub(crate) implemented: HashMap<(uast_semantic::TypeId, uast_semantic::TypeId), usize>,
+    /// The variables of the function being lowered whose storage, or a
+    /// part of it, the function lends to write or takes the address of
+    /// anywhere: a reference held apart from the variable's name may
+    /// write them ([`Lowerer::lent_last`]).
+    pub(crate) lent: HashSet<String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -445,6 +450,7 @@ impl<'a> Lowerer<'a> {
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
         self.receiver = None;
+        self.lent = self.storage_lent(&f.body)?;
         let mut parameters = vec![tok("(")];
         for (i, p) in f.parameters.iter().enumerate() {
             if i > 0 {

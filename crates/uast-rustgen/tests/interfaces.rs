@@ -1636,6 +1636,395 @@ fn a_reference_another_argument_compares_with_null_is_read_not_written() {
     );
 }
 
+/// What a place lent through a reference is reached through may be
+/// written by a call given another name for it: here a borrow of the
+/// record, bound before the call, that a call swapping the record's
+/// owners is given. The program lends what `active` reached before the
+/// swap, so the call is refused, as where the argument names the
+/// variable the place is reached from; whether the place is reached
+/// through a reference the variable is, one that may be null and that
+/// another argument compares with null, or through a field of a record
+/// the variable is, which the borrow bound before lends. An argument
+/// that only reads through the other name calls nothing that may write,
+/// and the place is lent after it.
+#[test]
+fn a_place_another_name_reaches_is_not_lent_after_a_call_that_may_write_it() {
+    const OWNER: ValueType = ValueType::Reference(TypeId(0));
+    const PAIR: ValueType = ValueType::Aggregate(TypeId(1));
+    const PAIR_WRITES: ValueType = ValueType::Reference(TypeId(2));
+    const MAYBE_PAIR: ValueType = ValueType::Reference(TypeId(3));
+    const I32_WRITES: ValueType = ValueType::Reference(TypeId(4));
+    let place = |root: &str, path: Vec<Projection>| Place {
+        root: root.into(),
+        path,
+    };
+    let field = |f: &str| Projection::Field(f.into());
+    let moved = |root: &str, path: Vec<Projection>| {
+        e(ExpressionKind::Move {
+            place: place(root, path),
+        })
+    };
+    let target = |value: Expression| {
+        e(ExpressionKind::Target {
+            reference: Box::new(value),
+        })
+    };
+    let of = |value: Expression, f: &str| {
+        e(ExpressionKind::Field {
+            value: Box::new(value),
+            field: f.into(),
+        })
+    };
+    let owned = |value: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(value)),
+            value_type: OWNER,
+        })
+    };
+    let zero = |ty| e(ExpressionKind::Zero(ty));
+    let made = || {
+        e(ExpressionKind::Record {
+            value_type: PAIR,
+            fields: vec![("active".into(), owned(1)), ("spare".into(), owned(2))],
+        })
+    };
+    // `active * 10 + spare`, of the record `pair` gives.
+    let weighed = |pair: &dyn Fn() -> Expression| {
+        ret(add(
+            binary(BinaryOp::Multiply, target(of(pair(), "active")), int(10)),
+            target(of(pair(), "spare")),
+        ))
+    };
+    // `write` writes what the second argument gives where `active`
+    // reached when it was lent, through `r`, a reference that may be
+    // null, or through `h`, a record; `alias` is a borrow of the record
+    // bound before.
+    let program = |through: bool, second: Expression| {
+        let lent = if through {
+            lend(
+                "r",
+                vec![Projection::Target, field("active"), Projection::Target],
+                I32_WRITES,
+            )
+        } else {
+            lend("h", vec![field("active"), Projection::Target], I32_WRITES)
+        };
+        let present = if through {
+            binary(BinaryOp::NotEqual, name("r"), zero(MAYBE_PAIR))
+        } else {
+            binary(BinaryOp::NotEqual, of(name("h"), "spare"), zero(OWNER))
+        };
+        let written = vec![
+            bind(
+                "alias",
+                PAIR_WRITES,
+                if through {
+                    lend("r", vec![Projection::Target], PAIR_WRITES)
+                } else {
+                    lend("h", vec![], PAIR_WRITES)
+                },
+            ),
+            Statement::Evaluate {
+                value: call("write", vec![lent, second, present]),
+            },
+        ];
+        let mut functions = vec![
+            function(
+                "write",
+                &[
+                    ("p", I32_WRITES),
+                    ("v", I32),
+                    ("present", ValueType::Boolean),
+                ],
+                ValueType::Unit,
+                vec![Statement::If {
+                    condition: name("present"),
+                    then_body: vec![Statement::Set {
+                        place: place("p", vec![Projection::Target]),
+                        value: name("v"),
+                        span: Span::EMPTY,
+                    }],
+                    else_body: vec![],
+                }],
+            ),
+            // Swaps the two owners, and gives 7.
+            function(
+                "swap_and_get",
+                &[("h", PAIR_WRITES)],
+                I32,
+                vec![
+                    bind(
+                        "t",
+                        OWNER,
+                        moved("h", vec![Projection::Target, field("active")]),
+                    ),
+                    Statement::Set {
+                        place: place("h", vec![Projection::Target, field("active")]),
+                        value: moved("h", vec![Projection::Target, field("spare")]),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Set {
+                        place: place("h", vec![Projection::Target, field("spare")]),
+                        value: moved("t", vec![]),
+                        span: Span::EMPTY,
+                    },
+                    ret(int(7)),
+                ],
+            ),
+        ];
+        let run = if through {
+            functions.push(function(
+                "through",
+                &[("r", MAYBE_PAIR)],
+                I32,
+                written
+                    .into_iter()
+                    .chain([weighed(&|| target(name("r")))])
+                    .collect(),
+            ));
+            vec![
+                bind("h", PAIR, made()),
+                ret(call("through", vec![lend("h", vec![], MAYBE_PAIR)])),
+            ]
+        } else {
+            [bind("h", PAIR, made())]
+                .into_iter()
+                .chain(written)
+                .chain([weighed(&|| name("h"))])
+                .collect()
+        };
+        functions.push(function("run", &[], I32, run));
+        let program = Program {
+            types: vec![
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Owned,
+                    nullable: true,
+                },
+                TypeDefinition::Record {
+                    name: "pair".into(),
+                    fields: vec![
+                        Field {
+                            name: "active".into(),
+                            value_type: OWNER,
+                        },
+                        Field {
+                            name: "spare".into(),
+                            value_type: OWNER,
+                        },
+                    ],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                access(PAIR, true),
+                TypeDefinition::Access {
+                    target: PAIR,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: true,
+                },
+                access(I32, true),
+            ],
+            functions,
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+    let refusal = |lent: &str| {
+        format!(
+            "a call of `write` lends `{lent}` to write, reached through a reference another \
+             argument may write: the program lends the place before that argument runs, and \
+             Rust can lend it neither after (it may be another place) nor before (two borrows \
+             that write would be held at once)"
+        )
+    };
+
+    for (through, lent) in [(true, "r.*.active.*"), (false, "h.active.*")] {
+        // A read through the other name: 2 is written where `active`
+        // reaches.
+        let read = program(through, target(of(target(name("alias")), "spare")));
+        assert_eq!(evaluated(&read), 22, "{lent}");
+        let (status, main) = compiled(&read, "alias_read");
+        assert_eq!(status, 22, "{main}");
+        assert!(main.contains("let argument_ = "), "{main}");
+
+        // A swap through the other name: 7 is written where `active`
+        // reached before the swap, which is then `spare`.
+        let swapped = program(through, call("swap_and_get", vec![name("alias")]));
+        assert_eq!(evaluated(&swapped), 27, "{lent}");
+        let refused =
+            uast_rustgen::compile_program(&swapped, &HashSet::new(), Some("run"), "alias_swapped")
+                .err()
+                .map(|e| e.to_string());
+        assert_eq!(refused, Some(refusal(lent)));
+    }
+}
+
+/// The reference a variable is, the first on the way to the place a
+/// call lends, is written only where the variable is named, unless the
+/// function lends the variable to write: a borrow of it held apart from
+/// its name may write it. Here a borrow of an owner of a record, bound
+/// before the call, is given to a call that swaps the owner with
+/// another; the program lends what the owner reached before the swap,
+/// so the call is refused. Without the borrow, nothing but the name
+/// writes the owner, and a call in another argument leaves the place as
+/// it is.
+#[test]
+fn the_reference_a_variable_is_may_be_written_through_a_borrow_of_it_held_apart() {
+    const PAIR: ValueType = ValueType::Aggregate(TypeId(0));
+    const OWNED: ValueType = ValueType::Reference(TypeId(1));
+    const OWNED_WRITES: ValueType = ValueType::Reference(TypeId(2));
+    const I32_WRITES: ValueType = ValueType::Reference(TypeId(3));
+    let place = |root: &str, path: Vec<Projection>| Place {
+        root: root.into(),
+        path,
+    };
+    let moved = |root: &str, path: Vec<Projection>| {
+        e(ExpressionKind::Move {
+            place: place(root, path),
+        })
+    };
+    let active = |n: &str| {
+        e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name(n)),
+            })),
+            field: "active".into(),
+        })
+    };
+    let made = |a: i64, s: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(made(PAIR, &[("active", a), ("spare", s)])),
+            value_type: OWNED,
+        })
+    };
+    // `run` writes what the second argument gives where `o.*.active`
+    // was when it was lent, and gives `o`'s active * 10 + `x`'s.
+    let program = |held: bool, second: Expression| {
+        let mut run = vec![bind("o", OWNED, made(1, 2)), bind("x", OWNED, made(3, 4))];
+        if held {
+            run.push(bind("b", OWNED_WRITES, lend("o", vec![], OWNED_WRITES)));
+        }
+        run.extend([
+            Statement::Evaluate {
+                value: call(
+                    "write",
+                    vec![
+                        lend(
+                            "o",
+                            vec![Projection::Target, Projection::Field("active".into())],
+                            I32_WRITES,
+                        ),
+                        second,
+                        binary(
+                            BinaryOp::NotEqual,
+                            name("o"),
+                            e(ExpressionKind::Zero(OWNED)),
+                        ),
+                    ],
+                ),
+            },
+            ret(add(
+                binary(BinaryOp::Multiply, active("o"), int(10)),
+                active("x"),
+            )),
+        ]);
+        let program = Program {
+            types: vec![
+                record("pair", &["active", "spare"]),
+                TypeDefinition::Access {
+                    target: PAIR,
+                    hold: Hold::Owned,
+                    nullable: true,
+                },
+                access(OWNED, true),
+                access(I32, true),
+            ],
+            functions: vec![
+                function(
+                    "write",
+                    &[
+                        ("p", I32_WRITES),
+                        ("v", I32),
+                        ("present", ValueType::Boolean),
+                    ],
+                    ValueType::Unit,
+                    vec![Statement::If {
+                        condition: name("present"),
+                        then_body: vec![Statement::Set {
+                            place: place("p", vec![Projection::Target]),
+                            value: name("v"),
+                            span: Span::EMPTY,
+                        }],
+                        else_body: vec![],
+                    }],
+                ),
+                // Swaps the two owners, and gives 7.
+                function(
+                    "swap_and_get",
+                    &[("a", OWNED_WRITES), ("b", OWNED_WRITES)],
+                    I32,
+                    vec![
+                        bind("t", OWNED, moved("a", vec![Projection::Target])),
+                        Statement::Set {
+                            place: place("a", vec![Projection::Target]),
+                            value: moved("b", vec![Projection::Target]),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Set {
+                            place: place("b", vec![Projection::Target]),
+                            value: moved("t", vec![]),
+                            span: Span::EMPTY,
+                        },
+                        ret(int(7)),
+                    ],
+                ),
+                // Gives 5, and writes nothing.
+                function("five", &[], I32, vec![ret(int(5))]),
+                function("run", &[], I32, run),
+            ],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+
+    // No borrow of `o` held apart: a call in another argument leaves `o`
+    // as it is, and the place is lent after it.
+    let alone = program(false, call("five", vec![]));
+    assert_eq!(evaluated(&alone), 53);
+    let (status, main) = compiled(&alone, "owner_alone");
+    assert_eq!(status, 53, "{main}");
+    assert!(main.contains("let argument = five ( ) ;"), "{main}");
+
+    // A borrow of `o` held apart, given to a call that swaps `o` and `x`:
+    // the program writes 7 where `o` reached before the swap, which `x`
+    // then holds, and gives 37 (the evaluator holds no variable that is
+    // a reference where a borrow of it reaches, and does not run it);
+    // lent after the swap, 7 was written where `o` reaches after it, and
+    // the Rust gave 71.
+    let swapped = program(
+        true,
+        call(
+            "swap_and_get",
+            vec![name("b"), lend("x", vec![], OWNED_WRITES)],
+        ),
+    );
+    let refused =
+        uast_rustgen::compile_program(&swapped, &HashSet::new(), Some("run"), "owner_swapped")
+            .err()
+            .map(|e| e.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some(
+            "a call of `write` lends `o.*.active` to write, reached through a reference \
+             another argument may write: the program lends the place before that argument \
+             runs, and Rust can lend it neither after (it may be another place) nor before \
+             (two borrows that write would be held at once)"
+        )
+    );
+}
+
 /// A global that holds a reference that may reach nothing is read as
 /// the reference its block holds, and set through it: one that reaches
 /// nothing tests null, as in Rust, where it is an `Option` that is
