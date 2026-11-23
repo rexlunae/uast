@@ -878,7 +878,9 @@ The checker's rules: `of` is a record; `function` is a function of the
 program and a member once; the names of one type's members differ; a
 `Method`, an `Initializer` and a `Destructor` take first a borrow of
 `of`, or an address; a `Constructor` gives `of` or a new owner of one;
-a `Finalizer` is as the table says. What else the table says of an
+a `Finalizer` is as the table says, its borrow one that reads or one
+that writes (tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_finalizer_that_only_reads_its_record_checks`). What else the table says of an
 `Initializer` and a `Destructor` (that it gives nothing, that it is
 the last thing done with a value) the checker does not hold them to:
 it is what `construct` and `finalize` ask of them, each leaving as it
@@ -955,7 +957,12 @@ position, or gives a value (`InitializerShape`); it may keep the borrow
 (`BorrowKept`); its record holds an owner and has no finalizer, so no
 function gives a value of it back, since only a value with a finalizer
 is moved out of the variable a function returns (`OwnerHeld`); it takes
-an owner, which the new function would have to hand on (`OwnerTaken`).
+an owner, which the new function would have to hand on (`OwnerTaken`)
+(tested, `uast-rustgen`, `tests/borrows.rs`,
+`initializers_of_one_record_make_constructors_named_in_turn`, with
+initializers that take a borrow that reads, one that may reach nothing,
+and a parameter with a default; an initializer that takes an address
+first fills no variable, and nothing is said of it).
 These are read once, before anything is made, and the others make
 their constructors, each function named apart from every name of the
 program, a parameter's or a variable's among them. The program is then
@@ -1022,7 +1029,12 @@ binds a name twice; and the program then passes the checker's rules
 for a value with a finalizer. A variable holds the record where its
 `Let` states it, or, stating no type, binds a call of a function or of
 an interface method that gives it (`Program::returns`). Otherwise it
-stays a method the program calls, and the program is as it was. A
+stays a method the program calls, and the program is as it was
+(tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_destructor_stays_called_where_finalize_finds_what_it_asks_for_missing`;
+a `break` to an outer loop, with each variable of the two scopes it
+leaves ended before it, leaves them as a finalizer would:
+`a_destructor_ended_before_a_break_that_leaves_two_scopes_is_a_finalizer`). A
 program that does not check is left as it is (tested, `uast-rustgen`,
 `tests/borrows.rs`,
 `a_program_that_does_not_check_has_no_destructor_made_a_finalizer`).
