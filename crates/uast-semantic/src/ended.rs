@@ -365,7 +365,10 @@ fn finalized(
 /// A destructor that is not a finalizer's while another is still called
 /// after it may be one once that other is a finalizer, so each is tried
 /// in the order of the members, round after round, until a round
-/// changes nothing. Past the first round only those are tried whose
+/// changes nothing. Each is tried alone: two whose records' variables
+/// are bound in both orders, in two functions, each find the other's
+/// call after theirs, and both stay called, though they would be
+/// finalizers made together. Past the first round only those are tried whose
 /// answer may have changed: the destructors called in, or of a record
 /// held in, a function the last ones made finalizers were tried against.
 /// Whether a destructor is a finalizer's is read from those functions

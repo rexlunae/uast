@@ -5210,6 +5210,95 @@ fn a_destructor_stays_called_where_a_finalizer_would_run_later() {
     }
 }
 
+/// Two destructors each called where values end, whose records'
+/// variables one function binds in one order and another in the other,
+/// stay called, both: each is tried while the other is still called, and
+/// the other's call then ends the block, where a finalizer of the one
+/// would run after it. Without the second function, both are made
+/// finalizers, the one called last first. The program is as it was, and
+/// runs the same.
+#[test]
+fn destructors_of_records_bound_in_both_orders_stay_called() {
+    let mark = ValueType::Aggregate(TypeId(2));
+    let mark_writing = ValueType::Reference(TypeId(3));
+    let marked = |n: &str, id: i64| {
+        bind(
+            n,
+            mark,
+            e(ExpressionKind::Record {
+                value_type: mark,
+                fields: vec![("id".into(), int(id, 32))],
+            }),
+        )
+    };
+    let mark_ended = |n: &str| Statement::Evaluate {
+        value: call("mark_end", vec![lend(n, vec![], mark_writing)]),
+    };
+    let stated = |both: bool| {
+        let mut program = with_a_finalizer(vec![
+            tagged("a", 1),
+            marked("b", 2),
+            mark_ended("b"),
+            ended("a"),
+        ]);
+        program.members[1].role = MemberRole::Destructor;
+        program.types.extend([
+            TypeDefinition::Record {
+                name: "mark".into(),
+                fields: vec![Field {
+                    name: "id".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: mark,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ]);
+        let mut end = program.functions[1].clone();
+        end.name = "mark_end".into();
+        end.parameters[0].value_type = mark_writing;
+        program.functions.push(end);
+        program.members.push(Member {
+            of: TypeId(2),
+            function: "mark_end".into(),
+            name: "end".into(),
+            role: MemberRole::Destructor,
+        });
+        if both {
+            program.functions.push(function(
+                "other",
+                &[],
+                ValueType::Unit,
+                vec![marked("c", 3), tagged("d", 4), ended("d"), mark_ended("c")],
+            ));
+            program.functions[3].body.insert(
+                1,
+                Statement::Evaluate {
+                    value: call("other", vec![]),
+                },
+            );
+        }
+        program.check().expect("checks");
+        program
+    };
+    let mut program = stated(true);
+    let before = program.clone();
+    assert_eq!(evaluated(&program), 2143);
+    program.finalize();
+    assert_eq!(program, before);
+    let mut program = stated(false);
+    assert_eq!(evaluated(&program), 21);
+    program.finalize();
+    let roles: Vec<MemberRole> = program.members[1..].iter().map(|m| m.role).collect();
+    assert_eq!(roles, [MemberRole::Finalizer, MemberRole::Finalizer]);
+    program.check().expect("checks with the finalizers");
+    assert_eq!(evaluated(&program), 21);
+}
+
 /// A destructor stays called where a variable bound after a variable of
 /// its record, in a scope still open where that one ends, has its
 /// address taken: the destructor may read it through the address, and

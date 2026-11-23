@@ -1048,7 +1048,18 @@ with a check of its own (tested, `uast-rustgen`, `tests/borrows.rs`,
 `what_the_check_refuses_of_a_finalizer_is_declined_before_it`). The
 destructors are tried in the
 order of the members, again until a round makes no finalizer, since
-one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
+one may be a finalizer's only once another called after it is. Each is
+tried alone, while every other is still called: so two destructors
+whose records' variables one function binds in one order and another
+in the other stay called, both, since each finds the other's call
+ending the block where its finalizer would run after it, and a
+destructor that stays called keeps called each whose record has a
+variable bound after one of its own in a scope (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`destructors_of_records_bound_in_both_orders_stay_called`). A known
+limit: both would end as Rust ends them were they made finalizers
+together, which asks for the set made at once to be found, and is not
+built. `infer_references` runs this before `construct`,
 whose constructor for a record with a finalizer moves its variable out.
 
 Not built: a value with a finalizer that is moved anywhere but out of
