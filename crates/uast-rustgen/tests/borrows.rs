@@ -5248,7 +5248,7 @@ fn what_the_check_refuses_of_a_finalizer_is_declined_before_it() {
     assert_eq!(evaluated(&program), before);
     // Without the screen, each of the others cost a check of the whole
     // program: hundreds of checks of hundreds of functions.
-    let mut once = program.clone();
+    let once = program.clone();
     let checking = std::time::Instant::now();
     once.check().expect("checks");
     let check = checking.elapsed();
