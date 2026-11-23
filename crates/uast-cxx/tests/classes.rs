@@ -2214,9 +2214,9 @@ fn an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference() {
             .find(|f| f.reason == Reason::InterfaceReached)
             .map(ToString::to_string),
         Some(
-            "`I2` stays written out as the functions that find a record by its number: a \
-             value that holds or reaches one of its records holds or reaches one of an \
-             interface not made, whose methods take an address"
+            "`I2` stays written out as the functions that find a record by its number: where \
+             an interface whose methods take an address is not made, an address reaches one \
+             of its records"
                 .to_string()
         )
     );
@@ -2224,5 +2224,167 @@ fn an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference() {
     assert!(program.implementations.is_empty());
     assert_eq!(evaluated(&program, &entry), expected);
     let (status, main) = compiled(&program, &entry, "interface_cascade");
+    assert_eq!(status, expected, "{main}");
+}
+
+/// Two interfaces whose classes are lent by `const int&` to one
+/// function, and held together by a variable that is never lent. The
+/// first is not made, since the object lent as it is made by a
+/// conditional; where it is not made, its methods take an address and
+/// the object lent as it is passed as one, which holds nothing of the
+/// second. So the second is made: no address reaches its classes in
+/// the next inference, though a reference of the type that reaches a
+/// part of them reaches a part of the first's, and a variable holds one
+/// of each. The references are inferred twice, and the program does
+/// what it did.
+#[test]
+fn an_interface_not_made_leaves_made_one_no_address_reaches() {
+    let shared = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct A : I1 { int n; A(int v) : n(v) {} int f() const override { return n; } };\n\
+         struct B : I2 { int k; B() : k(2) {} int g() const override { return k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int twice(const int& v) { return 2 * v; }\n\
+         static int pick() { return 0; }\n";
+    let cases = [
+        (
+            "interface_apart_shared",
+            "int main() { A a(1); B b; \
+             return use1(pick() > 1 ? A(1) : A(10)) + use2(b) + twice(a.n) + twice(b.k) - 18; }\n",
+        ),
+        (
+            "interface_apart_held",
+            "struct Pair { A a; B b; Pair() : a(1) {} };\n\
+             int main() { Pair p; B b; \
+             return use1(pick() > 1 ? A(1) : A(10)) + use2(b) + p.a.n + p.b.k - 13; }\n",
+        ),
+    ];
+    for (name, main) in cases {
+        let source = format!("{shared}{main}");
+        let expected = built(name, &source);
+        let (mut program, entry) = lowered(&source);
+        let before = Program::inferences();
+        let fallbacks = program.infer_references();
+        assert_eq!(Program::inferences() - before, 2, "{name}: {fallbacks:?}");
+        let reported: Vec<Reason> = fallbacks
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.reason,
+                    Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+                )
+            })
+            .map(|f| f.reason)
+            .collect();
+        assert_eq!(reported, [Reason::Unnumbered], "{name}: {fallbacks:?}");
+        program.check().expect("checks with references");
+        assert_eq!(evaluated(&program, &entry), expected, "{name}");
+        let (status, main) = compiled(&program, &entry, name);
+        assert_eq!(status, expected, "{name}: {main}");
+        has(
+            &main,
+            &[
+                "pub trait I2 { fn g ( & self ) -> i32 ; }",
+                "impl I2 for B {",
+                "fn use2 ( mut s__1 : & dyn I2 ) -> i32",
+                "unsafe fn virtual_I1_f (",
+            ],
+        );
+        assert!(!main.contains("dyn I1"), "{name}: {main}");
+    }
+
+    // The same with `interface_two.cc`'s two interfaces, one not made
+    // for a function called from where the calls are not seen, and a
+    // part of an object of each passed to one function by its address.
+    let source = include_str!("classes/interface_two.cc").replace(
+        "    bump(&k);\n",
+        "    bump(&k);\n    bump(&q.side);\n    bump(&l.letters);\n",
+    );
+    let expected = built("interface_two_bumped", &source);
+    let (mut program, entry) = lowered(&source);
+    program.claims.exported.insert("measure".into());
+    let fallbacks = program.infer_references();
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| (f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(reported, [("s__1", Reason::Exposed)], "{fallbacks:?}");
+    program.check().expect("checks with references");
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_two_bumped");
+    assert_eq!(status, expected, "{main}");
+    has(
+        &main,
+        &[
+            "pub trait Named { fn length ( & self ) -> i32 ; }",
+            "impl Named for Label {",
+            "fn count ( mut n__1 : & dyn Named ) -> i32",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+}
+
+/// Three interfaces, each with a class that holds an object of a class
+/// of the next, as `interface_cascade.cc` has, where an object of the
+/// second's class is lent as it by a function that takes a reference to
+/// that class, and is bound to a reference before it is passed there.
+/// The first is not made, and where it is not made the object lent as
+/// it is passed as an address, with the number of what it holds; where
+/// the second is not made, the function's parameter takes an address,
+/// and each call of it gives one, of what the reference is bound to,
+/// with the number of what that holds. So all three are left out at
+/// once, and the references are inferred twice.
+#[test]
+fn an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_inference() {
+    let source = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct I3 { virtual int h() const = 0; };\n\
+         struct D : I3 { int m; D() : m(3) {} int h() const override { return m; } };\n\
+         struct BD : I2 { D d; int k; BD() : k(5) {} \
+         int g() const override { return k + d.m; } };\n\
+         struct AB : I1 { BD b; int n; AB(int v) : n(v) {} \
+         int f() const override { return n; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int use3(const I3& s) { return s.h(); }\n\
+         static int via(const BD& x) { return use2(x); }\n\
+         static int pick() { return 0; }\n\
+         int main() { BD w; const BD& r = w; D d; \
+         return use1(pick() > 1 ? AB(1) : AB(10)) + via(r) + use3(d) - 21; }\n";
+    let expected = built("interface_cascade_passed", source);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<Reason> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| f.reason)
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            Reason::Unnumbered,
+            Reason::InterfaceReached,
+            Reason::InterfaceReached
+        ],
+        "{fallbacks:?}"
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_cascade_passed");
     assert_eq!(status, expected, "{main}");
 }

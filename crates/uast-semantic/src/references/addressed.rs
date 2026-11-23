@@ -1,0 +1,519 @@
+use super::{Enclosed, Numbered, NumberedBody, Origin};
+use crate::{Expression, ExpressionKind as K, Statement, TypeDefinition, TypeId, ValueType};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// What the next inference makes an address of where interfaces are not
+/// made, read from a program whose pointers are references already: the
+/// interfaces of the records that address reaches are not made then
+/// either ([`closed`](Self::closed)).
+///
+/// Where an interface is not made, its methods take an address, at which
+/// the methods written out read the number of a record. So a value lent
+/// as the interface is passed as an address, and each function that is
+/// a method of it for one of its records is given one first. A
+/// parameter given an address takes one at each call of its function,
+/// and gives one wherever its function passes it, or a part of what it
+/// reaches, on, or returns it; a function whose result is an address
+/// gives one in each value it returns, and wherever its result is passed
+/// on. Where such an address is of a variable or a global, its bytes are
+/// reached at it, and the number of each record it holds or reaches
+/// among them, so that their interfaces are not made either; where it is
+/// lent as an interface, or given where a method of one is, that
+/// interface is not made. A reference a function binds is what it is
+/// bound to: what one variable is lent as reaches no other variable,
+/// though a part of each be lent by a reference of the same type.
+#[derive(Debug)]
+pub(crate) struct Addressed<'e> {
+    numbered: &'e Numbered<'e>,
+    enclosed: &'e Enclosed<'e, 'e>,
+    /// Each function read but the top-level body, by its name, at its
+    /// place among those [`Enclosed`] reads.
+    at: HashMap<&'e str, usize>,
+    /// For each function read, each of its parameters' places by its
+    /// name.
+    parameters: Vec<HashMap<&'e str, usize>>,
+    /// For each function read, what each name it binds is bound to.
+    bound: Vec<HashMap<&'e str, Vec<&'e Expression>>>,
+    /// For each function read, what it returns.
+    returns: Vec<Vec<&'e Expression>>,
+    /// For each function read, by what each argument of a call it makes
+    /// is made from ([`Origin`]), the name called and the argument's place.
+    passed: Vec<HashMap<Origin<'e>, Vec<(&'e str, usize)>>>,
+    /// For each function read, what the values it returns are made from.
+    returned: Vec<HashSet<Origin<'e>>>,
+    /// For each function read, by what each reference it binds is bound
+    /// to is made from, that reference.
+    binds: Vec<HashMap<Origin<'e>, Vec<&'e str>>>,
+    /// For each name called, the arguments of each call of it, with the
+    /// place of the function it is in.
+    callers: HashMap<&'e str, Vec<(usize, &'e [Expression])>>,
+    /// Each global's value, which the top-level body is taken to
+    /// evaluate.
+    globals: HashMap<&'e str, &'e Expression>,
+    /// For each interface, each value lent as it, with the place of the
+    /// function it is lent in.
+    lent: HashMap<TypeId, Vec<(usize, &'e Expression)>>,
+    /// For each interface, the functions that are its methods for its
+    /// records.
+    methods: HashMap<TypeId, Vec<&'e str>>,
+    /// For each function that is a method of an interface for a record,
+    /// that interface, and the name the method is called by.
+    implements: HashMap<&'e str, Vec<(TypeId, &'e str)>>,
+    /// For each name a method of an interface is called by, its
+    /// interface and the functions that are it for a record.
+    implemented: HashMap<&'e str, (TypeId, Vec<&'e str>)>,
+    /// What the functions, by their places, pass on, return or bind a
+    /// reference to an address made from.
+    passing: HashSet<(usize, Origin<'e>)>,
+    /// The interfaces not made, so far.
+    closed: BTreeSet<TypeId>,
+    /// Those of [`closed`](Self::closed) not yet read.
+    waiting: Vec<TypeId>,
+    /// The names, by the place of their function, of which an address
+    /// is made, or which take one.
+    reached: HashSet<(usize, &'e str)>,
+    /// The parameters, by the place of their function and their own,
+    /// that take an address.
+    fallen: HashSet<(usize, usize)>,
+    /// Those of [`fallen`](Self::fallen) not yet read.
+    falling: Vec<(usize, usize)>,
+    /// The functions, by their places, whose results are addresses.
+    giving: HashSet<usize>,
+    /// Those of [`giving`](Self::giving) not yet read.
+    gives: Vec<usize>,
+}
+
+impl<'e> Addressed<'e> {
+    /// Reads the program of `numbered` as `enclosed` reads it. `direct`
+    /// pairs each method written out for one record with the function it
+    /// called, which stands for it where it is no longer in the program.
+    pub(crate) fn new(
+        numbered: &'e Numbered<'e>,
+        enclosed: &'e Enclosed<'e, 'e>,
+        direct: &'e [(String, String)],
+    ) -> Self {
+        let program = numbered.program;
+        let read = enclosed.read();
+        let count = read.len();
+        let mut addressed = Self {
+            numbered,
+            enclosed,
+            at: read
+                .iter()
+                .take(count.saturating_sub(1))
+                .enumerate()
+                .map(|(at, (function, _))| (function.name.as_str(), at))
+                .collect(),
+            parameters: read
+                .iter()
+                .map(|(function, _)| {
+                    function
+                        .parameters
+                        .iter()
+                        .enumerate()
+                        .map(|(at, parameter)| (parameter.name.as_str(), at))
+                        .collect()
+                })
+                .collect(),
+            bound: vec![HashMap::new(); count],
+            returns: vec![vec![]; count],
+            passed: vec![HashMap::new(); count],
+            returned: vec![HashSet::new(); count],
+            binds: vec![HashMap::new(); count],
+            callers: HashMap::new(),
+            globals: program
+                .globals
+                .iter()
+                .map(|global| (global.name.as_str(), &global.value))
+                .collect(),
+            lent: HashMap::new(),
+            methods: HashMap::new(),
+            implements: HashMap::new(),
+            implemented: HashMap::new(),
+            passing: HashSet::new(),
+            closed: BTreeSet::new(),
+            waiting: vec![],
+            reached: HashSet::new(),
+            fallen: HashSet::new(),
+            falling: vec![],
+            giving: HashSet::new(),
+            gives: vec![],
+        };
+        for (at, (function, _)) in read.iter().enumerate() {
+            let mut expressions: Vec<&'e Expression> = function
+                .parameters
+                .iter()
+                .filter_map(|p| p.default.as_ref())
+                .collect();
+            crate::names::each_statement(&function.body, &mut |statement| {
+                match statement {
+                    Statement::Let { name, value, .. } | Statement::Assign { name, value, .. } => {
+                        addressed.bound[at]
+                            .entry(name.as_str())
+                            .or_default()
+                            .push(value);
+                    }
+                    Statement::Return { value } => addressed.returns[at].push(value),
+                    _ => {}
+                }
+                expressions.extend(crate::names::expressions(statement));
+            });
+            // What globals are bound to, which the top-level body is
+            // taken to evaluate.
+            if at + 1 == count {
+                expressions.extend(program.globals.iter().map(|global| &global.value));
+            }
+            for expression in expressions {
+                NumberedBody::each(expression, &mut |part| match &part.kind {
+                    K::Call {
+                        function,
+                        arguments,
+                    } => {
+                        for (index, argument) in arguments.iter().enumerate() {
+                            for origin in Origin::of(argument) {
+                                addressed.passed[at]
+                                    .entry(origin)
+                                    .or_default()
+                                    .push((function.as_str(), index));
+                            }
+                        }
+                        addressed
+                            .callers
+                            .entry(function.as_str())
+                            .or_default()
+                            .push((at, arguments.as_slice()));
+                    }
+                    K::Borrow { value_type, .. } => {
+                        if let Some(interface) = addressed.interface(*value_type) {
+                            addressed
+                                .lent
+                                .entry(interface)
+                                .or_default()
+                                .push((at, part));
+                        }
+                    }
+                    K::Convert { value, to, .. } => {
+                        if let Some(interface) = addressed.interface(*to) {
+                            addressed
+                                .lent
+                                .entry(interface)
+                                .or_default()
+                                .push((at, value));
+                        }
+                    }
+                    _ => {}
+                });
+            }
+            let returned: HashSet<Origin<'e>> = addressed.returns[at]
+                .iter()
+                .flat_map(|value| Origin::of(value))
+                .collect();
+            addressed.returned[at] = returned;
+            let mut binds: HashMap<Origin<'e>, Vec<&'e str>> = HashMap::new();
+            for (name, values) in &addressed.bound[at] {
+                if addressed.binds_reference(at, name) {
+                    for origin in values.iter().flat_map(|value| Origin::of(value)) {
+                        binds.entry(origin).or_default().push(name);
+                    }
+                }
+            }
+            addressed.binds[at] = binds;
+        }
+        for (at, definition) in program.types.iter().enumerate() {
+            if let TypeDefinition::Interface { methods, .. } = definition {
+                for method in methods {
+                    addressed
+                        .implemented
+                        .entry(method.function.as_str())
+                        .or_insert_with(|| (TypeId(at as u32), vec![]));
+                }
+            }
+        }
+        for implementation in &program.implementations {
+            let Some(of) = program.interface(ValueType::Aggregate(implementation.interface)) else {
+                continue;
+            };
+            for (method, function) in of.iter().zip(&implementation.functions) {
+                addressed
+                    .methods
+                    .entry(implementation.interface)
+                    .or_default()
+                    .push(function);
+                addressed
+                    .implements
+                    .entry(function)
+                    .or_default()
+                    .push((implementation.interface, &method.function));
+                if let Some((_, functions)) =
+                    addressed.implemented.get_mut(method.function.as_str())
+                {
+                    functions.push(function);
+                }
+            }
+        }
+        // A method written out for one record that is no longer in the
+        // program is called as the function it called.
+        for (written, called) in direct {
+            if !addressed.at.contains_key(written.as_str())
+                && let Some(stated) = numbered.claims.dispatchers.get(written)
+                && let Some(tagged) = numbered.tagged.get(&stated.of)
+            {
+                addressed
+                    .methods
+                    .entry(tagged.interface)
+                    .or_default()
+                    .push(called);
+                addressed
+                    .implements
+                    .entry(called)
+                    .or_default()
+                    .push((tagged.interface, written));
+            }
+        }
+        addressed
+    }
+
+    /// The interface a reference of type `ty` reaches, where it reaches
+    /// one.
+    fn interface(&self, ty: ValueType) -> Option<TypeId> {
+        match self.numbered.reached(ty)? {
+            ValueType::Aggregate(id) => match self.numbered.program.definition(id)? {
+                TypeDefinition::Interface { .. } => Some(id),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The interfaces `declined`, with each that the next inference,
+    /// where they are not made, makes an address that reaches a record
+    /// of. Each interface, name, parameter and function is read once,
+    /// and each of what a function passes on, returns or binds a
+    /// reference to is made from once.
+    pub(crate) fn closed(mut self, declined: &BTreeSet<TypeId>) -> BTreeSet<TypeId> {
+        self.add(declined);
+        loop {
+            if let Some(interface) = self.waiting.pop() {
+                for (at, value) in self.lent.remove(&interface).unwrap_or_default() {
+                    self.reach(at, value);
+                }
+                for function in self.methods.remove(&interface).unwrap_or_default() {
+                    if let Some(&at) = self.at.get(function) {
+                        self.fall(at, 0);
+                    }
+                }
+            } else if let Some((at, index)) = self.falling.pop() {
+                self.parameter(at, index);
+            } else if let Some(at) = self.gives.pop() {
+                self.result(at);
+            } else {
+                return self.closed;
+            }
+        }
+    }
+
+    /// Holds each of `interfaces` not made.
+    fn add(&mut self, interfaces: &BTreeSet<TypeId>) {
+        for interface in interfaces {
+            if self.closed.insert(*interface) {
+                self.waiting.push(*interface);
+            }
+        }
+    }
+
+    /// Whether `name` is a reference or an address that the function at
+    /// `at` binds, and not one of its parameters.
+    fn binds_reference(&self, at: usize, name: &str) -> bool {
+        !self.parameters[at].contains_key(name)
+            && matches!(
+                self.enclosed.read()[at].1.get(name),
+                Some(Some(ValueType::Reference(_) | ValueType::Pointer))
+            )
+    }
+
+    /// Makes an address of what `e`, in the function at `at`, is made
+    /// from: a parameter then takes one, a variable or a global has its
+    /// bytes reached, and a call gives one.
+    fn reach(&mut self, at: usize, e: &'e Expression) {
+        let numbered = self.numbered;
+        let enclosed = self.enclosed;
+        let mut reaching = vec![(at, e)];
+        while let Some((at, e)) = reaching.pop() {
+            for origin in Origin::of(e) {
+                let name = match origin {
+                    Origin::Variable(name) => name,
+                    Origin::Result(function) => {
+                        if let Some(&called) = self.at.get(function) {
+                            self.give(called);
+                        }
+                        continue;
+                    }
+                };
+                if !self.reached.insert((at, name)) {
+                    continue;
+                }
+                if let Some(&index) = self.parameters[at].get(name) {
+                    self.fall(at, index);
+                    continue;
+                }
+                // A reference the function binds is what it is bound to.
+                if self.binds_reference(at, name) {
+                    let values = self.bound[at].get(name).into_iter().flatten();
+                    reaching.extend(values.map(|value| (at, *value)));
+                    continue;
+                }
+                let held = match enclosed.read()[at].1.get(name) {
+                    Some(ty) => *ty,
+                    None => {
+                        let Some(ty) = numbered.globals.get(name).copied() else {
+                            continue;
+                        };
+                        // A global reference is what it is bound to, in
+                        // the top-level body.
+                        if matches!(ty, ValueType::Reference(_) | ValueType::Pointer)
+                            && let Some(value) = self.globals.get(name).copied()
+                        {
+                            reaching.push((self.parameters.len() - 1, value));
+                            continue;
+                        }
+                        Some(ty)
+                    }
+                };
+                self.add(match held {
+                    Some(ty) => enclosed.guards(ty),
+                    None => &numbered.interfaces,
+                });
+            }
+        }
+    }
+
+    /// Holds the parameter at `index` of the function at `at` to take
+    /// an address, where it is a reference or one already.
+    fn fall(&mut self, at: usize, index: usize) {
+        let Some(parameter) = self.enclosed.read()[at].0.parameters.get(index) else {
+            return;
+        };
+        if matches!(
+            parameter.value_type,
+            ValueType::Reference(_) | ValueType::Pointer
+        ) && self.fallen.insert((at, index))
+        {
+            self.falling.push((at, index));
+        }
+    }
+
+    /// Holds the result of the function at `at` to be an address.
+    fn give(&mut self, at: usize) {
+        if self.giving.insert(at) {
+            self.gives.push(at);
+        }
+    }
+
+    /// Gives an address as the argument at `index` of a call of `name`:
+    /// to a function's parameter, or to each function's that is the
+    /// method of an interface called by it, the value it is called on
+    /// among them, for which that interface is not made.
+    fn pass(&mut self, name: &str, index: usize) {
+        if let Some(&at) = self.at.get(name) {
+            self.fall(at, index);
+            return;
+        }
+        let Some((interface, functions)) = self.implemented.get(name) else {
+            return;
+        };
+        let interface = *interface;
+        for at_function in 0..functions.len() {
+            if let Some(&at) = self.at.get(self.implemented[name].1[at_function]) {
+                self.fall(at, index);
+            }
+        }
+        if index == 0 {
+            self.add(&BTreeSet::from([interface]));
+        }
+    }
+
+    /// What follows from the function at `at` passing on, returning, or
+    /// binding a reference to, an address made from `origin`: each
+    /// function it is passed to takes one there, the function gives
+    /// one, and so does that reference. Each once.
+    fn passes(&mut self, at: usize, origin: Origin<'e>) {
+        let mut passing = vec![origin];
+        while let Some(origin) = passing.pop() {
+            if !self.passing.insert((at, origin)) {
+                continue;
+            }
+            for at_pass in 0..self.passed[at].get(&origin).map_or(0, Vec::len) {
+                let (name, index) = self.passed[at][&origin][at_pass];
+                self.pass(name, index);
+            }
+            if self.returned[at].contains(&origin) {
+                self.give(at);
+            }
+            let bound = self.binds[at].get(&origin).into_iter().flatten();
+            passing.extend(bound.map(|name| Origin::Variable(name)));
+        }
+    }
+
+    /// What follows from the parameter at `index` of the function at
+    /// `at` taking an address: each call of the function gives one
+    /// there, and the function gives one wherever it passes the
+    /// parameter on, or returns it. Where it is a reference to an
+    /// interface, or the value a method of one is called on, that
+    /// interface is not made.
+    fn parameter(&mut self, at: usize, index: usize) {
+        let function = self.enclosed.read()[at].0;
+        let parameter = &function.parameters[index];
+        if let Some(interface) = self.interface(parameter.value_type) {
+            self.add(&BTreeSet::from([interface]));
+        }
+        let name = function.name.as_str();
+        for (interface, method) in self.implements.get(name).cloned().unwrap_or_default() {
+            if index == 0 {
+                self.add(&BTreeSet::from([interface]));
+            } else {
+                self.called(method, index);
+            }
+        }
+        self.called(name, index);
+        self.passes(at, Origin::Variable(&parameter.name));
+    }
+
+    /// Makes an address of the argument at `index` of each call of
+    /// `name`.
+    fn called(&mut self, name: &str, index: usize) {
+        for at_call in 0..self.callers.get(name).map_or(0, Vec::len) {
+            let (caller, arguments) = self.callers[name][at_call];
+            if let Some(argument) = arguments.get(index) {
+                self.reach(caller, argument);
+            }
+        }
+    }
+
+    /// What follows from the result of the function at `at` being an
+    /// address: each value it returns is one, and each call of it gives
+    /// one wherever its result is passed on, or returned. Where it is a
+    /// reference to an interface, that interface is not made.
+    fn result(&mut self, at: usize) {
+        let function = self.enclosed.read()[at].0;
+        if let Some(interface) = self.interface(function.return_type) {
+            self.add(&BTreeSet::from([interface]));
+        }
+        for at_value in 0..self.returns[at].len() {
+            let value = self.returns[at][at_value];
+            self.reach(at, value);
+        }
+        let name = function.name.as_str();
+        let mut callers: Vec<usize> = self
+            .callers
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(|(caller, _)| *caller)
+            .collect();
+        callers.sort_unstable();
+        callers.dedup();
+        for caller in callers {
+            self.passes(caller, Origin::Result(name));
+        }
+    }
+}

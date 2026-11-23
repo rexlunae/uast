@@ -5,7 +5,7 @@ use crate::{Expression, ExpressionKind, Place, Projection, Statement, ValueType}
 use std::collections::BTreeSet;
 
 /// Calls `visit` with `expression` and each expression inside it, outermost first.
-pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression)) {
+pub(crate) fn each<'e>(expression: &'e Expression, visit: &mut impl FnMut(&'e Expression)) {
     visit(expression);
     match &expression.kind {
         ExpressionKind::Literal(_) | ExpressionKind::Name(_) => {}
@@ -644,7 +644,7 @@ pub(crate) fn mentions(statement: &Statement, name: &str) -> usize {
 }
 
 /// Calls `visit` with each statement of `body` and of the bodies inside it.
-pub(crate) fn each_statement(body: &[Statement], visit: &mut impl FnMut(&Statement)) {
+pub(crate) fn each_statement<'e>(body: &'e [Statement], visit: &mut impl FnMut(&'e Statement)) {
     for statement in body {
         visit(statement);
         for inner in bodies(statement) {

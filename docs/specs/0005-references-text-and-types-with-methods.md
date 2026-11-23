@@ -1348,15 +1348,37 @@ function it is in, or in the top-level body, which is no function, as
 that says nothing is changed (`Unchecked`) is named by nothing. Every
 value found is reported, and the
 interfaces of all of them are left out together. With them are left
-out, at once, the interfaces of the records that a variable guarded for
-one of them holds or reaches (by the types the program's variables
-have), and so on (`references::Enclosed::closed`): where an interface
-is not made, its methods take an address, a variable lent as it, or
-that holds what is, is passed as one, and the numbers of what it holds
-are reached as bytes. Each interface so left out is reported by its name,
-with why (`InterfaceReached`), and the next inference does not find it
-again (tested, `an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference`). The program's other interfaces and its other references are
-made as they would be without the one.
+out, at once, the interfaces of the records that an address the next
+inference makes without them reaches, and so on
+(`references::Addressed`): where an interface is not made, its methods
+take an address, so a value lent as it is passed as one, and so is what
+each function that is its method for one of its records is given
+first. A parameter given an address takes one at each call of its
+function, and gives one wherever the function passes it, or a part of
+what it reaches, on, or returns it; a function whose result is an
+address takes one in each value it returns, and gives one wherever its
+result is passed on; a reference a function binds is what it is bound
+to. Where such an address is of a variable or a global, the numbers of
+the records it holds or reaches are reached as bytes, and their
+interfaces are left out; where it is lent as an interface, or given
+where a method of one is, so is that interface. Each interface so left
+out is reported by its name, with why (`InterfaceReached`), and the
+next inference does not find it again (tested,
+`an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference`
+and
+`an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_inference`).
+An address made from a reference read out of a record, an array or
+memory, or given by a call through an address, is not followed back to
+what it is of: where that is a record of another interface, the next
+inference finds it, and the references are inferred once more. The
+program's other interfaces and its other references are made as they
+would be without the one: a reference of one type that reaches a part
+of a value lent as the interface left out and a part of a record of
+another, or a variable that holds a record of each and is never lent,
+leaves the other made (tested,
+`an_interface_not_made_leaves_made_one_no_address_reaches`). Each
+interface, variable, parameter and function is read once, and each
+value a function passes on, returns or binds a reference to.
 
 The program with its references made is checked before any of this,
 so the reading above never meets what only an evaluator runs (a `try`,

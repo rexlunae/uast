@@ -12,6 +12,7 @@
 //! of it in the program is one a reference allows, and every pointer left
 //! as it was is reported with the evidence that was missing
 //! ([`Fallback`]).
+mod addressed;
 mod argument_source;
 mod call_site;
 mod candidate;
@@ -31,12 +32,14 @@ mod numbered_body;
 #[cfg(test)]
 mod numbered_tests;
 mod offsets;
+mod origin;
 mod pointer_use;
 mod return_source;
 mod rewriter;
 mod scanner;
 mod slots;
 
+use addressed::Addressed;
 use argument_source::ArgumentSource;
 use call_site::CallSite;
 use candidate::Candidate;
@@ -53,6 +56,7 @@ use made::Made;
 use numbered::Numbered;
 use numbered_body::NumberedBody;
 use offsets::Offsets;
+use origin::Origin;
 use pointer_use::PointerUse;
 use return_source::ReturnSource;
 use rewriter::Rewriter;

@@ -1,4 +1,4 @@
-use super::{Declined, Enclosed, NumberedBody};
+use super::{Addressed, Declined, Enclosed, NumberedBody};
 use crate::{
     Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Literal, Place,
     Program, Projection, Statement, Tagged, TypeDefinition, TypeId, ValueType,
@@ -108,9 +108,10 @@ impl<'a> Numbered<'a> {
     /// method is no longer in the program, a call of the function
     /// stands for a call of it, which found the record by its number.
     /// What is `declined` already comes first, and the interfaces of all
-    /// that is found are closed over what the variables that hold
-    /// their records hold ([`Enclosed::closed`]): each interface so
-    /// added is reported by its name.
+    /// that is found are closed over those of the records that the next
+    /// inference, where they are not made, makes an address that
+    /// reaches ([`Addressed`]): each interface so added is reported by
+    /// its name.
     pub(crate) fn shown(
         program: &'a Program,
         claims: &'a Claims,
@@ -158,19 +159,21 @@ impl<'a> Numbered<'a> {
             span: Span::EMPTY,
         };
         // First that every write of a number is a statement that names
-        // it, and then what those statements show.
+        // it, and then what those statements show: read the other way
+        // round, so that what names the program's values is read after.
+        let lent = numbered.lent(&body, direct);
         let enclosed = Enclosed::new(&numbered, &body);
         declined.extend(enclosed.held());
-        let guard = enclosed.variables();
-        declined.extend(numbered.lent(&body, direct));
-        // With the interfaces of what is found, those of what the
-        // variables that hold their records hold, which their methods
-        // would then reach as bytes.
+        declined.extend(lent);
+        // With the interfaces of what is found, those of the records
+        // that an address the next inference makes without them reaches
+        // the bytes of.
         let found: BTreeSet<TypeId> = declined
             .iter()
             .flat_map(|one| one.interfaces.iter().copied())
             .collect();
-        for interface in Enclosed::closed(&guard, &found).difference(&found) {
+        let closed = Addressed::new(&numbered, &enclosed, direct).closed(&found);
+        for interface in closed.difference(&found) {
             if let Some(TypeDefinition::Interface { name, .. }) = program.definition(*interface) {
                 declined.push(Self::declined(
                     "",

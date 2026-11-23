@@ -111,7 +111,7 @@ impl<'a, 'b> NumberedBody<'a, 'b> {
 
     /// Calls `visit` with `e` and each expression in it, those that
     /// index the place a [`Resize`](K::Resize) is of among them.
-    pub(crate) fn each(e: &Expression, visit: &mut impl FnMut(&Expression)) {
+    pub(crate) fn each<'e>(e: &'e Expression, visit: &mut impl FnMut(&'e Expression)) {
         crate::names::each(e, &mut |part| {
             visit(part);
             if let K::Resize { place, .. } = &part.kind {
