@@ -125,6 +125,13 @@ pub(crate) struct ProgramLowering<'s> {
     /// The fields of each record an object is copied as field by field,
     /// each with its offset and type, found once for every copy.
     pub(crate) record_fields: HashMap<uast_semantic::TypeId, RecordFields>,
+    /// The class each record that implements an interface is kept for,
+    /// by the record: [`implementing`](Self::implementing) read the
+    /// other way.
+    pub(crate) implemented: HashMap<uast_semantic::TypeId, EntityId>,
+    /// Whether a value of each record or array is or holds a record
+    /// that implements an interface, found once for each.
+    pub(crate) holding: HashMap<uast_semantic::TypeId, bool>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -170,6 +177,8 @@ impl<'s> ProgramLowering<'s> {
             type_numbers: HashMap::new(),
             implementing: BTreeMap::new(),
             record_fields: HashMap::new(),
+            implemented: HashMap::new(),
+            holding: HashMap::new(),
             function_names: HashMap::new(),
         }
     }

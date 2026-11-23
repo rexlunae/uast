@@ -8,7 +8,7 @@ use uast_core::Span;
 use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::{Result, THIS};
-use super::conversions::{binary, constant, name, offset_integer, order};
+use super::conversions::{address_integer, binary, constant, name, offset_integer, order};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{EntityId, EntityKind, FunctionKind, TypeId};
 use crate::syntax::{Definition, Tokens};
@@ -585,6 +585,15 @@ impl Body<'_, '_> {
         }
         let size = self.p.size_of(t, at)?;
         if !self.is_dynamic(def) {
+            // A class kept as a record that holds an object of a class
+            // that implements an interface, in a member or an element,
+            // is copied field by field, into what it holds, so that the
+            // number of each object it holds is written only as itself.
+            if let Some(ValueType::Aggregate(record)) = self.p.record(t)
+                && self.p.holds_implementing(ValueType::Aggregate(record))
+            {
+                return self.copy_fields(target, source, record, assign, at, out);
+            }
             return self.copy_bytes(target, source, size, at, out);
         }
         let target = self.kept(target, ValueType::Pointer, out);
@@ -597,7 +606,13 @@ impl Body<'_, '_> {
             if !assign {
                 self.set_tags(def, target.clone(), at, out)?;
             }
-            return self.copy_fields(target, source, def, at, out);
+            let record = self
+                .p
+                .implementing
+                .get(&(self.p.unit, def))
+                .map(|i| i.record)
+                .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
+            return self.copy_fields(target, source, record, assign, at, out);
         }
         let restore = if assign {
             self.saved_tags(def, target.clone(), at, out)?
@@ -613,29 +628,18 @@ impl Body<'_, '_> {
         Ok(())
     }
 
-    /// Copies each field but the tag of the record the class `def`, which
-    /// implements an interface, is kept as, from `source` to `target`:
-    /// a load and a store of the field whole, at its offset and as its
-    /// type, so that each reaches one field. Padding is no field, and
-    /// is not copied.
+    /// Copies each field of the object kept as `record` from `source` to
+    /// `target` ([`copy_part`](Self::copy_part)), but its own tag where
+    /// it implements an interface, which its caller writes or keeps.
     fn copy_fields(
         &mut self,
         target: Expression,
         source: Expression,
-        def: EntityId,
+        record: uast_semantic::TypeId,
+        assign: bool,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
-        let (record, tag) = self
-            .p
-            .implementing
-            .get(&(self.p.unit, def))
-            .map(|i| (i.record, i.field.clone()))
-            .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
-        let fields = self
-            .p
-            .record_fields(record)
-            .ok_or_else(|| LowerError::at(at, "a class kept as no record with a layout"))?;
         let to = self.temporary();
         let from = self.temporary();
         out.push(Statement::Let {
@@ -650,27 +654,120 @@ impl Body<'_, '_> {
             value: source,
             span: Span::EMPTY,
         });
-        for &(_, offset, ty) in fields.iter().filter(|(field, _, _)| *field != tag) {
-            // A `bool` in memory is a byte, 0 or 1, and is copied as
-            // that byte, as it is read and written everywhere else.
-            let ty = if ty == ValueType::Boolean {
-                super::conversions::BOOL_BYTE
-            } else {
-                ty
-            };
-            out.push(Statement::Store {
-                address: plus(name(&to), offset, at)?,
-                value: Expression::new(
-                    K::Load {
-                        value_type: ty,
-                        address: Box::new(plus(name(&from), offset, at)?),
-                        order: order(ty),
-                    },
-                    Span::EMPTY,
-                ),
-                order: order(ty),
-            });
+        self.copy_record(&to, &from, record, 0, false, assign, at, out)
+    }
+
+    /// Copies each field of the record `record` at `offset` bytes past
+    /// the addresses `to` and `from` ([`copy_part`](Self::copy_part)).
+    /// Where the record implements an interface its tag is no part of
+    /// what is copied: it is written with its class's own (`tag`), as
+    /// that class's constructor writes it, for a new object, and else
+    /// kept.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_record(
+        &mut self,
+        to: &str,
+        from: &str,
+        record: uast_semantic::TypeId,
+        offset: u64,
+        tag: bool,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let fields = self
+            .p
+            .record_fields(record)
+            .ok_or_else(|| LowerError::at(at, "a class kept as no record with a layout"))?;
+        let own = match self.p.implemented.get(&record).copied() {
+            Some(def) => {
+                let field = self
+                    .p
+                    .implementing
+                    .get(&(self.p.unit, def))
+                    .map(|i| i.field.clone())
+                    .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
+                Some((def, field))
+            }
+            None => None,
+        };
+        for (field, at_field, ty) in fields.iter() {
+            let offset = offset + at_field;
+            match &own {
+                Some((def, own)) if field == own => {
+                    if tag && !assign {
+                        let number = self.p.tag(*def, 0);
+                        out.push(Statement::Store {
+                            address: plus(name(to), offset, at)?,
+                            value: constant(i128::from(number), address_integer(), at)?,
+                            order: Some(uast_core::ByteOrder::Little),
+                        });
+                    }
+                }
+                _ => self.copy_part(to, from, *ty, offset, assign, at, out)?,
+            }
         }
+        Ok(())
+    }
+
+    /// Copies the part of type `ty` at `offset` bytes past the addresses
+    /// `to` and `from`: a load and a store of it whole, as its type, so
+    /// that each reaches one part, but where it is or holds a record
+    /// that implements an interface, which is copied field by field
+    /// ([`copy_record`](Self::copy_record)), and an array element by
+    /// element. Padding is no part, and is not copied.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_part(
+        &mut self,
+        to: &str,
+        from: &str,
+        ty: ValueType,
+        offset: u64,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if let ValueType::Aggregate(id) = ty
+            && self.p.holds_implementing(ty)
+        {
+            match self.p.program.definition(id) {
+                Some(uast_semantic::TypeDefinition::Record { .. }) => {
+                    return self.copy_record(to, from, id, offset, true, assign, at, out);
+                }
+                Some(&uast_semantic::TypeDefinition::Array { element, length }) => {
+                    let size = self
+                        .p
+                        .program
+                        .layout(element)
+                        .ok_or_else(|| LowerError::at(at, "an element with no layout"))?
+                        .size;
+                    for index in 0..length {
+                        self.copy_part(to, from, element, offset + index * size, assign, at, out)?;
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        // A `bool` in memory is a byte, 0 or 1, and is copied as that
+        // byte, as it is read and written everywhere else.
+        let ty = if ty == ValueType::Boolean {
+            super::conversions::BOOL_BYTE
+        } else {
+            ty
+        };
+        out.push(Statement::Store {
+            address: plus(name(to), offset, at)?,
+            value: Expression::new(
+                K::Load {
+                    value_type: ty,
+                    address: Box::new(plus(name(from), offset, at)?),
+                    order: order(ty),
+                },
+                Span::EMPTY,
+            ),
+            order: order(ty),
+        });
         Ok(())
     }
 

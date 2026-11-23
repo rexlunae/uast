@@ -828,6 +828,18 @@ impl Body<'_, '_> {
         at: usize,
     ) -> Result<Expression> {
         let size = self.p.size_of(element, at)?;
+        // An index that is a number moves the pointer by a number of
+        // bytes, written as that number, as a member's offset is.
+        if let K::Literal(Literal::Fixed { value, .. }) = &index.kind
+            && let Ok(count) = value.parse::<u64>()
+            && let Some(bytes) = count.checked_mul(size).filter(|b| *b <= i64::MAX as u64)
+        {
+            return Ok(binary(
+                op,
+                pointer,
+                constant(i128::from(bytes), offset_integer(), at)?,
+            ));
+        }
         let long = self.builtin(Builtin::Long);
         let index = self.convert(index, index_type, long, at)?;
         let bytes = if size == 1 {

@@ -133,6 +133,7 @@ impl ProgramLowering<'_> {
         }
         self.take_type_name(name, base, number);
         if let Some(interface) = interface {
+            self.implemented.insert(id, def);
             self.implementing.insert(
                 (self.unit, def),
                 Implementing {
@@ -278,6 +279,29 @@ impl ProgramLowering<'_> {
             .collect();
         self.record_fields.insert(id, found.clone());
         Some(found)
+    }
+
+    /// Whether a value of type `ty` is a record that implements an
+    /// interface or holds one, in a field or an element, at any depth.
+    /// A record or an array holds only what was made before it, so what
+    /// is found of each holds for the rest of the lowering.
+    pub(crate) fn holds_implementing(&mut self, ty: ValueType) -> bool {
+        let ValueType::Aggregate(id) = ty else {
+            return false;
+        };
+        if let Some(known) = self.holding.get(&id) {
+            return *known;
+        }
+        let holds = self.implemented.contains_key(&id)
+            || match self.program.definition(id).cloned() {
+                Some(TypeDefinition::Record { fields, .. }) => fields
+                    .iter()
+                    .any(|field| self.holds_implementing(field.value_type)),
+                Some(TypeDefinition::Array { element, .. }) => self.holds_implementing(element),
+                _ => false,
+            };
+        self.holding.insert(id, holds);
+        holds
     }
 
     /// Whether the class `def` is kept as a record that implements the

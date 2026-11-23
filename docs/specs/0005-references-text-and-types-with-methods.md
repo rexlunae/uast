@@ -1477,7 +1477,18 @@ that implements the interface (tested, `interface_copied.cc`, with an
 enumeration, a pointer and floating point members, each holding another
 value in the object assigned to before, so that one the copy left out
 would change what the program gives, and the pointer copied reaching a
-number the area reads, so that a copy that wrote it null would too). A class with a
+number the area reads, so that a copy that wrote it null would too). A
+class kept as a record with no interface of its own that holds such an
+object, as a member or as the elements of an array, at any depth, is
+copied so too, into what it holds, an array element by element: a copy
+that makes an object writes the number of each such object it holds as
+that object's class's constant, as the holder's constructor gives it, and
+an assignment leaves those of what is assigned to (tested,
+`interface_held.cc`, with a member and an array of two, where the copy 8
+bytes at a time read and wrote the number of what was held, and left the
+interface written out). An array indexed by a number in the source is
+indexed by its offset, the number times the element's size, written as
+one number, as a member's offset is. A class with a
 `bool` member it reads through `this` stays bytes, copied or not: the
 inference reaches no Boolean part by its byte (tested,
 `interface_copied_bool.cc`, in the C++, the evaluator before and after

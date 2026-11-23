@@ -1116,6 +1116,68 @@ fn a_copy_of_an_object_writes_its_own_number() {
     assert!(!main.contains("tag__ = m__11"), "{main}");
 }
 
+/// A class with no interface of its own that holds an object of a class
+/// that implements one, as a member or as the elements of an array, is
+/// copied field by field too, and into each object it holds: a copy
+/// gives each such object its class's number as a constant, as the
+/// holder's constructor gives it, and an assignment leaves those of what
+/// is assigned to as they are; the other members are copied each whole.
+/// The objects assigned to hold other values before, so a member the
+/// copy left out would change what the program gives. The class that
+/// implements the interface is a `struct` that implements the `trait`,
+/// where the copy of each holder 8 bytes at a time, the number of what
+/// it holds in them, left it written out. Where an object a holder holds
+/// is lent as the interface, which the references made do not reach,
+/// the interface is written out and finds the class by the number each
+/// copy wrote: the C++, the evaluator before and after the references
+/// are made, and the Rust agree there too.
+#[test]
+fn a_copy_of_an_object_that_holds_one_that_implements_an_interface_writes_its_number() {
+    let source = include_str!("classes/interface_held.cc");
+    let (main, fallbacks) = translated("interface_held", source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+            // Made: the number of what it holds is its class's.
+            "b__2 . s . tag__ = 1u64 ; b__2 . s . side = a__1 . s . side ;",
+            "t__9 . mark = r__8 . mark ; \
+             t__9 . s [ 0u64 as usize ] . tag__ = 1u64 ; \
+             t__9 . s [ 0u64 as usize ] . side = r__8 . s [ 0u64 as usize ] . side ; \
+             t__9 . s [ 1u64 as usize ] . tag__ = 1u64 ; \
+             t__9 . s [ 1u64 as usize ] . side = r__8 . s [ 1u64 as usize ] . side ; \
+             t__9 . weight = r__8 . weight ;",
+            // Assigned: the number is kept.
+            "c__5 . s . side = a__1 . s . side ;",
+            "u__12 . mark = r__8 . mark ; \
+             u__12 . s [ 0u64 as usize ] . side = r__8 . s [ 0u64 as usize ] . side ; \
+             u__12 . s [ 1u64 as usize ] . side = r__8 . s [ 1u64 as usize ] . side ; \
+             u__12 . weight = r__8 . weight ;",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+    assert!(!main.contains("tag__ = a__1"), "{main}");
+    assert!(!main.contains("tag__ = r__8"), "{main}");
+    assert!(!main.contains("c__5 . s . tag__"), "{main}");
+    assert!(
+        !main.contains("u__12 . s [ 0u64 as usize ] . tag__"),
+        "{main}"
+    );
+
+    // The held objects lent as the interface, through the numbers.
+    let measured = source.replace(
+        "return measure(x) + ",
+        "return measure(b.s) + measure(c.s) * 3 + measure(t.s[1]) * 5 + measure(u.s[0]) * 7 + \
+         measure(x) + ",
+    );
+    assert_ne!(measured, source);
+    let (main, _) = translated("interface_held_lent", &measured);
+    has(&main, &["unsafe fn virtual_Shape_area ("]);
+}
+
 /// A `bool` member of a class that implements an interface, alone, in a
 /// member or in an array, is copied as the byte it is in memory, as
 /// the class reads and writes it everywhere else, both where a copy is
