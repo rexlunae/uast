@@ -1539,7 +1539,10 @@ copied so too, into what it holds, an array element by element: a copy
 that makes an object writes the number of each such object it holds as
 that object's class's constant, as the holder's constructor gives it, and
 an assignment leaves those of what is assigned to (tested,
-`interface_held.cc`, with a member and an array of two, where the copy 8
+`interface_held.cc`, with a member and an array of two, each member of
+each copy read into what the program gives and holding another value
+in the object assigned to before, so that one the copy left out would
+change what the program gives, where the copy 8
 bytes at a time read and wrote the number of what was held, and left the
 interface written out). The assignment of a class kept as a record that
 is written out member by member, where a member has an assignment of

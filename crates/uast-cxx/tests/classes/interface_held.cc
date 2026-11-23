@@ -10,7 +10,8 @@ struct Square : Shape {
 // A class with no interface of its own that holds an object of a class
 // that implements one, and one that holds an array of them between
 // members of other widths: each copied where it is made and where it
-// is assigned, the object assigned to holding other values before.
+// is assigned, the object assigned to holding other values before, and
+// every member of each copy read into what the program gives.
 struct Holder {
     Square s;
     Holder(int v) : s(v) {}
@@ -37,5 +38,6 @@ int main() {
     Square x(2);
     Square y = u.s[1];
     return measure(x) + measure(y) + b.s.side + c.s.side * 2 + (t.mark - 'a') +
-           t.s[1].side * 5 + u.s[0].side * 7 + (int)u.weight;
+           t.s[0].side * 17 + t.s[1].side * 5 + (int)t.weight * 13 + (u.mark - 'a') * 11 +
+           u.s[0].side * 7 + (int)u.weight;
 }
