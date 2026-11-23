@@ -1,3 +1,4 @@
+use crate::layouts::Layouts;
 use crate::{Layout, Program, TypeDefinition, TypeId, ValueType};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,18 +20,15 @@ type Named = Rc<HashMap<String, usize>>;
 /// fields of a record by their names are kept apart from where they lie,
 /// so that a field found by its name lays nothing out; and a record or
 /// an array is laid out from the layouts found of its fields or its
-/// element, so that each record nested in others is laid out once,
-/// however many hold it. It is kept while the records it has found are
+/// element ([`Layouts`]), so that each record nested in others is laid
+/// out once, however many hold it. It is kept while the records it has found are
 /// not changed: for one reading of a program, which adds types and
 /// changes none.
 #[derive(Debug, Default)]
 pub(crate) struct Offsets {
     records: RefCell<HashMap<TypeId, Spans>>,
     named: RefCell<HashMap<TypeId, Named>>,
-    /// The layout of each record and array found, none where it has
-    /// none: one that holds itself is held to have none while its
-    /// layout is found, as [`Program::layout`] finds none for it.
-    layouts: RefCell<HashMap<TypeId, Option<Layout>>>,
+    layouts: RefCell<Layouts>,
 }
 
 impl Offsets {
@@ -94,17 +92,8 @@ impl Offsets {
     /// Where a value of type `ty` sits in memory: a record's or an
     /// array's found once, from those found of its fields or its
     /// element, as [`Program::layout`] finds it.
-    fn layout(&self, program: &Program, ty: ValueType) -> Option<Layout> {
-        let ValueType::Aggregate(id) = ty else {
-            return program.layout(ty);
-        };
-        if let Some(layout) = self.layouts.borrow().get(&id) {
-            return *layout;
-        }
-        self.layouts.borrow_mut().insert(id, None);
-        let layout = program.layout_of_parts(id, |part| self.layout(program, part));
-        self.layouts.borrow_mut().insert(id, layout);
-        layout
+    pub(crate) fn layout(&self, program: &Program, ty: ValueType) -> Option<Layout> {
+        self.layouts.borrow_mut().layout(program, ty)
     }
 
     /// The size in bytes of a value of type `ty`: a record's or an
@@ -165,6 +154,6 @@ impl Offsets {
     /// records and arrays have had their layouts found.
     #[cfg(test)]
     pub(crate) fn laid_out(&self) -> usize {
-        self.records.borrow().len() + self.layouts.borrow().len()
+        self.records.borrow().len() + self.layouts.borrow().found()
     }
 }

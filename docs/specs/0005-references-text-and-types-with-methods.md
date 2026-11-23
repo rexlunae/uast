@@ -1626,7 +1626,12 @@ found by its name lays nothing out, where the record was laid out to
 find it; a record or an array is laid out once, from the layouts found
 of its fields or its element, so that a record nested in many others,
 each reached, is laid out once, where each that held it laid it out
-again with every record it holds; and
+again with every record it holds, and by a walk that keeps the records
+it is laying out on the heap, so that a record nested in thousands of
+others is laid out, and the program that defines them checked, on a
+thread with the default stack, where a call for each record nested
+took near a kibibyte of the stack in a build for tests (tested,
+`a_record_nested_in_thousands_is_laid_out_on_a_thread_of_the_default_stack`); and
 whether another address of a variable fell in a set of the variables
 an address of which fell, kept as each falls, where each was found by a
 scan from the first field, and the second by a scan of every address

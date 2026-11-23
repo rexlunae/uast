@@ -50,10 +50,10 @@ fn chain(count: usize) -> Program {
 }
 
 /// The size of each record and array, and where each field of each
-/// record starts, are those the program's own layouts give: for records
-/// nested in records and in arrays, ones whose fields overlap, ones that
-/// hold themselves through an array, which have none, and ones with a
-/// field that has none.
+/// record starts, are those the program's own layouts give, and those C
+/// gives: for records nested in records and in arrays, ones whose fields
+/// overlap, ones that hold themselves through an array, which have none,
+/// and ones with a field that has none.
 #[test]
 fn the_records_laid_out_from_their_fields_are_as_the_program_lays_them_out() {
     let at = |i: u32| ValueType::Aggregate(TypeId(i));
@@ -79,6 +79,29 @@ fn the_records_laid_out_from_their_fields_are_as_the_program_lays_them_out() {
         // 11: a byte, then the overlapping one, then the pair.
         record("all", &[("c", I8), ("e", at(7)), ("p", at(6))], false),
     ]);
+    // The chain's from the last in, each four bytes, a byte and its
+    // padding before the next; two of the first; a byte and its padding,
+    // those two, and the second; the second, overlapping a byte; and a
+    // byte and its padding, that one and the pair.
+    let sizes = [
+        Some(36),
+        Some(28),
+        Some(20),
+        Some(12),
+        Some(4),
+        Some(72),
+        Some(104),
+        Some(28),
+        None,
+        None,
+        None,
+        Some(136),
+    ];
+    for (i, size) in sizes.into_iter().enumerate() {
+        let laid = program.layout(at(i as u32));
+        assert_eq!(laid.map(|layout| layout.size), size, "{i}");
+        assert_eq!(laid.map(|layout| layout.align), size.map(|_| 4), "{i}");
+    }
     // Asked from the outermost in, and from the innermost out.
     for order in [(0..12).collect::<Vec<u32>>(), (0..12).rev().collect()] {
         let offsets = Offsets::default();

@@ -854,3 +854,63 @@ fn a_variable_named_as_a_function_gets_a_name_of_its_own() {
     program.name_variables_apart();
     assert_eq!(program, named);
 }
+
+/// `count` records, each holding a number and then the next, but the
+/// last, which holds a number alone: the first holds every other, each
+/// nested in the one before.
+fn nested(count: usize) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let field = |name: &str, value_type: ValueType| Field {
+        name: name.into(),
+        value_type,
+    };
+    Program {
+        types: (0..count)
+            .map(|i| TypeDefinition::Record {
+                name: format!("r{i}"),
+                fields: if i + 1 < count {
+                    vec![
+                        field("n", i32),
+                        field("next", ValueType::Aggregate(TypeId(i as u32 + 1))),
+                    ]
+                } else {
+                    vec![field("n", i32)]
+                },
+                overlapping: false,
+                span: Span::EMPTY,
+            })
+            .collect(),
+        ..Program::default()
+    }
+}
+
+/// A record nested in as many as four thousand others is laid out, and
+/// the program that defines them checked, on a thread with Rust's
+/// default stack of two mebibytes: each record is laid out by a walk
+/// that keeps the records it is laying out on the heap, where a call
+/// for each record nested took near a kibibyte of the stack in a build
+/// for tests, and so more than three mebibytes for the first record.
+#[test]
+fn a_record_nested_in_thousands_is_laid_out_on_a_thread_of_the_default_stack() {
+    const COUNT: usize = 4000;
+    let program = nested(COUNT);
+    let laid = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            program.check().expect("checks");
+            program.layout(ValueType::Aggregate(TypeId(0)))
+        })
+        .expect("spawns")
+        .join()
+        .expect("lays out");
+    assert_eq!(
+        laid,
+        Some(Layout {
+            size: 4 * COUNT as u64,
+            align: 4
+        })
+    );
+}
