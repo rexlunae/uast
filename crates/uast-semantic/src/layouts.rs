@@ -26,10 +26,10 @@ impl Layouts {
         let ValueType::Aggregate(id) = ty else {
             return program.unit_layout(ty);
         };
+        Self::visit();
         if let Some(found) = self.found.get(&id) {
             return *found;
         }
-        Self::miss();
         self.found.insert(id, None);
         let mut laying = vec![(id, 0, START)];
         while let Some(&(at, next, so_far)) = laying.last() {
@@ -54,11 +54,11 @@ impl Layouts {
                 laying.pop();
                 continue;
             };
+            Self::visit();
             let laid = match part {
                 ValueType::Aggregate(inner) => match self.found.get(&inner) {
                     Some(found) => *found,
                     None => {
-                        Self::miss();
                         self.found.insert(inner, None);
                         laying.push((inner, 0, START));
                         continue;
@@ -126,23 +126,25 @@ impl Layouts {
         self.found.len()
     }
 
-    /// Counts, in a test, one record or array laid out that was not
-    /// found laid out already ([`misses`](Self::misses)).
-    fn miss() {
+    /// Counts, in a test, one type a walk looks at
+    /// ([`visits`](Self::visits)).
+    fn visit() {
         #[cfg(test)]
-        MISSES.with(|misses| misses.set(misses.get() + 1));
+        VISITS.with(|visits| visits.set(visits.get() + 1));
     }
 
-    /// How many records and arrays have been laid out, on this thread, by
-    /// every walk, each where its walk had not laid it out already.
+    /// How many types every walk has looked at, on this thread, each time
+    /// it looked at one: each record or array it is asked for, laid out
+    /// already or not, and each part of one it lays out, a record or an
+    /// array among them looked at again once it is laid out.
     #[cfg(test)]
-    pub(crate) fn misses() -> usize {
-        MISSES.with(std::cell::Cell::get)
+    pub(crate) fn visits() -> usize {
+        VISITS.with(std::cell::Cell::get)
     }
 }
 
 #[cfg(test)]
 thread_local! {
-    /// [`Layouts::misses`].
-    static MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// [`Layouts::visits`].
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

@@ -1705,10 +1705,13 @@ finds it where the program's own layouts do;
 `the_fields_a_check_names_are_found_in_time_near_linear_in_them`, a
 record value, a new object and borrows of four times as many fields
 checked in less than eight times as long, where they took ten or
-more; `a_chain_of_nested_records_is_laid_out_once_for_each_record_where_it_is_checked`,
-in `uast-semantic`'s own tests, where the check of a chain of 1000 and
-of 4000 records, each holding the next, lays out as many records as
-there are, counted, where it laid out 500,500 of the 1000;
+more; `a_chain_of_nested_records_is_laid_out_looking_at_each_type_a_few_times_where_it_is_checked`,
+in `uast-semantic`'s own tests, where the walks of the check of a chain
+of 1000 and of 4000 records, each holding the next, look at 3,998 and
+15,998 types, counted each time one is looked at, laid out already or
+not, where they looked at 1,500,500 of the 1000 with each record laid
+out on its own, and 1,001,999 where one asked for, laid out already, is
+looked into again;
 `an_object_with_many_members_is_copied_in_time_linear_in_them`;
 and
 `an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes`,

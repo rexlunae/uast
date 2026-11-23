@@ -1,5 +1,5 @@
-//! [`Layouts`] where a program is checked: how many records are laid
-//! out, counted.
+//! [`Layouts`] where a program is checked: how many types its walks
+//! look at, counted.
 use crate::layouts::Layouts;
 use crate::{Field, Program, Signedness, TypeDefinition, TypeId, ValueType};
 use uast_core::Span;
@@ -37,15 +37,20 @@ fn nested(count: usize) -> Program {
 
 /// Each record of a chain of records, each holding the next, is laid out
 /// once where the program is checked, from the layouts kept of the
-/// records it holds: with 1000 and with 4000 records, as many records
-/// are laid out as there are, where the check laid out each record on
-/// its own, and so every record after it again.
+/// records it holds, and each type is looked at a number of times of its
+/// own: with 1000 and with 4000 records, each record is asked for once,
+/// and the walk from the first looks at each field and, once it is laid
+/// out, at each record held again, four times as many types as there
+/// are records less two, where a check that laid out each record on its
+/// own, or looked again into a record laid out where it is asked for,
+/// looked at every record after it again: 1,500,500 and 1,001,999 of
+/// the 1000.
 #[test]
-fn a_chain_of_nested_records_is_laid_out_once_for_each_record_where_it_is_checked() {
-    for count in [1000, 4000] {
+fn a_chain_of_nested_records_is_laid_out_looking_at_each_type_a_few_times_where_it_is_checked() {
+    for (count, looked) in [(1000, 3998), (4000, 15998)] {
         let program = nested(count);
-        let before = Layouts::misses();
+        let before = Layouts::visits();
         program.check().expect("checks");
-        assert_eq!(Layouts::misses() - before, count, "{count}");
+        assert_eq!(Layouts::visits() - before, looked, "{count}");
     }
 }
