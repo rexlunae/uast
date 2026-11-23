@@ -1,7 +1,7 @@
 //! [`Numbered`] on programs whose pointers are references already, each
 //! with one way to reach a record's number that is not a statement
 //! naming it.
-use super::{Declined, Dispatch, Numbered, NumberedBody};
+use super::{Addressed, Declined, Dispatch, Numbered, NumberedBody};
 use crate::{
     BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Fallback,
     FallbackReason, Field, Function, Global, Hold, Implementation, InterfaceMethod, Literal,
@@ -1265,11 +1265,19 @@ fn a_number_made_of_null_tests_is_no_address() {
 /// that parameter, and not once for each function that is the method;
 /// and where each caller passes the method what it is given, which
 /// takes an address, each function that is the method is held to take
-/// one there once, and not once for each caller. So with four times
-/// as many records and callers, what is left out is found in less than
-/// eight times as long, where a reading of each call for each record
-/// would take sixteen. Each size is timed as the least of five runs,
-/// the two sizes in turn.
+/// one there once, and not once for each caller. With `count` records
+/// and callers, the calls read and the functions held number five for
+/// each, and seven more ([`Addressed::reads`]): the method's calls, by
+/// the callers and `ask`, for its second parameter; the functions that
+/// are it, the callers' and `square_area`, for each of its two; each
+/// caller's call by `run`, and `peek`'s by each function that is the
+/// method; `square_new`'s, `ask`'s and `peek`, `ask` and `square_new`.
+/// Where each call were read for each function that is the method, they
+/// would number as many for each pair. So with four times as many
+/// records and callers, what is left out is found in less than eight
+/// times as long, where a reading of each call for each record would
+/// take sixteen. Each size is timed as the least of five runs, the two
+/// sizes in turn.
 #[test]
 fn a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_address() {
     let finding = |program: &Program| {
@@ -1280,8 +1288,11 @@ fn a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_
         took
     };
     let (few, many) = (implemented_and_called(500), implemented_and_called(2000));
-    for program in [&few, &many] {
+    for (program, count) in [(&few, 500), (&many, 2000)] {
         assert_eq!(all_shown(program), vec![]);
+        let before = Addressed::reads();
+        finding(program);
+        assert_eq!(Addressed::reads() - before, 5 * count + 7, "{count}");
     }
     let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
     for _ in 0..5 {

@@ -436,6 +436,7 @@ impl<'e> Addressed<'e> {
             return;
         }
         if let Some(&at) = self.at.get(name) {
+            Self::read();
             self.fall(at, index);
             return;
         }
@@ -445,6 +446,7 @@ impl<'e> Addressed<'e> {
         let interface = *interface;
         for at_function in 0..functions.len() {
             if let Some(&at) = self.at.get(self.implemented[name].1[at_function]) {
+                Self::read();
                 self.fall(at, index);
             }
         }
@@ -509,9 +511,27 @@ impl<'e> Addressed<'e> {
         for at_call in 0..self.callers.get(name).map_or(0, Vec::len) {
             let (caller, arguments) = self.callers[name][at_call];
             if let Some(argument) = arguments.get(index) {
+                Self::read();
                 self.reach(caller, argument);
             }
         }
+    }
+
+    /// Counts, in a test, one function held to take an address at an
+    /// argument's place, or one call whose argument there is read
+    /// ([`reads`](Self::reads)).
+    fn read() {
+        #[cfg(test)]
+        READ.with(|read| read.set(read.get() + 1));
+    }
+
+    /// How many functions have been held, on this thread, to take an
+    /// address at an argument's place for the calls that give one there,
+    /// and how many calls read for the functions that take one: each
+    /// function and each call once for each place.
+    #[cfg(test)]
+    pub(crate) fn reads() -> usize {
+        READ.with(std::cell::Cell::get)
     }
 
     /// What follows from the result of the function at `at` being an
@@ -541,4 +561,10 @@ impl<'e> Addressed<'e> {
             self.passes(caller, Origin::Result(name));
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`Addressed::reads`].
+    static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
