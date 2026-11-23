@@ -1097,6 +1097,59 @@ fn a_member_called_by_its_path_lends_its_receiver_after_the_other_arguments() {
     }
 }
 
+/// A function named as the variables the other arguments are
+/// evaluated into is called by that name, which no such variable then
+/// has.
+#[test]
+fn a_function_named_argument_is_not_hidden_by_what_is_evaluated_first() {
+    const COUNTER: ValueType = ValueType::Aggregate(TypeId(0));
+    const COUNTER_WRITES: ValueType = ValueType::Reference(TypeId(1));
+    let program = Program {
+        types: vec![record("counter", &["n"]), access(COUNTER, true)],
+        functions: vec![
+            function(
+                "argument",
+                &[("c", COUNTER_WRITES), ("by", I32)],
+                ValueType::Unit,
+                vec![set("c", "n", add(reached("c", "n"), name("by")))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("q", COUNTER, made(COUNTER, &[("n", 1)])),
+                    Statement::Evaluate {
+                        value: call(
+                            "argument",
+                            vec![
+                                lend("q", vec![], COUNTER_WRITES),
+                                e(ExpressionKind::Field {
+                                    value: Box::new(name("q")),
+                                    field: "n".into(),
+                                }),
+                            ],
+                        ),
+                    },
+                    ret(e(ExpressionKind::Field {
+                        value: Box::new(name("q")),
+                        field: "n".into(),
+                    })),
+                ],
+            ),
+        ],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 2);
+    let (status, main) = compiled(&program, "argument_named");
+    assert_eq!(status, 2, "{main}");
+    assert!(
+        main.contains("{ let argument_ = q . n ; argument ( & mut q , argument_ ) }"),
+        "{main}"
+    );
+}
+
 /// A place lent through a reference is lent after the other arguments
 /// only where none of them may write the reference: then it reaches
 /// the same place after them as before. Where another argument may

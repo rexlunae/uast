@@ -161,11 +161,14 @@ impl Lowerer<'_> {
     /// may, the program lends what the reference reached before, which
     /// Rust can lend neither after the argument (it may be another
     /// place) nor before it (two borrows that write held at once): the
-    /// call is refused, with why. Gives the `let`s and the arguments of
-    /// the call; nothing for any other call.
+    /// call is refused, with why. The variables are named apart from
+    /// what the call is written by, `callee`, as from its arguments.
+    /// Gives the `let`s and the arguments of the call; nothing for any
+    /// other call.
     pub(crate) fn lent_last(
         &self,
         function: &str,
+        callee: &S,
         args: &[Expression],
     ) -> Result<Option<(Vec<S>, Vec<S>)>> {
         let Some((receiver, rest)) = args.split_first() else {
@@ -219,7 +222,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|a| self.argument(a))
             .collect::<Result<Vec<_>>>()?;
-        let uses: Vec<&S> = std::iter::once(&lent).chain(&values).collect();
+        let uses: Vec<&S> = [callee, &lent].into_iter().chain(&values).collect();
         let mut base = ARGUMENT.to_string();
         let mut lets = vec![];
         let mut arguments = vec![lent.clone()];

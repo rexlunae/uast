@@ -844,10 +844,13 @@ impl<'a> Lowerer<'a> {
                 };
                 let (lets, c) = match on {
                     Some(c) => (vec![], c),
-                    None => match self.lent_last(function, args)? {
-                        Some((lets, args)) => (lets, call(self.callee(function)?, args)),
-                        None => (vec![], call(self.callee(function)?, lowered(args)?)),
-                    },
+                    None => {
+                        let callee = self.callee(function)?;
+                        match self.lent_last(function, &callee, args)? {
+                            Some((lets, args)) => (lets, call(callee, args)),
+                            None => (vec![], call(callee, lowered(args)?)),
+                        }
+                    }
                 };
                 let c = if self.unsafe_functions.contains(function) {
                     unsafe_block(c)
