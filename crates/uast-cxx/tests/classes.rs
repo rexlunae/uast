@@ -1366,8 +1366,9 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
     assert!(!main.contains("dyn Named"), "{main}");
 
     // A function stated to be a method with no name, which the check
-    // of the program with its interfaces refuses: neither interface is
-    // made, each is reported by its name, and the rest is inferred.
+    // of the program with its interfaces refuses in the definition of
+    // its interface: that interface is not made, it is reported by its
+    // name, and the rest is inferred with the other made.
     let (mut program, entry) = lowered(source);
     program
         .claims
@@ -1382,34 +1383,18 @@ fn what_one_interface_is_not_made_for_leaves_the_others() {
         .filter(|f| interface(f.reason))
         .map(|f| (f.function.as_str(), f.name.as_str(), f.reason))
         .collect();
-    assert_eq!(
-        reported,
-        [
-            ("", "Shape", Reason::InterfaceUnchecked),
-            ("", "Named", Reason::InterfaceUnchecked)
-        ]
-    );
-    program.check().expect("checks with references");
-    assert!(program.implementations.is_empty());
-    for name in ["bump", "Tally_add"] {
-        let f = &program.functions[function(&program, name)];
-        assert!(
-            matches!(f.parameters[0].value_type, ValueType::Reference(_)),
-            "{f:?}"
-        );
-    }
-    assert_eq!(evaluated(&program, &entry), expected);
-    let (status, main) = compiled(&program, &entry, "interface_two_unnamed");
-    assert_eq!(status, expected, "{main}");
+    assert_eq!(reported, [("", "Named", Reason::InterfaceUnchecked)]);
+    let main = rest(&program, &entry, "unnamed", "Shape", "Named");
     has(
         &main,
         &[
-            "unsafe fn virtual_Shape_area (",
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square {",
             "unsafe fn virtual_Named_length (",
-            "fn bump ( mut k__1 : & mut i32 )",
             "fn add ( & mut self , mut by__1 : i32 )",
         ],
     );
+    assert!(!main.contains("dyn Named"), "{main}");
 }
 
 /// A virtual function's parameter may have the name of a global, which

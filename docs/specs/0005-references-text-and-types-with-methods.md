@@ -294,8 +294,9 @@ and `Set`s; the variable a reference reaches is read and written in place
 and the variables that held its address are removed; arguments become
 `Borrow`s. The result is checked; if it fails with fields made owners,
 it is made again with none, each field reported with its record
-(`OwnerUnchecked`), and with interfaces made, again without them
-(`InterfaceUnchecked`, §2.4e); if it fails with neither, nothing is
+(`OwnerUnchecked`), and with interfaces made, again without those its
+faults are found in, or without all (`InterfaceUnchecked`, §2.4e); if
+it fails with neither, nothing is
 changed (`Unchecked`, which names nothing). Each report says what was
 given up and why.
 
@@ -1321,11 +1322,22 @@ so the reading above never meets what only an evaluator runs (a `try`,
 a spread, a closure, an `invoke`, a bound method, an import, a
 namespace or a dynamic class), which the checker refuses; a function
 that holds one is read as lending anything, every interface, under the
-construct's name. Where it does not pass with interfaces stated (a frontend that states
-what the checker refuses, two methods of one name for one), no
-interface is made, each is reported by its name (`InterfaceUnchecked`), and the
-rest is inferred as if none were stated; where that does not pass
-either, nothing is changed, and the one report names nothing.
+construct's name. Where it does not pass with interfaces stated (a
+frontend that states what the checker refuses, two methods of one name
+for one), the checker says what each fault was found in: the
+definition of a type, an implementation, a function, the top-level
+body, or anything else. Where each is found in an interface (its
+definition, that of a reference to it, an implementation of it) or in
+a function that takes, gives, binds or lends one, calls a method of one
+or is one, the interfaces so found are not made, each is reported by
+its name (`InterfaceUnchecked`), and the rest is inferred again with the
+others stated (tested, `what_one_interface_is_not_made_for_leaves_the_others`).
+Where a fault is found in what no interface is, or the program does not
+pass without the interfaces found either, no interface is made, each is
+reported so, and the rest is inferred as if none were stated; where
+that does not pass either, nothing is changed, and the one report names
+nothing. The faults are so read once: the inference that follows does
+not read its own again.
 
 The second check reads the program as it stands, and not how it was
 made. The inference itself takes the address of a variable only to lend

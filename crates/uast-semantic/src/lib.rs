@@ -39,6 +39,7 @@ mod handler;
 pub use handler::Handler;
 mod parameter_kind;
 pub use parameter_kind::ParameterKind;
+mod checked_in;
 mod checker;
 pub use analysis::Analysis;
 mod binary_op;

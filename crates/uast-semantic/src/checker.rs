@@ -1,6 +1,7 @@
+use crate::checked_in::CheckedIn;
 use crate::fall_through::FallThrough;
 use crate::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use uast_core::Span;
 
 /// A callable's signature: a defined function's or a declared one's.
@@ -34,8 +35,25 @@ struct Checker<'a> {
     methods: HashSet<&'a str>,
     /// The interface and record of each implementation.
     implemented: HashMap<(TypeId, TypeId), usize>,
+    /// What is being read.
+    within: CheckedIn,
+    /// What each fault was found in.
+    faulted: BTreeSet<CheckedIn>,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
+    let c = checked(program);
+    if c.errors.is_empty() {
+        Ok(c.analysis)
+    } else {
+        Err(c.errors)
+    }
+}
+/// What each fault of `program` was found in; none where it checks.
+pub(crate) fn faults(program: &Program) -> Option<BTreeSet<CheckedIn>> {
+    let c = checked(program);
+    (!c.errors.is_empty()).then_some(c.faulted)
+}
+fn checked(program: &Program) -> Checker<'_> {
     let mut c = Checker {
         program,
         functions: HashMap::new(),
@@ -54,8 +72,11 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         lent: false,
         methods: HashSet::new(),
         implemented: program.implementation_index(),
+        within: CheckedIn::Elsewhere,
+        faulted: BTreeSet::new(),
     };
-    for f in &program.functions {
+    for (index, f) in program.functions.iter().enumerate() {
+        c.within = CheckedIn::Function(index);
         if f.name.is_empty()
             || c.functions
                 .insert(&f.name, (&f.parameters, f.return_type))
@@ -64,12 +85,14 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
             c.error(f.span, "empty or duplicate function name");
         }
     }
-    for f in &program.functions {
+    for (index, f) in program.functions.iter().enumerate() {
+        c.within = CheckedIn::Function(index);
         for p in &f.parameters {
             c.check_type(p.value_type, p.span);
         }
         c.check_type(f.return_type, f.span);
     }
+    c.within = CheckedIn::Elsewhere;
     c.members();
     c.finalized();
     for d in &program.declarations {
@@ -103,7 +126,9 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         }
     }
     c.types();
+    c.within = CheckedIn::Elsewhere;
     c.implementations();
+    c.within = CheckedIn::Elsewhere;
     // Globals are the outermost scope: every body sees them, and may hide them.
     c.scopes.push(HashMap::new());
     for d in program
@@ -138,7 +163,8 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
             named.insert(&g.name);
         }
     }
-    for f in &program.functions {
+    for (index, f) in program.functions.iter().enumerate() {
+        c.within = CheckedIn::Function(index);
         c.collect_labels(&f.body, f.span);
         c.scopes.push(HashMap::new());
         for p in &f.parameters {
@@ -153,16 +179,14 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         }
         c.scopes.pop();
     }
+    c.within = CheckedIn::Body;
     c.collect_labels(&program.body, Span::EMPTY);
     c.block(&program.body, None, true);
-    if c.errors.is_empty() {
-        Ok(c.analysis)
-    } else {
-        Err(c.errors)
-    }
+    c
 }
 impl<'a> Checker<'a> {
     fn error(&mut self, span: Span, message: &str) {
+        self.faulted.insert(self.within);
         self.errors.push(Diagnostic {
             span,
             message: message.into(),
@@ -213,6 +237,7 @@ impl<'a> Checker<'a> {
     fn types(&mut self) {
         let mut records = HashSet::new();
         for (index, definition) in self.program.types.iter().enumerate() {
+            self.within = CheckedIn::Type(TypeId(index as u32));
             let span = match definition {
                 TypeDefinition::Object { name, fields, span } => {
                     if name.is_empty() || !records.insert(name.as_str()) {
@@ -925,6 +950,7 @@ impl<'a> Checker<'a> {
             named.insert(&f.name, f);
         }
         for implementation in &program.implementations {
+            self.within = CheckedIn::Implementation(implementation.interface);
             let Some(TypeDefinition::Interface { name, methods, .. }) =
                 program.definition(implementation.interface)
             else {

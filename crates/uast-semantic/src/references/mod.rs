@@ -57,6 +57,7 @@ use rewriter::Rewriter;
 use scanner::Scanner;
 use slots::{Owning, stored};
 
+use crate::checked_in::CheckedIn;
 use crate::{
     Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Hold, Literal, Program,
     Projection, TypeDefinition, TypeId, ValueType,
@@ -1348,6 +1349,13 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
 
 /// See [`Program::infer_references`].
 pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    inferred(program, claims, true)
+}
+
+/// What [`infer`] gives, where a program with interfaces stated that
+/// does not check is inferred again without the interfaces its faults
+/// are found in only while `attributing`: once in all.
+fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fallback> {
     // The fields that may own what they hold, as far as their records go;
     // each try takes those left to own, and drops the ones the program's
     // uses then refute.
@@ -1379,7 +1387,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             continue;
         }
         // What checks.
-        if tried.check().is_err() {
+        if let Some(faults) = crate::checker::faults(&tried) {
             if !owning.is_empty() {
                 // Tried again with no field an owner.
                 for part in std::mem::take(&mut parts) {
@@ -1387,7 +1395,12 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
                 }
                 continue;
             }
-            return unchecked(program, claims);
+            let faulted = if attributing {
+                faulted(&tried, &faults)
+            } else {
+                None
+            };
+            return unchecked(program, claims, faulted);
         }
         // A reference to an interface finds a value's record by what
         // the value was borrowed as, and a method written out by the
@@ -1399,7 +1412,7 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         let mut declined = Dispatch::unheld(&tried, &made.records);
         declined.extend(Numbered::shown(&tried, claims, made, &direct));
         if !declined.is_empty() {
-            return without(program, claims, declined);
+            return without(program, claims, declined, attributing);
         }
         fallbacks.extend(refuted.into_iter().map(|((record, field), reason)| {
             let record = match program.definition(record) {
@@ -1418,12 +1431,19 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
 }
 
 /// What [`infer`] gives where `program` with its references in place did
-/// not check. With interfaces stated, they are left written out and the
-/// rest is inferred without them, each interface reported by its name
-/// ([`FallbackReason::InterfaceUnchecked`]);
-/// where that does not check either, or none is stated, nothing is
-/// changed and the one report names nothing.
-fn unchecked(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+/// not check. With interfaces stated, those the faults are found in,
+/// where they are `faulted`, are left written out and the rest is
+/// inferred without them; where that does not check, or the faults are
+/// not found in interfaces alone, every interface is left so. Each
+/// interface left is reported by its name
+/// ([`FallbackReason::InterfaceUnchecked`]). Where the program does not
+/// check without any, or none is stated, nothing is changed and the one
+/// report names nothing.
+fn unchecked(
+    program: &mut Program,
+    claims: &Claims,
+    faulted: Option<BTreeSet<TypeId>>,
+) -> Vec<Fallback> {
     let whole = Fallback {
         function: String::new(),
         name: String::new(),
@@ -1432,42 +1452,139 @@ fn unchecked(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     if claims.dispatchers.is_empty() && claims.tagged.is_empty() {
         return vec![whole];
     }
-    let mut plain = claims.clone();
-    plain.dispatchers.clear();
-    plain.tagged.clear();
-    let mut fallbacks = infer(program, &plain);
-    if fallbacks.contains(&whole) {
-        return fallbacks;
-    }
     let interfaces: BTreeSet<TypeId> = claims
         .tagged
         .values()
         .map(|stated| stated.interface)
         .chain(claims.dispatchers.values().map(|stated| stated.of))
         .collect();
-    for interface in interfaces {
-        if let Some(TypeDefinition::Interface { name, .. }) = program.definition(interface) {
-            fallbacks.push(Fallback {
-                function: String::new(),
-                name: name.clone(),
-                reason: FallbackReason::InterfaceUnchecked,
-            });
+    let reported = |program: &Program, fallbacks: &mut Vec<Fallback>, left: &BTreeSet<TypeId>| {
+        for interface in left {
+            if let Some(TypeDefinition::Interface { name, .. }) = program.definition(*interface) {
+                fallbacks.push(Fallback {
+                    function: String::new(),
+                    name: name.clone(),
+                    reason: FallbackReason::InterfaceUnchecked,
+                });
+            }
+        }
+    };
+    if let Some(faulted) = faulted {
+        let left = leaving(claims, &faulted);
+        let stated = |claims: &Claims| claims.tagged.len() + claims.dispatchers.len();
+        if 0 < stated(&left) && stated(&left) < stated(claims) {
+            let mut again = program.clone();
+            let mut fallbacks = inferred(&mut again, &left, false);
+            // Where the rest does not check either, it was inferred
+            // with nothing stated, and that did not check.
+            if fallbacks.contains(&whole) {
+                return fallbacks;
+            }
+            *program = again;
+            reported(program, &mut fallbacks, &faulted);
+            return fallbacks;
         }
     }
+    let mut plain = claims.clone();
+    plain.dispatchers.clear();
+    plain.tagged.clear();
+    let mut fallbacks = inferred(program, &plain, false);
+    if fallbacks.contains(&whole) {
+        return fallbacks;
+    }
+    reported(program, &mut fallbacks, &interfaces);
     fallbacks
 }
 
-/// What [`infer`] gives where interfaces are not made for the values
-/// `declined`: `program` inferred with nothing stated of the interfaces
-/// those name, their records and the methods written out for them, and
-/// each value reported with its reason. Where they name no interface
-/// that anything is stated of, none is made.
-fn without(program: &mut Program, claims: &Claims, declined: Vec<Declined>) -> Vec<Fallback> {
-    let declined = Declined::merged(declined);
-    let interfaces: BTreeSet<TypeId> = declined
-        .iter()
-        .flat_map(|one| one.interfaces.iter().copied())
-        .collect();
+/// The interfaces the faults `faults` of `tried` are found in: an
+/// interface whose definition, or the definition of a reference to it,
+/// fails, one an implementation of which fails, and those a function
+/// that fails, or the top-level body, takes, gives, binds, lends or
+/// calls a method of, or is a method of. None where a fault is found in
+/// what no interface is.
+fn faulted(tried: &Program, faults: &BTreeSet<CheckedIn>) -> Option<BTreeSet<TypeId>> {
+    let interface = |ty: ValueType| {
+        let ty = match ty {
+            ValueType::Reference(id) => match tried.definition(id) {
+                Some(TypeDefinition::Access { target, .. }) => *target,
+                _ => return None,
+            },
+            ty => ty,
+        };
+        match ty {
+            ValueType::Aggregate(id)
+                if matches!(tried.definition(id), Some(TypeDefinition::Interface { .. })) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    };
+    // The interface each function is a method of, called or
+    // implementing.
+    let mut methods: HashMap<&str, TypeId> = HashMap::new();
+    for (at, definition) in tried.types.iter().enumerate() {
+        if let TypeDefinition::Interface { methods: of, .. } = definition {
+            for method in of {
+                methods.insert(&method.function, TypeId(at as u32));
+            }
+        }
+    }
+    for implementation in &tried.implementations {
+        for function in &implementation.functions {
+            methods.insert(function, implementation.interface);
+        }
+    }
+    let used = |name: &str, parameters: &[crate::Parameter], returns: ValueType, body| {
+        let mut of: BTreeSet<TypeId> = BTreeSet::new();
+        of.extend(methods.get(name));
+        of.extend(parameters.iter().filter_map(|p| interface(p.value_type)));
+        of.extend(interface(returns));
+        crate::names::each_statement(body, &mut |statement| {
+            if let crate::Statement::Let {
+                value_type: Some(ty),
+                ..
+            } = statement
+            {
+                of.extend(interface(*ty));
+            }
+            for expression in crate::names::expressions(statement) {
+                crate::names::each(expression, &mut |part| match &part.kind {
+                    K::Borrow { value_type, .. } => of.extend(interface(*value_type)),
+                    K::Call { function, .. } => of.extend(methods.get(function.as_str())),
+                    _ => {}
+                });
+            }
+        });
+        of
+    };
+    let mut found: BTreeSet<TypeId> = BTreeSet::new();
+    for fault in faults {
+        let of = match *fault {
+            CheckedIn::Type(id) => interface(ValueType::Aggregate(id))
+                .or_else(|| interface(ValueType::Reference(id)))
+                .into_iter()
+                .collect(),
+            CheckedIn::Implementation(of) => BTreeSet::from([of]),
+            CheckedIn::Function(at) => {
+                let f = &tried.functions[at];
+                used(&f.name, &f.parameters, f.return_type, &f.body)
+            }
+            CheckedIn::Body => used("", &[], ValueType::Unit, &tried.body),
+            CheckedIn::Elsewhere => BTreeSet::new(),
+        };
+        if of.is_empty() {
+            return None;
+        }
+        found.extend(of);
+    }
+    Some(found)
+}
+
+/// `claims` with nothing stated of the interfaces `interfaces`, of the
+/// records that implement them, or of the methods written out for
+/// either.
+fn leaving(claims: &Claims, interfaces: &BTreeSet<TypeId>) -> Claims {
     let mut left = claims.clone();
     left.tagged
         .retain(|_, stated| !interfaces.contains(&stated.interface));
@@ -1478,13 +1595,33 @@ fn without(program: &mut Program, claims: &Claims, declined: Vec<Declined>) -> V
                 .get(&stated.of)
                 .is_none_or(|record| !interfaces.contains(&record.interface))
     });
+    left
+}
+
+/// What [`infer`] gives where interfaces are not made for the values
+/// `declined`: `program` inferred with nothing stated of the interfaces
+/// those name, their records and the methods written out for them, and
+/// each value reported with its reason. Where they name no interface
+/// that anything is stated of, none is made.
+fn without(
+    program: &mut Program,
+    claims: &Claims,
+    declined: Vec<Declined>,
+    attributing: bool,
+) -> Vec<Fallback> {
+    let declined = Declined::merged(declined);
+    let interfaces: BTreeSet<TypeId> = declined
+        .iter()
+        .flat_map(|one| one.interfaces.iter().copied())
+        .collect();
+    let mut left = leaving(claims, &interfaces);
     if left.tagged.len() == claims.tagged.len()
         && left.dispatchers.len() == claims.dispatchers.len()
     {
         left.tagged.clear();
         left.dispatchers.clear();
     }
-    let mut fallbacks = infer(program, &left);
+    let mut fallbacks = inferred(program, &left, attributing);
     fallbacks.extend(declined.into_iter().map(|one| one.fallback));
     fallbacks
 }
