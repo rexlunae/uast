@@ -145,54 +145,12 @@ impl Program {
 
     /// Whether a value of type `ty` is, or has as a part, a reference
     /// that owns what it reaches or a record with a finalizer: such a
-    /// value has one holder and is moved, never copied.
+    /// value has one holder and is moved, never copied. However deep in
+    /// it the owner is: the program's types and members are read once
+    /// for the answer ([`Owners`](crate::Owners)), which a reader that
+    /// asks of many types keeps instead.
     pub fn holds_owner(&self, ty: ValueType) -> bool {
-        self.holds_owner_where(ty, &|id| self.finalizer(id).is_some())
-    }
-
-    /// [`holds_owner`](Self::holds_owner), with what records have a
-    /// finalizer read from `finalized`.
-    pub(crate) fn holds_owner_where(
-        &self,
-        ty: ValueType,
-        finalized: &dyn Fn(crate::TypeId) -> bool,
-    ) -> bool {
-        fn holds(
-            program: &Program,
-            ty: ValueType,
-            depth: usize,
-            finalized: &dyn Fn(crate::TypeId) -> bool,
-        ) -> bool {
-            let Some(depth) = depth.checked_sub(1) else {
-                return false;
-            };
-            let (ValueType::Aggregate(id) | ValueType::Reference(id)) = ty else {
-                return false;
-            };
-            match (ty, program.definition(id)) {
-                (
-                    ValueType::Reference(_),
-                    Some(TypeDefinition::Access {
-                        hold: crate::Hold::Owned,
-                        ..
-                    }),
-                ) => true,
-                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => {
-                    finalized(id)
-                        || fields
-                            .iter()
-                            .any(|field| holds(program, field.value_type, depth, finalized))
-                }
-                (
-                    ValueType::Aggregate(_),
-                    Some(
-                        TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. },
-                    ),
-                ) => holds(program, *element, depth, finalized),
-                _ => false,
-            }
-        }
-        holds(self, ty, 64, finalized)
+        crate::Owners::new(self).holds_owner(ty)
     }
 
     /// The definition of a type this program defines.

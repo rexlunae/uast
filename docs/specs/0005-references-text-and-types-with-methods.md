@@ -990,7 +990,16 @@ of an initializer no variable is made by. `infer_references` runs this
 once the pointers are references.
 
 **Finalizers.** A value of a type with a finalizer is not copied: like
-a record that holds an owner it has one holder (`Program::holds_owner`).
+a record that holds an owner it has one holder (`Program::holds_owner`,
+however deep in the value the owner is; tested, `uast-semantic`,
+`tests/check.rs`, `a_record_that_holds_an_owner_nested_deep_is_not_copied`,
+a hundred records down, where only sixty-four were looked at). The
+check and the inference read which types hold one once, from the
+program's types (`Owners`), and not by a walk of a value's parts for
+each value read whole or allocated (tested,
+`a_record_of_many_fields_read_whole_many_times_is_checked_in_time_near_linear_in_them`,
+four times as many fields read whole four times as many times in less
+than eight times as long, where it took thirteen).
 The finalizer runs once, when the holder's life ends. A frontend lowers
 a C++ destructor, a Swift `deinit` or a Rust `Drop` to it and does not
 call it itself.

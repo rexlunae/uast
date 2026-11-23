@@ -1168,3 +1168,163 @@ fn what_is_read_of_the_owners_once_is_what_the_program_says() {
     assert!(owners.any_finalized());
     assert!(!Owners::new(&Program::default()).any_finalized());
 }
+
+/// `depth` records, each holding the next, the last an owner of a number
+/// that may hold nothing; and a function that makes the first as its
+/// zero and reads it whole into another variable.
+fn owner_nested(depth: u32) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let mut types: Vec<TypeDefinition> = (0..depth)
+        .map(|i| TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "next".into(),
+                value_type: if i + 1 < depth {
+                    ValueType::Aggregate(TypeId(i + 1))
+                } else {
+                    ValueType::Reference(TypeId(depth))
+                },
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        })
+        .collect();
+    types.push(TypeDefinition::Access {
+        target: i32,
+        hold: Hold::Owned,
+        nullable: true,
+    });
+    let first = ValueType::Aggregate(TypeId(0));
+    Program {
+        types,
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body: vec![
+                Statement::Let {
+                    name: "v".into(),
+                    value_type: Some(first),
+                    value: e(ExpressionKind::Zero(first)),
+                    span: Span::EMPTY,
+                },
+                Statement::Let {
+                    name: "w".into(),
+                    value_type: Some(first),
+                    value: name("v"),
+                    span: Span::EMPTY,
+                },
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    }
+}
+
+/// A value holds an owner however deep in it the owner is: a record
+/// that holds one a hundred records down is not copied, and the program
+/// and what is read of its owners once both say that it holds one,
+/// where the program looked no more than sixty-four records down and
+/// the check let the copy be.
+#[test]
+fn a_record_that_holds_an_owner_nested_deep_is_not_copied() {
+    let program = owner_nested(100);
+    let first = ValueType::Aggregate(TypeId(0));
+    assert!(program.holds_owner(first));
+    assert!(Owners::new(&program).holds_owner(first));
+    let errors = program.check().expect_err("a copy of an owner");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("an owner is not copied")),
+        "{errors:?}"
+    );
+    // Without the owner the copy is a value's.
+    let mut plain = program;
+    plain.types.pop();
+    let TypeDefinition::Record { fields, .. } = &mut plain.types[99] else {
+        panic!("a record");
+    };
+    fields[0].value_type = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    assert!(!plain.holds_owner(first));
+    plain.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+}
+
+/// A record of `count` numbers, and a function that makes one as its zero
+/// and reads it whole into four times `count` other variables.
+fn read_whole(count: u32) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let record = ValueType::Aggregate(TypeId(0));
+    let mut body = vec![Statement::Let {
+        name: "v".into(),
+        value_type: Some(record),
+        value: e(ExpressionKind::Zero(record)),
+        span: Span::EMPTY,
+    }];
+    for i in 0..4 * count {
+        body.push(Statement::Let {
+            name: format!("w{i}"),
+            value_type: Some(record),
+            value: name("v"),
+            span: Span::EMPTY,
+        });
+    }
+    Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|i| Field {
+                    name: format!("f{i}"),
+                    value_type: i32,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    }
+}
+
+/// Whether a value read whole holds an owner is found in what the check
+/// reads of the program's types once, not by a walk of the value's
+/// parts for each read: a record of four times as many fields, read
+/// whole four times as many times, is checked in less than eight times
+/// as long, where it took thirteen. Each size is timed as the least of
+/// three runs, the two in turn.
+#[test]
+fn a_record_of_many_fields_read_whole_many_times_is_checked_in_time_near_linear_in_them() {
+    const COUNT: u32 = 4000;
+    let checking = |program: &Program| {
+        let started = std::time::Instant::now();
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        started.elapsed()
+    };
+    let (few, many) = (read_whole(COUNT / 4), read_whole(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(checking(&few));
+        least_many = least_many.min(checking(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "checking {COUNT} fields read {} times took {least_many:?}, {} {least_few:?}",
+        4 * COUNT,
+        COUNT / 4
+    );
+}

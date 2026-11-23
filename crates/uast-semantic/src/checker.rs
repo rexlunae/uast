@@ -48,8 +48,9 @@ struct Checker<'a> {
     faulted: BTreeSet<CheckedIn>,
     /// Each function of the program by its name, the first of a name.
     defined: HashMap<&'a str, &'a Function>,
-    /// The records with a finalizer.
-    finalizers: HashSet<TypeId>,
+    /// The records with a finalizer, and the types that hold an owner,
+    /// read once.
+    owners: crate::Owners,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let c = checked(program);
@@ -88,12 +89,7 @@ fn checked(program: &Program) -> Checker<'_> {
         offsets: crate::references::Offsets::default(),
         faulted: BTreeSet::new(),
         defined: HashMap::new(),
-        finalizers: program
-            .members
-            .iter()
-            .filter(|m| m.role == MemberRole::Finalizer)
-            .map(|m| m.of)
-            .collect(),
+        owners: crate::Owners::new(program),
     };
     for f in &program.functions {
         c.defined.entry(f.name.as_str()).or_insert(f);
@@ -677,15 +673,13 @@ impl<'a> Checker<'a> {
     /// Whether a value of type `ty` is a record with a finalizer
     /// ([`Program::finalized`]), read from the records found once.
     fn has_finalizer(&self, ty: ValueType) -> bool {
-        matches!(ty, ValueType::Aggregate(id) if self.finalizers.contains(&id))
+        self.owners.finalized(ty)
     }
 
     /// Whether a value of type `ty` holds an owner
-    /// ([`Program::holds_owner`]), with the records that have a
-    /// finalizer found once.
+    /// ([`Program::holds_owner`]), from the types read once.
     fn holds_owner(&self, ty: ValueType) -> bool {
-        self.program
-            .holds_owner_where(ty, &|id| self.finalizers.contains(&id))
+        self.owners.holds_owner(ty)
     }
 
     /// Reports a read of a whole value of type `ty` that holds an owner,
@@ -1187,7 +1181,7 @@ impl<'a> Checker<'a> {
     /// global, and nothing owns it.
     fn finalized(&mut self) {
         let program = self.program;
-        if self.finalizers.is_empty() {
+        if !self.owners.any_finalized() {
             return;
         }
         let part = "a record with a finalizer is held by a variable, not as a part of a value, \

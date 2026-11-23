@@ -122,6 +122,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     }
     let constants = Constant::all(program, claims);
     let global = std::rc::Rc::new(GlobalNames::new(program));
+    let owners = crate::Owners::new(program);
     let mut candidates: Vec<Candidate> = vec![];
     let mut facts: Vec<FunctionFacts> = vec![];
     let mut calls: Vec<CallSite> = vec![];
@@ -145,6 +146,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             labels: false,
             owning,
             constants: &constants,
+            owners: &owners,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);

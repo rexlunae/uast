@@ -33,6 +33,8 @@ pub(crate) struct Scanner<'a> {
     pub(crate) owning: &'a Owning,
     /// The program's constant text.
     pub(crate) constants: &'a [Constant],
+    /// Which types hold an owner, read once.
+    pub(crate) owners: &'a crate::Owners,
 }
 
 impl Scanner<'_> {
@@ -557,7 +559,7 @@ impl Scanner<'_> {
         // Any other number of bytes is room for a run of them. One whose
         // elements hold owners is not followed.
         allocated_run(&self.claims.roles, function, arguments)
-            .filter(|_| !self.program.holds_owner(target))
+            .filter(|_| !self.owners.holds_owner(target))
             .map(|_| (target, None, true))
     }
 
