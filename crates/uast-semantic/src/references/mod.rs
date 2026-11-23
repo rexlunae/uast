@@ -30,6 +30,7 @@ mod numbered;
 mod numbered_body;
 #[cfg(test)]
 mod numbered_tests;
+mod offsets;
 mod pointer_use;
 mod return_source;
 mod rewriter;
@@ -51,6 +52,7 @@ use indexed::Indexed;
 use made::Made;
 use numbered::Numbered;
 use numbered_body::NumberedBody;
+use offsets::Offsets;
 use pointer_use::PointerUse;
 use return_source::ReturnSource;
 use rewriter::Rewriter;
@@ -68,6 +70,9 @@ use uast_core::Span;
 /// Makes the references the uses allow, taking the fields in `owning` to
 /// own what they hold. The result is not checked.
 fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fallback> {
+    // Where the fields of each record reached lie: no record is changed
+    // here, though types are added.
+    let offsets = Offsets::default();
     let mut addressed = HashSet::new();
     let mut note = |e: &Expression| {
         crate::names::each(e, &mut |part| {
@@ -109,6 +114,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     for (index, function) in program.functions.iter().enumerate() {
         let mut scanner = Scanner {
             program,
+            offsets: &offsets,
             index,
             function,
             defined: &defined,
@@ -334,7 +340,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             following(body, &candidates[number].name)
         };
         let stores = |s: &crate::Statement| {
-            stored(program, &candidates, &facts[function], owning, s)
+            stored(program, &offsets, &candidates, &facts[function], owning, s)
                 .is_some_and(|(kept, _, _)| kept == number)
         };
         let followed =
@@ -423,6 +429,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 }
                 if let Some(reason) = refuted(
                     program,
+                    &offsets,
                     &candidates,
                     &parameters,
                     &shared,
@@ -478,7 +485,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                             from.live()
                                 && from.target.zip(candidates[number].target).is_some_and(
                                     |(have, want)| {
-                                        resolve(program, have, *offset, want).is_some()
+                                        resolve(program, &offsets, have, *offset, want).is_some()
                                             || *offset == 0
                                                 && dispatch.converts(
                                                     &program.functions[from.function].name,
@@ -1157,6 +1164,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         );
         let rewriter = Rewriter {
             program,
+            offsets: &offsets,
             dispatch: &dispatch,
             candidates: &candidates,
             facts: &facts[*index],
@@ -1854,8 +1862,10 @@ fn following<'a>(body: &'a [crate::Statement], name: &str) -> Option<&'a [crate:
 }
 
 /// The evidence against `candidate` being a reference, when there is some.
+#[allow(clippy::too_many_arguments)]
 fn refuted(
     program: &Program,
+    offsets: &Offsets,
     candidates: &[Candidate],
     parameters: &Parameters,
     shared: &[BTreeSet<String>],
@@ -1899,14 +1909,16 @@ fn refuted(
             // Of a run, a constant number of bytes on is in the element
             // that many sizes on.
             PointerUse::Read { offset, value_type } if parameter_of_run => {
-                if size == 0 || resolve(program, target, *offset % size, *value_type).is_none() {
+                if size == 0
+                    || resolve(program, offsets, target, *offset % size, *value_type).is_none()
+                {
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
             PointerUse::Write { offset, value_type } if parameter_of_run => {
                 let found = value_type
                     .filter(|_| size > 0)
-                    .and_then(|ty| resolve(program, target, *offset % size, ty));
+                    .and_then(|ty| resolve(program, offsets, target, *offset % size, ty));
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
@@ -1915,12 +1927,13 @@ fn refuted(
             PointerUse::Read { offset, value_type }
                 if dispatch.reads_tag(within, target, *offset, *value_type) => {}
             PointerUse::Read { offset, value_type } => {
-                if resolve(program, target, *offset, *value_type).is_none() {
+                if resolve(program, offsets, target, *offset, *value_type).is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
             PointerUse::Write { offset, value_type } => {
-                let found = value_type.and_then(|ty| resolve(program, target, *offset, ty));
+                let found =
+                    value_type.and_then(|ty| resolve(program, offsets, target, *offset, ty));
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
@@ -1930,8 +1943,9 @@ fn refuted(
                 offset,
                 value_type,
             } => {
-                let found =
-                    element.and_then(|of| element_part(program, of, *scale, *offset, *value_type));
+                let found = element.and_then(|of| {
+                    element_part(program, offsets, of, *scale, *offset, *value_type)
+                });
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
@@ -1942,7 +1956,7 @@ fn refuted(
                 value_type,
             } => {
                 let found = element.zip(*value_type).and_then(|(of, value_type)| {
-                    element_part(program, of, *scale, *offset, value_type)
+                    element_part(program, offsets, of, *scale, *offset, value_type)
                 });
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
@@ -2013,7 +2027,7 @@ fn refuted(
                     .target
                     .filter(|_| candidates[to].live())
                     .filter(|ty| {
-                        resolve(program, target, *offset, *ty).is_some()
+                        resolve(program, offsets, target, *offset, *ty).is_some()
                             || *offset == 0
                                 && dispatch.converts(within, callee, *index, target, *ty)
                     });
@@ -2084,14 +2098,15 @@ fn run(program: &mut Program, element: ValueType, terminated: bool, utf8: bool) 
 /// moves by `scale` bytes: the size of an element.
 fn element_part(
     program: &Program,
+    offsets: &Offsets,
     element: ValueType,
     scale: u64,
     offset: u64,
     wanted: ValueType,
 ) -> Option<Vec<Projection>> {
-    let size = program.layout(element)?.size;
+    let size = offsets.size(program, element)?;
     (size == scale && offset < size)
-        .then(|| resolve(program, element, offset, wanted))
+        .then(|| resolve(program, offsets, element, offset, wanted))
         .flatten()
 }
 
@@ -2118,6 +2133,7 @@ fn access(program: &mut Program, target: ValueType, hold: Hold, nullable: bool) 
 /// not one such part.
 pub(crate) fn resolve(
     program: &Program,
+    offsets: &Offsets,
     from: ValueType,
     offset: u64,
     wanted: ValueType,
@@ -2138,22 +2154,14 @@ pub(crate) fn resolve(
                 overlapping: false,
                 ..
             } => {
-                let mut found = None;
-                for field in fields {
-                    let (start, field_type) = program.field_offset(id, &field.name)?;
-                    let size = program.layout(field_type)?.size;
-                    if offset >= start && offset - start < size {
-                        found = Some((field.name.clone(), start, field_type));
-                        break;
-                    }
-                }
-                let (name, start, field_type) = found?;
-                path.push(Projection::Field(name));
+                let (at, start) = offsets.field_at(program, id, offset)?;
+                let field = &fields[at];
+                path.push(Projection::Field(field.name.clone()));
                 offset -= start;
-                ty = field_type;
+                ty = field.value_type;
             }
             TypeDefinition::Array { element, length } => {
-                let size = program.layout(*element)?.size;
+                let size = offsets.size(program, *element)?;
                 if size == 0 {
                     return None;
                 }
@@ -2312,7 +2320,12 @@ pub(crate) fn overlaps(program: &Program, root: ValueType, path: &[Projection]) 
 
 /// How many bytes into a value of type `root` the part `path` reaches
 /// starts, for a path of fields and constant indices.
-pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection]) -> Option<u64> {
+pub(crate) fn offset_of(
+    program: &Program,
+    offsets: &Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> Option<u64> {
     let mut ty = root;
     let mut offset = 0u64;
     for step in path {
@@ -2321,7 +2334,7 @@ pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection])
         };
         match (program.definition(id)?, step) {
             (TypeDefinition::Record { .. }, Projection::Field(name)) => {
-                let (at, field_type) = program.field_offset(id, name)?;
+                let (at, field_type) = offsets.field_named(program, id, name)?;
                 offset = offset.checked_add(at)?;
                 ty = field_type;
             }
@@ -2330,7 +2343,7 @@ pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection])
                     return None;
                 };
                 let index: u64 = value.parse().ok()?;
-                let size = program.layout(*element)?.size;
+                let size = offsets.size(program, *element)?;
                 offset = offset.checked_add(index.checked_mul(size)?)?;
                 ty = *element;
             }

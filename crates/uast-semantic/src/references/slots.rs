@@ -68,13 +68,14 @@ pub(crate) fn place_of(e: &Expression) -> Option<Place> {
 /// with the candidate and how far into what it reaches the field is.
 pub(crate) fn slot_at(
     program: &Program,
+    offsets: &super::Offsets,
     candidates: &[Candidate],
     facts: &FunctionFacts,
     address: &Expression,
 ) -> Option<(usize, u64, Part)> {
     let (candidate, offset) = facts.origin(address)?;
     let target = candidates[candidate].target?;
-    let path = resolve(program, target, offset, ValueType::Pointer)?;
+    let path = resolve(program, offsets, target, offset, ValueType::Pointer)?;
     Some((candidate, offset, part_of(program, target, &path)?))
 }
 
@@ -88,6 +89,7 @@ pub(crate) fn slot_of(program: &Program, facts: &FunctionFacts, place: &Place) -
 /// through and how far in it is, when it is reached through one.
 pub(crate) fn slot_read(
     program: &Program,
+    offsets: &super::Offsets,
     candidates: &[Candidate],
     facts: &FunctionFacts,
     e: &Expression,
@@ -98,7 +100,7 @@ pub(crate) fn slot_read(
             address,
             order,
         } if !reordered(*order) => {
-            let (candidate, offset, part) = slot_at(program, candidates, facts, address)?;
+            let (candidate, offset, part) = slot_at(program, offsets, candidates, facts, address)?;
             Some((Some((candidate, offset)), part))
         }
         K::Field { .. } => Some((None, slot_of(program, facts, &place_of(e)?)?)),
@@ -111,6 +113,7 @@ pub(crate) fn slot_read(
 /// when it is reached by one: what moves an owner into the field.
 pub(crate) fn stored(
     program: &Program,
+    offsets: &super::Offsets,
     candidates: &[Candidate],
     facts: &FunctionFacts,
     owning: &Owning,
@@ -122,7 +125,7 @@ pub(crate) fn stored(
             value,
             order,
         } if !reordered(*order) => {
-            let (through, _, part) = slot_at(program, candidates, facts, address)?;
+            let (through, _, part) = slot_at(program, offsets, candidates, facts, address)?;
             (value, part, Some(through))
         }
         Statement::Set { place, value, .. } => (value, slot_of(program, facts, place)?, None),

@@ -118,6 +118,8 @@ pub(crate) fn rewrite(
         return vec![];
     }
     let shape = program.clone();
+    // Where the fields of each record of the program as it was lie.
+    let offsets = super::Offsets::default();
     let mut fell = vec![];
     let mut seen = BTreeSet::new();
     for index in 0..program.functions.len() {
@@ -142,6 +144,7 @@ pub(crate) fn rewrite(
         });
         let mut walk = Fields {
             program: &shape,
+            offsets: &offsets,
             claims,
             owning,
             facts: &facts,
@@ -153,6 +156,7 @@ pub(crate) fn rewrite(
     let facts = FunctionFacts::default();
     let mut walk = Fields {
         program: &shape,
+        offsets: &offsets,
         claims,
         owning,
         facts: &facts,
@@ -187,6 +191,8 @@ pub(crate) fn rewrite(
 struct Fields<'a> {
     /// The program as it was before the walk.
     program: &'a Program,
+    /// Where the fields of each record of it lie.
+    offsets: &'a super::Offsets,
     claims: &'a Claims,
     owning: &'a Owning,
     facts: &'a FunctionFacts,
@@ -275,7 +281,13 @@ impl Fields<'_> {
         offset: u64,
         value_type: ValueType,
     ) -> Option<Place> {
-        let path = resolve(self.program, self.target(part)?, offset, value_type)?;
+        let path = resolve(
+            self.program,
+            self.offsets,
+            self.target(part)?,
+            offset,
+            value_type,
+        )?;
         place.path.push(Projection::Target);
         place.path.extend(path);
         Some(place)

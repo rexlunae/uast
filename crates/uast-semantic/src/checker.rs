@@ -37,6 +37,10 @@ struct Checker<'a> {
     implemented: HashMap<(TypeId, TypeId), usize>,
     /// What is being read.
     within: CheckedIn,
+    /// The place of each field of each record or object among its
+    /// fields, by its name: the first so named, found in one reading of
+    /// the fields the first time one is asked for.
+    named: std::cell::RefCell<HashMap<ValueType, HashMap<&'a str, usize>>>,
     /// What each fault was found in.
     faulted: BTreeSet<CheckedIn>,
 }
@@ -73,6 +77,7 @@ fn checked(program: &Program) -> Checker<'_> {
         methods: HashSet::new(),
         implemented: program.implementation_index(),
         within: CheckedIn::Elsewhere,
+        named: std::cell::RefCell::new(HashMap::new()),
         faulted: BTreeSet::new(),
     };
     for (index, f) in program.functions.iter().enumerate() {
@@ -532,13 +537,27 @@ impl<'a> Checker<'a> {
             _ => None,
         }
     }
+    /// The field of the record or object `ty` named `name`: the first so
+    /// named.
+    fn named_field(&self, ty: ValueType, name: &str) -> Option<&'a Field> {
+        let (fields, _) = self.record(ty)?;
+        let mut named = self.named.borrow_mut();
+        let places = named.entry(ty).or_insert_with(|| {
+            let mut places = HashMap::with_capacity(fields.len());
+            for (at, field) in fields.iter().enumerate() {
+                places.entry(field.name.as_str()).or_insert(at);
+            }
+            places
+        });
+        places.get(name).map(|at| &fields[*at])
+    }
     /// The type of the part of a value of type `ty` that `field` names.
     fn field(&mut self, ty: ValueType, field: &str, span: Span) -> Option<ValueType> {
-        let Some((fields, _)) = self.record(ty) else {
+        if self.record(ty).is_none() {
             self.error(span, &format!("{ty:?} is not a record or object"));
             return None;
-        };
-        match fields.iter().find(|f| f.name == field) {
+        }
+        match self.named_field(ty, field) {
             Some(f) => Some(f.value_type),
             None => {
                 self.error(span, &format!("no field {field:?} in {ty:?}"));
@@ -680,10 +699,7 @@ impl<'a> Checker<'a> {
                         _ => None,
                     }
                 }
-                (Projection::Field(name), _) => self
-                    .record(ty)
-                    .and_then(|(fields, _)| fields.iter().find(|f| f.name == *name))
-                    .map(|f| f.value_type),
+                (Projection::Field(name), _) => self.named_field(ty, name).map(|f| f.value_type),
                 (Projection::Index(_), _) => self
                     .list(ty)
                     .or_else(|| self.array(ty).map(|(element, _)| element))

@@ -12,6 +12,8 @@ use std::collections::{BTreeSet, HashSet};
 /// Finds one function's candidate pointers and every use it makes of them.
 pub(crate) struct Scanner<'a> {
     pub(crate) program: &'a Program,
+    /// Where the fields of each record reached lie.
+    pub(crate) offsets: &'a super::Offsets,
     pub(crate) index: usize,
     pub(crate) function: &'a Function,
     pub(crate) defined: &'a HashSet<&'a str>,
@@ -355,7 +357,7 @@ impl Scanner<'_> {
                 .facts
                 .types
                 .get(&place.root)
-                .and_then(|root| offset_of(self.program, *root, &place.path));
+                .and_then(|root| offset_of(self.program, self.offsets, *root, &place.path));
             let (true, Some(_), Some(base)) = (literal, target, base) else {
                 return false;
             };
@@ -634,6 +636,7 @@ impl Scanner<'_> {
     fn keeps(&mut self, statement: &Statement) -> bool {
         let kept = stored(
             self.program,
+            self.offsets,
             self.candidates,
             &self.facts,
             self.owning,
@@ -680,9 +683,13 @@ impl Scanner<'_> {
         else {
             return;
         };
-        if let Some((candidate, offset, part)) =
-            slot_at(self.program, self.candidates, &self.facts, field)
-            && self.owning.contains_key(&part)
+        if let Some((candidate, offset, part)) = slot_at(
+            self.program,
+            self.offsets,
+            self.candidates,
+            &self.facts,
+            field,
+        ) && self.owning.contains_key(&part)
         {
             self.note(
                 candidate,
@@ -809,9 +816,14 @@ impl Scanner<'_> {
                         _ if is_null(argument) => sources.push(ArgumentSource::Null),
                         _ => {
                             self.expression(argument);
-                            let kept =
-                                slot_read(self.program, self.candidates, &self.facts, argument)
-                                    .filter(|(_, part)| self.owning.contains_key(part));
+                            let kept = slot_read(
+                                self.program,
+                                self.offsets,
+                                self.candidates,
+                                &self.facts,
+                                argument,
+                            )
+                            .filter(|(_, part)| self.owning.contains_key(part));
                             let target = kept.as_ref().and_then(|(_, (record, field))| {
                                 self.claims.fields.get(record)?.get(field).copied()
                             });

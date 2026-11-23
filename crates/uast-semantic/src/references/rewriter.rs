@@ -15,6 +15,8 @@ use std::collections::HashMap;
 /// address are gone.
 pub(crate) struct Rewriter<'a> {
     pub(crate) program: &'a Program,
+    /// Where the fields of each record reached lie.
+    pub(crate) offsets: &'a super::Offsets,
     /// The records stated to implement interfaces.
     pub(crate) dispatch: &'a super::Dispatch<'a>,
     pub(crate) candidates: &'a [Candidate],
@@ -45,6 +47,7 @@ impl Rewriter<'_> {
             // moved into it.
             let kept = stored(
                 self.program,
+                self.offsets,
                 self.candidates,
                 self.facts,
                 self.owning,
@@ -373,7 +376,14 @@ impl Rewriter<'_> {
             ),
             _ => return None,
         };
-        let part = element_part(self.program, element, scale, offset, value_type)?;
+        let part = element_part(
+            self.program,
+            self.offsets,
+            element,
+            scale,
+            offset,
+            value_type,
+        )?;
         self.expression(&mut index);
         place.path.push(Projection::Index(index));
         place.path.extend(part);
@@ -468,7 +478,13 @@ impl Rewriter<'_> {
                 }),
                 uast_core::Span::EMPTY,
             );
-            let part = resolve(self.program, target, offset % size, value_type)?;
+            let part = resolve(
+                self.program,
+                self.offsets,
+                target,
+                offset % size,
+                value_type,
+            )?;
             return Some(Place {
                 root: candidate.name.clone(),
                 path: [Projection::Target, Projection::Index(index)]
@@ -477,7 +493,13 @@ impl Rewriter<'_> {
                     .collect(),
             });
         }
-        let part = resolve(self.program, candidate.target?, offset, value_type)?;
+        let part = resolve(
+            self.program,
+            self.offsets,
+            candidate.target?,
+            offset,
+            value_type,
+        )?;
         Some(match &candidate.kind {
             CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => Place {
                 root: candidate.name.clone(),
