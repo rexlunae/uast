@@ -104,6 +104,21 @@ impl Offsets {
         (offset - start < size).then_some((at, start))
     }
 
+    /// The type of the field `name` of the record `id`, the first so
+    /// named, found in the index of its fields by name.
+    pub(crate) fn field_type(
+        &self,
+        program: &Program,
+        id: TypeId,
+        name: &str,
+    ) -> Option<ValueType> {
+        let TypeDefinition::Record { fields, .. } = program.definition(id)? else {
+            return None;
+        };
+        let laid = self.laid(program, id)?;
+        Some(fields[*laid.1.get(name)?].value_type)
+    }
+
     /// Where the field `name` of the record `id` starts, and its type.
     pub(crate) fn field_named(
         &self,

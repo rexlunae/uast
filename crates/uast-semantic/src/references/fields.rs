@@ -243,7 +243,7 @@ impl Fields<'_> {
             return None;
         }
         let place = place_of(e)?;
-        let part = slot_of(self.program, self.facts, &place)?;
+        let part = slot_of(self.program, self.offsets, self.facts, &place)?;
         if !self.owning.contains_key(&part) {
             return None;
         }
@@ -343,7 +343,7 @@ impl Fields<'_> {
                         self.value(index, false);
                     }
                 }
-                match slot_of(self.program, self.facts, place) {
+                match slot_of(self.program, self.offsets, self.facts, place) {
                     Some(part) if self.owning.contains_key(&part) => self.given(&part, value),
                     _ => self.value(value, false),
                 }
@@ -552,7 +552,7 @@ impl Fields<'_> {
             }
             K::Borrow { place, .. } => {
                 // A reference to the field itself would hold its address.
-                if let Some(part) = slot_of(self.program, self.facts, place)
+                if let Some(part) = slot_of(self.program, self.offsets, self.facts, place)
                     && self.owning.contains_key(&part)
                 {
                     self.fall(&part, FallbackReason::Escapes);

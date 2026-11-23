@@ -1609,9 +1609,18 @@ field, and each field before it from the first again; the size of a
 record, which says which element of a run an offset into it is in, and
 whether a value of a type has a size at all, are found once for its
 reading too, where each part reached through a parameter that reaches
-a run walked the record's fields again; the checker
-finds a field by its name in an index of the record's fields made once
-for its reading, and the C++ lowering copies an object field by field
+a run walked the record's fields again; a field a place names, where
+the inference finds the field a store or a set reaches, the type of the
+part an address is taken of, whether that part is within its variable
+and whether a record on its way has fields that overlap, is found in an
+index of the record's fields by name made once for its reading, and
+whether another address of a variable fell in a set of the variables
+an address of which fell, kept as each falls, where each was found by a
+scan from the first field, and the second by a scan of every address
+taken; the checker finds a field by its name in an index of the
+record's or object's fields made once for its reading, where a place
+names it and where a record value or a new object gives it, and the
+C++ lowering copies an object field by field
 from its record's offsets found once, giving each object it holds of a
 class that implements an interface the number of its class from an
 index of the numbers by class, not from a scan of those of every class
@@ -1623,7 +1632,19 @@ long, where it took sixty-four;
 `the_parts_of_a_run_of_records_of_many_fields_are_reached_in_time_near_linear_in_them`,
 the same through a parameter that reaches a run of the records, in
 less than eight times as long, where it took ten;
-`an_object_with_many_members_is_copied_in_time_linear_in_them`; and
+`the_fields_of_a_record_of_many_addresses_are_found_in_time_near_linear_in_them`,
+a record of four times as many fields that hold addresses, each
+written through a pointer and set by its name, in less than eight
+times as long, where it took nine;
+`the_fields_of_a_record_of_many_fields_lent_by_name_are_found_in_time_near_linear_in_them`,
+four times as many addresses of fields of a variable, in less than
+eight times as long, where the scans of the fields took ten, and so
+did those of the addresses;
+`the_fields_a_check_names_are_found_in_time_near_linear_in_them`, a
+record value, a new object and borrows of four times as many fields
+checked in less than eight times as long, where they took ten or
+more; `an_object_with_many_members_is_copied_in_time_linear_in_them`;
+and
 `an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes`,
 where sixteen times as many classes made and elements copied are
 lowered in less than thirty-two times as long, where it took

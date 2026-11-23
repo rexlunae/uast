@@ -421,3 +421,121 @@ fn a_global_names_only_earlier_constants() {
         "{errors:?}"
     );
 }
+
+/// The fields a record value, a new object and a lent place name are
+/// found in an index of their record's or object's fields by name, made
+/// once for the check, not by a scan from the first field for each.
+/// With 1000 and with 4000 fields, checking four times as many takes
+/// less than eight times as long, where a scan for each would take
+/// sixteen. Each of the three is timed at each size as the least of
+/// three runs, the two sizes in turn.
+#[test]
+fn the_fields_a_check_names_are_found_in_time_near_linear_in_them() {
+    let wide = ValueType::Aggregate(TypeId(0));
+    let tall = ValueType::Reference(TypeId(1));
+    let lent = ValueType::Reference(TypeId(2));
+    let fields = |count: usize| -> Vec<Field> {
+        (0..count)
+            .map(|i| Field {
+                name: format!("f{i}"),
+                value_type: I32,
+            })
+            .collect()
+    };
+    let given = |count: usize| -> Vec<(String, Expression)> {
+        (0..count)
+            .map(|i| (format!("f{i}"), fixed("1", 32)))
+            .collect()
+    };
+    let bind = |name: &str, value_type: ValueType, value: Expression| Statement::Let {
+        name: name.into(),
+        value_type: Some(value_type),
+        value,
+        span: Span::EMPTY,
+    };
+    let record = |count: usize| {
+        vec![bind(
+            "w",
+            wide,
+            e(ExpressionKind::Record {
+                value_type: wide,
+                fields: given(count),
+            }),
+        )]
+    };
+    let new = |count: usize| {
+        vec![bind(
+            "o",
+            tall,
+            e(ExpressionKind::New {
+                value_type: tall,
+                fields: given(count),
+            }),
+        )]
+    };
+    let borrowed = |count: usize| {
+        let mut body = vec![bind("w", wide, e(ExpressionKind::Zero(wide)))];
+        for i in 0..count {
+            body.push(bind(
+                &format!("r{i}"),
+                lent,
+                e(ExpressionKind::Borrow {
+                    place: Place {
+                        root: "w".into(),
+                        path: vec![Projection::Field(format!("f{i}"))],
+                    },
+                    value_type: lent,
+                }),
+            ));
+        }
+        body
+    };
+    let program = |count: usize, body: Vec<Statement>| Program {
+        types: vec![
+            TypeDefinition::Record {
+                name: "wide".into(),
+                fields: fields(count),
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Object {
+                name: "tall".into(),
+                fields: fields(count),
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        body,
+        ..Program::default()
+    };
+    let checking = |program: &Program| {
+        let started = std::time::Instant::now();
+        let checked = program.check();
+        let took = started.elapsed();
+        assert!(checked.is_ok(), "{:?}", checked.err());
+        took
+    };
+    // What a program of each shape does, for a number of fields.
+    type Body<'a> = &'a dyn Fn(usize) -> Vec<Statement>;
+    let shapes: [(&str, Body); 3] = [
+        ("a record value", &record),
+        ("a new object", &new),
+        ("lent places", &borrowed),
+    ];
+    for (shape, body) in shapes {
+        let (few, many) = (program(1000, body(1000)), program(4000, body(4000)));
+        let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+        for _ in 0..3 {
+            least_few = least_few.min(checking(&few));
+            least_many = least_many.min(checking(&many));
+        }
+        assert!(
+            least_many < least_few * 8,
+            "{shape} of 4000 fields took {least_many:?}, 1000 {least_few:?}"
+        );
+    }
+}

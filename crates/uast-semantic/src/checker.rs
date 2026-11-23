@@ -41,6 +41,9 @@ struct Checker<'a> {
     /// fields, by its name: the first so named, found in one reading of
     /// the fields the first time one is asked for.
     named: std::cell::RefCell<HashMap<ValueType, HashMap<&'a str, usize>>>,
+    /// Where the fields of each record a place is lent of lie, by name,
+    /// found once.
+    offsets: crate::references::Offsets,
     /// What each fault was found in.
     faulted: BTreeSet<CheckedIn>,
 }
@@ -78,6 +81,7 @@ fn checked(program: &Program) -> Checker<'_> {
         implemented: program.implementation_index(),
         within: CheckedIn::Elsewhere,
         named: std::cell::RefCell::new(HashMap::new()),
+        offsets: crate::references::Offsets::default(),
         faulted: BTreeSet::new(),
     };
     for (index, f) in program.functions.iter().enumerate() {
@@ -541,6 +545,12 @@ impl<'a> Checker<'a> {
     /// named.
     fn named_field(&self, ty: ValueType, name: &str) -> Option<&'a Field> {
         let (fields, _) = self.record(ty)?;
+        self.field_place(ty, name).map(|at| &fields[at])
+    }
+    /// The place among the fields of the record or object `ty` of the
+    /// field named `name`: the first so named.
+    fn field_place(&self, ty: ValueType, name: &str) -> Option<usize> {
+        let (fields, _) = self.record(ty)?;
         let mut named = self.named.borrow_mut();
         let places = named.entry(ty).or_insert_with(|| {
             let mut places = HashMap::with_capacity(fields.len());
@@ -549,7 +559,7 @@ impl<'a> Checker<'a> {
             }
             places
         });
-        places.get(name).map(|at| &fields[*at])
+        places.get(name).copied()
     }
     /// The type of the part of a value of type `ty` that `field` names.
     fn field(&mut self, ty: ValueType, field: &str, span: Span) -> Option<ValueType> {
@@ -1465,7 +1475,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut next = 0;
                 for (name, value) in fields {
-                    match declared.iter().position(|f| f.name == *name) {
+                    match self.field_place(*value_type, name) {
                         Some(position) if position >= next => {
                             next = position + 1;
                             self.expect(value, declared[position].value_type);
@@ -1610,7 +1620,7 @@ impl<'a> Checker<'a> {
                 let ty = self.place(place, expression.span);
                 self.lent = false;
                 if let Some(root) = self.root_type(&place.root)
-                    && crate::references::overlaps(self.program, root, &place.path)
+                    && crate::references::overlaps(self.program, &self.offsets, root, &place.path)
                 {
                     self.error(
                         expression.span,
@@ -1763,7 +1773,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 for (name, value) in fields {
-                    match declared.iter().find(|d| d.name == *name) {
+                    match self.named_field(*value_type, name) {
                         Some(d) => self.expect(value, d.value_type),
                         None => {
                             self.expression(value);

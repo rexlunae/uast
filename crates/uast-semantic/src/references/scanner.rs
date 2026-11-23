@@ -346,7 +346,7 @@ impl Scanner<'_> {
                 .types
                 .get(&place.root)
                 .filter(|_| self.facts.bound_once(&place.root))
-                .and_then(|root| place_type(self.program, *root, &place.path))
+                .and_then(|root| place_type(self.program, self.offsets, *root, &place.path))
                 // An interface is reached too, though it has no bytes
                 // of its own.
                 .filter(|target| {
@@ -367,14 +367,14 @@ impl Scanner<'_> {
                 .facts
                 .types
                 .get(&place.root)
-                .is_some_and(|root| overlaps(self.program, *root, &place.path));
+                .is_some_and(|root| overlaps(self.program, self.offsets, *root, &place.path));
             // The address one past the end of an array is an address and
             // reaches no element.
             let outside = self
                 .facts
                 .types
                 .get(&place.root)
-                .is_some_and(|root| !within(self.program, *root, &place.path));
+                .is_some_and(|root| !within(self.program, self.offsets, *root, &place.path));
             let spans = self.spans(place, target);
             self.facts
                 .origins
@@ -479,7 +479,7 @@ impl Scanner<'_> {
                 if matches!(&index.kind, K::Literal(Literal::Fixed { value, .. }) if value == "0")
         );
         let root = *self.facts.types.get(&place.root)?;
-        let array = place_type(self.program, root, before)?;
+        let array = place_type(self.program, self.offsets, root, before)?;
         (first && element_of(array) == Some(target)).then(|| {
             (
                 Place {

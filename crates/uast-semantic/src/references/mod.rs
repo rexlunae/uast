@@ -55,7 +55,7 @@ use indexed::Indexed;
 use made::Made;
 use numbered::Numbered;
 use numbered_body::NumberedBody;
-use offsets::Offsets;
+pub(crate) use offsets::Offsets;
 use origin::Origin;
 use pointer_use::PointerUse;
 use return_source::ReturnSource;
@@ -427,6 +427,16 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         loop {
             let mut changed = false;
             let giving = givers(program, &candidates, &facts, &unseen, claims);
+            // The variables of each function an address of which fell, as
+            // each falls.
+            let mut fell: HashMap<usize, HashSet<String>> = HashMap::new();
+            for candidate in candidates.iter().filter(|c| !c.live()) {
+                if let Some(root) = candidate.root() {
+                    fell.entry(candidate.function)
+                        .or_default()
+                        .insert(root.to_string());
+                }
+            }
             for number in 0..candidates.len() {
                 if !candidates[number].live() {
                     continue;
@@ -437,11 +447,17 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                     &candidates,
                     &parameters,
                     &shared,
+                    &fell,
                     &giving,
                     &dispatch,
                     &candidates[number],
                 ) {
                     changed |= candidates[number].kill(reason);
+                    if let Some(root) = candidates[number].root() {
+                        fell.entry(candidates[number].function)
+                            .or_default()
+                            .insert(root.to_string());
+                    }
                 }
             }
             for call in &calls {
@@ -1873,6 +1889,7 @@ fn refuted(
     candidates: &[Candidate],
     parameters: &Parameters,
     shared: &[BTreeSet<String>],
+    fell: &HashMap<usize, HashSet<String>>,
     giving: &HashMap<String, ValueType>,
     dispatch: &Dispatch,
     candidate: &Candidate,
@@ -1890,10 +1907,11 @@ fn refuted(
         if shared[candidate.function].contains(root) {
             return Some(FallbackReason::SharedVariable);
         }
-        let sibling_fell = candidates
-            .iter()
-            .any(|c| c.function == candidate.function && c.root() == Some(root) && !c.live());
-        if sibling_fell {
+        // Another address of the variable fell.
+        if fell
+            .get(&candidate.function)
+            .is_some_and(|roots| roots.contains(root))
+        {
             return Some(FallbackReason::SharedVariable);
         }
     }
@@ -2191,6 +2209,7 @@ pub(crate) fn resolve(
 /// through fields of records and elements of arrays.
 pub(crate) fn place_type(
     program: &Program,
+    offsets: &Offsets,
     root: ValueType,
     path: &[Projection],
 ) -> Option<ValueType> {
@@ -2200,8 +2219,8 @@ pub(crate) fn place_type(
             return None;
         };
         ty = match (program.definition(id)?, step) {
-            (TypeDefinition::Record { fields, .. }, Projection::Field(name)) => {
-                fields.iter().find(|f| f.name == *name)?.value_type
+            (TypeDefinition::Record { .. }, Projection::Field(name)) => {
+                offsets.field_type(program, id, name)?
             }
             (TypeDefinition::Array { element, .. }, Projection::Index(_)) => *element,
             _ => return None,
@@ -2247,16 +2266,21 @@ pub(crate) fn may_overlap(program: &Program, a: ValueType, b: ValueType) -> bool
 
 /// Whether every constant index of `path`, from a value of type `root`,
 /// is of an element its array has.
-pub(crate) fn within(program: &Program, root: ValueType, path: &[Projection]) -> bool {
+pub(crate) fn within(
+    program: &Program,
+    offsets: &Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> bool {
     let mut ty = root;
     for step in path {
         let ValueType::Aggregate(id) = ty else {
             return false;
         };
         ty = match (program.definition(id), step) {
-            (Some(TypeDefinition::Record { fields, .. }), Projection::Field(name)) => {
-                match fields.iter().find(|f| f.name == *name) {
-                    Some(field) => field.value_type,
+            (Some(TypeDefinition::Record { .. }), Projection::Field(name)) => {
+                match offsets.field_type(program, id, name) {
+                    Some(field) => field,
                     None => return false,
                 }
             }
@@ -2290,26 +2314,24 @@ pub(crate) fn reordered(order: Option<uast_core::ByteOrder>) -> bool {
 
 /// Whether `path`, from a value of type `root`, takes a field of a record
 /// whose fields overlap.
-pub(crate) fn overlaps(program: &Program, root: ValueType, path: &[Projection]) -> bool {
+pub(crate) fn overlaps(
+    program: &Program,
+    offsets: &Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> bool {
     let mut ty = root;
     for step in path {
         let ValueType::Aggregate(id) = ty else {
             return false;
         };
         ty = match (program.definition(id), step) {
-            (
-                Some(TypeDefinition::Record {
-                    fields,
-                    overlapping,
-                    ..
-                }),
-                Projection::Field(name),
-            ) => {
+            (Some(TypeDefinition::Record { overlapping, .. }), Projection::Field(name)) => {
                 if *overlapping {
                     return true;
                 }
-                match fields.iter().find(|f| f.name == *name) {
-                    Some(field) => field.value_type,
+                match offsets.field_type(program, id, name) {
+                    Some(field) => field,
                     None => return false,
                 }
             }

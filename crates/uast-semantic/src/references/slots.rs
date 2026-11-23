@@ -16,7 +16,14 @@ pub(crate) type Owning = BTreeMap<Part, ValueType>;
 
 /// The field `path` ends at, from a value of type `root`: none when it
 /// ends anywhere else.
-pub(crate) fn part_of(program: &Program, root: ValueType, path: &[Projection]) -> Option<Part> {
+/// The field of each step is found in the index of its record's fields
+/// by name.
+pub(crate) fn part_of(
+    program: &Program,
+    offsets: &super::Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> Option<Part> {
     let mut ty = root;
     let mut last = None;
     for step in path {
@@ -24,11 +31,11 @@ pub(crate) fn part_of(program: &Program, root: ValueType, path: &[Projection]) -
             return None;
         };
         (ty, last) = match (program.definition(id)?, step) {
-            (TypeDefinition::Record { fields, .. }, Projection::Field(name))
+            (TypeDefinition::Record { .. }, Projection::Field(name))
                 if matches!(ty, ValueType::Aggregate(_)) =>
             {
-                let field = fields.iter().find(|f| f.name == *name)?;
-                (field.value_type, Some((id, name.clone())))
+                let field = offsets.field_type(program, id, name)?;
+                (field, Some((id, name.clone())))
             }
             (TypeDefinition::Array { element, .. }, Projection::Index(_)) => (*element, None),
             (TypeDefinition::Access { target, .. }, Projection::Target) => (*target, None),
@@ -76,13 +83,23 @@ pub(crate) fn slot_at(
     let (candidate, offset) = facts.origin(address)?;
     let target = candidates[candidate].target?;
     let path = resolve(program, offsets, target, offset, ValueType::Pointer)?;
-    Some((candidate, offset, part_of(program, target, &path)?))
+    Some((candidate, offset, part_of(program, offsets, target, &path)?))
 }
 
 /// The field `place` is, a part of a variable of the function.
-pub(crate) fn slot_of(program: &Program, facts: &FunctionFacts, place: &Place) -> Option<Part> {
+pub(crate) fn slot_of(
+    program: &Program,
+    offsets: &super::Offsets,
+    facts: &FunctionFacts,
+    place: &Place,
+) -> Option<Part> {
     let root = Expression::new(K::Name(place.root.clone()), uast_core::Span::EMPTY);
-    part_of(program, facts.type_of(program, &root)?, &place.path)
+    part_of(
+        program,
+        offsets,
+        facts.type_of(program, &root)?,
+        &place.path,
+    )
 }
 
 /// The field `e` reads the pointer of: with the candidate it is reached
@@ -103,7 +120,7 @@ pub(crate) fn slot_read(
             let (candidate, offset, part) = slot_at(program, offsets, candidates, facts, address)?;
             Some((Some((candidate, offset)), part))
         }
-        K::Field { .. } => Some((None, slot_of(program, facts, &place_of(e)?)?)),
+        K::Field { .. } => Some((None, slot_of(program, offsets, facts, &place_of(e)?)?)),
         _ => None,
     }
 }
@@ -128,7 +145,9 @@ pub(crate) fn stored(
             let (through, _, part) = slot_at(program, offsets, candidates, facts, address)?;
             (value, part, Some(through))
         }
-        Statement::Set { place, value, .. } => (value, slot_of(program, facts, place)?, None),
+        Statement::Set { place, value, .. } => {
+            (value, slot_of(program, offsets, facts, place)?, None)
+        }
         _ => return None,
     };
     let (candidate, 0) = facts.origin(value)? else {
