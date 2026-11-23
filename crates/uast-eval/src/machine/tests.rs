@@ -984,3 +984,99 @@ fn an_implementation_s_number_is_above_every_address_or_is_none() {
         assert_eq!(mark(usize::MAX), None);
     }
 }
+
+/// A record of `count` numbers and an owner that holds nothing, bound
+/// to a value made of its fields, each number read into a variable, and
+/// `result`, its last number.
+fn numbers_and_an_owner(count: u32) -> Program {
+    let record = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let mut fields: Vec<Field> = (0..count)
+        .map(|i| Field {
+            name: format!("f{i}"),
+            value_type: int32(),
+        })
+        .collect();
+    fields.push(Field {
+        name: "o".into(),
+        value_type: owner,
+    });
+    let mut values: Vec<(String, Expression)> = (0..count)
+        .map(|i| {
+            (
+                format!("f{i}"),
+                fixed(i64::from(i) + 1, 32, Signedness::Signed),
+            )
+        })
+        .collect();
+    values.push(("o".into(), e(K::Zero(owner))));
+    let read = |i: u32| {
+        e(K::Field {
+            value: Box::new(name("v")),
+            field: format!("f{i}"),
+        })
+    };
+    let mut body = vec![let_(
+        "v",
+        Some(record),
+        e(K::Record {
+            value_type: record,
+            fields: values,
+        }),
+    )];
+    body.extend((0..count).map(|i| let_(&format!("x{i}"), Some(int32()), read(i))));
+    body.push(let_("result", Some(int32()), read(count - 1)));
+    Program {
+        types: vec![
+            TypeDefinition::Record {
+                name: "r".into(),
+                fields,
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: int32(),
+                hold: Hold::Owned,
+                nullable: true,
+            },
+        ],
+        body,
+        ..Program::default()
+    }
+}
+
+/// Where the owners of a record lie, and where each field a value made
+/// or read names is, are found once for each record, from the offsets
+/// of its fields found in one walk of them and kept by name, and only in
+/// the parts that hold an owner; a step to a field reads the record's
+/// definition where it is: so a record of four times as many numbers and
+/// an owner, made once and each number read, is lowered in less than
+/// eight times as long, where finding each field's offset by a walk of
+/// the fields before it, for the owners and for each field named, and
+/// copying the record's definition for each field read took sixteen.
+/// The program gives its last number. Each size is timed as the least of
+/// three runs, the two in turn.
+#[test]
+fn the_owners_in_a_record_of_many_fields_are_found_in_time_near_linear_in_them() {
+    let small = numbers_and_an_owner(3);
+    small.check().expect("checks");
+    assert!(matches!(run(small).expect("runs"), Value::Int(3)));
+    let lowering = |program: &Program| {
+        let program = program.clone();
+        let started = std::time::Instant::now();
+        let lowered = lower(program);
+        let took = started.elapsed();
+        assert!(!lowered.body.is_empty());
+        took
+    };
+    let (few, many) = (numbers_and_an_owner(1000), numbers_and_an_owner(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
+    );
+}

@@ -1799,7 +1799,15 @@ finalizer so too, by its name in a map of the functions made once
 (tested, `uast-eval`,
 `the_function_of_each_of_many_finalizers_is_found_in_time_near_linear_in_them`,
 four times as many written out in less than eight times as long, where
-a scan of the functions for each took sixteen). The inference finds the
+a scan of the functions for each took sixteen), and where the owners
+in a value of each type lie, and where each field of a record that is
+named lies, once for each record, from the offsets of its fields found
+in one walk of them, where each field's offset was found by a walk of
+those before it for each field named and for each value with owners
+made or copied (tested, `uast-eval`,
+`the_owners_in_a_record_of_many_fields_are_found_in_time_near_linear_in_them`,
+four times as many fields made and read in less than eight times as
+long, where it took sixteen). The inference finds the
 type of what a call gives and of what a global holds so too, by name in
 maps made once for the program (tested, `uast-semantic`,
 `tests/references.rs`,

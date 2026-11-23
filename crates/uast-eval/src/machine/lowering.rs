@@ -52,6 +52,17 @@ pub(crate) struct Lowering {
     /// The program's constant text, each made once before anything runs
     /// and there until the program ends.
     texts: Vec<Vec<u8>>,
+    /// Which of the program's types hold an owner, read once.
+    owning: uast_semantic::Owners,
+    /// Where in a value of each type asked for its owners lie, found
+    /// once for each type.
+    owners_of: std::cell::RefCell<HashMap<ValueType, std::rc::Rc<[u64]>>>,
+    /// The offset and type of each field of each record a field of
+    /// which is asked for, by its name, the first of a name: found in one
+    /// walk of the record's fields.
+    fields_of: std::cell::RefCell<
+        HashMap<uast_semantic::TypeId, std::rc::Rc<HashMap<String, (u64, ValueType)>>>,
+    >,
 }
 
 /// Where the addresses of the program's functions start: far above any
@@ -83,12 +94,16 @@ impl Lowering {
                 libc.insert(d.name.clone(), operation);
             }
         }
+        let shape = Program {
+            types: program.types.clone(),
+            implementations: program.implementations.clone(),
+            ..Program::default()
+        };
         Self {
-            shape: Program {
-                types: program.types.clone(),
-                implementations: program.implementations.clone(),
-                ..Program::default()
-            },
+            owning: uast_semantic::Owners::new(&shape),
+            owners_of: std::cell::RefCell::new(HashMap::new()),
+            fields_of: std::cell::RefCell::new(HashMap::new()),
+            shape,
             implemented: program.implementation_index(),
             returns,
             libc,
@@ -691,37 +706,74 @@ impl Lowering {
         call(O::Hold, arguments, span)
     }
 
-    /// Where in a value of `ty` its owners lie: the offset of each.
-    fn owners(&self, ty: ValueType) -> Vec<u64> {
-        let mut found = vec![];
-        self.owners_at(ty, 0, &mut found);
-        found
-    }
-
-    fn owners_at(&self, ty: ValueType, at: u64, found: &mut Vec<u64>) {
-        if self.owns(ty) {
-            found.push(at);
-            return;
-        }
-        let ValueType::Aggregate(id) = ty else {
-            return;
-        };
-        match self.shape.definition(id) {
-            Some(TypeDefinition::Record { fields, .. }) => {
-                for field in fields {
-                    if let Some((offset, field_ty)) = self.shape.field_offset(id, &field.name) {
-                        self.owners_at(field_ty, at + offset, found);
+    /// The offset in a value of the record `id` of its field `name`, the
+    /// first so named, and its type ([`Program::field_offset`]): from an
+    /// index of the record's fields by name, made in one walk of them the
+    /// first time one is asked for.
+    fn field(&self, id: uast_semantic::TypeId, name: &str) -> Option<(u64, ValueType)> {
+        let found = self.fields_of.borrow().get(&id).cloned();
+        let fields = match found {
+            Some(fields) => fields,
+            None => {
+                let mut fields = HashMap::new();
+                if let (
+                    Some(TypeDefinition::Record {
+                        fields: declared, ..
+                    }),
+                    Some(offsets),
+                ) = (self.shape.definition(id), self.shape.field_offsets(id))
+                {
+                    for (field, at) in declared.iter().zip(offsets) {
+                        fields.entry(field.name.clone()).or_insert(at);
                     }
                 }
+                let fields = std::rc::Rc::new(fields);
+                self.fields_of.borrow_mut().insert(id, fields.clone());
+                fields
             }
-            Some(TypeDefinition::Array { element, length }) if self.shape.holds_owner(*element) => {
-                let (size, _) = self.layout(*element);
-                for i in 0..*length {
-                    self.owners_at(*element, at + i * size, found);
-                }
-            }
-            _ => {}
+        };
+        fields.get(name).copied()
+    }
+
+    /// Where in a value of `ty` its owners lie: the offset of each.
+    fn owners(&self, ty: ValueType) -> Vec<u64> {
+        self.owners_in(ty).to_vec()
+    }
+
+    /// [`owners`](Self::owners), found once for each type: from the
+    /// offsets of a record's fields found in one walk of them, and only
+    /// in the parts that hold an owner.
+    fn owners_in(&self, ty: ValueType) -> std::rc::Rc<[u64]> {
+        if let Some(found) = self.owners_of.borrow().get(&ty) {
+            return found.clone();
         }
+        let mut found = vec![];
+        if self.owns(ty) {
+            found.push(0);
+        } else if let ValueType::Aggregate(id) = ty
+            && self.owning.holds_owner(ty)
+        {
+            match self.shape.definition(id) {
+                Some(TypeDefinition::Record { .. }) => {
+                    for (offset, part) in self.shape.field_offsets(id).unwrap_or_default() {
+                        if self.owning.holds_owner(part) {
+                            found.extend(self.owners_in(part).iter().map(|at| offset + at));
+                        }
+                    }
+                }
+                Some(TypeDefinition::Array { element, length }) => {
+                    let (size, _) = self.layout(*element);
+                    let each = self.owners_in(*element);
+                    for i in 0..*length {
+                        found.extend(each.iter().map(|at| i * size + at));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let found: std::rc::Rc<[u64]> = found.into();
+        self.owners_of.borrow_mut().insert(ty, found.clone());
+        found
     }
 
     /// Writes `value` of `ty` to the memory at `address`.
@@ -807,7 +859,7 @@ impl Lowering {
                     let ValueType::Aggregate(id) = ty else {
                         return None;
                     };
-                    self.shape.field_offset(id, field)?.1
+                    self.field(id, field)?.1
                 }
                 Projection::Index(_) => {
                     let ValueType::Aggregate(id) = ty else {
@@ -895,29 +947,37 @@ impl Lowering {
         let ValueType::Aggregate(id) = ty else {
             return None;
         };
-        match (self.shape.definition(id)?.clone(), step) {
+        // What an index reaches the elements of: an array, with its
+        // length, or a run. The definition is read where it is, not
+        // copied with every field of a record for each step.
+        let (element, length) = match (self.shape.definition(id)?, step) {
             (TypeDefinition::Record { .. }, Projection::Field(field)) => {
-                let (offset, field_ty) = self.shape.field_offset(id, field)?;
-                Some((add(address, int(offset), span), field_ty))
+                let (offset, field_ty) = self.field(id, field)?;
+                return Some((add(address, int(offset), span), field_ty));
             }
-            (TypeDefinition::Array { element, length }, Projection::Index(index)) => {
-                let (index, _, _) = self.expression(index);
-                let (size, _) = self.layout(element);
+            (TypeDefinition::Array { element, length }, Projection::Index(_)) => {
+                (*element, Some(*length))
+            }
+            (TypeDefinition::Run { element, .. }, Projection::Index(_)) => (*element, None),
+            _ => return None,
+        };
+        let Projection::Index(index) = step else {
+            return None;
+        };
+        let (index, _, _) = self.expression(index);
+        let (size, _) = self.layout(element);
+        match length {
+            Some(length) => {
                 let checked = call(O::Index, vec![index, int(length)], span);
                 let offset = binary(BinaryOp::Multiply, checked, int(size), span);
                 Some((add(address, offset, span), element))
             }
             // A run starts where its reference says, and has the elements
             // that lie in the block it starts in.
-            (TypeDefinition::Run { element, .. }, Projection::Index(index)) => {
-                let (index, _, _) = self.expression(index);
-                let (size, _) = self.layout(element);
-                Some((
-                    call(O::Element, vec![address, index, int(size)], span),
-                    element,
-                ))
-            }
-            _ => None,
+            None => Some((
+                call(O::Element, vec![address, index, int(size)], span),
+                element,
+            )),
         }
     }
 
@@ -1114,7 +1174,7 @@ impl Lowering {
                 if let ValueType::Aggregate(id) = ty {
                     for (field, value) in fields {
                         let (value, _, _) = self.expression(value);
-                        if let Some((offset, field_ty)) = self.shape.field_offset(id, field) {
+                        if let Some((offset, field_ty)) = self.field(id, field) {
                             parts.push((offset, field_ty, value));
                         }
                     }
