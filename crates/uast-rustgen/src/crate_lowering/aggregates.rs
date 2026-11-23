@@ -1274,8 +1274,11 @@ impl Lowerer<'_> {
                             body.push(S::node(
                                 "field_initializer",
                                 vec![
-                                    S::leaf("field_identifier", identifier(&field.name)?)
-                                        .at("field"),
+                                    S::leaf(
+                                        "field_identifier",
+                                        self.names.identifier(&field.name)?,
+                                    )
+                                    .at("field"),
                                     tok(":"),
                                     self.zero(field.value_type)?.at("value"),
                                 ],
