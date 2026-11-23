@@ -155,10 +155,19 @@ impl Lowerer<'_> {
     /// other arguments are evaluated. The other arguments are evaluated
     /// first, in order, each into a variable of its own, and the place is
     /// lent after them, as the program computes: lending a variable, or a
-    /// part of one reached by fields and references, does nothing else.
-    /// Gives the `let`s and the arguments of the call; nothing for any
-    /// other call.
-    pub(crate) fn lent_last(&self, args: &[Expression]) -> Result<Option<(Vec<S>, Vec<S>)>> {
+    /// part of one reached by fields and references, does nothing else,
+    /// and the place is the same after them where none of them may write
+    /// a reference on the way to it ([`Lowerer::may_write`]). Where one
+    /// may, the program lends what the reference reached before, which
+    /// Rust can lend neither after the argument (it may be another
+    /// place) nor before it (two borrows that write held at once): the
+    /// call is refused, with why. Gives the `let`s and the arguments of
+    /// the call; nothing for any other call.
+    pub(crate) fn lent_last(
+        &self,
+        function: &str,
+        args: &[Expression],
+    ) -> Result<Option<(Vec<S>, Vec<S>)>> {
         let Some((receiver, rest)) = args.split_first() else {
             return Ok(None);
         };
@@ -179,6 +188,32 @@ impl Lowerer<'_> {
         if !(writes && plain && read) {
             return Ok(None);
         }
+        let global = self.global(&place.root).is_some();
+        for (at, step) in place.path.iter().enumerate() {
+            if let Projection::Target = step {
+                for a in rest {
+                    if self.may_write(a, &place.root, &place.path[..at], global)? {
+                        let shown: String = place
+                            .path
+                            .iter()
+                            .map(|step| match step {
+                                Projection::Field(field) => format!(".{field}"),
+                                Projection::Target => ".*".to_string(),
+                                Projection::Index(_) => "[..]".to_string(),
+                            })
+                            .collect();
+                        bail!(
+                            "a call of `{function}` lends `{}{shown}` to write, reached through \
+                             a reference another argument may write: the program lends the \
+                             place before that argument runs, and Rust can lend it neither \
+                             after (it may be another place) nor before (two borrows that \
+                             write would be held at once)",
+                            place.root
+                        );
+                    }
+                }
+            }
+        }
         let lent = self.argument(receiver)?;
         let values = rest
             .iter()
@@ -195,6 +230,111 @@ impl Lowerer<'_> {
             arguments.push(S::leaf("identifier", name));
         }
         Ok(Some((lets, arguments)))
+    }
+
+    /// Whether evaluating `e` may write the reference `root` holds at
+    /// `path`, judged by the facts the inference judges a call by: a
+    /// variable is written only where it is named, by a borrow that
+    /// writes, a move, a resize or an address of a place that holds the
+    /// reference, or by passing on the reference `root` is, where it
+    /// writes what it reaches; reading through it writes nothing. A
+    /// global, which any function may set, may be written by any call
+    /// besides.
+    pub(crate) fn may_write(
+        &self,
+        e: &Expression,
+        root: &str,
+        path: &[Projection],
+        global: bool,
+    ) -> Result<bool> {
+        let holds = |place: &Place| {
+            place.root == root
+                && place.path.len() <= path.len()
+                && place.path.iter().zip(path).all(|steps| match steps {
+                    (Projection::Field(a), Projection::Field(b)) => a == b,
+                    (Projection::Target, Projection::Target) => true,
+                    _ => false,
+                })
+        };
+        let any = |of: &[&Expression]| -> Result<bool> {
+            for e in of {
+                if self.may_write(e, root, path, global)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        let indices = |place: &Place| -> Result<bool> {
+            let of: Vec<&Expression> = place
+                .path
+                .iter()
+                .filter_map(|step| match step {
+                    Projection::Index(index) => Some(index),
+                    Projection::Field(_) | Projection::Target => None,
+                })
+                .collect();
+            any(&of)
+        };
+        Ok(match &e.kind {
+            K::Name(n) => {
+                n == root
+                    && matches!(path.first(), Some(Projection::Target))
+                    && matches!(
+                        self.access(self.type_of(e)?)?,
+                        Some((_, hold, _)) if hold.writes()
+                    )
+            }
+            K::Literal(_) | K::Zero(_) | K::Text { .. } | K::FunctionAddress { .. } => false,
+            K::Target { reference } if matches!(reference.kind, K::Name(_)) => false,
+            K::Binary { left, right, .. } => any(&[left, right])?,
+            K::Index { value, index } => any(&[value, index])?,
+            K::Repeat { value, count, .. } => any(&[value, count])?,
+            K::Unary { operand: value, .. }
+            | K::Convert { value, .. }
+            | K::Field { value, .. }
+            | K::Length { value, .. }
+            | K::Load { address: value, .. }
+            | K::Target { reference: value }
+            | K::Own { value, .. } => any(&[value])?,
+            K::Call { arguments, .. } => global || any(&arguments.iter().collect::<Vec<_>>())?,
+            K::CallAddress {
+                address, arguments, ..
+            } => {
+                global
+                    || any(&std::iter::once(&**address)
+                        .chain(arguments)
+                        .collect::<Vec<_>>())?
+            }
+            K::Sequence { elements, .. } => any(&elements.iter().collect::<Vec<_>>())?,
+            K::New { fields, .. } | K::Record { fields, .. } => {
+                any(&fields.iter().map(|(_, v)| v).collect::<Vec<_>>())?
+            }
+            K::Array { elements, .. } => any(&elements.iter().map(|(_, v)| v).collect::<Vec<_>>())?,
+            K::Resize {
+                place,
+                value,
+                count,
+            } => holds(place) || any(&[value, count])? || indices(place)?,
+            K::Borrow { place, value_type } => {
+                (holds(place)
+                    && matches!(self.access(*value_type)?, Some((_, hold, _)) if hold.writes()))
+                    || indices(place)?
+            }
+            K::Move { place } | K::Address(place) => holds(place) || indices(place)?,
+            K::Measure { place, .. } => indices(place)?,
+            // `check` rejects dynamic expressions before lowering.
+            K::Map { .. }
+            | K::Tuple { .. }
+            | K::Function { .. }
+            | K::Invoke { .. }
+            | K::Conditional { .. }
+            | K::Slice { .. }
+            | K::Import { .. }
+            | K::Namespace { .. }
+            | K::Class { .. }
+            | K::Bound { .. }
+            | K::Assign { .. } => true,
+        })
     }
 
     /// Whether the first parameter of `f` is written `&self` or `&mut

@@ -1097,6 +1097,189 @@ fn a_member_called_by_its_path_lends_its_receiver_after_the_other_arguments() {
     }
 }
 
+/// A place lent through a reference is lent after the other arguments
+/// only where none of them may write the reference: then it reaches
+/// the same place after them as before. Where another argument may
+/// write it, as one that swaps the two owners of a record and so
+/// changes what one of them reaches, the program lends what the owner
+/// reached before the swap, and Rust can lend that place neither after
+/// the swap (another place) nor before it (two borrows that write at
+/// once): the call is refused, with why.
+#[test]
+fn a_place_reached_through_a_reference_another_argument_may_write_is_not_lent_last() {
+    const OWNER: ValueType = ValueType::Reference(TypeId(0));
+    const PAIR: ValueType = ValueType::Aggregate(TypeId(1));
+    const PAIR_WRITES: ValueType = ValueType::Reference(TypeId(2));
+    const PAIR_READS: ValueType = ValueType::Reference(TypeId(3));
+    const I32_WRITES: ValueType = ValueType::Reference(TypeId(4));
+    let place = |root: &str, path: Vec<Projection>| Place {
+        root: root.into(),
+        path,
+    };
+    let field = |f: &str| Projection::Field(f.into());
+    let moved = |root: &str, path: Vec<Projection>| {
+        e(ExpressionKind::Move {
+            place: place(root, path),
+        })
+    };
+    let target = |value: Expression| {
+        e(ExpressionKind::Target {
+            reference: Box::new(value),
+        })
+    };
+    let of_h = |f: &str| {
+        e(ExpressionKind::Field {
+            value: Box::new(name("h")),
+            field: f.into(),
+        })
+    };
+    let owned = |value: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(value)),
+            value_type: OWNER,
+        })
+    };
+    // `run` writes into what `h.active` reaches what the second
+    // argument gives, and gives `active * 10 + spare`.
+    let program = |second: Expression| {
+        let program = Program {
+            types: vec![
+                TypeDefinition::Access {
+                    target: I32,
+                    hold: Hold::Owned,
+                    nullable: true,
+                },
+                TypeDefinition::Record {
+                    name: "pair".into(),
+                    fields: vec![
+                        Field {
+                            name: "active".into(),
+                            value_type: OWNER,
+                        },
+                        Field {
+                            name: "spare".into(),
+                            value_type: OWNER,
+                        },
+                    ],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                access(PAIR, true),
+                access(PAIR, false),
+                access(I32, true),
+            ],
+            functions: vec![
+                function(
+                    "write",
+                    &[("p", I32_WRITES), ("v", I32)],
+                    ValueType::Unit,
+                    vec![Statement::Set {
+                        place: place("p", vec![Projection::Target]),
+                        value: name("v"),
+                        span: Span::EMPTY,
+                    }],
+                ),
+                // Swaps the two owners, and gives 7.
+                function(
+                    "swap_and_get",
+                    &[("h", PAIR_WRITES)],
+                    I32,
+                    vec![
+                        bind(
+                            "t",
+                            OWNER,
+                            moved("h", vec![Projection::Target, field("active")]),
+                        ),
+                        Statement::Set {
+                            place: place("h", vec![Projection::Target, field("active")]),
+                            value: moved("h", vec![Projection::Target, field("spare")]),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Set {
+                            place: place("h", vec![Projection::Target, field("spare")]),
+                            value: moved("t", vec![]),
+                            span: Span::EMPTY,
+                        },
+                        ret(int(7)),
+                    ],
+                ),
+                // Reads what the spare owner reaches.
+                function(
+                    "spare_of",
+                    &[("h", PAIR_READS)],
+                    I32,
+                    vec![ret(target(e(ExpressionKind::Field {
+                        value: Box::new(target(name("h"))),
+                        field: "spare".into(),
+                    })))],
+                ),
+                function(
+                    "run",
+                    &[],
+                    I32,
+                    vec![
+                        bind(
+                            "h",
+                            PAIR,
+                            e(ExpressionKind::Record {
+                                value_type: PAIR,
+                                fields: vec![
+                                    ("active".into(), owned(1)),
+                                    ("spare".into(), owned(2)),
+                                ],
+                            }),
+                        ),
+                        Statement::Evaluate {
+                            value: call(
+                                "write",
+                                vec![
+                                    lend(
+                                        "h",
+                                        vec![field("active"), Projection::Target],
+                                        I32_WRITES,
+                                    ),
+                                    second,
+                                ],
+                            ),
+                        },
+                        ret(add(
+                            binary(BinaryOp::Multiply, target(of_h("active")), int(10)),
+                            target(of_h("spare")),
+                        )),
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+
+    // Another argument that only reads: the place is lent after it.
+    let read = program(call("spare_of", vec![lend("h", vec![], PAIR_READS)]));
+    assert_eq!(evaluated(&read), 22);
+    let (status, main) = compiled(&read, "lent_last_read");
+    assert_eq!(status, 22, "{main}");
+    assert!(main.contains("let argument = spare_of ( & h ) ;"), "{main}");
+
+    // Another argument that swaps the owners: 7 is written where
+    // `active` reached before the swap, which is then `spare`.
+    let swapped = program(call("swap_and_get", vec![lend("h", vec![], PAIR_WRITES)]));
+    assert_eq!(evaluated(&swapped), 27);
+    let refused = uast_rustgen::compile_program(&swapped, &HashSet::new(), Some("run"), "swapped")
+        .err()
+        .map(|e| e.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some(
+            "a call of `write` lends `h.active.*` to write, reached through a reference \
+             another argument may write: the program lends the place before that argument \
+             runs, and Rust can lend it neither after (it may be another place) nor before \
+             (two borrows that write would be held at once)"
+        )
+    );
+}
+
 /// A global that holds a reference that may reach nothing is read as
 /// the reference its block holds, and set through it: one that reaches
 /// nothing tests null, as in Rust, where it is an `Option` that is

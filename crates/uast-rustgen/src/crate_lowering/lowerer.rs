@@ -844,7 +844,7 @@ impl<'a> Lowerer<'a> {
                 };
                 let (lets, c) = match on {
                     Some(c) => (vec![], c),
-                    None => match self.lent_last(args)? {
+                    None => match self.lent_last(function, args)? {
                         Some((lets, args)) => (lets, call(self.callee(function)?, args)),
                         None => (vec![], call(self.callee(function)?, lowered(args)?)),
                     },
