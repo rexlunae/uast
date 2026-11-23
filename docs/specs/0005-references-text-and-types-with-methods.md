@@ -1820,7 +1820,11 @@ maps made once for the program (tested, `uast-semantic`,
 `values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions`,
 four times as many functions in less than eight times as long, where a
 scan of the functions, declarations and globals for each took more than
-ten). The rewrite reads those types as the scan read them, from the
+ten), and the type of a field of a record by its name in an index of
+the record's fields made once (tested,
+`fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them`,
+four times as many fields stored in less than eight times as long,
+where a scan of the fields for each took ten). The rewrite reads those types as the scan read them, from the
 program as it was, not from the program it is changing, where a
 function being rewritten is not found (tested, `uast-rustgen`,
 `tests/borrows.rs`,

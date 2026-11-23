@@ -2505,3 +2505,71 @@ fn owners_given_by_many_functions_are_found_in_time_near_linear_in_them() {
         COUNT / 4
     );
 }
+
+/// A record of `count` numbers, and a function that stores each number
+/// of a value of it through the pointer it is given, four times.
+fn fields_stored(count: usize) -> (Program, Claims) {
+    let record = ValueType::Aggregate(TypeId(0));
+    let mut body = vec![bind("v", record, e(ExpressionKind::Zero(record)))];
+    for _ in 0..4 {
+        for at in 0..count {
+            body.push(store(
+                name("p"),
+                e(ExpressionKind::Field {
+                    value: Box::new(name("v")),
+                    field: format!("f{at}"),
+                }),
+            ));
+        }
+    }
+    let program = Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|at| Field {
+                    name: format!("f{at}"),
+                    value_type: I32,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![function("w", &[("p", POINTER)], ValueType::Unit, body)],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let mut claims = Claims::default();
+    claims.targets.insert("w".into(), vec![Some(I32)]);
+    (program, claims)
+}
+
+/// The type of a field of a record, read where a value is stored, is
+/// found in an index of the record's fields by name made once, not by a
+/// scan of its fields for each: four times as many fields, each stored
+/// four times through a pointer, take less than eight times as long to
+/// infer, where they took ten. Each size is timed as the least of three
+/// runs, the two in turn.
+#[test]
+fn fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(reference(&program, "w", 0), Some((true, false)));
+        took
+    };
+    let (few, many) = (fields_stored(COUNT / 4), fields_stored(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} fields took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}

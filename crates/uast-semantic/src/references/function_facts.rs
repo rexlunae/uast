@@ -247,13 +247,7 @@ impl FunctionFacts {
                 let ValueType::Aggregate(id) = self.type_of(program, value)? else {
                     return None;
                 };
-                match program.definition(id)? {
-                    crate::TypeDefinition::Record { fields, .. } => fields
-                        .iter()
-                        .find(|f| f.name == *field)
-                        .map(|f| f.value_type),
-                    _ => None,
-                }
+                self.global.field(program, id, field)
             }
             K::Index { value, .. } => match self.type_of(program, value)? {
                 ValueType::Aggregate(id) => match program.definition(id)? {
