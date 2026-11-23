@@ -1067,6 +1067,22 @@ the function that made it, passed by value, held in a field or an
 element, or owned (`Box<T>`, `Vec<T>`), where the finalizer must run
 when the holder is released or written over.
 
+A known difference, where the program stops: an `Index` outside its
+array, list or run, or a `Target` of a reference that reaches nothing,
+stops the program, and the evaluator then runs no finalizer, where the
+Rust stops with a panic that unwinds, as the crate written asks for no
+other (`panic = "abort"`), and so runs the `Drop` of each value with a
+finalizer in scope (and aborts where one panics again). A `Finalizer`
+stated by a frontend had this from the first; `finalize` gives it to
+the destructors it makes finalizers, whose calls, written, ran neither
+in the evaluator nor in Rust on that path. C and C++ reach these stops
+only through what they leave undefined (an index past the end, the
+target of a null pointer), which the Rust reader of either takes for
+no program's meaning, so a program of defined behaviour never shows
+the difference; a frontend whose language defines them as an error the
+program may survive would ask for the evaluator to run the finalizers
+in scope there too.
+
 **C++ classes (`uast-cxx`, implemented for plain classes).**
 `uast_cxx::lower::lower_classes` is `lower` with classes kept. The
 lowering itself is unchanged: an object's members are still read and
