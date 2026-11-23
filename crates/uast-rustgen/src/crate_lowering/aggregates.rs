@@ -1266,8 +1266,12 @@ impl Lowerer<'_> {
                     let whole =
                         self.owners.finalized(*value_type) || self.owners.holds_owner(*value_type);
                     if whole {
+                        // The fields given, found by name in a set made
+                        // once, not by a scan of them for each declared.
+                        let given: std::collections::HashSet<&str> =
+                            fields.iter().map(|(given, _)| given.as_str()).collect();
                         for field in declared {
-                            if fields.iter().any(|(given, _)| *given == field.name) {
+                            if given.contains(field.name.as_str()) {
                                 continue;
                             }
                             body.push(tok(","));

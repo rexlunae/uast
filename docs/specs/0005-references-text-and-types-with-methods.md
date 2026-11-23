@@ -952,7 +952,12 @@ left out are each written as their zero (`T { a: x, b: 0 }`): `..`
 would make a second value, which Rust would end, and could not move an
 owner out of a value with `Drop` (tested, `uast-rustgen`,
 `tests/borrows.rs`,
-`a_record_with_a_finalizer_written_in_part_is_one_value`).
+`a_record_with_a_finalizer_written_in_part_is_one_value`); the fields
+left out are found in a set of the names given, made once, where each
+declared field scanned those given (tested,
+`a_record_of_many_fields_written_in_part_is_written_in_time_near_linear_in_them`,
+four times as many fields, half of them given, written in less than
+eight times as long, where it took ten).
 
 **Constructors from initializers (`Program::construct`).** Languages
 whose constructors fill an object where it stands (C++, Objective-C,

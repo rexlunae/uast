@@ -6590,3 +6590,99 @@ fn addresses_taken_where_they_are_used_are_bound_first() {
     }
     assert!(!main.contains("unsafe fn"), "{main}");
 }
+
+/// A record of `count` numbers and an owner, made in `run` with its
+/// first half of numbers given and the rest left out, giving its first.
+/// The fields' names are of one length and alike but at their ends, as
+/// a library's often are.
+fn written_in_part(count: usize) -> Program {
+    let record = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let mut fields: Vec<Field> = (0..count)
+        .map(|at| Field {
+            name: format!("{}{at:05}", "field_".repeat(160)),
+            value_type: I32,
+        })
+        .collect();
+    fields.push(Field {
+        name: "o".into(),
+        value_type: owner,
+    });
+    let given: Vec<(String, Expression)> = (0..count / 2)
+        .map(|at| {
+            (
+                format!("{}{at:05}", "field_".repeat(160)),
+                int(at as i64 + 1, 32),
+            )
+        })
+        .collect();
+    Program {
+        types: vec![
+            TypeDefinition::Record {
+                name: "wide".into(),
+                fields,
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+        ],
+        functions: vec![function(
+            "run",
+            &[],
+            I32,
+            vec![
+                bind(
+                    "w",
+                    record,
+                    e(ExpressionKind::Record {
+                        value_type: record,
+                        fields: given,
+                    }),
+                ),
+                ret(e(ExpressionKind::Field {
+                    value: Box::new(name("w")),
+                    field: format!("{}00000", "field_".repeat(160)),
+                })),
+            ],
+        )],
+        ..Program::default()
+    }
+}
+
+/// A record that holds an owner, written with some of its fields, has
+/// those left out found in a set of the names given, made once, not by a
+/// scan of the fields given for each field it declares: with 2,000 and
+/// with 8,000 fields, half of them given, writing four times as many
+/// takes less than eight times as long, where it took ten. The program
+/// gives its first number, evaluated and compiled. Each size is timed as
+/// the least of three runs, the two sizes in turn.
+#[test]
+fn a_record_of_many_fields_written_in_part_is_written_in_time_near_linear_in_them() {
+    let program = written_in_part(4);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 1);
+    let (status, main) = compiled(&program, "written_in_part");
+    assert_eq!(status, 1, "{main}");
+    let writing = |program: &Program| {
+        let started = std::time::Instant::now();
+        let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), "part")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = started.elapsed();
+        std::hint::black_box(tree);
+        took
+    };
+    let (few, many) = (written_in_part(2000), written_in_part(8000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(writing(&few));
+        least_many = least_many.min(writing(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "writing 8000 fields took {least_many:?}, 2000 {least_few:?}"
+    );
+}
