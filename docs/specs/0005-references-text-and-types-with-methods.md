@@ -1866,7 +1866,14 @@ maps made once for the program (tested, `uast-semantic`,
 `values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions`,
 four times as many functions in less than eight times as long, where a
 scan of the functions, declarations and globals for each took more than
-ten), and the type of a field of a record by its name in an index of
+ten); each run and access it gives a variable or a field is found
+among the program's types by what it is, in an index that reads the
+types in as they grow, each once, where each scanned every type (tested,
+`references::accesses_tests`,
+`the_accesses_of_many_records_are_made_looking_at_each_type_once`, 500
+and 2,000 types read in for 250 and 1,000 records each reached through
+a parameter of its own, where 93,625 and 1,499,500 were looked at); and
+the type of a field of a record by its name in an index of
 the record's fields made once (tested,
 `fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them`,
 four times as many fields stored in less than eight times as long,
