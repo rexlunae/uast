@@ -533,8 +533,6 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         lent: HashSet::new(),
         owners: uast_semantic::Owners::new(program),
         with_members: program.members.iter().map(|m| m.of).collect(),
-        zeroed: std::cell::RefCell::default(),
-        covered: std::cell::RefCell::default(),
     };
     let binary = shape.entry.is_some();
     // The functions, and the members of each record. A member that

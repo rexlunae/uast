@@ -56,13 +56,6 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) owners: uast_semantic::Owners,
     /// The records that have members.
     pub(crate) with_members: HashSet<uast_semantic::TypeId>,
-    /// For each record whose zero was asked for, whether it is made with
-    /// `core::mem::zeroed()` though it has members or holds an owner
-    /// ([`zeroed_whole`](super::aggregates)).
-    pub(crate) zeroed: std::cell::RefCell<HashMap<uast_semantic::TypeId, bool>>,
-    /// For each record and array met in finding those, how many bytes its
-    /// parts cover where zero is a value of each.
-    pub(crate) covered: std::cell::RefCell<HashMap<uast_semantic::TypeId, Option<u64>>>,
 }
 
 impl<'a> Lowerer<'a> {
