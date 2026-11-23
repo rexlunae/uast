@@ -67,9 +67,10 @@ pub enum FallbackReason {
     Unchecked,
     /// The program with the interfaces a frontend states made of the
     /// functions that find a record by its number did not pass its
-    /// check: this interface, named, is not made, nor is any other of
-    /// those, and the rest is inferred as if nothing were stated of
-    /// them.
+    /// check: this interface, named, is not made, and the rest is
+    /// inferred as if nothing were stated of it. Where the faults were
+    /// found in some interfaces alone, it is one of them, and the others
+    /// are made; otherwise none of those stated is.
     InterfaceUnchecked,
     /// The program with the fields that may own what they hold made
     /// owners did not pass its check: this field, of its record, is not
