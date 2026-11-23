@@ -20,14 +20,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// A function that is a method of an interface for a record may be
 /// what a call of the method calls: where one takes an address at a
 /// parameter, every other that is the method does too, and a call of
-/// the method gives one where one of them does.
-/// Where such an address is of a variable or a global, its bytes are
-/// reached at it, and the number of each record it holds or reaches
-/// among them, so that their interfaces are not made either; where it is
-/// lent as an interface, or given where a method of one is, that
-/// interface is not made. A reference a function binds is what it is
-/// bound to: what one variable is lent as reaches no other variable,
-/// though a part of each be lent by a reference of the same type.
+/// the method gives one where one of them does. Where an address is of
+/// a variable, of a parameter given a value whole or of a global, its
+/// bytes are reached at it, and the number of each record it holds or
+/// reaches among them, so that their interfaces are not made either;
+/// where it is lent as an interface, or given where a method of one
+/// is, that interface is not made. A reference a function binds is
+/// what it is bound to: what one variable is lent as reaches no other
+/// variable, though a part of each be lent by a reference of the same
+/// type.
 #[derive(Debug)]
 pub(crate) struct Addressed<'e> {
     numbered: &'e Numbered<'e>,
@@ -347,8 +348,9 @@ impl<'e> Addressed<'e> {
     }
 
     /// Makes an address of what `e`, in the function at `at`, is made
-    /// from: a parameter then takes one, a variable or a global has its
-    /// bytes reached, and a call gives one.
+    /// from: a parameter given a reference or an address then takes one,
+    /// a variable, a parameter given a value or a global has its bytes
+    /// reached, and a call gives one.
     fn reach(&mut self, at: usize, e: &'e Expression) {
         let numbered = self.numbered;
         let enclosed = self.enclosed;
@@ -378,8 +380,12 @@ impl<'e> Addressed<'e> {
                 if !self.reached.insert((at, name)) {
                     continue;
                 }
-                if let Some(&index) = self.parameters[at].get(name) {
-                    self.fall(at, index);
+                // A parameter given a reference or an address takes one;
+                // one given a value by value holds it as a variable of
+                // the function's own does.
+                if let Some(&index) = self.parameters[at].get(name)
+                    && self.fall(at, index)
+                {
                     continue;
                 }
                 // A reference the function binds is what it is bound to.
@@ -414,18 +420,20 @@ impl<'e> Addressed<'e> {
     }
 
     /// Holds the parameter at `index` of the function at `at` to take
-    /// an address, where it is a reference or one already.
-    fn fall(&mut self, at: usize, index: usize) {
+    /// an address, where it is a reference or one already: whether it
+    /// is.
+    fn fall(&mut self, at: usize, index: usize) -> bool {
         let Some(parameter) = self.enclosed.read()[at].0.parameters.get(index) else {
-            return;
+            return false;
         };
-        if matches!(
+        let taken = matches!(
             parameter.value_type,
             ValueType::Reference(_) | ValueType::Pointer
-        ) && self.fallen.insert((at, index))
-        {
+        );
+        if taken && self.fallen.insert((at, index)) {
             self.falling.push((at, index));
         }
+        taken
     }
 
     /// Holds the result of the function at `at` to be an address, where

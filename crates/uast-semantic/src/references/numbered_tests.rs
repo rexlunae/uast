@@ -1422,6 +1422,122 @@ fn what_a_method_gives_is_an_address_where_a_function_that_is_it_gives_one() {
     );
 }
 
+/// A function that is given an `a`, which holds a `b`, by value, and
+/// lends it as `one`, which `a` implements: no statement shows what it
+/// is given to hold its number, so `one` is not made. Where it is not
+/// made, its methods take an address, so the function's own `a` is
+/// passed as one, and its bytes are reached, with the number of the `b`
+/// it holds: `two`, which `b` implements, is not made either.
+#[test]
+fn what_a_function_is_given_by_value_has_its_bytes_reached_where_it_is_lent() {
+    let (one, two) = (
+        ValueType::Aggregate(TypeId(0)),
+        ValueType::Aggregate(TypeId(1)),
+    );
+    let (b, a) = (
+        ValueType::Aggregate(TypeId(2)),
+        ValueType::Aggregate(TypeId(3)),
+    );
+    let (reads_one, reads_two) = (
+        ValueType::Reference(TypeId(4)),
+        ValueType::Reference(TypeId(5)),
+    );
+    let (reads_a, reads_b) = (
+        ValueType::Reference(TypeId(6)),
+        ValueType::Reference(TypeId(7)),
+    );
+    let interface = |n: &str, method: &str, reads: ValueType| TypeDefinition::Interface {
+        name: n.into(),
+        methods: vec![InterfaceMethod {
+            name: method.into(),
+            function: format!("{n}_{method}"),
+            parameters: parameters(&[("s", reads)]),
+            return_type: I32,
+        }],
+        span: Span::EMPTY,
+    };
+    let mut program = Program {
+        types: vec![
+            interface("one", "f", reads_one),
+            interface("two", "g", reads_two),
+            record("b", &[("tag__", U64), ("k", I32)], false),
+            record("a", &[("tag__", U64), ("b", b), ("n", I32)], false),
+            access(one, false),
+            access(two, false),
+            access(a, false),
+            access(b, false),
+        ],
+        functions: vec![
+            function("a_f", &[("q", reads_a)], I32, vec![ret(reached("q", "n"))]),
+            function("b_g", &[("q", reads_b)], I32, vec![ret(reached("q", "k"))]),
+            function(
+                "by_value",
+                &[("x", a)],
+                I32,
+                vec![ret(call("one_f", vec![lend("x", vec![], reads_one)]))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("aa", a, e(K::Zero(a))),
+                    set("aa", vec![field("tag__")], fixed(1, U64)),
+                    bind("bb", b, e(K::Zero(b))),
+                    set("bb", vec![field("tag__")], fixed(2, U64)),
+                    ret(e(K::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(call("by_value", vec![name("aa")])),
+                        right: Box::new(call("two_g", vec![lend("bb", vec![], reads_two)])),
+                    })),
+                ],
+            ),
+        ],
+        implementations: vec![
+            Implementation {
+                interface: TypeId(0),
+                of: TypeId(3),
+                functions: vec!["a_f".into()],
+            },
+            Implementation {
+                interface: TypeId(1),
+                of: TypeId(2),
+                functions: vec!["b_g".into()],
+            },
+        ],
+        ..Program::default()
+    };
+    for (record, interface, tag) in [(3, 0, 1), (2, 1, 2)] {
+        program.claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(interface),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    let found = all_shown(&program);
+    let named: Vec<(&str, &str, FallbackReason)> = found
+        .iter()
+        .map(|d| {
+            (
+                d.fallback.function.as_str(),
+                d.fallback.name.as_str(),
+                d.fallback.reason,
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("by_value", "x", FallbackReason::Unnumbered),
+            ("", "two", FallbackReason::InterfaceReached),
+        ],
+        "{found:?}"
+    );
+}
+
 /// Where the interface of a method that many records implement and
 /// many functions call is not made, and each function that is the
 /// method lends its second parameter as the interface, so that each

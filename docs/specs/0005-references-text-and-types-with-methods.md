@@ -1375,9 +1375,10 @@ back from, and no further: a number, such as one made of null tests of
 two parameters, is no address, and gives none to either (tested,
 `a_number_made_of_null_tests_is_no_address` and
 `an_interface_not_made_leaves_made_one_whose_object_a_null_test_reads`).
-Where such an address is of a variable or a global, the numbers of
-the records it holds or reaches are reached as bytes, and their
-interfaces are left out; where it is lent as an interface, or given
+Where such an address is of a variable, a parameter given a value
+whole or a global, the numbers of the records it holds or reaches are
+reached as bytes, and their interfaces are left out (tested,
+`what_a_function_is_given_by_value_has_its_bytes_reached_where_it_is_lent`); where it is lent as an interface, or given
 where a method of one is, so is that interface. Each interface so left
 out is reported by its name, with why (`InterfaceReached`), and the
 next inference does not find it again (tested,
