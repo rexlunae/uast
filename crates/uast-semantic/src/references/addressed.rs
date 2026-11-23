@@ -33,7 +33,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// variable, though a part of each be lent by a reference of the same
 /// type. An owner is bound to what it allocates, which no variable
 /// reaches, and is an address wherever it goes where it is one: each
-/// function it is passed to takes one.
+/// function it is passed to takes one, and the bytes it owns are what
+/// its target holds, and not the values of its target that a reference
+/// is borrowed from elsewhere.
 #[derive(Debug)]
 pub(crate) struct Addressed<'e> {
     numbered: &'e Numbered<'e>,
@@ -345,12 +347,19 @@ impl<'e> Addressed<'e> {
             )
     }
 
-    /// Whether `ty` is a reference that owns what it reaches.
-    fn owns(&self, ty: ValueType) -> bool {
-        matches!(ty, ValueType::Reference(id) if matches!(
-            self.numbered.program.definition(id),
-            Some(TypeDefinition::Access { hold: Hold::Owned, .. })
-        ))
+    /// What `ty` reaches, where it is a reference that owns it.
+    fn owned(&self, ty: ValueType) -> Option<ValueType> {
+        let ValueType::Reference(id) = ty else {
+            return None;
+        };
+        match self.numbered.program.definition(id) {
+            Some(TypeDefinition::Access {
+                target,
+                hold: Hold::Owned,
+                ..
+            }) => Some(*target),
+            _ => None,
+        }
     }
 
     /// Makes an address of what `e`, in the function at `at`, is made
@@ -407,12 +416,15 @@ impl<'e> Addressed<'e> {
                 // keeps of one: there it is an address wherever it goes,
                 // so each function it is passed to takes one, what it is
                 // returned or bound as is one, and the bytes it owns are
-                // reached.
+                // reached: what its target holds, the records in it
+                // among them. The values of its target that a reference
+                // of its type is borrowed from elsewhere, which its
+                // type's guards hold too, are none of what it allocates.
                 if self.binds_reference(at, name) {
                     if let Some(Some(ty)) = enclosed.read()[at].1.get(name).copied()
-                        && self.owns(ty)
+                        && let Some(target) = self.owned(ty)
                     {
-                        self.add(enclosed.guards(ty));
+                        self.add(enclosed.guards(target));
                         self.passes(at, Origin::Variable(name));
                     }
                     let values = self.bound[at].get(name).into_iter().flatten();
@@ -436,6 +448,11 @@ impl<'e> Addressed<'e> {
                         Some(ty)
                     }
                 };
+                // What is held here is no reference, each of which is
+                // followed above, but a value whose bytes are reached:
+                // with them what a reference it has in it may reach,
+                // which is not known, and so any part of a guarded value
+                // of the reference's target that one is borrowed from.
                 self.add(match held {
                     Some(ty) => enclosed.guards(ty),
                     None => &numbered.interfaces,

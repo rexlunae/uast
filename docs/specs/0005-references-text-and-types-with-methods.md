@@ -1377,7 +1377,18 @@ one, and the bytes it owns are reached (tested, `uast-rustgen`,
 `tests/interfaces.rs`,
 `an_owner_lent_as_an_interface_not_made_takes_what_it_is_passed_to_to_addresses`,
 two inferences where the owner's other uses left a third to find the
-interface of a record what it is passed to is given elsewhere).
+interface of a record what it is passed to is given elsewhere). Those
+bytes hold what its target holds, the records in it and what a
+reference among them may reach, and not the values of its target that
+a reference of its type is borrowed from elsewhere, which what it
+allocates is none of (tested,
+`an_owner_lent_as_an_interface_not_made_reaches_no_record_a_borrow_of_its_type_is_in`,
+where the interface of a record that holds a value of the owner's
+target, borrowed by a function of a reference to that target, is made).
+A variable or a global that holds a value whose bytes are reached, and
+no reference, reaches with them whatever a reference in it may reach,
+any part of a guarded value of that reference's target that one is
+borrowed from.
 A function that is a method of
 an interface for a record is what a call of the method may call, and
 the method's own written-out form passes each function that is it what
