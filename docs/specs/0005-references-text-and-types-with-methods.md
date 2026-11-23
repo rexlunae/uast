@@ -1431,14 +1431,21 @@ the virtual function declares, where it names each one differently, so
 the method is read as the class was written. An object of such a class
 copied by the copy the language gives it is copied member by member,
 each member whole as its field's type (so that each load and store
-reaches one field, whatever its width and the padding after or in it),
+reaches one field, whatever its width and the padding after or in it;
+a `bool` as the byte it is in memory, as the lowering reads and writes
+it everywhere, since the checker moves no Boolean through memory),
 and without its tag: a copy that makes an object writes the class's own
 number as a constant first, as a constructor does, and an assignment
 leaves the number of what is assigned to; one written out member by member
 (where a member has an assignment of its own) assigns no base stated
 as the interface, as a constructor makes none. The number is so written
 only as itself, and a class whose objects are copied is still a record
-that implements the interface (tested, `interface_copied.cc`). An
+that implements the interface (tested, `interface_copied.cc`, with an
+enumeration, a pointer and floating point members). A class with a
+`bool` member it reads through `this` stays bytes, copied or not: the
+inference reaches no Boolean part by its byte (tested,
+`interface_copied_bool.cc`, in the C++, the evaluator before and after
+the references and the Rust). An
 assignment written out as a function gives the object assigned to,
 whose address it is: that address stays one, and so does the object,
 so the interface is not made where one is assigned so (tested,

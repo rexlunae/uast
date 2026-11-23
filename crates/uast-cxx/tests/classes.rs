@@ -1017,13 +1017,40 @@ fn a_copy_of_an_object_writes_its_own_number() {
             "p__12 . tag__ = 2u64 ; p__12 . side = m__11 . side ; \
              p__12 . mark = m__11 . mark ; p__12 . pad = m__11 . pad ;",
             "let mut q__16 : Mixed = Mixed :: new ( 1i32 ) ; q__16 . side = m__11 . side ; \
-             q__16 . mark = m__11 . mark ; q__16 . pad = m__11 . pad ;",
+             q__16 . mark = m__11 . mark ; q__16 . pad = m__11 . pad ; \
+             q__16 . hue = m__11 . hue ; q__16 . seen = m__11 . seen ; \
+             q__16 . weight = m__11 . weight ; q__16 . scale = m__11 . scale ;",
             "measure ( & p__12 )",
         ],
     );
     assert!(!main.contains("virtual_"), "{main}");
     assert!(!main.contains("tag__ = a__1"), "{main}");
     assert!(!main.contains("tag__ = m__11"), "{main}");
+}
+
+/// A `bool` member of a class that implements an interface, alone, in a
+/// member or in an array, is copied as the byte it is in memory, as
+/// the class reads and writes it everywhere else, both where a copy is
+/// made and where one is assigned: the program checks, and the C++,
+/// the evaluator before and after the references are made, and the
+/// Rust agree. A `bool` read through `this` as its byte is no part of
+/// the record the inference reaches, so such a class stays bytes and
+/// the interface written out, as it did where it was not copied.
+#[test]
+fn a_copy_of_an_object_with_a_bool_member_copies_its_byte() {
+    let (main, fallbacks) = translated(
+        "interface_copied_bool",
+        include_str!("classes/interface_copied_bool.cc"),
+    );
+    assert!(
+        fallbacks.contains(
+            &"`this__` in `Flag_area` stays an address: it reaches bytes that are not one \
+              part of its target"
+                .to_string()
+        ),
+        "{fallbacks:?}"
+    );
+    has(&main, &["unsafe fn virtual_Shape_area ("]);
 }
 
 /// The assignment of an object of a class that implements an interface,

@@ -657,6 +657,13 @@ impl Body<'_, '_> {
                 .program
                 .field_offset(record, &field.name)
                 .ok_or_else(|| LowerError::at(at, "a field with no offset"))?;
+            // A `bool` in memory is a byte, 0 or 1, and is copied as
+            // that byte, as it is read and written everywhere else.
+            let ty = if ty == ValueType::Boolean {
+                super::conversions::BOOL_BYTE
+            } else {
+                ty
+            };
             out.push(Statement::Store {
                 address: plus(name(&to), offset, at)?,
                 value: Expression::new(

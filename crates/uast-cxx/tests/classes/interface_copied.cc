@@ -11,8 +11,9 @@ struct Other : Shape {
     Other(unsigned long v) : n(v) {}
     int area() const override { return (int)n * 10; }
 };
-// Members narrower than eight bytes, padding after one, and a member
-// with padding in it.
+// Members narrower than eight bytes, padding after one, a member with
+// padding in it, an enumeration, a pointer and floating point numbers.
+enum Hue { red = 1, green = 2 };
 struct Pad {
     char c;
     int i;
@@ -21,8 +22,18 @@ struct Mixed : Shape {
     int side;
     char mark;
     Pad pad;
-    Mixed(int s) : side(s), mark('a') { pad.c = 'b'; pad.i = s; }
-    int area() const override { return side * side + (mark - 'a') + pad.i; }
+    Hue hue;
+    const int* seen;
+    double weight;
+    float scale;
+    Mixed(int s) : side(s), mark('a'), hue(green), seen(nullptr), weight(s), scale(s) {
+        pad.c = 'b';
+        pad.i = s;
+    }
+    int area() const override {
+        return side * side + (mark - 'a') + pad.i + hue * 2 + (seen == nullptr ? 8 : 0) +
+               (int)(weight * scale) * 16;
+    }
 };
 static int measure(const Shape& s) { return s.area(); }
 static void bump(int* k) { *k += 1; }

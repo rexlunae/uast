@@ -40,7 +40,7 @@ pub(crate) fn constant(i: i128, vt: ValueType, at: usize) -> Result<Expression> 
 
 /// The integer type an address converts to and from.
 /// What a `bool` is in memory: a byte.
-const BOOL_BYTE: ValueType = ValueType::Fixed {
+pub(crate) const BOOL_BYTE: ValueType = ValueType::Fixed {
     bits: 8,
     signedness: Signedness::Unsigned,
 };
