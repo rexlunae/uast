@@ -1152,7 +1152,15 @@ field, function and global, in whatever scope: `Some` beside `Some_`,
 `self` beside `self_`, `_` beside `__` are each still their own (tested,
 `uast-rustgen`, `tests/c_compile.rs`,
 `a_name_rust_keeps_is_spelled_apart_from_every_name_of_the_program`,
-which runs as the C program does).
+which runs as the C program does). A function the system defines that
+is so spelled keeps its own symbol, `#[link_name = "Some"]`, which calls
+and addresses reach through the Rust spelling, and a constant of the
+system's is taken from `libc` by its own name, `pub use libc::None as
+None_` (tested, `a_system_function_spelled_apart_keeps_its_symbol`,
+linked with a library that defines both `Some` and `Some_`). The
+program's own functions keep no symbol of their own: none is written
+`#[no_mangle]` or `#[export_name]`, and an exported function is a `pub`
+item of the crate under its Rust spelling.
 
 Dispatch is dynamic (`dyn`) wherever the record is not known where the
 call is written. A parameter that is always passed one record could be

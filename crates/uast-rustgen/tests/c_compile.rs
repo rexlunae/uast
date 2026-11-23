@@ -841,3 +841,69 @@ int main(void) {
 "#,
     );
 }
+
+/// A function of the system's whose name Rust spells apart (`Some`, as
+/// `Some_`) keeps its own symbol, which the library that defines it
+/// exports: the call reaches `Some`, not `Some_`, which the library
+/// defines too. A constant of the system's so spelled is taken from
+/// `libc` by its own name.
+#[test]
+fn a_system_function_spelled_apart_keeps_its_symbol() {
+    let files = compile_with_externs(&[("c.c", "int main(void) { return None; }\n")], "c").unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    assert!(main.contains("pub use libc :: None as None_ ;"), "{main}");
+
+    let dir = scratch("kept_symbol");
+    let library = dir.join("names.c");
+    fs::write(
+        &library,
+        "int Some(void) { return 3; }\nint Some_(void) { return 7; }\n",
+    )
+    .unwrap();
+    let object = dir.join("names.o");
+    assert!(
+        Command::new("cc")
+            .args(["-O1", "-fPIC", "-c", "-o"])
+            .arg(&object)
+            .arg(&library)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(dir.join("libnames.a"))
+            .arg(&object)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let files = compile_with_externs(
+        &[("main.c", "int main(void) { return Some(); }\n")],
+        "kept_symbol",
+    )
+    .unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    assert!(
+        main.contains("# [ link_name = \"Some\" ] pub fn Some_ ( ) -> i32 ;"),
+        "{main}"
+    );
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    fs::write(
+        rs.join("build.rs"),
+        format!(
+            "fn main() {{ println!(\"cargo:rustc-link-search=native={}\"); println!(\"cargo:rustc-link-lib=static=names\"); }}",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

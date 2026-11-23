@@ -102,6 +102,10 @@ impl<'a> Lowerer<'a> {
                 parameters.push(S::node("variadic_parameter", vec![tok("...")]));
             }
             parameters.push(tok(")"));
+            // A name Rust spells apart keeps the system's symbol.
+            if let Some(symbol) = self.symbol(&d.name)? {
+                functions.push(symbol);
+            }
             let mut signature = vec![
                 S::node("visibility_modifier", vec![tok("pub")]),
                 tok("fn"),
@@ -141,20 +145,39 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter(|d| !d.kind.is_function())
         {
+            let rust = self.names.identifier(&d.name)?;
+            let kept = rust == d.name || rust == format!("r#{}", d.name);
+            let path = S::node(
+                "scoped_identifier",
+                vec![
+                    S::leaf("identifier", "libc").at("path"),
+                    tok("::"),
+                    S::leaf(
+                        "identifier",
+                        if kept { rust.clone() } else { d.name.clone() },
+                    )
+                    .at("name"),
+                ],
+            );
+            // A name Rust spells apart is taken by the system's name.
+            let argument = if kept {
+                path
+            } else {
+                S::node(
+                    "use_as_clause",
+                    vec![
+                        path.at("path"),
+                        tok("as"),
+                        S::leaf("identifier", rust).at("alias"),
+                    ],
+                )
+            };
             items.push(S::node(
                 "use_declaration",
                 vec![
                     S::node("visibility_modifier", vec![tok("pub")]),
                     tok("use"),
-                    S::node(
-                        "scoped_identifier",
-                        vec![
-                            S::leaf("identifier", "libc").at("path"),
-                            tok("::"),
-                            self.names.ident(&d.name)?.at("name"),
-                        ],
-                    )
-                    .at("argument"),
+                    argument.at("argument"),
                     tok(";"),
                 ],
             ));
@@ -169,6 +192,38 @@ impl<'a> Lowerer<'a> {
                 S::node("declaration_list", items).at("body"),
             ],
         )])
+    }
+
+    /// `#[link_name = "name"]`, for a function the system defines whose
+    /// name Rust spells otherwise than as itself or its raw identifier
+    /// (one it keeps, [`super::KEPT`]): the declaration keeps the symbol
+    /// the system's library exports, and calls and addresses of it use
+    /// the spelling.
+    fn symbol(&self, name: &str) -> Result<Option<S>> {
+        let rust = self.names.identifier(name)?;
+        if rust == name || rust == format!("r#{name}") {
+            return Ok(None);
+        }
+        Ok(Some(S::node(
+            "attribute_item",
+            vec![
+                tok("#"),
+                tok("["),
+                S::node(
+                    "attribute",
+                    vec![
+                        S::leaf("identifier", "link_name"),
+                        tok("="),
+                        S::node(
+                            "string_literal",
+                            vec![tok("\""), S::leaf("string_content", name), tok("\"")],
+                        )
+                        .at("value"),
+                    ],
+                ),
+                tok("]"),
+            ],
+        )))
     }
 
     /// Whether `name` is something the program takes from the system it
