@@ -3861,7 +3861,10 @@ fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others(
             "counter_init",
             &[("c", writing), ("step", I32)],
             ValueType::Unit,
-            vec![set("c", "count", int(0, 32)), set("c", "step", name("step"))],
+            vec![
+                set("c", "count", int(0, 32)),
+                set("c", "step", name("step")),
+            ],
         ),
         // Gives a value: no constructor is made of it.
         function(
@@ -3905,10 +3908,15 @@ fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others(
     assert_eq!(evaluated(&program), 27);
     let fallbacks = program.construct();
     assert_eq!(
-        fallbacks.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        ["`reset` in `counter_reset` stays an initializer of what it fills, with no \
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "`reset` in `counter_reset` stays an initializer of what it fills, with no \
           constructor made of it: it does not take a borrow that writes its record first, \
-          the rest by position, and give nothing"],
+          the rest by position, and give nothing"
+        ],
     );
     program.check().expect("checks with a constructor");
     assert!(
@@ -4008,7 +4016,10 @@ fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others(
     let fallbacks = program.construct();
     assert_eq!(program, before);
     assert_eq!(
-        fallbacks.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
         [
             "`init` in `pair_init` stays an initializer of what it fills, with no constructor \
              made of it: it takes an owner, which a constructor would hand on",
@@ -5195,16 +5206,13 @@ fn records_ended(count: u32) -> Program {
     program
 }
 
-/// What the check holds a finalizer to that the records' types and the
-/// values made of them show is declined before the program is checked:
-/// a record that is a global's type, one held by a function with a label,
-/// and one a value of which is made and not bound. The others are made
-/// finalizers' with the program checked twice in all, not once for each:
-/// the time this takes stays that of a few checks however many there are.
-#[test]
-fn what_the_check_refuses_of_a_finalizer_is_declined_before_it() {
-    const COUNT: u32 = 400;
-    let mut program = records_ended(COUNT);
+/// [`records_ended`] with `count` records, of which what the check holds
+/// a finalizer to that the records' types and the values made of them
+/// show is to decline three: the first is a global's type, the second
+/// is held where a label is, and a value of the third is made and read,
+/// and not bound.
+fn records_screened(count: u32) -> Program {
+    let mut program = records_ended(count);
     // The first record is a global's type.
     program.globals.push(Global {
         name: "kept".into(),
@@ -5236,25 +5244,45 @@ fn what_the_check_refuses_of_a_finalizer_is_declined_before_it() {
         },
     );
     program.check().expect("checks");
+    program
+}
+
+/// What the check holds a finalizer to that the records' types and the
+/// values made of them show is declined before the program is checked:
+/// a record that is a global's type, one held by a function with a label,
+/// and one a value of which is made and not bound. The others are made
+/// finalizers with the program checked twice in all, not once for each:
+/// finalizing four times as many records takes less than eight times as
+/// long, where a check for each would take sixteen. Each size is timed
+/// as the least of three runs, the two sizes in turn, as a pause of the
+/// machine lengthens a run and never shortens one.
+#[test]
+fn what_the_check_refuses_of_a_finalizer_is_declined_before_it() {
+    const COUNT: u32 = 400;
+    let mut program = records_screened(COUNT);
     let before = evaluated(&program);
     assert_eq!(before, i128::from(COUNT * (COUNT + 1) / 2));
-    let started = std::time::Instant::now();
     program.finalize();
-    let took = started.elapsed();
     let roles: Vec<MemberRole> = program.members.iter().map(|m| m.role).collect();
     assert_eq!(&roles[..3], &[MemberRole::Destructor; 3]);
     assert!(roles[3..].iter().all(|r| *r == MemberRole::Finalizer));
     program.check().expect("checks with the finalizers");
     assert_eq!(evaluated(&program), before);
-    // Without the screen, each of the others cost a check of the whole
-    // program: hundreds of checks of hundreds of functions.
-    let once = program.clone();
-    let checking = std::time::Instant::now();
-    once.check().expect("checks");
-    let check = checking.elapsed();
+    let finalizing = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        program.finalize();
+        started.elapsed()
+    };
+    let (few, many) = (records_screened(COUNT / 4), records_screened(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(finalizing(&few));
+        least_many = least_many.min(finalizing(&many));
+    }
     assert!(
-        took < check * 40 + std::time::Duration::from_millis(500),
-        "finalize took {took:?}, one check {check:?}"
+        least_many < least_few * 8,
+        "finalizing 400 records took {least_many:?}, 100 {least_few:?}"
     );
 }
 
