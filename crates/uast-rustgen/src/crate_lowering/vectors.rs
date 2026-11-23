@@ -151,6 +151,7 @@ pub(crate) fn prelude_import() -> S {
 /// function that finds the processor's level and enters `inner` at it.
 pub(crate) fn dispatched(
     f: &Function,
+    names: &super::aggregates::Names,
     mut item: S,
     inner: &str,
     unsafe_function: bool,
@@ -227,10 +228,7 @@ pub(crate) fn dispatched(
     let mut arguments = vec![tok("("), S::leaf("identifier", LEVEL)];
     for p in &f.parameters {
         arguments.push(tok(","));
-        arguments.push(S::leaf(
-            "identifier",
-            ident(&p.name)?.text.unwrap_or_default(),
-        ));
+        arguments.push(S::leaf("identifier", names.identifier(&p.name)?));
     }
     arguments.push(tok(")"));
     tokens.push(S::node("token_tree", arguments));

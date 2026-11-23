@@ -40,12 +40,19 @@ const KEYWORDS: &[&str] = &[
     "virtual", "yield", "try", "gen",
 ];
 
-/// A Rust identifier for a source name: raw for keywords, suffixed where a
-/// raw identifier is not allowed, and where it is a value of the prelude
+/// The names Rust keeps for itself, which no raw identifier may spell
+/// (`self`, `Self`, `super`, `crate`, `_`), and the values of the prelude
 /// the lowering writes or a pattern may (`Some`, `None`, `Ok`, `Err`),
 /// which a function, variable or field of that name would hide or a
-/// binding of it would match.
-pub fn identifier(name: &str) -> Result<String> {
+/// binding of it would match. Each is spelled with `_` after it, as many
+/// as make it no other name of the program ([`aggregates::Names`]).
+const KEPT: [&str; 9] = [
+    "self", "Self", "super", "crate", "_", "Some", "None", "Ok", "Err",
+];
+
+/// A Rust identifier for a source name: raw for a keyword, and for a name
+/// Rust keeps ([`KEPT`]) as `kept` spells it.
+fn spelled(name: &str, kept: &HashMap<String, String>) -> Result<String> {
     let valid = name
         .chars()
         .next()
@@ -54,12 +61,10 @@ pub fn identifier(name: &str) -> Result<String> {
     if !valid {
         bail!("`{name}` is not an identifier Rust can spell");
     }
-    Ok(match name {
-        "self" | "Self" | "super" | "crate" | "_" | "Some" | "None" | "Ok" | "Err" => {
-            format!("{name}_")
-        }
-        _ if KEYWORDS.contains(&name) => format!("r#{name}"),
-        _ => name.to_string(),
+    Ok(match kept.get(name) {
+        Some(rust) => rust.clone(),
+        None if KEYWORDS.contains(&name) => format!("r#{name}"),
+        None => name.to_string(),
     })
 }
 
@@ -89,9 +94,6 @@ pub(crate) const EVERY_VALUE_HAS: [&str; 10] = [
 
 pub(crate) fn tok(text: &str) -> S {
     S::token(text)
-}
-fn ident(name: &str) -> Result<S> {
-    Ok(S::leaf("identifier", identifier(name)?))
 }
 
 fn rust_type(t: ValueType) -> Result<S> {
@@ -493,9 +495,11 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             break;
         }
     }
+    let names = aggregates::Names::of(program)?;
+    let by_path = members::called_by_path(program, &names)?;
     let mut lowerer = Lowerer {
         program,
-        names: aggregates::Names::of(program)?,
+        names,
         signatures: program
             .functions
             .iter()
@@ -520,7 +524,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             .map(|m| (m.function.as_str(), m))
             .collect(),
         receivers: HashSet::new(),
-        by_path: members::called_by_path(program)?,
+        by_path,
         receiver: None,
         methods: program.interface_methods(),
         implemented: program.implementation_index(),
@@ -544,7 +548,9 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         let mut outside = vec![];
         for f in &program.functions {
             let member = lowerer.members.get(f.name.as_str()).copied();
-            let name = identifier(member.map_or(&f.name, |m| &m.name))?;
+            let name = lowerer
+                .names
+                .identifier(member.map_or(&f.name, |m| &m.name))?;
             if binary && member.is_none() && name == "main" {
                 bail!(
                     "a function named `main` other than the entry point cannot be kept in a binary"

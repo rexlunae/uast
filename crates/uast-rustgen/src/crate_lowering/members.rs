@@ -112,8 +112,11 @@ fn kept(body: &[Statement], name: &str) -> bool {
 /// much of the value it borrows before it looks at whose it is, so a
 /// `trait`'s `&self` method is taken before the record's own `&mut self`
 /// one of the same name. Each of these is called by its path,
-/// `T::name(value, ..)`.
-pub(crate) fn called_by_path(program: &Program) -> Result<HashSet<&str>> {
+/// `T::name(value, ..)`, each name as `names` spells it.
+pub(crate) fn called_by_path<'a>(
+    program: &'a Program,
+    names: &super::aggregates::Names,
+) -> Result<HashSet<&'a str>> {
     // For each record, the functions that are the methods of each name
     // in the interfaces it implements.
     let mut methods: HashMap<TypeId, HashMap<String, Vec<&str>>> = HashMap::new();
@@ -123,14 +126,14 @@ pub(crate) fn called_by_path(program: &Program) -> Result<HashSet<&str>> {
         };
         let of = methods.entry(implementation.of).or_default();
         for (method, function) in named.iter().zip(&implementation.functions) {
-            of.entry(identifier(&method.name)?)
+            of.entry(names.identifier(&method.name)?)
                 .or_default()
                 .push(function.as_str());
         }
     }
     let mut by_path = HashSet::new();
     for member in &program.members {
-        let name = identifier(&member.name)?;
+        let name = names.identifier(&member.name)?;
         let another = methods
             .get(&member.of)
             .and_then(|of| of.get(&name))
@@ -458,7 +461,7 @@ impl Lowerer<'_> {
         if self.receiver.as_deref() == Some(name) {
             return Ok(S::leaf("self", "self"));
         }
-        Ok(S::leaf("identifier", identifier(name)?))
+        Ok(S::leaf("identifier", self.names.identifier(name)?))
     }
 
     /// `&self` or `&mut self`, for a receiver of the type `ty`.
@@ -484,7 +487,7 @@ impl Lowerer<'_> {
             vec![
                 S::leaf("identifier", of).at("path"),
                 tok("::"),
-                S::leaf("identifier", identifier(&member.name)?).at("name"),
+                S::leaf("identifier", self.names.identifier(&member.name)?).at("name"),
             ],
         )))
     }
@@ -525,7 +528,7 @@ impl Lowerer<'_> {
             }
             _ => return Ok(None),
         };
-        let name = identifier(&self.members[function].name)?;
+        let name = self.names.identifier(&self.members[function].name)?;
         Ok(Some(method(on, &name, rest)))
     }
 
@@ -555,7 +558,11 @@ impl Lowerer<'_> {
             .context("a member's record has a name")?;
         let this = S::leaf("self", "self");
         let mut run = if self.receivers.contains(finalizer) && !self.by_path.contains(finalizer) {
-            method(this, &identifier(&self.members[finalizer].name)?, vec![])
+            method(
+                this,
+                &self.names.identifier(&self.members[finalizer].name)?,
+                vec![],
+            )
         } else {
             call(self.callee(finalizer)?, vec![this])
         };

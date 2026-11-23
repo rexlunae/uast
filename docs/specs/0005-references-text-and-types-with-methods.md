@@ -1143,6 +1143,16 @@ owner that ends is ended by `core::mem::drop`, named by its path, so
 that a function of the program named `drop` is not called in its place
 (tested, `uast-rustgen`, `tests/borrows.rs`,
 `a_function_or_variable_named_as_a_prelude_value_hides_none_of_it`).
+So is a name Rust keeps for itself and no raw identifier may spell
+(`self`, `Self`, `super`, `crate`, `_`); a keyword is its raw identifier
+(`r#type`), which no other name is spelled as. The other name is the
+name with `_` after it, as many as make it no name the program gives
+anything, so that it is spelled apart from every variable, parameter,
+field, function and global, in whatever scope: `Some` beside `Some_`,
+`self` beside `self_`, `_` beside `__` are each still their own (tested,
+`uast-rustgen`, `tests/c_compile.rs`,
+`a_name_rust_keeps_is_spelled_apart_from_every_name_of_the_program`,
+which runs as the C program does).
 
 Dispatch is dynamic (`dyn`) wherever the record is not known where the
 call is written. A parameter that is always passed one record could be

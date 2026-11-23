@@ -89,7 +89,7 @@ impl<'a> Lowerer<'a> {
                 parameters.push(S::node(
                     "parameter",
                     vec![
-                        ident(&p.name)?.at("pattern"),
+                        self.names.ident(&p.name)?.at("pattern"),
                         tok(":"),
                         self.ty(p.value_type)?.at("type"),
                     ],
@@ -105,7 +105,7 @@ impl<'a> Lowerer<'a> {
             let mut signature = vec![
                 S::node("visibility_modifier", vec![tok("pub")]),
                 tok("fn"),
-                ident(&d.name)?.at("name"),
+                self.names.ident(&d.name)?.at("name"),
                 S::node("parameters", parameters).at("parameters"),
             ];
             if d.return_type != ValueType::Unit {
@@ -151,7 +151,7 @@ impl<'a> Lowerer<'a> {
                         vec![
                             S::leaf("identifier", "libc").at("path"),
                             tok("::"),
-                            ident(&d.name)?.at("name"),
+                            self.names.ident(&d.name)?.at("name"),
                         ],
                     )
                     .at("argument"),
@@ -199,9 +199,9 @@ impl<'a> Lowerer<'a> {
             return Ok(path);
         }
         Ok(if self.signatures.contains_key(function) {
-            ident(function)?
+            self.names.ident(function)?
         } else {
-            scoped(&["sys", &identifier(function)?])
+            scoped(&["sys", &self.names.identifier(function)?])
         })
     }
 
@@ -423,7 +423,13 @@ impl<'a> Lowerer<'a> {
         while self.signatures.contains_key(inner.as_str()) {
             inner.push('_');
         }
-        super::vectors::dispatched(f, item, &inner, self.unsafe_functions.contains(&f.name))
+        super::vectors::dispatched(
+            f,
+            &self.names,
+            item,
+            &inner,
+            self.unsafe_functions.contains(&f.name),
+        )
     }
 
     fn function_item(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
@@ -465,7 +471,7 @@ impl<'a> Lowerer<'a> {
                 "parameter",
                 vec![
                     S::leaf("mutable_specifier", "mut"),
-                    ident(&p.name)?.at("pattern"),
+                    self.names.ident(&p.name)?.at("pattern"),
                     tok(":"),
                     self.ty(p.value_type)?.at("type"),
                 ],
@@ -540,7 +546,7 @@ impl<'a> Lowerer<'a> {
                     vec![
                         tok("let"),
                         S::leaf("mutable_specifier", "mut"),
-                        ident(name)?.at("pattern"),
+                        self.names.ident(name)?.at("pattern"),
                         tok(":"),
                         self.ty(ty)?.at("type"),
                         tok("="),
@@ -779,7 +785,10 @@ impl<'a> Lowerer<'a> {
                 if !matches!(ty, ValueType::Fixed { .. } | ValueType::Pointer) {
                     bail!("the system's constant `{n}` is read as a {ty:?}, which it cannot be");
                 }
-                paren(cast(scoped(&["sys", &identifier(n)?]), self.ty(ty)?))
+                paren(cast(
+                    scoped(&["sys", &self.names.identifier(n)?]),
+                    self.ty(ty)?,
+                ))
             }
             K::Name(n) => match self.global(n) {
                 Some((rust, _)) if self.names.constants.contains(n) => {

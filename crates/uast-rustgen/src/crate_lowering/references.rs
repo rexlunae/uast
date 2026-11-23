@@ -132,15 +132,16 @@ fn released(read: S) -> S {
     ])
 }
 
-fn field_access(value: S, field: &str) -> Result<S> {
-    Ok(S::node(
+/// `value.field`, `field` spelled as Rust spells it.
+fn field_access(value: S, field: String) -> S {
+    S::node(
         "field_expression",
         vec![
             operand(value).at("value"),
             tok("."),
-            S::leaf("field_identifier", identifier(field)?).at("field"),
+            S::leaf("field_identifier", field).at("field"),
         ],
-    ))
+    )
 }
 
 fn index_access(value: S, index: S) -> S {
@@ -256,7 +257,7 @@ impl Lowerer<'_> {
                 "field_declaration",
                 vec![
                     S::node("visibility_modifier", vec![tok("pub")]),
-                    S::leaf("field_identifier", identifier(&field.name)?).at("name"),
+                    S::leaf("field_identifier", self.names.identifier(&field.name)?).at("name"),
                     tok(":"),
                     self.ty(field.value_type)?.at("type"),
                 ],
@@ -297,7 +298,7 @@ impl Lowerer<'_> {
     pub(crate) fn object_field(&self, value: &Expression, field: &str) -> Result<S> {
         let borrowed = method(self.receiver(value)?, "borrow", vec![]);
         Ok(released(method(
-            field_access(borrowed, field)?,
+            field_access(borrowed, self.names.identifier(field)?),
             "clone",
             vec![],
         )))
@@ -360,7 +361,7 @@ impl Lowerer<'_> {
                     body.push(S::node(
                         "field_initializer",
                         vec![
-                            S::leaf("field_identifier", identifier(field)?).at("field"),
+                            S::leaf("field_identifier", self.names.identifier(field)?).at("field"),
                             tok(":"),
                             self.expression(value)?.at("value"),
                         ],
@@ -529,7 +530,7 @@ impl Lowerer<'_> {
             union |= steps[i].1;
             target = match step {
                 Projection::Target => bail!("a shared object is not reached through a borrow"),
-                Projection::Field(field) => field_access(target, field)?,
+                Projection::Field(field) => field_access(target, self.names.identifier(field)?),
                 Projection::Index(index) => {
                     // The object is borrowed mutably before the index is
                     // computed, so an index that reads anything is computed first.

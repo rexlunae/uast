@@ -71,7 +71,7 @@ impl Lowerer<'_> {
             parameters.push(S::node(
                 "parameter",
                 vec![
-                    S::leaf("identifier", identifier(&p.name)?).at("pattern"),
+                    S::leaf("identifier", self.names.identifier(&p.name)?).at("pattern"),
                     tok(":"),
                     self.ty(p.value_type)?.at("type"),
                 ],
@@ -80,7 +80,7 @@ impl Lowerer<'_> {
         parameters.push(tok(")"));
         let mut children = vec![
             tok("fn"),
-            S::leaf("identifier", identifier(&method.name)?).at("name"),
+            S::leaf("identifier", self.names.identifier(&method.name)?).at("name"),
             S::node("parameters", parameters).at("parameters"),
         ];
         if method.return_type != ValueType::Unit {
@@ -135,7 +135,7 @@ impl Lowerer<'_> {
                 for (method, function) in methods.iter().zip(&implementation.functions) {
                     let mut arguments = vec![S::leaf("self", "self")];
                     for p in &method.parameters[1..] {
-                        arguments.push(S::leaf("identifier", identifier(&p.name)?));
+                        arguments.push(S::leaf("identifier", self.names.identifier(&p.name)?));
                     }
                     let mut run = call(self.callee(function)?, arguments);
                     // A block that is unsafe stands as a statement, so
@@ -225,7 +225,7 @@ impl Lowerer<'_> {
         // the reference as it stands. A receiver lent to write that
         // another argument reads is lent after the others, as for any
         // call written by its path.
-        let name = identifier(&called.name)?;
+        let name = self.names.identifier(&called.name)?;
         if EVERY_VALUE_HAS.contains(&name.as_str()) {
             let of = self.names.types[interface.0 as usize]
                 .as_deref()

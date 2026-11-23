@@ -808,3 +808,36 @@ fn a_definition_repeated_with_other_constant_values_is_not_a_repeat() {
         .to_string();
     assert!(error.contains("defined more than once"), "{error}");
 }
+
+/// A name Rust keeps for itself or for the prelude's values (`self`,
+/// `_`, `Some`, `None`, `Ok`, `Err`) is spelled with `_` after it until
+/// no other name of the program is spelled so: beside another variable,
+/// field, function or global spelled as the first spelling tried, each
+/// is still its own, and the program runs as the C program does.
+#[test]
+fn a_name_rust_keeps_is_spelled_apart_from_every_name_of_the_program() {
+    same_exit_status(
+        "kept_names",
+        r#"
+struct pair { int None; int None_; };
+static int Err = 40;
+static int Err_ = 2;
+int Ok(void) { return 1; }
+int Ok_(void) { return 2; }
+int main(void) {
+    int Some = 3;
+    int Some_ = 7;
+    int self = 5;
+    int self_ = 9;
+    int _ = 11;
+    int __ = 13;
+    struct pair p;
+    p.None = 17;
+    p.None_ = 19;
+    return (Some == 3) + (Some_ == 7) * 2 + (self == 5) * 4 + (self_ == 9) * 8
+        + (p.None == 17 && p.None_ == 19) * 16 + (Ok() == 1 && Ok_() == 2) * 32
+        + (Err == 40 && Err_ == 2) * 64 + (_ == 11 && __ == 13) * 128;
+}
+"#,
+    );
+}
