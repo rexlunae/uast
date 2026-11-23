@@ -5175,3 +5175,48 @@ fn many_constant_branches_among_many_locals_are_lowered_in_time_near_linear_in_t
     );
     same("many_constant_branches", &many_constant_branches(100));
 }
+
+/// An array defined without its bound takes the bound an earlier
+/// declaration of it in the same scope gives, as C++ has it: the one
+/// global it is has the three elements, what reads it before the
+/// definition and what writes it after reach the same elements, and
+/// `sizeof` after the definition counts three. Each program gives what
+/// the C++ compiler's build gives.
+#[test]
+fn an_array_defined_without_its_bound_takes_the_bound_declared_before() {
+    let inherited = "extern int a[3];\n\
+                     int main() { a[2] = 7; return a[2]; }\n\
+                     int a[];\n";
+    same("inherited_bound", inherited);
+    let shared = "extern int a[3];\n\
+                  static int read() { return a[1] + a[2]; }\n\
+                  int a[];\n\
+                  static void write(int v) { a[1] = v; a[2] = v + 2; }\n\
+                  int main() { write(5); return read() * 10 + sizeof(a) / sizeof(a[0]); }\n";
+    same("inherited_bound_shared", shared);
+    // And the other way: a bound the definition gives completes an
+    // earlier declaration without one.
+    same(
+        "completed_bound",
+        "extern int a[];\nstatic int read() { return a[2]; }\nint a[3];\n\
+         int main() { a[2] = 4; return read() + a[0]; }\n",
+    );
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        shared.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("{e}"));
+    let arrays: Vec<&uast_semantic::Global> = lowered
+        .program
+        .globals
+        .iter()
+        .filter(|g| g.name.starts_with('a'))
+        .collect();
+    assert_eq!(arrays.len(), 1, "{:?}", lowered.program.globals);
+}
