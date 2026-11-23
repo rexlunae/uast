@@ -1150,6 +1150,102 @@ fn a_function_named_argument_is_not_hidden_by_what_is_evaluated_first() {
     );
 }
 
+/// A method of an interface with the name of one every value has,
+/// called by its path on what a reference to the interface reaches,
+/// lends it to write after the other arguments, as one called by the
+/// path of a record's function does: `I::as_mut(&mut *s, s.get())`
+/// would hold the borrow that writes from where it is written, through
+/// the read the other argument makes.
+#[test]
+fn an_interface_method_called_by_its_path_lends_its_receiver_after_the_other_arguments() {
+    const I: ValueType = ValueType::Aggregate(TypeId(0));
+    const COUNTER: ValueType = ValueType::Aggregate(TypeId(1));
+    const I_WRITES: ValueType = ValueType::Reference(TypeId(2));
+    const I_READS: ValueType = ValueType::Reference(TypeId(3));
+    const COUNTER_WRITES: ValueType = ValueType::Reference(TypeId(4));
+    const COUNTER_READS: ValueType = ValueType::Reference(TypeId(5));
+    let method = |n: &str, function: &str, of: &[(&str, ValueType)], returns| InterfaceMethod {
+        name: n.into(),
+        function: function.into(),
+        parameters: parameters(of),
+        return_type: returns,
+    };
+    let get = || call("i_get", vec![lend("s", vec![Projection::Target], I_READS)]);
+    let program = Program {
+        types: vec![
+            TypeDefinition::Interface {
+                name: "i".into(),
+                methods: vec![
+                    method(
+                        "as_mut",
+                        "i_as_mut",
+                        &[("s", I_WRITES), ("by", I32)],
+                        ValueType::Unit,
+                    ),
+                    method("get", "i_get", &[("s", I_READS)], I32),
+                ],
+                span: Span::EMPTY,
+            },
+            record("counter", &["n"]),
+            access(I, true),
+            access(I, false),
+            access(COUNTER, true),
+            access(COUNTER, false),
+        ],
+        functions: vec![
+            function(
+                "counter_as_mut",
+                &[("c", COUNTER_WRITES), ("by", I32)],
+                ValueType::Unit,
+                vec![set("c", "n", add(reached("c", "n"), name("by")))],
+            ),
+            function(
+                "counter_get",
+                &[("c", COUNTER_READS)],
+                I32,
+                vec![ret(reached("c", "n"))],
+            ),
+            function(
+                "twice",
+                &[("s", I_WRITES)],
+                I32,
+                vec![
+                    Statement::Evaluate {
+                        value: call(
+                            "i_as_mut",
+                            vec![lend("s", vec![Projection::Target], I_WRITES), get()],
+                        ),
+                    },
+                    ret(get()),
+                ],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("q", COUNTER, made(COUNTER, &[("n", 1)])),
+                    ret(call("twice", vec![lend("q", vec![], I_WRITES)])),
+                ],
+            ),
+        ],
+        implementations: vec![Implementation {
+            interface: TypeId(0),
+            of: TypeId(1),
+            functions: vec!["counter_as_mut".into(), "counter_get".into()],
+        }],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 2);
+    let (status, main) = compiled(&program, "interface_as_mut");
+    assert_eq!(status, 2, "{main}");
+    assert!(
+        main.contains("{ let argument = s . get ( ) ; i :: as_mut ( & mut * s , argument ) }"),
+        "{main}"
+    );
+}
+
 /// A place lent through a reference is lent after the other arguments
 /// only where none of them may write the reference: then it reaches
 /// the same place after them as before. Where another argument may
