@@ -22,27 +22,33 @@ impl ProgramLowering<'_> {
     /// The tag the part at `offset` of a complete `def` holds.
     pub(crate) fn tag(&mut self, def: EntityId, offset: u64) -> u64 {
         let unit = self.unit;
-        match self.tags.iter().position(|t| {
-            t.unit == unit
-                && t.complete == def
-                && t.offset == offset
-                && t.behaving == def
-                && t.behaving_offset == 0
-        }) {
-            Some(i) => i as u64 + 1,
-            None => {
-                self.tags.push(super::tag::Tag {
-                    unit,
-                    complete: def,
-                    offset,
-                    behaving: def,
-                    behaving_offset: 0,
-                    virtual_bases: vec![],
-                    subobjects: vec![],
-                });
-                self.tags.len() as u64
-            }
+        match self.whole_tags.get(&(unit, def, offset)) {
+            Some(&number) => number,
+            None => self.push_tag(super::tag::Tag {
+                unit,
+                complete: def,
+                offset,
+                behaving: def,
+                behaving_offset: 0,
+                virtual_bases: vec![],
+                subobjects: vec![],
+            }),
         }
+    }
+
+    /// Keeps `tag` as the next tag, giving its number, and where its
+    /// complete object's class is the one that behaves, as the tag of its
+    /// part, if that part has none yet.
+    pub(crate) fn push_tag(&mut self, tag: super::tag::Tag) -> u64 {
+        self.tags.push(tag);
+        let number = self.tags.len() as u64;
+        let tag = &self.tags[number as usize - 1];
+        if tag.behaving == tag.complete && tag.behaving_offset == 0 {
+            self.whole_tags
+                .entry((tag.unit, tag.complete, tag.offset))
+                .or_insert(number);
+        }
+        number
     }
 
     /// The name of the dispatcher of virtual function `f`; when
@@ -50,16 +56,14 @@ impl ProgramLowering<'_> {
     /// object, as `delete` does.
     pub(crate) fn dispatcher(&mut self, f: EntityId, deleting: bool) -> String {
         let unit = self.unit;
-        if let Some((_, _, _, name)) = self
-            .dispatchers
-            .iter()
-            .find(|(u, g, d, _)| *u == unit && *g == f && *d == deleting)
-        {
-            return name.clone();
+        if let Some(&at) = self.dispatcher_at.get(&(unit, f, deleting)) {
+            return self.dispatchers[at].3.clone();
         }
         let kind = if deleting { "delete" } else { "virtual" };
         let spelled = format!("{kind} {}", self.sema.qualified_spelling(f));
         let name = self.fresh(&spelled);
+        self.dispatcher_at
+            .insert((unit, f, deleting), self.dispatchers.len());
         self.dispatchers.push((unit, f, deleting, name.clone()));
         name
     }
@@ -421,12 +425,72 @@ impl Body<'_, '_> {
                 _ => self.scalar_of(t, at)?,
             }
         };
+        // Where classes are kept the parameters have the names the
+        // function declares, which a method written out is read by:
+        // when each has one, no two the same, and none that a name the
+        // lowering makes could be.
+        let mut names: Vec<&str> = ft
+            .parameters
+            .iter()
+            .filter_map(|p| p.name.as_deref())
+            .collect();
+        let declared = self.p.typed
+            && names.len() == ft.parameters.len()
+            && names.iter().all(|n| !n.contains("__"))
+            && {
+                names.sort_unstable();
+                names.windows(2).all(|pair| pair[0] != pair[1])
+            };
         for (i, p) in ft.parameters.iter().enumerate() {
             let t = self.p.sema.resolve_type(&p.ty, &ctx);
             let (_, _, vt) = self.parameter_kind(t, at)?;
-            parameters.push(Parameter::new(format!("p{i}"), vt, Span::EMPTY));
+            let name = match &p.name {
+                Some(name) if declared => name.to_string(),
+                _ => format!("p{i}"),
+            };
+            parameters.push(Parameter::new(name, vt, Span::EMPTY));
         }
         Ok((parameters, return_type, object))
+    }
+
+    /// What each parameter of the dispatcher of `f`, a member of `class`,
+    /// reaches where it is an address, as far as can be stated: the
+    /// parameters as [`signature`](Self::signature) gives them.
+    fn signature_targets(
+        &mut self,
+        f: EntityId,
+        class: TypeId,
+        at: usize,
+    ) -> Result<Vec<Option<ValueType>>> {
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return Err(LowerError::at(at, "not a function"));
+        };
+        let TypeName::Function(ft) = (*func.ty).clone() else {
+            return Err(LowerError::at(at, "a function without a function type"));
+        };
+        let ctx = self.p.sema.context_of(f);
+        let mut targets = vec![self.p.target(class)];
+        if func.kind != FunctionKind::Destructor {
+            let t = self.p.sema.resolve_type(&ft.result, &ctx);
+            let c = self.p.sema.canonical(t);
+            let reference = matches!(
+                self.p.sema.ty(c),
+                Type::LValueReference(_) | Type::RValueReference(_)
+            );
+            if !reference && !self.p.is_void(t) && self.p.is_class(t) {
+                targets.push(self.p.target(t));
+            }
+        }
+        for p in &ft.parameters {
+            let t = self.p.sema.resolve_type(&p.ty, &ctx);
+            let (ty, storage, vt) = self.parameter_kind(t, at)?;
+            targets.push(match (vt, storage) {
+                (ValueType::Pointer, super::Storage::Indirect) => self.p.target(ty),
+                (ValueType::Pointer, _) => self.p.pointee(ty),
+                _ => None,
+            });
+        }
+        Ok(targets)
     }
 
     /// The dispatcher of virtual function `f`, a member of class `def`.
@@ -445,6 +509,12 @@ impl Body<'_, '_> {
             .ok_or_else(|| LowerError::at(at, "a virtual function of no class"))?;
         let class = self.p.sema.type_of_entity(def);
         let (parameters, return_type, _) = self.signature(f, at)?;
+        if self.p.typed {
+            let targets = self.signature_targets(f, class, at)?;
+            if targets.len() == parameters.len() {
+                self.p.program.claims.targets.insert(name_.clone(), targets);
+            }
+        }
         let destructor = matches!(
             &self.p.sema.entity(f).kind,
             EntityKind::Function(func) if func.kind == FunctionKind::Destructor

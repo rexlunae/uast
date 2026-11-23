@@ -704,3 +704,213 @@ fn vectors_act_lane_by_lane_and_keep_their_width() {
         assert!(evaluate(vec![value]).check().is_err(), "{shown}");
     }
 }
+
+/// A function given another name has it wherever an expression names
+/// it, however deep: in the arms of a conditional, in what is assigned,
+/// and where the function is a value.
+#[test]
+fn a_renamed_function_is_renamed_inside_every_expression() {
+    let call = || {
+        e(ExpressionKind::Call {
+            function: "one".into(),
+            arguments: vec![],
+        })
+    };
+    let mut program = Program {
+        functions: vec![Function {
+            name: "one".into(),
+            parameters: vec![],
+            return_type: ValueType::Integer,
+            body: vec![Statement::Return { value: int() }],
+            span: Span::EMPTY,
+        }],
+        body: vec![
+            Statement::Let {
+                name: "chosen".into(),
+                value_type: None,
+                value: e(ExpressionKind::Conditional {
+                    condition: Box::new(e(ExpressionKind::Literal(Literal::Boolean(true)))),
+                    then_value: Box::new(call()),
+                    else_value: Box::new(e(ExpressionKind::Tuple {
+                        elements: vec![call()],
+                    })),
+                }),
+                span: Span::EMPTY,
+            },
+            Statement::Let {
+                name: "held".into(),
+                value_type: None,
+                value: e(ExpressionKind::Function { name: "one".into() }),
+                span: Span::EMPTY,
+            },
+            Statement::Evaluate {
+                value: e(ExpressionKind::Assign {
+                    name: "chosen".into(),
+                    value: Box::new(call()),
+                }),
+            },
+        ],
+        ..Program::default()
+    };
+    program.rename_function("one", "uno");
+    assert_eq!(program.functions[0].name, "uno");
+    let written = format!("{:?}", program.body);
+    assert!(!written.contains("\"one\""), "{written}");
+    assert_eq!(written.matches("\"uno\"").count(), 4, "{written}");
+}
+
+/// A variable that has the name of a function is given a name of its
+/// own where the name is the variable's, and a call by the name is
+/// still of the function: a parameter throughout its function, a
+/// variable a statement binds from there to the end of its list.
+#[test]
+fn a_variable_named_as_a_function_gets_a_name_of_its_own() {
+    let call = || {
+        e(ExpressionKind::Call {
+            function: "one".into(),
+            arguments: vec![],
+        })
+    };
+    let bind = |n: &str, value: Expression| Statement::Let {
+        name: n.into(),
+        value_type: Some(U32),
+        value,
+        span: Span::EMPTY,
+    };
+    let function = |n: &str, parameters: Vec<Parameter>, body: Vec<Statement>| Function {
+        name: n.into(),
+        parameters,
+        return_type: U32,
+        body,
+        span: Span::EMPTY,
+    };
+    let add = |left, right| binary(BinaryOp::Add, left, right);
+    let mut program = Program {
+        functions: vec![
+            function(
+                "one",
+                vec![],
+                vec![Statement::Return {
+                    value: fixed("1", 32, Signedness::Unsigned),
+                }],
+            ),
+            // A parameter, with the name it would be given taken.
+            function(
+                "two",
+                vec![Parameter::new("one", U32, Span::EMPTY)],
+                vec![
+                    bind("one_", add(name("one"), call())),
+                    Statement::Return {
+                        value: add(name("one_"), name("one")),
+                    },
+                ],
+            ),
+            // A variable of one list: the call before it and the call
+            // after its list are of the function.
+            function(
+                "three",
+                vec![],
+                vec![
+                    bind("first", call()),
+                    Statement::If {
+                        condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+                        then_body: vec![
+                            bind("one", add(call(), name("first"))),
+                            Statement::Return {
+                                value: add(name("one"), call()),
+                            },
+                        ],
+                        else_body: vec![],
+                    },
+                    Statement::Return {
+                        value: add(name("first"), call()),
+                    },
+                ],
+            ),
+        ],
+        ..Program::default()
+    };
+    program.claims.locals.insert(
+        "three".into(),
+        std::collections::BTreeMap::from([("one".to_string(), U32)]),
+    );
+    assert!(program.check().is_err());
+    program.name_variables_apart();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks apart: {e:?}"));
+    assert_eq!(program.functions[1].parameters[0].name, "one__");
+    let two = format!("{:?}", program.functions[1].body);
+    assert_eq!(two.matches("Name(\"one__\")").count(), 2, "{two}");
+    assert_eq!(two.matches("function: \"one\"").count(), 1, "{two}");
+    let three = format!("{:?}", program.functions[2].body);
+    assert_eq!(three.matches("name: \"one_\"").count(), 1, "{three}");
+    assert_eq!(three.matches("Name(\"one_\")").count(), 1, "{three}");
+    assert_eq!(three.matches("function: \"one\"").count(), 4, "{three}");
+    assert!(program.claims.locals["three"].contains_key("one_"));
+    assert!(!program.claims.locals["three"].contains_key("one"));
+    // Nothing is left to rename.
+    let named = program.clone();
+    program.name_variables_apart();
+    assert_eq!(program, named);
+}
+
+/// `count` records, each holding a number and then the next, but the
+/// last, which holds a number alone: the first holds every other, each
+/// nested in the one before.
+fn nested(count: usize) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let field = |name: &str, value_type: ValueType| Field {
+        name: name.into(),
+        value_type,
+    };
+    Program {
+        types: (0..count)
+            .map(|i| TypeDefinition::Record {
+                name: format!("r{i}"),
+                fields: if i + 1 < count {
+                    vec![
+                        field("n", i32),
+                        field("next", ValueType::Aggregate(TypeId(i as u32 + 1))),
+                    ]
+                } else {
+                    vec![field("n", i32)]
+                },
+                overlapping: false,
+                span: Span::EMPTY,
+            })
+            .collect(),
+        ..Program::default()
+    }
+}
+
+/// A record nested in as many as four thousand others is laid out, and
+/// the program that defines them checked, on a thread with Rust's
+/// default stack of two mebibytes: each record is laid out by a walk
+/// that keeps the records it is laying out on the heap, where a call
+/// for each record nested took near a kibibyte of the stack in a build
+/// for tests, and so more than three mebibytes for the first record.
+#[test]
+fn a_record_nested_in_thousands_is_laid_out_on_a_thread_of_the_default_stack() {
+    const COUNT: usize = 4000;
+    let program = nested(COUNT);
+    let laid = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            program.check().expect("checks");
+            program.layout(ValueType::Aggregate(TypeId(0)))
+        })
+        .expect("spawns")
+        .join()
+        .expect("lays out");
+    assert_eq!(
+        laid,
+        Some(Layout {
+            size: 4 * COUNT as u64,
+            align: 4
+        })
+    );
+}

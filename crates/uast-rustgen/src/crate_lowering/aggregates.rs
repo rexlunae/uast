@@ -11,6 +11,53 @@ const PRIMITIVES: &[&str] = &[
     "i128", "isize", "f32", "f64", "std", "core",
 ];
 
+/// The names Rust's prelude (that of the 2024 edition the crate is
+/// written in) gives every module, which a record or an interface named
+/// so would hide from the Rust written out (`Option<&T>`, `Some`, `None`,
+/// `Box<dyn I>`, `Vec`, the traits a value has).
+const PRELUDE: &[&str] = &[
+    "Copy",
+    "Send",
+    "Sized",
+    "Sync",
+    "Unpin",
+    "Drop",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "Box",
+    "ToOwned",
+    "Clone",
+    "PartialEq",
+    "PartialOrd",
+    "Eq",
+    "Ord",
+    "AsRef",
+    "AsMut",
+    "Into",
+    "From",
+    "Default",
+    "Iterator",
+    "Extend",
+    "IntoIterator",
+    "DoubleEndedIterator",
+    "ExactSizeIterator",
+    "Option",
+    "Some",
+    "None",
+    "Result",
+    "Ok",
+    "Err",
+    "String",
+    "ToString",
+    "Vec",
+    "TryFrom",
+    "TryInto",
+    "FromIterator",
+    "Future",
+    "IntoFuture",
+];
+
 /// The Rust names of what a program defines at the top: its records and globals.
 pub(crate) struct Names {
     /// By type index; `None` for an array, which has no name.
@@ -23,22 +70,45 @@ pub(crate) struct Names {
     /// The name of the function that reads one byte of text, which
     /// nothing in the program is named.
     pub(crate) text_element: String,
+    /// How each name Rust keeps ([`KEPT`]) is spelled: with `_` after it,
+    /// as many as make it no name of the program, so that it is spelled
+    /// apart from every function, variable, field and global.
+    pub(crate) kept: HashMap<String, String>,
 }
 
 impl Names {
-    /// Rust names for `program`'s records and globals. A global's name is kept
-    /// unless a function, parameter or local binding uses it (Rust does not let a
-    /// local binding hide a static), in which case `_` is appended until it is
-    /// unique; one spelled as a name the lowering binds for itself (`vector_a`,
-    /// `lane`, with any `_` after) gets `_global` first.
+    /// Rust names for `program`'s records and globals. A record's or an
+    /// interface's name is kept unless it is spelled as a primitive type or
+    /// a name of the prelude ([`PRELUDE`]), or another's, in which case `_`
+    /// is appended until it is neither. A global's name is kept
+    /// unless a function, a parameter of a function or of a method of an
+    /// interface, or a local binding uses it (Rust does not let a local binding
+    /// hide a static), in which case `_` is appended until it is unique; one
+    /// spelled as a name the lowering binds for itself (`vector_a`, `lane`,
+    /// `lent`, `argument`, with any `_` after) gets `_global` first.
     pub(crate) fn of(program: &Program) -> Result<Self> {
+        let named = names(program);
+        let mut kept: HashMap<String, String> = HashMap::new();
+        for name in KEPT {
+            let mut rust = format!("{name}_");
+            while named.contains(rust.as_str()) || kept.values().any(|other| *other == rust) {
+                rust.push('_');
+            }
+            kept.insert(name.to_string(), rust);
+        }
+        let identifier = |name: &str| spelled(name, &kept);
         let mut types = vec![];
         let mut taken_types = HashSet::new();
         for definition in &program.types {
             types.push(match definition {
-                TypeDefinition::Record { name, .. } | TypeDefinition::Object { name, .. } => {
+                TypeDefinition::Record { name, .. }
+                | TypeDefinition::Object { name, .. }
+                | TypeDefinition::Interface { name, .. } => {
                     let mut rust = identifier(name)?;
-                    while PRIMITIVES.contains(&rust.as_str()) || !taken_types.insert(rust.clone()) {
+                    while PRIMITIVES.contains(&rust.as_str())
+                        || PRELUDE.contains(&rust.as_str())
+                        || !taken_types.insert(rust.clone())
+                    {
                         rust.push('_');
                     }
                     Some(rust)
@@ -55,9 +125,18 @@ impl Names {
             for p in &f.parameters {
                 used.insert(identifier(&p.name)?);
             }
-            bound(&f.body, &mut used)?;
+            bound(&f.body, &kept, &mut used)?;
         }
-        bound(&program.body, &mut used)?;
+        bound(&program.body, &kept, &mut used)?;
+        // A method's parameters are those of its `trait` item and of
+        // each `impl` of it.
+        for definition in &program.types {
+            if let TypeDefinition::Interface { methods, .. } = definition {
+                for p in methods.iter().flat_map(|m| &m.parameters) {
+                    used.insert(identifier(&p.name)?);
+                }
+            }
+        }
         let mut globals = HashMap::new();
         let mut constants = HashSet::new();
         let mut taken: HashSet<String> = HashSet::new();
@@ -65,7 +144,10 @@ impl Names {
             let mut rust = identifier(&g.name)?;
             // The lowering binds names of its own, with `_` added until they are
             // unused; a global is never spelled as one of them.
-            if super::vectors::is_temporary(&rust) {
+            if super::vectors::is_temporary(&rust)
+                || rust.trim_end_matches('_') == super::interfaces::LENT
+                || rust.trim_end_matches('_') == super::members::ARGUMENT
+            {
                 rust.push_str("_global");
             }
             while used.contains(&rust) || taken.contains(&rust) {
@@ -86,26 +168,124 @@ impl Names {
             globals,
             constants,
             text_element,
+            kept,
         })
+    }
+
+    /// The Rust identifier for a source name: raw for a keyword, and for
+    /// a name Rust keeps, its spelling apart from every name of the
+    /// program ([`Names::kept`]).
+    pub(crate) fn identifier(&self, name: &str) -> Result<String> {
+        spelled(name, &self.kept)
+    }
+
+    /// [`Names::identifier`], as an identifier of the tree.
+    pub(crate) fn ident(&self, name: &str) -> Result<S> {
+        Ok(S::leaf("identifier", self.identifier(name)?))
     }
 }
 
-/// Adds the Rust names of the variables `body` binds.
-fn bound(body: &[Statement], out: &mut HashSet<String>) -> Result<()> {
+/// Every name `program` gives anything: its types, fields, interfaces and
+/// their methods and parameters, functions, parameters, variables,
+/// globals, the functions it declares and their parameters, and the
+/// members of its records.
+fn names(program: &Program) -> HashSet<&str> {
+    fn bound<'a>(body: &'a [Statement], out: &mut HashSet<&'a str>) {
+        for s in body {
+            match s {
+                Statement::Let { name, .. }
+                | Statement::Assign { name, .. }
+                | Statement::Unbind { name } => {
+                    out.insert(name);
+                }
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    bound(then_body, out);
+                    bound(else_body, out);
+                }
+                Statement::While { body, .. } => bound(body, out),
+                Statement::ForEach { name, body, .. } => {
+                    out.insert(name);
+                    bound(body, out);
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    bound(body, out);
+                    for handler in handlers {
+                        out.extend(handler.name.as_deref());
+                        bound(&handler.body, out);
+                    }
+                    bound(else_body, out);
+                    bound(finally_body, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    for definition in &program.types {
+        match definition {
+            TypeDefinition::Record { name, fields, .. }
+            | TypeDefinition::Object { name, fields, .. } => {
+                out.insert(name.as_str());
+                out.extend(fields.iter().map(|f| f.name.as_str()));
+            }
+            TypeDefinition::Interface { name, methods, .. } => {
+                out.insert(name);
+                for method in methods {
+                    out.insert(&method.name);
+                    out.insert(&method.function);
+                    out.extend(method.parameters.iter().map(|p| p.name.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    for f in &program.functions {
+        out.insert(&f.name);
+        out.extend(f.parameters.iter().map(|p| p.name.as_str()));
+        bound(&f.body, &mut out);
+    }
+    bound(&program.body, &mut out);
+    out.extend(program.globals.iter().map(|g| g.name.as_str()));
+    for d in &program.declarations {
+        out.insert(&d.name);
+        out.extend(d.parameters.iter().map(|p| p.name.as_str()));
+    }
+    for m in &program.members {
+        out.insert(&m.name);
+    }
+    out
+}
+
+/// Adds the Rust names of the variables `body` binds, each name Rust
+/// keeps spelled as `kept` spells it.
+fn bound(
+    body: &[Statement],
+    kept: &HashMap<String, String>,
+    out: &mut HashSet<String>,
+) -> Result<()> {
     for s in body {
         match s {
             Statement::Let { name, .. } => {
-                out.insert(identifier(name)?);
+                out.insert(spelled(name, kept)?);
             }
             Statement::If {
                 then_body,
                 else_body,
                 ..
             } => {
-                bound(then_body, out)?;
-                bound(else_body, out)?;
+                bound(then_body, kept, out)?;
+                bound(else_body, kept, out)?;
             }
-            Statement::While { body, .. } => bound(body, out)?,
+            Statement::While { body, .. } => bound(body, kept, out)?,
             _ => {}
         }
     }
@@ -228,6 +408,7 @@ impl Lowerer<'_> {
                 "array_type",
                 vec![tok("["), self.ty(*element)?.at("element"), tok("]")],
             ),
+            TypeDefinition::Interface { .. } => self.interface_type(id)?,
             TypeDefinition::Object { .. }
             | TypeDefinition::List { .. }
             | TypeDefinition::Access { .. } => {
@@ -269,7 +450,7 @@ impl Lowerer<'_> {
                     "field_declaration",
                     vec![
                         S::node("visibility_modifier", vec![tok("pub")]),
-                        S::leaf("field_identifier", identifier(&field.name)?).at("name"),
+                        S::leaf("field_identifier", self.names.identifier(&field.name)?).at("name"),
                         tok(":"),
                         self.ty(field.value_type)?.at("type"),
                     ],
@@ -449,7 +630,7 @@ impl Lowerer<'_> {
                         vec![
                             operand(node).at("value"),
                             tok("."),
-                            S::leaf("field_identifier", identifier(field)?).at("field"),
+                            S::leaf("field_identifier", self.names.identifier(field)?).at("field"),
                         ],
                     );
                     ty = field_type;
@@ -935,7 +1116,8 @@ impl Lowerer<'_> {
                     body.push(S::node(
                         "field_initializer",
                         vec![
-                            S::leaf("field_identifier", identifier(&field.name)?).at("field"),
+                            S::leaf("field_identifier", self.names.identifier(&field.name)?)
+                                .at("field"),
                             tok(":"),
                             zero.at("value"),
                         ],
@@ -958,11 +1140,8 @@ impl Lowerer<'_> {
                         vec![S::node(
                             "closure_expression",
                             vec![
-                                S::node(
-                                    "closure_parameters",
-                                    vec![tok("|"), S::leaf("identifier", "_"), tok("|")],
-                                )
-                                .at("parameters"),
+                                S::node("closure_parameters", vec![tok("|"), tok("_"), tok("|")])
+                                    .at("parameters"),
                                 zero.at("body"),
                             ],
                         )],
@@ -1006,7 +1185,7 @@ impl Lowerer<'_> {
                     vec![
                         operand(self.whole(value)?).at("value"),
                         tok("."),
-                        S::leaf("field_identifier", identifier(field)?).at("field"),
+                        S::leaf("field_identifier", self.names.identifier(field)?).at("field"),
                     ],
                 );
                 if overlapping {
@@ -1059,7 +1238,7 @@ impl Lowerer<'_> {
                     body.push(S::node(
                         "field_initializer",
                         vec![
-                            S::leaf("field_identifier", identifier(name)?).at("field"),
+                            S::leaf("field_identifier", self.names.identifier(name)?).at("field"),
                             tok(":"),
                             self.expression(value)?.at("value"),
                         ],
@@ -1274,7 +1453,8 @@ impl Lowerer<'_> {
             // Out of a part of a value, which holds nothing after.
             K::Move { place } => method(self.place(place, e.span)?.0, "take", vec![]),
             K::Borrow { place, value_type } => {
-                let Some((_, Hold::Borrowed { mutable }, nullable)) = self.access(*value_type)?
+                let Some((reaches, Hold::Borrowed { mutable }, nullable)) =
+                    self.access(*value_type)?
                 else {
                     bail!("{value_type:?} is not a borrowed access");
                 };
@@ -1288,13 +1468,23 @@ impl Lowerer<'_> {
                         path: before.to_vec(),
                     })
                     && let (from, false, held_as) = self.place(&holder, e.span)?
-                    && let Some((_, held, true)) = self.access(held_as)?
+                    && let Some((held_reaches, held, true)) = self.access(held_as)?
                 {
-                    return Ok(match (held, mutable) {
+                    let lent = match (held, mutable) {
                         (Hold::Borrowed { mutable: false }, _) => from,
                         (_, false) => method(from, "as_deref", vec![]),
                         (_, true) => method(from, "as_deref_mut", vec![]),
-                    });
+                    };
+                    // As an interface: a record's reference is made
+                    // one to the interface, and one that writes is
+                    // lent for the use that is made of it.
+                    if let ValueType::Aggregate(interface) = reaches
+                        && self.program.interface(reaches).is_some()
+                        && (mutable || held_reaches != reaches)
+                    {
+                        return self.lent_as(lent, interface, mutable);
+                    }
+                    return Ok(lent);
                 }
                 let (target, unchecked, lent) = self.place(place, e.span)?;
                 if unchecked {

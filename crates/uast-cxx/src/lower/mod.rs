@@ -41,6 +41,7 @@ mod field_place;
 mod function_key;
 mod function_values;
 mod heap;
+mod implementing;
 mod inheriting;
 mod init;
 mod initial;
@@ -88,6 +89,7 @@ use pending_kind::PendingKind;
 use pointer_operator::PointerOperator;
 use program_lowering::ProgramLowering;
 use scope::Scope;
+use std::collections::HashSet;
 use storage::Storage;
 
 /// Lowers the program whose entry is the function named `entry` at
@@ -107,9 +109,39 @@ pub fn lower(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
 /// `main` is given another name (`cxx_main`), which the entry returned
 /// is when it was `main`.
 pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
-    let mut lowering = ProgramLowering::new(vec![sema]);
-    lowering.typed = true;
-    let mut lowered = lowering.run(entry)?;
+    // A class the lowering finds it cannot lower as a record is left as
+    // bytes, and the program lowered again: each round leaves one more
+    // as bytes, or ends.
+    let mut unkept = HashSet::new();
+    let mut declined = vec![];
+    // The classes the first lowering keeps, where none is left as bytes:
+    // those that could be kept.
+    let mut first_kept = None;
+    let (mut lowered, holding) = loop {
+        let mut lowering = ProgramLowering::new(vec![&mut *sema]);
+        lowering.typed = true;
+        lowering.unkept = unkept.clone();
+        lowering.first_kept = first_kept.clone().unwrap_or_default();
+        let declining = std::rc::Rc::clone(&lowering.declining);
+        let kept = std::rc::Rc::clone(&lowering.kept);
+        let holding = std::rc::Rc::clone(&lowering.holding_bytes);
+        let ran = lowering.run(entry);
+        first_kept.get_or_insert_with(|| std::rc::Rc::new(kept.take()));
+        let mut more = false;
+        for (class, why) in declining.take() {
+            if unkept.insert(class) {
+                declined.push(why);
+                more = true;
+            }
+        }
+        if !more {
+            break (ran?, holding.take());
+        }
+    };
+    // Each class left as bytes because it holds one that is, in the
+    // last lowering, after those left so for themselves.
+    declined.extend(holding.into_iter().map(|(_, why)| why));
+    lowered.declined = declined;
     // Each address taken where it is used has a name, which
     // `infer_references` follows.
     lowered.program.bind_addresses();
@@ -130,6 +162,8 @@ pub fn lower_classes(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError
         if lowered.entry == "main" {
             lowered.entry = name;
         }
+        // No variable has the name the function now has.
+        lowered.program.name_variables_apart();
     }
     Ok(lowered)
 }

@@ -958,3 +958,29 @@ fn a_released_owner_reaches_nothing() {
         "{error:?}"
     );
 }
+
+/// A reference to an interface holds the number of its implementation
+/// above every bit of an address, so that no number is taken for
+/// another. Where the evaluator's integers have no room for the number
+/// there is none: nothing wraps.
+#[test]
+fn an_implementation_s_number_is_above_every_address_or_is_none() {
+    use interfaces::mark;
+    assert_eq!(mark(0), Some(1 << 64));
+    assert_eq!(mark(65_535), Some(65_536 << 64));
+    assert_eq!(mark(65_536), Some(65_537 << 64));
+    // Where a `usize` goes that far.
+    if let Ok(most) = usize::try_from(i64::MAX) {
+        let last = most - 1;
+        assert_eq!(mark(last), Some(i128::from(i64::MAX) << 64));
+        // The highest address under the largest number is an integer
+        // still.
+        assert!(
+            mark(last)
+                .and_then(|mark| mark.checked_add(i128::from(u64::MAX)))
+                .is_some()
+        );
+        assert_eq!(mark(most), None);
+        assert_eq!(mark(usize::MAX), None);
+    }
+}

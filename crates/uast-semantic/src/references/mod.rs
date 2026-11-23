@@ -12,35 +12,60 @@
 //! of it in the program is one a reference allows, and every pointer left
 //! as it was is reported with the evidence that was missing
 //! ([`Fallback`]).
+mod addressed;
 mod argument_source;
 mod call_site;
 mod candidate;
 mod candidate_kind;
 mod constant;
+mod declined;
+mod dispatch;
+mod dispatched;
+mod enclosed;
 mod fields;
 mod flow;
 mod function_facts;
 mod indexed;
+mod made;
+mod numbered;
+mod numbered_body;
+#[cfg(test)]
+mod numbered_tests;
+mod offsets;
+#[cfg(test)]
+mod offsets_tests;
+mod origin;
 mod pointer_use;
 mod return_source;
 mod rewriter;
 mod scanner;
 mod slots;
 
+use addressed::Addressed;
 use argument_source::ArgumentSource;
 use call_site::CallSite;
 use candidate::Candidate;
 use candidate_kind::CandidateKind;
 use constant::Constant;
+use declined::Declined;
+use dispatch::Dispatch;
+use dispatched::Dispatched;
+use enclosed::Enclosed;
 use flow::Flow;
 use function_facts::FunctionFacts;
 use indexed::Indexed;
+use made::Made;
+use numbered::Numbered;
+use numbered_body::NumberedBody;
+pub(crate) use offsets::Offsets;
+use origin::Origin;
 use pointer_use::PointerUse;
 use return_source::ReturnSource;
 use rewriter::Rewriter;
 use scanner::Scanner;
 use slots::{Owning, stored};
 
+use crate::checked_in::CheckedIn;
 use crate::{
     Claims, Expression, ExpressionKind as K, Fallback, FallbackReason, Hold, Literal, Program,
     Projection, TypeDefinition, TypeId, ValueType,
@@ -51,6 +76,9 @@ use uast_core::Span;
 /// Makes the references the uses allow, taking the fields in `owning` to
 /// own what they hold. The result is not checked.
 fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fallback> {
+    // Where the fields of each record reached lie: no record is changed
+    // here, though types are added.
+    let offsets = Offsets::default();
     let mut addressed = HashSet::new();
     let mut note = |e: &Expression| {
         crate::names::each(e, &mut |part| {
@@ -75,7 +103,13 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             .for_each(&mut note);
     });
 
+    let dispatch = Dispatch::read(program, claims);
     let defined: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    // How many parameters each function takes, the first of a name.
+    let mut arities: HashMap<&str, usize> = HashMap::new();
+    for f in &program.functions {
+        arities.entry(f.name.as_str()).or_insert(f.parameters.len());
+    }
     let constants = Constant::all(program, claims);
     let mut candidates: Vec<Candidate> = vec![];
     let mut facts: Vec<FunctionFacts> = vec![];
@@ -86,6 +120,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     for (index, function) in program.functions.iter().enumerate() {
         let mut scanner = Scanner {
             program,
+            offsets: &offsets,
             index,
             function,
             defined: &defined,
@@ -185,8 +220,8 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     for candidate in &mut candidates {
         let size = candidate
             .target
-            .and_then(|target| program.layout(target))
-            .map_or(0, |layout| layout.size);
+            .and_then(|target| offsets.size(program, target))
+            .unwrap_or(0);
         let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
         // An owner reaches what it was made with: a run where the
         // allocation was of a count of values, whatever its uses.
@@ -311,7 +346,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             following(body, &candidates[number].name)
         };
         let stores = |s: &crate::Statement| {
-            stored(program, &candidates, &facts[function], owning, s)
+            stored(program, &offsets, &candidates, &facts[function], owning, s)
                 .is_some_and(|(kept, _, _)| kept == number)
         };
         let followed =
@@ -394,28 +429,41 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         loop {
             let mut changed = false;
             let giving = givers(program, &candidates, &facts, &unseen, claims);
+            // The variables of each function an address of which fell, as
+            // each falls.
+            let mut fell: HashMap<usize, HashSet<String>> = HashMap::new();
+            for candidate in candidates.iter().filter(|c| !c.live()) {
+                if let Some(root) = candidate.root() {
+                    fell.entry(candidate.function)
+                        .or_default()
+                        .insert(root.to_string());
+                }
+            }
             for number in 0..candidates.len() {
                 if !candidates[number].live() {
                     continue;
                 }
                 if let Some(reason) = refuted(
                     program,
+                    &offsets,
                     &candidates,
                     &parameters,
                     &shared,
+                    &fell,
                     &giving,
-                    claims,
+                    &dispatch,
                     &candidates[number],
                 ) {
                     changed |= candidates[number].kill(reason);
+                    if let Some(root) = candidates[number].root() {
+                        fell.entry(candidates[number].function)
+                            .or_default()
+                            .insert(root.to_string());
+                    }
                 }
             }
             for call in &calls {
-                let arity = program
-                    .functions
-                    .iter()
-                    .find(|f| f.name == call.callee)
-                    .map_or(0, |f| f.parameters.len());
+                let arity = arities.get(call.callee.as_str()).copied().unwrap_or(0);
                 for index in 0..arity {
                     let Some(number) = parameter(&parameters, &call.callee, index) else {
                         continue;
@@ -458,7 +506,17 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                             let from = &candidates[*candidate];
                             from.live()
                                 && from.target.zip(candidates[number].target).is_some_and(
-                                    |(have, want)| resolve(program, have, *offset, want).is_some(),
+                                    |(have, want)| {
+                                        resolve(program, &offsets, have, *offset, want).is_some()
+                                            || *offset == 0
+                                                && dispatch.converts(
+                                                    &program.functions[from.function].name,
+                                                    &call.callee,
+                                                    index,
+                                                    have,
+                                                    want,
+                                                )
+                                    },
                                 )
                         }
                         // What a field owns is lent, never given.
@@ -627,6 +685,30 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                     }
                 }
             }
+            // A method written out and the functions it calls take the
+            // same: what one of them writes through or finds null, each
+            // is given as one that may be.
+            for (name, written) in &dispatch.functions {
+                let arity = arities.get(name.as_str()).copied().unwrap_or(0);
+                for index in 1..arity {
+                    let group: Vec<usize> = std::iter::once(name)
+                        .chain(written.cases.iter().map(|(_, function)| function))
+                        .filter_map(|function| parameter(&parameters, function, index))
+                        .filter(|number| candidates[*number].live())
+                        .collect();
+                    let mutable = group.iter().any(|number| candidates[*number].mutable);
+                    let nullable = group.iter().any(|number| candidates[*number].nullable);
+                    for number in group {
+                        if candidates[number].mutable != mutable
+                            || candidates[number].nullable != nullable
+                        {
+                            candidates[number].mutable = mutable;
+                            candidates[number].nullable = nullable;
+                            changed = true;
+                        }
+                    }
+                }
+            }
             if !changed {
                 break;
             }
@@ -680,6 +762,54 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 && candidate.uses.contains(&PointerUse::Resize)
             {
                 fell |= candidate.kill(FallbackReason::Assigned);
+            }
+        }
+        // A method written out is a method where what it is given is
+        // one value that is there, and so is what each function it calls
+        // for a record is given: a value of that record.
+        for (name, written) in &dispatch.functions {
+            let Some(receiver) = parameter(&parameters, name, 0) else {
+                continue;
+            };
+            if !candidates[receiver].live() {
+                continue;
+            }
+            let one = |c: &Candidate| c.live() && !c.nullable && !c.takes && !c.several;
+            let holds = one(&candidates[receiver])
+                && written.cases.iter().all(|(record, function)| {
+                    parameter(&parameters, function, 0).is_some_and(|to| {
+                        one(&candidates[to])
+                            && candidates[to].target == Some(ValueType::Aggregate(*record))
+                    })
+                });
+            if !holds {
+                fell |= candidates[receiver].kill(FallbackReason::Escapes);
+                continue;
+            }
+            // And each of its other parameters is to it what the same
+            // parameter is to each function it calls: a reference of
+            // one kind to all of them, or to none.
+            let arity = arities.get(name.as_str()).copied().unwrap_or(0);
+            for index in 1..arity {
+                let group: Vec<Option<usize>> = std::iter::once(name)
+                    .chain(written.cases.iter().map(|(_, function)| function))
+                    .map(|function| {
+                        parameter(&parameters, function, index)
+                            .filter(|number| candidates[*number].live())
+                    })
+                    .collect();
+                let kind = |number: usize| {
+                    let c = &candidates[number];
+                    (c.target, c.several, c.takes, c.mutable, c.nullable)
+                };
+                let same = group
+                    .iter()
+                    .all(|number| number.map(kind) == group[0].map(kind));
+                if !same {
+                    for number in group.into_iter().flatten() {
+                        fell |= candidates[number].kill(FallbackReason::CallerAddress);
+                    }
+                }
             }
         }
         if !fell {
@@ -906,7 +1036,144 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .flat_map(|(name, of)| of.iter().map(move |(index, number)| (name, index, number)))
         .filter_map(|(name, index, number)| Some(((name.clone(), *index), types[*number]?)))
         .collect();
+    // The methods written out that stand are the methods of their
+    // interfaces, called by the names the functions had: the functions
+    // are dropped, and each record of the interface implements it by
+    // the functions theirs called.
+    let standing: Vec<(&String, &Dispatched)> = dispatch
+        .functions
+        .iter()
+        .filter(|(name, _)| {
+            parameter(&parameters, name, 0).is_some_and(|receiver| candidates[receiver].live())
+        })
+        .collect();
+    let methods: Vec<(&String, &Dispatched)> = standing
+        .iter()
+        .copied()
+        .filter(|(_, written)| written.method_of_interface)
+        .collect();
+    let mut dropped: BTreeSet<usize> = BTreeSet::new();
+    // Where each function is among the program's, the first of a name:
+    // none is added or taken out until the dropped are.
+    let mut position: HashMap<String, usize> = HashMap::new();
+    for (index, f) in program.functions.iter().enumerate() {
+        position.entry(f.name.clone()).or_insert(index);
+    }
+    for (name, written) in &methods {
+        let Some(&index) = position.get(name.as_str()) else {
+            continue;
+        };
+        dropped.insert(index);
+        let function = &program.functions[index];
+        let method = crate::InterfaceMethod {
+            name: written.method.clone(),
+            function: function.name.clone(),
+            parameters: function
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(at, parameter)| crate::Parameter {
+                    value_type: parameter_types
+                        .get(&(function.name.clone(), at))
+                        .copied()
+                        .unwrap_or(parameter.value_type),
+                    ..parameter.clone()
+                })
+                .collect(),
+            return_type: function.return_type,
+        };
+        if let Some(TypeDefinition::Interface { methods, .. }) =
+            program.types.get_mut(written.of.0 as usize)
+        {
+            methods.push(method);
+        }
+    }
+    // One written out for a single record calls that record's function,
+    // whatever it is given: so does each call of it, where the two take
+    // the same.
+    let mut direct: HashMap<String, String> = HashMap::new();
+    for (name, written) in &standing {
+        let [(_, to)] = written.cases.as_slice() else {
+            continue;
+        };
+        if written.method_of_interface {
+            continue;
+        }
+        let (Some(&index), Some(&callee)) =
+            (position.get(name.as_str()), position.get(to.as_str()))
+        else {
+            continue;
+        };
+        let function = &program.functions[index];
+        let callee = &program.functions[callee];
+        let same = (0..function.parameters.len()).all(|at| {
+            parameter_types.get(&(function.name.clone(), at))
+                == parameter_types.get(&(callee.name.clone(), at))
+        });
+        if same {
+            dropped.insert(index);
+            direct.insert((*name).clone(), to.clone());
+        }
+    }
+    // The interfaces stated that no method stands of.
+    let mut bare: BTreeSet<TypeId> = BTreeSet::new();
+    // The records that implement each interface already, and the
+    // methods that stand of each, each with the function it calls for
+    // each record: read once for all the records.
+    let mut implemented: HashSet<(TypeId, TypeId)> = program
+        .implementations
+        .iter()
+        .map(|i| (i.interface, i.of))
+        .collect();
+    let mut cases: HashMap<TypeId, Vec<HashMap<TypeId, &String>>> = HashMap::new();
+    for (_, written) in &methods {
+        cases.entry(written.of).or_default().push(
+            written
+                .cases
+                .iter()
+                .rev()
+                .map(|(of, function)| (*of, function))
+                .collect(),
+        );
+    }
+    for (record, tagged) in &claims.tagged {
+        let stated = matches!(
+            program.definition(tagged.interface),
+            Some(TypeDefinition::Interface { .. })
+        ) && matches!(
+            program.definition(*record),
+            Some(TypeDefinition::Record { .. })
+        );
+        if !stated || implemented.contains(&(tagged.interface, *record)) {
+            continue;
+        }
+        let functions: Option<Vec<String>> = cases
+            .get(&tagged.interface)
+            .into_iter()
+            .flatten()
+            .map(|of| of.get(record).map(|function| (*function).clone()))
+            .collect();
+        // A record with no function for a method implements nothing;
+        // every method that stands has one for each. Where no method
+        // stands there is nothing to implement, unless a value is lent
+        // as the interface all the same, which is seen below.
+        if let Some(functions) = functions {
+            if functions.is_empty() {
+                bare.insert(tagged.interface);
+            } else {
+                implemented.insert((tagged.interface, *record));
+                program.implementations.push(crate::Implementation {
+                    interface: tagged.interface,
+                    of: *record,
+                    functions,
+                });
+            }
+        }
+    }
     for index in &touched {
+        if dropped.contains(index) {
+            continue;
+        }
         let mut function = std::mem::replace(
             &mut program.functions[*index],
             crate::Function {
@@ -919,6 +1186,8 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         );
         let rewriter = Rewriter {
             program,
+            offsets: &offsets,
+            dispatch: &dispatch,
             candidates: &candidates,
             facts: &facts[*index],
             types: &types,
@@ -939,6 +1208,86 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             }
         }
         program.functions[*index] = function;
+    }
+    // A record lent as an interface implements it, though no method
+    // stands of the interface: a function may take a reference to the
+    // interface and call nothing on it. Its records then implement it
+    // with no functions.
+    if !bare.is_empty() {
+        let mut lent: BTreeSet<TypeId> = BTreeSet::new();
+        let mut note = |e: &Expression| {
+            crate::names::each(e, &mut |part| {
+                if let K::Borrow {
+                    value_type: ValueType::Reference(id),
+                    ..
+                } = &part.kind
+                    && let Some(TypeDefinition::Access {
+                        target: ValueType::Aggregate(interface),
+                        ..
+                    }) = program.definition(*id)
+                    && bare.contains(interface)
+                {
+                    lent.insert(*interface);
+                }
+            });
+        };
+        for global in &program.globals {
+            note(&global.value);
+        }
+        let bodies = program
+            .functions
+            .iter()
+            .map(|f| &f.body)
+            .chain([&program.body]);
+        for body in bodies {
+            crate::names::each_statement(body, &mut |statement| {
+                crate::names::expressions(statement)
+                    .into_iter()
+                    .for_each(&mut note);
+            });
+        }
+        for (record, tagged) in &claims.tagged {
+            if lent.contains(&tagged.interface)
+                && matches!(
+                    program.definition(*record),
+                    Some(TypeDefinition::Record { .. })
+                )
+                && implemented.insert((tagged.interface, *record))
+            {
+                program.implementations.push(crate::Implementation {
+                    interface: tagged.interface,
+                    of: *record,
+                    functions: vec![],
+                });
+            }
+        }
+    }
+    if !direct.is_empty() {
+        fn renamed(e: &mut Expression, direct: &HashMap<String, String>) {
+            if let K::Call { function, .. } = &mut e.kind
+                && let Some(to) = direct.get(function)
+            {
+                *function = to.clone();
+            }
+            for child in children_mut(e) {
+                renamed(child, direct);
+            }
+        }
+        fn block(body: &mut [crate::Statement], direct: &HashMap<String, String>) {
+            for statement in body {
+                for expression in crate::names::expressions_mut(statement) {
+                    renamed(expression, direct);
+                }
+                for inner in crate::names::bodies_mut(statement) {
+                    block(inner, direct);
+                }
+            }
+        }
+        for (index, function) in program.functions.iter_mut().enumerate() {
+            if !dropped.contains(&index) {
+                block(&mut function.body, &direct);
+            }
+        }
     }
     // Constant text nothing names any more is written where it is used.
     let mut named: HashSet<String> = HashSet::new();
@@ -976,16 +1325,101 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .retain(|g| named.contains(&g.name) || !constants.iter().any(|c| c.name == g.name));
     let mut fallbacks = fallbacks(&candidates, program);
     fallbacks.extend(bytes);
+    // What only the functions dropped called is declared for nothing now.
+    let calls = |bodies: &mut dyn Iterator<Item = &Vec<crate::Statement>>| {
+        let mut calls: BTreeSet<String> = BTreeSet::new();
+        for body in bodies {
+            crate::names::each_statement(body, &mut |statement| {
+                for expression in crate::names::expressions(statement) {
+                    crate::names::each(expression, &mut |part| match &part.kind {
+                        K::Call { function: name, .. } | K::FunctionAddress { name } => {
+                            calls.insert(name.clone());
+                        }
+                        _ => {}
+                    });
+                }
+            });
+        }
+        calls
+    };
+    let gone = calls(
+        &mut program
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| dropped.contains(index))
+            .map(|(_, f)| &f.body),
+    );
+    let mut index = 0;
+    program.functions.retain(|_| {
+        index += 1;
+        !dropped.contains(&(index - 1))
+    });
+    if program.declarations.iter().any(|d| gone.contains(&d.name)) {
+        let mut kept = calls(
+            &mut program
+                .functions
+                .iter()
+                .map(|f| &f.body)
+                .chain([&program.body]),
+        );
+        for global in &program.globals {
+            crate::names::each(&global.value, &mut |part| {
+                if let K::FunctionAddress { name } = &part.kind {
+                    kept.insert(name.clone());
+                }
+            });
+        }
+        program
+            .declarations
+            .retain(|d| !gone.contains(&d.name) || kept.contains(&d.name));
+    }
     fallbacks
+}
+
+thread_local! {
+    /// How many times, on this thread, a program's references have been
+    /// made and checked.
+    static INFERRED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// See [`Program::inferences`].
+pub(crate) fn inferences() -> usize {
+    INFERRED.with(std::cell::Cell::get)
 }
 
 /// See [`Program::infer_references`].
 pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    let fallbacks = inferred(program, claims, true);
+    // Each report names what it is of, but the one that says nothing is
+    // changed.
+    debug_assert!(
+        fallbacks
+            .iter()
+            .all(|f| f.reason == FallbackReason::Unchecked || !f.name.is_empty()),
+        "a report with no name: {fallbacks:?}"
+    );
+    fallbacks
+}
+
+/// What [`infer`] gives, where a program with interfaces stated that
+/// does not check is inferred again without the interfaces its faults
+/// are found in only while `attributing`: once in all.
+fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fallback> {
     // The fields that may own what they hold, as far as their records go;
     // each try takes those left to own, and drops the ones the program's
     // uses then refute.
     let (mut parts, mut refuted) = fields::candidates(program, claims);
+    // Each method written out for one record, with the function it
+    // calls: a call of the one may become a call of the other.
+    let direct: Vec<(String, String)> = Dispatch::read(program, claims)
+        .functions
+        .iter()
+        .filter(|(_, written)| !written.method_of_interface)
+        .filter_map(|(name, written)| Some((name.clone(), written.cases.first()?.1.clone())))
+        .collect();
     loop {
+        INFERRED.with(|count| count.set(count.get() + 1));
         let mut tried = program.clone();
         let owning: Owning = parts
             .iter()
@@ -1003,19 +1437,33 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
             }
             continue;
         }
-        if tried.check().is_err() && !owning.is_empty() {
-            // Tried again with no field an owner.
-            for part in std::mem::take(&mut parts) {
-                refuted.push((part, FallbackReason::Unchecked));
+        // What checks.
+        if let Some(faults) = crate::checker::faults(&tried) {
+            if !owning.is_empty() {
+                // Tried again with no field an owner.
+                for part in std::mem::take(&mut parts) {
+                    refuted.push((part, FallbackReason::OwnerUnchecked));
+                }
+                continue;
             }
-            continue;
+            let faulted = if attributing {
+                faulted(&tried, &faults)
+            } else {
+                None
+            };
+            return unchecked(program, claims, faulted);
         }
-        if tried.check().is_err() {
-            return vec![Fallback {
-                function: String::new(),
-                name: String::new(),
-                reason: FallbackReason::Unchecked,
-            }];
+        // A reference to an interface finds a value's record by what
+        // the value was borrowed as, and a method written out by the
+        // number the value holds: where a record is not held to its
+        // number, or a value lent is not shown to hold it, the methods
+        // of that record's interface stay written out, and the rest is
+        // inferred as if nothing were stated of them.
+        let made = Dispatch::made(&tried, claims, &direct);
+        let unheld = Dispatch::unheld(&tried, &made.records);
+        let declined = Numbered::shown(&tried, claims, made, &direct, unheld);
+        if !declined.is_empty() {
+            return without(program, claims, declined, attributing);
         }
         fallbacks.extend(refuted.into_iter().map(|((record, field), reason)| {
             let record = match program.definition(record) {
@@ -1031,6 +1479,202 @@ pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
         *program = tried;
         return fallbacks;
     }
+}
+
+/// What [`infer`] gives where `program` with its references in place did
+/// not check. With interfaces stated, those the faults are found in,
+/// where they are `faulted`, are left written out and the rest is
+/// inferred without them; where that does not check, or the faults are
+/// not found in interfaces alone, every interface is left so. Each
+/// interface left is reported by its name
+/// ([`FallbackReason::InterfaceUnchecked`]). Where the program does not
+/// check without any, or none is stated, nothing is changed and the one
+/// report names nothing.
+fn unchecked(
+    program: &mut Program,
+    claims: &Claims,
+    faulted: Option<BTreeSet<TypeId>>,
+) -> Vec<Fallback> {
+    let whole = Fallback {
+        function: String::new(),
+        name: String::new(),
+        reason: FallbackReason::Unchecked,
+    };
+    if claims.dispatchers.is_empty() && claims.tagged.is_empty() {
+        return vec![whole];
+    }
+    let interfaces: BTreeSet<TypeId> = claims
+        .tagged
+        .values()
+        .map(|stated| stated.interface)
+        .chain(claims.dispatchers.values().map(|stated| stated.of))
+        .collect();
+    let reported = |program: &Program, fallbacks: &mut Vec<Fallback>, left: &BTreeSet<TypeId>| {
+        for interface in left {
+            if let Some(TypeDefinition::Interface { name, .. }) = program.definition(*interface) {
+                fallbacks.push(Fallback {
+                    function: String::new(),
+                    name: name.clone(),
+                    reason: FallbackReason::InterfaceUnchecked,
+                });
+            }
+        }
+    };
+    if let Some(faulted) = faulted {
+        let left = leaving(claims, &faulted);
+        let stated = |claims: &Claims| claims.tagged.len() + claims.dispatchers.len();
+        if 0 < stated(&left) && stated(&left) < stated(claims) {
+            let mut again = program.clone();
+            let mut fallbacks = inferred(&mut again, &left, false);
+            // Where the rest does not check either, it was inferred
+            // with nothing stated, and that did not check.
+            if fallbacks.contains(&whole) {
+                return fallbacks;
+            }
+            *program = again;
+            reported(program, &mut fallbacks, &faulted);
+            return fallbacks;
+        }
+    }
+    let mut plain = claims.clone();
+    plain.dispatchers.clear();
+    plain.tagged.clear();
+    let mut fallbacks = inferred(program, &plain, false);
+    if fallbacks.contains(&whole) {
+        return fallbacks;
+    }
+    reported(program, &mut fallbacks, &interfaces);
+    fallbacks
+}
+
+/// The interfaces the faults `faults` of `tried` are found in: an
+/// interface whose definition, or the definition of a reference to it,
+/// fails, one an implementation of which fails, and those a function
+/// that fails, or the top-level body, takes, gives, binds, lends or
+/// calls a method of, or is a method of. None where a fault is found in
+/// what no interface is.
+fn faulted(tried: &Program, faults: &BTreeSet<CheckedIn>) -> Option<BTreeSet<TypeId>> {
+    let interface = |ty: ValueType| {
+        let ty = match ty {
+            ValueType::Reference(id) => match tried.definition(id) {
+                Some(TypeDefinition::Access { target, .. }) => *target,
+                _ => return None,
+            },
+            ty => ty,
+        };
+        match ty {
+            ValueType::Aggregate(id)
+                if matches!(tried.definition(id), Some(TypeDefinition::Interface { .. })) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    };
+    // The interface each function is a method of, called or
+    // implementing.
+    let mut methods: HashMap<&str, TypeId> = HashMap::new();
+    for (at, definition) in tried.types.iter().enumerate() {
+        if let TypeDefinition::Interface { methods: of, .. } = definition {
+            for method in of {
+                methods.insert(&method.function, TypeId(at as u32));
+            }
+        }
+    }
+    for implementation in &tried.implementations {
+        for function in &implementation.functions {
+            methods.insert(function, implementation.interface);
+        }
+    }
+    let used = |name: &str, parameters: &[crate::Parameter], returns: ValueType, body| {
+        let mut of: BTreeSet<TypeId> = BTreeSet::new();
+        of.extend(methods.get(name));
+        of.extend(parameters.iter().filter_map(|p| interface(p.value_type)));
+        of.extend(interface(returns));
+        crate::names::each_statement(body, &mut |statement| {
+            if let crate::Statement::Let {
+                value_type: Some(ty),
+                ..
+            } = statement
+            {
+                of.extend(interface(*ty));
+            }
+            for expression in crate::names::expressions(statement) {
+                crate::names::each(expression, &mut |part| match &part.kind {
+                    K::Borrow { value_type, .. } => of.extend(interface(*value_type)),
+                    K::Call { function, .. } => of.extend(methods.get(function.as_str())),
+                    _ => {}
+                });
+            }
+        });
+        of
+    };
+    let mut found: BTreeSet<TypeId> = BTreeSet::new();
+    for fault in faults {
+        let of = match *fault {
+            CheckedIn::Type(id) => interface(ValueType::Aggregate(id))
+                .or_else(|| interface(ValueType::Reference(id)))
+                .into_iter()
+                .collect(),
+            CheckedIn::Implementation(of) => BTreeSet::from([of]),
+            CheckedIn::Function(at) => {
+                let f = &tried.functions[at];
+                used(&f.name, &f.parameters, f.return_type, &f.body)
+            }
+            CheckedIn::Body => used("", &[], ValueType::Unit, &tried.body),
+            CheckedIn::Elsewhere => BTreeSet::new(),
+        };
+        if of.is_empty() {
+            return None;
+        }
+        found.extend(of);
+    }
+    Some(found)
+}
+
+/// `claims` with nothing stated of the interfaces `interfaces`, of the
+/// records that implement them, or of the methods written out for
+/// either.
+fn leaving(claims: &Claims, interfaces: &BTreeSet<TypeId>) -> Claims {
+    let mut left = claims.clone();
+    left.tagged
+        .retain(|_, stated| !interfaces.contains(&stated.interface));
+    left.dispatchers.retain(|_, stated| {
+        !interfaces.contains(&stated.of)
+            && claims
+                .tagged
+                .get(&stated.of)
+                .is_none_or(|record| !interfaces.contains(&record.interface))
+    });
+    left
+}
+
+/// What [`infer`] gives where interfaces are not made for the values
+/// `declined`: `program` inferred with nothing stated of the interfaces
+/// those name, their records and the methods written out for them, and
+/// each value reported with its reason. Where they name no interface
+/// that anything is stated of, none is made.
+fn without(
+    program: &mut Program,
+    claims: &Claims,
+    declined: Vec<Declined>,
+    attributing: bool,
+) -> Vec<Fallback> {
+    let declined = Declined::merged(declined);
+    let interfaces: BTreeSet<TypeId> = declined
+        .iter()
+        .flat_map(|one| one.interfaces.iter().copied())
+        .collect();
+    let mut left = leaving(claims, &interfaces);
+    if left.tagged.len() == claims.tagged.len()
+        && left.dispatchers.len() == claims.dispatchers.len()
+    {
+        left.tagged.clear();
+        left.dispatchers.clear();
+    }
+    let mut fallbacks = inferred(program, &left, attributing);
+    fallbacks.extend(declined.into_iter().map(|one| one.fallback));
+    fallbacks
 }
 
 /// The functions that return whenever they are called: those with no
@@ -1240,16 +1884,21 @@ fn following<'a>(body: &'a [crate::Statement], name: &str) -> Option<&'a [crate:
 }
 
 /// The evidence against `candidate` being a reference, when there is some.
+#[allow(clippy::too_many_arguments)]
 fn refuted(
     program: &Program,
+    offsets: &Offsets,
     candidates: &[Candidate],
     parameters: &Parameters,
     shared: &[BTreeSet<String>],
+    fell: &HashMap<usize, HashSet<String>>,
     giving: &HashMap<String, ValueType>,
-    claims: &Claims,
+    dispatch: &Dispatch,
     candidate: &Candidate,
 ) -> Option<FallbackReason> {
+    let claims = dispatch.claims;
     let target = candidate.target?;
+    let within = &program.functions[candidate.function].name;
     if let CandidateKind::Owner { giver: Some(giver) } = &candidate.kind
         && giving.get(giver) != Some(&target)
     {
@@ -1260,10 +1909,11 @@ fn refuted(
         if shared[candidate.function].contains(root) {
             return Some(FallbackReason::SharedVariable);
         }
-        let sibling_fell = candidates
-            .iter()
-            .any(|c| c.function == candidate.function && c.root() == Some(root) && !c.live());
-        if sibling_fell {
+        // Another address of the variable fell.
+        if fell
+            .get(&candidate.function)
+            .is_some_and(|roots| roots.contains(root))
+        {
             return Some(FallbackReason::SharedVariable);
         }
     }
@@ -1277,31 +1927,37 @@ fn refuted(
         _ if candidate.several => Some(target),
         _ => None,
     };
-    let size = program.layout(target).map_or(0, |layout| layout.size);
+    let size = offsets.size(program, target).unwrap_or(0);
     for pointer_use in &candidate.uses {
         match pointer_use {
             // Of a run, a constant number of bytes on is in the element
             // that many sizes on.
             PointerUse::Read { offset, value_type } if parameter_of_run => {
-                if size == 0 || resolve(program, target, *offset % size, *value_type).is_none() {
+                if size == 0
+                    || resolve(program, offsets, target, *offset % size, *value_type).is_none()
+                {
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
             PointerUse::Write { offset, value_type } if parameter_of_run => {
                 let found = value_type
                     .filter(|_| size > 0)
-                    .and_then(|ty| resolve(program, target, *offset % size, ty));
+                    .and_then(|ty| resolve(program, offsets, target, *offset % size, ty));
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
+            // A method written out reads which record it was given.
+            PointerUse::Read { offset, value_type }
+                if dispatch.reads_tag(within, target, *offset, *value_type) => {}
             PointerUse::Read { offset, value_type } => {
-                if resolve(program, target, *offset, *value_type).is_none() {
+                if resolve(program, offsets, target, *offset, *value_type).is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
             PointerUse::Write { offset, value_type } => {
-                let found = value_type.and_then(|ty| resolve(program, target, *offset, ty));
+                let found =
+                    value_type.and_then(|ty| resolve(program, offsets, target, *offset, ty));
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
@@ -1311,8 +1967,9 @@ fn refuted(
                 offset,
                 value_type,
             } => {
-                let found =
-                    element.and_then(|of| element_part(program, of, *scale, *offset, *value_type));
+                let found = element.and_then(|of| {
+                    element_part(program, offsets, of, *scale, *offset, *value_type)
+                });
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
@@ -1323,16 +1980,14 @@ fn refuted(
                 value_type,
             } => {
                 let found = element.zip(*value_type).and_then(|(of, value_type)| {
-                    element_part(program, of, *scale, *offset, value_type)
+                    element_part(program, offsets, of, *scale, *offset, value_type)
                 });
                 if found.is_none() {
                     return Some(FallbackReason::OutsideTarget);
                 }
             }
             PointerUse::Walked { scale, offset } => {
-                let size = element
-                    .and_then(|of| program.layout(of))
-                    .map(|layout| layout.size);
+                let size = element.and_then(|of| offsets.size(program, of));
                 if size != Some(*scale) || *offset >= *scale {
                     return Some(FallbackReason::OutsideTarget);
                 }
@@ -1393,7 +2048,11 @@ fn refuted(
                 let part = candidates[to]
                     .target
                     .filter(|_| candidates[to].live())
-                    .and_then(|ty| resolve(program, target, *offset, ty));
+                    .filter(|ty| {
+                        resolve(program, offsets, target, *offset, *ty).is_some()
+                            || *offset == 0
+                                && dispatch.converts(within, callee, *index, target, *ty)
+                    });
                 // The address of a variable may be lent, as an address, to
                 // a parameter that does not keep it.
                 let lent = local.is_some() && !candidates[to].leaks;
@@ -1461,14 +2120,15 @@ fn run(program: &mut Program, element: ValueType, terminated: bool, utf8: bool) 
 /// moves by `scale` bytes: the size of an element.
 fn element_part(
     program: &Program,
+    offsets: &Offsets,
     element: ValueType,
     scale: u64,
     offset: u64,
     wanted: ValueType,
 ) -> Option<Vec<Projection>> {
-    let size = program.layout(element)?.size;
+    let size = offsets.size(program, element)?;
     (size == scale && offset < size)
-        .then(|| resolve(program, element, offset, wanted))
+        .then(|| resolve(program, offsets, element, offset, wanted))
         .flatten()
 }
 
@@ -1495,6 +2155,7 @@ fn access(program: &mut Program, target: ValueType, hold: Hold, nullable: bool) 
 /// not one such part.
 pub(crate) fn resolve(
     program: &Program,
+    offsets: &Offsets,
     from: ValueType,
     offset: u64,
     wanted: ValueType,
@@ -1515,22 +2176,14 @@ pub(crate) fn resolve(
                 overlapping: false,
                 ..
             } => {
-                let mut found = None;
-                for field in fields {
-                    let (start, field_type) = program.field_offset(id, &field.name)?;
-                    let size = program.layout(field_type)?.size;
-                    if offset >= start && offset - start < size {
-                        found = Some((field.name.clone(), start, field_type));
-                        break;
-                    }
-                }
-                let (name, start, field_type) = found?;
-                path.push(Projection::Field(name));
+                let (at, start) = offsets.field_at(program, id, offset)?;
+                let field = &fields[at];
+                path.push(Projection::Field(field.name.clone()));
                 offset -= start;
-                ty = field_type;
+                ty = field.value_type;
             }
             TypeDefinition::Array { element, length } => {
-                let size = program.layout(*element)?.size;
+                let size = offsets.size(program, *element)?;
                 if size == 0 {
                     return None;
                 }
@@ -1558,6 +2211,7 @@ pub(crate) fn resolve(
 /// through fields of records and elements of arrays.
 pub(crate) fn place_type(
     program: &Program,
+    offsets: &Offsets,
     root: ValueType,
     path: &[Projection],
 ) -> Option<ValueType> {
@@ -1567,8 +2221,8 @@ pub(crate) fn place_type(
             return None;
         };
         ty = match (program.definition(id)?, step) {
-            (TypeDefinition::Record { fields, .. }, Projection::Field(name)) => {
-                fields.iter().find(|f| f.name == *name)?.value_type
+            (TypeDefinition::Record { .. }, Projection::Field(name)) => {
+                offsets.field_type(program, id, name)?
             }
             (TypeDefinition::Array { element, .. }, Projection::Index(_)) => *element,
             _ => return None,
@@ -1614,16 +2268,21 @@ pub(crate) fn may_overlap(program: &Program, a: ValueType, b: ValueType) -> bool
 
 /// Whether every constant index of `path`, from a value of type `root`,
 /// is of an element its array has.
-pub(crate) fn within(program: &Program, root: ValueType, path: &[Projection]) -> bool {
+pub(crate) fn within(
+    program: &Program,
+    offsets: &Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> bool {
     let mut ty = root;
     for step in path {
         let ValueType::Aggregate(id) = ty else {
             return false;
         };
         ty = match (program.definition(id), step) {
-            (Some(TypeDefinition::Record { fields, .. }), Projection::Field(name)) => {
-                match fields.iter().find(|f| f.name == *name) {
-                    Some(field) => field.value_type,
+            (Some(TypeDefinition::Record { .. }), Projection::Field(name)) => {
+                match offsets.field_type(program, id, name) {
+                    Some(field) => field,
                     None => return false,
                 }
             }
@@ -1657,26 +2316,24 @@ pub(crate) fn reordered(order: Option<uast_core::ByteOrder>) -> bool {
 
 /// Whether `path`, from a value of type `root`, takes a field of a record
 /// whose fields overlap.
-pub(crate) fn overlaps(program: &Program, root: ValueType, path: &[Projection]) -> bool {
+pub(crate) fn overlaps(
+    program: &Program,
+    offsets: &Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> bool {
     let mut ty = root;
     for step in path {
         let ValueType::Aggregate(id) = ty else {
             return false;
         };
         ty = match (program.definition(id), step) {
-            (
-                Some(TypeDefinition::Record {
-                    fields,
-                    overlapping,
-                    ..
-                }),
-                Projection::Field(name),
-            ) => {
+            (Some(TypeDefinition::Record { overlapping, .. }), Projection::Field(name)) => {
                 if *overlapping {
                     return true;
                 }
-                match fields.iter().find(|f| f.name == *name) {
-                    Some(field) => field.value_type,
+                match offsets.field_type(program, id, name) {
+                    Some(field) => field,
                     None => return false,
                 }
             }
@@ -1689,7 +2346,12 @@ pub(crate) fn overlaps(program: &Program, root: ValueType, path: &[Projection]) 
 
 /// How many bytes into a value of type `root` the part `path` reaches
 /// starts, for a path of fields and constant indices.
-pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection]) -> Option<u64> {
+pub(crate) fn offset_of(
+    program: &Program,
+    offsets: &Offsets,
+    root: ValueType,
+    path: &[Projection],
+) -> Option<u64> {
     let mut ty = root;
     let mut offset = 0u64;
     for step in path {
@@ -1698,7 +2360,7 @@ pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection])
         };
         match (program.definition(id)?, step) {
             (TypeDefinition::Record { .. }, Projection::Field(name)) => {
-                let (at, field_type) = program.field_offset(id, name)?;
+                let (at, field_type) = offsets.field_named(program, id, name)?;
                 offset = offset.checked_add(at)?;
                 ty = field_type;
             }
@@ -1707,7 +2369,7 @@ pub(crate) fn offset_of(program: &Program, root: ValueType, path: &[Projection])
                     return None;
                 };
                 let index: u64 = value.parse().ok()?;
-                let size = program.layout(*element)?.size;
+                let size = offsets.size(program, *element)?;
                 offset = offset.checked_add(index.checked_mul(size)?)?;
                 ty = *element;
             }

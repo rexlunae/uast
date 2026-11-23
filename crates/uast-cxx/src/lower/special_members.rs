@@ -453,7 +453,13 @@ impl<'p, 's> Body<'p, 's> {
         let constant = !moving && body.copies_from_const(def, true);
         let to = body.direct_base_places(def, name(THIS), at)?;
         let from = body.direct_base_places(def, name(THAT), at)?;
+        // A base stated as an interface has nothing but the tag, which
+        // the object assigned to keeps.
+        let implements = body.p.implements(def);
         for ((_, b, target), (_, _, source)) in to.into_iter().zip(from) {
+            if implements {
+                continue;
+            }
             let left = Operand::Object(Lvalue::Memory(target), b, Category::LValue);
             let from = body.source_type(b, constant);
             let right = Operand::Object(Lvalue::Memory(source), from, category);
@@ -484,9 +490,23 @@ impl<'p, 's> Body<'p, 's> {
                     if !trivial {
                         return Err(body.unsupported(at, "assigning an array of class objects"));
                     }
-                    let size = body.p.size_of(ty, at)?;
                     let (to, from) = (body.address(&target), body.address(&source));
-                    body.copy_bytes(to, from, size, at, &mut statements)?;
+                    // An array of objects of a class that implements an
+                    // interface, or that hold one, of a class kept as a
+                    // record, is assigned element by element, into what
+                    // each holds, each keeping its number, as a class
+                    // that holds one and is copied whole is.
+                    let held = match body.p.record(class) {
+                        Some(_) => body.p.part(ty).filter(|&t| body.p.holds_implementing(t)),
+                        None => None,
+                    };
+                    match held {
+                        Some(held) => body.copy_held(to, from, held, true, at, &mut statements)?,
+                        None => {
+                            let size = body.p.size_of(ty, at)?;
+                            body.copy_bytes(to, from, size, at, &mut statements)?;
+                        }
+                    }
                 }
                 _ if body.class_definition(ty).is_some() => {
                     let left = Operand::Object(target, ty, Category::LValue);

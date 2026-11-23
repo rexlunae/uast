@@ -29,9 +29,108 @@ pub struct Program {
     /// its constructors and its finalizer.
     #[serde(default)]
     pub members: Vec<crate::Member>,
+    /// The records that implement an
+    /// [`Interface`](TypeDefinition::Interface), each with the function
+    /// that is each method for it.
+    #[serde(default)]
+    pub implementations: Vec<crate::Implementation>,
 }
 
 impl Program {
+    /// The interface `ty` is, with its methods.
+    pub fn interface(&self, ty: ValueType) -> Option<&[crate::InterfaceMethod]> {
+        match ty {
+            ValueType::Aggregate(id) => match self.definition(id)? {
+                TypeDefinition::Interface { methods, .. } => Some(methods),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The interface method called by the name `function`: its
+    /// interface, and where it is among the interface's methods.
+    pub fn interface_method(&self, function: &str) -> Option<(crate::TypeId, usize)> {
+        self.types.iter().enumerate().find_map(|(id, definition)| {
+            let TypeDefinition::Interface { methods, .. } = definition else {
+                return None;
+            };
+            let at = methods.iter().position(|m| m.function == function)?;
+            Some((crate::TypeId(id as u32), at))
+        })
+    }
+
+    /// Each interface method by the name it is called by: its interface,
+    /// and where it is among the interface's methods
+    /// ([`interface_method`](Self::interface_method) of every name, read
+    /// once).
+    pub fn interface_methods(&self) -> HashMap<&str, (crate::TypeId, usize)> {
+        let mut methods = HashMap::new();
+        for (id, definition) in self.types.iter().enumerate() {
+            if let TypeDefinition::Interface { methods: of, .. } = definition {
+                for (at, method) in of.iter().enumerate() {
+                    methods
+                        .entry(method.function.as_str())
+                        .or_insert((crate::TypeId(id as u32), at));
+                }
+            }
+        }
+        methods
+    }
+
+    /// Where each implementation is among the program's, by its
+    /// interface and its record
+    /// ([`implementation`](Self::implementation) of every pair, read
+    /// once).
+    pub fn implementation_index(&self) -> HashMap<(crate::TypeId, crate::TypeId), usize> {
+        let mut index = HashMap::new();
+        for (at, implementation) in self.implementations.iter().enumerate() {
+            index
+                .entry((implementation.interface, implementation.of))
+                .or_insert(at);
+        }
+        index
+    }
+
+    /// The implementation of the interface `interface` for the record
+    /// `of`, and where it is among the program's implementations.
+    pub fn implementation(
+        &self,
+        interface: crate::TypeId,
+        of: crate::TypeId,
+    ) -> Option<(usize, &crate::Implementation)> {
+        self.implementations
+            .iter()
+            .enumerate()
+            .find(|(_, i)| i.interface == interface && i.of == of)
+    }
+
+    /// What a call of each name gives: each function's, declaration's
+    /// and interface method's return type. A `Let` with no type stated
+    /// binds what its call gives.
+    pub fn returns(&self) -> HashMap<String, ValueType> {
+        let mut returns: HashMap<String, ValueType> = self
+            .functions
+            .iter()
+            .map(|f| (f.name.clone(), f.return_type))
+            .chain(
+                self.declarations
+                    .iter()
+                    .map(|d| (d.name.clone(), d.return_type)),
+            )
+            .collect();
+        for definition in &self.types {
+            if let TypeDefinition::Interface { methods, .. } = definition {
+                for method in methods {
+                    returns
+                        .entry(method.function.clone())
+                        .or_insert(method.return_type);
+                }
+            }
+        }
+        returns
+    }
+
     /// The finalizer of the record `of`, when it has one.
     pub fn finalizer(&self, of: crate::TypeId) -> Option<&crate::Member> {
         self.members
@@ -91,13 +190,19 @@ impl Program {
     /// are not 8, 16, 32, 64 or 128) or one defined in terms of itself.
     ///
     /// A `Fixed` integer takes its bytes and is aligned to them; a `Boolean` takes
-    /// one byte; a `Pointer` and a `Float` take eight. A record puts each field at the
+    /// one byte; a `Pointer` and a `Float` take eight. A reference to an access
+    /// takes eight, the address of what it reaches; one to an interface sixteen,
+    /// aligned to eight: that address, and beside it which implementation the
+    /// value was lent as, as Rust's `&dyn` is. A record puts each field at the
     /// next multiple of its alignment, or every field at 0 when it overlaps, and is
     /// aligned to its most aligned field, its size rounded up to that alignment. An
     /// array is its elements end to end, aligned as one element. This is the C
-    /// layout of the LP64 targets, and Rust's `#[repr(C)]`.
+    /// layout of the LP64 targets, and Rust's `#[repr(C)]`. A record or an
+    /// array is laid out by a walk that keeps what it is laying out on the
+    /// heap, each once ([`Layouts`](crate::layouts::Layouts)), so a record
+    /// nested in many others takes no more of the stack than one alone.
     pub fn layout(&self, ty: ValueType) -> Option<Layout> {
-        self.layout_within(ty, self.types.len())
+        crate::layouts::Layouts::default().layout(self, ty)
     }
 
     /// The offset in bytes of `field` within record `id`, and its type.
@@ -126,9 +231,36 @@ impl Program {
         None
     }
 
-    /// The layout of `ty`, following at most `depth` type definitions, so a type
-    /// that contains itself has none.
-    fn layout_within(&self, ty: ValueType, depth: usize) -> Option<Layout> {
+    /// The offset in bytes of each field of record `id`, in order, and its
+    /// type: [`Program::field_offset`] of each, found in one walk of the
+    /// fields.
+    pub fn field_offsets(&self, id: TypeId) -> Option<Vec<(u64, ValueType)>> {
+        let TypeDefinition::Record {
+            fields,
+            overlapping,
+            ..
+        } = self.definition(id)?
+        else {
+            return None;
+        };
+        let mut offset = 0u64;
+        let mut offsets = Vec::with_capacity(fields.len());
+        for f in fields {
+            let layout = self.layout(f.value_type)?;
+            if *overlapping {
+                offsets.push((0, f.value_type));
+                continue;
+            }
+            offset = offset.checked_next_multiple_of(layout.align)?;
+            offsets.push((offset, f.value_type));
+            offset = offset.checked_add(layout.size)?;
+        }
+        Some(offsets)
+    }
+
+    /// The layout of `ty` where it is no record or array, which are laid
+    /// out from their parts ([`Program::layout`]): none for those.
+    pub(crate) fn unit_layout(&self, ty: ValueType) -> Option<Layout> {
         let scalar = |size| Some(Layout { size, align: size });
         match ty {
             ValueType::Fixed { bits, .. } => match bits {
@@ -150,8 +282,12 @@ impl Program {
             ValueType::Float32 => scalar(4),
             ValueType::Pointer | ValueType::Float => scalar(8),
             // A reference to an access is held as the address of what it
-            // reaches.
+            // reaches; one to an interface with which implementation the
+            // value was lent as beside it, which no address has room for.
             ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Access { target, .. } if self.interface(*target).is_some() => {
+                    Some(Layout { size: 16, align: 8 })
+                }
                 TypeDefinition::Access { .. } => scalar(8),
                 _ => None,
             },
@@ -159,47 +295,8 @@ impl Program {
             | ValueType::Integer
             | ValueType::String
             | ValueType::Bytes
-            | ValueType::Dynamic => None,
-            ValueType::Aggregate(id) => {
-                let depth = depth.checked_sub(1)?;
-                match self.definition(id)? {
-                    TypeDefinition::Array { element, length } => {
-                        let element = self.layout_within(*element, depth)?;
-                        Some(Layout {
-                            size: element.size.checked_mul(*length)?,
-                            align: element.align,
-                        })
-                    }
-                    TypeDefinition::Record {
-                        fields,
-                        overlapping,
-                        ..
-                    } => {
-                        let mut size = 0u64;
-                        let mut align = 1u64;
-                        for field in fields {
-                            let layout = self.layout_within(field.value_type, depth)?;
-                            align = align.max(layout.align);
-                            if *overlapping {
-                                size = size.max(layout.size);
-                            } else {
-                                size = size
-                                    .checked_next_multiple_of(layout.align)?
-                                    .checked_add(layout.size)?;
-                            }
-                        }
-                        Some(Layout {
-                            size: size.checked_next_multiple_of(align)?,
-                            align,
-                        })
-                    }
-                    TypeDefinition::Object { .. }
-                    | TypeDefinition::List { .. }
-                    | TypeDefinition::Access { .. }
-                    // How many elements a run has is not in its type.
-                    | TypeDefinition::Run { .. } => None,
-                }
-            }
+            | ValueType::Dynamic
+            | ValueType::Aggregate(_) => None,
         }
     }
 
@@ -252,6 +349,15 @@ impl Program {
     /// twice, or leaves a binding's type unstated, keeps its types.
     pub fn infer_types(&mut self) {
         crate::retyper::Retyper::program(self);
+    }
+
+    /// How many times, on this thread, [`infer_references`](Self::infer_references)
+    /// has made the references of a program and checked it: once for
+    /// each program, once more where fields were made owners that the
+    /// uses or the check refute, and once more where interfaces stated
+    /// are not made. Its cost is a number of these.
+    pub fn inferences() -> usize {
+        crate::references::inferences()
     }
 
     /// Makes references of the pointers the program uses as references to
@@ -343,16 +449,7 @@ impl Program {
     }
 
     fn simplify_bodies(&mut self) {
-        let returns: HashMap<String, ValueType> = self
-            .functions
-            .iter()
-            .map(|f| (f.name.clone(), f.return_type))
-            .chain(
-                self.declarations
-                    .iter()
-                    .map(|d| (d.name.clone(), d.return_type)),
-            )
-            .collect();
+        let returns = self.returns();
         let globals: std::collections::HashSet<&str> =
             self.globals.iter().map(|g| g.name.as_str()).collect();
         // What makes a value with a finalizer binds a variable whose end

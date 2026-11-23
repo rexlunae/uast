@@ -272,7 +272,7 @@ impl Body<'_, '_> {
                 None => behaving_offset + part,
                 Some(v) => self.virtual_base_offset(complete, v, at)? + part,
             };
-            self.p.tags.push(Tag {
+            self.p.push_tag(Tag {
                 unit,
                 complete,
                 offset,

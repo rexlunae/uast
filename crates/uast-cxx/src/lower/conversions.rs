@@ -40,7 +40,7 @@ pub(crate) fn constant(i: i128, vt: ValueType, at: usize) -> Result<Expression> 
 
 /// The integer type an address converts to and from.
 /// What a `bool` is in memory: a byte.
-const BOOL_BYTE: ValueType = ValueType::Fixed {
+pub(crate) const BOOL_BYTE: ValueType = ValueType::Fixed {
     bits: 8,
     signedness: Signedness::Unsigned,
 };
@@ -101,7 +101,7 @@ pub(crate) fn address_of_binding(binding: &str) -> Expression {
 }
 
 /// The byte order a load or store of `vt` states.
-fn order(vt: ValueType) -> Option<ByteOrder> {
+pub(crate) fn order(vt: ValueType) -> Option<ByteOrder> {
     match vt {
         ValueType::Boolean => None,
         ValueType::Fixed { bits: 8, .. } => None,

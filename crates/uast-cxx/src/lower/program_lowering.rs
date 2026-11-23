@@ -1,14 +1,22 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use uast_core::Span;
-use uast_semantic::{Program, Signedness, TypeDefinition, ValueType};
+use uast_semantic::{Program, Signedness, ValueType};
 
 use super::initial::Initial;
 use super::{Body, FunctionKey, LowerError, Lowered, Pending, PendingKind};
 use crate::sema::{Builtin, EntityId, EntityKind, Env, Sema, Type, TypeId};
 
 type Result<T> = std::result::Result<T, LowerError>;
+
+/// Classes a lowering found it cannot lower as records, each by its
+/// unit and definition and with why, shared with the lowering's caller.
+pub(crate) type Declining = std::rc::Rc<std::cell::RefCell<Vec<((usize, EntityId), String)>>>;
+
+/// The fields of a record, each by its name, with its offset in bytes
+/// and its type, in order.
+pub(crate) type RecordFields = Rc<[(String, u64, ValueType)]>;
 
 /// The program being lowered: the functions lowered so far, those called
 /// and still to lower, and the types and globals they use.
@@ -35,8 +43,9 @@ pub(crate) struct ProgramLowering<'s> {
     functions: HashMap<FunctionKey, String>,
     /// Functions named and not yet lowered.
     queue: Vec<Pending>,
-    /// The array of bytes a class object or array of each size is held in.
-    bytes: HashMap<u64, uast_semantic::TypeId>,
+    /// The program's arrays, by element and length: among them the array
+    /// of bytes a class object or array of each size is held in.
+    pub(crate) arrays: HashMap<(ValueType, u64), uast_semantic::TypeId>,
     /// The global holding each variable at namespace scope or static
     /// member, by its unit and declaration.
     globals: HashMap<(usize, EntityId), String>,
@@ -56,6 +65,11 @@ pub(crate) struct ProgramLowering<'s> {
     names: HashSet<String>,
     /// What each tag an object holds says of its part, by tag less one.
     pub(crate) tags: Vec<super::tag::Tag>,
+    /// The number of the tag each part of a complete object holds where
+    /// the object's class is the one that behaves, by unit, class and the
+    /// part's offset: the first such in `tags`, found without reading the
+    /// others.
+    pub(crate) whole_tags: HashMap<(usize, EntityId, u64), u64>,
     /// The first tag of the parts of each class with virtual bases as a
     /// subobject of a complete object, by unit, the complete object's
     /// class, the subobject's offset and its class.
@@ -68,6 +82,9 @@ pub(crate) struct ProgramLowering<'s> {
     /// The virtual functions called, by unit, whether the call deletes,
     /// and the name of each one's dispatcher.
     pub(crate) dispatchers: Vec<(usize, EntityId, bool, String)>,
+    /// Where each of `dispatchers` is, by its unit, function and
+    /// whether it deletes.
+    pub(crate) dispatcher_at: HashMap<(usize, EntityId, bool), usize>,
     /// The definitions, with their template arguments spelled, whose
     /// `auto` results are being deduced.
     pub(crate) deducing: Vec<(EntityId, String)>,
@@ -88,6 +105,49 @@ pub(crate) struct ProgramLowering<'s> {
     /// The record each class is held as where classes are kept, by its
     /// unit and definition: none for a class that is not plain.
     pub(crate) records: HashMap<(usize, EntityId), Option<ValueType>>,
+    /// The interface each class is stated as where classes are kept, by
+    /// its unit and definition: none for a class that is not one.
+    pub(crate) interfaces: HashMap<(usize, EntityId), Option<ValueType>>,
+    /// The classes not kept as records, though they could be, by unit
+    /// and definition: those a lowering with them kept found it could
+    /// not lower so ([`declining`](Self::declining)).
+    pub(crate) unkept: HashSet<(usize, EntityId)>,
+    /// The classes kept as records that this lowering found it cannot
+    /// lower so, by unit and definition, each with why: shared with
+    /// the caller, which reads it however the lowering ends and lowers
+    /// again with them not kept.
+    pub(crate) declining: Declining,
+    /// The classes this lowering keeps as records, by unit and
+    /// definition: shared with the caller, which reads those of the
+    /// first lowering, where no class is left as bytes for another.
+    pub(crate) kept: Rc<std::cell::RefCell<HashSet<(usize, EntityId)>>>,
+    /// The classes the first lowering kept as records
+    /// ([`kept`](Self::kept)): those that could be kept.
+    pub(crate) first_kept: Rc<HashSet<(usize, EntityId)>>,
+    /// The classes kept as records in the first lowering that this one
+    /// leaves as bytes because they hold, in a member or an array, a
+    /// class left as bytes, each with why: shared with the caller.
+    pub(crate) holding_bytes: Declining,
+    /// The names of the program's records and interfaces.
+    pub(crate) type_names: HashSet<String>,
+    /// For each spelling of a class as an identifier, the number put
+    /// after it in the last name given a record or interface spelled
+    /// so (1 for the spelling alone).
+    pub(crate) type_numbers: HashMap<String, usize>,
+    /// The classes kept as records that implement an interface: each
+    /// by its unit and definition, with its record, the interface and
+    /// the field its tag is in.
+    pub(crate) implementing: BTreeMap<(usize, EntityId), super::implementing::Implementing>,
+    /// The fields of each record an object is copied as field by field,
+    /// each with its offset and type, found once for every copy.
+    pub(crate) record_fields: HashMap<uast_semantic::TypeId, RecordFields>,
+    /// The class each record that implements an interface is kept for,
+    /// by the record: [`implementing`](Self::implementing) read the
+    /// other way.
+    pub(crate) implemented: HashMap<uast_semantic::TypeId, EntityId>,
+    /// Whether a value of each record or array is or holds a record
+    /// that implements an interface, found once for each.
+    pub(crate) holding: HashMap<uast_semantic::TypeId, bool>,
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
@@ -108,23 +168,37 @@ impl<'s> ProgramLowering<'s> {
             program: Program::default(),
             functions: HashMap::new(),
             queue: vec![],
-            bytes: HashMap::new(),
+            arrays: HashMap::new(),
             globals: HashMap::new(),
             specialization_globals: HashMap::new(),
             specialization_patterns: HashMap::new(),
             initializers: vec![],
             names: HashSet::new(),
             tags: vec![],
+            whole_tags: HashMap::new(),
             contexts: HashMap::new(),
             virtual_base_functions: vec![],
             subobject_function: None,
             dispatchers: vec![],
+            dispatcher_at: HashMap::new(),
             deducing: vec![],
             deduced: None,
             unevaluated: HashMap::new(),
             uncaptured_this: HashMap::new(),
             typed: false,
             records: HashMap::new(),
+            interfaces: HashMap::new(),
+            unkept: HashSet::new(),
+            declining: Default::default(),
+            kept: Default::default(),
+            first_kept: Default::default(),
+            holding_bytes: Default::default(),
+            type_names: HashSet::new(),
+            type_numbers: HashMap::new(),
+            implementing: BTreeMap::new(),
+            record_fields: HashMap::new(),
+            implemented: HashMap::new(),
+            holding: HashMap::new(),
             function_names: HashMap::new(),
         }
     }
@@ -177,6 +251,7 @@ impl<'s> ProgramLowering<'s> {
             let known = (self.tags.len(), self.dispatchers.len());
             let made = Body::dispatchers(&mut self)?;
             if self.queue.is_empty() && known == (self.tags.len(), self.dispatchers.len()) {
+                self.state_dispatch(&made);
                 self.program.functions.extend(made);
                 let found = Body::virtual_base_functions(&mut self)?;
                 self.program.functions.extend(found);
@@ -184,9 +259,13 @@ impl<'s> ProgramLowering<'s> {
             }
         }
         let entry = self.run_initializers_first(&name);
+        // A variable was named before every function there would be was
+        // known: one that has the name of something called gets its own.
+        self.program.name_variables_apart();
         Ok(Lowered {
             program: self.program,
             entry,
+            declined: vec![],
         })
     }
 
@@ -547,21 +626,11 @@ impl<'s> ProgramLowering<'s> {
             return Ok(record);
         }
         let size = self.size_of(t, at)?.max(1);
-        let id = match self.bytes.get(&size) {
-            Some(id) => *id,
-            None => {
-                let id = uast_semantic::TypeId(self.program.types.len() as u32);
-                self.program.types.push(TypeDefinition::Array {
-                    element: ValueType::Fixed {
-                        bits: 8,
-                        signedness: Signedness::Unsigned,
-                    },
-                    length: size,
-                });
-                self.bytes.insert(size, id);
-                id
-            }
+        let byte = ValueType::Fixed {
+            bits: 8,
+            signedness: Signedness::Unsigned,
         };
+        let id = self.array(byte, size);
         Ok(ValueType::Aggregate(id))
     }
 

@@ -5,4 +5,10 @@ use uast_semantic::Program;
 pub struct Lowered {
     pub program: Program,
     pub entry: String,
+    /// With classes kept ([`lower_classes`](super::lower_classes)), each
+    /// class that could be kept as a record and was left as bytes, and
+    /// why: one sentence that names it. Those left so for themselves come
+    /// first, then each left so because it holds one of them, or one of
+    /// these, in a member or an array.
+    pub declined: Vec<String>,
 }

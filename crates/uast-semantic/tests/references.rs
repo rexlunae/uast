@@ -1800,3 +1800,440 @@ fn text_is_utf8_unless_it_is_stated_to_be_bytes() {
     }
     assert_eq!(fallbacks.len(), 3);
 }
+
+/// What a program with its references made that does not check gives
+/// up is named, with why: the whole inference, an interface left written
+/// out, or a field left an address where it would have owned what it
+/// holds.
+#[test]
+fn what_a_failed_check_gives_up_is_named() {
+    let text = |function: &str, name: &str, reason| {
+        Fallback {
+            function: function.into(),
+            name: name.into(),
+            reason,
+        }
+        .to_string()
+    };
+    assert_eq!(
+        text("", "", FallbackReason::Unchecked),
+        "nothing is changed: the program with references did not pass its check"
+    );
+    assert_eq!(
+        text("", "Shape", FallbackReason::InterfaceUnchecked),
+        "`Shape` stays written out as the functions that find a record by its number: \
+         the program with the interface made did not pass its check"
+    );
+    assert_eq!(
+        text("buf", "data", FallbackReason::OwnerUnchecked),
+        "`data` in `buf` stays an address: the program with the field an owner did not \
+         pass its check"
+    );
+}
+
+/// [`Program::bind_addresses`] takes time near linear in the program:
+/// the names no variable may have, those of the globals and of the
+/// functions, are gathered once and not for each function. With 750
+/// and with 3000 functions that each take an address where they use it,
+/// binding four times as many takes less than eight times as long,
+/// where gathering the names for each function would take sixteen; and
+/// the name each address is bound to is still that of no function. Each
+/// size is timed as the least of five runs, the two sizes in turn, as a
+/// pause of the machine lengthens a run and never shortens one.
+#[test]
+fn binding_addresses_takes_time_near_linear_in_the_functions() {
+    let program = |count: usize| {
+        let mut functions = vec![
+            function("use_it", &[("p", POINTER)], ValueType::Unit, vec![]),
+            function("at__1", &[], ValueType::Unit, vec![]),
+        ];
+        for i in 0..count {
+            functions.push(function(
+                &format!("f{i}"),
+                &[],
+                ValueType::Unit,
+                vec![
+                    bind("x", I32, int(0, 32)),
+                    evaluate(call("use_it", vec![address("x")])),
+                ],
+            ));
+        }
+        let program = Program {
+            functions,
+            ..Program::default()
+        };
+        program.check().expect("checks");
+        program
+    };
+    let binding = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        program.bind_addresses();
+        let took = started.elapsed();
+        program.check().expect("checks with the addresses bound");
+        assert!(
+            matches!(
+                &program.functions[2].body[1],
+                Statement::Let { name, .. } if name == "at__2"
+            ),
+            "{:?}",
+            program.functions[2].body
+        );
+        took
+    };
+    let (few, many) = (program(750), program(3000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(binding(&few));
+        least_many = least_many.min(binding(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "binding 3000 functions took {least_many:?}, 750 {least_few:?}"
+    );
+}
+
+/// A record of many fields, each read and written at its offset through
+/// a pointer to the record, is reached field by field in time near
+/// linear in its fields: where each field lies is found in one walk of
+/// the record's fields, kept for every part reached, and not walked to
+/// from the first field for each, nor each field before it walked to
+/// from the first again, and the checker finds each field by its name
+/// in one reading of the record's fields, not in a reading for each.
+/// With 500 and with 2000 fields, making the references of four times as
+/// many takes less than eight times as long, where a walk from the first
+/// field for each part reached would take sixteen, and one for each
+/// field before it sixty-four. Each size is timed as the least of three
+/// runs, the two sizes in turn.
+#[test]
+fn the_parts_of_a_record_of_many_fields_are_reached_in_time_near_linear_in_them() {
+    let wide = ValueType::Aggregate(TypeId(0));
+    let program = |count: usize| {
+        let at = |i: usize| add(name("p"), int(4 * i as i64, 64));
+        let mut fill = vec![];
+        for i in 0..count {
+            fill.push(store(
+                at(i),
+                add(load(I32, at(count - 1 - i)), int(i as i64, 32)),
+            ));
+        }
+        let mut program = Program {
+            types: vec![TypeDefinition::Record {
+                name: "wide".into(),
+                fields: (0..count)
+                    .map(|i| Field {
+                        name: format!("f{i}"),
+                        value_type: I32,
+                    })
+                    .collect(),
+                overlapping: false,
+                span: Span::EMPTY,
+            }],
+            functions: vec![
+                function("fill", &[("p", POINTER)], ValueType::Unit, fill),
+                function(
+                    "run",
+                    &[],
+                    ValueType::Unit,
+                    vec![
+                        bind("w", wide, e(ExpressionKind::Zero(wide))),
+                        evaluate(call("fill", vec![address("w")])),
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+        program
+            .claims
+            .targets
+            .insert("fill".into(), vec![Some(wide)]);
+        program.bind_addresses();
+        program.check().expect("checks");
+        program
+    };
+    let inferring = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = program.infer_references();
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert!(
+            matches!(
+                program.functions[0].parameters[0].value_type,
+                ValueType::Reference(_)
+            ),
+            "{:?}",
+            program.functions[0].parameters
+        );
+        program.check().expect("checks with references");
+        took
+    };
+    let (few, many) = (program(500), program(2000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "2000 fields took {least_many:?}, 500 {least_few:?}"
+    );
+}
+
+/// A parameter that reaches a run of records of many fields, each field
+/// of one read and written at its offset, reaches each in time near
+/// linear in the fields: the size of the record, which says which
+/// element an offset is in, is found once for the record and kept, not
+/// found by a walk of its fields for each part reached. With 1000 and
+/// with 4000 fields, making the references of four times as many takes
+/// less than eight times as long, where a walk for each part reached
+/// would take sixteen. Each size is timed as the least of three runs,
+/// the two sizes in turn.
+#[test]
+fn the_parts_of_a_run_of_records_of_many_fields_are_reached_in_time_near_linear_in_them() {
+    let wide = ValueType::Aggregate(TypeId(0));
+    let index = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Signed,
+    };
+    let program = |count: usize| {
+        let at = |i: usize| add(name("p"), int(4 * i as i64, 64));
+        let mut fill = vec![];
+        for i in 0..count {
+            fill.push(store(
+                at(i),
+                add(load(I32, at(count - 1 - i)), int(i as i64, 32)),
+            ));
+        }
+        // An element at an index that is not a constant: `p` reaches a
+        // run.
+        fill.push(store(
+            add(
+                name("p"),
+                binary(BinaryOp::Multiply, name("n"), int(4 * count as i64, 64)),
+            ),
+            int(0, 32),
+        ));
+        let mut program = Program {
+            types: vec![TypeDefinition::Record {
+                name: "wide".into(),
+                fields: (0..count)
+                    .map(|i| Field {
+                        name: format!("f{i}"),
+                        value_type: I32,
+                    })
+                    .collect(),
+                overlapping: false,
+                span: Span::EMPTY,
+            }],
+            functions: vec![
+                function(
+                    "fill",
+                    &[("p", POINTER), ("n", index)],
+                    ValueType::Unit,
+                    fill,
+                ),
+                function(
+                    "run",
+                    &[],
+                    ValueType::Unit,
+                    vec![
+                        bind("w", wide, e(ExpressionKind::Zero(wide))),
+                        evaluate(call("fill", vec![address("w"), int(0, 64)])),
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+        program
+            .claims
+            .targets
+            .insert("fill".into(), vec![Some(wide), None]);
+        program.bind_addresses();
+        program.check().expect("checks");
+        program
+    };
+    let inferring = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = program.infer_references();
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(run_of(&program, "fill", 0), Some((wide, true)));
+        program.check().expect("checks with references");
+        took
+    };
+    let (few, many) = (program(1000), program(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
+    );
+}
+
+/// A record of many fields that hold addresses, each written at its
+/// offset through a pointer to the record, and each set by its name in
+/// a variable of the record, is reached field by field in time near
+/// linear in its fields: the field a store or a set reaches is found in
+/// an index of the record's fields by its name, made once, not by a scan
+/// from the first field for each. With 1000 and with 4000 fields, making
+/// the references of four times as many takes less than eight times as
+/// long, where a scan for each would take sixteen. Each size is timed as
+/// the least of three runs, the two sizes in turn.
+#[test]
+fn the_fields_of_a_record_of_many_addresses_are_found_in_time_near_linear_in_them() {
+    let wide = ValueType::Aggregate(TypeId(0));
+    let program = |count: usize| {
+        let at = |i: usize| add(name("p"), int(8 * i as i64, 64));
+        let mut fill = vec![];
+        for i in 0..count {
+            fill.push(store(at(i), load(POINTER, at(count - 1 - i))));
+        }
+        let mut clear = vec![bind("v", wide, e(ExpressionKind::Zero(wide)))];
+        for i in 0..count {
+            clear.push(Statement::Set {
+                place: Place {
+                    root: "v".into(),
+                    path: vec![Projection::Field(format!("f{i}"))],
+                },
+                value: null(),
+                span: Span::EMPTY,
+            });
+        }
+        let mut program = Program {
+            types: vec![TypeDefinition::Record {
+                name: "wide".into(),
+                fields: (0..count)
+                    .map(|i| Field {
+                        name: format!("f{i}"),
+                        value_type: POINTER,
+                    })
+                    .collect(),
+                overlapping: false,
+                span: Span::EMPTY,
+            }],
+            functions: vec![
+                function("fill", &[("p", POINTER)], ValueType::Unit, fill),
+                function("clear", &[], ValueType::Unit, clear),
+                function(
+                    "run",
+                    &[],
+                    ValueType::Unit,
+                    vec![
+                        bind("w", wide, e(ExpressionKind::Zero(wide))),
+                        evaluate(call("fill", vec![address("w")])),
+                        evaluate(call("clear", vec![])),
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+        program
+            .claims
+            .targets
+            .insert("fill".into(), vec![Some(wide)]);
+        program.bind_addresses();
+        program.check().expect("checks");
+        program
+    };
+    let inferring = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = program.infer_references();
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert!(
+            matches!(
+                program.functions[0].parameters[0].value_type,
+                ValueType::Reference(_)
+            ),
+            "{:?}",
+            program.functions[0].parameters
+        );
+        program.check().expect("checks with references");
+        took
+    };
+    let (few, many) = (program(1000), program(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
+    );
+}
+
+/// A variable of a record of many fields, each lent as a reference by
+/// its name and read through it, is reached field by field in time near
+/// linear in its fields: the type of the part each borrow reaches, and
+/// whether it is within the variable and of fields that do not overlap,
+/// are found in an index of the record's fields by name, and whether
+/// another reference to the variable fell in one set of those that
+/// fell, not by a scan from the first field, or of every other, for
+/// each. With 1000 and with 4000 fields, making the references of four
+/// times as many takes less than eight times as long, where a scan for
+/// each would take sixteen. Each size is timed as the least of three
+/// runs, the two sizes in turn.
+#[test]
+fn the_fields_of_a_record_of_many_fields_lent_by_name_are_found_in_time_near_linear_in_them() {
+    let wide = ValueType::Aggregate(TypeId(0));
+    let program = |count: usize| {
+        let mut body = vec![bind("w", wide, e(ExpressionKind::Zero(wide)))];
+        for i in 0..count {
+            body.push(bind(
+                &format!("q{i}"),
+                POINTER,
+                e(ExpressionKind::Address(Place {
+                    root: "w".into(),
+                    path: vec![Projection::Field(format!("f{i}"))],
+                })),
+            ));
+        }
+        for i in 0..count {
+            body.push(evaluate(load(I32, name(&format!("q{i}")))));
+        }
+        let mut program = Program {
+            types: vec![TypeDefinition::Record {
+                name: "wide".into(),
+                fields: (0..count)
+                    .map(|i| Field {
+                        name: format!("f{i}"),
+                        value_type: I32,
+                    })
+                    .collect(),
+                overlapping: false,
+                span: Span::EMPTY,
+            }],
+            functions: vec![function("run", &[], ValueType::Unit, body)],
+            ..Program::default()
+        };
+        program.bind_addresses();
+        program.check().expect("checks");
+        program
+    };
+    let inferring = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = program.infer_references();
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        program.check().expect("checks with references");
+        took
+    };
+    let (few, many) = (program(1000), program(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
+    );
+}

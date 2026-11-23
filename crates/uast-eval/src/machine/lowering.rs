@@ -16,8 +16,12 @@ type Lowered = (Expression, Option<ValueType>, bool);
 /// Rewrites a program's machine constructs into what the evaluator runs:
 /// see [`lower`](super::lower).
 pub(crate) struct Lowering {
-    /// The program's types, for layouts and fields.
+    /// The program's types, for layouts and fields, and which records
+    /// implement its interfaces.
     shape: Program,
+    /// Where each implementation is among the program's, by its
+    /// interface and its record.
+    implemented: HashMap<(uast_semantic::TypeId, uast_semantic::TypeId), usize>,
     /// What each function the program defines or declares returns.
     returns: HashMap<String, ValueType>,
     /// The C library functions the program declares and does not define,
@@ -82,8 +86,10 @@ impl Lowering {
         Self {
             shape: Program {
                 types: program.types.clone(),
+                implementations: program.implementations.clone(),
                 ..Program::default()
             },
+            implemented: program.implementation_index(),
             returns,
             libc,
             scopes: vec![HashMap::new()],
@@ -118,7 +124,8 @@ impl Lowering {
                 value: call(O::Alloc, vec![int(size), int(align)], g.span),
                 span: g.span,
             });
-            let variable = match Scalar::of(g.value_type) {
+            // A reference is a scalar its block holds, as a number is.
+            let variable = match self.scalar(g.value_type) {
                 Some(_) => Variable::Cell(g.value_type),
                 None => Variable::Value(g.value_type),
             };
@@ -789,6 +796,34 @@ impl Lowering {
         Some((address, ty))
     }
 
+    /// The type of what `path` reaches from the variable `root`, read
+    /// from the types alone.
+    fn reached(&self, root: &str, path: &[Projection]) -> Option<ValueType> {
+        let mut ty = self.variable(root)?.value_type();
+        for step in path {
+            ty = match step {
+                Projection::Target => self.access_target(ty)?,
+                Projection::Field(field) => {
+                    let ValueType::Aggregate(id) = ty else {
+                        return None;
+                    };
+                    self.shape.field_offset(id, field)?.1
+                }
+                Projection::Index(_) => {
+                    let ValueType::Aggregate(id) = ty else {
+                        return None;
+                    };
+                    match self.shape.definition(id)? {
+                        TypeDefinition::Array { element, .. }
+                        | TypeDefinition::Run { element, .. } => *element,
+                        _ => return None,
+                    }
+                }
+            };
+        }
+        Some(ty)
+    }
+
     /// What a reference of type `ty` reaches, when it is one to an access.
     fn access_target(&self, ty: ValueType) -> Option<ValueType> {
         let ValueType::Reference(id) = ty else {
@@ -801,9 +836,21 @@ impl Lowering {
     }
 
     /// How a value of `ty` lies in memory, when it is one scalar: a
-    /// reference to an access is the address of what it reaches.
+    /// reference to an access is the address of what it reaches, and one
+    /// to an interface that address with which implementation above it,
+    /// sixteen bytes.
     fn scalar(&self, ty: ValueType) -> Option<Scalar> {
-        Scalar::of(ty).or_else(|| self.access_target(ty).map(|_| Scalar::Pointer))
+        Scalar::of(ty).or_else(|| {
+            let target = self.access_target(ty)?;
+            Some(if self.shape.interface(target).is_some() {
+                Scalar::Integer {
+                    bits: 128,
+                    signed: false,
+                }
+            } else {
+                Scalar::Pointer
+            })
+        })
     }
 
     /// Whether `ty` is a reference that owns what it reaches.
@@ -1121,6 +1168,46 @@ impl Lowering {
             }
             // A reference to an access is the address of what it reaches.
             K::Borrow { place, value_type } => match self.place(place, span) {
+                // A value of a record lent as an interface: the
+                // reference holds which implementation it is lent as,
+                // above its address.
+                Some((address, ValueType::Aggregate(of)))
+                    if let Some(ValueType::Aggregate(interface)) =
+                        self.access_target(*value_type)
+                        && interface != of
+                        && let Some(&index) = self.implemented.get(&(interface, of)) =>
+                {
+                    // What a reference that may reach nothing reaches,
+                    // lent whole as one that may reach nothing: where
+                    // it reaches nothing, so does what is lent, wherever
+                    // that reference is held. The address it holds is
+                    // read once.
+                    let nullable = |ty: ValueType| {
+                        matches!(
+                            ty,
+                            ValueType::Reference(id) if matches!(
+                                self.shape.definition(id),
+                                Some(TypeDefinition::Access { nullable: true, .. })
+                            )
+                        )
+                    };
+                    let may_be_none = nullable(*value_type)
+                        && matches!(
+                            place.path.split_last(),
+                            Some((Projection::Target, before))
+                                if self.reached(&place.root, before).is_some_and(nullable)
+                        );
+                    let lent = match super::interfaces::mark(index) {
+                        Some(mark) if may_be_none => call(O::Mark, vec![address, wide(mark)], span),
+                        Some(mark) => add(address, wide(mark), span),
+                        None => unsupported(
+                            "a reference to an interface with more implementations than \
+                             a reference numbers",
+                            span,
+                        ),
+                    };
+                    (lent, Some(*value_type), false)
+                }
                 Some((address, _)) => (address, Some(*value_type), false),
                 None => (
                     unsupported(
@@ -1849,6 +1936,11 @@ fn name(n: &str, span: Span) -> Expression {
 }
 
 fn int(n: u64) -> Expression {
+    Expression::new(K::Literal(Literal::Integer(n.to_string())), Span::EMPTY)
+}
+
+/// An integer wider than an address.
+fn wide(n: i128) -> Expression {
     Expression::new(K::Literal(Literal::Integer(n.to_string())), Span::EMPTY)
 }
 

@@ -9,7 +9,7 @@ use std::{fs, process::Command};
 
 use uast_core::Span;
 use uast_preprocessor::{Config, Files, preprocess};
-use uast_semantic::{Expression, ExpressionKind, Program, Statement};
+use uast_semantic::{Expression, ExpressionKind, FallbackReason as Reason, Program, Statement};
 
 struct Memory(HashMap<PathBuf, String>);
 
@@ -75,6 +75,33 @@ fn evaluated(program: &Program, entry: &str) -> i32 {
     }
 }
 
+/// The low byte of what `entry` gives when the evaluator runs `program`,
+/// or nothing where the run stops before `entry` gives anything.
+fn outcome(program: &Program, entry: &str) -> Option<i32> {
+    let mut program = program.clone();
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: entry.into(),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let uast_eval::Value::Map(map) = interpreter.run(program).ok()? else {
+        panic!("a module");
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Some((n & 0xff) as i32),
+        other => panic!("{entry} gave {other:?}"),
+    }
+}
+
 /// The exit status of `program` compiled as Rust, and the Rust, its
 /// tokens separated by single spaces.
 fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
@@ -110,7 +137,8 @@ fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
 
 /// Lowers `source` with its classes kept, checks that it runs as the C++
 /// compiler's build does at every stage, and gives the Rust it compiles
-/// to with what stayed an address, each as its report.
+/// to with what the lowering left as bytes and what stayed an address,
+/// each as its report.
 fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     let expected = built(name, source);
     let mut files = Memory(HashMap::from([(
@@ -142,7 +170,13 @@ fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     );
     let (status, main) = compiled(&program, &lowered.entry, name);
     assert_eq!(status, expected, "{name} as Rust: {main}");
-    (main, fallbacks.iter().map(ToString::to_string).collect())
+    let reports = lowered
+        .declined
+        .iter()
+        .cloned()
+        .chain(fallbacks.iter().map(ToString::to_string))
+        .collect();
+    (main, reports)
 }
 
 fn has(main: &str, expected: &[&str]) {
@@ -208,7 +242,7 @@ fn objects_are_passed_by_reference() {
             "fn new ( mut a__1 : i32 , mut b__2 : i32 , mut c__3 : i32 , mut d__4 : i32 ) -> Rect",
             // The destructor runs where the one `Rect` ends: `Drop`.
             "fn destroy ( & mut self )",
-            "impl Drop for Rect { fn drop ( & mut self ) { self . destroy ( ) ; } }",
+            "impl core :: ops :: Drop for Rect { fn drop ( & mut self ) { self . destroy ( ) ; } }",
             "fn twice ( mut p__1 : & mut Point ) -> i32 { p__1 . scale ( 2i32 ) ;",
             "fn bump ( mut n__1 : & mut i32 )",
             "Point :: origin ( )",
@@ -252,7 +286,7 @@ fn a_destructor_is_drop() {
         &main,
         &[
             "pub struct Tag { pub id : i32 }",
-            "impl Drop for Tag { fn drop ( & mut self ) { unsafe { self . destroy ( ) } } }",
+            "impl core :: ops :: Drop for Tag { fn drop ( & mut self ) { unsafe { self . destroy ( ) } } }",
             "let mut a__2 : Tag = Tag :: new ( 1i32 ) ;",
             "fn new ( mut i__1 : i32 ) -> Tag { let mut made : Tag = Tag { id : 0i32 } ; \
              made . init ( i__1 ) ; return made ; }",
@@ -280,7 +314,7 @@ fn a_destructor_of_a_member_is_called() {
             "lone__1 . destroy ( )",
         ],
     );
-    assert!(!main.contains("impl Drop"), "{main}");
+    assert!(!main.contains("impl core :: ops :: Drop"), "{main}");
 }
 
 /// Classes in a namespace and made from a template, overloaded
@@ -343,6 +377,214 @@ fn classes_that_spell_alike_are_records_of_their_own() {
     has(&main, &["pub struct Box_int_ {", "pub struct Box_int__2 {"]);
 }
 
+/// Classes are named in time near linear in their number, however many
+/// spell alike: each name is found in a few lookups of those given, not
+/// in a scan of every type of the program for each number tried. With
+/// 500 and with 2000 classes `S`, one in each of as many namespaces,
+/// lowering four times as many takes less than eight times as long,
+/// where a scan for each number would take sixteen. Each size is timed
+/// as the least of three runs, the two sizes in turn, as a pause of the
+/// machine lengthens a run and never shortens one.
+#[test]
+fn many_classes_spelled_alike_are_named_in_time_near_linear_in_them() {
+    let source = |count: usize| {
+        let mut source = String::new();
+        for i in 0..count {
+            source.push_str(&format!(
+                "namespace n{i} {{ struct S {{ int a; int b; }}; \
+                 static int f() {{ S x; x.a = {i}; return x.a; }} }}\n"
+            ));
+        }
+        source.push_str("int main() {\n int t = 0;\n");
+        for i in 0..count {
+            source.push_str(&format!(" t += n{i}::f();\n"));
+        }
+        source.push_str(" return t & 1;\n}\n");
+        (count, source)
+    };
+    let lowering = |(count, source): &(usize, String)| {
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source.clone())]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let took = started.elapsed();
+        let names: HashSet<&str> = lowered
+            .program
+            .types
+            .iter()
+            .filter_map(|d| match d {
+                uast_semantic::TypeDefinition::Record { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names.len(), *count);
+        let half = format!("S_{}", count / 2);
+        let last = format!("S_{count}");
+        for name in ["S", "S_2", &half, &last] {
+            assert!(names.contains(name), "{name}");
+        }
+        took
+    };
+    let (few, many) = (source(500), source(2000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "lowering 2000 classes took {least_many:?}, 500 {least_few:?}"
+    );
+}
+
+/// An object of a class that implements an interface is copied field by
+/// field in time linear in its fields: the offset of each is found once
+/// for the record, not walked to from the first field for each copy.
+/// With a class of 500 and of 2000 members, copied in sixteen places,
+/// half where a copy is made and half where one is assigned, lowering
+/// four times as many takes less than eight times as long, where a walk
+/// for each field would take sixteen. Each size is timed as the least of
+/// three runs, the two sizes in turn.
+#[test]
+fn an_object_with_many_members_is_copied_in_time_linear_in_them() {
+    let source = |count: usize| {
+        let members: Vec<String> = (0..count).map(|i| format!("m{i}")).collect();
+        let source = format!(
+            "struct Shape {{ virtual int area() const = 0; }};\n\
+             struct Wide : Shape {{\n int {};\n \
+             Wide(int v) {{ {} }}\n \
+             int area() const override {{ return m0 + m{}; }}\n}};\n\
+             static int measure(const Shape& s) {{ return s.area(); }}\n\
+             int main() {{\n Wide a(1);\n Wide c(2);\n{}\n return measure(a) + measure(c);\n}}\n",
+            members.join(", "),
+            members
+                .iter()
+                .map(|m| format!("{m} = v;"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            count - 1,
+            (0..8)
+                .map(|i| format!(" Wide b{i} = c;\n c = b{i};"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        (count, source)
+    };
+    let lowering = |(count, source): &(usize, String)| {
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source.clone())]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let took = started.elapsed();
+        let fields = lowered.program.types.iter().find_map(|d| match d {
+            uast_semantic::TypeDefinition::Record { name, fields, .. } if name == "Wide" => {
+                Some(fields.len())
+            }
+            _ => None,
+        });
+        // The members, and the number of the class.
+        assert_eq!(fields, Some(count + 1));
+        took
+    };
+    let (few, many) = (source(500), source(2000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "2000 members took {least_many:?}, 500 {least_few:?}"
+    );
+}
+
+/// An array of objects of a class that implements an interface, held by
+/// one kept as a record, is copied element by element in time linear in
+/// its elements and in the classes whose objects are made: the number
+/// of the class each element holds is found in an index of the numbers,
+/// not in a scan of those of every class made before it. With 250 and
+/// with 4000 classes made, and as many elements copied in sixty-four
+/// places, lowering sixteen times as many takes less than thirty-two
+/// times as long, where a scan for each element would take near two
+/// hundred and fifty-six once the scans outweigh the rest; at four times
+/// as many, the scans of the smaller size are too few to show. Each size
+/// is timed as the least of three runs, the two sizes in turn.
+#[test]
+fn an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes() {
+    let source = |count: usize| {
+        let mut source = String::from(
+            "struct Shape { virtual int area() const = 0; };\n\
+             static int measure(const Shape& s) { return s.area(); }\n",
+        );
+        for i in 0..count {
+            source.push_str(&format!(
+                "struct C{i} : Shape {{ C{i}() {{}} \
+                 int area() const override {{ return {i}; }} }};\n\
+                 static int make{i}() {{ C{i} a; return measure(a); }}\n"
+            ));
+        }
+        source.push_str(&format!(
+            "struct Cell : Shape {{ Cell() {{}} \
+             int area() const override {{ return 1; }} }};\n\
+             struct Grid {{ Cell cells[{count}]; }};\n\
+             static int dup(const Grid& g) {{\n Grid h0 = g;\n{}\n \
+             return measure(h63.cells[{}]);\n}}\n\
+             int main() {{\n static Grid g;\n int r = dup(g);\n",
+            (1..64)
+                .map(|i| format!(" Grid h{i} = h{};", i - 1))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            count - 1,
+        ));
+        for i in 0..count {
+            source.push_str(&format!(" r += make{i}();\n"));
+        }
+        source.push_str(" return r & 1;\n}\n");
+        (count, source)
+    };
+    let lowering = |(count, source): &(usize, String)| {
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source.clone())]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let took = started.elapsed();
+        let records = lowered
+            .program
+            .types
+            .iter()
+            .filter(|d| matches!(d, uast_semantic::TypeDefinition::Record { .. }))
+            .count();
+        // The classes made, `Cell` and `Grid`.
+        assert_eq!(records, count + 2);
+        took
+    };
+    let (few, many) = (source(250), source(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 32,
+        "4000 classes and elements took {least_many:?}, 250 {least_few:?}"
+    );
+}
+
 /// `main` is given a name nothing else the program binds has: not that
 /// of a global.
 #[test]
@@ -371,4 +613,2120 @@ fn the_entry_s_name_is_no_global_s() {
     assert!(!globals.contains(&lowered.entry.as_str()), "{globals:?}");
     // The whole of it checks, runs and compiles.
     translated("entry", source);
+}
+
+/// A class of nothing but pure virtual functions is a `trait`, a class
+/// derived from it a `struct` that implements the trait by its
+/// overriders, a pointer or reference to the base `&dyn` (`&mut dyn`
+/// where a function called through it writes), and a virtual call a
+/// method call. The function the lowering wrote to find the overrider
+/// by the object's tag is gone; the tag stays a field the constructor
+/// writes.
+#[test]
+fn a_class_of_pure_virtual_functions_is_a_trait() {
+    let (main, fallbacks) = translated("interface", include_str!("classes/interface.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Square { pub tag__ : u64 , pub side : i32 }",
+            // A method's parameters have the names the class declares.
+            "pub trait Shape { fn area ( & self ) -> i32 ; fn grow ( & mut self , by : i32 ) ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } \
+             fn grow ( & mut self , by : i32 ) { Square :: grow ( self , by ) } }",
+            "impl Shape for Rect { fn area ( & self ) -> i32 { Rect :: area ( self ) } \
+             fn grow ( & mut self , by : i32 ) { Rect :: grow ( self , by ) } }",
+            "fn total ( mut a__1 : & dyn Shape , mut b__2 : & dyn Shape ) -> i32",
+            "a__1 . area ( )",
+            "fn grown ( mut s__1 : & mut dyn Shape , mut by__2 : i32 ) -> i32 { s__1 . grow ( by__2 ) ;",
+            "grown ( & mut q__1 , 1i32 )",
+            "total ( & q__1 , & r__2 )",
+            // A virtual call on an object of a class nothing derives
+            // from is a call of that class's function.
+            "r__2 . area ( )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("virtual_"), "{main}");
+    assert!(!main.contains("* mut u8"), "{main}");
+    // What only the functions written out called is declared no more.
+    assert!(!main.contains("abort"), "{main}");
+}
+
+/// A pointer and a reference bound to an object, a reference passed on
+/// to a function that only reads, and virtual functions of one name:
+/// each overload is a method with a name of its own.
+#[test]
+fn an_interface_is_reached_through_pointers_and_references() {
+    let (main, fallbacks) = translated(
+        "interface_local",
+        include_str!("classes/interface_local.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; fn area_2 ( & self , scale : i32 ) -> i32 ; \
+             fn grow ( & mut self , by : i32 ) ; }",
+            "fn through ( mut s__1 : & mut dyn Shape ) -> i32 { s__1 . grow ( 1i32 ) ; \
+             let mut t__2 : i32 = twice ( & * s__1 ) ;",
+            "fn twice ( mut s__1 : & dyn Shape ) -> i32",
+            "s__1 . area_2 ( 2i32 )",
+            "through ( & mut q__1 )",
+            "through ( & mut d__2 )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A virtual function that takes references and pointers: the method
+/// takes what each overrider takes, a reference to the interface among
+/// them, one that writes where any overrider writes through it.
+#[test]
+fn a_method_takes_references() {
+    let (main, fallbacks) = translated(
+        "interface_passed",
+        include_str!("classes/interface_passed.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; \
+             fn more ( & self , other : & dyn Shape ) -> i32 ; \
+             fn take ( & mut self , from : & dyn Shape , count : & mut i32 ) ; }",
+            "fn more ( & self , mut other__1 : & dyn Shape ) -> i32",
+            // A virtual call on `this` is a call of the class's own.
+            "self . area ( )",
+            "other__1 . area ( )",
+            "fn take ( & mut self , mut from__1 : & dyn Shape , mut count__2 : & mut i32 )",
+            "q__1 . take ( & r__2 , & mut count__3 ) ;",
+            "r__2 . take ( & q__1 , & mut count__3 ) ;",
+            "fn compare ( mut a__1 : & dyn Shape , mut b__2 : & dyn Shape ) -> i32",
+            "a__1 . more ( b__2 )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A pointer to the base that may be null is an `Option` of the
+/// reference: null is `None`, and a virtual call through it, made where
+/// it was found not to be null, is a call on what it holds.
+#[test]
+fn a_pointer_to_an_interface_may_be_null() {
+    let (main, fallbacks) = translated("interface_null", include_str!("classes/interface_null.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "fn maybe ( mut s__1 : Option < & dyn Shape > ) -> i32 { if s__1 . is_some ( ) {",
+            ". area ( )",
+            "fn either ( mut a__1 : & dyn Shape , mut b__2 : Option < & dyn Shape > ) -> i32",
+            "maybe ( Some ( & * a__1 ) )",
+            "maybe ( b__2 )",
+            "either ( & q__1 , None )",
+            "fn bump ( mut s__1 : Option < & mut dyn Shape > , mut by__2 : i32 )",
+            "bump ( Some ( & mut q__1 ) , 1i32 )",
+            "bump ( None , 5i32 )",
+        ],
+    );
+    assert!(!main.contains("unsafe {"), "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// A pointer that may be null is null still where it is given on as a
+/// pointer to the base: one to an object of the class, which is made a
+/// reference to the interface where it holds one, and one to the base
+/// that writes, which is lent again for each call it is given to.
+#[test]
+fn a_pointer_given_on_as_the_interface_may_be_null() {
+    let (main, fallbacks) = translated(
+        "interface_null_passed",
+        include_str!("classes/interface_null_passed.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "fn of ( mut q__1 : Option < & Square > ) -> i32 { \
+             let mut t__2 : i32 = maybe ( q__1 . map ( | lent | lent as & dyn Shape ) ) ;",
+            "fn grown ( mut q__1 : Option < & mut Square > , mut by__2 : i32 ) { \
+             bump ( q__1 . as_deref_mut ( ) . map ( | lent | lent as & mut dyn Shape ) , by__2 ) ;",
+            "fn twice ( mut s__1 : Option < & mut dyn Shape > , mut by__2 : i32 ) { \
+             bump ( s__1 . as_deref_mut ( ) . map ( | lent | lent as & mut dyn Shape ) , by__2 ) ; \
+             bump ( s__1 . as_deref_mut ( ) . map ( | lent | lent as & mut dyn Shape ) , by__2 ) ;",
+            "of ( Some ( & q__1 ) )",
+            "of ( None )",
+            // A global is not spelled as what the `Option` holds is
+            // bound by.
+            "static mut lent_global : i32 = 1i32 ;",
+        ],
+    );
+}
+
+/// A call is of the function the program names, whatever else has the
+/// name where the call is written. `value.name(..)` is Rust's choice
+/// among the methods of that name: one of a `trait` the value's type
+/// implements is taken before the type's own where it borrows less
+/// (`&self` before `&mut self`), and `into` is every type's. A member
+/// with the name of another function's method in a `trait` its class
+/// implements, or of a method every value has, is called by its path,
+/// and so is such a method of the `trait`.
+#[test]
+fn a_member_named_as_another_method_is_called_by_its_path() {
+    let (main, fallbacks) = translated(
+        "interface_named_alike",
+        include_str!("classes/interface_named_alike.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Counter { fn get ( & self ) -> i32 ; fn grow ( & mut self , by : i32 ) ; \
+             fn into ( & self ) -> i32 ; fn size ( & self ) -> i32 ; }",
+            // The overloads that are not the methods' functions.
+            "let mut t__3 : i32 = One :: get ( & mut q__1 ) ;",
+            "One :: size ( & mut q__1 , 5i32 ) ;",
+            // What every value has: `Clone::clone`, `Into::into`.
+            "One :: clone ( & mut q__1 ) ;",
+            "let mut t__5 : i32 = One :: into ( & q__1 ) ;",
+            "let mut t__2 : i32 = Counter :: into ( & * c__1 ) ;",
+            // A method called as one where it is the only one of its
+            // name.
+            "c__1 . grow ( 1i32 ) ;",
+            "c__1 . get ( )",
+            "c__1 . size ( )",
+        ],
+    );
+}
+
+/// A base whose destructor does nothing is still an interface: an
+/// object of a derived class has nothing of the base to destroy, and
+/// its own destructor is its method.
+#[test]
+fn an_interface_may_have_a_destructor_that_does_nothing() {
+    let (main, fallbacks) = translated(
+        "interface_dropped",
+        include_str!("classes/interface_dropped.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            "impl Shape for Dot { fn area ( & self ) -> i32 { Dot :: area ( self ) } }",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+            "measure ( & b__3 )",
+            "b__3 . destroy ( )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// What is not stated as an interface stays bytes behind addresses,
+/// with the lowering's own dispatch, and runs the same: a base with
+/// data, a base with a virtual function that has a body, a class that
+/// is derived from and derives, an object deleted through a pointer to
+/// its base, pointers to the base kept in an array and in a global or
+/// compared with null, a base whose constructor calls a virtual
+/// function, and an object whose bytes are written through its address.
+#[test]
+fn what_is_no_interface_keeps_the_lowering_s_dispatch() {
+    for (name, source, dispatcher) in [
+        (
+            "interface_kept",
+            include_str!("classes/interface_kept.cc"),
+            "virtual_Named_value",
+        ),
+        (
+            "interface_default",
+            include_str!("classes/interface_default.cc"),
+            "virtual_Animal_legs",
+        ),
+        (
+            "interface_derived",
+            include_str!("classes/interface_derived.cc"),
+            "virtual_Shape_area",
+        ),
+        (
+            "interface_deleted",
+            include_str!("classes/interface_deleted.cc"),
+            "virtual_Shape_area",
+        ),
+        (
+            "interface_stored",
+            include_str!("classes/interface_stored.cc"),
+            "virtual_Shape_area",
+        ),
+        // A base whose constructor calls a virtual function, which is
+        // then the base's own: an object says it is a base until its
+        // base is made.
+        (
+            "interface_base_constructed",
+            include_str!("classes/interface_base_constructed.cc"),
+            "virtual_Base_kind",
+        ),
+        // An object whose bytes are written through its address.
+        (
+            "interface_bytes",
+            include_str!("classes/interface_bytes.cc"),
+            "virtual_Shape_area",
+        ),
+    ] {
+        let (main, fallbacks) = translated(name, source);
+        assert!(!fallbacks.is_empty(), "{name}");
+        assert!(!main.contains("dyn "), "{name}: {main}");
+        // No class implements a trait none of whose methods was made.
+        assert_eq!(
+            main.matches(" for ").count(),
+            main.matches("impl core :: ops :: Drop for ").count(),
+            "{name}: {main}"
+        );
+        has(&main, &[&format!("unsafe fn {dispatcher} (")]);
+    }
+}
+
+/// `source` lowered with its classes kept, and the name of the entry.
+fn lowered(source: &str) -> (Program, String) {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+    (lowered.program, lowered.entry)
+}
+
+/// The classes of `classes/interface.cc` lowered with their classes
+/// kept, and the name of the entry.
+fn shapes() -> (Program, String) {
+    lowered(include_str!("classes/interface.cc"))
+}
+
+/// Where `name` is among the functions of `program`.
+fn function(program: &Program, name: &str) -> usize {
+    program
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("{name}"))
+}
+
+/// Whether `statement` is a call of the function `name`, or binds what
+/// one gives.
+fn calls(statement: &Statement, name: &str) -> bool {
+    match statement {
+        Statement::Evaluate { value } | Statement::Let { value, .. } => {
+            matches!(&value.kind, ExpressionKind::Call { function, .. } if function == name)
+        }
+        _ => false,
+    }
+}
+
+/// Makes references of the pointers of `program` and holds that no
+/// interface was made, for the `reason` given: a value lent as one is
+/// not shown to hold its number, is reached as bytes, or is of a record
+/// not held to its number. The methods written out, `kept`, are
+/// functions still, and the program does what it did, which is
+/// returned (nothing where it stops).
+fn declined(mut program: Program, entry: &str, case: (&str, Reason), kept: &[&str]) -> Option<i32> {
+    let (case, reason) = case;
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+    let before = outcome(&program, entry);
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{case} checks with references: {e:?}"));
+    assert!(
+        fallbacks.iter().any(|f| f.reason == reason),
+        "{case}: {fallbacks:?}"
+    );
+    assert_eq!(methods(&program), Vec::<String>::new(), "{case}");
+    assert!(program.implementations.is_empty(), "{case}");
+    for name in kept {
+        assert!(
+            program.functions.iter().any(|f| f.name == *name),
+            "{case}: {name}"
+        );
+    }
+    assert_eq!(outcome(&program, entry), before, "{case}");
+    before
+}
+
+/// The methods of the interface `interface` of `program`, by name.
+fn methods_of(program: &Program, interface: &str) -> Vec<String> {
+    program
+        .types
+        .iter()
+        .find_map(|t| match t {
+            uast_semantic::TypeDefinition::Interface { name, methods, .. } if name == interface => {
+                Some(methods.iter().map(|m| m.name.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{interface}"))
+}
+
+/// The methods of the program's one interface, by name.
+fn methods(program: &Program) -> Vec<String> {
+    program
+        .types
+        .iter()
+        .find_map(|t| match t {
+            uast_semantic::TypeDefinition::Interface { methods, .. } => {
+                Some(methods.iter().map(|m| m.name.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// What a frontend states of dispatch is held to the program: a
+/// function is a method written out only where its body is that and
+/// nothing else, for every record stated to implement the interface;
+/// and the records hold the numbers stated wherever the program writes
+/// them. What does not hold leaves the function a function, called
+/// with addresses, and the program runs as before.
+#[test]
+fn what_is_stated_of_dispatch_is_checked() {
+    use uast_semantic::{ExpressionKind as K, Literal, Statement as S, ValueType};
+    // As lowered: both virtual functions are methods, the functions that
+    // found the overrider are gone.
+    let (mut program, entry) = shapes();
+    let expected = evaluated(&program, &entry);
+    program.infer_references();
+    assert_eq!(methods(&program), ["area", "grow"]);
+    assert_eq!(program.implementations.len(), 2);
+    assert!(
+        !program
+            .functions
+            .iter()
+            .any(|f| f.name.starts_with("virtual_")),
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+
+    // A constructor that writes another number than the one stated of
+    // its class: the interface is not made, the constructor is
+    // reported for it, and the program does what it did.
+    let (mut program, entry) = shapes();
+    let at = function(&program, "Square_Square");
+    let written = program.functions[at]
+        .body
+        .iter_mut()
+        .find_map(|s| match s {
+            S::Store { value, .. } => Some(value),
+            _ => None,
+        })
+        .expect("the tag is stored");
+    let K::Literal(Literal::Fixed { value, .. }) = &mut written.kind else {
+        panic!("a constant tag");
+    };
+    // The other class's number.
+    *value = if value == "1" { "2" } else { "1" }.to_string();
+    let renumbered = program.clone();
+    declined(
+        program,
+        &entry,
+        ("another number", Reason::Renumbered),
+        &["virtual_Shape_grow", "virtual_Shape_area"],
+    );
+    let mut program = renumbered.clone();
+    let fallbacks = program.infer_references();
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.function == "Square_Square" && f.reason == Reason::Renumbered),
+        "{fallbacks:?}"
+    );
+    // The same constructor stated to reach nothing: its object is given
+    // to it as an address, through which the number is written, and the
+    // object's bytes are reached by that address.
+    let mut program = renumbered;
+    program.claims.targets.remove("Square_Square");
+    declined(
+        program,
+        &entry,
+        ("another number through an address", Reason::Exposed),
+        &["virtual_Shape_grow", "virtual_Shape_area"],
+    );
+
+    // A function stated to be a method that also reads past the number:
+    // it stays a function, and what is passed to it an address. The
+    // objects passed to it are then reached by addresses, so nothing
+    // that is given them is a method either.
+    let (mut program, entry) = shapes();
+    let at = function(&program, "virtual_Shape_grow");
+    let receiver = program.functions[at].parameters[0].name.clone();
+    let read = Expression::new(
+        K::Load {
+            value_type: ValueType::Fixed {
+                bits: 32,
+                signedness: uast_semantic::Signedness::Signed,
+            },
+            address: Box::new(Expression::new(
+                K::Binary {
+                    op: uast_semantic::BinaryOp::Add,
+                    left: Box::new(Expression::new(K::Name(receiver), Span::EMPTY)),
+                    right: Box::new(Expression::new(
+                        K::Literal(Literal::Fixed {
+                            value: "8".into(),
+                            bits: 64,
+                            signedness: uast_semantic::Signedness::Signed,
+                        }),
+                        Span::EMPTY,
+                    )),
+                },
+                Span::EMPTY,
+            )),
+            order: Some(uast_core::ByteOrder::Little),
+        },
+        Span::EMPTY,
+    );
+    program.functions[at]
+        .body
+        .insert(1, S::Evaluate { value: read });
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program, &entry), expected);
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), Vec::<String>::new());
+    for name in ["virtual_Shape_grow", "virtual_Shape_area"] {
+        assert!(
+            program
+                .functions
+                .iter()
+                .any(|f| f.name == name && f.parameters[0].value_type == ValueType::Pointer),
+            "{name}"
+        );
+    }
+    assert_eq!(evaluated(&program, &entry), expected);
+
+    // A function stated to be a method with no call for one of the
+    // records: no method.
+    let (mut program, _) = shapes();
+    let at = function(&program, "virtual_Shape_area");
+    let case = program.functions[at]
+        .body
+        .iter()
+        .position(|s| matches!(s, S::If { .. }))
+        .expect("a call for a record");
+    program.functions[at].body.remove(case);
+    program.check().expect("checks");
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), Vec::<String>::new());
+    assert!(
+        program
+            .functions
+            .iter()
+            .any(|f| f.name == "virtual_Shape_area")
+    );
+
+    // A record stated to hold a number in a field it does not have:
+    // nothing is a method.
+    let (mut program, entry) = shapes();
+    for tagged in program.claims.tagged.values_mut() {
+        tagged.field = "side".into();
+    }
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), Vec::<String>::new());
+    assert_eq!(evaluated(&program, &entry), expected);
+}
+
+/// An object of a class that implements an interface is copied by its
+/// members: the copy is given its own class's number as a constant, as
+/// a constructor gives it, and an assignment leaves the number of what
+/// is assigned to as it is. The other members are copied each whole, as
+/// its type, whatever its width and the padding after or in it. The
+/// object assigned to holds another value in every member before, so a
+/// member the copy left out would change what the program gives; the
+/// pointer of the object copied reaches a number the area reads, both
+/// where a copy is made and where one is assigned, so a copy that wrote
+/// it null would too. The number is then written only as itself, and
+/// the class is a `struct` that implements the `trait` where its
+/// objects are copied too.
+#[test]
+fn a_copy_of_an_object_writes_its_own_number() {
+    let (main, fallbacks) = translated(
+        "interface_copied",
+        include_str!("classes/interface_copied.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Counter { fn area ( & self ) -> i32 { Counter :: area ( self ) } }",
+            "impl Shape for Other {",
+            "b__2 . tag__ = 1u64 ; b__2 . n = a__1 . n ;",
+            "let mut c__6 : Counter = Counter :: new ( 7i32 as u64 ) ; c__6 . n = a__1 . n ;",
+            "fn bump ( mut k__1 : & mut i32 )",
+            "measure ( & b__2 )",
+            // Each field is copied whole, whatever its width and the
+            // padding after or in it.
+            "impl Shape for Mixed {",
+            "p__12 . tag__ = 2u64 ; p__12 . side = m__11 . side ; \
+             p__12 . mark = m__11 . mark ; p__12 . pad = m__11 . pad ;",
+            "let mut q__16 : Mixed = Mixed :: new ( 1i32 ) ; q__16 . side = m__11 . side ; \
+             q__16 . mark = m__11 . mark ; q__16 . pad = m__11 . pad ; \
+             q__16 . hue = m__11 . hue ; q__16 . seen = m__11 . seen ; \
+             q__16 . weight = m__11 . weight ; q__16 . scale = m__11 . scale ;",
+            "measure ( & p__12 )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+    assert!(!main.contains("tag__ = a__1"), "{main}");
+    assert!(!main.contains("tag__ = m__11"), "{main}");
+}
+
+/// A class with no interface of its own that holds an object of a class
+/// that implements one, as a member or as the elements of an array, is
+/// copied field by field too, and into each object it holds: a copy
+/// gives each such object its class's number as a constant, as the
+/// holder's constructor gives it, and an assignment leaves those of what
+/// is assigned to as they are; the other members are copied each whole.
+/// The objects assigned to hold other values before, and the program
+/// reads every member of each object copied into what it gives, each
+/// with a weight that is not zero, so a member the copy left out would
+/// change what the program gives, in the C++, the evaluator and the
+/// Rust alike. The class that
+/// implements the interface is a `struct` that implements the `trait`,
+/// where the copy of each holder 8 bytes at a time, the number of what
+/// it holds in them, left it written out. Where an object a holder holds
+/// is lent as the interface, which the references made do not reach,
+/// the interface is written out and finds the class by the number each
+/// copy wrote: the C++, the evaluator before and after the references
+/// are made, and the Rust agree there too.
+#[test]
+fn a_copy_of_an_object_that_holds_one_that_implements_an_interface_writes_its_number() {
+    let source = include_str!("classes/interface_held.cc");
+    let (main, fallbacks) = translated("interface_held", source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+            // Made: the number of what it holds is its class's.
+            "b__2 . s . tag__ = 1u64 ; b__2 . s . side = a__1 . s . side ;",
+            "t__9 . mark = r__8 . mark ; \
+             t__9 . s [ 0u64 as usize ] . tag__ = 1u64 ; \
+             t__9 . s [ 0u64 as usize ] . side = r__8 . s [ 0u64 as usize ] . side ; \
+             t__9 . s [ 1u64 as usize ] . tag__ = 1u64 ; \
+             t__9 . s [ 1u64 as usize ] . side = r__8 . s [ 1u64 as usize ] . side ; \
+             t__9 . weight = r__8 . weight ;",
+            // Assigned: the number is kept.
+            "c__5 . s . side = a__1 . s . side ;",
+            "u__12 . mark = r__8 . mark ; \
+             u__12 . s [ 0u64 as usize ] . side = r__8 . s [ 0u64 as usize ] . side ; \
+             u__12 . s [ 1u64 as usize ] . side = r__8 . s [ 1u64 as usize ] . side ; \
+             u__12 . weight = r__8 . weight ;",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+    assert!(!main.contains("tag__ = a__1"), "{main}");
+    assert!(!main.contains("tag__ = r__8"), "{main}");
+    assert!(!main.contains("c__5 . s . tag__"), "{main}");
+    assert!(
+        !main.contains("u__12 . s [ 0u64 as usize ] . tag__"),
+        "{main}"
+    );
+
+    // The held objects lent as the interface, through the numbers.
+    let measured = source.replace(
+        "return measure(x) + ",
+        "return measure(b.s) + measure(c.s) * 3 + measure(t.s[1]) * 5 + measure(u.s[0]) * 7 + \
+         measure(x) + ",
+    );
+    assert_ne!(measured, source);
+    let (main, _) = translated("interface_held_lent", &measured);
+    has(&main, &["unsafe fn virtual_Shape_area ("]);
+}
+
+/// A `bool` member of a class that implements an interface, alone, in a
+/// member or in an array, is copied as the byte it is in memory, as
+/// the class reads and writes it everywhere else, both where a copy is
+/// made and where one is assigned: the program checks, and the C++,
+/// the evaluator before and after the references are made, and the
+/// Rust agree, the object assigned to holding another value in every
+/// member and element before. A `bool` read through `this` as its byte
+/// is no part of the record the inference reaches, so such a class
+/// stays bytes and the interface written out, as it did where it was
+/// not copied.
+#[test]
+fn a_copy_of_an_object_with_a_bool_member_copies_its_byte() {
+    let (main, fallbacks) = translated(
+        "interface_copied_bool",
+        include_str!("classes/interface_copied_bool.cc"),
+    );
+    assert!(
+        fallbacks.contains(
+            &"`this__` in `Flag_area` stays an address: it reaches bytes that are not one \
+              part of its target"
+                .to_string()
+        ),
+        "{fallbacks:?}"
+    );
+    has(&main, &["unsafe fn virtual_Shape_area ("]);
+}
+
+/// The assignment of an object of a class that implements an interface,
+/// written member by member since a member has an assignment of its
+/// own, assigns no base stated as the interface, as the constructor
+/// makes none and the destructor ends none: the base has nothing but
+/// the number, which the object assigned to keeps, so the assignment
+/// reads and writes no number. The assignment gives the object assigned
+/// to, whose address it is, so it stays an address, and with it the
+/// object, which the interface then is not made for.
+#[test]
+fn an_assignment_member_by_member_keeps_the_number() {
+    let (main, fallbacks) = translated(
+        "interface_assigned",
+        include_str!("classes/interface_assigned.cc"),
+    );
+    assert!(!main.contains("that__ . tag__"), "{main}");
+    assert!(
+        fallbacks.contains(
+            &"`this__` in `Square_copy_assignment` stays an address: \
+              it is used as an address in its own right"
+                .to_string()
+        ),
+        "{fallbacks:?}"
+    );
+}
+
+/// The assignment of a class kept as a record with no interface of its
+/// own, written member by member since a member has an assignment of
+/// its own, assigns an array it holds of objects of a class that
+/// implements an interface element by element, into each, as one
+/// copied whole is: each element's members are assigned whole as their
+/// types, and its number is neither read nor written, so the object
+/// that gives what is assigned is a reference to the record, where an
+/// assignment of the array 8 bytes at a time read and wrote each
+/// number, and each member with the padding after it, which left it
+/// an address. The members assigned to hold other values before, so a
+/// member the assignment left out would change what the program gives.
+#[test]
+fn an_assignment_member_by_member_assigns_an_array_of_held_objects_element_by_element() {
+    let source = include_str!("classes/interface_held_assigned.cc");
+    let (program, _) = lowered(source);
+    let assignment = &program.functions[function(&program, "Row_copy_assignment")];
+    let stored: Vec<_> = assignment
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::Store { value, .. } => match &value.kind {
+                ExpressionKind::Load { value_type, .. } => Some(*value_type),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    // The side of each element, and no number.
+    assert_eq!(
+        stored,
+        vec![
+            uast_semantic::ValueType::Fixed {
+                bits: 32,
+                signedness: uast_semantic::Signedness::Signed
+            };
+            2
+        ],
+        "{:?}",
+        assignment.body
+    );
+    let (main, fallbacks) = translated("interface_held_assigned", source);
+    has(
+        &main,
+        &[
+            "unsafe fn assign ( mut this__ : * mut u8 , mut that__ : & Row ) -> * mut u8",
+            "write_unaligned ( that__ . s [ 0u64 as usize ] . side . to_le_bytes ( ) )",
+            "write_unaligned ( that__ . s [ 1u64 as usize ] . side . to_le_bytes ( ) )",
+        ],
+    );
+    assert!(
+        !main.contains("that__ . s [ 0u64 as usize ] . tag__"),
+        "{main}"
+    );
+    assert!(
+        !main.contains("that__ . s [ 1u64 as usize ] . tag__"),
+        "{main}"
+    );
+    assert!(
+        fallbacks.contains(
+            &"`this__` in `Row_copy_assignment` stays an address: \
+              it is used as an address in its own right"
+                .to_string()
+        ),
+        "{fallbacks:?}"
+    );
+    assert!(
+        !fallbacks
+            .iter()
+            .any(|f| f.starts_with("`that__` in `Row_copy_assignment`")),
+        "{fallbacks:?}"
+    );
+}
+
+/// A class that implements an interface and has no data of its own is
+/// a record of its number alone, and implements the interface as a
+/// class with data does: one such class among those of an interface
+/// leaves none of them as bytes.
+#[test]
+fn a_class_with_no_data_implements_its_interface() {
+    let (main, fallbacks) = translated(
+        "interface_stateless",
+        include_str!("classes/interface_stateless.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub struct Unit { pub tag__ : u64 }",
+            "impl Shape for Square {",
+            "impl Shape for Unit { fn area ( & self ) -> i32 { Unit :: area ( self ) } }",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// An interface and the classes that implement it may be declared in a
+/// namespace or made from a template, and an interface's destructor
+/// may be defaulted: each is named by its spelling, as a plain class
+/// is.
+#[test]
+fn an_interface_in_a_namespace_is_a_trait() {
+    let (main, fallbacks) = translated(
+        "interface_scoped",
+        include_str!("classes/interface_scoped.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait geo__Shape { fn area ( & self ) -> i32 ; }",
+            "impl geo__Shape for geo__Square {",
+            "impl geo__Shape for Box_int_ {",
+            "impl geo__Shape for Box_long_ {",
+            "fn measure ( mut s__1 : & dyn geo__Shape ) -> i32",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// What is left as bytes, with the lowering's own dispatch, runs as
+/// the C++ build does: a class with two bases or a virtual base, a
+/// base with a member that is not a pure virtual function, and a
+/// pointer that may be null given to a virtual call with no test of it
+/// before, which leaves every object it may reach an address.
+#[test]
+fn what_is_left_as_bytes_runs_the_same() {
+    let (main, _) = translated(
+        "interface_bases",
+        include_str!("classes/interface_bases.cc"),
+    );
+    assert!(!main.contains(" for Square"), "{main}");
+    assert!(!main.contains(" for Dot"), "{main}");
+    assert!(!main.contains(" for Crate"), "{main}");
+    has(
+        &main,
+        &[
+            "unsafe fn virtual_Shape_area (",
+            "unsafe fn virtual_Named_length (",
+            "unsafe fn virtual_Sized_size (",
+        ],
+    );
+
+    let (main, fallbacks) = translated(
+        "interface_untested",
+        include_str!("classes/interface_untested.cc"),
+    );
+    assert!(!main.contains("impl Shape for"), "{main}");
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.starts_with("`s__1` in `maybe` stays an address")),
+        "{fallbacks:?}"
+    );
+    has(
+        &main,
+        &[
+            "unsafe fn maybe ( mut s__1 : * mut u8 , mut use__2 : bool ) -> i32",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+}
+
+/// `dynamic_cast` and `typeid` read what the lowering keeps of a class
+/// to find it when the program runs, which it does not lower yet: a
+/// program that uses either is not lowered, and says why. (No system
+/// header is read, so `typeid` is used here with no `<typeinfo>`.)
+#[test]
+fn dynamic_cast_and_typeid_are_not_lowered() {
+    for (name, used) in [
+        ("dynamic_cast", "dynamic_cast<Square*>(s) ? 0 : 1"),
+        ("typeid", "typeid(*s) == typeid(Square) ? 0 : 1"),
+    ] {
+        let source = format!(
+            "struct Shape {{ virtual ~Shape() {{}} virtual int area() const = 0; }};\n\
+             struct Square : Shape {{ int side; Square(int v) : side(v) {{}} \
+             int area() const override {{ return side * side; }} }};\n\
+             int main() {{ Square q(3); Shape* s = &q; return {used}; }}\n"
+        );
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source)]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let Err(error) = uast_cxx::lower::lower_classes(&mut sema, "main") else {
+            panic!("{name} is lowered");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("`{name}` has no lowering yet")),
+            "{name}: {error}"
+        );
+    }
+}
+
+/// A function may take a reference to an interface and call nothing on
+/// it, in a program that calls no virtual function through the
+/// interface at all: the `trait` has no methods, the class given
+/// implements it all the same, and the rest of the program has its
+/// references.
+#[test]
+fn an_interface_no_method_is_called_on_is_implemented() {
+    let (main, fallbacks) = translated(
+        "interface_unused",
+        include_str!("classes/interface_unused.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { }",
+            "impl Shape for Square { }",
+            "fn log ( mut unnamed__1 : & dyn Shape ) -> i32",
+            "log ( & q__1 )",
+            "fn twice ( mut k__1 : & mut i32 )",
+            "twice ( & mut k__3 )",
+            "fn bump ( & mut self )",
+            "c__2 . bump ( ) ;",
+        ],
+    );
+}
+
+/// An object made over another where it stands (placement `new` over
+/// a variable) is made through the variable's address, which reaches
+/// the bytes of its number: the variable is lent as no interface, the
+/// program runs the class whose number it holds, and the rest of its
+/// pointers are references.
+#[test]
+fn an_object_made_over_another_is_reached_by_its_address() {
+    let (main, fallbacks) = translated(
+        "interface_placed",
+        include_str!("classes/interface_placed.cc"),
+    );
+    assert!(
+        fallbacks
+            .iter()
+            .any(|f| f.starts_with("`a__1` in `cxx_main`")
+                && f.ends_with(
+                    "where an address, or what the program does not define, reaches its bytes"
+                )),
+        "{fallbacks:?}"
+    );
+    assert!(!main.contains("impl Shape for"), "{main}");
+    has(
+        &main,
+        &[
+            "unsafe fn virtual_Shape_area ( mut this__ : * mut u8 ) -> i32",
+            "fn bump ( mut k__1 : & mut i32 ) -> i32",
+        ],
+    );
+}
+
+/// What keeps one interface from being made leaves the program's other
+/// interfaces and its other references as they are: the value is
+/// reported with its reason, the methods of its record's interface
+/// stay written out, and nothing else is given up.
+#[test]
+fn what_one_interface_is_not_made_for_leaves_the_others() {
+    use uast_semantic::{ExpressionKind as K, Statement as S, ValueType};
+    let source = include_str!("classes/interface_two.cc");
+    let (main, fallbacks) = translated("interface_two", source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "pub trait Named { fn length ( & self ) -> i32 ; }",
+            "impl Shape for Square {",
+            "impl Named for Label {",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+    let expected = built("interface_two_declined", source);
+    // The interfaces that are not made, by what is reported.
+    let interface = |reason: Reason| {
+        matches!(
+            reason,
+            Reason::InterfaceUnchecked | Reason::Unnumbered | Reason::Exposed | Reason::Renumbered
+        )
+    };
+    // What is left of the program where `kept` is made and `left` is
+    // not, the function that found a record of `left` still there.
+    let rest = |program: &Program, entry: &str, case: &str, kept: &str, left: &str| {
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks with references: {e:?}"));
+        assert_eq!(methods_of(program, left), Vec::<String>::new(), "{case}");
+        assert_eq!(methods_of(program, kept).len(), 1, "{case}");
+        assert_eq!(program.implementations.len(), 1, "{case}");
+        for name in ["bump", "Tally_add"] {
+            let f = &program.functions[function(program, name)];
+            assert!(
+                matches!(f.parameters[0].value_type, ValueType::Reference(_)),
+                "{case}: {f:?}"
+            );
+        }
+        assert_eq!(evaluated(program, entry), expected, "{case}");
+        let (status, main) = compiled(program, entry, &format!("interface_two_{case}"));
+        assert_eq!(status, expected, "{case}: {main}");
+        main
+    };
+
+    // A function that takes a reference to one interface, called from
+    // where the calls are not seen.
+    let (mut program, entry) = lowered(source);
+    program.claims.exported.insert("measure".into());
+    let fallbacks = program.infer_references();
+    let reported: Vec<String> = fallbacks
+        .iter()
+        .filter(|f| interface(f.reason))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            "`s__1` in `measure` stays a value found by the number it holds: it holds or \
+             reaches a record's number where an address, or what the program does not define, \
+             reaches its bytes"
+        ],
+    );
+    let main = rest(&program, &entry, "exported", "Named", "Shape");
+    has(
+        &main,
+        &[
+            "pub trait Named { fn length ( & self ) -> i32 ; }",
+            "impl Named for Label {",
+            "fn count ( mut n__1 : & dyn Named ) -> i32",
+            "unsafe fn virtual_Shape_area (",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+    assert!(!main.contains("dyn Shape"), "{main}");
+
+    // A constructor that writes its object's number a second time, as
+    // what it reads there and not as the constant.
+    let (mut program, entry) = lowered(source);
+    let at = function(&program, "Label_Label");
+    let this = program.functions[at].parameters[0].name.clone();
+    let word = ValueType::Fixed {
+        bits: 64,
+        signedness: uast_semantic::Signedness::Unsigned,
+    };
+    let here = || Box::new(Expression::new(K::Name(this.clone()), Span::EMPTY));
+    let first = program.functions[at]
+        .body
+        .iter()
+        .position(|s| matches!(s, S::Store { .. }))
+        .expect("the number is stored");
+    program.functions[at].body.insert(
+        first + 1,
+        S::Store {
+            address: *here(),
+            value: Expression::new(
+                K::Load {
+                    value_type: word,
+                    address: here(),
+                    order: Some(uast_core::ByteOrder::Little),
+                },
+                Span::EMPTY,
+            ),
+            order: Some(uast_core::ByteOrder::Little),
+        },
+    );
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program, &entry), expected);
+    let fallbacks = program.infer_references();
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| interface(f.reason))
+        .map(|f| (f.function.as_str(), f.reason))
+        .collect();
+    assert_eq!(reported, [("Label_Label", Reason::Renumbered)]);
+    let main = rest(&program, &entry, "renumbered", "Shape", "Named");
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square {",
+            "fn measure ( mut s__1 : & dyn Shape ) -> i32",
+            "unsafe fn virtual_Named_length (",
+        ],
+    );
+    assert!(!main.contains("dyn Named"), "{main}");
+
+    // A function stated to be a method with no name, which the check
+    // of the program with its interfaces refuses in the definition of
+    // its interface: that interface is not made, it is reported by its
+    // name, and the rest is inferred with the other made.
+    let (mut program, entry) = lowered(source);
+    program
+        .claims
+        .dispatchers
+        .get_mut("virtual_Named_length")
+        .expect("a method written out")
+        .method
+        .clear();
+    let fallbacks = program.infer_references();
+    let reported: Vec<(&str, &str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| interface(f.reason))
+        .map(|f| (f.function.as_str(), f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(reported, [("", "Named", Reason::InterfaceUnchecked)]);
+    let main = rest(&program, &entry, "unnamed", "Shape", "Named");
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square {",
+            "unsafe fn virtual_Named_length (",
+            "fn add ( & mut self , mut by__1 : i32 )",
+        ],
+    );
+    assert!(!main.contains("dyn Named"), "{main}");
+}
+
+/// A virtual function's parameter may have the name of a global, which
+/// it hides: the method of the `trait` and of each `impl` has the
+/// parameter's name, and the global is given another, since a
+/// parameter does not hide a `static` in Rust.
+#[test]
+fn a_method_s_parameter_may_have_the_name_of_a_global() {
+    let (main, fallbacks) = translated(
+        "interface_parameter_global",
+        include_str!("classes/interface_parameter_global.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; fn grow ( & mut self , count : i32 ) ; \
+             fn shrink ( & mut self , by : i32 ) ; }",
+            "fn grow ( & mut self , count : i32 ) { unsafe { Square :: grow ( self , count ) } }",
+            "fn shrink ( & mut self , by : i32 ) { Square :: shrink ( self , by ) }",
+            "static mut count_ : i32 = 0i32 ;",
+            "static mut by_ : i32 = 2i32 ;",
+        ],
+    );
+}
+
+/// A constructor writes what its object is before anything else, so
+/// its body may lend the object as the interface and call a virtual
+/// function on it: the class is still a `struct` that implements the
+/// `trait`.
+#[test]
+fn a_constructor_lends_its_object_as_the_interface() {
+    let (main, fallbacks) = translated(
+        "interface_constructing",
+        include_str!("classes/interface_constructing.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            "self . tag__ = 1u64 ; self . side = s__1 ; \
+             let mut t__2 : i32 = measure ( & * self ) ;",
+            "self . area ( )",
+            "measure ( & q__1 )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A method written out finds a value's record by the number the value
+/// holds, and a reference to an interface by the record the value was
+/// borrowed as. They agree where the number was written before the
+/// value is lent and stays written: where the program does not show
+/// that, no interface is made, the methods stay written out, the value
+/// is reported, and the program does what it did.
+#[test]
+fn a_value_lent_as_an_interface_is_shown_to_hold_its_number() {
+    use uast_semantic::{ExpressionKind as K, Place, Statement as S, ValueType};
+    let kept = ["virtual_Shape_grow", "virtual_Shape_area"];
+    // The first object of the entry: its variable and its record.
+    let object = |program: &Program, entry: &str| {
+        program.functions[function(program, entry)]
+            .body
+            .iter()
+            .find_map(|s| match s {
+                S::Let {
+                    name,
+                    value_type: Some(ty @ ValueType::Aggregate(_)),
+                    ..
+                } => Some((name.clone(), *ty)),
+                _ => None,
+            })
+            .expect("an object")
+    };
+
+    // The object written over whole once its constructor has run: the
+    // method written out finds no record for the number it then holds.
+    let (mut program, entry) = shapes();
+    let (name, ty) = object(&program, &entry);
+    let main = function(&program, &entry);
+    let made = program.functions[main]
+        .body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    program.functions[main].body.insert(
+        made + 1,
+        S::Set {
+            place: Place {
+                root: name,
+                path: vec![],
+            },
+            value: Expression::new(K::Zero(ty), Span::EMPTY),
+            span: Span::EMPTY,
+        },
+    );
+    assert_eq!(
+        declined(program, &entry, ("written over", Reason::Unnumbered), &kept),
+        None
+    );
+
+    // The object's address lent, once its constructor has run, to a
+    // function that writes the bytes there: the number goes, and no
+    // statement names it. The object is then reached by its address
+    // and not through references alone, so it is lent as no interface
+    // and no method is made.
+    let (mut program, entry) = shapes();
+    let (name, _) = object(&program, &entry);
+    let word = |value: &str, signedness| {
+        Expression::new(
+            K::Literal(uast_semantic::Literal::Fixed {
+                value: value.into(),
+                bits: 64,
+                signedness,
+            }),
+            Span::EMPTY,
+        )
+    };
+    let signed = ValueType::Fixed {
+        bits: 64,
+        signedness: uast_semantic::Signedness::Signed,
+    };
+    program.functions.push(uast_semantic::Function {
+        name: "wipe".into(),
+        parameters: vec![
+            uast_semantic::Parameter::new("p", ValueType::Pointer, Span::EMPTY),
+            uast_semantic::Parameter::new("at", signed, Span::EMPTY),
+        ],
+        return_type: ValueType::Unit,
+        body: vec![S::Store {
+            address: Expression::new(
+                K::Binary {
+                    op: uast_semantic::BinaryOp::Add,
+                    left: Box::new(Expression::new(K::Name("p".into()), Span::EMPTY)),
+                    right: Box::new(Expression::new(K::Name("at".into()), Span::EMPTY)),
+                },
+                Span::EMPTY,
+            ),
+            value: word("0", uast_semantic::Signedness::Unsigned),
+            order: Some(uast_core::ByteOrder::Little),
+        }],
+        span: Span::EMPTY,
+    });
+    let main = function(&program, &entry);
+    let made = program.functions[main]
+        .body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    program.functions[main].body.insert(
+        made + 1,
+        S::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function: "wipe".into(),
+                    arguments: vec![
+                        Expression::new(
+                            K::Address(Place {
+                                root: name,
+                                path: vec![],
+                            }),
+                            Span::EMPTY,
+                        ),
+                        word("0", uast_semantic::Signedness::Signed),
+                    ],
+                },
+                Span::EMPTY,
+            ),
+        },
+    );
+    assert_eq!(
+        declined(
+            program,
+            &entry,
+            ("its address lent", Reason::SharedVariable),
+            &kept
+        ),
+        None
+    );
+
+    // The object lent before its constructor has run.
+    let (mut program, entry) = shapes();
+    let main = function(&program, &entry);
+    let body = &mut program.functions[main].body;
+    let made = body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    let constructor = body.remove(made);
+    let lent = body
+        .iter()
+        .position(|s| calls(s, "grown"))
+        .expect("the object is lent");
+    body.insert(lent + 1, constructor);
+    assert_eq!(
+        declined(program, &entry, ("lent first", Reason::Unnumbered), &kept),
+        None
+    );
+
+    // A constructor that lends its object before it writes the number.
+    let (mut program, entry) = shapes();
+    let constructor = function(&program, "Square_Square");
+    let this = program.functions[constructor].parameters[0].name.clone();
+    let one = Expression::new(
+        K::Literal(uast_semantic::Literal::Fixed {
+            value: "1".into(),
+            bits: 32,
+            signedness: uast_semantic::Signedness::Signed,
+        }),
+        Span::EMPTY,
+    );
+    program.functions[constructor].body.insert(
+        0,
+        S::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function: "grown".into(),
+                    arguments: vec![Expression::new(K::Name(this), Span::EMPTY), one.clone()],
+                },
+                Span::EMPTY,
+            ),
+        },
+    );
+    assert_eq!(
+        declined(
+            program,
+            &entry,
+            ("lent by its constructor", Reason::Unnumbered),
+            &kept
+        ),
+        None
+    );
+
+    // A constructor that runs on one path only: the number is written
+    // where the program runs, and is not shown to be on every path.
+    let (mut program, entry) = shapes();
+    let expected = outcome(&program, &entry);
+    assert!(expected.is_some());
+    let main = function(&program, &entry);
+    let body = &mut program.functions[main].body;
+    let made = body
+        .iter()
+        .position(|s| calls(s, "Square_Square"))
+        .expect("the constructor is called");
+    let constructor = body.remove(made);
+    body.insert(
+        made,
+        S::If {
+            condition: Expression::new(
+                K::Binary {
+                    op: uast_semantic::BinaryOp::Equal,
+                    left: Box::new(one.clone()),
+                    right: Box::new(one),
+                },
+                Span::EMPTY,
+            ),
+            then_body: vec![constructor],
+            else_body: vec![],
+        },
+    );
+    assert_eq!(
+        declined(
+            program,
+            &entry,
+            ("made on one path", Reason::Unnumbered),
+            &kept
+        ),
+        expected
+    );
+}
+
+/// What a parameter reaches is lent as the interface where every call
+/// of its function gives it an object whose constructor has run: a
+/// variable made by one, or what a parameter of the caller reaches of
+/// which the same holds. A function that may be called from where the
+/// calls are not seen, or one given an object no constructor has run
+/// on, leaves the methods written out.
+#[test]
+fn what_a_parameter_reaches_is_shown_by_every_call() {
+    use uast_semantic::{ExpressionKind as K, Place, Statement as S};
+    let source = include_str!("classes/interface_chain.cc");
+    let (main, fallbacks) = translated("interface_chain", source);
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "fn inner ( mut q__1 : & mut Square , mut by__2 : i32 ) -> i32 { q__1 . grow ( by__2 ) ; \
+             let mut t__3 : i32 = measure ( & * q__1 ) ;",
+            "fn outer ( mut q__1 : & mut Square ) -> i32",
+            "fn shared ( mut q__1 : & Square ) -> i32",
+            "outer ( & mut q__1 )",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+    let kept = ["virtual_Shape_area", "virtual_Square_grow"];
+
+    // A function that lends what it is given, called from where the
+    // calls are not seen.
+    let (mut program, entry) = lowered(source);
+    program.claims.exported.insert("shared".into());
+    let expected = outcome(&program, &entry);
+    assert!(expected.is_some());
+    assert_eq!(
+        declined(program, &entry, ("exported", Reason::Exposed), &kept),
+        expected
+    );
+
+    // An object no constructor has run on, given to the function that
+    // gives it on to the one that lends it.
+    let (mut program, entry) = lowered(source);
+    let main = function(&program, &entry);
+    let body = &mut program.functions[main].body;
+    let (object, ty) = body
+        .iter()
+        .find_map(|s| match s {
+            S::Let {
+                name,
+                value_type: Some(ty),
+                value,
+                ..
+            } if matches!(value.kind, K::Zero(_)) => Some((name.clone(), *ty)),
+            _ => None,
+        })
+        .expect("an object");
+    let last = body
+        .iter()
+        .position(|s| calls(s, "outer"))
+        .expect("the object is given");
+    let bare = |name: &str, value_type, kind| S::Let {
+        name: name.into(),
+        value_type: Some(value_type),
+        value: Expression::new(kind, Span::EMPTY),
+        span: Span::EMPTY,
+    };
+    assert_ne!(object, "bare__");
+    body.splice(
+        last..last,
+        [
+            bare("bare__", ty, K::Zero(ty)),
+            bare(
+                "at_bare__",
+                uast_semantic::ValueType::Pointer,
+                K::Address(Place {
+                    root: "bare__".into(),
+                    path: vec![],
+                }),
+            ),
+            S::Evaluate {
+                value: Expression::new(
+                    K::Call {
+                        function: "outer".into(),
+                        arguments: vec![Expression::new(K::Name("at_bare__".into()), Span::EMPTY)],
+                    },
+                    Span::EMPTY,
+                ),
+            },
+        ],
+    );
+    assert_eq!(
+        declined(
+            program,
+            &entry,
+            ("not constructed", Reason::Unnumbered),
+            &kept
+        ),
+        None
+    );
+}
+
+/// A base that is an interface has nothing to make, but what a
+/// constructor's initializer of it evaluates still runs, once, with its
+/// temporaries ended where the initializer ends: an argument with an
+/// effect, and a temporary object with a destructor.
+#[test]
+fn what_an_interface_base_s_initializer_evaluates_runs() {
+    let (main, fallbacks) = translated(
+        "interface_base_initialized",
+        include_str!("classes/interface_base_initialized.cc"),
+    );
+    // What runs before a constructor writes what its object is leaves
+    // the class a `struct` that implements the `trait`.
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+            // The temporary is made and ended before the object is.
+            "let mut t__4 : Square = Square :: new ( from__1 . side . wrapping_add ( more__2 ) ) ; \
+             unsafe { t__4 . destroy ( ) } self . tag__ = 1u64 ;",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// A base that is an interface is copied from an object given in
+/// braces as from one given bare: the list of one item is what the
+/// copy constructor's reference is bound to, and the item is evaluated
+/// once, as the base's full-expression, whose temporaries end before
+/// the members are initialized.
+#[test]
+fn an_interface_base_is_copied_from_an_object_in_braces() {
+    let (main, fallbacks) = translated(
+        "interface_base_braced",
+        include_str!("classes/interface_base_braced.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn area ( & self ) -> i32 ; }",
+            "impl Shape for Square { fn area ( & self ) -> i32 { Square :: area ( self ) } }",
+        ],
+    );
+    // The one item with an effect is evaluated once, before the object
+    // is made.
+    assert_eq!(
+        main.matches(". wrapping_add ( 1i32 ) . to_le_bytes ( )")
+            .count(),
+        1,
+        "{main}"
+    );
+    has(
+        &main,
+        &[
+            ". wrapping_add ( 1i32 ) . to_le_bytes ( ) ) } self . tag__ = 1u64 ;",
+            // A temporary the item makes ends with the base's
+            // full-expression, before the members are made.
+            "let mut t__6 : Tracker = Tracker :: new ( ) ; unsafe { t__6 . destroy ( ) } \
+             self . tag__ = 1u64 ; self . side = from__1 . side . wrapping_add (",
+        ],
+    );
+    assert!(!main.contains("virtual_"), "{main}");
+}
+
+/// An initializer of an interface base that would run more than its
+/// arguments, a conversion function of another class, leaves the class
+/// as bytes, with the lowering's own dispatch, and the lowering says so:
+/// the base is then made as it is without the classes kept, by the
+/// conversion. A class that holds it as a member is left as bytes with
+/// it, and one that holds an array of those too, and the lowering says
+/// so of each, after the class it is for; the rest of the program keeps
+/// its classes.
+#[test]
+fn an_interface_base_made_by_a_conversion_leaves_the_class_bytes() {
+    let (main, reports) = translated(
+        "interface_converted",
+        "struct Shape { virtual int area() const = 0; };\n\
+         static int asked = 0;\n\
+         struct Other {\n    const Shape* shape;\n\
+         \x20   operator const Shape&() const { asked++; return *shape; }\n};\n\
+         struct Square : Shape {\n    int side;\n    Square(int s) : side(s) {}\n\
+         \x20   Square(const Other& o) : Shape(o), side(1) {}\n\
+         \x20   int area() const override { return side; }\n};\n\
+         struct Box {\n    Square s;\n    int k;\n    Box() : s(1), k(1) {}\n\
+         \x20   Box(int v) : s(v), k(v) {}\n    int get() const { return k; }\n};\n\
+         struct Tray {\n    Box b[2];\n    int n;\n    Tray(int v) : n(v) {}\n};\n\
+         struct Pair { int a; int b; };\n\
+         static int sum(const Pair& p) { return p.a + p.b; }\n\
+         static int total(const Box& b) { return b.get() + b.k; }\n\
+         static int count(const Tray& t) { return t.n + t.b[1].k; }\n\
+         int main() { Square a(3); Other o{&a}; Square b(o); Pair p{1, 2}; \
+         Box x(2); Tray y(3); \
+         return b.area() + asked + sum(p) + total(x) + count(y) - 3; }\n",
+    );
+    assert_eq!(
+        reports.get(..3),
+        Some(
+            &[
+                "`Square` stays bytes: its base `Shape`, stated as an interface, is initialized \
+                 from what is no object of it, by a conversion that runs where the base is made"
+                    .to_string(),
+                "`Box` stays bytes: it holds `Square`, which stays bytes".to_string(),
+                "`Tray` stays bytes: it holds `Box`, which stays bytes".to_string(),
+            ][..]
+        ),
+        "{reports:?}"
+    );
+    assert!(!main.contains("pub struct Square"), "{main}");
+    assert!(!main.contains("pub struct Box"), "{main}");
+    assert!(!main.contains("pub struct Tray"), "{main}");
+    has(
+        &main,
+        &["pub struct Pair {", "fn sum ( mut p__1 : & Pair ) -> i32"],
+    );
+}
+
+/// A function given another name has it wherever the program names it:
+/// where it is stated to be a method written out, where it is the
+/// function a record implements a method by, and where it is the name a
+/// method is called by.
+#[test]
+fn a_renamed_function_is_renamed_where_it_is_stated() {
+    // Before the interfaces are made: a method written out and a
+    // function it calls. Both are still what they were stated to be.
+    let (mut program, entry) = shapes();
+    let expected = evaluated(&program, &entry);
+    program.rename_function("virtual_Shape_area", "find_area");
+    program.rename_function("Square_area", "square_surface");
+    program.check().expect("checks renamed");
+    assert!(program.claims.dispatchers.contains_key("find_area"));
+    assert!(
+        !program
+            .claims
+            .dispatchers
+            .contains_key("virtual_Shape_area")
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+    program.infer_references();
+    program.check().expect("checks with references");
+    assert_eq!(methods(&program), ["area", "grow"]);
+    assert_eq!(program.implementations.len(), 2);
+    assert!(
+        program
+            .implementations
+            .iter()
+            .any(|i| i.functions.contains(&"square_surface".to_string()))
+    );
+    assert_eq!(evaluated(&program, &entry), expected);
+
+    // Once they are made: the function a record implements a method by,
+    // and the name a method is called by.
+    let (mut program, entry) = shapes();
+    program.infer_references();
+    program.rename_function("Rect_grow", "widen");
+    program.rename_function("virtual_Shape_grow", "enlarge");
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks renamed with references: {e:?}"));
+    assert!(
+        program
+            .implementations
+            .iter()
+            .any(|i| i.functions.contains(&"widen".to_string()))
+    );
+    assert_eq!(
+        program.interface_method("enlarge").map(|(_, at)| at),
+        Some(1)
+    );
+    // Read once for every name and every pair, what a backend looks
+    // them up by says the same.
+    let called = program.interface_methods();
+    assert_eq!(
+        called.get("enlarge"),
+        program.interface_method("enlarge").as_ref()
+    );
+    assert_eq!(called.get("virtual_Shape_grow"), None);
+    let index = program.implementation_index();
+    for (at, i) in program.implementations.iter().enumerate() {
+        assert_eq!(index.get(&(i.interface, i.of)), Some(&at));
+        assert_eq!(
+            program.implementation(i.interface, i.of).map(|(k, _)| k),
+            Some(at)
+        );
+    }
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "renamed");
+    assert_eq!(status, expected, "{main}");
+}
+
+/// A parameter of a virtual function named as something the program
+/// calls is a parameter still: as a function the lowering declares for
+/// itself (`abort`, which a method written out calls where no class has
+/// the number), as a function of the program, or, where the virtual
+/// function leaves it unnamed, as a function named as the lowering
+/// would name it (`p0`). So is a local named as a function. The
+/// method's parameter has a name of its own.
+#[test]
+fn a_parameter_has_no_function_s_name() {
+    let (main, fallbacks) = translated("named_abort", include_str!("classes/named_abort.cc"));
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Stopper { fn stop ( & self , abort_ : bool ) -> i32 ; }",
+            "fn stop ( & self , mut abort__1 : bool ) -> i32",
+        ],
+    );
+    let (main, fallbacks) = translated(
+        "named_parameters",
+        include_str!("classes/named_parameters.cc"),
+    );
+    assert_eq!(fallbacks, Vec::<String>::new());
+    has(
+        &main,
+        &[
+            "pub trait Shape { fn grow ( & mut self , total_ : i32 , by_ : i32 ) -> i32 ; }",
+            "fn total ( mut a__1 : i32 ) -> i32",
+            "fn by ( mut a__1 : i32 ) -> i32",
+        ],
+    );
+    translated("named_p0", include_str!("classes/named_p0.cc"));
+    translated("named_locals", include_str!("classes/named_locals.cc"));
+}
+
+/// Three interfaces, each with a class that holds an object of a class
+/// of the next. The first is not made, since the object lent as it is
+/// made by a conditional and not shown to hold its number; where it is
+/// not made its methods take an address, and the objects of its classes
+/// would be passed as one, with the numbers of what they hold. So the
+/// interfaces of what those hold, and of what those hold in turn, are
+/// left with it at once, each reported with why: the references are
+/// inferred twice in all, and not once more for each interface. The
+/// program does what it did.
+#[test]
+fn an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference() {
+    let source = include_str!("classes/interface_cascade.cc");
+    let expected = built("interface_cascade", source);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| (f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("t__7", Reason::Unnumbered),
+            ("I2", Reason::InterfaceReached),
+            ("I3", Reason::InterfaceReached),
+        ],
+        "{fallbacks:?}"
+    );
+    assert_eq!(
+        fallbacks
+            .iter()
+            .find(|f| f.reason == Reason::InterfaceReached)
+            .map(ToString::to_string),
+        Some(
+            "`I2` stays written out as the functions that find a record by its number: where \
+             an interface whose methods take an address is not made, an address reaches one \
+             of its records"
+                .to_string()
+        )
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_cascade");
+    assert_eq!(status, expected, "{main}");
+}
+
+/// Two interfaces whose classes are lent by `const int&` to one
+/// function, and held together by a variable that is never lent. The
+/// first is not made, since the object lent as it is made by a
+/// conditional; where it is not made, its methods take an address and
+/// the object lent as it is passed as one, which holds nothing of the
+/// second. So the second is made: no address reaches its classes in
+/// the next inference, though a reference of the type that reaches a
+/// part of them reaches a part of the first's, and a variable holds one
+/// of each. The references are inferred twice, and the program does
+/// what it did.
+#[test]
+fn an_interface_not_made_leaves_made_one_no_address_reaches() {
+    let shared = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct A : I1 { int n; A(int v) : n(v) {} int f() const override { return n; } };\n\
+         struct B : I2 { int k; B() : k(2) {} int g() const override { return k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int twice(const int& v) { return 2 * v; }\n\
+         static int pick() { return 0; }\n";
+    let cases = [
+        (
+            "interface_apart_shared",
+            "int main() { A a(1); B b; \
+             return use1(pick() > 1 ? A(1) : A(10)) + use2(b) + twice(a.n) + twice(b.k) - 18; }\n",
+        ),
+        (
+            "interface_apart_held",
+            "struct Pair { A a; B b; Pair() : a(1) {} };\n\
+             int main() { Pair p; B b; \
+             return use1(pick() > 1 ? A(1) : A(10)) + use2(b) + p.a.n + p.b.k - 13; }\n",
+        ),
+    ];
+    for (name, main) in cases {
+        let source = format!("{shared}{main}");
+        let expected = built(name, &source);
+        let (mut program, entry) = lowered(&source);
+        let before = Program::inferences();
+        let fallbacks = program.infer_references();
+        assert_eq!(Program::inferences() - before, 2, "{name}: {fallbacks:?}");
+        let reported: Vec<Reason> = fallbacks
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.reason,
+                    Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+                )
+            })
+            .map(|f| f.reason)
+            .collect();
+        assert_eq!(reported, [Reason::Unnumbered], "{name}: {fallbacks:?}");
+        program.check().expect("checks with references");
+        assert_eq!(evaluated(&program, &entry), expected, "{name}");
+        let (status, main) = compiled(&program, &entry, name);
+        assert_eq!(status, expected, "{name}: {main}");
+        has(
+            &main,
+            &[
+                "pub trait I2 { fn g ( & self ) -> i32 ; }",
+                "impl I2 for B {",
+                "fn use2 ( mut s__1 : & dyn I2 ) -> i32",
+                "unsafe fn virtual_I1_f (",
+            ],
+        );
+        assert!(!main.contains("dyn I1"), "{name}: {main}");
+    }
+
+    // The same with `interface_two.cc`'s two interfaces, one not made
+    // for a function called from where the calls are not seen, and a
+    // part of an object of each passed to one function by its address.
+    let source = include_str!("classes/interface_two.cc").replace(
+        "    bump(&k);\n",
+        "    bump(&k);\n    bump(&q.side);\n    bump(&l.letters);\n",
+    );
+    let expected = built("interface_two_bumped", &source);
+    let (mut program, entry) = lowered(&source);
+    program.claims.exported.insert("measure".into());
+    let fallbacks = program.infer_references();
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| (f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(reported, [("s__1", Reason::Exposed)], "{fallbacks:?}");
+    program.check().expect("checks with references");
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_two_bumped");
+    assert_eq!(status, expected, "{main}");
+    has(
+        &main,
+        &[
+            "pub trait Named { fn length ( & self ) -> i32 ; }",
+            "impl Named for Label {",
+            "fn count ( mut n__1 : & dyn Named ) -> i32",
+            "fn bump ( mut k__1 : & mut i32 )",
+        ],
+    );
+}
+
+/// Two interfaces whose classes are lent by `const int&` to one
+/// function, as in [`an_interface_not_made_leaves_made_one_no_address_reaches`],
+/// where the object of the first's class whose part is lent so is a
+/// function's parameter, which it lends as the first. The first is not
+/// made, and where it is not made the parameter takes an address, and
+/// so does the function it passes its part to, at each call of it: the
+/// one that passes a part of an object of the second's class among
+/// them. So the second is left out with the first, as the next
+/// inference would leave it, and the references are inferred twice.
+/// The program does what it did.
+#[test]
+fn an_interface_not_made_leaves_out_one_whose_part_goes_where_a_parameter_s_does() {
+    let source = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct A : I1 { int n; A(int v) : n(v) {} int f() const override { return n; } };\n\
+         struct B : I2 { int k; B() : k(2) {} int g() const override { return k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int twice(const int& v) { return 2 * v; }\n\
+         static int pick() { return 0; }\n\
+         static int both(const A& x) { return use1(x) + twice(x.n); }\n\
+         int main() { A a(1); B b; \
+         return use1(pick() > 1 ? A(1) : A(10)) + both(a) + twice(b.k) + use2(b) - 9; }\n";
+    let expected = built("interface_apart_passed", source);
+    assert_eq!(expected, 10);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| (f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("t__6", Reason::Unnumbered),
+            ("I2", Reason::InterfaceReached)
+        ],
+        "{fallbacks:?}"
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_apart_passed");
+    assert_eq!(status, expected, "{main}");
+}
+
+/// Two interfaces, an object of a class of each passed by its address
+/// to one function, which lends the first's as the first where it is
+/// not null and gives whether either is: the first is not made, since
+/// an object lent as it is made by a conditional, and where it is not
+/// made the function's first parameter takes an address. What the
+/// function gives is a number, made of null tests of both, which no
+/// address is: so its second parameter takes none, and the second
+/// interface is made. The references are inferred twice, and the
+/// program does what it did.
+#[test]
+fn an_interface_not_made_leaves_made_one_whose_object_a_null_test_reads() {
+    let source = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct A : I1 { int n; A(int v) : n(v) {} int f() const override { return n; } };\n\
+         struct B : I2 { int k; B() : k(2) {} int g() const override { return k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int pick() { return 0; }\n\
+         static int both(const A* a, const B* b) { int r = 0; if (a) r = use1(*a); \
+         return r + ((a != nullptr) | (b != nullptr)); }\n\
+         int main() { A a(1); B b; \
+         return use1(pick() > 1 ? A(1) : A(10)) + both(&a, &b) + use2(b) - 14; }\n";
+    let expected = built("interface_apart_tested", source);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<Reason> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| f.reason)
+        .collect();
+    assert_eq!(reported, [Reason::Unnumbered], "{fallbacks:?}");
+    program.check().expect("checks with references");
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_apart_tested");
+    assert_eq!(status, expected, "{main}");
+    has(
+        &main,
+        &[
+            "pub trait I2 { fn g ( & self ) -> i32 ; }",
+            "impl I2 for B {",
+            "fn use2 ( mut s__1 : & dyn I2 ) -> i32",
+            "unsafe fn virtual_I1_f (",
+        ],
+    );
+    assert!(!main.contains("dyn I1"), "{main}");
+}
+
+/// Three interfaces: a class of the first holds an object of a class
+/// of the second that holds nothing, and another class of the second
+/// holds an object of a class of the third. A function lends an object
+/// of the first class of the second as it, and passes a part of it to a
+/// function that takes a `const int&`, which is also given a reference
+/// bound to a part of an object of the other class. The first is not
+/// made, and where it is not made the object lent as it is passed as an
+/// address, with the number of what it holds, so the second is not made
+/// either. Where the second is not made, the function that lends it
+/// takes an address, and passes one on to the function that takes the
+/// `const int&`, which each call of it then gives: so the reference
+/// passed there is one, and so is what it is bound to, with the number
+/// of what that holds. The third is reached only so, through the
+/// parameter and the calls of its function. So all three are left out
+/// at once, and the references are inferred twice.
+#[test]
+fn an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_inference() {
+    let source = "struct I1 { virtual int f() const = 0; };\n\
+         struct I2 { virtual int g() const = 0; };\n\
+         struct I3 { virtual int h() const = 0; };\n\
+         struct D : I3 { int m; D() : m(3) {} int h() const override { return m; } };\n\
+         struct BD : I2 { D d; int k; BD() : k(5) {} \
+         int g() const override { return k + d.m; } };\n\
+         struct BX : I2 { int k; BX() : k(7) {} int g() const override { return k; } };\n\
+         struct AB : I1 { BX b; int n; AB(int v) : n(v) {} \
+         int f() const override { return n + b.k; } };\n\
+         static int use1(const I1& s) { return s.f(); }\n\
+         static int use2(const I2& s) { return s.g(); }\n\
+         static int use3(const I3& s) { return s.h(); }\n\
+         static int twice(const int& v) { return 2 * v; }\n\
+         static int via(const BX& x) { return use2(x) + twice(x.k); }\n\
+         static int pick() { return 0; }\n\
+         int main() { BD w; const int& r = w.k; BX z; D d; \
+         return use1(pick() > 1 ? AB(1) : AB(10)) + via(z) + twice(r) + use3(d) - 30; }\n";
+    let expected = built("interface_cascade_passed", source);
+    assert_eq!(expected, 21);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<Reason> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| f.reason)
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            Reason::Unnumbered,
+            Reason::InterfaceReached,
+            Reason::InterfaceReached
+        ],
+        "{fallbacks:?}"
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_cascade_passed");
+    assert_eq!(status, expected, "{main}");
+}
+
+/// A chain of `links` interfaces, each with a class whose object one
+/// function lends as it, through a method of another interface that two
+/// classes implement: one class's version lends what it is given as the
+/// interface, and the other's passes a part of it to a function that
+/// takes a `const int&`, which is also given a part of an object of the
+/// next interface's class; the last link's is given a part of an object
+/// of a class of one more interface.
+fn chained(links: usize) -> String {
+    let mut source = String::new();
+    let mut main = String::from("int main() { int r = use1(pick() > 1 ? A1(1) : A1(10)); ");
+    for k in 1..=links {
+        let next = k + 1;
+        source.push_str(&format!(
+            "struct I{k} {{ virtual int f() const = 0; }};\n\
+             struct A{k} : I{k} {{ int n; A{k}(int v) : n(v) {{}} \
+             int f() const override {{ return n; }} }};\n\
+             static int use{k}(const I{k}& s) {{ return s.f(); }}\n\
+             static int twice{k}(const int& v) {{ return 2 * v; }}\n\
+             struct J{k} {{ virtual int h(const A{k}& p) const = 0; }};\n\
+             struct R{k} : J{k} {{ int h(const A{k}& p) const override {{ return use{k}(p); }} }};\n\
+             struct T{k} : J{k} {{ int h(const A{k}& p) const override {{ return twice{k}(p.n); }} }};\n\
+             static int via{k}(const J{k}& j) {{ A{k} a(1); return j.h(a); }}\n"
+        ));
+        main.push_str(&format!(
+            "R{k} r{k}; T{k} t{k}; A{next} x{next}(1); \
+             r += via{k}(r{k}) + via{k}(t{k}) + twice{k}(x{next}.n); "
+        ));
+    }
+    let last = links + 1;
+    source.push_str(&format!(
+        "struct I{last} {{ virtual int f() const = 0; }};\n\
+         struct A{last} : I{last} {{ int n; A{last}(int v) : n(v) {{}} \
+         int f() const override {{ return n; }} }};\n\
+         static int use{last}(const I{last}& s) {{ return s.f(); }}\n"
+    ));
+    format!(
+        "{source}static int pick() {{ return 0; }}\n{main}A{last} y(2); return r + use{last}(y); }}\n"
+    )
+}
+
+/// Where the first interface of [`chained`] is not made, its methods
+/// take an address, so the function that lends what it is given as it
+/// takes one, and so does every other class's version of that method,
+/// which a call of it may be: the function the other version passes a
+/// part of what it is given to takes one too, and so does each call of
+/// it, the part of the next interface's object among them. So every
+/// interface of the chain is left out at once, and the references are
+/// inferred twice, however long the chain. The program does what it
+/// did.
+#[test]
+fn an_interface_not_made_leaves_those_a_method_s_other_versions_reach_in_one_more_inference() {
+    for links in [2, 4] {
+        let source = chained(links);
+        let name = format!("interface_chain_{links}");
+        let expected = built(&name, &source);
+        let (mut program, entry) = lowered(&source);
+        let before = Program::inferences();
+        let fallbacks = program.infer_references();
+        assert_eq!(Program::inferences() - before, 2, "{links}: {fallbacks:?}");
+        let reached: Vec<&str> = fallbacks
+            .iter()
+            .filter(|f| f.reason == Reason::InterfaceReached)
+            .map(|f| f.name.as_str())
+            .collect();
+        let interfaces: Vec<String> = (2..=links + 1).map(|k| format!("I{k}")).collect();
+        assert_eq!(reached, interfaces, "{links}: {fallbacks:?}");
+        program.check().expect("checks with references");
+        assert_eq!(evaluated(&program, &entry), expected, "{links}");
+        let (status, main) = compiled(&program, &entry, &name);
+        assert_eq!(status, expected, "{links}: {main}");
+    }
 }

@@ -808,3 +808,102 @@ fn a_definition_repeated_with_other_constant_values_is_not_a_repeat() {
         .to_string();
     assert!(error.contains("defined more than once"), "{error}");
 }
+
+/// A name Rust keeps for itself or for the prelude's values (`self`,
+/// `_`, `Some`, `None`, `Ok`, `Err`) is spelled with `_` after it until
+/// no other name of the program is spelled so: beside another variable,
+/// field, function or global spelled as the first spelling tried, each
+/// is still its own, and the program runs as the C program does.
+#[test]
+fn a_name_rust_keeps_is_spelled_apart_from_every_name_of_the_program() {
+    same_exit_status(
+        "kept_names",
+        r#"
+struct pair { int None; int None_; };
+static int Err = 40;
+static int Err_ = 2;
+int Ok(void) { return 1; }
+int Ok_(void) { return 2; }
+int main(void) {
+    int Some = 3;
+    int Some_ = 7;
+    int self = 5;
+    int self_ = 9;
+    int _ = 11;
+    int __ = 13;
+    struct pair p;
+    p.None = 17;
+    p.None_ = 19;
+    return (Some == 3) + (Some_ == 7) * 2 + (self == 5) * 4 + (self_ == 9) * 8
+        + (p.None == 17 && p.None_ == 19) * 16 + (Ok() == 1 && Ok_() == 2) * 32
+        + (Err == 40 && Err_ == 2) * 64 + (_ == 11 && __ == 13) * 128;
+}
+"#,
+    );
+}
+
+/// A function of the system's whose name Rust spells apart (`Some`, as
+/// `Some_`) keeps its own symbol, which the library that defines it
+/// exports: the call reaches `Some`, not `Some_`, which the library
+/// defines too. A constant of the system's so spelled is taken from
+/// `libc` by its own name.
+#[test]
+fn a_system_function_spelled_apart_keeps_its_symbol() {
+    let files = compile_with_externs(&[("c.c", "int main(void) { return None; }\n")], "c").unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    assert!(main.contains("pub use libc :: None as None_ ;"), "{main}");
+
+    let dir = scratch("kept_symbol");
+    let library = dir.join("names.c");
+    fs::write(
+        &library,
+        "int Some(void) { return 3; }\nint Some_(void) { return 7; }\n",
+    )
+    .unwrap();
+    let object = dir.join("names.o");
+    assert!(
+        Command::new("cc")
+            .args(["-O1", "-fPIC", "-c", "-o"])
+            .arg(&object)
+            .arg(&library)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(dir.join("libnames.a"))
+            .arg(&object)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let files = compile_with_externs(
+        &[("main.c", "int main(void) { return Some(); }\n")],
+        "kept_symbol",
+    )
+    .unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    assert!(
+        main.contains("# [ link_name = \"Some\" ] pub fn Some_ ( ) -> i32 ;"),
+        "{main}"
+    );
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    fs::write(
+        rs.join("build.rs"),
+        format!(
+            "fn main() {{ println!(\"cargo:rustc-link-search=native={}\"); println!(\"cargo:rustc-link-lib=static=names\"); }}",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

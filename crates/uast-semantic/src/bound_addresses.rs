@@ -6,16 +6,19 @@ use uast_core::Span;
 
 /// Gives each address of a variable taken where it is used a name of its
 /// own.
-struct Binder {
+struct Binder<'a> {
     /// What an address named is not the address of: the globals and
     /// what the system defines.
-    outside: HashSet<String>,
+    outside: &'a HashSet<String>,
+    /// The names no variable has: those of [`outside`](Self::outside)
+    /// and of the functions.
+    named: &'a HashSet<String>,
     /// Every name the function binds.
     taken: HashSet<String>,
     made: usize,
 }
 
-impl Binder {
+impl Binder<'_> {
     fn block(&mut self, body: &mut Vec<Statement>) {
         let mut out = Vec::with_capacity(body.len());
         for mut statement in std::mem::take(body) {
@@ -53,7 +56,7 @@ impl Binder {
             let name = loop {
                 self.made += 1;
                 let name = format!("at__{}", self.made);
-                if self.taken.insert(name.clone()) {
+                if !self.named.contains(&name) && self.taken.insert(name.clone()) {
                     break name;
                 }
             };
@@ -89,8 +92,13 @@ impl Program {
             .map(|g| g.name.clone())
             .chain(self.declarations.iter().map(|d| d.name.clone()))
             .collect();
-        // A variable has the name of no function either.
-        let functions: Vec<String> = self.functions.iter().map(|f| f.name.clone()).collect();
+        // A variable has the name of no function either. The names are
+        // gathered once, for every function.
+        let named: HashSet<String> = outside
+            .iter()
+            .cloned()
+            .chain(self.functions.iter().map(|f| f.name.clone()))
+            .collect();
         for function in &mut self.functions {
             let mut taken: HashSet<String> =
                 function.parameters.iter().map(|p| p.name.clone()).collect();
@@ -99,10 +107,9 @@ impl Program {
                     taken.insert(name.clone());
                 }
             });
-            taken.extend(outside.iter().cloned());
-            taken.extend(functions.iter().cloned());
             let mut binder = Binder {
-                outside: outside.clone(),
+                outside: &outside,
+                named: &named,
                 taken,
                 made: 0,
             };
@@ -111,17 +118,18 @@ impl Program {
     }
 }
 
-/// Names `to` what `from` named, in the calls and addresses of functions
-/// in `e`.
+/// Names `to` what `from` named in `e`: where the function is called,
+/// where its address is taken, and where it is a value.
 fn rename(e: &mut Expression, from: &str, to: &str) {
-    if let K::Call { function: name, .. } | K::FunctionAddress { name } = &mut e.kind
-        && name == from
-    {
-        *name = to.to_string();
-    }
-    for child in children_mut(e) {
-        rename(child, from, to);
-    }
+    crate::names::each_mut(e, &mut |part| match &mut part.kind {
+        K::Call { function: name, .. } | K::FunctionAddress { name } | K::Function { name }
+            if name == from =>
+        {
+            *name = to.to_string();
+        }
+        K::Namespace { body } => rename_in(body, from, to),
+        _ => {}
+    });
 }
 
 /// [`rename`], in the statements of `body`.
@@ -138,7 +146,11 @@ fn rename_in(body: &mut [Statement], from: &str, to: &str) {
 
 impl Program {
     /// Gives the function `from` the name `to`, which nothing has, where
-    /// it is defined, called, has its address taken and is stated of.
+    /// it is defined, called, has its address taken, is a value, and is
+    /// stated of: as a member, as the function a record implements a
+    /// method by, and in what a frontend claims of it. `from` may be
+    /// the name a method of an interface is called by instead, which
+    /// is then `to`.
     pub fn rename_function(&mut self, from: &str, to: &str) {
         for function in &mut self.functions {
             if function.name == from {
@@ -162,6 +174,33 @@ impl Program {
             if member.function == from {
                 member.function = to.to_string();
             }
+        }
+        for implementation in &mut self.implementations {
+            for function in &mut implementation.functions {
+                if function == from {
+                    *function = to.to_string();
+                }
+            }
+        }
+        for definition in &mut self.types {
+            let crate::TypeDefinition::Interface { methods, .. } = definition else {
+                continue;
+            };
+            for method in methods {
+                if method.function == from {
+                    method.function = to.to_string();
+                }
+                for default in method
+                    .parameters
+                    .iter_mut()
+                    .filter_map(|p| p.default.as_mut())
+                {
+                    rename(default, from, to);
+                }
+            }
+        }
+        if let Some(dispatcher) = self.claims.dispatchers.remove(from) {
+            self.claims.dispatchers.insert(to.to_string(), dispatcher);
         }
         if let Some(targets) = self.claims.targets.remove(from) {
             self.claims.targets.insert(to.to_string(), targets);

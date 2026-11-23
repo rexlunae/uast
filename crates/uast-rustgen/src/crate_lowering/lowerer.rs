@@ -31,9 +31,26 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) members: HashMap<&'a str, &'a uast_semantic::Member>,
     /// The methods whose first parameter is written `self`.
     pub(crate) receivers: HashSet<String>,
+    /// The members that `value.name(..)` may not call, another method
+    /// of the name being in reach of the value
+    /// ([`called_by_path`](super::members::called_by_path)): each is called as
+    /// `T::name(value, ..)`.
+    pub(crate) by_path: HashSet<&'a str>,
     /// The name of the parameter written `self` in the function being
     /// lowered.
     pub(crate) receiver: Option<String>,
+    /// Each interface method by the name it is called by, with its
+    /// interface and where it is among the interface's methods: what
+    /// every call is asked of.
+    pub(crate) methods: HashMap<&'a str, (uast_semantic::TypeId, usize)>,
+    /// Where each implementation is among the program's, by its
+    /// interface and its record.
+    pub(crate) implemented: HashMap<(uast_semantic::TypeId, uast_semantic::TypeId), usize>,
+    /// The variables of the function being lowered whose storage, or a
+    /// part of it, the function lends to write or takes the address of
+    /// anywhere: a reference held apart from the variable's name may
+    /// write them ([`Lowerer::lent_last`]).
+    pub(crate) lent: HashSet<String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -72,7 +89,7 @@ impl<'a> Lowerer<'a> {
                 parameters.push(S::node(
                     "parameter",
                     vec![
-                        ident(&p.name)?.at("pattern"),
+                        self.names.ident(&p.name)?.at("pattern"),
                         tok(":"),
                         self.ty(p.value_type)?.at("type"),
                     ],
@@ -85,10 +102,14 @@ impl<'a> Lowerer<'a> {
                 parameters.push(S::node("variadic_parameter", vec![tok("...")]));
             }
             parameters.push(tok(")"));
+            // A name Rust spells apart keeps the system's symbol.
+            if let Some(symbol) = self.symbol(&d.name)? {
+                functions.push(symbol);
+            }
             let mut signature = vec![
                 S::node("visibility_modifier", vec![tok("pub")]),
                 tok("fn"),
-                ident(&d.name)?.at("name"),
+                self.names.ident(&d.name)?.at("name"),
                 S::node("parameters", parameters).at("parameters"),
             ];
             if d.return_type != ValueType::Unit {
@@ -124,20 +145,39 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter(|d| !d.kind.is_function())
         {
+            let rust = self.names.identifier(&d.name)?;
+            let kept = rust == d.name || rust == format!("r#{}", d.name);
+            let path = S::node(
+                "scoped_identifier",
+                vec![
+                    S::leaf("identifier", "libc").at("path"),
+                    tok("::"),
+                    S::leaf(
+                        "identifier",
+                        if kept { rust.clone() } else { d.name.clone() },
+                    )
+                    .at("name"),
+                ],
+            );
+            // A name Rust spells apart is taken by the system's name.
+            let argument = if kept {
+                path
+            } else {
+                S::node(
+                    "use_as_clause",
+                    vec![
+                        path.at("path"),
+                        tok("as"),
+                        S::leaf("identifier", rust).at("alias"),
+                    ],
+                )
+            };
             items.push(S::node(
                 "use_declaration",
                 vec![
                     S::node("visibility_modifier", vec![tok("pub")]),
                     tok("use"),
-                    S::node(
-                        "scoped_identifier",
-                        vec![
-                            S::leaf("identifier", "libc").at("path"),
-                            tok("::"),
-                            ident(&d.name)?.at("name"),
-                        ],
-                    )
-                    .at("argument"),
+                    argument.at("argument"),
                     tok(";"),
                 ],
             ));
@@ -152,6 +192,38 @@ impl<'a> Lowerer<'a> {
                 S::node("declaration_list", items).at("body"),
             ],
         )])
+    }
+
+    /// `#[link_name = "name"]`, for a function the system defines whose
+    /// name Rust spells otherwise than as itself or its raw identifier
+    /// (one it keeps, [`super::KEPT`]): the declaration keeps the symbol
+    /// the system's library exports, and calls and addresses of it use
+    /// the spelling.
+    fn symbol(&self, name: &str) -> Result<Option<S>> {
+        let rust = self.names.identifier(name)?;
+        if rust == name || rust == format!("r#{name}") {
+            return Ok(None);
+        }
+        Ok(Some(S::node(
+            "attribute_item",
+            vec![
+                tok("#"),
+                tok("["),
+                S::node(
+                    "attribute",
+                    vec![
+                        S::leaf("identifier", "link_name"),
+                        tok("="),
+                        S::node(
+                            "string_literal",
+                            vec![tok("\""), S::leaf("string_content", name), tok("\"")],
+                        )
+                        .at("value"),
+                    ],
+                ),
+                tok("]"),
+            ],
+        )))
     }
 
     /// Whether `name` is something the program takes from the system it
@@ -182,9 +254,9 @@ impl<'a> Lowerer<'a> {
             return Ok(path);
         }
         Ok(if self.signatures.contains_key(function) {
-            ident(function)?
+            self.names.ident(function)?
         } else {
-            scoped(&["sys", &identifier(function)?])
+            scoped(&["sys", &self.names.identifier(function)?])
         })
     }
 
@@ -258,14 +330,21 @@ impl<'a> Lowerer<'a> {
 
     /// An argument of a call. A reference that may be null and writes
     /// (`Option<&mut T>`) is lent again, not moved, so that the caller can
-    /// use it after the call.
-    fn argument(&self, e: &Expression) -> Result<S> {
+    /// use it after the call; one to an interface is lent as one for the
+    /// call ([`lent_as`](Self::lent_as)).
+    pub(crate) fn argument(&self, e: &Expression) -> Result<S> {
         let value = self.expression(e)?;
         if let K::Name(_) = &e.kind
-            && let Some((_, uast_semantic::Hold::Borrowed { mutable: true }, true)) =
+            && let Some((target, uast_semantic::Hold::Borrowed { mutable: true }, true)) =
                 self.access(self.type_of(e)?)?
         {
-            return Ok(method(value, "as_deref_mut", vec![]));
+            let lent = method(value, "as_deref_mut", vec![]);
+            if let ValueType::Aggregate(interface) = target
+                && self.program.interface(target).is_some()
+            {
+                return self.lent_as(lent, interface, true);
+            }
+            return Ok(lent);
         }
         Ok(value)
     }
@@ -331,6 +410,9 @@ impl<'a> Lowerer<'a> {
             K::CallAddress { return_type, .. } => *return_type,
             K::Call { function, .. } => match self.signatures.get(function.as_str()) {
                 Some(f) => f.return_type,
+                None if let Some((_, method)) = self.interface_method(function) => {
+                    method.return_type
+                }
                 None => {
                     self.declared
                         .get(function.as_str())
@@ -396,7 +478,13 @@ impl<'a> Lowerer<'a> {
         while self.signatures.contains_key(inner.as_str()) {
             inner.push('_');
         }
-        super::vectors::dispatched(f, item, &inner, self.unsafe_functions.contains(&f.name))
+        super::vectors::dispatched(
+            f,
+            &self.names,
+            item,
+            &inner,
+            self.unsafe_functions.contains(&f.name),
+        )
     }
 
     fn function_item(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
@@ -423,6 +511,7 @@ impl<'a> Lowerer<'a> {
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
         self.receiver = None;
+        self.lent = self.storage_lent(&f.body)?;
         let mut parameters = vec![tok("(")];
         for (i, p) in f.parameters.iter().enumerate() {
             if i > 0 {
@@ -437,7 +526,7 @@ impl<'a> Lowerer<'a> {
                 "parameter",
                 vec![
                     S::leaf("mutable_specifier", "mut"),
-                    ident(&p.name)?.at("pattern"),
+                    self.names.ident(&p.name)?.at("pattern"),
                     tok(":"),
                     self.ty(p.value_type)?.at("type"),
                 ],
@@ -512,7 +601,7 @@ impl<'a> Lowerer<'a> {
                     vec![
                         tok("let"),
                         S::leaf("mutable_specifier", "mut"),
-                        ident(name)?.at("pattern"),
+                        self.names.ident(name)?.at("pattern"),
                         tok(":"),
                         self.ty(ty)?.at("type"),
                         tok("="),
@@ -587,10 +676,14 @@ impl<'a> Lowerer<'a> {
                 statement(S::node("return_expression", children))
             }
             // An owner moved out of its variable for nothing else: its
-            // value ends here.
-            Statement::Evaluate { value } if matches!(value.kind, K::Move { .. }) => statement(
-                call(S::leaf("identifier", "drop"), vec![self.expression(value)?]),
-            ),
+            // value ends here, by the prelude's `drop`, named by its path
+            // so that a function of the program named so is not called.
+            Statement::Evaluate { value } if matches!(value.kind, K::Move { .. }) => {
+                statement(call(
+                    scoped(&["core", "mem", "drop"]),
+                    vec![self.expression(value)?],
+                ))
+            }
             Statement::Evaluate { value } => {
                 let ty = self.type_of(value)?;
                 let value = self.expression(value)?;
@@ -747,7 +840,10 @@ impl<'a> Lowerer<'a> {
                 if !matches!(ty, ValueType::Fixed { .. } | ValueType::Pointer) {
                     bail!("the system's constant `{n}` is read as a {ty:?}, which it cannot be");
                 }
-                paren(cast(scoped(&["sys", &identifier(n)?]), self.ty(ty)?))
+                paren(cast(
+                    scoped(&["sys", &self.names.identifier(n)?]),
+                    self.ty(ty)?,
+                ))
             }
             K::Name(n) => match self.global(n) {
                 Some((rust, _)) if self.names.constants.contains(n) => {
@@ -802,6 +898,12 @@ impl<'a> Lowerer<'a> {
             K::Call {
                 function,
                 arguments: args,
+            } if let Some((interface, method)) = self.interface_method(function) => {
+                self.dispatch(interface, method, args)?
+            }
+            K::Call {
+                function,
+                arguments: args,
             } => {
                 let lowered = |args: &[Expression]| {
                     args.iter()
@@ -814,14 +916,25 @@ impl<'a> Lowerer<'a> {
                     }
                     None => None,
                 };
-                let c = match on {
-                    Some(c) => c,
-                    None => call(self.callee(function)?, lowered(args)?),
+                let (lets, c) = match on {
+                    Some(c) => (vec![], c),
+                    None => {
+                        let callee = self.callee(function)?;
+                        match self.lent_last(function, &callee, args)? {
+                            Some((lets, args)) => (lets, call(callee, args)),
+                            None => (vec![], call(callee, lowered(args)?)),
+                        }
+                    }
                 };
-                if self.unsafe_functions.contains(function) {
+                let c = if self.unsafe_functions.contains(function) {
                     unsafe_block(c)
                 } else {
                     c
+                };
+                if lets.is_empty() {
+                    c
+                } else {
+                    block(lets.into_iter().chain([c]).collect())
                 }
             }
             K::Unary { op, operand: x } if matches!(self.type_of(x)?, ValueType::Vector { .. }) => {

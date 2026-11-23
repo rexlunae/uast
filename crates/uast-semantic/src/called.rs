@@ -23,7 +23,9 @@ pub(crate) fn bound(
 /// records held, read once: no destructor is then tried against a
 /// function that neither calls it nor holds its record.
 pub(crate) struct Called {
-    /// What each function, defined or declared, returns.
+    /// What a call of each name gives
+    /// ([`Program::returns`]): a function's, defined or declared, or an
+    /// interface method's.
     pub(crate) returns: HashMap<String, ValueType>,
     /// Where each function is among the program's, the first of a name.
     pub(crate) functions: HashMap<String, usize>,
@@ -47,17 +49,7 @@ pub(crate) struct Called {
 
 impl Called {
     pub(crate) fn new(program: &Program, destructors: &[(TypeId, String)]) -> Self {
-        let returns: HashMap<String, ValueType> = program
-            .functions
-            .iter()
-            .map(|f| (f.name.clone(), f.return_type))
-            .chain(
-                program
-                    .declarations
-                    .iter()
-                    .map(|d| (d.name.clone(), d.return_type)),
-            )
-            .collect();
+        let returns = program.returns();
         let mut functions = HashMap::new();
         for (at, f) in program.functions.iter().enumerate() {
             functions.entry(f.name.clone()).or_insert(at);

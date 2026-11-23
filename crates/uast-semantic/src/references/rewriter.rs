@@ -15,6 +15,10 @@ use std::collections::HashMap;
 /// address are gone.
 pub(crate) struct Rewriter<'a> {
     pub(crate) program: &'a Program,
+    /// Where the fields of each record reached lie.
+    pub(crate) offsets: &'a super::Offsets,
+    /// The records stated to implement interfaces.
+    pub(crate) dispatch: &'a super::Dispatch<'a>,
     pub(crate) candidates: &'a [Candidate],
     pub(crate) facts: &'a FunctionFacts,
     /// The reference type of each parameter candidate that stands.
@@ -43,6 +47,7 @@ impl Rewriter<'_> {
             // moved into it.
             let kept = stored(
                 self.program,
+                self.offsets,
                 self.candidates,
                 self.facts,
                 self.owning,
@@ -312,7 +317,7 @@ impl Rewriter<'_> {
     /// the bytes.
     fn elements(&self, mut bytes: Expression, element: ValueType) -> Option<Expression> {
         self.expression(&mut bytes);
-        let size = self.program.layout(element)?.size;
+        let size = self.offsets.size(self.program, element)?;
         let span = bytes.span;
         if size == 1 {
             // Every byte is an element.
@@ -371,7 +376,14 @@ impl Rewriter<'_> {
             ),
             _ => return None,
         };
-        let part = element_part(self.program, element, scale, offset, value_type)?;
+        let part = element_part(
+            self.program,
+            self.offsets,
+            element,
+            scale,
+            offset,
+            value_type,
+        )?;
         self.expression(&mut index);
         place.path.push(Projection::Index(index));
         place.path.extend(part);
@@ -457,7 +469,7 @@ impl Rewriter<'_> {
         if candidate.several && !matches!(candidate.kind, CandidateKind::Local { .. }) {
             // The element that many sizes on, and the part of it.
             let target = candidate.target?;
-            let size = self.program.layout(target)?.size;
+            let size = self.offsets.size(self.program, target)?;
             let index = Expression::new(
                 K::Literal(Literal::Fixed {
                     value: offset.checked_div(size)?.to_string(),
@@ -466,7 +478,13 @@ impl Rewriter<'_> {
                 }),
                 uast_core::Span::EMPTY,
             );
-            let part = resolve(self.program, target, offset % size, value_type)?;
+            let part = resolve(
+                self.program,
+                self.offsets,
+                target,
+                offset % size,
+                value_type,
+            )?;
             return Some(Place {
                 root: candidate.name.clone(),
                 path: [Projection::Target, Projection::Index(index)]
@@ -475,7 +493,13 @@ impl Rewriter<'_> {
                     .collect(),
             });
         }
-        let part = resolve(self.program, candidate.target?, offset, value_type)?;
+        let part = resolve(
+            self.program,
+            self.offsets,
+            candidate.target?,
+            offset,
+            value_type,
+        )?;
         Some(match &candidate.kind {
             CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => Place {
                 root: candidate.name.clone(),
@@ -728,7 +752,20 @@ impl Rewriter<'_> {
                         Some(crate::TypeDefinition::Access { target, .. }) => *target,
                         _ => continue,
                     };
-                    if let Some(place) = self.place(candidate, offset, target) {
+                    // A record given as the interface it implements is
+                    // lent whole.
+                    let whole = self.candidates[candidate].target.filter(|have| {
+                        offset == 0
+                            && matches!(
+                                (have, target),
+                                (ValueType::Aggregate(record), ValueType::Aggregate(interface))
+                                    if self.dispatch.implements(interface, *record)
+                            )
+                    });
+                    if let Some(place) = self
+                        .place(candidate, offset, target)
+                        .or_else(|| self.place(candidate, 0, whole?))
+                    {
                         argument.kind = K::Borrow {
                             place,
                             value_type: to,

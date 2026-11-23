@@ -12,6 +12,8 @@ use std::collections::{BTreeSet, HashSet};
 /// Finds one function's candidate pointers and every use it makes of them.
 pub(crate) struct Scanner<'a> {
     pub(crate) program: &'a Program,
+    /// Where the fields of each record reached lie.
+    pub(crate) offsets: &'a super::Offsets,
     pub(crate) index: usize,
     pub(crate) function: &'a Function,
     pub(crate) defined: &'a HashSet<&'a str>,
@@ -116,7 +118,12 @@ impl Scanner<'_> {
             }
             let target = claimed
                 .and_then(|targets| targets.get(index).copied().flatten())
-                .filter(|target| self.program.layout(*target).is_some());
+                // An interface is reached too, though it has no bytes
+                // of its own.
+                .filter(|target| {
+                    self.offsets.size(self.program, *target).is_some()
+                        || self.program.interface(*target).is_some()
+                });
             let dead = if self.facts.dynamic {
                 Some(FallbackReason::Escapes)
             } else if target.is_none() {
@@ -339,13 +346,18 @@ impl Scanner<'_> {
                 .types
                 .get(&place.root)
                 .filter(|_| self.facts.bound_once(&place.root))
-                .and_then(|root| place_type(self.program, *root, &place.path))
-                .filter(|target| self.program.layout(*target).is_some());
+                .and_then(|root| place_type(self.program, self.offsets, *root, &place.path))
+                // An interface is reached too, though it has no bytes
+                // of its own.
+                .filter(|target| {
+                    self.offsets.size(self.program, *target).is_some()
+                        || self.program.interface(*target).is_some()
+                });
             let base = self
                 .facts
                 .types
                 .get(&place.root)
-                .and_then(|root| offset_of(self.program, *root, &place.path));
+                .and_then(|root| offset_of(self.program, self.offsets, *root, &place.path));
             let (true, Some(_), Some(base)) = (literal, target, base) else {
                 return false;
             };
@@ -355,14 +367,14 @@ impl Scanner<'_> {
                 .facts
                 .types
                 .get(&place.root)
-                .is_some_and(|root| overlaps(self.program, *root, &place.path));
+                .is_some_and(|root| overlaps(self.program, self.offsets, *root, &place.path));
             // The address one past the end of an array is an address and
             // reaches no element.
             let outside = self
                 .facts
                 .types
                 .get(&place.root)
-                .is_some_and(|root| !within(self.program, *root, &place.path));
+                .is_some_and(|root| !within(self.program, self.offsets, *root, &place.path));
             let spans = self.spans(place, target);
             self.facts
                 .origins
@@ -467,7 +479,7 @@ impl Scanner<'_> {
                 if matches!(&index.kind, K::Literal(Literal::Fixed { value, .. }) if value == "0")
         );
         let root = *self.facts.types.get(&place.root)?;
-        let array = place_type(self.program, root, before)?;
+        let array = place_type(self.program, self.offsets, root, before)?;
         (first && element_of(array) == Some(target)).then(|| {
             (
                 Place {
@@ -536,11 +548,11 @@ impl Scanner<'_> {
                 .find(|f| f.name == *function)?
                 .return_type;
             let target = declared().filter(|_| returns == ValueType::Pointer)?;
-            self.program.layout(target)?;
+            self.offsets.size(self.program, target)?;
             return Some((target, Some(function.clone()), false));
         }
         let target = declared()?;
-        let size = self.program.layout(target)?.size;
+        let size = self.offsets.size(self.program, target)?;
         if size == 0 {
             return None;
         }
@@ -624,6 +636,7 @@ impl Scanner<'_> {
     fn keeps(&mut self, statement: &Statement) -> bool {
         let kept = stored(
             self.program,
+            self.offsets,
             self.candidates,
             &self.facts,
             self.owning,
@@ -670,9 +683,13 @@ impl Scanner<'_> {
         else {
             return;
         };
-        if let Some((candidate, offset, part)) =
-            slot_at(self.program, self.candidates, &self.facts, field)
-            && self.owning.contains_key(&part)
+        if let Some((candidate, offset, part)) = slot_at(
+            self.program,
+            self.offsets,
+            self.candidates,
+            &self.facts,
+            field,
+        ) && self.owning.contains_key(&part)
         {
             self.note(
                 candidate,
@@ -799,9 +816,14 @@ impl Scanner<'_> {
                         _ if is_null(argument) => sources.push(ArgumentSource::Null),
                         _ => {
                             self.expression(argument);
-                            let kept =
-                                slot_read(self.program, self.candidates, &self.facts, argument)
-                                    .filter(|(_, part)| self.owning.contains_key(part));
+                            let kept = slot_read(
+                                self.program,
+                                self.offsets,
+                                self.candidates,
+                                &self.facts,
+                                argument,
+                            )
+                            .filter(|(_, part)| self.owning.contains_key(part));
                             let target = kept.as_ref().and_then(|(_, (record, field))| {
                                 self.claims.fields.get(record)?.get(field).copied()
                             });

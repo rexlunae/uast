@@ -8,7 +8,7 @@ use uast_core::Span;
 use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::{Result, THIS};
-use super::conversions::{binary, constant, name, offset_integer};
+use super::conversions::{address_integer, binary, constant, name, offset_integer, order};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{EntityId, EntityKind, FunctionKind, TypeId};
 use crate::syntax::{Definition, Tokens};
@@ -585,9 +585,35 @@ impl Body<'_, '_> {
         }
         let size = self.p.size_of(t, at)?;
         if !self.is_dynamic(def) {
+            // A class kept as a record that holds an object of a class
+            // that implements an interface, in a member or an element,
+            // is copied field by field, into what it holds, so that the
+            // number of each object it holds is written only as itself.
+            if let Some(ValueType::Aggregate(record)) = self.p.record(t)
+                && self.p.holds_implementing(ValueType::Aggregate(record))
+            {
+                return self.copy_fields(target, source, record, assign, at, out);
+            }
             return self.copy_bytes(target, source, size, at, out);
         }
         let target = self.kept(target, ValueType::Pointer, out);
+        // A class kept as a record that says which class it is in its
+        // first word: that word is no part of what is copied. A new
+        // object is given its own before anything else of it is
+        // written, as its constructor gives it; the target of an
+        // assignment keeps the one it has.
+        if self.p.implements(def) {
+            if !assign {
+                self.set_tags(def, target.clone(), at, out)?;
+            }
+            let record = self
+                .p
+                .implementing
+                .get(&(self.p.unit, def))
+                .map(|i| i.record)
+                .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
+            return self.copy_fields(target, source, record, assign, at, out);
+        }
         let restore = if assign {
             self.saved_tags(def, target.clone(), at, out)?
         } else {
@@ -599,6 +625,179 @@ impl Body<'_, '_> {
         } else {
             self.set_tags(def, target, at, out)?;
         }
+        Ok(())
+    }
+
+    /// Copies each field of the object kept as `record` from `source` to
+    /// `target` ([`copy_part`](Self::copy_part)), but its own tag where
+    /// it implements an interface, which its caller writes or keeps.
+    fn copy_fields(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        record: uast_semantic::TypeId,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let (to, from) = self.bound_addresses(target, source, out);
+        self.copy_record(&to, &from, record, 0, false, assign, at, out)
+    }
+
+    /// Copies the part of type `ty` from `source` to `target`, as
+    /// [`copy_part`](Self::copy_part) does: where it is or holds a
+    /// record that implements an interface, field by field, an array
+    /// element by element, writing the number of each such record for a
+    /// new object (not `assign`) and else keeping it.
+    pub(crate) fn copy_held(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        ty: ValueType,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let (to, from) = self.bound_addresses(target, source, out);
+        self.copy_part(&to, &from, ty, 0, assign, at, out)
+    }
+
+    /// Binds the addresses `target` and `source` to temporaries, which
+    /// it gives, so that each part copied reads each once.
+    fn bound_addresses(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        out: &mut Vec<Statement>,
+    ) -> (String, String) {
+        let to = self.temporary();
+        let from = self.temporary();
+        out.push(Statement::Let {
+            name: to.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: target,
+            span: Span::EMPTY,
+        });
+        out.push(Statement::Let {
+            name: from.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: source,
+            span: Span::EMPTY,
+        });
+        (to, from)
+    }
+
+    /// Copies each field of the record `record` at `offset` bytes past
+    /// the addresses `to` and `from` ([`copy_part`](Self::copy_part)).
+    /// Where the record implements an interface its tag is no part of
+    /// what is copied: it is written with its class's own (`tag`), as
+    /// that class's constructor writes it, for a new object, and else
+    /// kept.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_record(
+        &mut self,
+        to: &str,
+        from: &str,
+        record: uast_semantic::TypeId,
+        offset: u64,
+        tag: bool,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let fields = self
+            .p
+            .record_fields(record)
+            .ok_or_else(|| LowerError::at(at, "a class kept as no record with a layout"))?;
+        let own = match self.p.implemented.get(&record).copied() {
+            Some(def) => {
+                let field = self
+                    .p
+                    .implementing
+                    .get(&(self.p.unit, def))
+                    .map(|i| i.field.clone())
+                    .ok_or_else(|| LowerError::at(at, "a class that implements no interface"))?;
+                Some((def, field))
+            }
+            None => None,
+        };
+        for (field, at_field, ty) in fields.iter() {
+            let offset = offset + at_field;
+            match &own {
+                Some((def, own)) if field == own => {
+                    if tag && !assign {
+                        let number = self.p.tag(*def, 0);
+                        out.push(Statement::Store {
+                            address: plus(name(to), offset, at)?,
+                            value: constant(i128::from(number), address_integer(), at)?,
+                            order: Some(uast_core::ByteOrder::Little),
+                        });
+                    }
+                }
+                _ => self.copy_part(to, from, *ty, offset, assign, at, out)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies the part of type `ty` at `offset` bytes past the addresses
+    /// `to` and `from`: a load and a store of it whole, as its type, so
+    /// that each reaches one part, but where it is or holds a record
+    /// that implements an interface, which is copied field by field
+    /// ([`copy_record`](Self::copy_record)), and an array element by
+    /// element. Padding is no part, and is not copied.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_part(
+        &mut self,
+        to: &str,
+        from: &str,
+        ty: ValueType,
+        offset: u64,
+        assign: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if let ValueType::Aggregate(id) = ty
+            && self.p.holds_implementing(ty)
+        {
+            match self.p.program.definition(id) {
+                Some(uast_semantic::TypeDefinition::Record { .. }) => {
+                    return self.copy_record(to, from, id, offset, true, assign, at, out);
+                }
+                Some(&uast_semantic::TypeDefinition::Array { element, length }) => {
+                    let size = self
+                        .p
+                        .program
+                        .layout(element)
+                        .ok_or_else(|| LowerError::at(at, "an element with no layout"))?
+                        .size;
+                    for index in 0..length {
+                        self.copy_part(to, from, element, offset + index * size, assign, at, out)?;
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        // A `bool` in memory is a byte, 0 or 1, and is copied as that
+        // byte, as it is read and written everywhere else.
+        let ty = if ty == ValueType::Boolean {
+            super::conversions::BOOL_BYTE
+        } else {
+            ty
+        };
+        out.push(Statement::Store {
+            address: plus(name(to), offset, at)?,
+            value: Expression::new(
+                K::Load {
+                    value_type: ty,
+                    address: Box::new(plus(name(from), offset, at)?),
+                    order: order(ty),
+                },
+                Span::EMPTY,
+            ),
+            order: order(ty),
+        });
         Ok(())
     }
 
@@ -625,7 +824,7 @@ impl Body<'_, '_> {
             value: source,
             span: Span::EMPTY,
         });
-        let mut offset = 0u64;
+        let mut offset = 0;
         for width in [8u64, 4, 2, 1] {
             while size - offset >= width {
                 let vt = ValueType::Fixed {
@@ -1005,6 +1204,96 @@ impl Body<'_, '_> {
         made
     }
 
+    /// Runs what the initializer `init` of the base `bdef`, of type `b`,
+    /// evaluates, where the base is a class stated as an interface and
+    /// has nothing of its own to make: read as
+    /// [`initialize_named_base`](Self::initialize_named_base) reads it.
+    fn evaluate_interface_base(
+        &mut self,
+        def: EntityId,
+        bdef: EntityId,
+        b: TypeId,
+        init: Init,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let element = self
+            .base_elements
+            .iter()
+            .position(|(d, ..)| *d == bdef)
+            .map(|i| self.base_elements.remove(i));
+        let Some((_, ctx, locals)) = element else {
+            return self.evaluate_interface_initializer(def, b, init, out);
+        };
+        let saved = std::mem::replace(&mut self.ctx, ctx);
+        self.scopes.push(super::Scope {
+            locals,
+            ..super::Scope::default()
+        });
+        let made = self.evaluate_interface_initializer(def, b, init, out);
+        self.scopes.pop();
+        self.ctx = saved;
+        made
+    }
+
+    /// Runs the arguments of `init`, the initializer of a base of type
+    /// `b` that is a class stated as an interface, as one
+    /// full-expression: what they do is done, and the temporaries they
+    /// make end. Such a class has no constructor but the implicit ones,
+    /// which make nothing but the tag: the default one, and the copy or
+    /// move from an object of the class or of one derived from it,
+    /// given bare or as the one item of a braced list, which the
+    /// constructor's reference is then bound to. An initializer that
+    /// would run anything else (a conversion function of another
+    /// class) leaves the class `def` as bytes: the lowering says so
+    /// (`ProgramLowering::declining`), and its caller
+    /// lowers the program again with the class not kept.
+    fn evaluate_interface_initializer(
+        &mut self,
+        def: EntityId,
+        b: TypeId,
+        init: Init,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let mark = self.temporaries.len();
+        let mut args = match init {
+            Init::Default => vec![],
+            Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
+            Init::Expression(r) => vec![self.operand_in(r, out)?],
+            Init::Operand(op, _) => vec![op],
+        };
+        // A braced list of one item, which is typed and not lowered
+        // until what it initializes is known: here it is the reference
+        // the copy or move constructor takes, bound to the item, which
+        // is evaluated as an argument given bare is.
+        while let [Operand::Braced(items, _)] = args.as_slice()
+            && let [item] = items.as_slice()
+        {
+            let item = item.clone();
+            args = self.arguments(&[item], out)?;
+        }
+        let base = self.p.sema.canonical(b);
+        let base = self.p.sema.unqualified(base);
+        match args.as_slice() {
+            [] => {}
+            [Operand::Object(_, from, _)] if self.base_path(*from, base).is_some() => {}
+            // The class is not lowered as a record: the lowering goes on,
+            // and its caller lowers again with the class left as bytes.
+            _ => {
+                let class = self.p.sema.type_of_entity(def);
+                let why = format!(
+                    "`{}` stays bytes: its base `{}`, stated as an interface, is initialized \
+                     from what is no object of it, by a conversion that runs where the base \
+                     is made",
+                    self.p.sema.spelling(class),
+                    self.p.sema.spelling(base),
+                );
+                let key = (self.p.unit, def);
+                self.p.declining.borrow_mut().push((key, why));
+            }
+        }
+        self.end_temporaries(mark, out)
+    }
+
     /// Initializes the bases and fields of the object `this` points to,
     /// a `def`, in declaration order.
     pub(crate) fn member_initializations(
@@ -1046,6 +1335,9 @@ impl Body<'_, '_> {
         }
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         let flags = self.p.sema.virtual_flags(def);
+        // Whether the class is kept as a record that implements the
+        // interface its base is.
+        let implements = self.p.implements(def);
         for (i, b) in bases.into_iter().enumerate() {
             if flags.get(i).copied().unwrap_or(false) {
                 continue;
@@ -1064,6 +1356,13 @@ impl Body<'_, '_> {
                 Some((init, a)) => (init.clone(), *a),
                 None => (Init::Default, at),
             };
+            // A base stated as an interface has nothing to make but its
+            // tag, which the object's own is written over next. What its
+            // initializer evaluates still runs.
+            if implements {
+                self.evaluate_interface_base(def, bdef, b, init, out)?;
+                continue;
+            }
             // A base made where the object's tag is overwrites it: what
             // the next base's initializer finds through it comes back.
             self.restore_own_tag(out);

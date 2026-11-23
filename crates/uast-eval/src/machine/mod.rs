@@ -19,6 +19,7 @@ mod format_argument;
 mod format_error;
 mod format_spec;
 mod holder;
+mod interfaces;
 mod intrinsics;
 mod lowering;
 mod memory;
@@ -41,6 +42,7 @@ pub(crate) fn lower(program: Program) -> Program {
     }
     let mut program = program;
     finalizers::run(&mut program);
+    interfaces::run(&mut program);
     Lowering::new(&program).program(program)
 }
 

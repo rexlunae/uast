@@ -1,8 +1,9 @@
-//! The functions a program takes the address of.
+//! The functions a program takes the address of, and the walk of the
+//! expressions of a body that finds them.
 
 use std::collections::HashSet;
 
-use uast_semantic::{Expression, ExpressionKind as K, Program, Projection, Statement};
+use uast_semantic::{Expression, ExpressionKind as K, Place, Program, Projection, Statement};
 
 use crate::dynamic::weight::each_part;
 
@@ -10,49 +11,63 @@ use crate::dynamic::weight::each_part;
 /// in `program` names.
 pub(crate) fn addressed(program: &Program) -> HashSet<String> {
     let mut out = HashSet::new();
-    statements(&program.body, &mut out);
+    let mut named = |e: &Expression| {
+        if let K::FunctionAddress { name } = &e.kind {
+            out.insert(name.clone());
+        }
+    };
+    each_expression(&program.body, &mut named);
     for f in &program.functions {
-        statements(&f.body, &mut out);
+        each_expression(&f.body, &mut named);
         for p in &f.parameters {
             if let Some(d) = &p.default {
-                expression(d, &mut out);
+                each_inside(d, &mut named);
             }
         }
     }
     for g in &program.globals {
-        expression(&g.value, &mut out);
+        each_inside(&g.value, &mut named);
     }
     out
 }
 
-fn expression(e: &Expression, out: &mut HashSet<String>) {
-    if let K::FunctionAddress { name } = &e.kind {
-        out.insert(name.clone());
+/// Calls `visit` with `e` and each expression inside it, the indices of
+/// the places it names among them.
+pub(crate) fn each_inside(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
+    visit(e);
+    if let K::Address(place)
+    | K::Borrow { place, .. }
+    | K::Move { place }
+    | K::Measure { place, .. }
+    | K::Resize { place, .. } = &e.kind
+    {
+        indices(place, visit);
     }
-    if let K::Address(place) = &e.kind {
-        for step in &place.path {
-            if let Projection::Index(i) = step {
-                expression(i, out);
-            }
-        }
-    }
-    each_part(e, &mut |part| expression(part, out));
+    each_part(e, &mut |part| each_inside(part, visit));
 }
 
-fn statements(body: &[Statement], out: &mut HashSet<String>) {
+/// Calls `visit` with each index of `place` and each expression inside
+/// one.
+fn indices(place: &Place, visit: &mut dyn FnMut(&Expression)) {
+    for step in &place.path {
+        if let Projection::Index(i) = step {
+            each_inside(i, visit);
+        }
+    }
+}
+
+/// Calls `visit` with each expression `body` evaluates, in the bodies of
+/// its statements too, and each expression inside one.
+pub(crate) fn each_expression(body: &[Statement], visit: &mut dyn FnMut(&Expression)) {
     for s in body {
         match s {
             Statement::Let { value, .. }
             | Statement::Assign { value, .. }
             | Statement::Return { value }
-            | Statement::Evaluate { value } => expression(value, out),
+            | Statement::Evaluate { value } => each_inside(value, visit),
             Statement::Set { place, value, .. } => {
-                expression(value, out);
-                for step in &place.path {
-                    if let Projection::Index(i) = step {
-                        expression(i, out);
-                    }
-                }
+                each_inside(value, visit);
+                indices(place, visit);
             }
             Statement::Push { list: a, value: b }
             | Statement::Store {
@@ -64,44 +79,47 @@ fn statements(body: &[Statement], out: &mut HashSet<String>) {
                 container: a,
                 key: b,
             } => {
-                expression(a, out);
-                expression(b, out);
+                each_inside(a, visit);
+                each_inside(b, visit);
             }
             Statement::If {
                 condition,
                 then_body,
                 else_body,
             } => {
-                expression(condition, out);
-                statements(then_body, out);
-                statements(else_body, out);
+                each_inside(condition, visit);
+                each_expression(then_body, visit);
+                each_expression(else_body, visit);
             }
             Statement::While {
                 condition, body, ..
             } => {
-                expression(condition, out);
-                statements(body, out);
+                each_inside(condition, visit);
+                each_expression(body, visit);
             }
             Statement::ForEach { iterable, body, .. } => {
-                expression(iterable, out);
-                statements(body, out);
+                each_inside(iterable, visit);
+                each_expression(body, visit);
             }
-            Statement::Print { values } => values.iter().for_each(|v| expression(v, out)),
-            Statement::Assert { condition } => expression(condition, out),
-            Statement::Raise { value } => value.iter().for_each(|v| expression(v, out)),
-            Statement::Spread { from, .. } => expression(from, out),
+            Statement::Print { values } => values.iter().for_each(|v| each_inside(v, visit)),
+            Statement::Assert { condition } => each_inside(condition, visit),
+            Statement::Raise { value } => value.iter().for_each(|v| each_inside(v, visit)),
+            Statement::Spread { from, .. } => each_inside(from, visit),
             Statement::Try {
                 body,
                 handlers,
                 else_body,
                 finally_body,
             } => {
-                statements(body, out);
+                each_expression(body, visit);
                 for h in handlers {
-                    statements(&h.body, out);
+                    if let Some(matches) = &h.matches {
+                        each_inside(matches, visit);
+                    }
+                    each_expression(&h.body, visit);
                 }
-                statements(else_body, out);
-                statements(finally_body, out);
+                each_expression(else_body, visit);
+                each_expression(finally_body, visit);
             }
             Statement::Break { .. }
             | Statement::Continue { .. }

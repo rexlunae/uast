@@ -1,10 +1,15 @@
 //! Typed semantics, scalars and compound values, layered above the lossless UAST spine.
 //! Source-language lowering and target emission belong to consumers.
 mod analysis;
+mod apart;
 mod argument;
 pub use argument::Argument;
 mod claims;
+mod dispatcher;
+pub use dispatcher::Dispatcher;
+mod tagged;
 pub use claims::Claims;
+pub use tagged::Tagged;
 mod fallback;
 pub use fallback::Fallback;
 mod fallback_reason;
@@ -21,7 +26,11 @@ mod bound_addresses;
 mod called;
 mod constructed;
 mod ended;
+mod implementation;
 mod initializer;
+pub use implementation::Implementation;
+mod interface_method;
+pub use interface_method::InterfaceMethod;
 mod member;
 pub use member::Member;
 mod member_role;
@@ -30,6 +39,7 @@ mod handler;
 pub use handler::Handler;
 mod parameter_kind;
 pub use parameter_kind::ParameterKind;
+mod checked_in;
 mod checker;
 pub use analysis::Analysis;
 mod binary_op;
@@ -52,6 +62,9 @@ mod function;
 mod global;
 pub use global::Global;
 mod layout;
+mod layouts;
+#[cfg(test)]
+mod layouts_tests;
 pub use function::Function;
 pub use layout::Layout;
 mod literal;

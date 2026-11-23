@@ -217,6 +217,7 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
     let mut program = Program {
         claims: uast_semantic::Claims::default(),
         members: vec![],
+        implementations: vec![],
         functions: unit.functions,
         body: vec![],
         declarations,

@@ -4,7 +4,7 @@
 |---|---|
 | **Number** | 0005 |
 | **Title** | References, text and types with methods in the semantic layer |
-| **Status** | Draft — tranches 1 and 2 implemented (chains of records excepted); the rest proposed |
+| **Status** | Draft — tranches 1 to 4 implemented (chains of records excepted), tranche 5 as far as §2.4d says, and of tranche 6 borrowed references to interfaces (§2.4e); the rest proposed |
 | **Spec version** | 1.0.0-draft.1 |
 | **Requires** | [0001](0001-universal-ast-specification.md) |
 | **Obsoletes** | — |
@@ -292,8 +292,13 @@ argument and the parameter is `Option<&T>`.
 **Rewrite.** Loads and stores through a reference become `Target` reads
 and `Set`s; the variable a reference reaches is read and written in place
 and the variables that held its address are removed; arguments become
-`Borrow`s. The result is checked; if it fails, nothing is changed
-(`Unchecked`).
+`Borrow`s. The result is checked; if it fails with fields made owners,
+it is made again with none, each field reported with its record
+(`OwnerUnchecked`), and with interfaces made, again without those its
+faults are found in, or without all (`InterfaceUnchecked`, §2.4e); if
+it fails with neither, nothing is
+changed (`Unchecked`, which names nothing). Each report says what was
+given up and why.
 
 ### 2.3 Owned references (tranche 2)
 
@@ -853,7 +858,7 @@ no match on `TypeDefinition` breaks. The roles (`MemberRole`):
 | `Destructor` | a `Method` the program itself calls on a value as the last thing done with it | a method; `Program::finalize` makes it the `Finalizer` where its calls are a finalizer's |
 | `Associated` | belongs to the type and is called on no value | `impl T { fn name(..) }` |
 | `Constructor` | an `Associated` function that gives a new `of`, or a new owner of one | `impl T { fn new(..) -> T }` |
-| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl Drop for T` |
+| `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl core::ops::Drop for T` |
 
 The checker's rules: `of` is a record; `function` is a function of the
 program and a member once; the names of one type's members differ; each
@@ -908,7 +913,10 @@ type is no field, element, parameter or global and nothing owns it; and
 a function with a label holds none. The evaluator writes the calls out
 before it runs the program (`uast-eval`, `machine::finalizers`). In
 Rust the finalizer is a method of the `impl` like any other, and
-`impl Drop for T { fn drop(&mut self) { self.name() } }` calls it.
+`impl core::ops::Drop for T { fn drop(&mut self) { self.name() } }`
+calls it; the trait is named by its path, since a record of the
+program may be named `Drop` (tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_record_named_drop_hides_no_finalizer`).
 
 **Finalizers from destructors (`Program::finalize`).** A frontend that
 writes out where each value ends (as `uast-cxx` does, which calls a
@@ -925,8 +933,10 @@ it); no variable that has a finalizer already and was bound later ends
 in the same place (it would then end first, where it ended after); it
 is called and named nowhere else; no function that holds the record
 binds a name twice; and the program then passes the checker's rules
-for a value with a finalizer. Otherwise it stays a method the program
-calls, and the program is as it was. The destructors are tried in the
+for a value with a finalizer. A variable holds the record where its
+`Let` states it, or, stating no type, binds a call of a function or of
+an interface method that gives it (`Program::returns`). Otherwise it
+stays a method the program calls, and the program is as it was. The destructors are tried in the
 order of the members, again until a round makes no finalizer, since
 one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
 whose constructor for a record with a finalizer moves its variable out.
@@ -991,7 +1001,7 @@ C-like part of C++ through the C frontend).
 that with `Member`s of the base called on a borrow of that field; no new
 intent is needed.
 
-### 2.4e Interfaces (tranche 6; proposed)
+### 2.4e Interfaces (tranche 6; borrowed references to interfaces and C++ classes of pure virtual functions implemented)
 
 An interface is stated, never inferred from how a program calls: which
 function runs for a call through one is a fact of the source language.
@@ -999,12 +1009,13 @@ function runs for a call through one is a fact of the source language.
 **Intent.** Three things, each language-neutral:
 
 - `TypeDefinition::Interface { name, methods }`, each method an
-  `InterfaceMethod { name, function, parameters, return_type, writes }`.
+  `InterfaceMethod { name, function, parameters, return_type }`.
   `function` is the name the method is called by: a
   `Call { function, arguments }` whose first argument is the receiver.
   No function, declaration or global of the program has that name.
-  `parameters` are those after the receiver; `writes` says whether the
-  receiver is a borrow that writes.
+  The first of `parameters` is the receiver: a borrow of the interface
+  that always reaches a value, one that writes where the method may
+  write the value it is called on.
 - A reference to the interface is a `Reference` to
   `Access { target: Aggregate(interface), hold, nullable }`: it reaches
   one value of some record that implements the interface, and which
@@ -1017,9 +1028,10 @@ function runs for a call through one is a fact of the source language.
   of, functions }`: the record `of` implements `interface`, and
   `functions[i]` is the function of the program that is method `i` for
   it. That function takes a borrow of `of` that always reaches one
-  (one that writes only where the method `writes`), then the method's
-  parameters, and gives the method's result. A record implements an
-  interface once. The function is usually a `Member` of `of` as well.
+  (one that writes only where the method's receiver does), then the
+  method's other parameters, and gives the method's result. A record
+  implements an interface once. The function is usually a `Member` of
+  `of` as well.
 
 A reference to an interface is made by `Borrow { place, value_type }`
 where `place` is a value of a record that implements it: the one point
@@ -1033,59 +1045,716 @@ keeps it in the object (C++, Java, C#, Swift classes) and one that keeps
 it beside the address (Go, Rust) lower to the same statement.
 
 **Checker.** An interface has a name of its own and methods whose names
-and whose `function`s differ; an implementation names an interface and
+and whose `function`s differ; a method's parameters have names that
+differ, none the name of anything the program calls, as a function's
+parameters have (`Program::name_variables_apart` gives one that has a
+name of its own); an implementation names an interface and
 a record, and one function per method with the signature above; a
 `Borrow` to an interface reference is of a record with an implementation
 or of another such reference's target, and a borrow that writes is made
-only from a place that may be written; a call of a method passes a
-reference to its interface that writes where the method does.
+only from a place that may be written; the target of a reference to an
+interface is not read, addressed or reached into; no reference owns an
+interface; the address of a method is not taken.
+
+**Layout.** A reference to an interface takes sixteen bytes aligned to
+eight (`Program::layout`): the address of the value and, beside it,
+which implementation it was lent as, as Rust's `&dyn` is. Every other
+reference to an access takes eight.
 
 **Evaluator.** A reference to an interface is the address of the value
-with the number of its record's implementation above it, put there by
-the `Borrow` that made it. Before the program runs, each method is
-written out as a function of its name that calls the implementing
-function for that number on the address (`uast-eval`, beside the pass
-that writes out finalizers). A reference that is null calls nothing and
-stops the program, as reading through one does.
+with the number of its record's implementation above it: one more than
+where the implementation is among the program's, above bit 64, past
+every bit an address has, put there by the `Borrow` that made it. A
+`Borrow` of what a reference reaches, as a reference that may reach
+nothing, gives one that reaches nothing where the first does, wherever
+the first is held (a variable, a field, an element), and reads it once:
+the number is put above an address, not above none (tested,
+`uast-rustgen/tests/interfaces.rs`,
+`what_a_held_reference_that_reaches_nothing_lends_as_an_interface_reaches_nothing`).
+Memory holds it in its sixteen bytes; a global that holds a reference,
+to an interface or not, is read from its block and set through it, as
+one that holds a number is, so that one that reaches nothing tests null
+(tested, `uast-rustgen/tests/interfaces.rs`,
+`a_global_holds_a_reference_that_reaches_nothing`). No count of implementations is
+taken for another: the number has the 63 bits the evaluator's integers
+leave above an address, more than a list of implementations in memory
+has entries, and a `Borrow` whose number had no room would stop the
+program where it ran (`interfaces::mark`). Before the program runs,
+each method is written out as a function of its name that calls the
+implementing function for that number on the address (`uast-eval`,
+beside the pass that writes out finalizers, which reads what a call of
+a method gives as it reads a function's, so that a value with a
+finalizer a method gives is ended where the variable bound to it ends,
+stated or not: tested, `uast-rustgen/tests/interfaces.rs`,
+`a_value_a_method_gives_is_held_as_a_function_s_is`, which also has a
+destructor left one where a function binds its record from a method
+and does not end it there, or ends it before what a method gave
+another). A reference with no such
+number calls nothing and stops the program, as reading through a null
+reference does. Tested by `uast-eval/tests/interfaces.rs`, with 65,537
+implementations, the last two lent, passed, and held in a record and in
+an array.
 
 **Rendering.**
 
 | Semantic | Rust |
 |---|---|
-| `Interface` | `trait I { fn name(&self, ..) -> R; }`, `&mut self` where the method `writes` |
+| `Interface` | `trait I { fn name(&self, ..) -> R; }`, `&mut self` where the receiver writes |
 | `Implementation` | `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }`, where `f` is the member the function is, or the function called with `self` |
 | reference, borrowed | `&dyn I`, `&mut dyn I`; `Option<..>` when nullable |
-| reference, owned | `Box<dyn I>` (not in the first build) |
 | `Borrow` of a record | `&value` / `&mut value`, which Rust makes a `&dyn I` where one is expected |
+| `Borrow`, as a reference that may be null, of what a reference `q` that may be null reaches: a record, or the interface where the borrow writes | `q.map(\|lent\| lent as &dyn I)`, `q.as_deref_mut().map(\|lent\| lent as &mut dyn I)`: inside an `Option` Rust makes no `&dyn I` of a `&T`, and lends a `&mut dyn I` on for no shorter than it was made for |
 | call of a method | `receiver.name(..)` |
+| call of a method whose name a value has whatever its type (`into`, `try_into`, `clone`, `clone_from`, `to_owned`, `clone_into`, `as_ref`, `as_mut`, `drop`, and `simd_into` of the `fearless_simd` prelude, which the crate imports where its vector operations are carried out by it) | `I::name(receiver, ..)`; a receiver lent to write that another argument reads is lent after the others, as for any call written by its path below (tested, `an_interface_method_called_by_its_path_lends_its_receiver_after_the_other_arguments`) |
+| call of a method on a `Borrow` of a record, written where the record is known | the implementing function, called on the value |
+| call of a member whose name is another function's method in a `trait` its record implements, or one a value has whatever its type | `T::name(value, ..)` |
+| call written by its path whose first argument lends a place (a variable, or a part reached by fields and references) to write that another argument reads | `{ let argument = ..; T::name(&mut place, argument) }`, each variable named apart from the arguments and from what the call is written by (tested, `a_function_named_argument_is_not_hidden_by_what_is_evaluated_first`): the other arguments first, in order, then the borrow, which `value.name(..)` makes only once they are evaluated and a borrow written as an argument holds from where it is written; lending the place does nothing else, and where no other argument may write a reference on the way to the place the place is the same after them, so the program computes the same (tested, `a_member_called_by_its_path_lends_its_receiver_after_the_other_arguments`, `a_place_reached_through_a_reference_another_argument_may_write_is_not_lent_last`, `a_reference_another_argument_compares_with_null_is_read_not_written`, with the reference lent present and absent). A reference the variable is, or that lies in it, is written by naming the variable: by a borrow that writes, a move, a resize or an address of a place holding it, or by passing on the reference the variable is, to a call or into a value made of it, where naming it only to read it, as compared with null, writes nothing. Where the variable is a global, or the function lends it, or a part of it, to write or takes its address anywhere, and for a reference that lies where another reference reaches, another name may reach it too, bound before the call, and any call may write it (it may be given that name, or a global may hold one), as may a move or a resize of a place such a name reaches (tested, `a_place_another_name_reaches_is_not_lent_after_a_call_that_may_write_it`, `the_reference_a_variable_is_may_be_written_through_a_borrow_of_it_held_apart`, where an argument that reads through the other name, or calls a function where nothing holds the variable apart, still lets the place be lent after it). A known limit: a call given nothing that writes, where no global holds anything that does, writes nothing a reference reaches, and what an owner on the way reaches is reached by no other name unless the function lends a place on the way; the lowering does not show either, and refuses such a call |
+| the same call where another argument may write a reference on the way to the place | refused, with why: the program lends what the reference reached before that argument runs, which Rust can lend neither after it (it may be another place) nor before it (two borrows that write would be held at once); one that swaps the owners of a record and so moves what one reaches gives 27 in the evaluator and gave 71 when lent last, given the record by its name or by a borrow of it bound before the call, the place reached through a field of the record or through a reference to it that may be null and that another argument compares with null; one that swaps an owner with another through a borrow of the variable that is the owner, bound before, gave 71 for the 37 the program computes (tested, `a_place_reached_through_a_reference_another_argument_may_write_is_not_lent_last`, `a_place_another_name_reaches_is_not_lent_after_a_call_that_may_write_it`, `the_reference_a_variable_is_may_be_written_through_a_borrow_of_it_held_apart`) |
 
-Dispatch is dynamic (`dyn`) everywhere in the first build. A parameter
-that is always passed one record could be a type parameter
-(`impl I`); that is a later refinement and changes no statement.
+`value.name(..)` is Rust's choice among the methods of that name in
+reach of the value, made by how much of the value each borrows before
+whose it is: a `trait`'s `&self` method is taken before the record's
+own `&mut self` one, and a method of `Into` or `TryInto`, which every
+type implements, before an `&self` method called on a `&mut dyn I`. A
+call is of the function the program names, so where another method of
+the name is in reach it is written by its path (tested,
+`interface_named_alike.cc`: a `const` override `get` beside a member
+`get` that writes, `size` overloaded, and members and methods named
+`into` and `clone`; `uast-rustgen`, `tests/interfaces.rs`,
+`a_member_named_as_a_method_of_the_simd_prelude_is_called_by_its_path`).
 
-**What a frontend states: C++ (`uast-cxx`).** A class with virtual
-functions, no data members and no bases is an interface: its virtual
-functions are the methods. A plain class whose one base is such a class
-is a record that implements it, its first field the eight bytes where
-the layout keeps the class's tag (the lowering still writes the tag;
-the field is otherwise unused), and its overriders the implementing
-functions. The lowering's own dispatcher for a virtual function, which
-reads the tag, is stated to be the interface's method
-(`Claims::dispatchers`: the function, and the method's name), and
-`Claims::targets` says a pointer or reference to the base reaches the
-interface. `infer_references` then makes each such pointer a reference
-to the interface, the address of a derived object passed for one a
-`Borrow` of it, and a call of the dispatcher a call of the method; the
-dispatcher, called no more, is dropped. Where a pointer to the base is
-not seen to be a reference it stays an address and the dispatcher stays
-what is called, as before.
+A method's parameters are written under their own names in the `trait`
+and in each `impl`. A global of the same name is given another name in
+the Rust, as it is for a parameter of a function: a parameter does not
+hide a `static`.
 
-Not in the first build, and left as bytes with the lowering's tables: a
-base class with data members or non-virtual member functions called
-through it, more than one base, virtual bases, a class that is both
-derived from and derived, `dynamic_cast` and `typeid`, a virtual
-destructor run through a pointer to the base (`delete p`), and owning
-pointers to an interface.
+An interface or a record named as something Rust's prelude gives every
+module (`Drop`, `Option`, `Some`, `None`, `Box`, `Vec`, `String`,
+`Clone`, `Copy`, `Into`, `From`, `Iterator`, and the rest of it) is
+given another name in the Rust, with `_` added, so that the Rust
+written out, which names those, does not name the program's item
+instead (tested, `uast-rustgen`, `tests/interfaces.rs`,
+`no_record_or_interface_hides_a_name_of_the_prelude`: an interface
+`Drop` beside a finalizer, and a record `Option` beside a reference
+that may reach nothing). A function, variable, parameter or field named
+as a value of the prelude the Rust writes or a pattern may match
+(`Some`, `None`, `Ok`, `Err`) is given another name likewise, and an
+owner that ends is ended by `core::mem::drop`, named by its path, so
+that a function of the program named `drop` is not called in its place
+(tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_function_or_variable_named_as_a_prelude_value_hides_none_of_it`).
+So is a name Rust keeps for itself and no raw identifier may spell
+(`self`, `Self`, `super`, `crate`, `_`); a keyword is its raw identifier
+(`r#type`), which no other name is spelled as. The other name is the
+name with `_` after it, as many as make it no name the program gives
+anything, so that it is spelled apart from every variable, parameter,
+field, function and global, in whatever scope: `Some` beside `Some_`,
+`self` beside `self_`, `_` beside `__` are each still their own (tested,
+`uast-rustgen`, `tests/c_compile.rs`,
+`a_name_rust_keeps_is_spelled_apart_from_every_name_of_the_program`,
+which runs as the C program does). A function the system defines that
+is so spelled keeps its own symbol, `#[link_name = "Some"]`, which calls
+and addresses reach through the Rust spelling, and a constant of the
+system's is taken from `libc` by its own name, `pub use libc::None as
+None_` (tested, `a_system_function_spelled_apart_keeps_its_symbol`,
+linked with a library that defines both `Some` and `Some_`). The
+program's own functions keep no symbol of their own: none is written
+`#[no_mangle]` or `#[export_name]`, and an exported function is a `pub`
+item of the crate under its Rust spelling.
+
+Dispatch is dynamic (`dyn`) wherever the record is not known where the
+call is written. A parameter that is always passed one record could be
+a type parameter (`impl I`); that is a later refinement and changes no
+statement.
+
+**Interfaces a lowering wrote out (`Claims::dispatchers`,
+`Claims::tagged`).** A frontend whose lowering already wrote its own
+dispatch, over addresses, states what that dispatch is, and
+`infer_references` makes it the statement above where the program bears
+it out. Nothing of this is specific to a language.
+
+- `Claims::tagged` says of a record that it implements an interface and
+  that each of its values holds a number, the record's own among those
+  of the interface, in its first field (64 bits).
+- `Claims::dispatchers` says of a function that it is a method written
+  out: it takes the address of a value of some record of an interface
+  (or of one stated record), reads the number, and calls the function
+  that is the method for the record of that number on the same
+  arguments.
+- `Claims::targets` says a pointer reaches the interface, as it says of
+  any other target.
+
+A stated dispatcher is read, not trusted (`references::Dispatch`). Its
+body must be exactly: the number loaded from where its first parameter
+points; then, for each number, one call of one function on the
+dispatcher's own parameters in order, whose result it returns; then
+statements that name neither the parameter nor the number. Every record
+stated to implement the interface must have its call, every call must
+be some stated record's, and each record must have the stated field
+first. A dispatcher that is not this is an ordinary function, and since
+it loads through its parameter, which an interface does not allow, the
+pointers passed to it stay addresses.
+
+For one that is, the inference treats its first parameter as a
+candidate reference to the interface like any other parameter, with
+three additions: the load of the number is a use a reference bears; the
+pass of the parameter on to each record's function is a pass of a
+borrow of that record; and the address of a record stated to implement
+an interface may be passed where a reference to the interface is
+taken. Everything else is the fixed point of §2.2: a dispatcher whose
+parameter falls (a caller passes an address that is no reference, or
+null where no test has found it) stays a function, and what is passed
+to it stays an address. A dispatcher's other parameters and the same
+parameters of the functions it calls are made the same kind of
+reference, writing or nullable where any of them is, or none is one.
+
+Where a dispatcher stands: the interface gets a method called by the
+dispatcher's name, with the dispatcher's parameters as the inference
+typed them; each stated record gets an `Implementation` of the
+functions the dispatchers called for it; a record's address passed for
+the interface becomes a `Borrow` of the record as the interface; and
+the dispatcher's function is dropped, its calls now calls of the
+method. A dispatcher stated of one record alone (a call the lowering
+could not prove was not virtual) has one call, and each call of it
+becomes a call of that function. A declaration that only the functions
+dropped called (what a dispatcher runs for a number no record has) is
+dropped with them. Where no dispatcher of an interface stands, a
+function may still take a reference to the interface and call nothing
+on it: the interface then has no methods, and each stated record
+implements it with no functions.
+
+*What is taken from the frontend and what is checked.* The dispatcher
+finds a record by the number in the value, and does what the lowering
+wrote for a number no record has (the C++ lowering stops the program);
+a reference to an interface finds it by the record the value was
+borrowed as. They agree where a value, when it is lent as the
+interface, holds its record's number and keeps it. None of that is
+taken from the frontend: the inference shows it, on the program with
+its references made, for each interface apart, or does not make that
+interface. It is asked of the interfaces the program with its
+references goes by (`Dispatch::made`): those a method was made of, and
+those of a record whose own dispatcher became a call of its function. A
+record of an interface no dispatcher stands of is found by its number
+as before, and nothing is asked of it. An interface no record is stated
+to implement is among those asked of where a method was made of it: its
+dispatcher does what it does where no number is found for every value
+it is given, which only a value the program did not make reaches, so a
+function the program exports, or whose address it takes, that takes or
+gives a reference to it leaves the interface (`Exposed`, below), and
+the other interfaces are made as before (tested, `uast-rustgen`,
+`tests/interfaces.rs`,
+`a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_seen`).
+
+*The number is the stated one wherever it is written*
+(`Dispatch::unheld`): every write of such a field writes the stated
+number, every value of such a record written out whole has it, and the
+field is reached in no other way (not borrowed, addressed, moved or
+measured). Where not, the interface of that record is not made, and
+the variable the field is reached by is reported with its function
+(`Renumbered`).
+
+*A value lent holds its number* (`references::Numbered`). Every
+`Borrow` that lends a stated record as its interface, and every
+receiver of a call that took the place of a call of a dispatcher stated
+of one record, is of a value shown to hold its number there. Three
+kinds of value are shown to:
+
+- A variable bound to its record's zero and given its number by the
+  first statement after that names it, in the same list of statements:
+  a write of the number to its field, or a call that passes a borrow of
+  it, and nothing else of it, to a parameter that fills what it
+  reaches. It holds its number from that statement to the end of the
+  list, so on every path to anything after. A variable bound to the
+  record written out whole holds it at once. Such a variable is bound
+  once in its function, is never assigned, written whole or moved, its
+  address is never taken, and its function has no `Goto` or `Label`.
+- What a parameter reaches, where the parameter fills it: the first
+  statement of its function that names the parameter writes the number
+  through it, or passes it on to a parameter that fills, and only
+  statements that run on to the next come before (bindings,
+  assignments, writes and calls, as where a constructor's initializer
+  of its base has an effect). It holds its number from that
+  statement on, so a constructor may lend the object it is making and
+  call a virtual function on it.
+- What any other parameter reaches, where every call of its function
+  gives it such a variable, what such a parameter of the caller
+  reaches, or nothing. Every call is one the program holds (below).
+  Where the function is the method of an interface for some record, the
+  same is asked at each call of the method, of every argument but the
+  receiver, which was lent as the interface and held its number there.
+
+And nothing unwrites a number once written. No statement writes whole a
+value that is, or has in it, a stated record: the record itself, a
+record or array that holds one, or an element of a run of them. What a
+reference to such a value reaches is not moved.
+
+*A number is written only by a statement that names it*
+(`references::Enclosed`). The statements above are all there is to
+read only where nothing reaches a stated record as bytes: an address
+reaches every byte of its block, at whatever offset is computed for
+it, and what the program does not define may write what it is given. A
+value is *guarded* when it is a stated record, has one in it, or has in
+it a reference that reaches a guarded value or a part of one; a
+reference to an interface reaches the records that implement it, and
+one whose target is not known may reach any. A reference reaches a
+part of a guarded value where it is borrowed from a variable that holds
+one, and every reference of that type is then taken to. A value is
+guarded for the interfaces of the records it holds or reaches so, and
+for every interface where what it holds is not known. On the program
+as it stands, however it came to have its references:
+
+- no `Address` is of a variable that holds a guarded value (the checker
+  already refuses the address of what a reference reaches);
+- no guarded value is the value of a `Store` or of a `Load`;
+- no function the program declares takes or gives a guarded value, none
+  is given one as an argument it does not declare, and none is passed
+  to a call through an address or given by one;
+- no function that is exported, or whose address is taken, takes or
+  gives a guarded value: its callers are not seen, and may hold an
+  address of what they pass;
+- no record whose fields overlap has a guarded field, which its other
+  fields would write.
+
+An index into a run writes no number either. Where the evaluator runs
+it, a run reaches on to the end of the block it starts in and no
+further back than its start; the number of a value shown to hold it is
+the first thing in its block (the value is a variable, and the number
+its first field), and no run starts there but one of the variable
+whole, whose one element is the record.
+
+A value reached any other way is not shown to hold its number: a member
+of another object, an element of an array, a global, what an owner
+holds, what a function returned. Where such a value is lent, or any of
+the above does not hold, the interface of that value's record is not
+made (each of them, where the value holds or reaches records of
+several, and every one where what it holds is not known): the
+inference runs again as if `dispatchers` and `tagged` stated nothing of
+that interface, its dispatchers stay functions called with addresses
+(a dispatcher written out for one record alone is a function of a
+reference to that record),
+the program does exactly what it did, and the value is reported with
+its function and name, as `Renumbered` where its number is not held to
+the one stated, as `Unnumbered` where it is lent and not shown to hold
+its number, and as `Exposed` where its bytes are reached. What is no
+variable is named by what it is: a record written whole with another
+number by its record, what a function returns by the function, what a
+call through an address returns by the variable that holds the
+address, and an argument by the first variable it reaches, or else by
+the first function it calls. One that reaches no variable and calls
+nothing, as a record written whole or an owner made of one, is named by
+where it goes: a value stored through an address by the address, and an
+argument by the function it is passed to, or for a call through an
+address, by the address (and where that names nothing either, by the
+function it is in, or in the top-level body, which is no function, as
+`top level`, which no program names anything). No report but the one
+that says nothing is changed (`Unchecked`) is named by nothing. Every
+value found is reported, and the
+interfaces of all of them are left out together. With them are left
+out, at once, the interfaces of the records that an address the next
+inference makes without them reaches, and so on
+(`references::Addressed`): where an interface is not made, its methods
+take an address, so a value lent as it is passed as one, and so is what
+each function that is its method for one of its records, as its
+implementations list them, is given first. A method written out for one
+record alone, which the inference dropped for the function it called,
+is none of them: the next inference no longer takes it for a method,
+and keeps it, and what it calls, a function of a reference to its
+record (tested, `uast-rustgen`, `tests/interfaces.rs`,
+`a_method_written_out_for_one_record_takes_no_address_where_its_interface_is_not_made`,
+where the interface of a record held beside one it is given is made). A parameter given an address takes one at each call of its
+function, and gives one wherever the function passes it, or a part of
+what it reaches, on, or returns it; a function whose result is a
+reference or an address, and no other, takes one in each value it
+returns, and gives one wherever its result is passed on; a reference a
+function binds is what it is bound to, and not every value a reference
+of its type reaches (tested,
+`a_reference_a_function_binds_reaches_what_it_is_bound_to_where_it_takes_an_address`).
+An owner a function binds is bound to what it allocates, which no other
+variable reaches, and the next inference keeps no borrow of it: there
+it is an address wherever it goes, so where it is reached, each
+function it is passed to takes one, what it is returned or bound as is
+one, and the bytes it owns are reached (tested, `uast-rustgen`,
+`tests/interfaces.rs`,
+`an_owner_lent_as_an_interface_not_made_takes_what_it_is_passed_to_to_addresses`,
+two inferences where the owner's other uses left a third to find the
+interface of a record what it is passed to is given elsewhere). Those
+bytes hold what its target holds, the records in it and what a
+reference among them may reach, and not the values of its target that
+a reference of its type is borrowed from elsewhere, which what it
+allocates is none of (tested,
+`an_owner_lent_as_an_interface_not_made_reaches_no_record_a_borrow_of_its_type_is_in`,
+where the interface of a record that holds a value of the owner's
+target, borrowed by a function of a reference to that target, is made).
+A variable or a global that holds a value whose bytes are reached, and
+no reference, reaches with them whatever a reference in it may reach,
+any part of a guarded value of that reference's target that one is
+borrowed from.
+A function that is a method of
+an interface for a record is what a call of the method may call, and
+the method's own written-out form passes each function that is it what
+it is given, and gives what each gives: so where a parameter of one
+such function takes an address, so does the same parameter of every
+other, and each call of the method gives one there; and what a call of
+the method gives is an address where one such function's result is,
+wherever it is passed on (tested,
+`an_interface_not_made_leaves_those_a_method_s_other_versions_reach_in_one_more_inference`,
+with a chain of interfaces two and four long, and
+`what_a_method_gives_is_an_address_where_a_function_that_is_it_gives_one`).
+An address is followed through
+the arithmetic of addresses and through numbers it is converted to and
+back from, and no further: a number, such as one made of null tests of
+two parameters, is no address, and gives none to either (tested,
+`a_number_made_of_null_tests_is_no_address` and
+`an_interface_not_made_leaves_made_one_whose_object_a_null_test_reads`).
+Where such an address is of a variable, a parameter given a value
+whole or a global, the numbers of the records it holds or reaches are
+reached as bytes, and their interfaces are left out (tested,
+`what_a_function_is_given_by_value_has_its_bytes_reached_where_it_is_lent`); where it is lent as an interface, or given
+where a method of one is, so is that interface. Each interface so left
+out is reported by its name, with why (`InterfaceReached`), and the
+next inference does not find it again (tested,
+`an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference`
+and
+`an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_inference`).
+An address made from a reference read out of a record, an array or
+memory, or given by a call through an address, is not followed back to
+what it is of: where that is a record of another interface, the next
+inference finds it, and the references are inferred once more. The
+program's other interfaces and its other references are made as they
+would be without the one: a reference of one type that reaches a part
+of a variable's value lent as the interface left out and a part of a
+record of another, or a variable that holds a record of each and is
+never lent, leaves the other made (tested,
+`an_interface_not_made_leaves_made_one_no_address_reaches`). Where the
+value lent is a parameter's, the parameter takes an address, and so
+does the function it passes the part to, at each call of it: where one
+of those calls passes a part of a record of the other interface, that
+interface is left out too, as the next inference would leave it
+(tested,
+`an_interface_not_made_leaves_out_one_whose_part_goes_where_a_parameter_s_does`). Each
+interface, variable, parameter and function is read once, each value a
+function passes on, returns or binds a reference to, and the calls of
+each function or method once for each place of an argument that gives
+or is given an address, however many functions are the method (tested,
+`a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_address`);
+and where the result of a function or method is an address, the
+functions it names are held to give one once, however many calls give
+what is reached, and its calls are followed for where their results go
+once, however many functions that are the method give one (tested,
+`a_method_many_call_and_many_records_implement_is_read_once_where_it_gives_an_address`).
+
+The program with its references made is checked before any of this,
+so the reading above never meets what only an evaluator runs (a `try`,
+a spread, a closure, an `invoke`, a bound method, an import, a
+namespace or a dynamic class), which the checker refuses; a function
+that holds one is read as lending anything, every interface, under the
+construct's name. Where it does not pass with interfaces stated (a
+frontend that states what the checker refuses, two methods of one name
+for one), the checker says what each fault was found in: the
+definition of a type, an implementation, a function, the top-level
+body, or anything else. Where each is found in an interface (its
+definition, that of a reference to it, an implementation of it) or in
+a function that takes, gives, binds or lends one, calls a method of one
+or is one, the interfaces so found are not made, each is reported by
+its name (`InterfaceUnchecked`), and the rest is inferred again with the
+others stated (tested, `what_one_interface_is_not_made_for_leaves_the_others`).
+Where a fault is found in what no interface is, or the program does not
+pass without the interfaces found either, no interface is made, each is
+reported so, and the rest is inferred as if none were stated; where
+that does not pass either, nothing is changed, and the one report names
+nothing. The faults are so read once: the inference that follows does
+not read its own again.
+
+The second check reads the program as it stands, and not how it was
+made. The inference itself takes the address of a variable only to lend
+it for one call, to a parameter that does not keep it, with no
+reference to the variable held meanwhile, which is not a way to write a
+number between the statement that writes it and the one that lends the
+value; a program that came with references of its own has no such
+limit. The check costs the programs that lend the address of a stated
+record's variable at all: they keep their dispatchers.
+
+Tested (`uast-cxx`, `tests/classes.rs`): an object written over whole
+after its constructor ran, one lent before its constructor ran, a
+constructor that lends its object before it writes the number, and a
+constructor that runs on one path only each leave the dispatchers and
+are reported, where before the first three ran the record's function
+for a value the dispatcher stops at; an object whose address is lent to
+a function that writes the bytes there is reached by that address, so
+that it is lent as no interface, and so is one another class's object
+is made over in place (placement `new`, `interface_placed.cc`) and one
+whose constructor, stated to reach nothing, writes another number
+through the address it is given; a function that lends
+what its parameter reaches is a function of `&T` where every caller's
+object is made, and leaves the dispatchers where it is exported or is
+given an object no constructor ran on. In a program of two interfaces,
+a function of one that is exported, and a constructor of the other
+that writes the number as what it read there, each leave that
+interface's dispatcher and are reported, and the other interface, a
+pointer that is neither's and a plain class's method on its object are
+made as before; a dispatcher stated with no method name leaves both,
+reported by their names, and the pointer and the method's object are
+still references (`interface_two.cc`). A function that takes a
+reference to an interface and calls nothing on it, in a program that
+calls no virtual function through the interface, takes `&dyn` of a
+`trait` with no methods that the class implements, and a plain class's
+method still takes `&mut self` (`interface_unused.cc`). Tested on a program of addresses with
+its dispatch written out (`uast-rustgen`, `tests/interfaces.rs`,
+`a_number_written_where_no_statement_names_it_leaves_the_interface`):
+a number written through the variable's address by a function of
+addresses, the zero of the record written over the value, and a copy
+of a global that holds another number each leave the interface, and
+the program runs the function of the number its value holds. Tested on
+programs that have
+their references already (`uast-semantic`,
+`references/numbered_tests.rs`), a value written whole after its number
+(its zero, a global's copy) and one for each way to reach a number's
+bytes: an address of the variable, of a part of it, and of a value that
+holds a reference to it; such a value stored through an address or
+loaded from one; a reference given to a declared function, as a
+parameter or as one more argument, or to a call through an address; a
+record whose fields overlap; a function exported, or with its address
+taken; and a reference to a part of the record, held where an address
+is taken or given to a declared function.
+
+**C++ (`uast-cxx`, `lower_classes`).** A class is stated as an
+interface when it has no bases and no data, every member function is
+virtual and pure, and it declares nothing else but, optionally, a
+destructor that does nothing (defaulted or with an empty body). A
+class is kept as a record that implements it when that interface is its
+one base and the rest is what a plain class has: the record's first
+field (`tag__`) is the eight bytes where the layout keeps the tag, and
+its other fields the members; a class with no data members is a record
+of its tag alone (tested, `interface_stateless.cc`). Its constructors
+do not run the base's, and its destructor does not run the base's: either would only write
+the base's tag where the class's own is written next or nothing reads
+again. What a constructor's initializer of the base evaluates still
+runs, as one full-expression: the base is made from nothing, or copied
+or moved from an object of the class or of one derived from it, given
+bare or as the one item of a braced list, which the copy's reference is
+bound to (tested, `interface_base_initialized.cc` and
+`interface_base_braced.cc`). An initializer that would run anything
+else (a conversion function of another class) leaves the class as
+bytes, with the lowering's own dispatch, as a class that is no record
+is: the lowering finds it, states it with why in `Lowered::declined`,
+and lowers the program again with that class not kept, so that its
+base is made as it is without the classes kept; and each class kept
+as a record before it that holds it, as a member or as the elements of
+an array, at any depth, is left as bytes with it and stated there too,
+after it, as holding what it holds that stays bytes (tested,
+`an_interface_base_made_by_a_conversion_leaves_the_class_bytes`). `Claims::targets` says a pointer or reference to the base
+reaches the interface; the lowering's dispatcher for each virtual
+function of the base is stated as a dispatcher of the interface, and
+the one for a virtual function called on the derived class as a
+dispatcher of that record; a derived class of which objects are made is
+stated `tagged` with its tag. A dispatcher's parameters have the names
+the virtual function declares, where it names each one differently, so
+the method is read as the class was written. An object of such a class
+copied by the copy the language gives it is copied member by member,
+each member whole as its field's type (so that each load and store
+reaches one field, whatever its width and the padding after or in it;
+a `bool` as the byte it is in memory, as the lowering reads and writes
+it everywhere, since the checker moves no Boolean through memory),
+and without its tag: a copy that makes an object writes the class's own
+number as a constant first, as a constructor does, and an assignment
+leaves the number of what is assigned to; one written out member by member
+(where a member has an assignment of its own) assigns no base stated
+as the interface, as a constructor makes none. The number is so written
+only as itself, and a class whose objects are copied is still a record
+that implements the interface (tested, `interface_copied.cc`, with an
+enumeration, a pointer and floating point members, each holding another
+value in the object assigned to before, so that one the copy left out
+would change what the program gives, and the pointer copied reaching a
+number the area reads, so that a copy that wrote it null would too). A
+class kept as a record with no interface of its own that holds such an
+object, as a member or as the elements of an array, at any depth, is
+copied so too, into what it holds, an array element by element: a copy
+that makes an object writes the number of each such object it holds as
+that object's class's constant, as the holder's constructor gives it, and
+an assignment leaves those of what is assigned to (tested,
+`interface_held.cc`, with a member and an array of two, each member of
+each copy read into what the program gives and holding another value
+in the object assigned to before, so that one the copy left out would
+change what the program gives, where the copy 8
+bytes at a time read and wrote the number of what was held, and left the
+interface written out). The assignment of a class kept as a record that
+is written out member by member, where a member has an assignment of
+its own, assigns an array of such objects it holds so too, element by
+element into each, the number of each left as it is (tested,
+`interface_held_assigned.cc`, where the array assigned 8 bytes at a
+time read and wrote each number, and each member with the padding
+after it, so that the object assigned from stayed an address). An array indexed by a number in the source is
+indexed by its offset, the number times the element's size, written as
+one number, as a member's offset is. A class with a
+`bool` member it reads through `this` stays bytes, copied or not: the
+inference reaches no Boolean part by its byte (tested,
+`interface_copied_bool.cc`, in the C++, the evaluator before and after
+the references and the Rust). An
+assignment written out as a function gives the object assigned to,
+whose address it is: that address stays one, and so does the object,
+so the interface is not made where one is assigned so (tested,
+`interface_assigned.cc`).
+
+An interface and the classes that implement it may be declared in a
+namespace or made from a template, and named by their spelling as a
+plain class is (`geo__Shape`, `Box_int_`), and an interface's
+destructor may be defaulted (tested, `interface_scoped.cc`).
+
+Left as bytes with the lowering's own dispatch, and tested to run the
+same: a base with data members (`interface_kept.cc`), with a virtual
+function that has a body (`interface_default.cc`), or with other
+members; more than one base, and virtual bases (these three,
+`interface_bases.cc`); and a class that is both derived from and
+derived (`interface_derived.cc`). A program that deletes an object
+through a pointer to its base (`interface_deleted.cc`), keeps pointers
+to the base in an array, a field or a global (an array and a global,
+`interface_stored.cc`), or passes
+one that may be null to a virtual call without a test
+(`interface_untested.cc`) has those pointers stay addresses, and with
+them every object they may reach.
+
+**Not built.** `dynamic_cast` and `typeid`: the lowering does not
+lower either yet, and a program that uses one is an error that says so
+(tested). References to an interface that own (`Box<dyn I>`),
+which a heap object reached through a pointer to its base needs, and
+with them a virtual destructor run through such a pointer; references
+to an interface kept in fields, arrays and globals; a member object, an
+element of an array or a global object lent as an interface, none of
+which is shown to hold its number yet; dropping the tag
+field from a record once nothing reads it; a method named as the
+member that implements it where a class overloads a virtual function
+(the trait's methods are numbered in the order of the dispatchers'
+names, the members in the order they were lowered, so `get` of the
+`trait` may be `get_2` of the `impl`; each is called by its own name).
+
+**Cost.** What is asked of the interfaces at each call, borrow or
+method (which interface method a name calls, the implementation of an
+interface by a record, the implementations of an interface, a function
+by its name, the dispatcher of a virtual function) is read once per
+pass into a map, by the checker, the inference, the evaluator, the Rust
+backend and the C++ lowering: a call costs the same whatever the
+number of types and implementations, and in a program with no
+interface it costs one lookup. Where the inference reaches a part of a
+record at an offset, where each field lies is found in one walk of the
+record's fields for its reading of the program, and the field an offset
+is in by a search of them, where each was walked to from the first
+field, and each field before it from the first again; the size of a
+record, which says which element of a run an offset into it is in, and
+whether a value of a type has a size at all, are found once for its
+reading too, where each part reached through a parameter that reaches
+a run walked the record's fields again; a field a place names, where
+the inference finds the field a store or a set reaches, the type of the
+part an address is taken of, whether that part is within its variable
+and whether a record on its way has fields that overlap, and, where
+what is shown of the numbers is found, the type of a place written
+over, of a place a number may be written through and of a value stored
+through an address, is found in an index of the record's fields by name
+made once for its reading, apart from where they lie, so that a field
+found by its name lays nothing out, where the record was laid out to
+find it; a record or an array is laid out once, from the layouts found
+of its fields or its element, so that a record nested in many others,
+each reached, is laid out once, where each that held it laid it out
+again with every record it holds, and by a walk that keeps the records
+it is laying out on the heap, so that a record nested in thousands of
+others is laid out, and the program that defines them checked, on a
+thread with the default stack, where a call for each record nested
+took near a kibibyte of the stack in a build for tests (tested,
+`a_record_nested_in_thousands_is_laid_out_on_a_thread_of_the_default_stack`); and
+whether another address of a variable fell in a set of the variables
+an address of which fell, kept as each falls, where each was found by a
+scan from the first field, and the second by a scan of every address
+taken; the checker finds a field by its name in an index of the
+record's or object's fields made once for its reading, where a place
+names it and where a record value or a new object gives it, and lays
+out each record and array once for its reading, from the layouts it
+keeps of their parts, where it laid out each record on its own, and so
+each record a chain of nested records holds once for each record
+before it, and the
+C++ lowering copies an object field by field
+from its record's offsets found once, giving each object it holds of a
+class that implements an interface the number of its class from an
+index of the numbers by class, not from a scan of those of every class
+whose objects are made (tested,
+`the_parts_of_a_record_of_many_fields_are_reached_in_time_near_linear_in_them`,
+where a record of four times as many fields, each read and written
+through a pointer, is made references of in less than eight times as
+long, where it took sixty-four;
+`the_parts_of_a_run_of_records_of_many_fields_are_reached_in_time_near_linear_in_them`,
+the same through a parameter that reaches a run of the records, in
+less than eight times as long, where it took ten;
+`the_fields_of_a_record_of_many_addresses_are_found_in_time_near_linear_in_them`,
+a record of four times as many fields that hold addresses, each
+written through a pointer and set by its name, in less than eight
+times as long, where it took nine;
+`the_fields_of_a_record_of_many_fields_lent_by_name_are_found_in_time_near_linear_in_them`,
+four times as many addresses of fields of a variable, in less than
+eight times as long, where the scans of the fields took ten, and so
+did those of the addresses;
+`the_fields_of_a_record_of_many_are_found_by_name_in_time_near_linear_in_them`,
+what is shown of a program that sets four times as many fields by name
+and stores each through an address, in less than eight times as long,
+where each of the three scans of the fields alone took twelve;
+`a_field_found_by_its_name_lays_out_no_record`, the type of a field of
+each of a chain of records, each holding the next, found by its name
+without laying out any;
+`each_record_of_a_chain_of_nested_records_is_laid_out_once`, where each
+field of each of four times as many such records starts is found in
+less than eight times as long, where it took fourteen, as
+`the_records_laid_out_from_their_fields_are_as_the_program_lays_them_out`
+finds it where the program's own layouts do;
+`the_fields_a_check_names_are_found_in_time_near_linear_in_them`, a
+record value, a new object and borrows of four times as many fields
+checked in less than eight times as long, where they took ten or
+more; `a_chain_of_nested_records_is_laid_out_looking_at_each_type_a_few_times_where_it_is_checked`,
+in `uast-semantic`'s own tests, where the walks of the check of a chain
+of 1000 and of 4000 records, each holding the next, look at 3,998 and
+15,998 types, counted each time one is looked at, laid out already or
+not, where they looked at 1,500,500 of the 1000 with each record laid
+out on its own, and 1,001,999 where one asked for, laid out already, is
+looked into again;
+`an_object_with_many_members_is_copied_in_time_linear_in_them`;
+and
+`an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes`,
+where sixteen times as many classes made and elements copied are
+lowered in less than thirty-two times as long, where it took
+over forty). Whether every value of a tagged record
+holds its number reads each function once, with the globals bound
+once for all: which parameters fill what they reach is found from one
+reading of each, a parameter passed on waiting for the one it is
+passed to, and what is needed of the parameters is found reading the
+functions callees first, in the order a search that follows calls
+leaves them in, a method's callers after the functions that are the
+method for some record, the method one step of the search however
+many call it and however many records it is for, which each call of it
+and each function that is it reaches once: each function is read after every function
+whose needs its reading turns on, but those that call each other, and
+again only where what one of those needs has grown since it was read,
+as in a cycle of calls, so that a function that calls many is read once
+after them all (tested,
+`what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions`,
+`a_function_that_calls_many_is_read_once_after_them`, where `run` lends
+a value to many functions that ask for its number, some directly and
+some along a chain, and a reading of `run` again for each would take
+sixteen times as long for four times as many;
+`a_method_many_call_and_many_records_implement_is_one_step_of_the_order`,
+where four times as many functions call a method that four times as
+many records implement in less than eight times as many steps, where a
+step from each caller to each function that is the method would make
+sixteen times as many). The references are inferred once for a program
+(`Program::inferences` counts each time), and once more where
+interfaces are not made: what is found is first closed over what an
+address the next inference makes without them reaches
+(`references::Addressed`, above), each interface, name, parameter and
+function read once, so that the next inference finds none of them
+again. It finds more only where an address is made of what the
+closure does not follow (a reference read out of a record, an array or
+memory, or given by a call through an address), and each such step
+costs one inference more; there is no cap. A program that does not check with
+its interfaces is inferred once more without those its faults are found
+in, and once more without any where that does not check either; its
+faults are read once. Fields made owners that the program's uses or its
+check refute are tried again without them, once for each round that
+refutes some.
 
 **Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
 protocol and a Rust trait state the interface and the implementations
@@ -1120,9 +1789,9 @@ field by field at run time stays a record of addresses.
 | `Reference` to `Access { Owned }` | `Box<T>`; nullable: `Option<Box<T>>` |
 | `Own { value }` | `Box::new(value)` |
 | `Borrow` of what an owner reaches | `&*p`, `&mut *p`, `&mut p.field` |
-| `Evaluate { Move { p } }` | `drop(p);` |
+| `Evaluate { Move { p } }` | `core::mem::drop(p);`, by its path, so that a function of the program named `drop` is not called (tested, `a_function_or_variable_named_as_a_prelude_value_hides_none_of_it`) |
 | `Move { p }` elsewhere | `p` |
-| `Move` of a part that may hold nothing | `place.take()`; evaluated for nothing: `drop(place.take())` |
+| `Move` of a part that may hold nothing | `place.take()`; evaluated for nothing: `core::mem::drop(place.take())` |
 | a record that holds an owner | no `#[derive(Clone, Copy)]`; its zero is written out, `None` for each owner |
 | `Pointer` | `*mut u8`, as before |
 
@@ -1152,7 +1821,7 @@ programs built directly in the semantic IR.
 | 3c | Library calls that copy, move, fill or compare a counted amount of data, and loops that do the same, as operations on runs and values; no foreign call (planned) | assignment, `copy_from_slice`, `copy_within`, `fill`, `==` |
 | 4 | Terminated views; UTF-8 proof | `&CStr`, `Vec<u8>`, `String`, `&str` |
 | 5 | Types with methods; constructors; finalizers; C++ classes from `uast-cxx` | `impl T`, `&self`, `fn new`, `impl Drop` |
-| 6 | Interfaces; `Hold::Shared` | `trait`, `dyn`, `Rc`, `Arc` |
+| 6 | Interfaces (borrowed references implemented); `Hold::Shared` | `trait`, `dyn`, `Rc`, `Arc` |
 
 The order differs from "strings before classes" only in putting owned
 references second: views of owned storage (`Vec`) and class members that
