@@ -371,7 +371,8 @@ Memory the allocator leaves unspecified starts as zero, which is one of
 the contents the source allowed for. In Rust the zero is written field by
 field (`point { x: 0, y: 0 }`, `[0; N]`), with no `unsafe`: nothing
 reaches an owner's value but through its parts, so the bytes between
-fields are never read. Only a target that is or holds a record whose
+fields are never read (nor would `core::mem::zeroed()` set them: see the
+zero of a record that has members, §2.4d). Only a target that is or holds a record whose
 fields overlap, or a vector, keeps `core::mem::zeroed()`: a union has no
 one field whose initializer zeroes all of it.
 
@@ -886,8 +887,16 @@ function neither assigns nor binds its name again; otherwise it stays
 an ordinary first parameter, and the function is still in the `impl`.
 The zero of a record that has members is written out field by field
 (`T { a: 0, b: 0 }`) where every part has a zero Rust can write, and not
-as `core::mem::zeroed()`: the bytes between its fields are then not
-set, which no program that reads the record by its fields sees. Where
+as `core::mem::zeroed()`. Either way the bytes between its fields are
+not set: they are no part of a value in Rust, which a move or a copy of
+it at its type does not keep, so `core::mem::zeroed()` gave no more
+there than the record written out (the standard library says so of
+`MaybeUninit::zeroed`, which it is made with), and a program that reads
+the record by its fields sees no difference. A known limit, of every
+record with bytes between its fields, with members or not: a program
+that reads those bytes through an address, as a copy of a record byte
+by byte does, reads in the evaluator the zeros its memory holds, and in
+Rust what Rust does not define. Where
 such a value is an operand, as a field of it read in a condition, it is
 in parentheses, since Rust reads no struct written out there (tested,
 `uast-rustgen`, `tests/borrows.rs`,

@@ -1055,7 +1055,12 @@ impl Lowerer<'_> {
         })
     }
 
-    /// The value of `ty` whose bytes are all zero.
+    /// The value of `ty` whose parts are all zero: each field, element
+    /// and lane, and so each byte of a type with no bytes between its
+    /// fields. Those bytes are no part of a value in Rust, which a move or
+    /// a copy of it at its type does not keep, so `core::mem::zeroed()`
+    /// sets them no more than a record written out does (the standard
+    /// library says so of `MaybeUninit::zeroed`).
     pub(crate) fn zero(&self, ty: ValueType) -> Result<S> {
         if matches!(self.access(ty)?, Some((_, _, true))) {
             return Ok(S::leaf("identifier", "None"));
