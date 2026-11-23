@@ -5068,3 +5068,53 @@ fn a_variable_has_no_function_s_name() {
     same("named_p0", include_str!("classes/named_p0.cc"));
     same("named_locals", include_str!("classes/named_locals.cc"));
 }
+
+/// A function of `count` locals, each bound to what is computed of a
+/// global and the first local, the two names looked up past every local
+/// declared since.
+fn many_locals(count: usize) -> String {
+    let mut source = String::from("int g = 1;\nint main() {\n    int x = 2;\n");
+    for at in 0..count {
+        source.push_str(&format!("    int a{at} = g + x + g * x;\n"));
+    }
+    source.push_str(&format!("    return a{} - 5;\n}}\n", count - 1));
+    source
+}
+
+/// Each name is looked up among the locals in scope by a map of each
+/// scope's, not by a walk of every local declared: four times as many
+/// locals are lowered in less than eight times as long, where they took
+/// nine. Each size is timed as the least of three runs, the two in turn;
+/// the function gives what the C++ compiler's build gives.
+#[test]
+fn a_function_of_many_locals_is_lowered_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let lowering = |source: &str| {
+        let mut files = Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("lowers: {e}"));
+        started.elapsed()
+    };
+    let (few, many) = (many_locals(COUNT / 4), many_locals(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "lowering {COUNT} locals took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+    same("many_locals", &many_locals(100));
+}
