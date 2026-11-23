@@ -8,7 +8,7 @@ use crate::initializer::Initializer;
 use crate::names::{bodies_mut, each, each_statement};
 use crate::{
     Expression, ExpressionKind as K, Fallback, FallbackReason, Function, Hold, Member, MemberRole,
-    Parameter, ParameterKind, Place, Program, Statement, TypeDefinition, TypeId, ValueType,
+    Owners, Parameter, ParameterKind, Place, Program, Statement, TypeDefinition, TypeId, ValueType,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use uast_core::Span;
@@ -266,9 +266,12 @@ fn attempt(
 
 /// Why no constructor is made of the initializer `at`, a function of
 /// `program`, of `of` whose first parameter is `first`, where one is not.
+/// What holds an owner is read from `owners`, found once for the
+/// program, at any depth.
 fn declined(
     program: &Program,
     read: &Filling,
+    owners: &Owners,
     held: &HashSet<(usize, usize)>,
     at: usize,
     of: TypeId,
@@ -289,7 +292,7 @@ fn declined(
     let plain = f.parameters[1..]
         .iter()
         .all(|p| p.kind == ParameterKind::Positional && p.default.is_none());
-    let owner = |ty: ValueType| program.holds_owner_where(ty, &|id| read.finalized.contains(&id));
+    let owner = |ty: ValueType| owners.holds_owner(ty);
     if !fills || !plain || f.return_type != ValueType::Unit {
         Some(FallbackReason::InitializerShape)
     } else if !held.contains(&(at, 0)) {
@@ -355,6 +358,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<Fallback> {
         .collect();
     let held =
         crate::confined::held_for_the_call(program, stated.iter().map(|(_, at, _)| (*at, 0)));
+    let owners = Owners::new(program);
     let mut initializers: HashMap<String, Initializer> = HashMap::new();
     for &(m, at, first) in &stated {
         initializers
@@ -363,7 +367,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<Fallback> {
                 of: m.of,
                 borrow: first,
                 name: m.name.clone(),
-                declined: declined(program, &read, &held, at, m.of, first),
+                declined: declined(program, &read, &owners, &held, at, m.of, first),
                 constructor: None,
             });
     }

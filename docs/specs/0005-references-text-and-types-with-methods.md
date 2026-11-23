@@ -962,10 +962,15 @@ fills a variable and of which no constructor is made is given back by
 function and its member's name, with why: it does not take such a
 borrow first, takes its other parameters otherwise than plainly by
 position, or gives a value (`InitializerShape`); it may keep the borrow
-(`BorrowKept`); its record holds an owner and has no finalizer, so no
-function gives a value of it back, since only a value with a finalizer
-is moved out of the variable a function returns (`OwnerHeld`); it takes
-an owner, which the new function would have to hand on (`OwnerTaken`)
+(`BorrowKept`); its record holds an owner, at any depth, and has no
+finalizer, so no function gives a value of it back, since only a value
+with a finalizer is moved out of the variable a function returns
+(`OwnerHeld`; tested, `uast-rustgen`, `tests/borrows.rs`,
+`an_initializer_of_a_record_that_holds_an_owner_nested_deep_makes_no_constructor`,
+two records deep and a hundred); it takes an owner, which the new
+function would have to hand on (`OwnerTaken`). What holds an owner is
+found once for the program, from the parts that are owners up to each
+type that has them (`Owners`), not read again for each initializer
 (tested, `uast-rustgen`, `tests/borrows.rs`,
 `initializers_of_one_record_make_constructors_named_in_turn`, with
 initializers that take a borrow that reads, one that may reach nothing,

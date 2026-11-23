@@ -4050,6 +4050,88 @@ fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others(
     );
 }
 
+/// An initializer of a record that holds an owner however deep, and has
+/// no finalizer, makes no constructor, and `construct` says why: here
+/// the owner is a field of a record nested in the next, two deep and a
+/// hundred deep.
+#[test]
+fn an_initializer_of_a_record_that_holds_an_owner_nested_deep_makes_no_constructor() {
+    for depth in [2, 100] {
+        let owner = ValueType::Reference(TypeId(0));
+        let outer = ValueType::Aggregate(TypeId(depth));
+        let writing = ValueType::Reference(TypeId(depth + 1));
+        let record = |name: String, field: &str, value_type| TypeDefinition::Record {
+            name,
+            fields: vec![Field {
+                name: field.into(),
+                value_type,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        };
+        let mut types = vec![
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            record("d1".into(), "n", owner),
+        ];
+        for at in 2..=depth {
+            types.push(record(
+                format!("d{at}"),
+                "inner",
+                ValueType::Aggregate(TypeId(at - 1)),
+            ));
+        }
+        types.push(TypeDefinition::Access {
+            target: outer,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        let mut program = Program {
+            types,
+            functions: vec![
+                function("d_init", &[("d", writing)], ValueType::Unit, vec![]),
+                function(
+                    "run",
+                    &[],
+                    I32,
+                    vec![
+                        bind("k", outer, e(ExpressionKind::Zero(outer))),
+                        Statement::Evaluate {
+                            value: call("d_init", vec![lend("k", vec![], writing)]),
+                        },
+                        ret(int(7, 32)),
+                    ],
+                ),
+            ],
+            members: vec![Member {
+                of: TypeId(depth),
+                function: "d_init".into(),
+                name: "init".into(),
+                role: MemberRole::Initializer,
+            }],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        let before = program.clone();
+        let fallbacks = program.construct();
+        assert_eq!(program, before, "{depth} deep");
+        assert_eq!(
+            fallbacks
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                "`init` in `d_init` stays an initializer of what it fills, with no constructor \
+                 made of it: its record holds an owner and has no finalizer, so none is given back",
+            ],
+            "{depth} deep",
+        );
+    }
+}
+
 /// An initializer that takes first a borrow of its record that only
 /// reads, or one that may reach nothing, or that takes a parameter with
 /// a default, makes no constructor, and `construct` says why of each;
