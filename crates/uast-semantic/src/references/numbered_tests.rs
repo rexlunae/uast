@@ -974,6 +974,113 @@ fn a_function_that_calls_many_is_read_once_after_them() {
     );
 }
 
+/// A method of an interface that many functions call, and that many
+/// records implement, is one step of the order the functions are read
+/// in, which each call of it and each function that is it for a record
+/// reaches once: with four times as many callers and as many records,
+/// the steps are less than eight times as many, where a step from each
+/// caller to each function that is the method would make sixteen times
+/// as many, and what is shown is found in less than eight times as long.
+/// Each size is timed as the least of five runs, the two sizes in turn.
+#[test]
+fn a_method_many_call_and_many_records_implement_is_one_step_of_the_order() {
+    let steps = |program: &Program| {
+        let body = Function {
+            name: String::new(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body: program.body.clone(),
+            span: Span::EMPTY,
+        };
+        let functions: Vec<&Function> = program.functions.iter().chain([&body]).collect();
+        let (_, calls) = Numbered::calls(&functions);
+        let methods = Numbered::methods(program);
+        Numbered::call_graph(&functions, &calls, &methods)
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+    };
+    let finding = |program: &Program| {
+        let started = std::time::Instant::now();
+        let found = all_shown(program);
+        let took = started.elapsed();
+        assert_eq!(found, vec![]);
+        took
+    };
+    let (few, many) = (implemented_by_many(500), implemented_by_many(2000));
+    for program in [&few, &many] {
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    }
+    let (steps_few, steps_many) = (steps(&few), steps(&many));
+    assert!(
+        steps_many < steps_few * 8,
+        "{steps_many} steps for 2000 callers and records, {steps_few} for 500"
+    );
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(finding(&few));
+        least_many = least_many.min(finding(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "{least_many:?} for 2000 callers and records, {least_few:?} for 500"
+    );
+}
+
+/// The program of [`shapes`] with `count` more records that hold their
+/// numbers and implement the interface, each with its own function for
+/// the method, and `count` functions that each call the method on the
+/// reference they are given, to each of which `run` lends `q`.
+fn implemented_by_many(count: usize) -> Program {
+    let mut program = shapes();
+    let mut calls = vec![];
+    for i in 0..count {
+        let id = TypeId(program.types.len() as u32);
+        program.types.extend([
+            record(
+                &format!("square{i}"),
+                &[("tag__", U64), ("side", I32)],
+                false,
+            ),
+            access(ValueType::Aggregate(id), false),
+        ]);
+        let reads = ValueType::Reference(TypeId(id.0 + 1));
+        program.functions.extend([
+            function(
+                &format!("area{i}"),
+                &[("q", reads)],
+                I32,
+                vec![ret(reached("q", "side"))],
+            ),
+            function(
+                &format!("use{i}"),
+                &[("s", READS)],
+                I32,
+                vec![ret(call("shape_area", vec![name("s")]))],
+            ),
+        ]);
+        program.implementations.push(Implementation {
+            interface: TypeId(0),
+            of: id,
+            functions: vec![format!("area{i}")],
+        });
+        program.claims.tagged.insert(
+            id,
+            Tagged {
+                interface: TypeId(0),
+                field: "tag__".into(),
+                tag: i as u64 + 2,
+            },
+        );
+        calls.push(evaluate(call(
+            &format!("use{i}"),
+            vec![lend("q", vec![], READS)],
+        )));
+    }
+    body(&mut program, "run").splice(2..2, calls);
+    program
+}
+
 /// The program of [`shapes`] where `run` lends `q` to each of `count`
 /// functions that lend it as the interface, and to each of a chain of
 /// `count` functions that each pass it on to the next, the last lending

@@ -1530,7 +1530,9 @@ reading of each, a parameter passed on waiting for the one it is
 passed to, and what is needed of the parameters is found reading the
 functions callees first, in the order a search that follows calls
 leaves them in, a method's callers after the functions that are the
-method for some record: each function is read after every function
+method for some record, the method one step of the search however
+many call it and however many records it is for, which each call of it
+and each function that is it reaches once: each function is read after every function
 whose needs its reading turns on, but those that call each other, and
 again only where what one of those needs has grown since it was read,
 as in a cycle of calls, so that a function that calls many is read once
@@ -1539,7 +1541,12 @@ after them all (tested,
 `a_function_that_calls_many_is_read_once_after_them`, where `run` lends
 a value to many functions that ask for its number, some directly and
 some along a chain, and a reading of `run` again for each would take
-sixteen times as long for four times as many). The references are inferred once for a program
+sixteen times as long for four times as many;
+`a_method_many_call_and_many_records_implement_is_one_step_of_the_order`,
+where four times as many functions call a method that four times as
+many records implement in less than eight times as many steps, where a
+step from each caller to each function that is the method would make
+sixteen times as many). The references are inferred once for a program
 (`Program::inferences` counts each time), and once more where
 interfaces are not made: what is found is first closed over the types
 of the variables guarded for it, each type read once, so that what the next inference
