@@ -368,13 +368,7 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 let ValueType::Aggregate(id) = self.type_of(types, value)? else {
                     return None;
                 };
-                match program.definition(id)? {
-                    TypeDefinition::Record { fields, .. } => fields
-                        .iter()
-                        .find(|f| f.name == *field)
-                        .map(|f| f.value_type),
-                    _ => None,
-                }
+                self.numbered.offsets.field_type(program, id, field)
             }
             K::Index { value, .. } => match self.type_of(types, value)? {
                 ValueType::Aggregate(id) => match program.definition(id)? {

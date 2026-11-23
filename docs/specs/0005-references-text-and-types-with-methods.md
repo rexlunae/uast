@@ -1612,8 +1612,11 @@ reading too, where each part reached through a parameter that reaches
 a run walked the record's fields again; a field a place names, where
 the inference finds the field a store or a set reaches, the type of the
 part an address is taken of, whether that part is within its variable
-and whether a record on its way has fields that overlap, is found in an
-index of the record's fields by name made once for its reading, and
+and whether a record on its way has fields that overlap, and, where
+what is shown of the numbers is found, the type of a place written
+over, of a place a number may be written through and of a value stored
+through an address, is found in an index of the record's fields by name
+made once for its reading, and
 whether another address of a variable fell in a set of the variables
 an address of which fell, kept as each falls, where each was found by a
 scan from the first field, and the second by a scan of every address
@@ -1640,6 +1643,10 @@ times as long, where it took nine;
 four times as many addresses of fields of a variable, in less than
 eight times as long, where the scans of the fields took ten, and so
 did those of the addresses;
+`the_fields_of_a_record_of_many_are_found_by_name_in_time_near_linear_in_them`,
+what is shown of a program that sets four times as many fields by name
+and stores each through an address, in less than eight times as long,
+where each of the three scans of the fields alone took twelve;
 `the_fields_a_check_names_are_found_in_time_near_linear_in_them`, a
 record value, a new object and borrows of four times as many fields
 checked in less than eight times as long, where they took ten or

@@ -85,6 +85,8 @@ pub(crate) struct Numbered<'a> {
     /// interfaces are called by: a call of any other name is of code
     /// the program does not hold.
     pub(crate) defined: HashSet<&'a str>,
+    /// The fields of each record a place names, by name, found once.
+    pub(crate) offsets: super::Offsets,
 }
 
 /// The number `e` is, when it is a constant that is not negative.
@@ -148,6 +150,7 @@ impl<'a> Numbered<'a> {
                     methods.iter().map(|m| m.function.as_str())
                 }))
                 .collect(),
+            offsets: super::Offsets::default(),
         };
         // The top-level body is read as a function with no parameters,
         // whose variables are not its own alone.
@@ -580,17 +583,17 @@ impl<'a> Numbered<'a> {
     ) -> Option<ValueType> {
         let mut ty = self.named(types, &place.root)?;
         for step in &place.path {
-            let definition = match (step, ty) {
+            let (id, definition) = match (step, ty) {
                 (Projection::Target, _) => {
                     ty = self.reached(ty)?;
                     continue;
                 }
-                (_, ValueType::Aggregate(id)) => self.program.definition(id)?,
+                (_, ValueType::Aggregate(id)) => (id, self.program.definition(id)?),
                 _ => return None,
             };
             ty = match (definition, step) {
-                (TypeDefinition::Record { fields, .. }, Projection::Field(name)) => {
-                    fields.iter().find(|f| f.name == *name)?.value_type
+                (TypeDefinition::Record { .. }, Projection::Field(name)) => {
+                    self.offsets.field_type(self.program, id, name)?
                 }
                 (
                     TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. },

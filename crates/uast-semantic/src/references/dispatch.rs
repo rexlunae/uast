@@ -400,6 +400,17 @@ impl<'a> Dispatch<'a> {
             .iter()
             .map(|f| (f.name.as_str(), f.parameters.as_slice(), &f.body))
             .chain([("", &[][..], &program.body)]);
+        // The fields of each record a place names, by name, found once;
+        // and the interfaces of the records that keep their number in a
+        // field of each name.
+        let offsets = super::Offsets::default();
+        let mut kept_in: HashMap<&str, BTreeSet<TypeId>> = HashMap::new();
+        for stated in tagged.values() {
+            kept_in
+                .entry(stated.field.as_str())
+                .or_default()
+                .insert(stated.interface);
+        }
         let mut declined: Vec<Declined> = vec![];
         for (function, parameters, body) in bodies {
             // What each variable the body binds holds; none where a
@@ -444,7 +455,7 @@ impl<'a> Dispatch<'a> {
             };
             crate::names::each_statement(body, &mut |statement| {
                 if let Statement::Set { place, value, .. } = statement {
-                    match Self::tag_reached(program, tagged, &root, place) {
+                    match Self::tag_reached(program, &offsets, tagged, &kept_in, &root, place) {
                         Ok(None) => {}
                         Ok(Some(stated)) if number(value) == Some(stated.tag) => {}
                         Ok(Some(stated)) => unheld(&place.root, BTreeSet::from([stated.interface])),
@@ -458,7 +469,9 @@ impl<'a> Dispatch<'a> {
                         | K::Move { place }
                         | K::Measure { place, .. }
                         | K::Resize { place, .. } => {
-                            match Self::tag_reached(program, tagged, &root, place) {
+                            match Self::tag_reached(
+                                program, &offsets, tagged, &kept_in, &root, place,
+                            ) {
                                 Ok(None) => {}
                                 Ok(Some(stated)) => {
                                     unheld(&place.root, BTreeSet::from([stated.interface]));
@@ -494,10 +507,14 @@ impl<'a> Dispatch<'a> {
     /// What is stated of the record whose number the field `place` is
     /// holds; nothing when `place` is not in such a field. An error
     /// where it is a part of one, or may be one, the type of what it is
-    /// in not being known: the interfaces of the records it may be of.
+    /// in not being known: the interfaces of the records it may be of,
+    /// those that keep their number in a field of its name (`kept_in`).
+    /// Each field is found by its name in `offsets`.
     fn tag_reached<'t>(
         program: &Program,
+        offsets: &super::Offsets,
         tagged: &BTreeMap<TypeId, &'t Tagged>,
+        kept_in: &HashMap<&str, BTreeSet<TypeId>>,
         root: &impl Fn(&str) -> Option<ValueType>,
         place: &crate::Place,
     ) -> Result<Option<&'t Tagged>, BTreeSet<TypeId>> {
@@ -505,13 +522,15 @@ impl<'a> Dispatch<'a> {
         let mut ty = root(&place.root);
         for (at, step) in place.path.iter().enumerate() {
             let last = at + 1 == place.path.len();
-            let definition = match ty {
-                Some(ValueType::Aggregate(id) | ValueType::Reference(id)) => program.definition(id),
-                _ => None,
+            let (id, definition) = match ty {
+                Some(ValueType::Aggregate(id) | ValueType::Reference(id)) => {
+                    (Some(id), program.definition(id))
+                }
+                _ => (None, None),
             };
             ty = match (definition, step) {
                 (Some(TypeDefinition::Access { target, .. }), P::Target) => Some(*target),
-                (Some(TypeDefinition::Record { fields, .. }), P::Field(name)) => {
+                (Some(TypeDefinition::Record { .. }), P::Field(name)) => {
                     if let Some(ValueType::Aggregate(record)) = ty
                         && let Some(stated) = tagged.get(&record)
                         && stated.field == *name
@@ -522,10 +541,7 @@ impl<'a> Dispatch<'a> {
                             Err(BTreeSet::from([stated.interface]))
                         };
                     }
-                    fields
-                        .iter()
-                        .find(|f| f.name == *name)
-                        .map(|f| f.value_type)
+                    id.and_then(|id| offsets.field_type(program, id, name))
                 }
                 (
                     Some(
@@ -536,13 +552,8 @@ impl<'a> Dispatch<'a> {
                 // Not known: a field of the name a number is kept in
                 // may be one.
                 (_, P::Field(name)) => {
-                    let may: BTreeSet<TypeId> = tagged
-                        .values()
-                        .filter(|stated| stated.field == *name)
-                        .map(|stated| stated.interface)
-                        .collect();
-                    if !may.is_empty() {
-                        return Err(may);
+                    if let Some(may) = kept_in.get(name.as_str()) {
+                        return Err(may.clone());
                     }
                     None
                 }

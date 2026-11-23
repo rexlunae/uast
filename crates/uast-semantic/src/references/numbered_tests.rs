@@ -1894,3 +1894,78 @@ fn chains(count: usize) -> Program {
     );
     program
 }
+
+/// [`shapes`] with a record `wide` of `count` fields, each set by its
+/// name in a variable of it and stored through an address, in a
+/// function `fill`.
+fn wide(count: usize) -> Program {
+    let mut program = shapes();
+    let wide = ValueType::Aggregate(TypeId(program.types.len() as u32));
+    let names: Vec<String> = (0..count).map(|i| format!("f{i}")).collect();
+    program.types.push(TypeDefinition::Record {
+        name: "wide".into(),
+        fields: names
+            .iter()
+            .map(|name| Field {
+                name: name.clone(),
+                value_type: I32,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    let mut fill = vec![bind("w", wide, e(K::Zero(wide)))];
+    for (i, name) in names.iter().enumerate() {
+        fill.push(set("w", vec![field(name)], fixed(i as i64, I32)));
+    }
+    for name in &names {
+        fill.push(store(
+            self::name("p"),
+            e(K::Field {
+                value: Box::new(self::name("w")),
+                field: name.clone(),
+            }),
+        ));
+    }
+    program.functions.push(function(
+        "fill",
+        &[("p", ValueType::Pointer)],
+        ValueType::Unit,
+        fill,
+    ));
+    program
+}
+
+/// The fields of a record of many, each set by its name and read to be
+/// stored through an address, are found in an index of the record's
+/// fields by name, where what is written over, whether a number is
+/// written and what a value stored is are read: not by a scan from the
+/// first field for each. With 2000 and with 8000 fields, finding what
+/// is shown of a program of four times as many takes less than eight
+/// times as long, where a scan for each would take sixteen. Each size
+/// is timed as the least of three runs, the two sizes in turn.
+#[test]
+fn the_fields_of_a_record_of_many_are_found_by_name_in_time_near_linear_in_them() {
+    let finding = |program: &Program| {
+        let started = std::time::Instant::now();
+        let made = Dispatch::made(program, &program.claims, &[]);
+        let unheld = Dispatch::unheld(program, &made.records);
+        let found = Numbered::shown(program, &program.claims, made, &[], unheld);
+        let took = started.elapsed();
+        assert_eq!(found, vec![]);
+        took
+    };
+    let (few, many) = (wide(2000), wide(8000));
+    for program in [&few, &many] {
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    }
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(finding(&few));
+        least_many = least_many.min(finding(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "8000 fields took {least_many:?}, 2000 {least_few:?}"
+    );
+}
