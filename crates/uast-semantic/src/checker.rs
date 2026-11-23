@@ -42,7 +42,7 @@ struct Checker<'a> {
     /// the fields the first time one is asked for.
     named: std::cell::RefCell<HashMap<ValueType, HashMap<&'a str, usize>>>,
     /// Where the fields of each record a place is lent of lie, by name,
-    /// found once.
+    /// and the layout of each record and array, found once.
     offsets: crate::references::Offsets,
     /// What each fault was found in.
     faulted: BTreeSet<CheckedIn>,
@@ -274,7 +274,7 @@ impl<'a> Checker<'a> {
                     utf8,
                 } => {
                     self.check_type(*element, Span::EMPTY);
-                    match self.program.layout(*element) {
+                    match self.layout(*element) {
                         None => self.error(
                             Span::EMPTY,
                             &format!(
@@ -404,7 +404,7 @@ impl<'a> Checker<'a> {
                 }
                 TypeDefinition::Access { target, .. } => {
                     self.check_type(*target, Span::EMPTY);
-                    if self.program.layout(*target).is_none() {
+                    if self.layout(*target).is_none() {
                         self.error(
                             Span::EMPTY,
                             &format!(
@@ -438,7 +438,7 @@ impl<'a> Checker<'a> {
                 }
             };
             let id = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
-            if self.program.layout(ValueType::Aggregate(id)).is_none() {
+            if self.layout(ValueType::Aggregate(id)).is_none() {
                 self.error(
                     span,
                     &format!(
@@ -1722,7 +1722,7 @@ impl<'a> Checker<'a> {
             ExpressionKind::Zero(value_type) if self.nullable(*value_type) => Some(*value_type),
             ExpressionKind::Zero(value_type) => {
                 self.check_type(*value_type, expression.span);
-                if self.program.layout(*value_type).is_none() && *value_type != T::Boolean {
+                if self.layout(*value_type).is_none() && *value_type != T::Boolean {
                     self.error(
                         expression.span,
                         &format!("{value_type:?} has no zero value"),
@@ -1737,7 +1737,7 @@ impl<'a> Checker<'a> {
                         expression.span,
                         "a part of a shared object or list is not held in memory, so it has no address",
                     );
-                } else if self.program.layout(ty).is_none() {
+                } else if self.layout(ty).is_none() {
                     self.error(
                         expression.span,
                         &format!("a {ty:?} is not held in memory, so it has no address"),
@@ -1986,14 +1986,21 @@ impl Checker<'_> {
             Some(TypeDefinition::Access { nullable: true, .. })
         ))
     }
+    /// Where a value of type `ty` sits in memory ([`Program::layout`]):
+    /// a record's or an array's laid out once for the check, from those of
+    /// its parts, so that a record nested in many others is laid out
+    /// once, and not again for each that holds it.
+    fn layout(&self, ty: ValueType) -> Option<Layout> {
+        self.offsets.layout(self.program, ty)
+    }
     /// Whether loads and stores move values of this type: numbers, pointers, and
     /// records and arrays memory can hold.
     fn storable(&self, ty: ValueType) -> bool {
         match ty {
             ValueType::Fixed { bits, .. } => bits > 0,
-            ValueType::Vector { .. } => self.program.layout(ty).is_some(),
+            ValueType::Vector { .. } => self.layout(ty).is_some(),
             ValueType::Pointer | ValueType::Float | ValueType::Float32 => true,
-            ValueType::Aggregate(_) => self.program.layout(ty).is_some(),
+            ValueType::Aggregate(_) => self.layout(ty).is_some(),
             _ => false,
         }
     }

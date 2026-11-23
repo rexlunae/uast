@@ -1637,7 +1637,11 @@ an address of which fell, kept as each falls, where each was found by a
 scan from the first field, and the second by a scan of every address
 taken; the checker finds a field by its name in an index of the
 record's or object's fields made once for its reading, where a place
-names it and where a record value or a new object gives it, and the
+names it and where a record value or a new object gives it, and lays
+out each record and array once for its reading, from the layouts it
+keeps of their parts, where it laid out each record on its own, and so
+each record a chain of nested records holds once for each record
+before it, and the
 C++ lowering copies an object field by field
 from its record's offsets found once, giving each object it holds of a
 class that implements an interface the number of its class from an
@@ -1673,7 +1677,10 @@ finds it where the program's own layouts do;
 `the_fields_a_check_names_are_found_in_time_near_linear_in_them`, a
 record value, a new object and borrows of four times as many fields
 checked in less than eight times as long, where they took ten or
-more; `an_object_with_many_members_is_copied_in_time_linear_in_them`;
+more; `a_chain_of_nested_records_is_checked_in_time_linear_in_it`, a
+chain of four times as many records, each holding the next, checked
+in less than eight times as long, where it took sixteen;
+`an_object_with_many_members_is_copied_in_time_linear_in_them`;
 and
 `an_array_of_implementing_objects_is_copied_in_time_linear_in_them_and_the_classes`,
 where sixteen times as many classes made and elements copied are
