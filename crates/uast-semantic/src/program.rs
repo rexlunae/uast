@@ -449,10 +449,11 @@ impl Program {
     /// Makes constructors of the program's initializers
     /// ([`MemberRole::Initializer`](crate::MemberRole::Initializer)): for
     /// an initializer whose first parameter is a borrow of its record
-    /// that writes and always reaches one, each variable bound to the
-    /// record's zero and filled by the initializer in the next
-    /// statement, with nothing else of the variable used there, is
-    /// bound to what a new function gives. That function takes the
+    /// that writes and always reaches one, each variable of a function
+    /// bound to the record's zero and filled by the initializer in the
+    /// next statement, with nothing else of the variable used there, is
+    /// bound to what a new function gives (a variable of the top-level
+    /// body is filled where it is bound, and nothing is said of it). That function takes the
     /// initializer's other parameters, binds a variable to the zero,
     /// runs the initializer on it and returns it, and is a
     /// [`Constructor`](crate::MemberRole::Constructor) of the record

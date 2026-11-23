@@ -4029,6 +4029,119 @@ fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others(
     );
 }
 
+/// The checker holds an initializer and a destructor to a method's first
+/// parameter alone: one that gives a value checks, and `construct` and
+/// `finalize` leave it as it is, `construct` saying why, where one whose
+/// first parameter is a number does not check. A variable of the
+/// top-level body filled by an initializer is filled where it is bound,
+/// and nothing is said of it.
+#[test]
+fn what_the_checker_holds_an_initializer_and_a_destructor_to_is_a_method_s_first_parameter() {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(2));
+    let set = |field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: "c".into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let mut program = with_members();
+    program.functions.extend([
+        // Each gives a value.
+        function(
+            "counter_reset",
+            &[("c", writing)],
+            I32,
+            vec![set("count", int(0, 32)), ret(int(0, 32))],
+        ),
+        function(
+            "counter_done",
+            &[("c", writing)],
+            I32,
+            vec![ret(reached_field("c", "count"))],
+        ),
+    ]);
+    program.members.extend([
+        member("counter_reset", "reset", MemberRole::Initializer),
+        member("counter_done", "done", MemberRole::Destructor),
+    ]);
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.splice(
+        0..0,
+        [
+            bind("j", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call("counter_reset", vec![lend("j", vec![], writing)]),
+            },
+            Statement::Evaluate {
+                value: call("counter_done", vec![lend("j", vec![], writing)]),
+            },
+        ],
+    );
+    // A variable of the top-level body, filled by an initializer that
+    // would make a constructor in a function.
+    program.functions.push(function(
+        "counter_init",
+        &[("c", writing), ("step", I32)],
+        ValueType::Unit,
+        vec![set("count", int(0, 32)), set("step", name("step"))],
+    ));
+    program
+        .members
+        .push(member("counter_init", "init", MemberRole::Initializer));
+    program.body.extend([
+        bind("top", counter, e(ExpressionKind::Zero(counter))),
+        Statement::Evaluate {
+            value: call(
+                "counter_init",
+                vec![lend("top", vec![], writing), int(3, 32)],
+            ),
+        },
+    ]);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let before = program.clone();
+    program.finalize();
+    assert_eq!(program, before);
+    let fallbacks = program.construct();
+    assert_eq!(program, before);
+    assert_eq!(
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "`reset` in `counter_reset` stays an initializer of what it fills, with no \
+          constructor made of it: it does not take a borrow that writes its record first, \
+          the rest by position, and give nothing"
+        ],
+    );
+    // One whose first parameter is a number is no method.
+    let mut numbered = before.clone();
+    numbered.functions.push(function(
+        "counter_from",
+        &[("n", I32)],
+        ValueType::Unit,
+        vec![],
+    ));
+    numbered
+        .members
+        .push(member("counter_from", "from", MemberRole::Initializer));
+    let errors = numbered.check().expect_err("refused");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message == "a method's first parameter is a borrow of its record"),
+        "{errors:?}"
+    );
+}
+
 /// A constructor is made of an initializer only where the borrow it is
 /// given of the value it fills is held for the call alone: written and
 /// read through, and passed on only to a function that holds it so.

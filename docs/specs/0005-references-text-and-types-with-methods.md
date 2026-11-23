@@ -875,8 +875,16 @@ no match on `TypeDefinition` breaks. The roles (`MemberRole`):
 | `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl core::ops::Drop for T` |
 
 The checker's rules: `of` is a record; `function` is a function of the
-program and a member once; the names of one type's members differ; each
-role's signature is as the table says.
+program and a member once; the names of one type's members differ; a
+`Method`, an `Initializer` and a `Destructor` take first a borrow of
+`of`, or an address; a `Constructor` gives `of` or a new owner of one;
+a `Finalizer` is as the table says. What else the table says of an
+`Initializer` and a `Destructor` (that it gives nothing, that it is
+the last thing done with a value) the checker does not hold them to:
+it is what `construct` and `finalize` ask of them, each leaving as it
+is a member that does not have it, `construct` saying why (tested,
+`uast-rustgen`, `tests/borrows.rs`,
+`what_the_checker_holds_an_initializer_and_a_destructor_to_is_a_method_s_first_parameter`).
 
 **Rendering.** Members are written in one `impl` block after their
 type. A call of a member is `T::name(..)`; a call of a method whose
@@ -920,9 +928,11 @@ owner out of a value with `Drop` (tested, `uast-rustgen`,
 whose constructors fill an object where it stands (C++, Objective-C,
 Python's `__init__`) lower one to a method, stated an `Initializer`.
 Where the method's first parameter is a borrow of the record that
-writes and always reaches one, each variable bound to the record's zero
-and filled by the method in the next statement, with nothing else of
-the variable used there, is bound to what a new function gives. That
+writes and always reaches one, each variable of a function bound to the
+record's zero and filled by the method in the next statement, with
+nothing else of the variable used there, is bound to what a new
+function gives (a variable of the top-level body is filled where it is
+bound, and nothing is said of it). That
 function takes the method's other parameters, binds a variable to the
 zero, runs the method on it and returns it; it is a `Constructor` of
 the record named `new` (`new_2`, ... beside others). The function's
@@ -999,7 +1009,7 @@ at the end of the variable's scope, the last bound first, and before
 each `Return`, `Break` or `Continue` that leaves the scope, where the
 `Return` gives a literal, a zero, or a variable of the function, in
 a scope open at the `Return`, whose address is not taken and which is
-not borrowed (so no call changes it; a name no variable in scope has
+not borrowed, moved, measured or resized (so no call changes it; a name no variable in scope has
 there is a global's, though the function binds it elsewhere); no
 variable whose address the function takes is bound after a variable of
 the record while that one's scope is open (the destructor may reach it
