@@ -7,7 +7,7 @@ use crate::{
     BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Hold, Literal, MemoryRole,
     Place, Program, Projection, Statement, TypeDefinition, TypeId, ValueType,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The records and arrays a value of each type of `roots` has in it, at
 /// any depth: itself, a field or an element, each found once. What a
@@ -132,8 +132,7 @@ pub(crate) fn rewrite(
     let shape = program.clone();
     // Where the fields of each record of the program as it was lie.
     let offsets = super::Offsets::default();
-    let mut fell = vec![];
-    let mut fallen = HashSet::new();
+    let mut fell = BTreeMap::new();
     let mut copies = HashSet::new();
     let mut seen = BTreeSet::new();
     for index in 0..program.functions.len() {
@@ -163,7 +162,6 @@ pub(crate) fn rewrite(
             owning,
             facts: &facts,
             fell: &mut fell,
-            fallen: &mut fallen,
             copies: &mut copies,
             seen: &mut seen,
         };
@@ -177,7 +175,6 @@ pub(crate) fn rewrite(
         owning,
         facts: &facts,
         fell: &mut fell,
-        fallen: &mut fallen,
         copies: &mut copies,
         seen: &mut seen,
     };
@@ -211,9 +208,7 @@ pub(crate) fn rewrite(
             }
         }
     }
-    fell.sort_by(|a, b| a.0.cmp(&b.0));
-    fell.dedup_by(|a, b| a.0 == b.0);
-    fell
+    fell.into_iter().collect()
 }
 
 /// The walk [`rewrite`] makes of one function.
@@ -225,9 +220,8 @@ struct Fields<'a> {
     claims: &'a Claims,
     owning: &'a Owning,
     facts: &'a FunctionFacts,
-    fell: &'a mut Vec<(Part, FallbackReason)>,
-    /// The fields in `fell`.
-    fallen: &'a mut HashSet<Part>,
+    /// The fields a use refutes, each with the first reason found.
+    fell: &'a mut BTreeMap<Part, FallbackReason>,
     /// The records and arrays whose fields, and the fields of what they
     /// have in it, have fallen as copied.
     copies: &'a mut HashSet<TypeId>,
@@ -239,15 +233,15 @@ impl Fields<'_> {
     /// The field `part` falls, for the first reason it falls for: one
     /// given again is not kept.
     fn fall(&mut self, part: &Part, reason: FallbackReason) {
-        if self.fallen.insert(part.clone()) {
-            self.fell.push((part.clone(), reason));
+        if !self.fell.contains_key(part) {
+            self.fell.insert(part.clone(), reason);
         }
     }
 
     /// Every field falls: something here is not followed. Once every
     /// field has fallen, nothing is left to do.
     fn all(&mut self, reason: FallbackReason) {
-        if self.fallen.len() >= self.owning.len() {
+        if self.fell.len() >= self.owning.len() {
             return;
         }
         let owning = self.owning;
