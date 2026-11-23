@@ -1200,9 +1200,10 @@ fn a_copy_of_an_object_writes_its_own_number() {
 /// holder's constructor gives it, and an assignment leaves those of what
 /// is assigned to as they are; the other members are copied each whole.
 /// The objects assigned to hold other values before, and the program
-/// gives every member of each object copied, each with a weight of its
-/// own, so a member the copy left out would change what the program
-/// gives, in the C++, the evaluator and the Rust alike. The class that
+/// reads every member of each object copied into what it gives, each
+/// with a weight that is not zero, so a member the copy left out would
+/// change what the program gives, in the C++, the evaluator and the
+/// Rust alike. The class that
 /// implements the interface is a `struct` that implements the `trait`,
 /// where the copy of each holder 8 bytes at a time, the number of what
 /// it holds in them, left it written out. Where an object a holder holds
