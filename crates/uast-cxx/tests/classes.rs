@@ -1009,6 +1009,8 @@ fn what_is_stated_of_dispatch_is_checked() {
 /// a constructor gives it, and an assignment leaves the number of what
 /// is assigned to as it is. The other members are copied each whole, as
 /// its type, whatever its width and the padding after or in it. The
+/// object assigned to holds another value in every member before, so a
+/// member the copy left out would change what the program gives. The
 /// number is then written only as itself, and the class is a `struct`
 /// that implements the `trait` where its objects are copied too.
 #[test]
@@ -1050,9 +1052,11 @@ fn a_copy_of_an_object_writes_its_own_number() {
 /// the class reads and writes it everywhere else, both where a copy is
 /// made and where one is assigned: the program checks, and the C++,
 /// the evaluator before and after the references are made, and the
-/// Rust agree. A `bool` read through `this` as its byte is no part of
-/// the record the inference reaches, so such a class stays bytes and
-/// the interface written out, as it did where it was not copied.
+/// Rust agree, the object assigned to holding another value in every
+/// member and element before. A `bool` read through `this` as its byte
+/// is no part of the record the inference reaches, so such a class
+/// stays bytes and the interface written out, as it did where it was
+/// not copied.
 #[test]
 fn a_copy_of_an_object_with_a_bool_member_copies_its_byte() {
     let (main, fallbacks) = translated(

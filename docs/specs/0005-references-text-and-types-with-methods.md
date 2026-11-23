@@ -1442,7 +1442,9 @@ leaves the number of what is assigned to; one written out member by member
 as the interface, as a constructor makes none. The number is so written
 only as itself, and a class whose objects are copied is still a record
 that implements the interface (tested, `interface_copied.cc`, with an
-enumeration, a pointer and floating point members). A class with a
+enumeration, a pointer and floating point members, each holding another
+value in the object assigned to before, so that one the copy left out
+would change what the program gives). A class with a
 `bool` member it reads through `this` stays bytes, copied or not: the
 inference reaches no Boolean part by its byte (tested,
 `interface_copied_bool.cc`, in the C++, the evaluator before and after
