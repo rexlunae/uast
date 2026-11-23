@@ -1,5 +1,5 @@
 use super::{Enclosed, Numbered, NumberedBody, Origin};
-use crate::{Expression, ExpressionKind as K, Statement, TypeDefinition, TypeId, ValueType};
+use crate::{Expression, ExpressionKind as K, Hold, Statement, TypeDefinition, TypeId, ValueType};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What the next inference makes an address of where interfaces are not
@@ -28,7 +28,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// is, that interface is not made. A reference a function binds is
 /// what it is bound to: what one variable is lent as reaches no other
 /// variable, though a part of each be lent by a reference of the same
-/// type.
+/// type. An owner is bound to what it allocates, which no variable
+/// reaches, and is an address wherever it goes where it is one: each
+/// function it is passed to takes one.
 #[derive(Debug)]
 pub(crate) struct Addressed<'e> {
     numbered: &'e Numbered<'e>,
@@ -357,6 +359,14 @@ impl<'e> Addressed<'e> {
             )
     }
 
+    /// Whether `ty` is a reference that owns what it reaches.
+    fn owns(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Reference(id) if matches!(
+            self.numbered.program.definition(id),
+            Some(TypeDefinition::Access { hold: Hold::Owned, .. })
+        ))
+    }
+
     /// Makes an address of what `e`, in the function at `at`, is made
     /// from: a parameter given a reference or an address then takes one,
     /// a variable, a parameter given a value or a global has its bytes
@@ -406,7 +416,19 @@ impl<'e> Addressed<'e> {
                     continue;
                 }
                 // A reference the function binds is what it is bound to.
+                // An owner is bound to what it allocates, which no other
+                // variable reaches, and is no borrow the next inference
+                // keeps of one: there it is an address wherever it goes,
+                // so each function it is passed to takes one, what it is
+                // returned or bound as is one, and the bytes it owns are
+                // reached.
                 if self.binds_reference(at, name) {
+                    if let Some(Some(ty)) = enclosed.read()[at].1.get(name).copied()
+                        && self.owns(ty)
+                    {
+                        self.add(enclosed.guards(ty));
+                        self.passes(at, Origin::Variable(name));
+                    }
                     let values = self.bound[at].get(name).into_iter().flatten();
                     reaching.extend(values.map(|value| (at, *value)));
                     continue;

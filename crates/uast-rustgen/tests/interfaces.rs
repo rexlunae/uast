@@ -2742,3 +2742,270 @@ fn a_method_written_out_for_no_record_stays_written_out_where_a_caller_is_not_se
     let (status, main) = compiled(&program, "solid_held");
     assert_eq!(status, 5, "{main}");
 }
+
+/// An owner bound to what an allocation gives, and lent as an interface
+/// that is not made, is an address wherever it goes in the inference
+/// that follows, as nothing else is: so each function it is passed to
+/// takes one there, and the interfaces of what those functions are
+/// given elsewhere are not made either. `run` allocates an `a` (number
+/// 1, `one`) and gives it to `use1`, which calls the method of `one`
+/// written out, and its `n` to `peek`; its `c` (number 3, `three`) is
+/// lent to `use3` and its `m` given to `peek` too. `one` is not made,
+/// as what an owner holds is not shown to keep its number; the owner
+/// then takes `peek` to addresses, and with it what `peek` is given of
+/// `c`, so `three` is not made in the same inference, and none follows.
+/// The program gives 12 before its references are made, after, and as
+/// Rust.
+#[test]
+fn an_owner_lent_as_an_interface_not_made_takes_what_it_is_passed_to_to_addresses() {
+    const U64: ValueType = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    const ONE: ValueType = ValueType::Aggregate(TypeId(0));
+    const A: ValueType = ValueType::Aggregate(TypeId(1));
+    const THREE: ValueType = ValueType::Aggregate(TypeId(2));
+    const C: ValueType = ValueType::Aggregate(TypeId(3));
+    let pointer = |n: &str| Parameter::new(n, ValueType::Pointer, Span::EMPTY);
+    let raw = |n: &str, parameters: Vec<Parameter>, returns, body| Function {
+        name: n.into(),
+        parameters,
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    };
+    let number = |n: i64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: n.to_string(),
+            bits: 64,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let at = |root: &str, offset: i64| add(name(root), number(offset));
+    let load = |ty: ValueType, address: Expression| {
+        e(ExpressionKind::Load {
+            value_type: ty,
+            address: Box::new(address),
+            order: Some(uast_core::ByteOrder::Little),
+        })
+    };
+    let store = |address: Expression, value: Expression| Statement::Store {
+        address,
+        value,
+        order: Some(uast_core::ByteOrder::Little),
+    };
+    let record = |n: &str, field: &str| TypeDefinition::Record {
+        name: n.into(),
+        fields: vec![
+            Field {
+                name: "tag__".into(),
+                value_type: U64,
+            },
+            Field {
+                name: field.into(),
+                value_type: I32,
+            },
+        ],
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let interface = |n: &str| TypeDefinition::Interface {
+        name: n.into(),
+        methods: vec![],
+        span: Span::EMPTY,
+    };
+    // The method written out: the function for the number the record
+    // holds, or 100.
+    let dispatch = |n: &str, tag: i64, function: &str| {
+        raw(
+            n,
+            vec![pointer("this")],
+            I32,
+            vec![
+                bind("t", U64, load(U64, name("this"))),
+                Statement::If {
+                    condition: binary(BinaryOp::Equal, name("t"), number(tag)),
+                    then_body: vec![ret(call(function, vec![name("this")]))],
+                    else_body: vec![],
+                },
+                ret(int(100)),
+            ],
+        )
+    };
+    let address = |root: &str, path: Vec<Projection>| {
+        e(ExpressionKind::Address(Place {
+            root: root.into(),
+            path,
+        }))
+    };
+    let mut program = Program {
+        types: vec![
+            interface("one"),
+            record("a", "n"),
+            interface("three"),
+            record("c", "m"),
+        ],
+        functions: vec![
+            raw(
+                "a_f",
+                vec![pointer("this")],
+                I32,
+                vec![ret(load(I32, at("this", 8)))],
+            ),
+            raw(
+                "c_h",
+                vec![pointer("this")],
+                I32,
+                vec![ret(load(I32, at("this", 8)))],
+            ),
+            dispatch("f", 1, "a_f"),
+            dispatch("h", 3, "c_h"),
+            raw(
+                "use1",
+                vec![pointer("s")],
+                I32,
+                vec![ret(call("f", vec![name("s")]))],
+            ),
+            raw(
+                "use3",
+                vec![pointer("s")],
+                I32,
+                vec![ret(call("h", vec![name("s")]))],
+            ),
+            raw(
+                "peek",
+                vec![pointer("q")],
+                I32,
+                vec![ret(load(I32, name("q")))],
+            ),
+            raw(
+                "run",
+                vec![],
+                I32,
+                vec![
+                    bind("o", ValueType::Pointer, call("malloc", vec![number(16)])),
+                    store(name("o"), number(1)),
+                    store(at("o", 8), int(2)),
+                    bind(
+                        "r",
+                        I32,
+                        add(
+                            call("use1", vec![name("o")]),
+                            call("peek", vec![at("o", 8)]),
+                        ),
+                    ),
+                    Statement::Evaluate {
+                        value: call("free", vec![name("o")]),
+                    },
+                    bind(
+                        "c",
+                        C,
+                        e(ExpressionKind::Record {
+                            value_type: C,
+                            fields: vec![("tag__".into(), number(3)), ("m".into(), int(4))],
+                        }),
+                    ),
+                    bind(
+                        "pm",
+                        ValueType::Pointer,
+                        address("c", vec![Projection::Field("m".into())]),
+                    ),
+                    bind("pc", ValueType::Pointer, address("c", vec![])),
+                    ret(add(
+                        add(name("r"), call("peek", vec![name("pm")])),
+                        call("use3", vec![name("pc")]),
+                    )),
+                ],
+            ),
+        ],
+        declarations: vec![
+            Declaration {
+                name: "malloc".into(),
+                parameters: vec![Parameter::new("size", U64, Span::EMPTY)],
+                return_type: ValueType::Pointer,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            },
+            Declaration {
+                name: "free".into(),
+                parameters: vec![pointer("p")],
+                return_type: ValueType::Unit,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            },
+        ],
+        ..Program::default()
+    };
+    let claims = &mut program.claims;
+    claims
+        .roles
+        .insert("malloc".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("free".into(), MemoryRole::Releases { pointer: 0 });
+    claims
+        .locals
+        .entry("run".into())
+        .or_default()
+        .insert("o".into(), A);
+    for (record, interface, tag) in [(1, 0, 1), (3, 2, 3)] {
+        claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(interface),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    for (dispatcher, interface) in [("f", 0), ("h", 2)] {
+        claims.dispatchers.insert(
+            dispatcher.into(),
+            Dispatcher {
+                of: TypeId(interface),
+                method: dispatcher.into(),
+            },
+        );
+    }
+    for (function, target) in [
+        ("f", ONE),
+        ("a_f", A),
+        ("use1", ONE),
+        ("h", THREE),
+        ("c_h", C),
+        ("use3", THREE),
+        ("peek", I32),
+    ] {
+        claims.targets.insert(function.into(), vec![Some(target)]);
+    }
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    assert_eq!(evaluated(&program), 12);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let said: Vec<(&str, &str, FallbackReason)> = fallbacks
+        .iter()
+        .map(|f| (f.function.as_str(), f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("a_f", "this", FallbackReason::CallerAddress),
+            ("c_h", "this", FallbackReason::CallerAddress),
+            ("f", "this", FallbackReason::OutsideTarget),
+            ("h", "this", FallbackReason::OutsideTarget),
+            ("use1", "s", FallbackReason::Escapes),
+            ("use3", "s", FallbackReason::Escapes),
+            ("peek", "q", FallbackReason::CallerAddress),
+            ("run", "o", FallbackReason::Escapes),
+            ("run", "o", FallbackReason::Unnumbered),
+            ("", "three", FallbackReason::InterfaceReached),
+        ]
+    );
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("checks after: {e:?}"));
+    assert_eq!(evaluated(&program), 12);
+    let (status, main) = compiled(&program, "owner_lent");
+    assert_eq!(status, 12, "{main}");
+}

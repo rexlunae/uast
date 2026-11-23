@@ -1361,6 +1361,15 @@ returns, and gives one wherever its result is passed on; a reference a
 function binds is what it is bound to, and not every value a reference
 of its type reaches (tested,
 `a_reference_a_function_binds_reaches_what_it_is_bound_to_where_it_takes_an_address`).
+An owner a function binds is bound to what it allocates, which no other
+variable reaches, and the next inference keeps no borrow of it: there
+it is an address wherever it goes, so where it is reached, each
+function it is passed to takes one, what it is returned or bound as is
+one, and the bytes it owns are reached (tested, `uast-rustgen`,
+`tests/interfaces.rs`,
+`an_owner_lent_as_an_interface_not_made_takes_what_it_is_passed_to_to_addresses`,
+two inferences where the owner's other uses left a third to find the
+interface of a record what it is passed to is given elsewhere).
 A function that is a method of
 an interface for a record is what a call of the method may call, and
 the method's own written-out form passes each function that is it what
