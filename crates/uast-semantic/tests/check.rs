@@ -1049,3 +1049,122 @@ fn a_program_of_many_finalized_records_is_checked_in_time_near_linear_in_them() 
         COUNT / 4
     );
 }
+
+/// What [`Owners`] reads of a program's types and members once answers
+/// as the program does for each type: which records have a finalizer,
+/// the first stated, and which types hold an owner, whether a reference
+/// that owns what it reaches or a record with a finalizer, as a field, an
+/// element of an array or of a run, or a part of a part.
+#[test]
+fn what_is_read_of_the_owners_once_is_what_the_program_says() {
+    let at = |i: u32| ValueType::Aggregate(TypeId(i));
+    let reaching = |i: u32| ValueType::Reference(TypeId(i));
+    let record = |name: &str, fields: &[ValueType]| TypeDefinition::Record {
+        name: name.into(),
+        fields: fields
+            .iter()
+            .enumerate()
+            .map(|(i, value_type)| Field {
+                name: format!("f{i}"),
+                value_type: *value_type,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let access = |target: ValueType, hold: Hold| TypeDefinition::Access {
+        target,
+        hold,
+        nullable: true,
+    };
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let program = Program {
+        types: vec![
+            // 0: a plain record; 1: an owner of one; 2: a borrow of one.
+            record("plain", &[i32]),
+            access(at(0), Hold::Owned),
+            access(at(0), Hold::Borrowed { mutable: true }),
+            // 3: holds the owner; 4: holds the borrow.
+            record("owning", &[i32, reaching(1)]),
+            record("lending", &[reaching(2)]),
+            // 5: an array of 3; 6: a run of 3; 7: an array of 0.
+            TypeDefinition::Array {
+                element: at(3),
+                length: 2,
+            },
+            TypeDefinition::Run {
+                element: at(3),
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Array {
+                element: at(0),
+                length: 2,
+            },
+            // 8: holds 10, defined after it; 9: has two finalizers.
+            record("before", &[at(10)]),
+            record("finalized", &[i32]),
+            // 10: holds the array of 3, after 8 that holds it.
+            record("after", &[at(5)]),
+            // 11: holds the finalized record; 12: an array of it.
+            record("holding", &[at(9)]),
+            TypeDefinition::Array {
+                element: at(9),
+                length: 1,
+            },
+            // 13: holds the plain record, its array and the borrow.
+            record("none", &[at(0), at(7), at(4)]),
+        ],
+        members: vec![
+            Member {
+                of: TypeId(9),
+                function: "end_9".into(),
+                name: "end".into(),
+                role: MemberRole::Finalizer,
+            },
+            Member {
+                of: TypeId(9),
+                function: "also_9".into(),
+                name: "also".into(),
+                role: MemberRole::Finalizer,
+            },
+        ],
+        ..Program::default()
+    };
+    let owners = Owners::new(&program);
+    let mut holding = vec![];
+    for i in 0..program.types.len() as u32 {
+        for ty in [at(i), reaching(i)] {
+            assert_eq!(owners.holds_owner(ty), program.holds_owner(ty), "{ty:?}");
+            assert_eq!(owners.finalized(ty), program.finalized(ty), "{ty:?}");
+            if owners.holds_owner(ty) {
+                holding.push(ty);
+            }
+        }
+        assert_eq!(
+            owners.finalizer(TypeId(i)),
+            program
+                .finalizer(TypeId(i))
+                .map(|member| member.function.as_str()),
+        );
+    }
+    assert_eq!(
+        holding,
+        vec![
+            reaching(1),
+            at(3),
+            at(5),
+            at(6),
+            at(8),
+            at(9),
+            at(10),
+            at(11),
+            at(12)
+        ]
+    );
+    assert!(owners.any_finalized());
+    assert!(!Owners::new(&Program::default()).any_finalized());
+}

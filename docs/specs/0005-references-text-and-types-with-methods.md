@@ -891,7 +891,14 @@ set, which no program that reads the record by its fields sees. Where
 such a value is an operand, as a field of it read in a condition, it is
 in parentheses, since Rust reads no struct written out there (tested,
 `uast-rustgen`, `tests/borrows.rs`,
-`members_are_written_with_their_type`). A
+`members_are_written_with_their_type`). Which records have members
+or a finalizer, and which types hold an owner, are read from the
+program once for its rendering (`Owners`), and a zero written as
+`core::mem::zeroed()` is not first written out field by field, so that
+the zeros of a record that holds many records with members are written
+in time near linear in them (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`records_with_members_held_by_a_zero_written_often_are_written_in_time_near_linear_in_them`). A
 record written with some of its fields is `T { a: x, ..zero }`, but
 for a record with a finalizer or one that holds an owner, whose fields
 left out are each written as their zero (`T { a: x, b: 0 }`): `..`

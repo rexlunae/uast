@@ -37,6 +37,8 @@ mod member;
 pub use member::Member;
 mod member_role;
 pub use member_role::MemberRole;
+mod owners;
+pub use owners::Owners;
 mod handler;
 pub use handler::Handler;
 mod parameter_kind;

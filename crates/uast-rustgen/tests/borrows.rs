@@ -5307,6 +5307,113 @@ fn a_program_that_does_not_check_has_no_destructor_made_a_finalizer() {
     assert_eq!(program, before);
 }
 
+/// `count` records, each with an `id` and a method that reads it, and a
+/// record `w` that holds one of each. `run` adds up, for each record `w`
+/// holds, the `id` of that field of a zero of `w`.
+fn zeroed_often(count: u32) -> Program {
+    let record = |i: u32| ValueType::Aggregate(TypeId(2 * i));
+    let borrow = |i: u32| ValueType::Reference(TypeId(2 * i + 1));
+    let whole = ValueType::Aggregate(TypeId(2 * count));
+    let mut program = Program::default();
+    let mut fields = vec![];
+    let mut run = vec![bind("s", I32, int(0, 32))];
+    for i in 0..count {
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record(i),
+            hold: Hold::Borrowed { mutable: false },
+            nullable: false,
+        });
+        fields.push(Field {
+            name: format!("f{i}"),
+            value_type: record(i),
+        });
+        program.functions.push(function(
+            &format!("get_{i}"),
+            &[("t", borrow(i))],
+            I32,
+            vec![ret(reached_field("t", "id"))],
+        ));
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("get_{i}"),
+            name: "get".into(),
+            role: MemberRole::Method,
+        });
+        let field = e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Zero(whole))),
+            field: format!("f{i}"),
+        });
+        run.push(Statement::Assign {
+            name: "s".into(),
+            value: add(
+                name("s"),
+                e(ExpressionKind::Field {
+                    value: Box::new(field),
+                    field: "id".into(),
+                }),
+            ),
+            span: Span::EMPTY,
+        });
+    }
+    program.types.push(TypeDefinition::Record {
+        name: "w".into(),
+        fields,
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    run.push(ret(name("s")));
+    program.functions.push(function("run", &[], I32, run));
+    program
+}
+
+/// Whether a record has members or a finalizer, and whether a value of a
+/// type holds an owner, are found where the program is written in Rust
+/// from what is read of its members and types once, not by a scan of
+/// every member for each record written, for each zero and for each
+/// record a zero holds; and a zero that is not written out field by
+/// field is not written so first only to be dropped. With 100 and with
+/// 400 records, each with a member, held by one record a zero of which
+/// is written once for each, writing four times as many takes less than
+/// eight times as long, where it took twelve, and eleven with the scans
+/// gone but each zero still written out. Each size is timed as the
+/// least of three runs, the two sizes in turn.
+#[test]
+fn records_with_members_held_by_a_zero_written_often_are_written_in_time_near_linear_in_them() {
+    let program = zeroed_often(3);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 0);
+    let (status, main) = compiled(&program, "zeroed_often");
+    assert_eq!(status, 0, "{main}");
+    assert!(main.contains("impl r2 {"), "{main}");
+    let writing = |program: &Program| {
+        let started = std::time::Instant::now();
+        let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), "zeroed")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = started.elapsed();
+        std::hint::black_box(tree);
+        took
+    };
+    let (few, many) = (zeroed_often(100), zeroed_often(400));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(writing(&few));
+        least_many = least_many.min(writing(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "writing 400 records took {least_many:?}, 100 {least_few:?}"
+    );
+}
+
 /// A constructor made of an initializer moves the variable it filled
 /// out to its caller where the record has a finalizer, which runs once,
 /// for the caller's variable.

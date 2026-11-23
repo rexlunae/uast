@@ -531,6 +531,8 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         methods: program.interface_methods(),
         implemented: program.implementation_index(),
         lent: HashSet::new(),
+        owners: uast_semantic::Owners::new(program),
+        with_members: program.members.iter().map(|m| m.of).collect(),
     };
     let binary = shape.entry.is_some();
     // The functions, and the members of each record. A member that

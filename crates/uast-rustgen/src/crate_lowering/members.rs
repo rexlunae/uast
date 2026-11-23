@@ -450,9 +450,9 @@ impl Lowerer<'_> {
             && kept(&f.body, &first.name))
     }
 
-    /// Whether `ty` is a record that has members.
+    /// Whether `ty` is a record that has members, from those found once.
     pub(crate) fn has_members(&self, ty: ValueType) -> bool {
-        matches!(ty, ValueType::Aggregate(id) if self.program.members.iter().any(|m| m.of == id))
+        matches!(ty, ValueType::Aggregate(id) if self.with_members.contains(&id))
     }
 
     /// A local variable by its name: `self` for the receiver of the
