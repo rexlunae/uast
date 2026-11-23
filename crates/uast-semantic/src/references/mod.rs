@@ -1347,6 +1347,17 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     fallbacks
 }
 
+thread_local! {
+    /// How many times, on this thread, a program's references have been
+    /// made and checked.
+    static INFERRED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// See [`Program::inferences`].
+pub(crate) fn inferences() -> usize {
+    INFERRED.with(std::cell::Cell::get)
+}
+
 /// See [`Program::infer_references`].
 pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
     inferred(program, claims, true)
@@ -1369,6 +1380,7 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
         .filter_map(|(name, written)| Some((name.clone(), written.cases.first()?.1.clone())))
         .collect();
     loop {
+        INFERRED.with(|count| count.set(count.get() + 1));
         let mut tried = program.clone();
         let owning: Owning = parts
             .iter()
@@ -1409,8 +1421,8 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
         // of that record's interface stay written out, and the rest is
         // inferred as if nothing were stated of them.
         let made = Dispatch::made(&tried, claims, &direct);
-        let mut declined = Dispatch::unheld(&tried, &made.records);
-        declined.extend(Numbered::shown(&tried, claims, made, &direct));
+        let unheld = Dispatch::unheld(&tried, &made.records);
+        let declined = Numbered::shown(&tried, claims, made, &direct, unheld);
         if !declined.is_empty() {
             return without(program, claims, declined, attributing);
         }

@@ -295,7 +295,7 @@ fn body<'a>(program: &'a mut Program, function: &str) -> &'a mut Vec<Statement> 
 fn all_shown(program: &Program) -> Vec<Declined> {
     program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
     let made = Dispatch::made(program, &program.claims, &[]);
-    Declined::merged(Numbered::shown(program, &program.claims, made, &[]))
+    Declined::merged(Numbered::shown(program, &program.claims, made, &[], vec![]))
 }
 
 /// The first value of `program`, which checks, that [`Numbered::shown`]
@@ -827,7 +827,7 @@ fn what_is_not_read_keeps_the_program_from_checking() {
     );
     assert_eq!(inferred, program);
     let made = Dispatch::made(&program, &program.claims, &[]);
-    let found = Numbered::shown(&program, &program.claims, made, &[]);
+    let found = Numbered::shown(&program, &program.claims, made, &[], vec![]);
     assert!(
         found
             .iter()

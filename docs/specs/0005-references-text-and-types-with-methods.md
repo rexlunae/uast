@@ -1314,7 +1314,15 @@ number by its record, what a function returns by the function, what a
 call through an address returns by the variable that holds the
 address, and an argument by the first variable it reaches, or else by
 the first function it calls. Every value found is reported, and the
-interfaces of all of them are left out together. The program's other interfaces and its other references are
+interfaces of all of them are left out together. With them are left
+out, at once, the interfaces of the records that a variable guarded for
+one of them holds or reaches (by the types the program's variables
+have), and so on (`references::Enclosed::closed`): where an interface
+is not made, its methods take an address, a variable lent as it, or
+that holds what is, is passed as one, and the numbers of what it holds
+are reached as bytes. Each interface so left out is reported by its name,
+with why (`InterfaceReached`), and the next inference does not find it
+again (tested, `an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference`). The program's other interfaces and its other references are
 made as they would be without the one.
 
 The program with its references made is checked before any of this,
@@ -1477,7 +1485,20 @@ backend and the C++ lowering: a call costs the same whatever the
 number of types and implementations, and in a program with no
 interface it costs one lookup. Whether every value of a tagged record
 holds its number reads each function once, with the globals bound
-once for all.
+once for all. The references are inferred once for a program
+(`Program::inferences` counts each time), and once more where
+interfaces are not made: what is found is first closed over the types
+of the variables guarded for it, each type read once, so that what the next inference
+leaves the values of those interfaces is what was left out already, and
+it finds none of them. It finds more only where a value reaches the
+record of an interface left out by an address that its type does not
+state (one converted from another type's), and each such step costs one
+inference more; there is no cap. A program that does not check with
+its interfaces is inferred once more without those its faults are found
+in, and once more without any where that does not check either; its
+faults are read once. Fields made owners that the program's uses or its
+check refute are tried again without them, once for each round that
+refutes some.
 
 **Other frontends.** A Go, Java, C# or Kotlin interface, a Swift
 protocol and a Rust trait state the interface and the implementations

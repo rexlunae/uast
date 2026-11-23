@@ -72,6 +72,15 @@ pub enum FallbackReason {
     /// found in some interfaces alone, it is one of them, and the others
     /// are made; otherwise none of those stated is.
     InterfaceUnchecked,
+    /// This interface, named, is not made, and the rest is inferred as
+    /// if nothing were stated of it, because a value that is guarded
+    /// for it is guarded for another that is not made too: it holds or
+    /// reaches a record of each. Where that other interface is not
+    /// made, its methods take an address, and so may such a value's
+    /// bytes, this interface's number among them; it is left with the
+    /// other at once, and not found the next time the references are
+    /// inferred.
+    InterfaceReached,
     /// The program with the fields that may own what they hold made
     /// owners did not pass its check: this field, of its record, is not
     /// made one, nor is any other, and the rest is inferred with none.
@@ -131,6 +140,9 @@ impl fmt::Display for FallbackReason {
             Self::Unchecked => "the program with references did not pass its check",
             Self::InterfaceUnchecked => {
                 "the program with the interface made did not pass its check"
+            }
+            Self::InterfaceReached => {
+                "a value that holds or reaches one of its records holds or reaches one of an interface not made, whose methods take an address"
             }
             Self::OwnerUnchecked => "the program with the field an owner did not pass its check",
             Self::Unnumbered => {

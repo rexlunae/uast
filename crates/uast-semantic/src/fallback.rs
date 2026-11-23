@@ -11,7 +11,8 @@ use std::fmt;
 /// [`Renumbered`](crate::FallbackReason::Renumbered), a value for which
 /// it left the interface of that value's record written out as
 /// functions; with the reason
-/// [`InterfaceUnchecked`](crate::FallbackReason::InterfaceUnchecked),
+/// [`InterfaceUnchecked`](crate::FallbackReason::InterfaceUnchecked)
+/// or [`InterfaceReached`](crate::FallbackReason::InterfaceReached),
 /// an interface it left so; with
 /// [`OwnerUnchecked`](crate::FallbackReason::OwnerUnchecked), a field it
 /// left an address; or, with
@@ -24,7 +25,8 @@ pub struct Fallback {
     pub function: String,
     /// Its name there; the name of an interface left written out, with
     /// the reason
-    /// [`InterfaceUnchecked`](crate::FallbackReason::InterfaceUnchecked).
+    /// [`InterfaceUnchecked`](crate::FallbackReason::InterfaceUnchecked)
+    /// or [`InterfaceReached`](crate::FallbackReason::InterfaceReached).
     pub name: String,
     pub reason: FallbackReason,
 }
@@ -37,7 +39,7 @@ impl fmt::Display for Fallback {
             FallbackReason::Unnumbered | FallbackReason::Exposed | FallbackReason::Renumbered => {
                 "a value found by the number it holds"
             }
-            FallbackReason::InterfaceUnchecked => {
+            FallbackReason::InterfaceUnchecked | FallbackReason::InterfaceReached => {
                 return write!(
                     f,
                     "`{}` stays written out as the functions that find a record by its number: {}",

@@ -362,6 +362,15 @@ impl Program {
         crate::retyper::Retyper::program(self);
     }
 
+    /// How many times, on this thread, [`infer_references`](Self::infer_references)
+    /// has made the references of a program and checked it: once for
+    /// each program, once more where fields were made owners that the
+    /// uses or the check refute, and once more where interfaces stated
+    /// are not made. Its cost is a number of these.
+    pub fn inferences() -> usize {
+        crate::references::inferences()
+    }
+
     /// Makes references of the pointers the program uses as references to
     /// one value, and says which pointers it left as addresses and why.
     ///

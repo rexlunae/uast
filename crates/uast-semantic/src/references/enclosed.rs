@@ -210,6 +210,71 @@ impl<'a, 'b> Enclosed<'a, 'b> {
         }
     }
 
+    /// What a variable of each type the program's variables have is
+    /// guarded for, where it is guarded at all: its parameters, what
+    /// its functions and its top-level body bind with a type, and its
+    /// globals. Each type once.
+    pub(crate) fn variables(&self) -> Vec<BTreeSet<TypeId>> {
+        let mut types: HashSet<ValueType> = HashSet::new();
+        for (function, _) in &self.read {
+            types.extend(function.parameters.iter().map(|p| p.value_type));
+            crate::names::each_statement(&function.body, &mut |statement| {
+                if let Statement::Let {
+                    value_type: Some(ty),
+                    ..
+                } = statement
+                {
+                    types.insert(*ty);
+                }
+            });
+        }
+        types.extend(self.numbered.program.globals.iter().map(|g| g.value_type));
+        types
+            .into_iter()
+            .map(|ty| self.guards(ty))
+            .filter(|of| !of.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    /// The interfaces `declined`, with each that a variable guarded for
+    /// one of those is guarded for, and so on; `guard` is what each
+    /// type of a variable is guarded for, as
+    /// [`variables`](Self::variables) gives it. Where an interface is not
+    /// made its methods take an address, and a variable lent as it, or
+    /// that holds what is, is passed as one; then the variable's bytes
+    /// are reached, and the number of each record it holds or reaches,
+    /// so that the interfaces of those are not made either. Each type is
+    /// read once.
+    pub(crate) fn closed(
+        guard: &[BTreeSet<TypeId>],
+        declined: &BTreeSet<TypeId>,
+    ) -> BTreeSet<TypeId> {
+        // The types guarded for each interface.
+        let mut guarded: HashMap<TypeId, Vec<usize>> = HashMap::new();
+        for (at, of) in guard.iter().enumerate() {
+            for interface in of {
+                guarded.entry(*interface).or_default().push(at);
+            }
+        }
+        let mut closed = declined.clone();
+        let mut read = vec![false; guard.len()];
+        let mut waiting: Vec<TypeId> = declined.iter().copied().collect();
+        while let Some(interface) = waiting.pop() {
+            for &at in guarded.get(&interface).into_iter().flatten() {
+                if std::mem::replace(&mut read[at], true) {
+                    continue;
+                }
+                for other in &guard[at] {
+                    if closed.insert(*other) {
+                        waiting.push(*other);
+                    }
+                }
+            }
+        }
+        closed
+    }
+
     /// Calls `visit` with each statement of the program, its function
     /// and the types of that function's names.
     fn each_statement(

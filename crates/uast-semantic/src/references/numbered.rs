@@ -107,14 +107,19 @@ impl<'a> Numbered<'a> {
     /// out for one record with the function it called: where that
     /// method is no longer in the program, a call of the function
     /// stands for a call of it, which found the record by its number.
+    /// What is `declined` already comes first, and the interfaces of all
+    /// that is found are closed over what the variables that hold
+    /// their records hold ([`Enclosed::closed`]): each interface so
+    /// added is reported by its name.
     pub(crate) fn shown(
         program: &'a Program,
         claims: &'a Claims,
         made: super::Made<'a>,
         direct: &[(String, String)],
+        mut declined: Vec<Declined>,
     ) -> Vec<Declined> {
         if made.interfaces.is_empty() {
-            return vec![];
+            return declined;
         }
         let tagged = made.records;
         let mut numbered = Self {
@@ -154,8 +159,27 @@ impl<'a> Numbered<'a> {
         };
         // First that every write of a number is a statement that names
         // it, and then what those statements show.
-        let mut declined = Enclosed::new(&numbered, &body).held();
+        let enclosed = Enclosed::new(&numbered, &body);
+        declined.extend(enclosed.held());
+        let guard = enclosed.variables();
         declined.extend(numbered.lent(&body, direct));
+        // With the interfaces of what is found, those of what the
+        // variables that hold their records hold, which their methods
+        // would then reach as bytes.
+        let found: BTreeSet<TypeId> = declined
+            .iter()
+            .flat_map(|one| one.interfaces.iter().copied())
+            .collect();
+        for interface in Enclosed::closed(&guard, &found).difference(&found) {
+            if let Some(TypeDefinition::Interface { name, .. }) = program.definition(*interface) {
+                declined.push(Self::declined(
+                    "",
+                    name,
+                    FallbackReason::InterfaceReached,
+                    BTreeSet::from([*interface]),
+                ));
+            }
+        }
         declined
     }
 

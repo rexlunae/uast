@@ -1976,3 +1976,58 @@ fn a_parameter_has_no_function_s_name() {
     translated("named_p0", include_str!("classes/named_p0.cc"));
     translated("named_locals", include_str!("classes/named_locals.cc"));
 }
+
+/// Three interfaces, each with a class that holds an object of a class
+/// of the next. The first is not made, since the object lent as it is
+/// made by a conditional and not shown to hold its number; where it is
+/// not made its methods take an address, and the objects of its classes
+/// would be passed as one, with the numbers of what they hold. So the
+/// interfaces of what those hold, and of what those hold in turn, are
+/// left with it at once, each reported with why: the references are
+/// inferred twice in all, and not once more for each interface. The
+/// program does what it did.
+#[test]
+fn an_interface_not_made_leaves_those_its_classes_hold_in_one_more_inference() {
+    let source = include_str!("classes/interface_cascade.cc");
+    let expected = built("interface_cascade", source);
+    let (mut program, entry) = lowered(source);
+    let before = Program::inferences();
+    let fallbacks = program.infer_references();
+    assert_eq!(Program::inferences() - before, 2, "{fallbacks:?}");
+    let reported: Vec<(&str, Reason)> = fallbacks
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.reason,
+                Reason::InterfaceReached | Reason::Unnumbered | Reason::Exposed
+            )
+        })
+        .map(|f| (f.name.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("t__7", Reason::Unnumbered),
+            ("I2", Reason::InterfaceReached),
+            ("I3", Reason::InterfaceReached),
+        ],
+        "{fallbacks:?}"
+    );
+    assert_eq!(
+        fallbacks
+            .iter()
+            .find(|f| f.reason == Reason::InterfaceReached)
+            .map(ToString::to_string),
+        Some(
+            "`I2` stays written out as the functions that find a record by its number: a \
+             value that holds or reaches one of its records holds or reaches one of an \
+             interface not made, whose methods take an address"
+                .to_string()
+        )
+    );
+    program.check().expect("checks with references");
+    assert!(program.implementations.is_empty());
+    assert_eq!(evaluated(&program, &entry), expected);
+    let (status, main) = compiled(&program, &entry, "interface_cascade");
+    assert_eq!(status, expected, "{main}");
+}
