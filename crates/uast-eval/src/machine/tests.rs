@@ -1080,3 +1080,64 @@ fn the_owners_in_a_record_of_many_fields_are_found_in_time_near_linear_in_them()
         "4000 fields took {least_many:?}, 1000 {least_few:?}"
     );
 }
+
+/// A chain of `count` records, each holding an owner and then the next,
+/// but the last, which holds an owner alone; the program makes the
+/// first, zero, and gives the number 1.
+fn owners_nested(count: u32) -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let mut types = vec![TypeDefinition::Access {
+        target: int32(),
+        hold: Hold::Owned,
+        nullable: true,
+    }];
+    for i in 1..=count {
+        let mut fields = vec![Field {
+            name: "o".into(),
+            value_type: owner,
+        }];
+        if i < count {
+            fields.push(Field {
+                name: "inner".into(),
+                value_type: ValueType::Aggregate(TypeId(i + 1)),
+            });
+        }
+        types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields,
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let first = ValueType::Aggregate(TypeId(1));
+    Program {
+        types,
+        body: vec![
+            let_("v", Some(first), e(K::Zero(first))),
+            let_("result", Some(int32()), fixed(1, 32, Signedness::Signed)),
+        ],
+        ..Program::default()
+    }
+}
+
+/// Where the owners of a chain of nested records lie is kept as each
+/// record's own parts that hold one, and as every owner only of the
+/// record a value is made of, not of each record in the chain, so that
+/// what is kept is linear in the records, not in their square: 40 and
+/// 160 records keep 119 and 479 parts and offsets, where 821 and 12,881
+/// offsets were kept. The program gives 1.
+#[test]
+fn the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them() {
+    let small = owners_nested(3);
+    small.check().expect("checks");
+    assert!(matches!(run(small).expect("runs"), Value::Int(1)));
+    for count in [40, 160] {
+        let program = owners_nested(count);
+        program.check().expect("checks");
+        let before = Lowering::kept();
+        let lowered = lower(program);
+        let kept = Lowering::kept() - before;
+        assert!(!lowered.body.is_empty());
+        assert_eq!(kept, 3 * count as usize - 1, "{count}");
+    }
+}

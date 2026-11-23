@@ -1843,7 +1843,15 @@ those before it for each field named and for each value with owners
 made or copied (tested, `uast-eval`,
 `the_owners_in_a_record_of_many_fields_are_found_in_time_near_linear_in_them`,
 four times as many fields made and read in less than eight times as
-long, where it took sixteen). The inference finds the
+long, where it took sixteen). What it keeps of them is linear in the
+types as well: each record or array keeps its own parts that hold an
+owner, one step down, and only a type a value is made or copied of
+keeps where all its owners lie, so that a chain of nested records,
+each with an owner, keeps three entries for each record, where each
+record in it kept every owner of those it holds (tested, `uast-eval`,
+`the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them`,
+119 and 479 kept for 40 and 160 records, where 821 and 12,881 were).
+The inference finds the
 type of what a call gives and of what a global holds so too, by name in
 maps made once for the program (tested, `uast-semantic`,
 `tests/references.rs`,
