@@ -842,14 +842,43 @@ fn what_is_not_read_keeps_the_program_from_checking() {
 /// what they are given on to the next, the last lending it as the
 /// interface, and one that each pass it on to the next, the last
 /// writing its number, each function before the one it calls, finding
-/// what is shown takes no longer than checking the program a few dozen
-/// times.
+/// what is shown for chains four times as long takes less than eight
+/// times as long, where a reading of the program for each step would
+/// take sixteen. Each length is timed as the least of five runs, the
+/// two lengths in turn, as a pause of the machine lengthens a run and
+/// never shortens one.
 #[test]
 fn what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions() {
-    const COUNT: usize = 1000;
+    let finding = |program: &Program| {
+        let started = std::time::Instant::now();
+        let found = all_shown(program);
+        let took = started.elapsed();
+        assert_eq!(found, vec![]);
+        took
+    };
+    let (few, many) = (chains(250), chains(1000));
+    for program in [&few, &many] {
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    }
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(finding(&few));
+        least_many = least_many.min(finding(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "chains of 1000 took {least_many:?}, of 250 {least_few:?}"
+    );
+}
+
+/// The program of [`shapes`] with a chain of `count` functions that
+/// each pass what they are given on to the next, the last lending it as
+/// the interface, and one that each pass it on to the next, the last
+/// writing its number; `run` calls the first of each.
+fn chains(count: usize) -> Program {
     let mut program = shapes();
-    for i in 0..COUNT {
-        let (next, fill) = if i + 1 < COUNT {
+    for i in 0..count {
+        let (next, fill) = if i + 1 < count {
             (
                 call(&format!("pass{}", i + 1), vec![name("r")]),
                 evaluate(call(&format!("fill{}", i + 1), vec![name("w")])),
@@ -884,15 +913,5 @@ fn what_is_needed_and_what_fills_are_found_in_time_near_linear_in_the_functions(
             evaluate(call("ask", vec![lend("z", vec![], READS)])),
         ],
     );
-    let started = std::time::Instant::now();
-    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
-    let checked = started.elapsed();
-    let started = std::time::Instant::now();
-    let found = all_shown(&program);
-    let took = started.elapsed();
-    assert_eq!(found, vec![]);
-    assert!(
-        took < checked * 40 + std::time::Duration::from_millis(200),
-        "finding what is shown took {took:?}, a check {checked:?}"
-    );
+    program
 }

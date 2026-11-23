@@ -380,49 +380,66 @@ fn classes_that_spell_alike_are_records_of_their_own() {
 /// Classes are named in time near linear in their number, however many
 /// spell alike: each name is found in a few lookups of those given, not
 /// in a scan of every type of the program for each number tried. With
-/// 2000 classes `S`, one in each of 2000 namespaces, the lowering takes
-/// less time than reading the source.
+/// 500 and with 2000 classes `S`, one in each of as many namespaces,
+/// lowering four times as many takes less than eight times as long,
+/// where a scan for each number would take sixteen. Each size is timed
+/// as the least of three runs, the two sizes in turn, as a pause of the
+/// machine lengthens a run and never shortens one.
 #[test]
 fn many_classes_spelled_alike_are_named_in_time_near_linear_in_them() {
-    const COUNT: usize = 2000;
-    let mut source = String::new();
-    for i in 0..COUNT {
-        source.push_str(&format!(
-            "namespace n{i} {{ struct S {{ int a; int b; }}; \
-             static int f() {{ S x; x.a = {i}; return x.a; }} }}\n"
-        ));
-    }
-    source.push_str("int main() {\n int t = 0;\n");
-    for i in 0..COUNT {
-        source.push_str(&format!(" t += n{i}::f();\n"));
-    }
-    source.push_str(" return t & 1;\n}\n");
-    let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source)]));
-    let config = Config {
-        cplusplus: true,
-        ..Default::default()
+    let source = |count: usize| {
+        let mut source = String::new();
+        for i in 0..count {
+            source.push_str(&format!(
+                "namespace n{i} {{ struct S {{ int a; int b; }}; \
+                 static int f() {{ S x; x.a = {i}; return x.a; }} }}\n"
+            ));
+        }
+        source.push_str("int main() {\n int t = 0;\n");
+        for i in 0..count {
+            source.push_str(&format!(" t += n{i}::f();\n"));
+        }
+        source.push_str(" return t & 1;\n}\n");
+        (count, source)
     };
-    let started = std::time::Instant::now();
-    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
-    let mut sema = uast_cxx::sema::Sema::new(unit);
-    let read = started.elapsed();
-    let started = std::time::Instant::now();
-    let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
-    let took = started.elapsed();
-    let names: HashSet<&str> = lowered
-        .program
-        .types
-        .iter()
-        .filter_map(|d| match d {
-            uast_semantic::TypeDefinition::Record { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(names.len(), COUNT);
-    for name in ["S", "S_2", "S_1000", "S_2000"] {
-        assert!(names.contains(name), "{name}");
+    let lowering = |(count, source): &(usize, String)| {
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source.clone())]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let took = started.elapsed();
+        let names: HashSet<&str> = lowered
+            .program
+            .types
+            .iter()
+            .filter_map(|d| match d {
+                uast_semantic::TypeDefinition::Record { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names.len(), *count);
+        let half = format!("S_{}", count / 2);
+        let last = format!("S_{count}");
+        for name in ["S", "S_2", &half, &last] {
+            assert!(names.contains(name), "{name}");
+        }
+        took
+    };
+    let (few, many) = (source(500), source(2000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
     }
-    assert!(took < read, "lowering took {took:?}, reading {read:?}");
+    assert!(
+        least_many < least_few * 8,
+        "lowering 2000 classes took {least_many:?}, 500 {least_few:?}"
+    );
 }
 
 /// `main` is given a name nothing else the program binds has: not that
