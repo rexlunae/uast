@@ -1969,3 +1969,161 @@ fn the_fields_of_a_record_of_many_are_found_by_name_in_time_near_linear_in_them(
         "8000 fields took {least_many:?}, 2000 {least_few:?}"
     );
 }
+
+/// The interfaces `one`, implemented by the record `a`, and `getter`,
+/// whose method gives a reference to an `a`, implemented by `count`
+/// records that each hold an `a`, each with its own function for the
+/// method, which lends its `a`. `from` calls the method `count` times
+/// on the `getter` it is given, binds each `a` it gives and lends it as
+/// `one`; `run` lends `from` the first record, its number written.
+fn gotten_by_many(count: usize) -> Program {
+    let ty = |at: usize| ValueType::Aggregate(TypeId(at as u32));
+    let reads = |at: usize| ValueType::Reference(TypeId(at as u32));
+    let (a, one, getter, reads_a) = (ty(2), reads(3), reads(4), reads(5));
+    let interface =
+        |n: &str, method: &str, reads: ValueType, gives: ValueType| TypeDefinition::Interface {
+            name: n.into(),
+            methods: vec![InterfaceMethod {
+                name: method.into(),
+                function: format!("{n}_{method}"),
+                parameters: parameters(&[("s", reads)]),
+                return_type: gives,
+            }],
+            span: Span::EMPTY,
+        };
+    let mut program = Program {
+        types: vec![
+            interface("one", "f", one, I32),
+            interface("getter", "get", getter, reads_a),
+            record("a", &[("tag__", U64), ("n", I32)], false),
+            access(ty(0), false),
+            access(ty(1), false),
+            access(a, false),
+        ],
+        functions: vec![function(
+            "a_f",
+            &[("q", reads_a)],
+            I32,
+            vec![ret(reached("q", "n"))],
+        )],
+        ..Program::default()
+    };
+    program.implementations.push(Implementation {
+        interface: TypeId(0),
+        of: TypeId(2),
+        functions: vec!["a_f".into()],
+    });
+    program.claims.tagged.insert(
+        TypeId(2),
+        Tagged {
+            interface: TypeId(0),
+            field: "tag__".into(),
+            tag: 1,
+        },
+    );
+    let mut from = vec![];
+    for i in 0..count {
+        let record_at = program.types.len();
+        program.types.extend([
+            record(&format!("r{i}"), &[("tag__", U64), ("a", a)], false),
+            access(ty(record_at), false),
+        ]);
+        let function_name = format!("r{i}_get");
+        program.functions.push(function(
+            &function_name,
+            &[("q", reads(record_at + 1))],
+            reads_a,
+            vec![ret(lend(
+                "q",
+                vec![Projection::Target, field("a")],
+                reads_a,
+            ))],
+        ));
+        program.implementations.push(Implementation {
+            interface: TypeId(1),
+            of: TypeId(record_at as u32),
+            functions: vec![function_name],
+        });
+        program.claims.tagged.insert(
+            TypeId(record_at as u32),
+            Tagged {
+                interface: TypeId(1),
+                field: "tag__".into(),
+                tag: 2 + i as u64,
+            },
+        );
+        let t = format!("t{i}");
+        from.push(bind(&t, reads_a, call("getter_get", vec![name("g")])));
+        from.push(evaluate(call(
+            "one_f",
+            vec![lend(&t, vec![Projection::Target], one)],
+        )));
+    }
+    from.push(ret(fixed(0, I32)));
+    program
+        .functions
+        .push(function("from", &[("g", getter)], I32, from));
+    program.functions.push(function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("r", ty(6), e(K::Zero(ty(6)))),
+            set("r", vec![field("tag__")], fixed(2, U64)),
+            ret(call("from", vec![lend("r", vec![], getter)])),
+        ],
+    ));
+    program
+}
+
+/// Where the result of a method of an interface is an address, each
+/// function that is the method is held to give one once, and its calls
+/// are read for where what they give goes once, and not once for each
+/// call that gives what is reached nor for each function that gives it.
+/// With `count` records and calls, the functions held and the calls
+/// read number five for each, and two more ([`Addressed::reads`]): the
+/// functions that are `getter_get`, held to give an address and to take
+/// one, and its calls in `from`, read for where their results go and
+/// for the argument they are given; the calls of `one_f` in `from`; and
+/// `a_f`, held to take one, and the call of `from` by `run`. Where each
+/// call that reaches the method's result held each function that is
+/// it, and each function that gives one read each call of the method,
+/// they would number as many for each pair. So with four times as many
+/// records and calls, what is shown is found in less than eight times
+/// as long, where those readings would take sixteen. Each size is
+/// timed as the least of five runs, the two sizes in turn.
+#[test]
+fn a_method_many_call_and_many_records_implement_is_read_once_where_it_gives_an_address() {
+    let finding = |program: &Program, count: usize| {
+        let started = std::time::Instant::now();
+        let found = all_shown(program);
+        let took = started.elapsed();
+        let named: Vec<(&str, FallbackReason)> = found
+            .iter()
+            .map(|d| (d.fallback.name.as_str(), d.fallback.reason))
+            .collect();
+        let names: Vec<String> = (0..count).map(|i| format!("t{i}")).collect();
+        let mut expected: Vec<(&str, FallbackReason)> = names
+            .iter()
+            .map(|t| (t.as_str(), FallbackReason::Unnumbered))
+            .collect();
+        expected.push(("getter", FallbackReason::InterfaceReached));
+        assert_eq!(named, expected, "{count}");
+        took
+    };
+    let (few, many) = (gotten_by_many(500), gotten_by_many(2000));
+    for (program, count) in [(&few, 500), (&many, 2000)] {
+        let before = Addressed::reads();
+        finding(program, count);
+        assert_eq!(Addressed::reads() - before, 5 * count + 2, "{count}");
+    }
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(finding(&few, 500));
+        least_many = least_many.min(finding(&many, 2000));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "{least_many:?} for 2000 calls and records, {least_few:?} for 500"
+    );
+}

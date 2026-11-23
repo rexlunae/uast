@@ -1408,7 +1408,12 @@ interface, variable, parameter and function is read once, each value a
 function passes on, returns or binds a reference to, and the calls of
 each function or method once for each place of an argument that gives
 or is given an address, however many functions are the method (tested,
-`a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_address`).
+`a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_address`);
+and where the result of a function or method is an address, the
+functions it names are held to give one once, however many calls give
+what is reached, and its calls are followed for where their results go
+once, however many functions that are the method give one (tested,
+`a_method_many_call_and_many_records_implement_is_read_once_where_it_gives_an_address`).
 
 The program with its references made is checked before any of this,
 so the reading above never meets what only an evaluator runs (a `try`,

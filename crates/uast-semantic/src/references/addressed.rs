@@ -94,6 +94,12 @@ pub(crate) struct Addressed<'e> {
     /// The names called, with the place of an argument, whose calls are
     /// given an address there.
     given: HashSet<(&'e str, usize)>,
+    /// The names called whose results are made an address of, so that
+    /// each function the name calls gives one.
+    yielding: HashSet<&'e str>,
+    /// The names called whose calls give an address as their result,
+    /// followed wherever each call's result goes.
+    yielded: HashSet<&'e str>,
 }
 
 impl<'e> Addressed<'e> {
@@ -153,6 +159,8 @@ impl<'e> Addressed<'e> {
             gives: vec![],
             asked: HashSet::new(),
             given: HashSet::new(),
+            yielding: HashSet::new(),
+            yielded: HashSet::new(),
         };
         for (at, (function, _)) in read.iter().enumerate() {
             let mut expressions: Vec<&'e Expression> = function
@@ -304,8 +312,10 @@ impl<'e> Addressed<'e> {
     /// where they are not made, makes an address that reaches a record
     /// of. Each interface, name, parameter and function is read once,
     /// each of what a function passes on, returns or binds a reference
-    /// to is made from once, and the calls of each name once for each
-    /// place of an argument that gives or is given an address.
+    /// to is made from once, the calls of each name once for each place
+    /// of an argument that gives or is given an address, and once where
+    /// they give one as their result, and the functions a name calls
+    /// once where a call of it gives what an address is made of.
     pub(crate) fn closed(mut self, declined: &BTreeSet<TypeId>) -> BTreeSet<TypeId> {
         self.add(declined);
         loop {
@@ -360,7 +370,13 @@ impl<'e> Addressed<'e> {
                 let name = match origin {
                     Origin::Variable(name) => name,
                     Origin::Result(function) => {
+                        // Once for each name, however many calls of it
+                        // give what is reached.
+                        if !self.yielding.insert(function) {
+                            continue;
+                        }
                         if let Some(&called) = self.at.get(function) {
+                            Self::read();
                             self.give(called);
                         }
                         // What a method of an interface gives is what
@@ -371,6 +387,7 @@ impl<'e> Addressed<'e> {
                             if let Some(&called) =
                                 self.at.get(self.implemented[function].1[at_function])
                             {
+                                Self::read();
                                 self.give(called);
                             }
                         }
@@ -542,8 +559,8 @@ impl<'e> Addressed<'e> {
     }
 
     /// Counts, in a test, one function held to take an address at an
-    /// argument's place, or one call whose argument there is read
-    /// ([`reads`](Self::reads)).
+    /// argument's place or to give one, or one call whose argument there
+    /// is read or whose result is followed ([`reads`](Self::reads)).
     fn read() {
         #[cfg(test)]
         READ.with(|read| read.set(read.get() + 1));
@@ -551,8 +568,10 @@ impl<'e> Addressed<'e> {
 
     /// How many functions have been held, on this thread, to take an
     /// address at an argument's place for the calls that give one there,
-    /// and how many calls read for the functions that take one: each
-    /// function and each call once for each place.
+    /// or to give one for the calls whose results one is made of, and
+    /// how many calls read for the functions that take one, or followed
+    /// for those that give one: each function and each call once for
+    /// each place, and once for its result.
     #[cfg(test)]
     pub(crate) fn reads() -> usize {
         READ.with(std::cell::Cell::get)
@@ -563,6 +582,8 @@ impl<'e> Addressed<'e> {
     /// one wherever its result is passed on, or returned, and so does
     /// each call of a method of an interface it is for a record. Where
     /// it is a reference to an interface, that interface is not made.
+    /// The calls of each name are followed once, however many functions
+    /// that are the method it names give an address.
     fn result(&mut self, at: usize) {
         let function = self.enclosed.read()[at].0;
         if let Some(interface) = self.interface(function.return_type) {
@@ -575,12 +596,18 @@ impl<'e> Addressed<'e> {
         let name = function.name.as_str();
         let methods = self.implements.get(name).cloned().unwrap_or_default();
         for called in std::iter::once(name).chain(methods.into_iter().map(|(_, method)| method)) {
+            if !self.yielded.insert(called) {
+                continue;
+            }
             let mut callers: Vec<usize> = self
                 .callers
                 .get(called)
                 .into_iter()
                 .flatten()
-                .map(|(caller, _)| *caller)
+                .map(|(caller, _)| {
+                    Self::read();
+                    *caller
+                })
                 .collect();
             callers.sort_unstable();
             callers.dedup();
