@@ -83,6 +83,12 @@ pub(crate) struct Addressed<'e> {
     giving: HashSet<usize>,
     /// Those of [`giving`](Self::giving) not yet read.
     gives: Vec<usize>,
+    /// The names called, with the place of an argument, whose calls
+    /// give an address there.
+    asked: HashSet<(&'e str, usize)>,
+    /// The names called, with the place of an argument, whose calls are
+    /// given an address there.
+    given: HashSet<(&'e str, usize)>,
 }
 
 impl<'e> Addressed<'e> {
@@ -140,6 +146,8 @@ impl<'e> Addressed<'e> {
             falling: vec![],
             giving: HashSet::new(),
             gives: vec![],
+            asked: HashSet::new(),
+            given: HashSet::new(),
         };
         for (at, (function, _)) in read.iter().enumerate() {
             let mut expressions: Vec<&'e Expression> = function
@@ -290,8 +298,9 @@ impl<'e> Addressed<'e> {
     /// The interfaces `declined`, with each that the next inference,
     /// where they are not made, makes an address that reaches a record
     /// of. Each interface, name, parameter and function is read once,
-    /// and each of what a function passes on, returns or binds a
-    /// reference to is made from once.
+    /// each of what a function passes on, returns or binds a reference
+    /// to is made from once, and the calls of each name once for each
+    /// place of an argument that gives or is given an address.
     pub(crate) fn closed(mut self, declined: &BTreeSet<TypeId>) -> BTreeSet<TypeId> {
         self.add(declined);
         loop {
@@ -420,8 +429,12 @@ impl<'e> Addressed<'e> {
     /// Gives an address as the argument at `index` of a call of `name`:
     /// to a function's parameter, or to each function's that is the
     /// method of an interface called by it, the value it is called on
-    /// among them, for which that interface is not made.
-    fn pass(&mut self, name: &str, index: usize) {
+    /// among them, for which that interface is not made. Once for each
+    /// name and place, however many calls give one there.
+    fn pass(&mut self, name: &'e str, index: usize) {
+        if !self.given.insert((name, index)) {
+            return;
+        }
         if let Some(&at) = self.at.get(name) {
             self.fall(at, index);
             return;
@@ -487,8 +500,12 @@ impl<'e> Addressed<'e> {
     }
 
     /// Makes an address of the argument at `index` of each call of
-    /// `name`.
-    fn called(&mut self, name: &str, index: usize) {
+    /// `name`. Once for each name and place, however many functions
+    /// that are the method it names take one there.
+    fn called(&mut self, name: &'e str, index: usize) {
+        if !self.asked.insert((name, index)) {
+            return;
+        }
         for at_call in 0..self.callers.get(name).map_or(0, Vec::len) {
             let (caller, arguments) = self.callers[name][at_call];
             if let Some(argument) = arguments.get(index) {

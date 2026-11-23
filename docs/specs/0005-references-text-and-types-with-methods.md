@@ -1383,8 +1383,11 @@ of a value lent as the interface left out and a part of a record of
 another, or a variable that holds a record of each and is never lent,
 leaves the other made (tested,
 `an_interface_not_made_leaves_made_one_no_address_reaches`). Each
-interface, variable, parameter and function is read once, and each
-value a function passes on, returns or binds a reference to.
+interface, variable, parameter and function is read once, each value a
+function passes on, returns or binds a reference to, and the calls of
+each function or method once for each place of an argument that gives
+or is given an address, however many functions are the method (tested,
+`a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_address`).
 
 The program with its references made is checked before any of this,
 so the reading above never meets what only an evaluator runs (a `try`,

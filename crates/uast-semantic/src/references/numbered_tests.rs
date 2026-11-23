@@ -1258,6 +1258,81 @@ fn a_number_made_of_null_tests_is_no_address() {
     assert_eq!(left_with(&program, "run", "a", TypeId(0)), vec![]);
 }
 
+/// Where the interface of a method that many records implement and
+/// many functions call is not made, and each function that is the
+/// method lends its second parameter as the interface, so that each
+/// takes an address there, each call of the method is read once for
+/// that parameter, and not once for each function that is the method;
+/// and where each caller passes the method what it is given, which
+/// takes an address, each function that is the method is held to take
+/// one there once, and not once for each caller. So with four times
+/// as many records and callers, what is left out is found in less than
+/// eight times as long, where a reading of each call for each record
+/// would take sixteen. Each size is timed as the least of five runs,
+/// the two sizes in turn.
+#[test]
+fn a_method_many_call_and_many_records_implement_is_read_once_where_it_takes_an_address() {
+    let finding = |program: &Program| {
+        let started = std::time::Instant::now();
+        let found = left_with(program, "run", "q", TypeId(0));
+        let took = started.elapsed();
+        assert_eq!(found, vec![]);
+        took
+    };
+    let (few, many) = (implemented_and_called(500), implemented_and_called(2000));
+    for program in [&few, &many] {
+        assert_eq!(all_shown(program), vec![]);
+    }
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(finding(&few));
+        least_many = least_many.min(finding(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "{least_many:?} for 2000 callers and records, {least_few:?} for 500"
+    );
+}
+
+/// The program of [`implemented_by_many`], where the method takes a
+/// second reference to the interface, which each caller passes what it
+/// is given as and `ask` what it is given, and each function that is
+/// the method for one of the records it adds lends as the interface to
+/// `peek`.
+fn implemented_and_called(count: usize) -> Program {
+    let mut program = implemented_by_many(count);
+    let twice = |s: &str| call("shape_area", vec![name(s), name(s)]);
+    if let TypeDefinition::Interface { methods, .. } = &mut program.types[0] {
+        methods[0]
+            .parameters
+            .push(Parameter::new("t", READS, Span::EMPTY));
+    }
+    for f in &mut program.functions {
+        if f.name == "square_area" || f.name.starts_with("area") {
+            f.parameters.push(Parameter::new("t", READS, Span::EMPTY));
+        }
+        if f.name.starts_with("area") {
+            f.body = vec![ret(call(
+                "peek",
+                vec![lend("t", vec![Projection::Target], READS)],
+            ))];
+        }
+        if f.name == "ask" {
+            f.body = vec![ret(twice("s"))];
+        }
+        if f.name.starts_with("use") {
+            f.body = vec![ret(twice("s"))];
+        }
+    }
+    program.functions.push(function(
+        "peek",
+        &[("s", READS)],
+        I32,
+        vec![ret(fixed(0, I32))],
+    ));
+    program
+}
+
 /// The program of [`shapes`] with `count` more records that hold their
 /// numbers and implement the interface, each with its own function for
 /// the method, and `count` functions that each call the method on the
