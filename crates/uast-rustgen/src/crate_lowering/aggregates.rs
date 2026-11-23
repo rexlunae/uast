@@ -1057,10 +1057,12 @@ impl Lowerer<'_> {
 
     /// The value of `ty` whose parts are all zero: each field, element
     /// and lane, and so each byte of a type with no bytes between its
-    /// fields. Those bytes are no part of a value in Rust, which a move or
-    /// a copy of it at its type does not keep, so `core::mem::zeroed()`
-    /// sets them no more than a record written out does (the standard
-    /// library says so of `MaybeUninit::zeroed`).
+    /// fields. Rust guarantees those bytes in no form, since they are no
+    /// part of a value, which a move or a copy of it at its type does not
+    /// keep (the standard library says so of `MaybeUninit::zeroed`); a
+    /// record written out leaves them unset in practice too, so it is
+    /// made with `core::mem::zeroed()` wherever zero is a value of each of
+    /// its parts.
     pub(crate) fn zero(&self, ty: ValueType) -> Result<S> {
         if matches!(self.access(ty)?, Some((_, _, true))) {
             return Ok(S::leaf("identifier", "None"));
@@ -1077,10 +1079,14 @@ impl Lowerer<'_> {
             ValueType::Vector { .. } => self.vector_zero(ty)?,
             // What holds an owner is written out, each owner holding
             // nothing, and so is a record with methods, which is made as
-            // its fields say: each found before anything is written, so
-            // that a zero of anything else is not written out only to be
-            // dropped.
-            ValueType::Aggregate(_) if self.owners.holds_owner(ty) || self.has_members(ty) => {
+            // its fields say, but for one whose bytes between fields a
+            // program may read and that zero is a value of throughout:
+            // each found before anything is written, so that a zero of
+            // anything else is not written out only to be dropped.
+            ValueType::Aggregate(_)
+                if (self.owners.holds_owner(ty) || self.has_members(ty))
+                    && !self.zeroed_whole(ty) =>
+            {
                 match self.plain_zero(ty)? {
                     Some(zero) => zero,
                     None => unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?)),
@@ -1091,6 +1097,69 @@ impl Lowerer<'_> {
             }
             other => bail!("{other:?} has no zero value"),
         })
+    }
+
+    /// Whether the zero of the record `ty`, which has members or holds an
+    /// owner, is made with `core::mem::zeroed()` all the same: where it
+    /// has bytes between its fields at some depth, which a record written
+    /// out leaves unset in practice too, where C sets them, and zero is a
+    /// value of each of its parts at every depth. Found once for each
+    /// record.
+    fn zeroed_whole(&self, ty: ValueType) -> bool {
+        let ValueType::Aggregate(id) = ty else {
+            return false;
+        };
+        if let Some(found) = self.zeroed.borrow().get(&id) {
+            return *found;
+        }
+        let found = self
+            .zero_covered(ty)
+            .zip(self.program.layout(ty))
+            .is_some_and(|(covered, layout)| covered < layout.size);
+        self.zeroed.borrow_mut().insert(id, found);
+        found
+    }
+
+    /// How many bytes of a value of `ty` its parts cover, at every depth:
+    /// its size, less the bytes between fields, where zero is a value of
+    /// each of its parts, as it is of a number, a Boolean, an address and
+    /// a vector. None where a part is a reference of any kind, a borrow or
+    /// an owner, which Rust holds never to be null, or to be null only as
+    /// `None`, and for a record whose fields overlap. Found once for each
+    /// record and array.
+    fn zero_covered(&self, ty: ValueType) -> Option<u64> {
+        let ValueType::Aggregate(id) = ty else {
+            return match ty {
+                ValueType::Fixed { .. }
+                | ValueType::Boolean
+                | ValueType::Float
+                | ValueType::Float32
+                | ValueType::Pointer
+                | ValueType::Vector { .. } => Some(self.program.layout(ty)?.size),
+                _ => None,
+            };
+        };
+        if let Some(found) = self.covered.borrow().get(&id) {
+            return *found;
+        }
+        // None until it is found, so that a record that holds itself,
+        // which has no layout, covers nothing.
+        self.covered.borrow_mut().insert(id, None);
+        let found = match self.program.definition(id) {
+            Some(TypeDefinition::Record {
+                fields,
+                overlapping: false,
+                ..
+            }) => fields.iter().try_fold(0u64, |sum, field| {
+                sum.checked_add(self.zero_covered(field.value_type)?)
+            }),
+            Some(TypeDefinition::Array { element, length }) => {
+                self.zero_covered(*element)?.checked_mul(*length)
+            }
+            _ => None,
+        };
+        self.covered.borrow_mut().insert(id, found);
+        found
     }
 
     /// The value of `ty` whose parts are all zero, written field by field

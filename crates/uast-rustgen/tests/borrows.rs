@@ -6091,6 +6091,119 @@ fn a_record_with_a_finalizer_written_in_part_is_one_value() {
     }
 }
 
+/// The zero of a record with members that has bytes between its fields,
+/// each part of which has zero as a value, is `core::mem::zeroed()`, as
+/// a program that reads those bytes through an address finds zeros in
+/// practice there, as in the evaluator (Rust guarantees them in neither
+/// form). One with a part zero is no value of, an owner that may hold
+/// nothing here, is written out as its fields say.
+#[test]
+fn a_zero_of_a_record_with_members_and_bytes_between_its_fields_is_zeroed_whole() {
+    const U8: ValueType = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Unsigned,
+    };
+    const U32: ValueType = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+    let padded = ValueType::Aggregate(TypeId(0));
+    let reads_padded = ValueType::Reference(TypeId(1));
+    let held = ValueType::Aggregate(TypeId(2));
+    let maybe = ValueType::Reference(TypeId(3));
+    let reads_held = ValueType::Reference(TypeId(4));
+    let record = |name: &str, fields: &[(&str, ValueType)]| TypeDefinition::Record {
+        name: name.into(),
+        fields: fields
+            .iter()
+            .map(|(name, value_type)| Field {
+                name: (*name).into(),
+                value_type: *value_type,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let reads = |target: ValueType| TypeDefinition::Access {
+        target,
+        hold: Hold::Borrowed { mutable: false },
+        nullable: false,
+    };
+    let program = Program {
+        types: vec![
+            record("r", &[("a", U8), ("b", U32)]),
+            reads(padded),
+            record("q", &[("a", U8), ("n", maybe)]),
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            reads(held),
+        ],
+        functions: vec![
+            function(
+                "r_get",
+                &[("s", reads_padded)],
+                I32,
+                vec![ret(convert(I32, reached_field("s", "b")))],
+            ),
+            function(
+                "q_get",
+                &[("s", reads_held)],
+                I32,
+                vec![ret(convert(I32, reached_field("s", "a")))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("v", padded, e(ExpressionKind::Zero(padded))),
+                    bind("p", POINTER, address("v")),
+                    bind("w", held, e(ExpressionKind::Zero(held))),
+                    ret(add(
+                        convert(
+                            I32,
+                            e(ExpressionKind::Load {
+                                value_type: U8,
+                                address: Box::new(add(name("p"), int(1, 64))),
+                                order: None,
+                            }),
+                        ),
+                        call("q_get", vec![lend("w", vec![], reads_held)]),
+                    )),
+                ],
+            ),
+        ],
+        members: vec![
+            Member {
+                of: TypeId(0),
+                function: "r_get".into(),
+                name: "get".into(),
+                role: MemberRole::Method,
+            },
+            Member {
+                of: TypeId(2),
+                function: "q_get".into(),
+                name: "get".into(),
+                role: MemberRole::Method,
+            },
+        ],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 0);
+    let (status, main) = compiled(&program, "zeroed_whole");
+    assert_eq!(status, 0, "{main}");
+    for expected in [
+        "unsafe { core :: mem :: zeroed :: < r > ( ) }",
+        "q { a : 0u8 , n : None }",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
 /// A change made to a program before it is checked.
 type Change = Box<dyn Fn(&mut Program)>;
 

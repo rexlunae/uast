@@ -897,16 +897,24 @@ function neither assigns nor binds its name again; otherwise it stays
 an ordinary first parameter, and the function is still in the `impl`.
 The zero of a record that has members is written out field by field
 (`T { a: 0, b: 0 }`) where every part has a zero Rust can write, and not
-as `core::mem::zeroed()`. Either way the bytes between its fields are
-not set: they are no part of a value in Rust, which a move or a copy of
-it at its type does not keep, so `core::mem::zeroed()` gave no more
-there than the record written out (the standard library says so of
-`MaybeUninit::zeroed`, which it is made with), and a program that reads
-the record by its fields sees no difference. A known limit, of every
-record with bytes between its fields, with members or not: a program
-that reads those bytes through an address, as a copy of a record byte
-by byte does, reads in the evaluator the zeros its memory holds, and in
-Rust what Rust does not define. Where
+as `core::mem::zeroed()`, but for a record with bytes between its fields
+at some depth, each part of which, at every depth, has zero as a value
+(a number, a Boolean, an address, a vector; no reference, borrow or
+owner, which Rust holds never null, or null only as `None`): its zero
+is `core::mem::zeroed()`, as is the zero of a record with no members,
+since C sets those bytes in an object zeroed or of static storage, and
+a program may compare or hash an object's bytes (tested,
+`uast-rustgen`, `tests/borrows.rs`,
+`a_zero_of_a_record_with_members_and_bytes_between_its_fields_is_zeroed_whole`,
+where one that holds an owner is still written out). A known limit, of
+every record with bytes between its fields: Rust guarantees those bytes
+in neither form, since they are no part of a value, which a move or a
+copy of it at its type does not keep (the standard library says so of
+`MaybeUninit::zeroed`, which `core::mem::zeroed()` is made with), and
+where the record is written out they are not zero in practice either.
+So a program that reads them through an address, as a copy of a record
+byte by byte does, reads in the evaluator the zeros its memory holds,
+and in Rust what Rust does not define. Where
 such a value is an operand, as a field of it read in a condition, it is
 in parentheses, since Rust reads no struct written out there (tested,
 `uast-rustgen`, `tests/borrows.rs`,
