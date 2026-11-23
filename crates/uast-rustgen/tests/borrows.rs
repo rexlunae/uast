@@ -350,6 +350,75 @@ fn addresses_of_variables_become_references() {
     assert!(!main.contains("unsafe fn"), "{main}");
 }
 
+/// The rewrite reads the type of what a call gives as the scan read it,
+/// from the program as it was: a function that stores through the
+/// pointer it is given what a call of itself gives, which the rewrite
+/// found no function of while it rewrote it, takes a reference that
+/// writes, where the whole inference fell back since the program did
+/// not check. `run` gives 19 before the inference and after, in the
+/// evaluator and as Rust.
+#[test]
+fn a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference() {
+    let f = function(
+        "f",
+        &[("p", POINTER), ("n", I32)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, name("n"), int(0, 32)),
+                then_body: vec![ret(int(7, 32))],
+                else_body: vec![],
+            },
+            store(
+                name("p"),
+                call(
+                    "f",
+                    vec![name("p"), binary(BinaryOp::Subtract, name("n"), int(1, 32))],
+                ),
+            ),
+            ret(add(load(I32, name("p")), int(1, 32))),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("x", I32, int(0, 32)),
+            bind("px", POINTER, address("x")),
+            bind("r", I32, call("f", vec![name("px"), int(3, 32)])),
+            ret(add(load(I32, name("px")), name("r"))),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![f, run],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("f".into(), vec![Some(I32), None]);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 19);
+    let fallbacks = infer(&mut program, &claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("checks with references");
+    let f = &program.functions[0];
+    assert_eq!(
+        match f.parameters[0].value_type {
+            ValueType::Reference(id) => program.definition(id).cloned(),
+            other => panic!("f takes a {other:?}"),
+        },
+        Some(TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        })
+    );
+    assert_eq!(evaluated(&program), 19, "the reference means the same");
+    let (status, main) = compiled(&program, "stores_its_own");
+    assert_eq!(status, 19, "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
 /// Without the inference the same program compiles as it did before: raw
 /// addresses, and the same value.
 #[test]

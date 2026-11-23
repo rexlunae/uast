@@ -2377,30 +2377,3 @@ fn values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions
         COUNT / 4
     );
 }
-
-/// The rewrite reads the type of what a call gives as the scan read it,
-/// from the program as it was: a function that stores through the
-/// pointer it is given what a call of itself gives, which the rewrite
-/// found no function of while it rewrote it, takes a reference that
-/// writes, where the whole inference fell back since the program did
-/// not check.
-#[test]
-fn a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference() {
-    let (program, fallbacks) = infer(
-        vec![
-            function(
-                "f",
-                &[("p", POINTER)],
-                I32,
-                vec![
-                    store(name("p"), call("f", vec![name("p")])),
-                    ret(int(1, 32)),
-                ],
-            ),
-            caller(vec![evaluate(call("f", vec![name("px")]))]),
-        ],
-        &[],
-    );
-    assert_eq!(fallbacks, vec![]);
-    assert_eq!(reference(&program, "f", 0), Some((true, false)));
-}

@@ -1799,10 +1799,11 @@ four times as many functions in less than eight times as long, where a
 scan of the functions, declarations and globals for each took more than
 ten). The rewrite reads those types as the scan read them, from the
 program as it was, not from the program it is changing, where a
-function being rewritten is not found (tested, `uast-semantic`,
-`tests/references.rs`,
+function being rewritten is not found (tested, `uast-rustgen`,
+`tests/borrows.rs`,
 `a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference`,
-where the whole inference had fallen back). Where the inference reaches a part of a
+in the evaluator before and after the inference and as Rust, where the
+whole inference had fallen back). Where the inference reaches a part of a
 record at an offset, where each field lies is found in one walk of the
 record's fields for its reading of the program, and the field an offset
 is in by a search of them, where each was walked to from the first
