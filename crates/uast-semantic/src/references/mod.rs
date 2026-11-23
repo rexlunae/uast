@@ -38,6 +38,8 @@ mod offsets_tests;
 mod origin;
 mod pointer_use;
 mod reached;
+#[cfg(test)]
+mod reached_tests;
 mod return_source;
 mod rewriter;
 mod scanner;
@@ -728,7 +730,16 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         // parameter that stays an address, or what the call does not get
         // from its parameters (Reached).
         let mut fell = false;
-        let reached = Reached::of_functions(program, claims, &candidates, &parameters, &facts);
+        // What the calls reach is asked only of an exported function
+        // with a reference left: where there is none, it is not found.
+        let asked = parameters.iter().any(|(name, of)| {
+            claims.exported.contains(name) && of.values().any(|n| candidates[*n].live())
+        });
+        let reached = if asked {
+            Reached::of_functions(program, claims, &candidates, &parameters, &facts)
+        } else {
+            vec![]
+        };
         let mut falling = vec![];
         for (name, of) in &parameters {
             if !claims.exported.contains(name) {

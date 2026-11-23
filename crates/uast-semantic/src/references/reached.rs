@@ -118,6 +118,13 @@ impl Reached {
         reached
     }
 
+    /// How many times, on this thread, what a call of each function
+    /// reaches was found ([`of_functions`](Self::of_functions)).
+    #[cfg(test)]
+    pub(crate) fn walks() -> usize {
+        WALKS.with(std::cell::Cell::get)
+    }
+
     /// What a call of each function of `program` reaches by addresses it
     /// did not get from its parameters or its own variables, with what
     /// the functions it calls reach so. Its cost is that of a look at
@@ -130,6 +137,8 @@ impl Reached {
         parameters: &Parameters,
         facts: &[FunctionFacts],
     ) -> Vec<Reached> {
+        #[cfg(test)]
+        WALKS.with(|walks| walks.set(walks.get() + 1));
         // The globals a caller may hold the address of: those whose
         // address the program takes, and those outside it. What is never
         // written reaches nothing a reference that writes may.
@@ -328,4 +337,10 @@ fn derived(facts: &FunctionFacts, constants: &BTreeSet<String>, address: &Expres
         K::Convert { value, .. } => derived(facts, constants, value),
         _ => false,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`Reached::walks`].
+    static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

@@ -272,7 +272,10 @@ Rust lowering accepts.
   reference that writes. The rule is applied after mutability is known,
   and what falls is solved again. What the calls reach so is found once
   for each function and carried to its callers, each call once for each
-  type read or written so. (`CallersMayAlias`)
+  type read or written so, and only where an exported function keeps a
+  reference, the one thing that asks it (tested,
+  `what_calls_reach_is_found_only_for_an_exported_function_with_a_reference`).
+  (`CallersMayAlias`)
 - *The variable is reached no other way.* For the address of a variable:
   no other `Address` of it exists, and every candidate to it stands.
   (`SharedVariable`)
