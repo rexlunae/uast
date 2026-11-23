@@ -1713,7 +1713,12 @@ by its name, the dispatcher of a virtual function) is read once per
 pass into a map, by the checker, the inference, the evaluator, the Rust
 backend and the C++ lowering: a call costs the same whatever the
 number of types and implementations, and in a program with no
-interface it costs one lookup. Where the inference reaches a part of a
+interface it costs one lookup. The evaluator finds the function of each
+finalizer so too, by its name in a map of the functions made once
+(tested, `uast-eval`,
+`the_function_of_each_of_many_finalizers_is_found_in_time_near_linear_in_them`,
+four times as many written out in less than eight times as long, where
+a scan of the functions for each took sixteen). Where the inference reaches a part of a
 record at an offset, where each field lies is found in one walk of the
 record's fields for its reading of the program, and the field an offset
 is in by a search of them, where each was walked to from the first
