@@ -13,6 +13,10 @@ use uast_semantic::{
 /// it need not copy it).
 type Lowered = (Expression, Option<ValueType>, bool);
 
+/// The fields of a record by their names, the first of each name: where
+/// each starts in a value of the record, and its type.
+type Named = std::rc::Rc<HashMap<String, (u64, ValueType)>>;
+
 /// Rewrites a program's machine constructs into what the evaluator runs:
 /// see [`lower`](super::lower).
 pub(crate) struct Lowering {
@@ -60,9 +64,7 @@ pub(crate) struct Lowering {
     /// The offset and type of each field of each record a field of
     /// which is asked for, by its name, the first of a name: found in one
     /// walk of the record's fields.
-    fields_of: std::cell::RefCell<
-        HashMap<uast_semantic::TypeId, std::rc::Rc<HashMap<String, (u64, ValueType)>>>,
-    >,
+    fields_of: std::cell::RefCell<HashMap<uast_semantic::TypeId, Named>>,
 }
 
 /// Where the addresses of the program's functions start: far above any
