@@ -1422,6 +1422,139 @@ fn what_a_method_gives_is_an_address_where_a_function_that_is_it_gives_one() {
     );
 }
 
+/// `lend` lends the `a` it is given as `one` and passes its `n` to
+/// `twice`, which takes a reference to an `i32`; `run` gives `twice` a
+/// reference it binds to its own `a`'s `n`, and passes its `b`'s `k` to
+/// `other` by a reference of the same type. Where `one` is not made,
+/// its methods take an address, so `lend`'s `a` takes one, and so does
+/// `twice`'s parameter, at each call: `run`'s reference among them,
+/// which is what it is bound to, an `a`. So `two` is made, though a
+/// reference of the type reaches a part of a `b`.
+#[test]
+fn a_reference_a_function_binds_reaches_what_it_is_bound_to_where_it_takes_an_address() {
+    let (one, two) = (
+        ValueType::Aggregate(TypeId(0)),
+        ValueType::Aggregate(TypeId(1)),
+    );
+    let (a, b) = (
+        ValueType::Aggregate(TypeId(2)),
+        ValueType::Aggregate(TypeId(3)),
+    );
+    let (reads_one, reads_two) = (
+        ValueType::Reference(TypeId(4)),
+        ValueType::Reference(TypeId(5)),
+    );
+    let (reads_a, reads_b) = (
+        ValueType::Reference(TypeId(6)),
+        ValueType::Reference(TypeId(7)),
+    );
+    let reads_i32 = ValueType::Reference(TypeId(8));
+    let interface = |n: &str, method: &str, reads: ValueType| TypeDefinition::Interface {
+        name: n.into(),
+        methods: vec![InterfaceMethod {
+            name: method.into(),
+            function: format!("{n}_{method}"),
+            parameters: parameters(&[("s", reads)]),
+            return_type: I32,
+        }],
+        span: Span::EMPTY,
+    };
+    let read = |n: &str| {
+        e(K::Target {
+            reference: Box::new(name(n)),
+        })
+    };
+    let sum = |values: Vec<Expression>| {
+        values
+            .into_iter()
+            .reduce(|left, right| {
+                e(K::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                })
+            })
+            .expect("values")
+    };
+    let mut program = Program {
+        types: vec![
+            interface("one", "f", reads_one),
+            interface("two", "g", reads_two),
+            record("a", &[("tag__", U64), ("n", I32)], false),
+            record("b", &[("tag__", U64), ("k", I32)], false),
+            access(one, false),
+            access(two, false),
+            access(a, false),
+            access(b, false),
+            access(I32, false),
+        ],
+        functions: vec![
+            function("a_f", &[("q", reads_a)], I32, vec![ret(reached("q", "n"))]),
+            function("b_g", &[("q", reads_b)], I32, vec![ret(reached("q", "k"))]),
+            function("twice", &[("v", reads_i32)], I32, vec![ret(read("v"))]),
+            function("other", &[("v", reads_i32)], I32, vec![ret(read("v"))]),
+            function(
+                "lend",
+                &[("x", reads_a)],
+                I32,
+                vec![ret(sum(vec![
+                    call(
+                        "one_f",
+                        vec![lend("x", vec![Projection::Target], reads_one)],
+                    ),
+                    call(
+                        "twice",
+                        vec![lend("x", vec![Projection::Target, field("n")], reads_i32)],
+                    ),
+                ]))],
+            ),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![
+                    bind("aa", a, e(K::Zero(a))),
+                    set("aa", vec![field("tag__")], fixed(1, U64)),
+                    bind("bb", b, e(K::Zero(b))),
+                    set("bb", vec![field("tag__")], fixed(2, U64)),
+                    bind("r", reads_i32, lend("aa", vec![field("n")], reads_i32)),
+                    ret(sum(vec![
+                        call("lend", vec![lend("aa", vec![], reads_a)]),
+                        call("twice", vec![name("r")]),
+                        call("other", vec![lend("bb", vec![field("k")], reads_i32)]),
+                        call("two_g", vec![lend("bb", vec![], reads_two)]),
+                    ])),
+                ],
+            ),
+        ],
+        implementations: vec![
+            Implementation {
+                interface: TypeId(0),
+                of: TypeId(2),
+                functions: vec!["a_f".into()],
+            },
+            Implementation {
+                interface: TypeId(1),
+                of: TypeId(3),
+                functions: vec!["b_g".into()],
+            },
+        ],
+        ..Program::default()
+    };
+    for (record, interface, tag) in [(2, 0, 1), (3, 1, 2)] {
+        program.claims.tagged.insert(
+            TypeId(record),
+            Tagged {
+                interface: TypeId(interface),
+                field: "tag__".into(),
+                tag,
+            },
+        );
+    }
+    assert_eq!(all_shown(&program), vec![]);
+    assert_eq!(left_with(&program, "run", "aa", TypeId(0)), vec![]);
+}
+
 /// A function that is given an `a`, which holds a `b`, by value, and
 /// lends it as `one`, which `a` implements: no statement shows what it
 /// is given to hold its number, so `one` is not made. Where it is not

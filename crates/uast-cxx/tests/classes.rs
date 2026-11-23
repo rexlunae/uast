@@ -2385,16 +2385,21 @@ fn an_interface_not_made_leaves_made_one_whose_object_a_null_test_reads() {
     assert!(!main.contains("dyn I1"), "{main}");
 }
 
-/// Three interfaces, each with a class that holds an object of a class
-/// of the next, as `interface_cascade.cc` has, where an object of the
-/// second's class is lent as it by a function that takes a reference to
-/// that class, and is bound to a reference before it is passed there.
-/// The first is not made, and where it is not made the object lent as
-/// it is passed as an address, with the number of what it holds; where
-/// the second is not made, the function's parameter takes an address,
-/// and each call of it gives one, of what the reference is bound to,
-/// with the number of what that holds. So all three are left out at
-/// once, and the references are inferred twice.
+/// Three interfaces: a class of the first holds an object of a class
+/// of the second that holds nothing, and another class of the second
+/// holds an object of a class of the third. A function lends an object
+/// of the first class of the second as it, and passes a part of it to a
+/// function that takes a `const int&`, which is also given a reference
+/// bound to a part of an object of the other class. The first is not
+/// made, and where it is not made the object lent as it is passed as an
+/// address, with the number of what it holds, so the second is not made
+/// either. Where the second is not made, the function that lends it
+/// takes an address, and passes one on to the function that takes the
+/// `const int&`, which each call of it then gives: so the reference
+/// passed there is one, and so is what it is bound to, with the number
+/// of what that holds. The third is reached only so, through the
+/// parameter and the calls of its function. So all three are left out
+/// at once, and the references are inferred twice.
 #[test]
 fn an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_inference() {
     let source = "struct I1 { virtual int f() const = 0; };\n\
@@ -2403,16 +2408,19 @@ fn an_interface_not_made_leaves_those_lent_through_a_parameter_in_one_more_infer
          struct D : I3 { int m; D() : m(3) {} int h() const override { return m; } };\n\
          struct BD : I2 { D d; int k; BD() : k(5) {} \
          int g() const override { return k + d.m; } };\n\
-         struct AB : I1 { BD b; int n; AB(int v) : n(v) {} \
-         int f() const override { return n; } };\n\
+         struct BX : I2 { int k; BX() : k(7) {} int g() const override { return k; } };\n\
+         struct AB : I1 { BX b; int n; AB(int v) : n(v) {} \
+         int f() const override { return n + b.k; } };\n\
          static int use1(const I1& s) { return s.f(); }\n\
          static int use2(const I2& s) { return s.g(); }\n\
          static int use3(const I3& s) { return s.h(); }\n\
-         static int via(const BD& x) { return use2(x); }\n\
+         static int twice(const int& v) { return 2 * v; }\n\
+         static int via(const BX& x) { return use2(x) + twice(x.k); }\n\
          static int pick() { return 0; }\n\
-         int main() { BD w; const BD& r = w; D d; \
-         return use1(pick() > 1 ? AB(1) : AB(10)) + via(r) + use3(d) - 21; }\n";
+         int main() { BD w; const int& r = w.k; BX z; D d; \
+         return use1(pick() > 1 ? AB(1) : AB(10)) + via(z) + twice(r) + use3(d) - 30; }\n";
     let expected = built("interface_cascade_passed", source);
+    assert_eq!(expected, 21);
     let (mut program, entry) = lowered(source);
     let before = Program::inferences();
     let fallbacks = program.infer_references();

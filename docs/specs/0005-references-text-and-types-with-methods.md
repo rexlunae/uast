@@ -1358,7 +1358,10 @@ function, and gives one wherever the function passes it, or a part of
 what it reaches, on, or returns it; a function whose result is a
 reference or an address, and no other, takes one in each value it
 returns, and gives one wherever its result is passed on; a reference a
-function binds is what it is bound to. A function that is a method of
+function binds is what it is bound to, and not every value a reference
+of its type reaches (tested,
+`a_reference_a_function_binds_reaches_what_it_is_bound_to_where_it_takes_an_address`).
+A function that is a method of
 an interface for a record is what a call of the method may call, and
 the method's own written-out form passes each function that is it what
 it is given, and gives what each gives: so where a parameter of one
