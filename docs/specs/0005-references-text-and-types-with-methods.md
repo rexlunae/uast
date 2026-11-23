@@ -976,7 +976,10 @@ their constructors, each function named apart from every name of the
 program, a parameter's or a variable's among them. The program is then
 checked once with them all, and only where that fails is each kept
 with a check of its own, in the order of their names, the rest given
-back (`ConstructorUnchecked`) (tested, `uast-rustgen`,
+back (`ConstructorUnchecked`; no program is known to reach this, since
+what is read first is meant to be all the check holds the made program
+to, and the check stays as a guard against a gap between the two)
+(tested, `uast-rustgen`,
 `tests/borrows.rs`,
 `an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others`). The method stays, for a value filled where it stands: a
 field of another record, or the place a caller gives. Nothing is made

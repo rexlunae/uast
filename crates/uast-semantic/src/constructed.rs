@@ -411,6 +411,11 @@ pub(crate) fn run(program: &mut Program) -> Vec<Fallback> {
             unchecked.insert(initializer);
         }
     }
+    // No program is known to reach this: what `declined` asks of an
+    // initializer and of the variables it would make is meant to be all
+    // the checker holds the made program to. The check stays as a guard,
+    // so that a gap between the two leaves the initializer called, and
+    // says so, rather than giving a program that does not check.
     for initializer in &unchecked {
         fallbacks.push(fallback(
             initializer,
