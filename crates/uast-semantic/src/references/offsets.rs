@@ -4,30 +4,42 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Where each field of a record lies, the start and the size of each in
-/// order, and each field's place among them by its name.
-type Laid = Rc<(Vec<(u64, u64)>, HashMap<String, usize>)>;
+/// order.
+type Spans = Rc<Vec<(u64, u64)>>;
+
+/// Each field of a record's place among its fields, by its name.
+type Named = Rc<HashMap<String, usize>>;
 
 /// Where the fields of the records the inference reaches parts of lie,
 /// and how large the records are: each record's found in one walk of its
 /// fields the first time it is asked for and kept for every other part
 /// reached, so that reaching each of many parts of a record of many
 /// fields takes time near linear in them, where each was walked to from
-/// the first field, and each field before it from the first again. It
-/// is kept while the records it has found are not changed: for one
-/// reading of a program, which adds types and changes none.
+/// the first field, and each field before it from the first again. The
+/// fields of a record by their names are kept apart from where they lie,
+/// so that a field found by its name lays nothing out; and a record or
+/// an array is laid out from the layouts found of its fields or its
+/// element, so that each record nested in others is laid out once,
+/// however many hold it. It is kept while the records it has found are
+/// not changed: for one reading of a program, which adds types and
+/// changes none.
 #[derive(Debug, Default)]
 pub(crate) struct Offsets {
-    records: RefCell<HashMap<TypeId, Laid>>,
-    layouts: RefCell<HashMap<TypeId, Layout>>,
+    records: RefCell<HashMap<TypeId, Spans>>,
+    named: RefCell<HashMap<TypeId, Named>>,
+    /// The layout of each record and array found, none where it has
+    /// none: one that holds itself is held to have none while its
+    /// layout is found, as [`Program::layout`] finds none for it.
+    layouts: RefCell<HashMap<TypeId, Option<Layout>>>,
 }
 
 impl Offsets {
     /// Where the fields of the record `id` lie, found once: as far as
     /// the first field whose type has no layout, as
     /// [`Program::field_offset`] finds each.
-    fn laid(&self, program: &Program, id: TypeId) -> Option<Laid> {
-        if let Some(laid) = self.records.borrow().get(&id) {
-            return Some(Rc::clone(laid));
+    fn laid(&self, program: &Program, id: TypeId) -> Option<Spans> {
+        if let Some(spans) = self.records.borrow().get(&id) {
+            return Some(Rc::clone(spans));
         }
         let TypeDefinition::Record {
             fields,
@@ -56,27 +68,43 @@ impl Offsets {
             };
             offset = end;
         }
+        let spans = Rc::new(spans);
+        self.records.borrow_mut().insert(id, Rc::clone(&spans));
+        Some(spans)
+    }
+
+    /// The place of each field of the record `id` among its fields, by
+    /// its name, found once: the first of each name.
+    fn named(&self, program: &Program, id: TypeId) -> Option<Named> {
+        if let Some(named) = self.named.borrow().get(&id) {
+            return Some(Rc::clone(named));
+        }
+        let TypeDefinition::Record { fields, .. } = program.definition(id)? else {
+            return None;
+        };
         let mut named = HashMap::with_capacity(fields.len());
         for (at, field) in fields.iter().enumerate() {
             named.entry(field.name.clone()).or_insert(at);
         }
-        let laid = Rc::new((spans, named));
-        self.records.borrow_mut().insert(id, Rc::clone(&laid));
-        Some(laid)
+        let named = Rc::new(named);
+        self.named.borrow_mut().insert(id, Rc::clone(&named));
+        Some(named)
     }
 
     /// Where a value of type `ty` sits in memory: a record's or an
-    /// array's found once.
+    /// array's found once, from those found of its fields or its
+    /// element, as [`Program::layout`] finds it.
     fn layout(&self, program: &Program, ty: ValueType) -> Option<Layout> {
         let ValueType::Aggregate(id) = ty else {
             return program.layout(ty);
         };
         if let Some(layout) = self.layouts.borrow().get(&id) {
-            return Some(*layout);
+            return *layout;
         }
-        let layout = program.layout(ty)?;
+        self.layouts.borrow_mut().insert(id, None);
+        let layout = program.layout_of_parts(id, |part| self.layout(program, part));
         self.layouts.borrow_mut().insert(id, layout);
-        Some(layout)
+        layout
     }
 
     /// The size in bytes of a value of type `ty`: a record's or an
@@ -95,8 +123,7 @@ impl Offsets {
         id: TypeId,
         offset: u64,
     ) -> Option<(usize, u64)> {
-        let laid = self.laid(program, id)?;
-        let spans = &laid.0;
+        let spans = self.laid(program, id)?;
         let at = spans
             .partition_point(|(start, _)| *start <= offset)
             .checked_sub(1)?;
@@ -105,7 +132,8 @@ impl Offsets {
     }
 
     /// The type of the field `name` of the record `id`, the first so
-    /// named, found in the index of its fields by name.
+    /// named, found in the index of its fields by name, without laying
+    /// out the record.
     pub(crate) fn field_type(
         &self,
         program: &Program,
@@ -115,8 +143,7 @@ impl Offsets {
         let TypeDefinition::Record { fields, .. } = program.definition(id)? else {
             return None;
         };
-        let laid = self.laid(program, id)?;
-        Some(fields[*laid.1.get(name)?].value_type)
+        Some(fields[*self.named(program, id)?.get(name)?].value_type)
     }
 
     /// Where the field `name` of the record `id` starts, and its type.
@@ -129,9 +156,15 @@ impl Offsets {
         let TypeDefinition::Record { fields, .. } = program.definition(id)? else {
             return None;
         };
-        let laid = self.laid(program, id)?;
-        let at = *laid.1.get(name)?;
-        let (start, _) = laid.0.get(at)?;
-        Some((*start, fields[at].value_type))
+        let at = *self.named(program, id)?.get(name)?;
+        let (start, _) = self.laid(program, id)?.get(at).copied()?;
+        Some((start, fields[at].value_type))
+    }
+
+    /// How many records have had their fields laid out, and how many
+    /// records and arrays have had their layouts found.
+    #[cfg(test)]
+    pub(crate) fn laid_out(&self) -> usize {
+        self.records.borrow().len() + self.layouts.borrow().len()
     }
 }

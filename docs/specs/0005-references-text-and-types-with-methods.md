@@ -1621,7 +1621,12 @@ and whether a record on its way has fields that overlap, and, where
 what is shown of the numbers is found, the type of a place written
 over, of a place a number may be written through and of a value stored
 through an address, is found in an index of the record's fields by name
-made once for its reading, and
+made once for its reading, apart from where they lie, so that a field
+found by its name lays nothing out, where the record was laid out to
+find it; a record or an array is laid out once, from the layouts found
+of its fields or its element, so that a record nested in many others,
+each reached, is laid out once, where each that held it laid it out
+again with every record it holds; and
 whether another address of a variable fell in a set of the variables
 an address of which fell, kept as each falls, where each was found by a
 scan from the first field, and the second by a scan of every address
@@ -1652,6 +1657,14 @@ did those of the addresses;
 what is shown of a program that sets four times as many fields by name
 and stores each through an address, in less than eight times as long,
 where each of the three scans of the fields alone took twelve;
+`a_field_found_by_its_name_lays_out_no_record`, the type of a field of
+each of a chain of records, each holding the next, found by its name
+without laying out any;
+`each_record_of_a_chain_of_nested_records_is_laid_out_once`, where each
+field of each of four times as many such records starts is found in
+less than eight times as long, where it took fourteen, as
+`the_records_laid_out_from_their_fields_are_as_the_program_lays_them_out`
+finds it where the program's own layouts do;
 `the_fields_a_check_names_are_found_in_time_near_linear_in_them`, a
 record value, a new object and borrows of four times as many fields
 checked in less than eight times as long, where they took ten or

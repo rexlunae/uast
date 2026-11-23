@@ -32,6 +32,8 @@ mod numbered_body;
 #[cfg(test)]
 mod numbered_tests;
 mod offsets;
+#[cfg(test)]
+mod offsets_tests;
 mod origin;
 mod pointer_use;
 mod return_source;

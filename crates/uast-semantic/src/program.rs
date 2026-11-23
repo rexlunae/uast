@@ -295,46 +295,58 @@ impl Program {
             | ValueType::Dynamic => None,
             ValueType::Aggregate(id) => {
                 let depth = depth.checked_sub(1)?;
-                match self.definition(id)? {
-                    TypeDefinition::Array { element, length } => {
-                        let element = self.layout_within(*element, depth)?;
-                        Some(Layout {
-                            size: element.size.checked_mul(*length)?,
-                            align: element.align,
-                        })
-                    }
-                    TypeDefinition::Record {
-                        fields,
-                        overlapping,
-                        ..
-                    } => {
-                        let mut size = 0u64;
-                        let mut align = 1u64;
-                        for field in fields {
-                            let layout = self.layout_within(field.value_type, depth)?;
-                            align = align.max(layout.align);
-                            if *overlapping {
-                                size = size.max(layout.size);
-                            } else {
-                                size = size
-                                    .checked_next_multiple_of(layout.align)?
-                                    .checked_add(layout.size)?;
-                            }
-                        }
-                        Some(Layout {
-                            size: size.checked_next_multiple_of(align)?,
-                            align,
-                        })
-                    }
-                    TypeDefinition::Object { .. }
-                    | TypeDefinition::List { .. }
-                    | TypeDefinition::Access { .. }
-                    // How many elements a run has is not in its type, nor
-                    // which record implements an interface.
-                    | TypeDefinition::Run { .. }
-                    | TypeDefinition::Interface { .. } => None,
-                }
+                self.layout_of_parts(id, |part| self.layout_within(part, depth))
             }
+        }
+    }
+
+    /// The layout of the record or array `id`, made of the layouts
+    /// `part` gives of its fields or its element, as [`Program::layout`]
+    /// makes it: none where `part` gives none for one, and for any other
+    /// type.
+    pub(crate) fn layout_of_parts(
+        &self,
+        id: TypeId,
+        mut part: impl FnMut(ValueType) -> Option<Layout>,
+    ) -> Option<Layout> {
+        match self.definition(id)? {
+            TypeDefinition::Array { element, length } => {
+                let element = part(*element)?;
+                Some(Layout {
+                    size: element.size.checked_mul(*length)?,
+                    align: element.align,
+                })
+            }
+            TypeDefinition::Record {
+                fields,
+                overlapping,
+                ..
+            } => {
+                let mut size = 0u64;
+                let mut align = 1u64;
+                for field in fields {
+                    let layout = part(field.value_type)?;
+                    align = align.max(layout.align);
+                    if *overlapping {
+                        size = size.max(layout.size);
+                    } else {
+                        size = size
+                            .checked_next_multiple_of(layout.align)?
+                            .checked_add(layout.size)?;
+                    }
+                }
+                Some(Layout {
+                    size: size.checked_next_multiple_of(align)?,
+                    align,
+                })
+            }
+            TypeDefinition::Object { .. }
+            | TypeDefinition::List { .. }
+            | TypeDefinition::Access { .. }
+            // How many elements a run has is not in its type, nor which
+            // record implements an interface.
+            | TypeDefinition::Run { .. }
+            | TypeDefinition::Interface { .. } => None,
         }
     }
 
