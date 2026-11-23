@@ -914,29 +914,3 @@ fn a_record_nested_in_thousands_is_laid_out_on_a_thread_of_the_default_stack() {
         })
     );
 }
-
-/// Each record of a chain of records, each holding the next, is laid out
-/// once where the program is checked, from the layouts kept of the
-/// records it holds, where the check laid out each record on its own,
-/// and so every record after it again. So with 1000 and with 4000
-/// records, checking four times as many takes less than eight times as
-/// long, where laying out each on its own would take sixteen. Each size
-/// is timed as the least of three runs, the two sizes in turn.
-#[test]
-fn a_chain_of_nested_records_is_checked_in_time_linear_in_it() {
-    let checking = |program: &Program| {
-        let started = std::time::Instant::now();
-        program.check().expect("checks");
-        started.elapsed()
-    };
-    let (few, many) = (nested(1000), nested(4000));
-    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
-    for _ in 0..3 {
-        least_few = least_few.min(checking(&few));
-        least_many = least_many.min(checking(&many));
-    }
-    assert!(
-        least_many < least_few * 8,
-        "checking 4000 records took {least_many:?}, 1000 {least_few:?}"
-    );
-}

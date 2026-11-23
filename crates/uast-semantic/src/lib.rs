@@ -63,6 +63,8 @@ mod global;
 pub use global::Global;
 mod layout;
 mod layouts;
+#[cfg(test)]
+mod layouts_tests;
 pub use function::Function;
 pub use layout::Layout;
 mod literal;

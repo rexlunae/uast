@@ -29,6 +29,7 @@ impl Layouts {
         if let Some(found) = self.found.get(&id) {
             return *found;
         }
+        Self::miss();
         self.found.insert(id, None);
         let mut laying = vec![(id, 0, START)];
         while let Some(&(at, next, so_far)) = laying.last() {
@@ -57,6 +58,7 @@ impl Layouts {
                 ValueType::Aggregate(inner) => match self.found.get(&inner) {
                     Some(found) => *found,
                     None => {
+                        Self::miss();
                         self.found.insert(inner, None);
                         laying.push((inner, 0, START));
                         continue;
@@ -123,4 +125,24 @@ impl Layouts {
     pub(crate) fn found(&self) -> usize {
         self.found.len()
     }
+
+    /// Counts, in a test, one record or array laid out that was not
+    /// found laid out already ([`misses`](Self::misses)).
+    fn miss() {
+        #[cfg(test)]
+        MISSES.with(|misses| misses.set(misses.get() + 1));
+    }
+
+    /// How many records and arrays have been laid out, on this thread, by
+    /// every walk, each where its walk had not laid it out already.
+    #[cfg(test)]
+    pub(crate) fn misses() -> usize {
+        MISSES.with(std::cell::Cell::get)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`Layouts::misses`].
+    static MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
