@@ -363,7 +363,7 @@ impl<'a> Numbered<'a> {
     /// `after` from each function in turn leaves them in, each function
     /// as the search is done with it; a method is searched from once,
     /// and has no place of its own.
-    fn callees_first(after: &[Vec<usize>], count: usize) -> Vec<usize> {
+    pub(super) fn callees_first(after: &[Vec<usize>], count: usize) -> Vec<usize> {
         let mut rank = vec![usize::MAX; count];
         let mut seen = vec![false; after.len()];
         let mut next = 0;

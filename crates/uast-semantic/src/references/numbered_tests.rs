@@ -1000,14 +1000,19 @@ fn a_function_that_calls_many_is_read_once_after_them() {
 /// A method of an interface that many functions call, and that many
 /// records implement, is one step of the order the functions are read
 /// in, which each call of it and each function that is it for a record
-/// reaches once: with four times as many callers and as many records,
-/// the steps are less than eight times as many, where a step from each
-/// caller to each function that is the method would make sixteen times
-/// as many, and what is shown is found in less than eight times as long.
-/// Each size is timed as the least of five runs, the two sizes in turn.
+/// reaches once: the steps are those, and one for each call of a
+/// function, so many at each size, and with four times as many callers
+/// and as many records less than eight times as many, where a step from
+/// each caller to each function that is the method would make sixteen
+/// times as many. Every function that is the method comes before each
+/// function that calls it, and what is shown is found in less than eight
+/// times as long. Each size is timed as the least of five runs, the two
+/// sizes in turn.
 #[test]
 fn a_method_many_call_and_many_records_implement_is_one_step_of_the_order() {
-    let steps = |program: &Program| {
+    // The steps of the order, and the place each function has in it, by
+    // its name.
+    let order = |program: &Program| {
         let body = Function {
             name: String::new(),
             parameters: vec![],
@@ -1018,10 +1023,15 @@ fn a_method_many_call_and_many_records_implement_is_one_step_of_the_order() {
         let functions: Vec<&Function> = program.functions.iter().chain([&body]).collect();
         let (_, calls) = Numbered::calls(&functions);
         let methods = Numbered::methods(program);
-        Numbered::call_graph(&functions, &calls, &methods)
+        let graph = Numbered::call_graph(&functions, &calls, &methods);
+        let rank = Numbered::callees_first(&graph, functions.len());
+        let steps = graph.iter().map(Vec::len).sum::<usize>();
+        let placed: std::collections::HashMap<String, usize> = functions
             .iter()
-            .map(Vec::len)
-            .sum::<usize>()
+            .zip(rank)
+            .map(|(function, at)| (function.name.clone(), at))
+            .collect();
+        (steps, placed)
     };
     let finding = |program: &Program| {
         let started = std::time::Instant::now();
@@ -1031,13 +1041,31 @@ fn a_method_many_call_and_many_records_implement_is_one_step_of_the_order() {
         took
     };
     let (few, many) = (implemented_by_many(500), implemented_by_many(2000));
-    for program in [&few, &many] {
+    let mut steps = vec![];
+    for (program, count) in [(&few, 500), (&many, 2000)] {
         program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        let (found, placed) = order(program);
+        // Each user's call of the method and `ask`'s, each function that
+        // is the method, `square_area` and one for each record, and the
+        // calls of functions: `run`'s of each user and of `square_new`,
+        // and `square_new`'s of `ask`.
+        assert_eq!(found, (count + 1) + (count + 1) + (count + 2), "{count}");
+        let last_method = (0..count)
+            .map(|i| placed[&format!("area{i}")])
+            .chain([placed["square_area"]])
+            .max();
+        let first_caller = (0..count)
+            .map(|i| placed[&format!("use{i}")])
+            .chain([placed["ask"]])
+            .min();
+        assert!(last_method < first_caller, "{count}");
+        steps.push(found);
     }
-    let (steps_few, steps_many) = (steps(&few), steps(&many));
     assert!(
-        steps_many < steps_few * 8,
-        "{steps_many} steps for 2000 callers and records, {steps_few} for 500"
+        steps[1] < steps[0] * 8,
+        "{} steps for 2000 callers and records, {} for 500",
+        steps[1],
+        steps[0]
     );
     let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
     for _ in 0..5 {
