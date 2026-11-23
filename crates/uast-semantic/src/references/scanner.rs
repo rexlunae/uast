@@ -121,7 +121,7 @@ impl Scanner<'_> {
                 // An interface is reached too, though it has no bytes
                 // of its own.
                 .filter(|target| {
-                    self.program.layout(*target).is_some()
+                    self.offsets.size(self.program, *target).is_some()
                         || self.program.interface(*target).is_some()
                 });
             let dead = if self.facts.dynamic {
@@ -350,7 +350,7 @@ impl Scanner<'_> {
                 // An interface is reached too, though it has no bytes
                 // of its own.
                 .filter(|target| {
-                    self.program.layout(*target).is_some()
+                    self.offsets.size(self.program, *target).is_some()
                         || self.program.interface(*target).is_some()
                 });
             let base = self
@@ -548,11 +548,11 @@ impl Scanner<'_> {
                 .find(|f| f.name == *function)?
                 .return_type;
             let target = declared().filter(|_| returns == ValueType::Pointer)?;
-            self.program.layout(target)?;
+            self.offsets.size(self.program, target)?;
             return Some((target, Some(function.clone()), false));
         }
         let target = declared()?;
-        let size = self.program.layout(target)?.size;
+        let size = self.offsets.size(self.program, target)?;
         if size == 0 {
             return None;
         }

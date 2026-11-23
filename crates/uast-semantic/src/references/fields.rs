@@ -414,7 +414,7 @@ impl Fields<'_> {
                 arguments,
             } if !self.program.functions.iter().any(|f| f.name == *function)
                 && allocated_bytes(&self.claims.roles, function, arguments).is_some_and(
-                    |bytes| bytes > 0 && self.program.layout(target).map(|l| l.size) == Some(bytes),
+                    |bytes| bytes > 0 && self.offsets.size(self.program, target) == Some(bytes),
                 ) =>
             {
                 value.kind = K::Own {

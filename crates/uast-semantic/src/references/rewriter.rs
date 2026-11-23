@@ -317,7 +317,7 @@ impl Rewriter<'_> {
     /// the bytes.
     fn elements(&self, mut bytes: Expression, element: ValueType) -> Option<Expression> {
         self.expression(&mut bytes);
-        let size = self.program.layout(element)?.size;
+        let size = self.offsets.size(self.program, element)?;
         let span = bytes.span;
         if size == 1 {
             // Every byte is an element.
@@ -469,7 +469,7 @@ impl Rewriter<'_> {
         if candidate.several && !matches!(candidate.kind, CandidateKind::Local { .. }) {
             // The element that many sizes on, and the part of it.
             let target = candidate.target?;
-            let size = self.program.layout(target)?.size;
+            let size = self.offsets.size(self.program, target)?;
             let index = Expression::new(
                 K::Literal(Literal::Fixed {
                     value: offset.checked_div(size)?.to_string(),

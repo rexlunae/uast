@@ -218,8 +218,8 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
     for candidate in &mut candidates {
         let size = candidate
             .target
-            .and_then(|target| program.layout(target))
-            .map_or(0, |layout| layout.size);
+            .and_then(|target| offsets.size(program, target))
+            .unwrap_or(0);
         let parameter = matches!(candidate.kind, CandidateKind::Parameter { .. });
         // An owner reaches what it was made with: a run where the
         // allocation was of a count of values, whatever its uses.
@@ -1907,7 +1907,7 @@ fn refuted(
         _ if candidate.several => Some(target),
         _ => None,
     };
-    let size = program.layout(target).map_or(0, |layout| layout.size);
+    let size = offsets.size(program, target).unwrap_or(0);
     for pointer_use in &candidate.uses {
         match pointer_use {
             // Of a run, a constant number of bytes on is in the element
@@ -1967,9 +1967,7 @@ fn refuted(
                 }
             }
             PointerUse::Walked { scale, offset } => {
-                let size = element
-                    .and_then(|of| program.layout(of))
-                    .map(|layout| layout.size);
+                let size = element.and_then(|of| offsets.size(program, of));
                 if size != Some(*scale) || *offset >= *scale {
                     return Some(FallbackReason::OutsideTarget);
                 }
