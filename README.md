@@ -425,24 +425,27 @@ takes your own catalog and lexicon.
 steps, and each is a type rather than a habit:
 
 1. **Order.** `Linearization` is a table of where each relation stands beside
-   its head, and a `Rule` may be conditioned on a word's features: Spanish puts
-   a neutral subject before the verb and a focused one (`Prominence=Foc`) after
-   it, so free order stays deterministic. The order is read off the *tree*, so
-   the words may have been stored in any order at all.
-2. **Morphology.** `Lexeme::form` selects a form from a paradigm by the
-   features asked for; `Agreement` says which features a dependent takes from
-   its head (*blanca* from *casa*), and which a head takes from a dependent (a
-   predicate adjective from its subject). A word no lexicon lists is written by
-   the language's own `SuffixRule`s -- Spanish adds `s` after a vowel and `es`
-   after anything else -- and a word neither can write is an error naming it.
-3. **Spelling.** `Realizer` orders, inflects, fuses (*de el* is *del*, one
-   token holding two words), spaces, capitalizes, and records the span of every
-   word it writes.
+   its head, and a `Rule` can be narrowed by the word's features *or its
+   head's*. That is how free order and clitic placement are both said: Spanish
+   puts a focused subject (`Prominence=Foc`) after the verb, and the same two
+   pronouns stand before a finite verb (`Me lo da.`) and fuse after an
+   imperative (`Dámelo.`).
+2. **Morphology.** `Lexeme::form` selects a form from a paradigm; `Agreement`
+   moves features in both directions -- a determiner takes its noun's gender,
+   and a predicate adjective takes its subject's -- while `case` assigns a case
+   from the relation, and `SuffixRule`s write a word no lexicon lists
+   (*city* → *cities*, *luz* → *luces*). Three genders and four cases are data
+   in a profile, not a change to the mechanism: `LanguageProfile::german()`.
+3. **Spelling.** `Realizer` orders, inflects, fuses (*de el* is *del*, *da me
+   lo* is *dámelo*), spaces, capitalizes, and records the span of every word
+   and the token of every word run.
 
-The way back into a tree is `Chunker`: a shallow reader that takes a clause --
-subject, copula or verb, object or prepositional phrase -- into the same
-`DependencyAnalysis`, and refuses what it cannot place. So the loop closes,
-and the example shows it:
+`Chunker` is the way back in: a shallow reader that knows a subject, a copula
+or verb, an object, a prepositional phrase, **coordination** (`the cat and the
+dog`, `The cat sat and the dog ran`), **reported clauses** (`I know that the
+cat sat`) and **relative clauses** (`The house which I bought is big`). It
+reads a fused token as the words it holds, and it refuses anything else with
+the word it stopped at. So the loop closes:
 
 ```text
 $ cargo run --example realize
@@ -452,23 +455,24 @@ en -> es La casa blanca es grande.
 read ->  La casa blanca es grande.
 ```
 
-`Catalog::learned` builds the lexicon a realizer needs straight from annotated
-sentences, so none of this depends on a hand-written dictionary. How far it is
-from a treebank is measurable, and the measurement is unflattering in a useful
-way: against Universal Dependencies' English-EWT and Spanish-GSD, with a
-lexicon learned from 70% of each file and the rest held out, it can write **98
-of 601 English sentences and 9 of 420 Spanish ones** -- the lexicon does not
-cover the proper nouns, numbers and rare words of the rest -- and where it does
-write, the order matches the treebank's on **18.3% of English and 2.6% of
-Spanish** sentences, while the forms are right **96.6% and 95.5%** of the time.
+A real lexicon is a build step, not a hand-written file: `cargo run --example
+build_lexicon -- train.conllu es lexicon.json` writes every lemma a treebank
+uses with the forms it recorded (33,754 lemmas for Spanish-GSD's training
+split). The treebank's licence travels with it. Measured against Universal
+Dependencies with that lexicon, on held-out sentences it never saw:
+
+| | English-EWT | Spanish-GSD |
+|---|---|---|
+| held-out sentences written | 883 / 2001 | 290 / 1400 |
+| order as the treebank wrote it | 24.6% | 4.2% |
+| forms right, where it writes | 97.8% | 95.8% |
 
 The two halves have different problems. Morphology is nearly solved by a
-paradigm: when the lexicon has the word, the form is the form. Order is a table
-that names eleven of the thirty-seven relations, so real text leaves it almost
-immediately -- and the sentences it *can* write are exactly the shallow ones
-`Chunker` reads. What comes next is more relations and a bigger lexicon, not
-different machinery. `cargo run --example measure_treebank` reproduces the
-numbers on any CoNLL-U file.
+paradigm and a case rule: where the lexicon has the word, the form is right 98
+times in 100. Order is a table that names a dozen of the thirty-seven
+relations, and real text leaves it immediately -- which is why the English
+number is six times the Spanish one: English is SVO and the table is too.
+What comes next is more relations, not different machinery.
 
 ## Parsing anything with one walker
 
@@ -614,10 +618,11 @@ not know rather than by waiting for a new release.
   costs what the tree costs.
 - **Human language: sentences automatically, clauses shallowly.** Segmentation,
   language identity and embedded fragments are produced; a clause is read by a
-  shallow chunker that knows a subject, a copula or verb, an object and a
-  prepositional phrase, and refuses the rest. Relative, coordinated and
-  subordinate clauses are not read yet, which is what the treebank numbers
-  above measure.
+  shallow chunker that knows a subject, a copula or verb, its object and
+  prepositional phrases, coordination, reported clauses and one shape of
+  relative clause. It has no lexicon of its own beyond what a treebank or a
+  caller supplies, does not handle pro-drop, and its order table covers a dozen
+  relations -- which is what the numbers above measure.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.

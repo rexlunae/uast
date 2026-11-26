@@ -62,7 +62,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. The loop closes: the chunker reads that sentence into the same tree,
     //    and the realizer writes it again.
-    let read = Chunker::new(&spanish).analyse("La casa blanca es grande.", &tag("es"))?;
+    let read = Chunker::new(&spanish, &LanguageProfile::spanish())
+        .analyse("La casa blanca es grande.", &tag("es"))?;
     let written =
         Realizer::new(&spanish).realize(&read, &tag("es"), &LanguageProfile::spanish())?;
     assert_eq!(written.text, "La casa blanca es grande.");

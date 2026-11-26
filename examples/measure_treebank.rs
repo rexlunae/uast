@@ -12,16 +12,9 @@ use std::fs;
 use uast_core::{DependencyAnalysis, LanguageTag};
 use uast_natural_language::{Catalog, LanguageProfile, Realizer};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args().nth(1).expect("a conllu file");
-    let language: LanguageTag = std::env::args().nth(2).expect("a language").parse()?;
-    let profile = if language.as_str().starts_with("es") {
-        LanguageProfile::spanish()
-    } else {
-        LanguageProfile::english()
-    };
-
-    let text = fs::read_to_string(&path)?;
+/// The readable sentences of a treebank file, and how many did not read.
+fn read(path: &str) -> Result<(Vec<DependencyAnalysis>, usize), Box<dyn std::error::Error>> {
+    let text = fs::read_to_string(path)?;
     let mut analyses = Vec::new();
     let mut unreadable = 0;
     for block in text.split("\n\n") {
@@ -33,14 +26,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => unreadable += 1,
         }
     }
+    Ok((analyses, unreadable))
+}
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args().nth(1).expect("a conllu file");
+    let language: LanguageTag = std::env::args().nth(2).expect("a language").parse()?;
+    let train = std::env::args().nth(3);
+    let profile = if language.as_str().starts_with("es") {
+        LanguageProfile::spanish()
+    } else {
+        LanguageProfile::english()
+    };
+
+    let (analyses, unreadable) = read(&path)?;
+
+    // With a train file, the lexicon is learned from it and everything here is
+    // held out; without one, 70% of this file trains and the rest is held out.
     let split = analyses.len() * 7 / 10;
-    let catalog = Catalog::learned(&analyses[..split], &language);
+    let (learned, held) = match &train {
+        Some(train) => (read(train)?.0, analyses),
+        None => (analyses[..split].to_vec(), analyses[split..].to_vec()),
+    };
+    let catalog = Catalog::learned(&learned, &language);
     let realizer = Realizer::new(&catalog);
 
     let (mut sentences, mut order_ok, mut words, mut form_ok, mut failures) = (0, 0, 0, 0, 0);
     let mut order_moves = 0usize;
-    for analysis in &analyses[split..] {
+    for analysis in &held {
         sentences += 1;
         let order = profile
             .order
