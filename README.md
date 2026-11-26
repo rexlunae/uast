@@ -397,6 +397,34 @@ assert_eq!(
 assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
 ```
 
+That analysis is what `parse_detected` uses when there is no tag to give:
+
+```rust
+use uast_grammar::{DiscourseParser, LanguageBearing};
+
+// No tag given: the analysis decides, and its decision is the root's language.
+let tree = DiscourseParser::parse_detected("The colour is grey.").expect("text reads");
+assert_eq!(
+    tree.natural_language().expect("a language"),
+    Some("en".parse().expect("a tag"))
+);
+
+// When the evidence is not enough, the tree says `und` rather than guessing.
+let tree = DiscourseParser::parse_detected("Hello world.").expect("text reads");
+assert!(
+    tree.natural_language()
+        .expect("a language")
+        .expect("a tag")
+        .is_undetermined()
+);
+```
+
+Those two decisions are the built-in catalog's, and only as good as it is:
+*colour* is one of its thirteen headwords, and nothing in "Hello world." is.
+For text of your own, `parse_detected_with` takes a `Catalog` you build, and
+`parse_detected_embedding` (or `parse_detected_with_embedding`) also reads the
+parts written in another language.
+
 A part of a sentence written in another language is a subtree of its own: a
 formula, a `printf` format string, a quoted identifier, each read by its own
 reader and grafted in with its own `language` (`DiscourseParser::parse_embedding`,

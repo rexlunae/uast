@@ -7,7 +7,7 @@ use uast_core::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{Embedder, NaturalLanguageParser, words};
+use crate::{Catalog, Embedder, NaturalLanguageParser, words};
 
 /// Reads text in a human language into a spine tree:
 /// `Root { language } › Discourse › Paragraph › Sentence › Token`.
@@ -115,13 +115,55 @@ impl DiscourseParser {
     /// Reads `source` into a tree, naming the language the
     /// [`NaturalLanguageParser`] identifies when it is decided, and `und`
     /// otherwise.
+    ///
+    /// The identification uses [`Catalog::builtin`], which is a worked
+    /// example rather than a language pack: eight languages and a lexicon of
+    /// thirteen headwords. Pass your own catalog to
+    /// [`parse_detected_with`](Self::parse_detected_with) for real text.
     pub fn parse_detected(source: &str) -> Result<Tree, TreeError> {
-        let analysis = NaturalLanguageParser::parse(source);
-        let language = match analysis.best() {
-            Some(best) if analysis.is_decided() => best.tag().clone(),
-            _ => LanguageTag::undetermined(),
-        };
-        Self::parse(source, &language)
+        Self::parse_detected_with(Catalog::builtin(), source)
+    }
+
+    /// [`parse_detected`](Self::parse_detected) against `catalog`:
+    /// identification is only as good as the lexicon it is given, and a
+    /// catalog of your own is what turns it from a demonstration into a
+    /// decision about your text.
+    pub fn parse_detected_with(catalog: &Catalog, source: &str) -> Result<Tree, TreeError> {
+        Self::parse(source, &detected_language(catalog, source))
+    }
+
+    /// [`parse_detected`](Self::parse_detected), with the parts of the text
+    /// written in another language read into subtrees of their own, as
+    /// [`parse_embedding`](Self::parse_embedding) reads them.
+    pub fn parse_detected_embedding(
+        source: &str,
+        embedder: &dyn Embedder,
+    ) -> Result<Tree, TreeError> {
+        Self::parse_detected_with_embedding(Catalog::builtin(), source, embedder)
+    }
+
+    /// [`parse_detected_with`](Self::parse_detected_with), with embedded
+    /// languages read as [`parse_embedding`](Self::parse_embedding) reads
+    /// them: the language of the text is identified, and so are the parts the
+    /// embedder finds, each by its own reader.
+    pub fn parse_detected_with_embedding(
+        catalog: &Catalog,
+        source: &str,
+        embedder: &dyn Embedder,
+    ) -> Result<Tree, TreeError> {
+        let language = detected_language(catalog, source);
+        Self::parse_embedding(source, &language, embedder)
+    }
+}
+
+/// The language `catalog`'s analysis decides `source` is written in, and `und`
+/// when it decides nothing: the tree says what the evidence says, and does not
+/// guess between rivals (spec 0001 §4.3).
+fn detected_language(catalog: &Catalog, source: &str) -> LanguageTag {
+    let analysis = NaturalLanguageParser::parse_with(catalog, source);
+    match analysis.best() {
+        Some(best) if analysis.is_decided() => best.tag().clone(),
+        _ => LanguageTag::undetermined(),
     }
 }
 
@@ -327,8 +369,13 @@ fn span(start: usize, end: usize) -> Span {
 
 #[cfg(test)]
 mod tests {
-    use super::DiscourseParser;
-    use uast_core::{AttributeValue, LanguageBearing, LanguageTag, NodeType, SourceLanguage, Tree};
+    use super::{DiscourseParser, Embedder};
+    use crate::Catalog;
+    use std::ops::Range;
+    use uast_core::{
+        AttributeValue, Language, LanguageBearing, LanguageFamily, LanguageTag, Lexeme, NodeType,
+        SourceLanguage, Tree,
+    };
 
     fn parse(source: &str, tag: &str) -> Tree {
         let tag: LanguageTag = tag.parse().expect("valid tag");
@@ -508,6 +555,87 @@ mod tests {
         assert!(tag.as_str().starts_with("en"), "{tag}");
         let tree = DiscourseParser::parse_detected("zzz qqq").unwrap();
         assert!(tree.natural_language().unwrap().unwrap().is_undetermined());
+    }
+
+    #[test]
+    fn detection_uses_the_catalog_it_is_given() {
+        let catalog = Catalog {
+            languages: vec![Language {
+                name: "Klingon".to_string(),
+                code: "tlh".parse::<LanguageTag>().expect("valid language tag"),
+                family: LanguageFamily::Constructed,
+                lineage: Vec::new(),
+                dialects: Vec::new(),
+                scripts: Vec::new(),
+            }],
+            lexicon: vec![Lexeme {
+                headword: "nuqneH".to_string(),
+                language: "tlh".parse::<LanguageTag>().expect("valid language tag"),
+                spellings: Vec::new(),
+                inflections: Vec::new(),
+            }],
+        };
+
+        let tree = DiscourseParser::parse_detected_with(&catalog, "nuqneH").expect("reads");
+        assert_eq!(
+            tree.natural_language().expect("a language"),
+            Some("tlh".parse::<LanguageTag>().expect("valid language tag"))
+        );
+
+        // The built-in catalog has never seen the word, so the same text is
+        // left undetermined rather than guessed at.
+        let tree = DiscourseParser::parse_detected("nuqneH").expect("reads");
+        assert!(
+            tree.natural_language()
+                .expect("a language")
+                .expect("a tag")
+                .is_undetermined()
+        );
+    }
+
+    /// A part between parentheses, read as French.
+    struct Parenthesised;
+
+    impl Embedder for Parenthesised {
+        fn find(&self, source: &str) -> Vec<Range<usize>> {
+            let mut parts = Vec::new();
+            let mut start = None;
+            for (at, character) in source.char_indices() {
+                match character {
+                    '(' if start.is_none() => start = Some(at),
+                    ')' => {
+                        if let Some(from) = start.take() {
+                            parts.push(from..at + 1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            parts
+        }
+
+        fn read(&self, text: &str) -> Option<Tree> {
+            Some(parse(text, "fr"))
+        }
+    }
+
+    #[test]
+    fn detection_with_an_embedder_reads_the_parts_in_their_own_language() {
+        let source = "The colour is grey (le chat est gris).";
+        let tree =
+            DiscourseParser::parse_detected_embedding(source, &Parenthesised).expect("reads");
+        assert_eq!(leaves(&tree, source), source);
+        let french = tree
+            .pre_order_ids()
+            .into_iter()
+            .filter(|&id| {
+                matches!(
+                    tree.node(id).source_language(),
+                    Ok(Some(SourceLanguage::Natural(ref tag))) if tag.as_str() == "fr"
+                )
+            })
+            .count();
+        assert_eq!(french, 1, "the parenthesised part is one French subtree");
     }
 
     #[test]

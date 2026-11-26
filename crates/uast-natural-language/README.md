@@ -16,6 +16,9 @@ workspace, in two forms:
 
 `DiscourseParser::parse_detected` joins the two: it names the language the
 analysis decides on, and `und` when the analysis is not decided.
+`parse_detected_with` does the same against a `Catalog` of your own, and
+`parse_detected_embedding` and `parse_detected_with_embedding` also read the
+parts of the text written in another language, each into a subtree of its own.
 
 ## What the discourse tree holds
 
@@ -75,7 +78,9 @@ character's radical).
 `Catalog::builtin()` is small: eight languages (English, Spanish, Japanese,
 Chinese, Korean, Indonesian, Swahili, Arabic) with a few dialects and script
 entries, and a lexicon of thirteen headwords. It demonstrates the model rather
-than covering it. Pass your own catalog to `NaturalLanguageParser::parse_with`.
+than covering it, and auto-detection is only as good as it is. Pass your own
+catalog to `NaturalLanguageParser::parse_with` or
+`DiscourseParser::parse_detected_with`.
 
 ## Usage
 
@@ -106,6 +111,21 @@ assert_eq!(texts(&tree, source, NodeType::TOKEN).concat(), source); // lossless
 let thai = "ไปโรงเรียนแล้ว";
 let tree = DiscourseParser::parse(thai, &"th".parse()?)?;
 assert_eq!(texts(&tree, thai, NodeType::TOKEN), ["ไป", "โรงเรียน", "แล้ว"]);
+# Ok(()) }
+```
+
+```rust
+use uast_core::LanguageBearing;
+use uast_natural_language::DiscourseParser;
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+// No tag given: the analysis decides, and its decision is the root's language.
+let tree = DiscourseParser::parse_detected("The colour is grey.")?;
+assert_eq!(tree.natural_language()?, Some("en".parse()?));
+
+// When the evidence is not enough, the tree says `und` rather than guessing.
+let tree = DiscourseParser::parse_detected("Hello world.")?;
+assert!(tree.natural_language()?.expect("a tag").is_undetermined());
 # Ok(()) }
 ```
 
