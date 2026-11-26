@@ -245,6 +245,41 @@ fn every_seed_detects_a_sentence_made_of_its_own_words() {
 }
 
 #[test]
+fn a_lexicon_of_dialects_names_each_language_once() {
+    // Entries may carry a dialect (`en-GB`), and a language is named by the
+    // first of its records, not once per dialect.
+    let mut catalog = Catalog::seed_english();
+    catalog.lexicon.push(uast_core::Lexeme {
+        headword: "colour".to_string(),
+        language: "en-GB".parse().expect("a tag"),
+        upos: Some(uast_core::UPos::Noun),
+        ..uast_core::Lexeme::default()
+    });
+    let named = catalog.with_languages();
+    let english: Vec<_> = named
+        .languages
+        .iter()
+        .filter(|language| {
+            language
+                .code
+                .is_compatible_with(&"en".parse().expect("a tag"))
+        })
+        .collect();
+    assert_eq!(english.len(), 1, "{:?}", named.languages);
+}
+
+#[test]
+fn a_particle_marked_phrase_is_read_at_its_characters() {
+    // Multi-byte text is walked a byte at a time only where a character
+    // starts: a byte inside 富 is not a place a word begins.
+    let catalog = Catalog::seed_japanese();
+    let ja: LanguageTag = "ja".parse().expect("a tag");
+    assert_eq!(catalog.words_in("富士山は", &ja), Some(2));
+    assert_eq!(catalog.words_in("山体", &ja), Some(1));
+    assert_eq!(catalog.words_in("ふじさん", &ja), None);
+}
+
+#[test]
 fn a_lexicon_is_a_file_the_crate_opens() {
     // What `examples/build_lexicon` writes, this crate reads: a catalog goes
     // to JSON and comes back with its languages and its words.

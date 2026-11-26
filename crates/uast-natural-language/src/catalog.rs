@@ -116,10 +116,10 @@ impl Catalog {
         let mut named: Vec<Language> = Vec::new();
         for lexeme in &self.lexicon {
             let tag = &lexeme.language;
-            if tag.is_undetermined()
-                || self.languages.iter().any(|language| &language.code == tag)
-                || named.iter().any(|language| &language.code == tag)
-            {
+            let known = self.languages.iter().chain(&named).any(|language| {
+                !language.code.is_undetermined() && language.code.is_compatible_with(tag)
+            });
+            if tag.is_undetermined() || known {
                 continue;
             }
             if let Some(record) = language_record(tag.as_str()) {
@@ -444,6 +444,11 @@ impl Catalog {
             let Some(count) = best[at] else {
                 continue;
             };
+            // A form is matched at a character boundary only: a byte inside a
+            // character is not where a Japanese word starts.
+            if !token.is_char_boundary(at) {
+                continue;
+            }
             for form in &forms {
                 if token[at..].starts_with(form) {
                     let end = at + form.len();
