@@ -98,7 +98,7 @@ pub use uast_model::{
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{
     Catalog, Chunker, DiscourseParser, Embedder, Fusion, LanguageProfile, NaturalLanguageParser,
-    Realized, Realizer,
+    NullSubject, Realized, Realizer,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

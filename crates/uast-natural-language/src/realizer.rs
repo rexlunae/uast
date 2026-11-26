@@ -516,6 +516,13 @@ mod tests {
                     "sehen",
                     &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
                 ),
+                lexeme("de", "heute", &[("heute", &[])]),
+                lexeme(
+                    "de",
+                    "aufstehen",
+                    &[("steht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                ),
+                lexeme("de", "auf", &[("auf", &[])]),
             ],
         }
     }
@@ -775,6 +782,40 @@ mod tests {
             .realize(&analysis, &language("de"), &LanguageProfile::german())
             .expect("it writes");
         assert_eq!(realized.text, "Der Hund sieht den Mann.");
+    }
+
+    #[test]
+    fn a_verb_second_language_moves_the_verb_behind_the_first_constituent() {
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tHeute\theute\tADV\t_\t_\t4\tadvmod\t_\t_\n\
+             2\tDer\tder\tDET\t_\t_\t3\tdet\t_\t_\n\
+             3\tHund\tHund\tNOUN\t_\tGender=Masc|Number=Sing\t4\tnsubj\t_\t_\n\
+             4\tsieht\tsehen\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n\
+             5\tden\tder\tDET\t_\t_\t6\tdet\t_\t_\n\
+             6\tMann\tMann\tNOUN\t_\tGender=Masc|Number=Sing\t4\tobj\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(3));
+        let realized = Realizer::new(&de_catalog())
+            .realize(&analysis, &language("de"), &LanguageProfile::german())
+            .expect("it writes");
+        assert_eq!(realized.text, "Heute sieht der Hund den Mann.");
+    }
+
+    #[test]
+    fn a_separable_particle_stands_at_the_end() {
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+             2\tHund\tHund\tNOUN\t_\tGender=Masc|Number=Sing\t3\tnsubj\t_\t_\n\
+             3\tsteht\taufstehen\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n\
+             4\tauf\tauf\tPART\t_\t_\t3\tcompound\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(2));
+        let realized = Realizer::new(&de_catalog())
+            .realize(&analysis, &language("de"), &LanguageProfile::german())
+            .expect("it writes");
+        assert_eq!(realized.text, "Der Hund steht auf.");
     }
 
     #[test]

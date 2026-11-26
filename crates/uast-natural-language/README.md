@@ -36,18 +36,24 @@ takes its subject's.
 or a verb, its object, prepositional phrases, coordination, a reported clause
 and a relative clause becomes a `DependencyAnalysis`, and anything else is
 refused with the word it stopped at. A token the language fuses is read as the
-words it holds, so *del* comes back as *de* and *el* under one token.
+words it holds, so *del* comes back as *de* and *el* under one token; a run of
+clitics after the verb is read as the pronouns it is; and a subject is optional
+exactly where the language's `NullSubject` says it is -- always in Spanish,
+only in the imperative in English.
 
 Order can also depend on the head's own morphology -- `Rule::when_head` -- which
 is how Spanish places the same clitic before a finite verb (*Me lo da.*) and
 fused after an imperative (*Dámelo.*). Case is assigned from the relation
 (`I` as a subject, `me` as an object; German *der Hund* against *den Mann*),
 and a language with three genders and four cases is a `LanguageProfile` like
-any other.
+any other -- one that may also move its finite verb to second position
+(`Linearization::verb_second()`) and put a separable particle last.
 
-`Catalog::learned` builds the lexicon from annotated sentences, and
+`Catalog::seed_english()` and `Catalog::seed_spanish()` ship with the crate:
+the words its examples use, written for this repository and so under its
+licence. `Catalog::learned` builds a full lexicon from annotated sentences, and
 `examples/build_lexicon.rs` writes it as JSON, so a treebank is enough to
-realize its own sentences and a lexicon is a build step rather than a
+realize its own sentences and a real lexicon is a build step rather than a
 hand-written file.
 
 See

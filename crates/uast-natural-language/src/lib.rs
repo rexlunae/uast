@@ -5,8 +5,10 @@ mod embedder;
 mod fusion;
 mod language_profile;
 mod natural_language_parser;
+mod null_subject;
 mod realized;
 mod realizer;
+mod seed;
 mod words;
 
 pub use catalog::Catalog;
@@ -16,6 +18,7 @@ pub use embedder::Embedder;
 pub use fusion::Fusion;
 pub use language_profile::LanguageProfile;
 pub use natural_language_parser::NaturalLanguageParser;
+pub use null_subject::NullSubject;
 pub use realized::Realized;
 pub use realizer::Realizer;
 

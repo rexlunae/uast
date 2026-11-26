@@ -17,21 +17,16 @@ pub struct Lexeme {
 }
 
 impl Lexeme {
-    /// Matches `word` (case-folded) against the headword, the recorded
-    /// spellings, and the inflected forms, reporting the headword together
-    /// with the dialect and grammatical category of the matched form.
+    /// Matches `word` (case-folded) against the inflected forms, the headword
+    /// and the recorded spellings, reporting the headword together with the
+    /// dialect and features of the matched form.
+    ///
+    /// An inflection is looked at first because a form may *be* the headword
+    /// and still carry features: English *run* is the citation form and the
+    /// imperative, Spanish *me* is a clitic in every use, and a reader that
+    /// stopped at the headword would lose that.
     pub fn match_word(&self, word: &str) -> Option<LexemeMatch> {
         let needle = fold_case(word, &self.language);
-
-        if fold_case(&self.headword, &self.language) == needle {
-            return Some(self.matched(None));
-        }
-
-        for spelling in &self.spellings {
-            if fold_case(&spelling.form, &self.language) == needle {
-                return Some(self.matched(spelling.dialect.clone()));
-            }
-        }
 
         for inflection in &self.inflections {
             if fold_case(&inflection.form, &self.language) == needle {
@@ -41,6 +36,16 @@ impl Lexeme {
                     dialect: inflection.dialect.clone(),
                     features: inflection.features.clone(),
                 });
+            }
+        }
+
+        if fold_case(&self.headword, &self.language) == needle {
+            return Some(self.matched(None));
+        }
+
+        for spelling in &self.spellings {
+            if fold_case(&spelling.form, &self.language) == needle {
+                return Some(self.matched(spelling.dialect.clone()));
             }
         }
 
