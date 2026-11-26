@@ -1141,3 +1141,102 @@ fn the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them() {
         assert_eq!(kept, 3 * count as usize - 1, "{count}");
     }
 }
+
+/// A chain of `count` records, each with two fields of the one before it,
+/// ending in an array of no owners; the top record holds the last of the
+/// chain and an owner of its own. A value of the top holds one owner,
+/// under a chain that holds none.
+fn owners_over_an_empty_array(count: u32) -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let array = TypeId(1);
+    let mut types = vec![
+        TypeDefinition::Access {
+            target: int32(),
+            hold: Hold::Owned,
+            nullable: true,
+        },
+        TypeDefinition::Array {
+            element: owner,
+            length: 0,
+        },
+    ];
+    for i in 0..count {
+        let inner = match i {
+            0 => ValueType::Aggregate(array),
+            i => ValueType::Aggregate(TypeId(i + 1)),
+        };
+        types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![
+                Field {
+                    name: "a".into(),
+                    value_type: inner,
+                },
+                Field {
+                    name: "b".into(),
+                    value_type: inner,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let last = ValueType::Aggregate(TypeId(count + 1));
+    types.push(TypeDefinition::Record {
+        name: "top".into(),
+        fields: vec![
+            Field {
+                name: "chain".into(),
+                value_type: last,
+            },
+            Field {
+                name: "o".into(),
+                value_type: owner,
+            },
+        ],
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    let top = ValueType::Aggregate(TypeId(count + 2));
+    Program {
+        types,
+        body: vec![
+            let_("v", Some(top), e(K::Zero(top))),
+            let_("result", Some(int32()), fixed(1, 32, Signedness::Signed)),
+        ],
+        ..Program::default()
+    }
+}
+
+/// A chain whose records hold no owner is passed over where its type
+/// occurs, so what a value of the top holds is found once: 30 records
+/// over an array of none are walked as few steps as 3, not once per path
+/// down the chain, of which there are over a billion. The one owner of
+/// the top is still found where it lies, and the program gives 1.
+#[test]
+fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
+    let small = owners_over_an_empty_array(3);
+    small.check().expect("checks");
+    assert!(matches!(run(small).expect("runs"), Value::Int(1)));
+    // Each count checked as it is walked, so that a walk which takes a
+    // step per path down the chain fails at 12, before 30 could take a
+    // billion of them.
+    let mut first = None;
+    for count in [3, 12, 20, 30] {
+        let program = owners_over_an_empty_array(count);
+        program.check().expect("checks");
+        let before = Lowering::walked();
+        let lowered = lower(program);
+        assert!(!lowered.body.is_empty());
+        let steps = Lowering::walked() - before;
+        let first = match first {
+            Some(first) => first,
+            None => *first.insert(steps),
+        };
+        assert_eq!(
+            steps, first,
+            "{count} records over an empty array were walked {steps} steps, 3 were walked {first}"
+        );
+        assert!(steps <= 8, "{count} records were walked {steps} steps");
+    }
+}

@@ -65,6 +65,12 @@ pub(crate) struct Lowering {
     /// The parts that hold owners of each record or array walked
     /// through for its owners, one step down, found once for each.
     owner_parts: std::cell::RefCell<HashMap<uast_semantic::TypeId, std::rc::Rc<OwnerParts>>>,
+    /// Whether a value of each record or array walked through holds an
+    /// owner at all, found once for each: a record or an array whose
+    /// owners all lie in zero-length arrays of them holds none, and is
+    /// passed over where its type occurs instead of being walked down
+    /// again at each place.
+    contributes: std::cell::RefCell<HashMap<uast_semantic::TypeId, bool>>,
     /// The offset and type of each field of each record a field of
     /// which is asked for, by its name, the first of a name: found in one
     /// walk of the record's fields.
@@ -109,6 +115,7 @@ impl Lowering {
             owning: uast_semantic::Owners::new(&shape),
             owners_of: std::cell::RefCell::new(HashMap::new()),
             owner_parts: std::cell::RefCell::new(HashMap::new()),
+            contributes: std::cell::RefCell::new(HashMap::new()),
             fields_of: std::cell::RefCell::new(HashMap::new()),
             shape,
             implemented: program.implementation_index(),
@@ -769,10 +776,17 @@ impl Lowering {
     /// its own.
     fn owners_walked(&self, ty: ValueType) -> Vec<u64> {
         let mut found = vec![];
+        // A value that holds no owner is passed over: no walk down it, at
+        // each place its type occurs.
+        if !self.contributes(ty) {
+            return found;
+        }
         // What is left to walk, the next last: each part with where it
         // starts in the value.
         let mut walking = vec![(ty, 0u64)];
         while let Some((ty, at)) = walking.pop() {
+            #[cfg(test)]
+            WALKED.with(|walked| walked.set(walked.get() + 1));
             if self.owns(ty) {
                 found.push(at);
                 continue;
@@ -786,6 +800,7 @@ impl Lowering {
                         parts
                             .iter()
                             .rev()
+                            .filter(|(_, part)| self.contributes(*part))
                             .map(|(offset, part)| (*part, at + offset)),
                     );
                 }
@@ -795,9 +810,11 @@ impl Lowering {
                     length,
                     size,
                 } => {
-                    let each = self.owners_walked(*element);
-                    for i in 0..*length {
-                        found.extend(each.iter().map(|offset| at + i * size + offset));
+                    if *length > 0 {
+                        let each = self.owners_walked(*element);
+                        for i in 0..*length {
+                            found.extend(each.iter().map(|offset| at + i * size + offset));
+                        }
                     }
                 }
                 OwnerParts::None => {}
@@ -847,6 +864,28 @@ impl Lowering {
         parts
     }
 
+    /// Whether a value of `ty` holds an owner anywhere: an owned reference
+    /// itself, or a record or an array with one in it, at a length of at
+    /// least one. Kept once for each record or array asked, so that what
+    /// holds none is found once, not once for each path down to it.
+    fn contributes(&self, ty: ValueType) -> bool {
+        let ValueType::Aggregate(id) = ty else {
+            return self.owns(ty);
+        };
+        if let Some(found) = self.contributes.borrow().get(&id) {
+            return *found;
+        }
+        let found = match &*self.owner_parts(id) {
+            OwnerParts::None => false,
+            OwnerParts::Record(parts) => parts.iter().any(|(_, part)| self.contributes(*part)),
+            OwnerParts::Array {
+                element, length, ..
+            } => *length > 0 && self.contributes(*element),
+        };
+        self.contributes.borrow_mut().insert(id, found);
+        found
+    }
+
     /// How many offsets of owners, and parts that hold owners, the
     /// lowerings on this thread have kept, each time they kept one: an
     /// offset of a type asked for, and a field or an array's element of
@@ -854,6 +893,15 @@ impl Lowering {
     #[cfg(test)]
     pub(crate) fn kept() -> usize {
         KEPT.with(std::cell::Cell::get)
+    }
+
+    /// How many steps [`owners_walked`](Self::owners_walked) has taken on
+    /// this thread, one for each part popped off what is left to walk: a
+    /// walk that goes down each path of a chain counts each path, and one
+    /// that passes over a part holding no owner counts it once.
+    #[cfg(test)]
+    pub(crate) fn walked() -> usize {
+        WALKED.with(std::cell::Cell::get)
     }
 
     /// Writes `value` of `ty` to the memory at `address`.
@@ -2122,4 +2170,10 @@ fn add(address: Expression, offset: Expression, span: Span) -> Expression {
 thread_local! {
     /// [`Lowering::kept`].
     static KEPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`Lowering::walked`].
+    static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
