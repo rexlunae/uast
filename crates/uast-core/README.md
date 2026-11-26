@@ -254,7 +254,10 @@ assert!(Encoded::new(vec![0xC3], Encoding::Utf8).decode().is_err());
   `Script`, `Character`, `Component`), lexicon types (`Lexeme`, `Spelling`,
   `Inflection`, `GrammaticalCategory`), a Universal Dependencies annotation
   layer (`DependencyAnalysis`, `SyntacticWord`, `UPos`, `UniversalRelation`,
-  `Feature`), and the catalog of network protocols as grammars (`Protocol`).
+  `Feature`) with the way back out of it (`Lexeme::form` selects a form by
+  features, `Agreement` projects a head's features onto its dependents, and
+  `Linearization` orders a tree by relation), and the catalog of network
+  protocols as grammars (`Protocol`).
 - `machine`: `InstructionSet` and its `IsaRecord`, `Processor`,
   `AssemblySyntax`, `RiscvIsaString`.
 - `archive`: `Archive`, `Directory`, `FileEntry`, `FileFormat` (extensions and

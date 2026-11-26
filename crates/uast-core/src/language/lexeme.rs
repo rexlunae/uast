@@ -1,4 +1,4 @@
-use crate::language::{Inflection, LanguageTag, LexemeMatch, Spelling};
+use crate::language::{Feature, Inflection, LanguageTag, LexemeMatch, Spelling};
 use serde::{Deserialize, Serialize};
 
 /// A dictionary entry: a headword with its regional spellings and inflected
@@ -56,6 +56,38 @@ impl Lexeme {
 /// German sharp s matches "ss" and ligatures match their letters. Turkish and
 /// Azerbaijani use the Turkic folding, where dotted İ folds to i and dotless I
 /// folds to ı.
+impl Lexeme {
+    /// The form this lexeme writes when asked for `features`: the inflection
+    /// whose features are exactly those, or, failing that, the one whose
+    /// features include them and add the fewest (a form marked for more than
+    /// was asked for is a specialization, such as a plural that also marks
+    /// case). No features asked for gives the headword.
+    ///
+    /// `None` when the paradigm has no such form. A generator says it cannot
+    /// write the word rather than inventing one, which is what keeps a
+    /// realized sentence honest: *casa* has no masculine form, so asking for
+    /// one is an error and not a guess.
+    pub fn form(&self, features: &[Feature]) -> Option<&str> {
+        if features.is_empty() {
+            return Some(&self.headword);
+        }
+        let mut best: Option<(usize, &str)> = None;
+        for inflection in &self.inflections {
+            if !features
+                .iter()
+                .all(|wanted| inflection.features.contains(wanted))
+            {
+                continue;
+            }
+            let extras = inflection.features.len() - features.len();
+            if best.is_none_or(|(fewest, _)| extras < fewest) {
+                best = Some((extras, &inflection.form));
+            }
+        }
+        best.map(|(_, form)| form)
+    }
+}
+
 fn fold_case(text: &str, language: &LanguageTag) -> String {
     let mapper = icu_casemap::CaseMapper::new();
     if is_turkic(language) {
@@ -159,5 +191,91 @@ mod tests {
         };
 
         assert!(lexeme.match_word("ΣΟΦΊΑ").is_some());
+    }
+}
+
+#[cfg(test)]
+mod form_tests {
+    use super::Lexeme;
+    use crate::{Feature, Inflection, Spelling};
+
+    fn feature(text: &str) -> Feature {
+        text.parse().expect("a UD feature")
+    }
+
+    fn lexeme(headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
+        Lexeme {
+            headword: headword.to_string(),
+            language: "es".parse().expect("a language tag"),
+            spellings: Vec::<Spelling>::new(),
+            inflections: forms
+                .iter()
+                .map(|(form, features)| Inflection {
+                    form: form.to_string(),
+                    features: features.iter().map(|text| feature(text)).collect(),
+                    dialect: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// *blanco*, which inflects for both gender and number.
+    fn blanco() -> Lexeme {
+        lexeme(
+            "blanco",
+            &[
+                ("blanca", &["Gender=Fem", "Number=Sing"]),
+                ("blancas", &["Gender=Fem", "Number=Plur"]),
+                ("blanco", &["Gender=Masc", "Number=Sing"]),
+                ("blancos", &["Gender=Masc", "Number=Plur"]),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_form_is_chosen_by_the_features_it_carries() {
+        assert_eq!(
+            blanco().form(&[feature("Gender=Fem"), feature("Number=Plur")]),
+            Some("blancas")
+        );
+        assert_eq!(
+            blanco().form(&[feature("Gender=Masc"), feature("Number=Sing")]),
+            Some("blanco")
+        );
+    }
+
+    #[test]
+    fn a_feature_the_paradigm_does_not_carry_has_no_form() {
+        // *casa* has no masculine form, and nothing has a dual: a generator
+        // says so rather than writing one of the forms it does have.
+        assert_eq!(blanco().form(&[feature("Gender=Neut")]), None);
+        assert_eq!(
+            blanco().form(&[feature("Gender=Fem"), feature("Number=Dual")]),
+            None
+        );
+    }
+
+    #[test]
+    fn no_features_asked_for_gives_the_headword() {
+        assert_eq!(blanco().form(&[]), Some("blanco"));
+    }
+
+    #[test]
+    fn a_form_marked_for_more_than_was_asked_for_serves_the_smaller_request() {
+        // A Latin paradigm that records case only together with number: asked
+        // for the accusative alone, the accusative plural is the form there is.
+        let rosa = lexeme(
+            "rosa",
+            &[
+                ("rosa", &["Case=Nom", "Number=Sing"]),
+                ("rosae", &["Case=Gen", "Number=Sing"]),
+                ("rosas", &["Case=Acc", "Number=Plur"]),
+            ],
+        );
+        assert_eq!(rosa.form(&[feature("Case=Acc")]), Some("rosas"));
+        assert_eq!(
+            rosa.form(&[feature("Case=Acc"), feature("Number=Plur")]),
+            Some("rosas")
+        );
     }
 }

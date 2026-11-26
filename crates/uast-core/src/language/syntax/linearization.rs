@@ -1,0 +1,250 @@
+use super::{DependencyAnalysis, DependencyRelation, UniversalRelation};
+use crate::LanguageError;
+use serde::{Deserialize, Serialize};
+
+/// Which side of its head a dependent is spoken on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Side {
+    Before,
+    After,
+}
+
+/// Where one relation's words stand: the side of their head, and their rank
+/// among the words on that side, lowest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub relation: UniversalRelation,
+    pub side: Side,
+    pub rank: u8,
+}
+
+impl Rule {
+    /// `relation`'s words stand before their head, `rank`-th among those that do.
+    pub fn before(relation: UniversalRelation, rank: u8) -> Self {
+        Self {
+            relation,
+            side: Side::Before,
+            rank,
+        }
+    }
+
+    /// `relation`'s words stand after their head, `rank`-th among those that do.
+    pub fn after(relation: UniversalRelation, rank: u8) -> Self {
+        Self {
+            relation,
+            side: Side::After,
+            rank,
+        }
+    }
+}
+
+/// A language's order of words: where each relation stands beside its head, and
+/// which side anything unlisted takes.
+///
+/// Order is read off the dependency tree, so a language is a table rather than
+/// a grammar: Spanish puts `amod` after its noun and English before it, both
+/// put `det` before the noun and `nsubj` before the predicate, and both put
+/// `obj` after it. A relation the table does not name takes
+/// [`otherwise`](Self::otherwise), so a language that adds one is ordered
+/// deterministically instead of being dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Linearization {
+    pub rules: Vec<Rule>,
+    pub otherwise: Side,
+}
+
+impl Linearization {
+    /// The order `rules` give, and `otherwise` for anything they do not name.
+    pub fn new(rules: Vec<Rule>, otherwise: Side) -> Self {
+        Self { rules, otherwise }
+    }
+
+    /// The side and rank of `relation`, for sorting a head's dependents.
+    pub fn key(&self, relation: &DependencyRelation) -> (Side, u8) {
+        self.rules
+            .iter()
+            .find(|rule| rule.relation == relation.relation)
+            .map(|rule| (rule.side, rule.rank))
+            .unwrap_or((self.otherwise, u8::MAX))
+    }
+
+    /// The words of `analysis` in the order the language speaks them: for each
+    /// word, the dependents that stand before it (lowest rank first), the word,
+    /// then the dependents that stand after it.
+    ///
+    /// The order comes from the tree, not from the order the words are stored
+    /// in, which is what lets a sentence be built from a transfer stage that
+    /// writes its words in any order at all.
+    ///
+    /// Fails when the analysis is not a tree -- no root, more than one, a head
+    /// that is not another word, or words no head reaches -- rather than
+    /// choosing an order for it.
+    pub fn order(&self, analysis: &DependencyAnalysis) -> Result<Vec<usize>, LanguageError> {
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); analysis.words.len()];
+        let mut roots = Vec::new();
+        for (at, word) in analysis.words.iter().enumerate() {
+            match word.head {
+                None => roots.push(at),
+                Some(head) if head < analysis.words.len() && head != at => {
+                    children[head].push(at);
+                }
+                Some(head) => {
+                    return Err(LanguageError::new(format!(
+                        "word {} names head {head}, which is not another word in the sentence",
+                        at + 1
+                    )));
+                }
+            }
+        }
+        if roots.len() != 1 {
+            return Err(LanguageError::new(format!(
+                "a sentence has one root, and this analysis has {}",
+                roots.len()
+            )));
+        }
+
+        // Before its head, lowest rank first; then after it. Ties keep the
+        // order the words were given in, so the result is deterministic.
+        for kids in &mut children {
+            kids.sort_by_key(|&kid| {
+                let (side, rank) = self.key(&analysis.words[kid].relation);
+                (side == Side::After, rank, kid)
+            });
+        }
+
+        let mut out = Vec::with_capacity(analysis.words.len());
+        let mut seen = vec![false; analysis.words.len()];
+        self.emit(analysis, &children, roots[0], &mut seen, &mut out)?;
+        if out.len() != analysis.words.len() {
+            return Err(LanguageError::new(
+                "the analysis is not one tree: some words are reached by no head",
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Writes the subtree at `at` into `out`, before-dependents first.
+    fn emit(
+        &self,
+        analysis: &DependencyAnalysis,
+        children: &[Vec<usize>],
+        at: usize,
+        seen: &mut [bool],
+        out: &mut Vec<usize>,
+    ) -> Result<(), LanguageError> {
+        if std::mem::replace(&mut seen[at], true) {
+            return Err(LanguageError::new(format!(
+                "word {} is reached twice: the heads form a cycle",
+                at + 1
+            )));
+        }
+        let kids = &children[at];
+        let split = kids
+            .iter()
+            .position(|&kid| self.key(&analysis.words[kid].relation).0 == Side::After)
+            .unwrap_or(kids.len());
+        for &kid in &kids[..split] {
+            self.emit(analysis, children, kid, seen, out)?;
+        }
+        out.push(at);
+        for &kid in &kids[split..] {
+            self.emit(analysis, children, kid, seen, out)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Linearization, Rule, Side};
+    use crate::{DependencyAnalysis, UniversalRelation};
+
+    /// "La casa blanca es grande.", in the order it is spoken.
+    fn spanish() -> DependencyAnalysis {
+        DependencyAnalysis::from_conllu(
+            "1\tLa\tel\tDET\t_\tGender=Fem|Number=Sing\t2\tdet\t_\t_\n\
+             2\tcasa\tcasa\tNOUN\t_\tGender=Fem|Number=Sing\t5\tnsubj\t_\t_\n\
+             3\tblanca\tblanco\tADJ\t_\tGender=Fem|Number=Sing\t2\tamod\t_\t_\n\
+             4\tes\tser\tAUX\t_\tNumber=Sing|Person=3|Tense=Pres\t5\tcop\t_\t_\n\
+             5\tgrande\tgrande\tADJ\t_\tGender=Fem|Number=Sing\t0\troot\t_\t_\n",
+        )
+        .expect("a well-formed analysis")
+    }
+
+    /// A Spanish table: determiners before the noun, adjectives after it.
+    fn es() -> Linearization {
+        Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Det, 0),
+                Rule::after(UniversalRelation::Amod, 1),
+                Rule::before(UniversalRelation::Nsubj, 2),
+                Rule::before(UniversalRelation::Cop, 3),
+                Rule::after(UniversalRelation::Punct, 9),
+            ],
+            Side::After,
+        )
+    }
+
+    /// The English table: the same, but adjectives come before the noun.
+    fn en() -> Linearization {
+        Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Det, 0),
+                Rule::before(UniversalRelation::Amod, 1),
+                Rule::before(UniversalRelation::Nsubj, 2),
+                Rule::before(UniversalRelation::Cop, 3),
+                Rule::after(UniversalRelation::Punct, 9),
+            ],
+            Side::After,
+        )
+    }
+
+    #[test]
+    fn a_sentence_already_in_order_keeps_it() {
+        let analysis = spanish();
+        assert_eq!(es().order(&analysis).expect("a tree"), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn the_order_comes_from_the_tree_not_from_the_words() {
+        // The same tree, stored with the adjective before its noun: Spanish
+        // still speaks it after, because the table says where `amod` stands.
+        let mut analysis = spanish();
+        analysis.words.swap(1, 2);
+        // ... and the heads follow the swap: `blanca` (now at 1) is `amod` of
+        // `casa` (now at 2), `casa` is `nsubj` of the root.
+        analysis.words[0].head = Some(2);
+        analysis.words[1].head = Some(2);
+        analysis.words[2].head = Some(4);
+        analysis.words[2].relation = "nsubj".parse().expect("a relation");
+        assert_eq!(es().order(&analysis).expect("a tree"), [0, 2, 1, 3, 4]);
+        // English, given the same scrambled tree, puts the adjective first.
+        assert_eq!(en().order(&analysis).expect("a tree"), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn punctuation_stands_last() {
+        let analysis = DependencyAnalysis::from_conllu(
+            "1\tHola\thola\tINTJ\t_\t_\t0\troot\t_\t_\n\
+             2\t.\t.\tPUNCT\t_\t_\t1\tpunct\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        assert_eq!(es().order(&analysis).expect("a tree"), [0, 1]);
+    }
+
+    #[test]
+    fn an_analysis_that_is_not_a_tree_is_refused() {
+        let mut analysis = spanish();
+        analysis.words[4].head = Some(0);
+        analysis.words[0].head = Some(4);
+        assert!(es().order(&analysis).is_err(), "a cycle");
+
+        let mut analysis = spanish();
+        analysis.words[0].head = None;
+        assert!(es().order(&analysis).is_err(), "two roots");
+
+        let mut analysis = spanish();
+        analysis.words[0].head = Some(9);
+        assert!(es().order(&analysis).is_err(), "a head that is not a word");
+    }
+}

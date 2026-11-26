@@ -52,8 +52,9 @@ pub use protocol::{
 pub use source_language::SourceLanguage;
 pub use spelling::Spelling;
 pub use syntax::{
-    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, Morpheme,
-    MorphemeKind, MultiwordToken, RelationSubtype, SyntacticWord, UPos, UniversalRelation,
+    Agreement, DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue,
+    Linearization, Morpheme, MorphemeKind, MultiwordToken, RelationSubtype, Rule, Side,
+    SyntacticWord, UPos, UniversalRelation,
 };
 pub use word_occurrence::WordOccurrence;
 pub use writing::{
