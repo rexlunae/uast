@@ -442,13 +442,15 @@ the token of every word run.
 
 `Chunker` is the way back in. It reads a subject, a copula or verb, an object,
 prepositional phrases, coordination, reported clauses, relative clauses (with
-their own subject, as in *la casa que yo compré*), and the particle a separable
-verb leaves at the end (*Der Hund steht auf.*). It splits a fused token into
-the words it holds, reads a run of clitics after the verb, and **drops the
-subject where the language marks it on the verb** -- `Vengo del centro.` --
-while still refusing `Sat on the mat.` in English, whose profile allows a
-missing subject only in the imperative. What it cannot place, it refuses with
-the word it stopped at.
+their own subject, as in *la casa que yo compré*, or without one when the verb
+says who the subject is not), and the particle a separable verb leaves at the
+end (*Der Hund steht auf.*). It splits a fused token into the words it holds,
+reads a run of clitics after the verb, and **drops the subject where the
+language marks it on the verb** -- `Vengo del centro.` -- while still refusing
+`Sat on the mat.` in English, whose profile allows a missing subject only in
+the imperative. A verb-second clause it reads as one: *Heute sieht der Hund den
+Mann.* opens with an adverb, takes its subject from the nominative case after
+the verb. What it cannot place, it refuses with the word it stopped at.
 
 ```text
 $ cargo run --example realize
@@ -478,13 +480,16 @@ because SVO is what the shared table already is.
 
 So the table can be learned instead of guessed. `Linearization::learned` reads
 annotated sentences and works out, for every relation, which side of its head
-it stands on and where among its siblings -- no model, just counting. Measured
-on the same held-out dev, with the order learned from the train split:
+it stands on, where among its siblings, and -- where a minority of the cases
+go the other way -- which feature of the word or its head says so. That last
+part is how Spanish enclisis and English relative pronouns are found: a verb's
+mood made a rule out of data. Measured on the same held-out dev, with the
+order and its exceptions learned from the train split:
 
 | order as the treebank wrote it | hand table | learned table |
 |---|---|---|
-| English-EWT | 24.1% | **33.5%** |
-| Spanish-GSD | 4.7% | **11.1%** |
+| English-EWT | 24.1% | **36.2%** |
+| Spanish-GSD | 4.7% | **12.1%** |
 
 ```text
 $ cargo run --example measure_treebank -- en_ewt-ud-dev.conllu en en_ewt-ud-train.conllu learn
@@ -644,11 +649,13 @@ not know rather than by waiting for a new release.
   shallow chunker that knows a subject (or its absence, where the language
   marks one on the verb), a copula or verb, objects, prepositional phrases,
   coordination, reported clauses, a relative clause with or without its own
-  subject, clitic runs, fused tokens and separable particles. Two limits show
-  in the numbers above: the shipped order table ranks relations by judgement,
-  and a relative clause *whose subject is dropped* is read with the marker as
-  its subject -- Spanish needs the pronoun there (*que yo compré*) for the
-  object reading.
+  subject, clitic runs, fused tokens and separable particles, and a
+  verb-second clause with its subject after the verb. Two limits show in the
+  numbers above: the shipped order table ranks relations by judgement (a
+  learned one does better), and a relative clause whose subject is dropped is
+  read with the marker as subject unless the verb is first or second person --
+  *la casa que compré* reads, but at third person *que compró* is ambiguous
+  without knowing the verb is transitive.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.

@@ -9,6 +9,16 @@ pub enum Side {
     After,
 }
 
+impl Side {
+    /// The other side: before is to after as after is to before.
+    pub fn other(self) -> Self {
+        match self {
+            Side::Before => Side::After,
+            Side::After => Side::Before,
+        }
+    }
+}
+
 /// Where one relation's words stand: the side of their head, and their rank
 /// among the words on that side, lowest first.
 ///
@@ -158,12 +168,16 @@ impl Linearization {
     }
 
     /// A table learned from annotated sentences: the side each relation stands
-    /// on most often, and its rank among the relations that share that side.
+    /// on most often, its rank among the relations that share that side, and --
+    /// where enough of its cases go the other way -- the feature that says so.
     ///
     /// The rank is the relation's average place in the group of siblings it
     /// belongs to -- a relation that always comes first averages near zero --
     /// so a few hundred sentences settle the order a hand-written table can
-    /// only guess at. Ties break by name, so the result is deterministic.
+    /// only guess at. A minority side that a word or head feature marks
+    /// three times in four becomes a narrowed rule, which is how a fitted table
+    /// finds Spanish enclisis without being told. Ties break by name, so the
+    /// result is deterministic.
     ///
     /// ```
     /// use uast_core::{DependencyAnalysis, Linearization, Side, UniversalRelation};
@@ -183,8 +197,15 @@ impl Linearization {
     pub fn learned(analyses: &[DependencyAnalysis]) -> Self {
         use std::collections::HashMap;
 
-        let mut sides: HashMap<UniversalRelation, (usize, usize)> = HashMap::new();
-        let mut places: HashMap<(UniversalRelation, Side), (f64, usize)> = HashMap::new();
+        // One record for every dependent: where it stood, and what it and its
+        // head were, which is all a table can be fitted from.
+        struct Seen {
+            side: Side,
+            place: f64,
+            word: Vec<Feature>,
+            head: Vec<Feature>,
+        }
+        let mut seen: HashMap<UniversalRelation, Vec<Seen>> = HashMap::new();
         for analysis in analyses {
             let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
             for (at, word) in analysis.words.iter().enumerate() {
@@ -205,65 +226,149 @@ impl Linearization {
                         .collect();
                     let width = group.len();
                     for (place, &kid) in group.iter().enumerate() {
-                        let relation = analysis.words[kid].relation.relation;
-                        let counts = sides.entry(relation).or_default();
-                        match side {
-                            Side::Before => counts.0 += 1,
-                            Side::After => counts.1 += 1,
-                        }
-                        // Where in its group the word stands, as a share: one of
-                        // three is 0.25, the middle of two is 0.5.
-                        let share = (place as f64 + 1.0) / (width as f64 + 1.0);
-                        let entry = places.entry((relation, side)).or_insert((0.0, 0));
-                        entry.0 += share;
-                        entry.1 += 1;
+                        seen.entry(analysis.words[kid].relation.relation)
+                            .or_default()
+                            .push(Seen {
+                                side,
+                                place: (place as f64 + 1.0) / (width as f64 + 1.0),
+                                word: analysis.words[kid].features.clone(),
+                                head: analysis.words[head].features.clone(),
+                            });
                     }
                 }
             }
         }
 
-        let mut chosen: Vec<(UniversalRelation, Side, f64)> = Vec::new();
-        for (&relation, &(before, after)) in &sides {
-            let side = if before > after {
+        let mut rules = Vec::new();
+        let mut counted_before = 0usize;
+        let mut counted_after = 0usize;
+
+        // The side and the rank of each relation, fitted once; the exceptions
+        // are fitted beside them and written first, because the first rule that
+        // matches is the one that applies.
+        struct Fit {
+            majority: Side,
+            minority: Option<(Side, Vec<Feature>, Vec<Feature>)>,
+            place: f64,
+        }
+        let mut fits: Vec<(UniversalRelation, Fit)> = Vec::new();
+        for (&relation, records) in &seen {
+            let before = records.iter().filter(|r| r.side == Side::Before).count();
+            let after = records.len() - before;
+            counted_before += before;
+            counted_after += after;
+            // A tie goes to `after`: most dependents in the languages this
+            // was fitted on follow their head, and a coin toss should not
+            // invent a head-final language.
+            let majority = if before > after {
                 Side::Before
             } else {
                 Side::After
             };
-            let (total, count) = places.get(&(relation, side)).copied().unwrap_or((0.5, 1));
-            chosen.push((
+            let minority = majority.other();
+            let on_minority: Vec<&Seen> = records.iter().filter(|r| r.side == minority).collect();
+            let place: f64 = records
+                .iter()
+                .filter(|r| r.side == majority)
+                .map(|r| r.place)
+                .sum::<f64>()
+                / records.iter().filter(|r| r.side == majority).count().max(1) as f64;
+
+            // An exception worth writing: a feature that the words of the
+            // minority side carry and the others mostly do not. Clitics and
+            // relative pronouns are found this way, and so is a verb-second
+            // verb's head.
+            let mut best: Option<(f64, Vec<Feature>, Vec<Feature>)> = None;
+            if !on_minority.is_empty() && on_minority.len() * 7 >= records.len() {
+                let mut candidates: HashMap<(bool, String), (usize, usize, Feature)> =
+                    HashMap::new();
+                for record in records {
+                    let mut count = |on_head: bool, features: &[Feature], is_minority: bool| {
+                        for feature in features {
+                            // Keyed by the whole feature: `Mood=Imp` and
+                            // `Mood=Ind` are different evidence, not one name.
+                            let entry = candidates
+                                .entry((on_head, feature.to_string()))
+                                .or_insert((0, 0, feature.clone()));
+                            entry.1 += 1;
+                            if is_minority {
+                                entry.0 += 1;
+                            }
+                        }
+                    };
+                    let is_minority = record.side == minority;
+                    count(false, &record.word, is_minority);
+                    count(true, &record.head, is_minority);
+                }
+                for ((on_head, name), (minority_count, total, feature)) in candidates {
+                    if total < 12 || minority_count * 4 < total * 3 {
+                        continue;
+                    }
+                    let score = minority_count as f64 / total as f64 * total as f64;
+                    if best
+                        .as_ref()
+                        .is_none_or(|(score_now, ..)| score > *score_now)
+                    {
+                        let _ = name;
+                        best = Some(if on_head {
+                            (score, Vec::new(), vec![feature])
+                        } else {
+                            (score, vec![feature], Vec::new())
+                        });
+                    }
+                }
+            }
+            fits.push((
                 relation,
-                side,
-                if count == 0 {
-                    0.5
-                } else {
-                    total / count as f64
+                Fit {
+                    majority,
+                    minority: best.map(|(_, word, head)| (minority, word, head)),
+                    place,
                 },
             ));
         }
 
-        // Ranks within a side: lower mean place, then name, for determinism.
-        let mut rules = Vec::new();
+        // Ranks are places within a side, ties by name so the fit is stable.
+        let mut rank: HashMap<(UniversalRelation, Side), u8> = HashMap::new();
         for side in [Side::Before, Side::After] {
-            let mut on_side: Vec<&(UniversalRelation, Side, f64)> =
-                chosen.iter().filter(|(_, at, _)| *at == side).collect();
+            let mut on_side: Vec<&(UniversalRelation, Fit)> = fits
+                .iter()
+                .filter(|(_, fit)| fit.majority == side)
+                .collect();
             on_side.sort_by(|a, b| {
-                a.2.partial_cmp(&b.2)
-                    .expect("finite means")
+                a.1.place
+                    .partial_cmp(&b.1.place)
+                    .expect("finite places")
                     .then_with(|| a.0.to_string().cmp(&b.0.to_string()))
             });
-            for (rank, (relation, _, _)) in on_side.iter().enumerate() {
-                let rank = u8::try_from(rank).unwrap_or(250);
-                rules.push(match side {
-                    Side::Before => Rule::before(*relation, rank),
-                    Side::After => Rule::after(*relation, rank),
-                });
+            for (at, (relation, _)) in on_side.iter().enumerate() {
+                let place = u8::try_from(at).unwrap_or(250);
+                rank.insert((*relation, side), place);
             }
         }
 
-        // What the table does not name stands where most relations do.
-        let before: usize = sides.values().map(|(before, _)| before).sum();
-        let after: usize = sides.values().map(|(_, after)| after).sum();
-        let otherwise = if before > after {
+        fits.sort_by_key(|(relation, _)| relation.to_string());
+        for (relation, fit) in fits {
+            if let Some((side, when, when_head)) = fit.minority {
+                rules.push(Rule {
+                    relation,
+                    when,
+                    when_head,
+                    side,
+                    rank: rank.get(&(relation, fit.majority)).copied().unwrap_or(0),
+                });
+            }
+            rules.push(Rule {
+                relation,
+                when: Vec::new(),
+                when_head: Vec::new(),
+                side: fit.majority,
+                rank: rank.get(&(relation, fit.majority)).copied().unwrap_or(0),
+            });
+        }
+
+        // What the table does not name stands where most dependents do.
+        let otherwise = if counted_before > counted_after {
             Side::Before
         } else {
             Side::After
@@ -434,6 +539,48 @@ mod tests {
             ],
             Side::After,
         )
+    }
+
+    #[test]
+    fn a_table_learned_from_data_finds_the_exception_too() {
+        // Forty "Lo ve." and fifteen "da lo", the shape Spanish has for its
+        // clitics: the object stands before a finite verb and after an
+        // imperative. The fitted table should find the imperative by itself.
+        let mut analyses = Vec::new();
+        for _ in 0..40 {
+            analyses.push(
+                DependencyAnalysis::from_conllu(
+                    "1\tlo\tlo\tPRON\t_\tClitic=Yes\t2\tobj\t_\t_\n\
+                     2\tve\tver\tVERB\t_\tMood=Ind\t0\troot\t_\t_\n",
+                )
+                .expect("a well-formed analysis"),
+            );
+        }
+        for _ in 0..15 {
+            analyses.push(
+                DependencyAnalysis::from_conllu(
+                    "1\tda\tdar\tVERB\t_\tMood=Imp\t0\troot\t_\t_\n\
+                     2\tlo\tlo\tPRON\t_\tClitic=Yes\t1\tobj\t_\t_\n",
+                )
+                .expect("a well-formed analysis"),
+            );
+        }
+        let learned = Linearization::learned(&analyses);
+        let statement = &analyses[0];
+        let imperative = &analyses[40];
+        assert_eq!(
+            learned
+                .key(&statement.words[0], Some(&statement.words[1]))
+                .0,
+            Side::Before,
+        );
+        assert_eq!(
+            learned
+                .key(&imperative.words[1], Some(&imperative.words[0]))
+                .0,
+            Side::After,
+            "the imperative is the exception and the table should have found it",
+        );
     }
 
     #[test]
