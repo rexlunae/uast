@@ -48,3 +48,8 @@ pub fn latin1_bytes(text: &str) -> Option<Vec<u8>> {
         .map(|c| u8::try_from(u32::from(c)).ok())
         .collect()
 }
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

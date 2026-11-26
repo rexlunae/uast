@@ -1,12 +1,12 @@
 //! A client reaches a dialect through the facade.
 //!
-//! These tests name types through `uast` alone, so a re-export that goes
+//! These tests name types through `uast_grammar` alone, so a re-export that goes
 //! missing is a compile error here rather than a second dependency downstream.
 
 #[cfg(feature = "gguf")]
 #[test]
 fn the_gguf_dialect_is_available_beside_its_parser() {
-    use uast::{GgufNode, GgufParser, NodeType};
+    use uast_grammar::{GgufNode, GgufParser, NodeType};
 
     // The kinds resolve through the facade, and a name finds the kind again.
     let node_type: NodeType = GgufNode::Model.node_type();
@@ -21,14 +21,14 @@ fn the_gguf_dialect_is_available_beside_its_parser() {
     // A container is read from a stream, and a slice is one.
     assert_eq!(
         GgufParser::read(&b"NOPE"[..]),
-        Err(uast::GgufError::NotGguf)
+        Err(uast_grammar::GgufError::NotGguf)
     );
 }
 
 #[cfg(feature = "json")]
 #[test]
 fn the_json_dialect_is_available_as_one_tree() {
-    use uast::{JsonParser, NodeType, Uast};
+    use uast_grammar::{JsonParser, NodeType, Uast};
 
     let Uast::Tree(tree) = JsonParser::parse(r#"{"a": [1, true]}"#).expect("a document") else {
         panic!("expected a spine tree");
@@ -41,7 +41,7 @@ fn the_json_dialect_is_available_as_one_tree() {
 #[cfg(feature = "pickle")]
 #[test]
 fn the_pickle_dialect_is_available_beside_its_reader_and_writer() {
-    use uast::{PickleNode, PickleParser, PickleWriter, Uast};
+    use uast_grammar::{PickleNode, PickleParser, PickleWriter, Uast};
 
     // pickle.dumps([1, 'a'], 2) in CPython.
     let data = b"\x80\x02]q\x00(K\x01X\x01\x00\x00\x00aq\x01e.";
@@ -59,7 +59,7 @@ fn the_pickle_dialect_is_available_beside_its_reader_and_writer() {
 #[cfg(feature = "safetensors")]
 #[test]
 fn the_safetensors_dialect_is_available_beside_its_parser() {
-    use uast::{NodeType, SafetensorsDtype, SafetensorsNode, SafetensorsParser};
+    use uast_grammar::{NodeType, SafetensorsDtype, SafetensorsNode, SafetensorsParser};
 
     let node_type: NodeType = SafetensorsNode::Tensor.node_type();
     assert_eq!(
@@ -74,19 +74,21 @@ fn the_safetensors_dialect_is_available_beside_its_parser() {
     let empty = std::io::Cursor::new(&b""[..]);
     assert_eq!(
         SafetensorsParser::read(empty),
-        Err(uast::SafetensorsError::Truncated)
+        Err(uast_grammar::SafetensorsError::Truncated)
     );
 }
 
 #[cfg(feature = "treesitter")]
 #[test]
 fn the_tree_sitter_bridge_reads_string_contents_through_the_facade() {
-    use uast::{ContentParser, RustKindMapper, SourceLanguage, leaf_text, parse_with_contents};
+    use uast_grammar::{
+        ContentParser, RustKindMapper, SourceLanguage, leaf_text, parse_with_contents,
+    };
 
     // `treesitter` alone brings the reader `parse_with_contents` takes.
     let source = "fn main() { let q = \"SELECT id FROM users\"; }\n";
     let tree = parse_with_contents(
-        uast::rust_language(),
+        uast_grammar::rust_language(),
         &SourceLanguage::RUST,
         &RustKindMapper,
         &ContentParser,
@@ -105,7 +107,7 @@ fn the_tree_sitter_bridge_reads_string_contents_through_the_facade() {
 #[cfg(feature = "treesitter")]
 #[test]
 fn the_javascript_dialect_is_available_through_the_facade() {
-    use uast::{LanguageBearing, SourceLanguage, Uast, parse_javascript};
+    use uast_grammar::{LanguageBearing, SourceLanguage, Uast, parse_javascript};
 
     let source = "export function add(a, b) { return a + b; }\n";
     let Uast::Tree(tree) = parse_javascript(source).expect("a script parses") else {
@@ -116,5 +118,5 @@ fn the_javascript_dialect_is_available_through_the_facade() {
         tree.source_language().expect("a language"),
         Some(SourceLanguage::JAVASCRIPT)
     );
-    assert_eq!(uast::leaf_text(&tree, source), source);
+    assert_eq!(uast_grammar::leaf_text(&tree, source), source);
 }

@@ -169,3 +169,8 @@ pub use wkt_writer::WktWriter;
 pub use world_file::WorldFile;
 pub use world_file_error::WorldFileError;
 pub use world_file_parser::WorldFileParser;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

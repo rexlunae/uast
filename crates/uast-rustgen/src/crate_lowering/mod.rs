@@ -1,4 +1,4 @@
-//! Lowers a checked `uast::semantic` program to a Rust crate UAST.
+//! Lowers a checked `uast_grammar::semantic` program to a Rust crate UAST.
 //!
 //! Each semantic construct maps to Rust with the same meaning: `Fixed`
 //! arithmetic wraps (`wrapping_*`), division and remainder truncate, and

@@ -47,3 +47,8 @@ pub use step_header_entity::StepHeaderEntity;
 pub use step_instance::StepInstance;
 pub use step_parser::StepParser;
 pub use step_schema::StepSchema;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

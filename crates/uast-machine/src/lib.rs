@@ -54,3 +54,8 @@ pub use metallib_reader::MetallibReader;
 pub use sass_reader::SassReader;
 pub use spirv_reader::SpirvReader;
 pub use wasm_reader::WasmReader;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

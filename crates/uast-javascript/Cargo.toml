@@ -2,6 +2,12 @@
 name = "uast-javascript"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "JavaScript and JSX parsed with swc into swc's module AST, for the uast workspace"
+keywords = ["javascript", "jsx", "ecmascript", "swc", "parser"]
+categories = ["parsing", "parser-implementations", "web-programming"]
 
 [dependencies]
 serde.workspace = true

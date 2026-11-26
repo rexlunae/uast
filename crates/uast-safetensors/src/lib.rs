@@ -28,3 +28,8 @@ pub use safetensors_tensor::SafetensorsTensor;
 pub(crate) use safetensors_metadata_entries::MetadataEntries;
 pub(crate) use safetensors_raw_tensor::RawTensor;
 pub(crate) use safetensors_weight_map::SafetensorsWeightMap;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

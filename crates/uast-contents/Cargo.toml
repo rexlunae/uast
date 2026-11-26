@@ -2,6 +2,12 @@
 name = "uast-contents"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Reads the languages inside string literals, docstrings and comments (regex, JSON, XML, SQL, format strings, prose) for the uast tree-sitter bridge"
+keywords = ["tree-sitter", "string-literal", "regex", "sql", "docstring"]
+categories = ["parsing", "development-tools", "text-processing"]
 
 [dependencies]
 regex-syntax.workspace = true

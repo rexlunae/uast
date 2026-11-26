@@ -2,6 +2,12 @@
 name = "uast-disk"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Partition tables (GPT, MBR), filesystems (ISO 9660, squashfs, ext2/3/4, FAT) and virtual disk images (qcow2, VHD, VHDX, VDI, VMDK) as UAST trees"
+keywords = ["disk-image", "filesystem", "partition", "qcow2", "uast"]
+categories = ["filesystem", "parser-implementations", "virtualization"]
 
 [dependencies]
 serde.workspace = true

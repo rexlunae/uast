@@ -2,6 +2,12 @@
 name = "uast-object"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "ELF, PE/COFF, Mach-O, XCOFF, ar, cubin and CUDA fat binary files read into a uast tree, with code sections decoded to instructions"
+keywords = ["elf", "pe", "macho", "object-file", "disassembler"]
+categories = ["parser-implementations", "development-tools::debugging"]
 
 [dependencies]
 object.workspace = true

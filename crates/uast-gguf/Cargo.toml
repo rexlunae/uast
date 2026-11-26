@@ -2,6 +2,12 @@
 name = "uast-gguf"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "GGUF model checkpoints read from a stream into a uast tree of a header, typed metadata and tensor descriptors, without the payload"
+keywords = ["gguf", "llama", "checkpoint", "tensor", "ast"]
+categories = ["parser-implementations", "artificial-intelligence", "encoding"]
 
 [dependencies]
 serde.workspace = true

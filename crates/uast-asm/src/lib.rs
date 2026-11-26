@@ -25,3 +25,8 @@ pub use lexicon::Lexicon;
 pub use precedence::Precedence;
 pub use quoting::Quoting;
 pub use register_file::RegisterFile;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

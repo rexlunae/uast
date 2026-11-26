@@ -63,3 +63,8 @@ pub fn dump(source: &str) -> String {
     walk(&t, root, 0, &mut out);
     out
 }
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

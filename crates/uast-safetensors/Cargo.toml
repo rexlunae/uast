@@ -2,6 +2,12 @@
 name = "uast-safetensors"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Safetensors checkpoints and sharded releases read into a uast tree of metadata and tensor descriptors, with every byte range checked"
+keywords = ["safetensors", "checkpoint", "tensor", "huggingface", "ast"]
+categories = ["parser-implementations", "artificial-intelligence", "encoding"]
 
 [dependencies]
 serde.workspace = true

@@ -33,3 +33,8 @@ pub use tokenizer_merge::TokenizerMerge;
 pub use tokenizer_model_kind::TokenizerModelKind;
 pub use tokenizer_stage_role::TokenizerStageRole;
 pub use tokenizer_token::TokenizerToken;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

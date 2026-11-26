@@ -149,3 +149,8 @@ pub use vmdk_grain_state::VmdkGrainState;
 pub use vmdk_grain_table::VmdkGrainTable;
 pub use vmdk_header::VmdkHeader;
 pub use vmdk_image::VmdkImage;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

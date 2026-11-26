@@ -1,10 +1,21 @@
 [package]
-name = "uast"
-version = "0.1.0"
-edition = "2024"
+name = "uast-grammar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "One lossless syntax tree for every language: source code, data formats, binaries, protocols and human text, with semantic analysis and Rust generation"
+keywords = ["ast", "syntax-tree", "parser", "compiler", "lossless"]
+categories = ["parser-implementations", "compilers", "text-processing", "encoding", "artificial-intelligence"]
+# The workspace root holds the specs, notes and CI too; publish only the facade.
+include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**", "/tests/**"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lib]
-name = "uast"
+name = "uast_grammar"
 path = "src/lib.rs"
 
 [workspace]
@@ -51,6 +62,8 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/rexlunae/uast"
 
 [workspace.dependencies]
 libffi = "5.2"
@@ -81,9 +94,9 @@ yaxpeax-rx = "0.0.1"
 yaxpeax-sm83 = "0.2"
 object = { version = "0.39", default-features = false, features = ["std", "read"] }
 anyhow = "1"
-uast-deps = { path = "crates/uast-deps" }
-uast-build = { path = "crates/uast-build" }
-uast-gn = { path = "crates/uast-gn" }
+uast-deps = { path = "crates/uast-deps", version = "0.1.0" }
+uast-build = { path = "crates/uast-build", version = "0.1.0" }
+uast-gn = { path = "crates/uast-gn", version = "0.1.0" }
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
@@ -105,37 +118,37 @@ serde_json = "1"
 toml = "0.9"
 language-tags = "0.3.2"
 miniz_oxide = "0.8"
-uast-asm = { path = "crates/uast-asm" }
-uast-chumsky = { path = "crates/uast-chumsky" }
-uast-geo = { path = "crates/uast-geo" }
-uast-gguf = { path = "crates/uast-gguf" }
-uast-tokenizer = { path = "crates/uast-tokenizer" }
-uast-core = { path = "crates/uast-core" }
-uast-contents = { path = "crates/uast-contents" }
-uast-semantic = { path = "crates/uast-semantic" }
-uast-eval = { path = "crates/uast-eval" }
-uast-python = { path = "crates/uast-python" }
-uast-rustgen = { path = "crates/uast-rustgen" }
-uast-preprocessor = { path = "crates/uast-preprocessor" }
-uast-cxx = { path = "crates/uast-cxx" }
-uast-disk = { path = "crates/uast-disk" }
-uast-javascript = { path = "crates/uast-javascript" }
-uast-json = { path = "crates/uast-json" }
-uast-machine = { path = "crates/uast-machine" }
-uast-object = { path = "crates/uast-object" }
-uast-math = { path = "crates/uast-math" }
-uast-rust = { path = "crates/uast-rust" }
-uast-safetensors = { path = "crates/uast-safetensors" }
-uast-pickle = { path = "crates/uast-pickle" }
-uast-natural-language = { path = "crates/uast-natural-language" }
-uast-net = { path = "crates/uast-net" }
-uast-text = { path = "crates/uast-text" }
-uast-treesitter = { path = "crates/uast-treesitter" }
-uast-typescript = { path = "crates/uast-typescript" }
-uast-xml = { path = "crates/uast-xml" }
-uast-mesh = { path = "crates/uast-mesh" }
-uast-model = { path = "crates/uast-model" }
-uast-cad = { path = "crates/uast-cad" }
+uast-asm = { path = "crates/uast-asm", version = "0.1.0" }
+uast-chumsky = { path = "crates/uast-chumsky", version = "0.1.0" }
+uast-geo = { path = "crates/uast-geo", version = "0.1.0" }
+uast-gguf = { path = "crates/uast-gguf", version = "0.1.0" }
+uast-tokenizer = { path = "crates/uast-tokenizer", version = "0.1.0" }
+uast-core = { path = "crates/uast-core", version = "0.1.0" }
+uast-contents = { path = "crates/uast-contents", version = "0.1.0" }
+uast-semantic = { path = "crates/uast-semantic", version = "0.1.0" }
+uast-eval = { path = "crates/uast-eval", version = "0.1.0" }
+uast-python = { path = "crates/uast-python", version = "0.1.0" }
+uast-rustgen = { path = "crates/uast-rustgen", version = "0.1.0" }
+uast-preprocessor = { path = "crates/uast-preprocessor", version = "0.1.0" }
+uast-cxx = { path = "crates/uast-cxx", version = "0.1.0" }
+uast-disk = { path = "crates/uast-disk", version = "0.1.0" }
+uast-javascript = { path = "crates/uast-javascript", version = "0.1.0" }
+uast-json = { path = "crates/uast-json", version = "0.1.0" }
+uast-machine = { path = "crates/uast-machine", version = "0.1.0" }
+uast-object = { path = "crates/uast-object", version = "0.1.0" }
+uast-math = { path = "crates/uast-math", version = "0.1.0" }
+uast-rust = { path = "crates/uast-rust", version = "0.1.0" }
+uast-safetensors = { path = "crates/uast-safetensors", version = "0.1.0" }
+uast-pickle = { path = "crates/uast-pickle", version = "0.1.0" }
+uast-natural-language = { path = "crates/uast-natural-language", version = "0.1.0" }
+uast-net = { path = "crates/uast-net", version = "0.1.0" }
+uast-text = { path = "crates/uast-text", version = "0.1.0" }
+uast-treesitter = { path = "crates/uast-treesitter", version = "0.1.0" }
+uast-typescript = { path = "crates/uast-typescript", version = "0.1.0" }
+uast-xml = { path = "crates/uast-xml", version = "0.1.0" }
+uast-mesh = { path = "crates/uast-mesh", version = "0.1.0" }
+uast-model = { path = "crates/uast-model", version = "0.1.0" }
+uast-cad = { path = "crates/uast-cad", version = "0.1.0" }
 proptest = "1.11.0"
 tree-sitter = "0.27.0"
 tree-sitter-python = "0.25.0"

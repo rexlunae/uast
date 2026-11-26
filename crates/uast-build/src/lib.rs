@@ -29,3 +29,8 @@ pub use platform_names::PlatformNames;
 pub use target::Target;
 pub use target_kind::TargetKind;
 pub use toolchain::Toolchain;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

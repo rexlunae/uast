@@ -153,3 +153,8 @@ pub use uast_gn as gn;
 pub use uast_treesitter::{
     CFamilyInference, CFamilyLanguage, SyntaxSupport, infer_c_family, infer_c_family_with_limits,
 };
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

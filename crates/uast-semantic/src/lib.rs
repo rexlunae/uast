@@ -112,3 +112,8 @@ mod unary_op;
 pub use unary_op::UnaryOp;
 mod value_type;
 pub use value_type::ValueType;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

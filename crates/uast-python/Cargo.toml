@@ -2,7 +2,13 @@
 name = "uast-python"
 version.workspace = true
 edition.workspace = true
-description = "Python as a uast language: read into a tree, lowered into uast-semantic, and run by uast-eval with a native library."
+# The modules in lib/cpython are CPython's, under the PSF License (lib/cpython/LICENSE.txt).
+license = "MIT AND PSF-2.0"
+repository.workspace = true
+readme = "README.md"
+description = "Python as a uast language: read into a tree, lowered into uast-semantic, and run by uast-eval with a native library"
+keywords = ["python", "interpreter", "ctypes", "tree-sitter", "uast"]
+categories = ["compilers", "development-tools"]
 
 [dependencies]
 uast-core.workspace = true

@@ -144,3 +144,8 @@ fn parse_tokens_with(
 
 #[cfg(test)]
 mod tests;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

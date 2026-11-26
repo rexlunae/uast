@@ -52,3 +52,8 @@ pub use content::Content;
 pub use content_reader::ContentReader;
 pub use content_role::ContentRole;
 pub use spine::parse_with_contents;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

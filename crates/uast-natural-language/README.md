@@ -1,0 +1,140 @@
+# uast-natural-language
+
+Human-language text for the [uast](https://github.com/rexlunae/uast)
+workspace, in two forms:
+
+- `DiscourseParser` reads text in any human language into a lossless spine
+  tree, `Root { language } › Discourse › Paragraph › Sentence › Token`, using
+  language-neutral Unicode rules only. Every byte of the source is in exactly
+  one `Token`, so the tokens read in order give the source back.
+- `NaturalLanguageParser` analyses text against a `Catalog` of languages and
+  a lexicon: it segments words, matches them to lexemes, classifies their
+  characters by writing system, and ranks the languages the text may be
+  written in, down from a family to a language and a dialect. The result is a
+  `uast_core::NaturalLanguageAnalysis`, an annotation layer rather than a
+  tree.
+
+`DiscourseParser::parse_detected` joins the two: it names the language the
+analysis decides on, and `und` when the analysis is not decided.
+
+## What the discourse tree holds
+
+- Paragraphs are separated by white space that holds a blank line (two or
+  more line breaks) or a Unicode paragraph separator (U+2029). That white
+  space, and any at the start or end of the text, is a `Token` of the
+  `Discourse`. A single `\r\n` is one line break, not a paragraph break.
+- Sentences are UAX #29 sentence boundaries, so terminators of other scripts
+  (`。`, `।`) end sentences. White space around a sentence is a `Token`
+  of its `Paragraph`, so a sentence's span runs from its first visible
+  character to its last.
+- Tokens are word boundaries from ICU4X's segmenter: UAX #29 plus
+  dictionaries for scripts written without spaces between words (Thai, Lao,
+  Khmer, Burmese, Chinese, Japanese). Each carries a `kind` (`word`, `number`,
+  `symbol`, `whitespace`) from `uast_core::TokenKind::of_text`.
+- The root's `language` attribute is the BCP 47 tag you pass, written in
+  `uast_core::SourceLanguage` form (so Adangme, `ada`, is `natural:ada`).
+- No clause, phrase or part-of-speech structure is found. The spec's
+  `Clause`, `Phrase` and `DiscourseMarker` types are not produced.
+
+`DiscourseParser::parse_embedding` takes an `Embedder`, which finds the parts
+of the text written in another language and reads each into its own tree. The
+part's tree is grafted into its sentence with its own `language` (an embedded
+language, spec 0001 §4.3). A part never crosses a sentence boundary; a part
+that would cross a paragraph break, or that the embedder cannot read, stays as
+words. Implementations live elsewhere in the workspace: `FormulaEmbedder` in
+[uast-math](https://crates.io/crates/uast-math) (formulas in prose) and
+`FormatEmbedder` in [uast-contents](https://crates.io/crates/uast-contents)
+(`printf` and `{}` placeholders).
+
+## Language identification
+
+`NaturalLanguageParser::parse` returns every viable language as a
+`LanguageHypothesis` with a confidence in parts per million, best first, and
+`path` (family, language, dialect) for the leader. The scoring rules are
+written down in the source and each has a test:
+
+- A lexicon match outweighs any amount of script evidence. Script-only
+  candidates are capped below one lexicon match.
+- Script evidence names a language only when the lexicon is silent, and
+  breaks ties between equal lexicon evidence. A script is discounted by how
+  many catalog languages claim it, counted only for scripts the text contains.
+  Han with kana is Japanese, Han without kana is Chinese.
+- A language with no positive evidence is not a candidate.
+- Ordering is deterministic: equal scores break by the earliest lexicon
+  occurrence, then by tag.
+- Ambiguity is reported. `is_decided()` is false when the leader is only
+  the default for a shared script, or when a rival's confidence is within
+  0.2 of the leader's; read `hypotheses` then, not `path`.
+
+The dialect comes from the lexemes' dialect votes (`colour` is `en-GB`,
+`gotten` is `en-US`). Characters are matched against the language's script
+inventory by NFC form, so composed and decomposed spellings match the same
+entry, with sub-character components (a base and its diacritic, a Han
+character's radical).
+
+`Catalog::builtin()` is small: eight languages (English, Spanish, Japanese,
+Chinese, Korean, Indonesian, Swahili, Arabic) with a few dialects and script
+entries, and a lexicon of thirteen headwords. It demonstrates the model rather
+than covering it. Pass your own catalog to `NaturalLanguageParser::parse_with`.
+
+## Usage
+
+```toml
+[dependencies]
+uast-natural-language = "0.1"
+```
+
+```rust
+use uast_core::{LanguageBearing, LanguageTag, NodeType, Tree};
+use uast_natural_language::DiscourseParser;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let texts = |tree: &Tree, source: &str, kind: NodeType| -> Vec<String> {
+    (tree.pre_order_ids().into_iter())
+        .map(|id| tree.node(id))
+        .filter(|node| node.node_type == kind)
+        .map(|node| source[node.span.start as usize..node.span.end as usize].into())
+        .collect()
+};
+
+let source = "The cat sat. It was warm!\n\n  A second paragraph.\n";
+let tree = DiscourseParser::parse(source, &"en".parse()?)?;
+assert_eq!(tree.natural_language()?, Some("en".parse::<LanguageTag>()?));
+assert_eq!(texts(&tree, source, NodeType::PARAGRAPH).len(), 2);
+assert_eq!(texts(&tree, source, NodeType::SENTENCE)[1], "It was warm!");
+assert_eq!(texts(&tree, source, NodeType::TOKEN).concat(), source); // lossless
+
+let thai = "ไปโรงเรียนแล้ว";
+let tree = DiscourseParser::parse(thai, &"th".parse()?)?;
+assert_eq!(texts(&tree, thai, NodeType::TOKEN), ["ไป", "โรงเรียน", "แล้ว"]);
+# Ok(()) }
+```
+
+```rust
+use uast_natural_language::NaturalLanguageParser;
+
+let analysis = NaturalLanguageParser::parse("The colour was learnt quickly.");
+assert!(analysis.is_decided());
+let path = analysis.path.as_ref().expect("a language");
+assert_eq!(path.language.name, "English");
+assert_eq!(path.dialect.as_ref().map(|d| d.name.as_str()), Some("British English"));
+let learnt = analysis.words[3].lexeme.as_ref().expect("a lexeme");
+assert_eq!(learnt.headword, "learn");
+
+// Latin script alone cannot tell English from Spanish.
+assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
+```
+
+## Through `uast-grammar`
+
+The `natural-language` feature of
+[uast-grammar](https://crates.io/crates/uast-grammar), on by default,
+re-exports `uast_grammar::DiscourseParser`,
+`uast_grammar::NaturalLanguageParser`, `uast_grammar::Catalog` and
+`uast_grammar::Embedder`. The analysis types (`NaturalLanguageAnalysis`,
+`LanguagePath`, `Language`, ...) come from
+[uast-core](https://crates.io/crates/uast-core) and are re-exported at the
+facade root too, except `LanguageHypothesis`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,12 +1,23 @@
-# depot_tools DEPS
+# uast-deps
+
+A non-executing frontend for depot_tools `DEPS` files, part of the
+[uast](https://github.com/rexlunae/uast) workspace. `parse_deps` reads a
+`DEPS` file into a lossless uast tree, and `evaluate_deps` evaluates its
+declarative assignments the way gclient does, without running Python, hooks,
+subprocesses or network calls.
 
 DEPS is a convention used by Chromium and the depot_tools ecosystem. Its
-semantics come from depot_tools, rather than a cross-ecosystem manifest standard.
-It is also distinct from the build graph: GN describes Chromium build targets;
-DEPS describes checkout dependencies and related configuration.
+semantics come from depot_tools, rather than a cross-ecosystem manifest
+standard. It is also distinct from the build graph: GN describes Chromium
+build targets (see [uast-gn](https://crates.io/crates/uast-gn)); DEPS
+describes checkout dependencies and related configuration.
 
-Enable the facade's `deps` feature and use `uast::deps`, or depend on this crate
-directly. Nothing in this crate runs Python, hooks, subprocesses, or network calls.
+## Usage
+
+```toml
+[dependencies]
+uast-deps = "0.1"
+```
 
 ```rust
 use uast_deps::{DepsEnvironment, evaluate_deps, parse_deps};
@@ -19,6 +30,8 @@ assert!(evaluated.condition("enabled")?);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Syntax and supported semantics
+
 `parse_deps` returns a lossless UAST spine with Python grammar identity, source
 spans, comments, trivia and grammar fields. It accepts syntactically valid
 Python even if evaluation would reject it. `evaluate_deps` separately accepts
@@ -30,14 +43,15 @@ only declarative assignments and a documented subset of expressions:
 - String concatenation, `Var('name')`, `Str('literal')`, and simple `{name}`
   templates, including escaped `{{` and `}}` braces.
 - Conditions with boolean `and`, `or`, `not`, parentheses, one `==`, `!=` or
-  `in` comparison, and tuple/string membership. Boolean operators require boolean
-  operands and evaluate every operand, matching depot_tools.
+  `in` comparison, and tuple/string membership. Boolean operators require
+  boolean operands and evaluate every operand, matching depot_tools.
 
 Variables are strings, literal strings or booleans. They are evaluated in two
 passes; context precedence is local DEPS vars < inherited vars < builtins <
 custom overrides. Unknown overrides are ignored. Ordinary strings in conditions
-are recursively evaluated as expressions; `Str` values remain literal. An unknown
-condition identifier becomes its own string, as it does in depot_tools.
+are recursively evaluated as expressions; `Str` values remain literal. An
+unknown condition identifier becomes its own string, as it does in
+depot_tools.
 `Str` can be an equality operand or a member searched for in a tuple; it cannot
 be the container on the right of `in`, matching depot_tools' `ConstantString`.
 `DepsValue::json()` intentionally loses `Str` identity for reporting; retain the
@@ -60,8 +74,8 @@ variable references in conditions are rejected as cycles.
 Assignments are retained generically: Git/CIPD/GCS specs, hooks, recursive DEPS,
 include rules and GN argument declarations remain data. Consumers must validate
 directive schemas and checkout paths, verify pins/packages, choose host/target
-platforms, and generate build configuration. A parsed document is not evidence of
-a dependency-complete checkout.
+platforms, and generate build configuration. A parsed document is not
+evidence of a dependency-complete checkout.
 
 ## Recursive DEPS
 
@@ -106,7 +120,8 @@ evaluated identically for explicit macOS/ARM64 and Linux/x64 configurations:
 dependency condition expressions. Hooks were inspected as data and never run.
 
 For a local comparison, generate plain JSON environment maps (`builtins`,
-`inherited`, `overrides`; boolean/string values), then run:
+`inherited`, `overrides`; boolean/string values), then run, from a checkout
+of the [uast repository](https://github.com/rexlunae/uast):
 
 ```sh
 cargo run -p uast-deps --example inspect_deps -- /checkout/DEPS environment.json > actual.json
@@ -116,3 +131,13 @@ python3 crates/uast-deps/tests/compare_gclient.py --depot-tools /checkout/depot_
 The oracle script requires the reference depot_tools commit above. It uses
 gclient's declarative evaluator, not Python execution of the DEPS file. Ordinary
 workspace tests do not need Python, network access or a Chromium checkout.
+
+## Through `uast-grammar`
+
+The `deps` feature of [uast-grammar](https://crates.io/crates/uast-grammar),
+off by default, re-exports this crate as `uast_grammar::deps`
+(`uast_grammar::deps::evaluate_deps`).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

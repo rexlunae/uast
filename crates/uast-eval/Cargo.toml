@@ -2,7 +2,12 @@
 name = "uast-eval"
 version.workspace = true
 edition.workspace = true
-description = "A generic evaluator for uast-semantic programs, with a host for what the language and the outside world supply."
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "A generic evaluator for uast-semantic programs, with a host for what the language and the outside world supply"
+keywords = ["interpreter", "evaluator", "ir", "runtime", "uast"]
+categories = ["compilers", "development-tools"]
 
 [dependencies]
 uast-core.workspace = true

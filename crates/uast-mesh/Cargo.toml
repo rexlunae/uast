@@ -2,6 +2,12 @@
 name = "uast-mesh"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Polygon meshes and 3D scenes (STL, OBJ, PLY, OFF, glTF, 3MF, COLLADA, X3D) read losslessly into a uast tree with their geometry and references checked"
+keywords = ["mesh", "stl", "gltf", "obj", "ply"]
+categories = ["graphics", "parser-implementations", "rendering::data-formats", "game-development"]
 
 [dependencies]
 serde.workspace = true

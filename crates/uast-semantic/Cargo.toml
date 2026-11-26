@@ -2,6 +2,12 @@
 name = "uast-semantic"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "A typed, target-independent semantic IR above uast syntax trees: name and type checking, dynamic and machine layers, machine-code lifting"
+keywords = ["ir", "semantic-analysis", "type-checker", "decompiler", "lifting"]
+categories = ["compilers", "development-tools"]
 
 [dependencies]
 uast-core.workspace = true

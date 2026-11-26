@@ -265,3 +265,8 @@ pub fn lower_c_set_encoded<S: CSourceSet + ?Sized>(
     lowered.program.infer_references();
     Ok((lowered.program, lowered.entry))
 }
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

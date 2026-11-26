@@ -2,7 +2,12 @@
 name = "uast-preprocessor"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
 description = "The C and C++ preprocessor: expands includes, macros and conditionals into one translation unit, with every token mapped back to where it was written"
+keywords = ["preprocessor", "c", "cpp", "macros", "include"]
+categories = ["parser-implementations", "compilers", "development-tools"]
 
 [dependencies]
 tree-sitter.workspace = true

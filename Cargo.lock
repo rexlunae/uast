@@ -1965,44 +1965,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "uast"
-version = "0.1.0"
-dependencies = [
- "uast-asm",
- "uast-build",
- "uast-cad",
- "uast-chumsky",
- "uast-contents",
- "uast-core",
- "uast-deps",
- "uast-disk",
- "uast-eval",
- "uast-geo",
- "uast-gguf",
- "uast-gn",
- "uast-javascript",
- "uast-json",
- "uast-machine",
- "uast-math",
- "uast-mesh",
- "uast-model",
- "uast-natural-language",
- "uast-net",
- "uast-object",
- "uast-pickle",
- "uast-preprocessor",
- "uast-rust",
- "uast-rustgen",
- "uast-safetensors",
- "uast-semantic",
- "uast-text",
- "uast-tokenizer",
- "uast-treesitter",
- "uast-typescript",
- "uast-xml",
-]
-
-[[package]]
 name = "uast-asm"
 version = "0.1.0"
 dependencies = [
@@ -2151,6 +2113,44 @@ dependencies = [
  "uast-build",
  "uast-core",
  "uast-python",
+]
+
+[[package]]
+name = "uast-grammar"
+version = "0.1.0"
+dependencies = [
+ "uast-asm",
+ "uast-build",
+ "uast-cad",
+ "uast-chumsky",
+ "uast-contents",
+ "uast-core",
+ "uast-deps",
+ "uast-disk",
+ "uast-eval",
+ "uast-geo",
+ "uast-gguf",
+ "uast-gn",
+ "uast-javascript",
+ "uast-json",
+ "uast-machine",
+ "uast-math",
+ "uast-mesh",
+ "uast-model",
+ "uast-natural-language",
+ "uast-net",
+ "uast-object",
+ "uast-pickle",
+ "uast-preprocessor",
+ "uast-rust",
+ "uast-rustgen",
+ "uast-safetensors",
+ "uast-semantic",
+ "uast-text",
+ "uast-tokenizer",
+ "uast-treesitter",
+ "uast-typescript",
+ "uast-xml",
 ]
 
 [[package]]

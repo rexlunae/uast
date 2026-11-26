@@ -2,6 +2,12 @@
 name = "uast-net"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Network protocols as UAST trees: pcap, pcapng and snoop captures, layered packet dissection from link to application, TCP reassembly and ABNF"
+keywords = ["network", "protocol", "pcap", "dissector", "packet"]
+categories = ["network-programming", "parser-implementations", "encoding"]
 
 [dependencies]
 serde.workspace = true

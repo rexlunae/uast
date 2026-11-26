@@ -2,6 +2,12 @@
 name = "uast-deps"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "A non-executing depot_tools DEPS frontend: lossless syntax trees and gclient-compatible declarative evaluation"
+keywords = ["deps", "depot-tools", "gclient", "chromium", "parser"]
+categories = ["parser-implementations", "development-tools::build-utils"]
 
 [dependencies]
 anyhow.workspace = true

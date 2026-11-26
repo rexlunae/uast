@@ -2,6 +2,11 @@
 name = "uast-build"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
 description = "What a build builds, whatever build system describes it: targets, their sources, defines, include directories, dependencies and the actions that generate files"
+keywords = ["build-graph", "build-system", "gn", "cmake", "bazel"]
+categories = ["development-tools::build-utils", "data-structures"]
 
 [dependencies]
