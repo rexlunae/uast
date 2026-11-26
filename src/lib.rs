@@ -97,8 +97,10 @@ pub use uast_model::{
 };
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{
-    Catalog, Chunker, DiscourseParser, Embedder, Fusion, LanguageProfile, NaturalLanguageParser,
-    NullSubject, Realized, Realizer,
+    CaseMarking, CaseMarker, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
+    JapaneseMorphology, LanguageProfile, Morphological, Morphology, NaturalLanguageParser,
+    NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, Spacing, Translator,
+    Value, WordUnits,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

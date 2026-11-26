@@ -1,26 +1,40 @@
+mod case_marking;
 mod catalog;
 mod chunker;
 mod discourse_parser;
 mod embedder;
 mod fusion;
 mod language_profile;
+mod morphologies;
+mod morphology;
 mod natural_language_parser;
 mod null_subject;
+mod number;
+mod number_format;
+mod orthography;
 mod realized;
 mod realizer;
 mod seed;
+mod translate;
 mod words;
 
+pub use case_marking::{CaseMarker, CaseMarking};
 pub use catalog::Catalog;
-pub use chunker::Chunker;
+pub use chunker::{Chunker, ClauseOrder};
 pub use discourse_parser::DiscourseParser;
 pub use embedder::Embedder;
 pub use fusion::Fusion;
 pub use language_profile::LanguageProfile;
+pub use morphologies::JapaneseMorphology;
+pub use morphology::{Morphological, Morphology, Piece, WordUnits};
 pub use natural_language_parser::NaturalLanguageParser;
 pub use null_subject::NullSubject;
+pub use number::{Number, Value};
+pub use number_format::NumberFormat;
+pub use orthography::{Orthography, Spacing};
 pub use realized::Realized;
 pub use realizer::Realizer;
+pub use translate::Translator;
 
 // The README's examples are compiled and run as doctests.
 #[cfg(doctest)]

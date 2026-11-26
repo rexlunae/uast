@@ -1,16 +1,20 @@
 use uast_core::{Agreement, Feature, Linearization, Rule, Side, SuffixRule, UniversalRelation};
 
-use crate::{Fusion, NullSubject};
+use crate::{CaseMarking, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
 
 /// What realizing a language needs beyond its lexicon: where its words stand
 /// beside their heads, what agrees with what, how an unlisted word is written,
-/// what fuses, how a relative clause opens, which relations decide case, and
-/// whether a clause can go without a subject.
+/// what fuses, how a relative clause opens, which relations decide case,
+/// whether a clause can go without a subject, and how the text it writes is
+/// shaped -- spaced or not, capitalized or not, a number written one way or
+/// another.
 ///
 /// Everything a language shares with another lives in a type here; what is left
 /// is data. German and Spanish differ by one order rule (where the adjective
 /// stands), one agreement feature (gender), and whether the finite verb must be
-/// second -- not by a different mechanism.
+/// second -- not by a different mechanism. Japanese differs in more: dependents
+/// precede their head rather than following it, roles are marked by particles
+/// rather than by position, and its orthography has no spaces and no case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguageProfile {
     pub order: Linearization,
@@ -25,6 +29,13 @@ pub struct LanguageProfile {
     pub case: Vec<(UniversalRelation, Feature)>,
     /// When a clause may stand without its subject.
     pub null_subject: NullSubject,
+    /// What the clause's words stand on: particles after their phrase, or
+    /// nothing at all.
+    pub case_marking: CaseMarking,
+    /// How separate words are written and cased.
+    pub orthography: Orthography,
+    /// How a number is written.
+    pub numbers: NumberFormat,
 }
 
 /// The rules every profile here agrees on: the thirty-odd relations that place
@@ -109,6 +120,9 @@ impl LanguageProfile {
                 (UniversalRelation::Obj, feature("Case=Acc")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
         }
     }
 
@@ -172,6 +186,9 @@ impl LanguageProfile {
                 (UniversalRelation::Iobj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::Always,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
         }
     }
 
@@ -204,6 +221,88 @@ impl LanguageProfile {
                 (UniversalRelation::Iobj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::german(),
+        }
+    }
+
+    /// Japanese: every dependent before its head, so the verb lands last; no
+    /// agreement and no articles; a clause's roles marked by particles after
+    /// the phrase rather than by the phrase's place; a subject may always be
+    /// left out because the topic is the subject; written without spaces, in
+    /// a script that has no case.
+    ///
+    /// Two things a relation table cannot say are recorded where they belong.
+    /// Topic and focus are not a place a word stands: は marks a topic that a
+    /// sentence may carry without its being the subject, and is read and
+    /// written as the particle it is. And constituent order is *licensed* by
+    /// the particles rather than ranked: 富士山が日本にある and 日本に富士山がある
+    /// are the same predication, so the order given here is the unmarked one a
+    /// realizer writes and the one a reader takes a marker-less phrase to have,
+    /// not a constraint on what a Japanese sentence may say.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::LanguageProfile;
+    ///
+    /// let japanese = LanguageProfile::japanese();
+    /// assert!(japanese.relatives.is_empty());
+    /// ```
+    pub fn japanese() -> Self {
+        // Dependents before their head, root last, and the verb the predicate
+        // itself. A language whose default is "before" puts a dependent the
+        // table does not name before its head too -- which is why the root's
+        // own parts, a copula (だ) and punctuation, are named here as *after*
+        // it: they are what follows a Japanese predicate. The particles are
+        // not named: a phrase and its は, の, と or に are written together by
+        // the realizer, which is the one place that can say "right after this
+        // very word".
+        let rules = vec![
+            Rule::after(UniversalRelation::Punct, 1),
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Nummod, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Iobj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Nmod, 5).only(&["Case=Dat"]),
+            Rule::before(UniversalRelation::Nmod, 6),
+            Rule::before(UniversalRelation::Advmod, 7),
+            Rule::before(UniversalRelation::Obl, 7),
+            Rule::before(UniversalRelation::Advcl, 8),
+            // What a predicate carries on -- である's で -- and what a copula
+            // says of the subject -- 活火山 -- come last of all the root's
+            // parts, with the auxiliary that closes them after: 活火山 + で +
+            // ある.
+            Rule::before(UniversalRelation::Aux, 9),
+            Rule::before(UniversalRelation::Compound, 8),
+            Rule::before(UniversalRelation::Cop, 8),
+            // The linkers a phrase is marked with stand after it, and a
+            // relation the table does not name stands before its head -- which
+            // is why these three are named here and nowhere else.
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Conj, 0),
+            // The coordinating と is written before the noun it introduces --
+            // 山梨県 + と + 静岡県 -- where every other particle follows the
+            // word it marks: 日本 + に.
+            Rule::before(UniversalRelation::Cc, 0),
+        ];
+        Self {
+            // A word the table does not name stands after its head, as the
+            // particle that marks it does. The predicate is last because the
+            // table says so: every phrase's relation stands before it.
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            case_marking: CaseMarking::particles(),
+            orthography: Orthography {
+                spacing: Spacing::None,
+                cased: false,
+            },
+            numbers: NumberFormat::english(),
         }
     }
 }
@@ -211,7 +310,7 @@ impl LanguageProfile {
 #[cfg(test)]
 mod tests {
     use super::LanguageProfile;
-    use uast_core::{Side, SyntacticWord, UPos};
+    use uast_core::{Side, SyntacticWord, UPos, UniversalRelation};
 
     fn word(relation: &str, features: &[&str]) -> SyntacticWord {
         SyntacticWord {
@@ -271,5 +370,80 @@ mod tests {
                 .0,
             Side::After
         );
+    }
+
+    #[test]
+    fn a_verb_final_language_puts_every_dependent_first_and_marks_them() {
+        let japanese = LanguageProfile::japanese();
+        // A named relation the table puts before its head, and the predicate
+        // last because every phrase is.
+        assert_eq!(
+            japanese.order.key(&word("nsubj", &[]), None).0,
+            Side::Before
+        );
+        assert_eq!(japanese.order.key(&word("obj", &[]), None).0, Side::Before);
+        assert_eq!(japanese.order.key(&word("cop", &[]), None).0, Side::Before);
+        assert_eq!(japanese.order.key(&word("punct", &[]), None).0, Side::After);
+        // The particles follow the word they mark.
+        assert_eq!(japanese.order.key(&word("case", &[]), None).0, Side::After);
+        assert_eq!(japanese.order.key(&word("cc", &[]), None).0, Side::Before);
+        // No agreement, no articles, no relative pronoun, no subject needed.
+        assert!(japanese.case.is_empty());
+        assert_eq!(japanese.null_subject, crate::NullSubject::Always);
+        assert!(japanese.agreement.marked.is_empty());
+        assert!(japanese.relatives.is_empty());
+        // Roles come from the particles, and the text has no spaces or case.
+        let topic = japanese
+            .case_marking
+            .marker("は")
+            .expect("the topic particle");
+        assert_eq!(topic.relation, None);
+        assert_eq!(topic.feature, "Prominence=Top");
+        let subject = japanese.case_marking.marker("が").expect("が");
+        assert_eq!(subject.relation, Some(UniversalRelation::Nsubj));
+        assert!(!japanese.orthography.separates());
+        assert!(!japanese.orthography.cased);
+        // English and Spanish gained nothing: their text is unchanged.
+        assert!(LanguageProfile::english().orthography.separates());
+        assert!(LanguageProfile::english().orthography.cased);
+        assert!(
+            LanguageProfile::english()
+                .case_marking
+                .marker("は")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_fitted_japanese_order_agrees_with_the_hand_written_one() {
+        // The table is fitted from a treebank's own annotation: where each
+        // relation stood. A hand-written table and a learned one that disagree
+        // would mean one of them is wrong about Japanese.
+        let sentence = uast_core::DependencyAnalysis::from_conllu(
+            "1\t富士山\t富士山\tPROPN\t_\t_\t5\tnsubj\t_\t_\n\
+             2\tは\tは\tADP\t_\t_\t1\tcase\t_\t_\n\
+             3\t日本\t日本\tPROPN\t_\t_\t5\tnmod\t_\t_\n\
+             4\tの\tの\tADP\t_\t_\t3\tcase\t_\t_\n\
+             5\t活火山\t活火山\tNOUN\t_\t_\t6\tnsubj\t_\t_\n\
+             6\tだ\tだ\tAUX\t_\t_\t0\troot\t_\t_\n\
+             7\t。\t。\tPUNCT\t_\t_\t6\tpunct\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        let learned = uast_core::Linearization::learned(&[sentence]);
+        // Where the table places each relation it saw, a Japanese treebank
+        // agrees with the hand-written profile: dependents first.
+        assert_eq!(learned.key(&word("nsubj", &[]), None).0, Side::Before);
+        assert_eq!(learned.key(&word("nmod", &[]), None).0, Side::Before);
+        assert_eq!(learned.key(&word("punct", &[]), None).0, Side::After);
+        let japanese = LanguageProfile::japanese();
+        assert_eq!(
+            japanese.order.key(&word("nsubj", &[]), None).0,
+            Side::Before
+        );
+        assert_eq!(japanese.order.key(&word("punct", &[]), None).0, Side::After);
+        // A relation neither table saw in this sentence takes the default the
+        // table was written with -- after its head, which is where a particle
+        // stands.
+        assert_eq!(japanese.order.otherwise, Side::After);
     }
 }

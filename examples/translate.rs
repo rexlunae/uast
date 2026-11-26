@@ -5,12 +5,17 @@
 //! the unit, the tree's own tokens are the words, punctuation is a token like
 //! any other, and the result is read back as a tree in the target language.
 //!
+//! The hop between languages is a tree operation, which the same words show:
+//! [`Translator::translate`] takes the analysis and gives one back, and the
+//! words of the sentence are what the model's table replaces.
+//!
 //! ```sh
 //! cargo run --example translate
 //! ```
 
 use uast_grammar::{
-    DiscourseParser, LanguageBearing, NodeId, NodeType, TokenKind, Tree, leaf_text,
+    DependencyAnalysis, DiscourseParser, LanguageBearing, LanguageProfile, LanguageTag, NodeId,
+    NodeType, TokenKind, Translator, Tree, leaf_text,
 };
 
 /// Stands in for a translation model. Longest match first, so that a phrase can
@@ -35,9 +40,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(spanish.natural_language()?, Some("es".parse()?));
     assert_eq!(sentences(&spanish), sentences(&english));
 
+    // And the hop itself is a tree: the sentence's words as an analysis, moved
+    // into Spanish by the translator the phrase table drives.
+    let words = sentence(source, &english);
+    let translator = Translator::new()
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .say(&tag("en"), &tag("es"), "cat", "gato")
+        .say(&tag("en"), &tag("es"), "mat", "alfombra")
+        .say(&tag("en"), &tag("es"), "sat", "sentó");
+    let moved: DependencyAnalysis = translator.translate(&words, &tag("en"), &tag("es"))?;
+    moved.check()?;
+    assert_eq!(moved.words.len(), words.words.len(), "no word is lost");
+
     println!("source:      {source}");
     println!("translation: {translation}");
+    println!(
+        "hop:         {}",
+        moved
+            .words
+            .iter()
+            .map(|word| word.lemma.clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     Ok(())
+}
+
+fn tag(language: &str) -> LanguageTag {
+    language.parse().expect("a language tag")
+}
+
+/// The sentence's words as an analysis every word but the first hangs from:
+/// the shape the translator takes in, its work being on the words rather than
+/// on the clause.
+fn sentence(source: &str, tree: &Tree) -> DependencyAnalysis {
+    let (words, _) = words_and_stop(tree, source);
+    let mut block = String::new();
+    for (index, form) in words.iter().enumerate() {
+        let (head, relation) = if index == 0 { (0, "root") } else { (1, "dep") };
+        block.push_str(&format!(
+            "{}\t{form}\t{}\tX\t_\t_\t{head}\t{relation}\t_\t_\n",
+            index + 1,
+            form.to_lowercase()
+        ));
+    }
+    DependencyAnalysis::from_conllu(&block).expect("a sentence of one word or more")
 }
 
 /// `source` read as `english`, translated sentence by sentence.
