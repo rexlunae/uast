@@ -97,7 +97,7 @@ pub use uast_model::{
 };
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{
-    CaseMarking, CaseMarker, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
+    CaseMarker, CaseMarking, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
     JapaneseMorphology, LanguageProfile, Morphological, Morphology, NaturalLanguageParser,
     NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, Spacing, Translator,
     Value, WordUnits,
