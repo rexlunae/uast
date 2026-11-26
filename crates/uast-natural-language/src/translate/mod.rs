@@ -1,6 +1,9 @@
 use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, UPos};
 
+mod phrase;
+
 use crate::{LanguageProfile, Number, Realizer};
+use phrase::Phrase;
 
 /// Translation as this crate can do it: a tree in one language becomes a tree
 /// in another, and every hop is a tree.
@@ -24,18 +27,6 @@ use crate::{LanguageProfile, Number, Realizer};
 pub struct Translator {
     phrases: Vec<(LanguageTag, LanguageTag, Phrase)>,
     profiles: Vec<(LanguageTag, LanguageProfile)>,
-}
-
-/// One entry of the phrase table: a lemma in one language and its lemma in
-/// another, with what the target word says of itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Phrase {
-    from: String,
-    to: String,
-    /// The target's part of speech, when it differs from the source's.
-    upos: Option<UPos>,
-    /// Features the target word carries that the source word did not.
-    features: Vec<Feature>,
 }
 
 impl Translator {
@@ -136,13 +127,24 @@ impl Translator {
         if from.is_compatible_with(to) {
             return Ok(source.clone());
         }
-        // Where the source spelled its numbers: its own format, or the plain
-        // one when no profile says, which reads `3775.56` and `3,775.56` both.
+        // Where the source spelled its numbers: its own format. Reading a
+        // source with no profile means guessing at its fraction, and a guess
+        // is not a translation -- Spanish `12,50` read as English is `1250` --
+        // so the hop refuses rather than changing a value.
         let source_numbers = self
             .profile(from)
-            .map_or_else(crate::NumberFormat::ungrouped, |profile| profile.numbers);
+            .ok_or_else(|| {
+                LanguageError::new(format!(
+                    "no profile was given for {from}, so its numbers and words cannot be read"
+                ))
+            })?
+            .numbers;
 
         let mut out = source.clone();
+        let source_agreement = self
+            .profile(from)
+            .map(|profile| profile.agreement.marked.clone())
+            .unwrap_or_default();
         for word in &mut out.words {
             let lemma = word.lemma.clone().unwrap_or_else(|| word.form.clone());
             let entry = self.phrases.iter().find(|(s, t, phrase)| {
@@ -159,9 +161,19 @@ impl Translator {
                 }
                 word.lemma = Some(phrase.to.clone());
             }
-            // A number's value crosses and its spelling does not.
+            // A feature belongs to a language's morphology: the gender `casa`
+            // carries is Spanish's, and English has no gender to write it
+            // with, so it crosses neither the word nor the hop. Only what the
+            // target marks survives.
+            word.features.retain(|feature| {
+                !source_agreement.contains(&feature.name)
+                    || target.agreement.marked.contains(&feature.name)
+            });
+            // A number's value crosses and its spelling does not; its lemma is
+            // the value, and a target that writes numbers itself needs none.
             if let Ok(number) = Number::parse(&word.form, &source_numbers) {
                 word.form = number.write(&target.numbers);
+                word.lemma = None;
             }
         }
 

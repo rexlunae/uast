@@ -7,7 +7,10 @@ use uast_core::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+mod reader;
+
 use crate::{Catalog, Embedder, NaturalLanguageParser, words};
+use reader::Reader;
 
 /// Reads text in a human language into a spine tree:
 /// `Root { language } › Discourse › Paragraph › Sentence › Token`.
@@ -202,13 +205,6 @@ fn paragraph_breaks(source: &str) -> Vec<(usize, usize)> {
         close(start, source.len(), line_breaks);
     }
     breaks
-}
-
-/// The source being read, and the parts of it in another language.
-struct Reader<'a> {
-    source: &'a str,
-    embedder: Option<&'a dyn Embedder>,
-    parts: &'a [Range<usize>],
 }
 
 impl Reader<'_> {

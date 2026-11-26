@@ -1,6 +1,9 @@
 use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span};
 
+mod edge;
+
 use crate::{Catalog, LanguageProfile, Orthography, Realized};
+use edge::Edge;
 
 /// Writes a dependency tree out as text: the analysis-to-text direction of
 /// [`DiscourseParser`](crate::DiscourseParser)'s text-to-analysis one.
@@ -270,19 +273,6 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
             word.features.push(case.clone());
         }
     }
-}
-
-/// What the last piece written wants beside the next one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Edge {
-    Start,
-    Word,
-    /// An opening bracket or quote: a word after it takes no space.
-    Opener,
-    /// A closing bracket, a comma or a full stop: no space before it, one after.
-    Attached,
-    /// A hyphen or a slash: no space on either side.
-    Connector,
 }
 
 fn write(text: &mut String, piece: &str, previous: Edge, orthography: Orthography) -> Edge {

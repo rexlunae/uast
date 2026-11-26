@@ -14,8 +14,8 @@
 //! ```
 
 use uast_grammar::{
-    DependencyAnalysis, DiscourseParser, LanguageBearing, LanguageProfile, LanguageTag, NodeId,
-    NodeType, TokenKind, Translator, Tree, leaf_text,
+    Catalog, DependencyAnalysis, DiscourseParser, LanguageBearing, LanguageProfile, LanguageTag,
+    NodeId, NodeType, TokenKind, Translator, Tree, leaf_text,
 };
 
 /// Stands in for a translation model. Longest match first, so that a phrase can
@@ -41,29 +41,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sentences(&spanish), sentences(&english));
 
     // And the hop itself is a tree: the sentence's words as an analysis, moved
-    // into Spanish by the translator the phrase table drives.
+    // into Spanish by the translator the phrase table drives, then written by
+    // the realizer -- so what the example prints last comes from the tree
+    // path, not from a string join.
     let words = sentence(source, &english);
     let translator = Translator::new()
         .in_profile(&tag("en"), LanguageProfile::english())
         .in_profile(&tag("es"), LanguageProfile::spanish())
         .say(&tag("en"), &tag("es"), "cat", "gato")
         .say(&tag("en"), &tag("es"), "mat", "alfombra")
-        .say(&tag("en"), &tag("es"), "sat", "sentó");
+        .say(&tag("en"), &tag("es"), "sat", "sentó")
+        // A function word is the model's word too: the table is the model, and
+        // a word it does not list crosses as it stood.
+        .say(&tag("en"), &tag("es"), "the", "el")
+        .say(&tag("en"), &tag("es"), "on", "en")
+        .say(&tag("en"), &tag("es"), "sit", "sentarse");
     let moved: DependencyAnalysis = translator.translate(&words, &tag("en"), &tag("es"))?;
     moved.check()?;
     assert_eq!(moved.words.len(), words.words.len(), "no word is lost");
 
+    // The target has to be able to write what the hop produced: its lexicon is
+    // learned from the tree the hop made, which is the route a language with
+    // no hand-written lexicon takes.
+    let lexicon = Catalog::learned(&[moved.clone()], &tag("es"));
+    let written = translator.realize(&lexicon, &words, &tag("en"), &tag("es"))?;
+
     println!("source:      {source}");
     println!("translation: {translation}");
-    println!(
-        "hop:         {}",
-        moved
-            .words
-            .iter()
-            .map(|word| word.lemma.clone().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
+    println!("hop:         {}", written.text);
     Ok(())
 }
 

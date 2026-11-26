@@ -398,7 +398,7 @@ mod tests {
             .marker("は")
             .expect("the topic particle");
         assert_eq!(topic.relation, None);
-        assert_eq!(topic.feature, "Prominence=Top");
+        assert_eq!(topic.feature.to_string(), "Prominence=Top");
         let subject = japanese.case_marking.marker("が").expect("が");
         assert_eq!(subject.relation, Some(UniversalRelation::Nsubj));
         assert!(!japanese.orthography.separates());

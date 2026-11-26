@@ -1,3 +1,7 @@
+mod case_marker;
+
+pub use case_marker::CaseMarker;
+
 use uast_core::{UPos, UniversalRelation};
 
 /// How a clause says which part each phrase plays.
@@ -15,25 +19,6 @@ pub enum CaseMarking {
     /// particle may have more than one use -- and what the marker leaves
     /// unsettled, the table decides.
     Particles(Vec<CaseMarker>),
-}
-
-/// One particle, and the role it gives the phrase it follows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CaseMarker {
-    /// The particle as it is written: は.
-    pub particle: String,
-    /// The word class the particle is, so a reader can tell the particle's
-    /// word from a noun that happens to be spelled the same.
-    pub upos: UPos,
-    /// The relation the particle gives its phrase, when it gives one.
-    pub relation: Option<UniversalRelation>,
-    /// What the particle says about the phrase. が is `Case=Nom` and を is
-    /// `Case=Acc`; は marks prominence rather than case, so it is
-    /// `Prominence=Top`.
-    pub feature: String,
-    /// The particle's own part in the clause: `case` for が, を and に,
-    /// `discourse` for は.
-    pub own: UniversalRelation,
 }
 
 impl CaseMarking {
@@ -60,7 +45,7 @@ impl CaseMarking {
                 particle: particle.to_string(),
                 upos: UPos::Adp,
                 relation,
-                feature: feature.to_string(),
+                feature: feature.parse().expect("a UD feature this crate writes"),
                 own,
             }
         };

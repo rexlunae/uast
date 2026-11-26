@@ -1,6 +1,9 @@
 use uast_core::{Feature, LanguageTag, Morpheme, MorphemeKind, Span, UPos};
 
+mod entry;
+
 use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
+use entry::Entry;
 
 /// Japanese read through a lexicon: a lattice over the segmenter's pieces, so
 /// that a word the lexicon lists is one word however the segmenter cut it.
@@ -36,17 +39,6 @@ pub struct JapaneseMorphology {
     /// The particles that end a word, and what they say: は, が, を, に, の,
     /// と, へ.
     particles: Vec<Entry>,
-}
-
-/// One lexicon word the lattice can use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Entry {
-    /// The form as it is written: 山体, or である for the copula's verb.
-    form: String,
-    lemma: String,
-    upos: UPos,
-    /// What the form adds to its lemma: である is *ある* with `Tense=Pres`.
-    features: Vec<Feature>,
 }
 
 impl JapaneseMorphology {
@@ -92,12 +84,7 @@ impl JapaneseMorphology {
                     form: marker.particle.clone(),
                     lemma: marker.particle.clone(),
                     upos: marker.upos,
-                    features: vec![
-                        marker
-                            .feature
-                            .parse()
-                            .expect("a UD feature this crate writes"),
-                    ],
+                    features: vec![marker.feature.clone()],
                 })
                 .collect(),
         };
@@ -194,6 +181,13 @@ impl JapaneseMorphology {
     /// the auxiliary ある that makes である -- because what an entry lists is
     /// what a word is.
     fn split(&self, form: &str) -> Option<Vec<Morpheme>> {
+        // A form the lexicon lists whole is one word, whatever its pieces are
+        // listed as: 山体 is the noun 山体 and not 山 + 体, and splitting it
+        // into its parts would lose the final character when the word is
+        // written again.
+        if self.entry(form).is_some() {
+            return None;
+        }
         let mut ends: Vec<usize> = form
             .char_indices()
             .map(|(at, character)| at + character.len_utf8())

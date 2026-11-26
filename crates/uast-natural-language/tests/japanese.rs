@@ -15,11 +15,16 @@
 
 use uast_core::{DependencyAnalysis, LanguageBearing, LanguageTag, UniversalRelation};
 use uast_natural_language::{
-    Catalog, Chunker, DiscourseParser, JapaneseMorphology, LanguageProfile, Realizer,
+    Catalog, Chunker, DiscourseParser, JapaneseMorphology, LanguageProfile, Realizer, Translator,
 };
 
 fn japanese() -> LanguageTag {
     "ja".parse().expect("a language tag")
+}
+
+/// Any language tag, for the tests that name one directly.
+fn tag(language: &str) -> LanguageTag {
+    language.parse().expect("a language tag")
 }
 
 /// `text` read as Japanese with the crate's own seed, or the error it stopped
@@ -245,6 +250,91 @@ fn every_seed_detects_a_sentence_made_of_its_own_words() {
 }
 
 #[test]
+fn a_clause_of_more_phrases_than_roles_reads_rather_than_hanging() {
+    // Four unmarked phrases used to leave the role fallback looping on an
+    // object it had already taken. The reader now gives each phrase a role it
+    // can still hold, and an object may repeat.
+    let analysis = read("富士山 は 日本 は 山梨県 は 静岡県 は 山体 だ。").expect("it reads");
+    analysis.check().expect("a tree");
+    let roles: Vec<String> = analysis
+        .words
+        .iter()
+        .filter(|word| word.relation.relation == UniversalRelation::Nsubj)
+        .map(|word| word.form.clone())
+        .collect();
+    assert_eq!(roles, ["富士山"]);
+    assert_eq!(
+        word(&analysis, "静岡県").1,
+        UniversalRelation::Obj.to_string()
+    );
+}
+
+#[test]
+fn a_subject_and_a_place_both_keep_their_particles() {
+    // が names the subject: it ends a phrase rather than gluing one to the
+    // next, so both it and the に are read.
+    let analysis = read("富士山が日本にある。").expect("it reads");
+    assert_eq!(
+        word(&analysis, "が"),
+        ("が".into(), "case".into(), Some("富士山".into()))
+    );
+    assert_eq!(
+        word(&analysis, "に"),
+        ("に".into(), "case".into(), Some("日本".into()))
+    );
+    assert_eq!(round_trip("富士山が日本にある。"), "富士山が日本にある。");
+    // The particles license the order: the same predication, other way round.
+    let reordered = read("日本に富士山がある。").expect("it reads");
+    assert_eq!(
+        word(&reordered, "富士山").1,
+        UniversalRelation::Nsubj.to_string()
+    );
+}
+
+#[test]
+fn a_listed_compound_keeps_its_last_character() {
+    // 山体 is a compound the lexicon lists whole. Reading it as 山 + 体 would
+    // give the lemma 山 and write 山だ。 back.
+    let analysis = read("山体だ。").expect("it reads");
+    let subject = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "山体")
+        .expect("the nominal");
+    assert_eq!(subject.lemma.as_deref(), Some("山体"));
+    assert_eq!(round_trip("山体だ。"), "山体だ。");
+}
+
+#[test]
+fn english_coordination_still_reads_its_preposition() {
+    // "on" after "and the cat" belongs to the next phrase: the particle
+    // handling is for a language that marks with particles and must not take
+    // an English preposition for one.
+    use uast_natural_language::LanguageProfile;
+    let catalog = Catalog::seed_english();
+    let profile = LanguageProfile::english();
+    let text = "The cat saw the dog and the cat on the mat.";
+    let analysis = Chunker::new(&catalog, &profile)
+        .analyse(text, &"en".parse().expect("a tag"))
+        .expect("it reads");
+    let on = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "on")
+        .expect("the preposition");
+    // The preposition belongs to the phrase it introduces, and that phrase is
+    // read: "the mat" is a place, and the clause came back at all.
+    assert!(matches!(on.relation.to_string().as_str(), "case" | "obl"));
+    let mat = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "mat")
+        .expect("the place");
+    assert_eq!(mat.relation.to_string(), "obl");
+    assert_eq!(mat.head, on.head.map(|_| analysis.root().expect("a root")));
+}
+
+#[test]
 fn a_lexicon_of_dialects_names_each_language_once() {
     // Entries may carry a dialect (`en-GB`), and a language is named by the
     // first of its records, not once per dialect.
@@ -277,6 +367,69 @@ fn a_particle_marked_phrase_is_read_at_its_characters() {
     assert_eq!(catalog.words_in("富士山は", &ja), Some(2));
     assert_eq!(catalog.words_in("山体", &ja), Some(1));
     assert_eq!(catalog.words_in("ふじさん", &ja), None);
+}
+
+#[test]
+fn a_hop_with_no_source_profile_refuses_rather_than_guessing() {
+    // Spanish `12,50` read as English would be `1250`: a value the source never
+    // said. Without a source profile the hop says so.
+    let translator = Translator::new().in_profile(&tag("en"), LanguageProfile::english());
+    let source = DependencyAnalysis::from_conllu("1\t12,50\t12,50\tNUM\t_\t_\t0\troot\t_\t_\n")
+        .expect("an analysis");
+    let error = translator
+        .translate(&source, &tag("es"), &tag("en"))
+        .expect_err("a hop with no source profile");
+    assert!(error.to_string().contains("no profile"), "{error}");
+}
+
+#[test]
+fn a_word_loses_the_features_its_target_cannot_write() {
+    // `casa` is feminine in Spanish; English has no gender to write, so the
+    // feature must not reach its lexicon, which would refuse the word.
+    let translator = Translator::new()
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .say(&tag("es"), &tag("en"), "casa", "house");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasa\tcasa\tNOUN\t_\tGender=Fem|Number=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let english = translator
+        .translate(&source, &tag("es"), &tag("en"))
+        .expect("the hop");
+    let word = &english.words[0];
+    assert_eq!(word.lemma.as_deref(), Some("house"));
+    assert!(
+        !word
+            .features
+            .iter()
+            .any(|feature| feature.name.as_str() == "Gender"),
+        "{:?}",
+        word.features
+            .iter()
+            .map(|f| f.to_string())
+            .collect::<Vec<_>>()
+    );
+    let written = translator
+        .realize(&Catalog::seed_english(), &source, &tag("es"), &tag("en"))
+        .expect("it writes");
+    assert_eq!(written.text, "House");
+}
+
+#[test]
+fn a_number_carries_its_localized_spelling_and_no_lemma() {
+    // A numeral's lemma would take the realizer back to the source's spelling,
+    // so the hop writes the target's and leaves no lemma to look up.
+    let translator = Translator::new()
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .in_profile(&tag("es"), LanguageProfile::spanish());
+    let source = DependencyAnalysis::from_conllu("1\t3775.56\t3775.56\tNUM\t_\t_\t0\troot\t_\t_\n")
+        .expect("an analysis");
+    let spanish = translator
+        .translate(&source, &tag("ja"), &tag("es"))
+        .expect("the hop");
+    assert_eq!(spanish.words[0].form, "3775,56");
+    assert_eq!(spanish.words[0].lemma, None);
 }
 
 #[test]
