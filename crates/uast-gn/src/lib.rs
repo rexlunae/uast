@@ -93,3 +93,8 @@ pub fn evaluate_with_platforms(settings: Settings, host: &mut dyn Host) -> Evalu
 
 #[cfg(test)]
 mod tests;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

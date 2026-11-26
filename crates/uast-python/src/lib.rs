@@ -28,3 +28,8 @@ pub use library::{
 pub use lowering::lower;
 pub use module_info::ModuleInfo;
 pub use syntax::{LANGUAGE, parse};
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

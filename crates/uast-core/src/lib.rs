@@ -83,3 +83,8 @@ pub use tree::{
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

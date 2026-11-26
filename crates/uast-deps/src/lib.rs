@@ -40,3 +40,8 @@ pub fn evaluate_deps(
 ) -> Result<EvaluatedDeps, DepsError> {
     document::evaluate(source, environment).map_err(Into::into)
 }
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

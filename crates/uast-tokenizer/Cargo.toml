@@ -2,6 +2,12 @@
 name = "uast-tokenizer"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Reads a tokenizer.json as a grammar (model, vocabulary, merges, added tokens, pipeline) and checks it against a GGUF's tokenizer"
+keywords = ["tokenizer", "bpe", "gguf", "llm", "huggingface"]
+categories = ["parser-implementations", "artificial-intelligence", "text-processing"]
 
 [dependencies]
 serde.workspace = true

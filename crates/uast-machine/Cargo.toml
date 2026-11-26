@@ -2,6 +2,12 @@
 name = "uast-machine"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Machine code decoded into the uast machine dialect: CPUs through Capstone and yaxpeax, WebAssembly, SPIR-V, DXBC, LLVM bitcode, SASS, AMDGPU"
+keywords = ["disassembler", "machine-code", "capstone", "spirv", "webassembly"]
+categories = ["development-tools::debugging", "parser-implementations", "compilers"]
 
 [dependencies]
 capstone.workspace = true

@@ -2,7 +2,12 @@
 name = "uast-cxx"
 version.workspace = true
 edition.workspace = true
-description = "C++ read with its meaning: declarations parsed with name lookup, as a compiler front end does, for tools that ask what a C++ program declares"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "C++ read with its meaning, as a compiler front end reads it: declarations with name lookup, semantics, lowering to uast-semantic, and a libclang-style view"
+keywords = ["cpp", "cplusplus", "frontend", "libclang", "parser"]
+categories = ["parser-implementations", "compilers", "development-tools"]
 
 [dependencies]
 serde.workspace = true

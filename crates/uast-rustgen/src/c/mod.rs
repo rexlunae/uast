@@ -1,5 +1,6 @@
 //! C frontend: lowers C syntax trees (UAST from the tree-sitter C grammar) to
-//! checked `uast::semantic` programs. Deterministic; no model is involved.
+//! checked `uast_grammar::semantic` programs. Deterministic; no model is
+//! involved.
 //!
 //! The target data model is LP64 and little-endian (x86-64 and AArch64 Linux
 //! and macOS): `int` is 32 bits, `long`, `long long` and pointers are 64 bits,
@@ -600,7 +601,7 @@ fn describe(t: &CType) -> String {
 
 /// What a crate compiled from C promises, written beside it.
 pub const NOTES: &str = "# C compilation\n\n\
-Compiled deterministically from the C syntax tree (UAST) through `uast::semantic` \
+Compiled deterministically from the C syntax tree (UAST) through `uast_grammar::semantic` \
 to a Rust crate syntax tree, which was rendered and parsed back to check it. No model was used.\n\n\
 Target data model: LP64, little-endian. `int` is 32 bits; `long`, `long long`, `size_t` and \
 pointers are 64 bits; plain `char` is signed.\n\n\

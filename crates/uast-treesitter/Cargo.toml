@@ -2,6 +2,12 @@
 name = "uast-treesitter"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Tree-sitter syntax trees into the lossless uast spine, with Rust, TypeScript, JavaScript and YAML dialects and C/C++ inference"
+keywords = ["tree-sitter", "ast", "cst", "lossless", "syntax-tree"]
+categories = ["parsing", "parser-implementations", "development-tools"]
 
 [dependencies]
 serde.workspace = true

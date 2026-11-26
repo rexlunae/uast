@@ -28,3 +28,8 @@ pub use gguf_tensor_type::GgufTensorType;
 pub use gguf_token_type::GgufTokenType;
 pub use gguf_value::GgufValue;
 pub use gguf_value_type::GgufValueType;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

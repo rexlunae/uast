@@ -34,3 +34,8 @@ mod tiling;
 
 pub use content_parser::ContentParser;
 pub use format_embedder::FormatEmbedder;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

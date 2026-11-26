@@ -2,7 +2,12 @@
 name = "uast-rustgen"
 version.workspace = true
 edition.workspace = true
-description = "Compile a UAST into Rust source, or fail with the reason it cannot be done"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Compile a UAST, C source or a uast-semantic program into Rust source, or fail with the reason it cannot be done"
+keywords = ["transpiler", "codegen", "c-to-rust", "rust", "uast"]
+categories = ["compilers", "development-tools", "command-line-utilities"]
 
 [[bin]]
 name = "uast-rustgen"

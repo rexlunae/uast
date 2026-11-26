@@ -103,3 +103,8 @@ pub use snoop_record::SnoopRecord;
 pub use time_resolution::TimeResolution;
 pub use transport::Transport;
 pub use unit_writer::UnitWriter;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

@@ -2,6 +2,12 @@
 name = "uast-text"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Plain text read into the uast envelope as lines of word, number, whitespace and symbol fragments"
+keywords = ["text", "tokenization", "unicode", "uast", "ast"]
+categories = ["text-processing", "parsing"]
 
 [dependencies]
 serde.workspace = true

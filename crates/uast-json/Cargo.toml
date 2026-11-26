@@ -2,6 +2,12 @@
 name = "uast-json"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "JSON read into a lossless UAST tree of the core data node types, with byte spans and grammar-checked literals"
+keywords = ["json", "parser", "ast", "lossless", "uast"]
+categories = ["parser-implementations", "encoding"]
 
 [dependencies]
 serde.workspace = true

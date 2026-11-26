@@ -128,3 +128,8 @@ pub use sdformat_parser::SdformatParser;
 pub use shape_role::ShapeRole;
 pub use urdf_parser::UrdfParser;
 pub use variable_role::VariableRole;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

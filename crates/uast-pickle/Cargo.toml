@@ -2,6 +2,12 @@
 name = "uast-pickle"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Python pickles (protocols 0 to 5) read into a uast tree of the object graph without running them, and written back byte for byte"
+keywords = ["pickle", "python", "serialization", "deserialization", "ast"]
+categories = ["parser-implementations", "encoding"]
 
 [dependencies]
 serde.workspace = true

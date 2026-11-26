@@ -2,6 +2,12 @@
 name = "uast-model"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Equation-based and rigid-body models (FMI, SBML, CellML, Modelica, URDF, SDFormat, MJCF) read into a lossless uast tree with units and references checked"
+keywords = ["modelica", "fmi", "sbml", "urdf", "mujoco"]
+categories = ["science", "science::robotics", "science::computational-biology::systems-biology", "simulation", "parser-implementations"]
 
 [dependencies]
 serde.workspace = true

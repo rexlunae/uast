@@ -127,3 +127,8 @@ pub use x3d_geometry_kind::X3dGeometryKind;
 pub use x3d_issue::X3dIssue;
 pub use x3d_parser::X3dParser;
 pub use x3d_profile::X3dProfile;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

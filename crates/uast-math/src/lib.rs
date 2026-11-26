@@ -111,3 +111,8 @@ mod pragmatic_content_tests;
 mod prose_tests;
 #[cfg(test)]
 mod writer_tests;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

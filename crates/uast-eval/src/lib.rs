@@ -117,3 +117,8 @@ pub use value::{Value, bytes_repr, equal};
 /// The operators and kinds the evaluator's operations are told, for code
 /// that calls them.
 pub use uast_semantic::{BinaryOp, ParameterKind, UnaryOp, ValueType};
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

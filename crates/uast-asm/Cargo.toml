@@ -2,6 +2,12 @@
 name = "uast-asm"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Assembly text read losslessly into the uast machine dialect: GNU syntax for any instruction set; Intel, NASM and MASM for x86; WAT, SPIR-V, fxc"
+keywords = ["assembly", "asm", "x86", "aarch64", "risc-v"]
+categories = ["parser-implementations", "development-tools", "compilers"]
 
 [dependencies]
 serde.workspace = true

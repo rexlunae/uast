@@ -8,3 +8,8 @@ pub use catalog::Catalog;
 pub use discourse_parser::DiscourseParser;
 pub use embedder::Embedder;
 pub use natural_language_parser::NaturalLanguageParser;
+
+// The README's examples are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

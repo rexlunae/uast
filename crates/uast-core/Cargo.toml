@@ -2,6 +2,12 @@
 name = "uast-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Shared types of the uast workspace: the lossless spine tree, node types and dialects, language identity, encodings, units and geometry"
+keywords = ["ast", "syntax-tree", "cst", "lossless", "uast"]
+categories = ["data-structures", "parsing", "compilers", "internationalization"]
 
 [dependencies]
 icu_casemap.workspace = true

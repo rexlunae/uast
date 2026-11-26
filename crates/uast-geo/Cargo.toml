@@ -2,6 +2,12 @@
 name = "uast-geo"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Geospatial formats (GeoJSON, WKT, WKB, shapefiles, KML, GPX, GML, WKT CRS, GeoTIFF and more) read into a lossless uast tree and Simple Features geometry"
+keywords = ["gis", "geojson", "wkt", "shapefile", "geotiff"]
+categories = ["science::geo", "parser-implementations", "encoding"]
 
 [dependencies]
 serde.workspace = true
