@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use uast_core::{
     Character, CharacterCategory, Component, ComponentRole, DependencyAnalysis, Dialect,
     GrammaticalCategory, Inflection, Language, LanguageFamily, LanguageTag, Lexeme, LexemeMatch,
-    Script, ScriptKind, Spelling, WritingSystem,
+    Script, ScriptKind, Spelling, Valency, WritingSystem,
 };
 
 /// The languages and lexicon the parser can draw on.
@@ -36,6 +36,7 @@ impl Catalog {
                     upos: Some(word.upos),
                     spellings: Vec::new(),
                     inflections: Vec::new(),
+                    ..Lexeme::default()
                 });
                 // A sentence's first capital is spelling, not morphology: a
                 // lexicon records the word as it is written inside a sentence,
@@ -57,6 +58,44 @@ impl Catalog {
                     }
                 }
             }
+        }
+        // What each verb governs, where the treebank shows it: an object
+        // settles transitivity, and a verb seen several times without one is
+        // taken to be intransitive. One sentence is never enough to say.
+        let mut governs: std::collections::BTreeMap<String, (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for analysis in analyses {
+            for word in &analysis.words {
+                if word.upos == uast_core::UPos::Verb
+                    && let Some(lemma) = &word.lemma
+                {
+                    governs.entry(lemma.clone()).or_default().0 += 1;
+                }
+                // An object belongs to the verb that governs it, not to its
+                // own lemma: "saw him" says *see* is transitive.
+                if word.relation.relation == uast_core::UniversalRelation::Obj
+                    && let Some(head) = word.head
+                    && let Some(lemma) = analysis
+                        .words
+                        .get(head)
+                        .and_then(|head| head.lemma.as_ref())
+                {
+                    governs.entry(lemma.clone()).or_default().1 += 1;
+                }
+            }
+        }
+        for entry in lexicon.values_mut() {
+            if entry.upos != Some(uast_core::UPos::Verb) {
+                continue;
+            }
+            let (uses, objects) = governs.get(&entry.headword).copied().unwrap_or((0, 0));
+            entry.valency = if objects > 0 {
+                Valency::Transitive
+            } else if uses >= 3 {
+                Valency::Intransitive
+            } else {
+                Valency::Unknown
+            };
         }
         Self {
             languages: Vec::new(),
@@ -393,6 +432,7 @@ fn lexeme(
         upos: None,
         spellings,
         inflections,
+        ..Lexeme::default()
     }
 }
 
@@ -409,9 +449,62 @@ fn uncapitalized(text: &str) -> String {
 mod tests {
     use super::Catalog;
     use uast_core::{
-        CharacterCategory, Component, ComponentRole, LanguageFamily, LanguageTag, ScriptKind,
-        WritingSystem,
+        CharacterCategory, Component, ComponentRole, DependencyAnalysis, LanguageFamily,
+        LanguageTag, ScriptKind, Valency, WritingSystem,
     };
+
+    #[test]
+    fn a_learned_lexicon_knows_which_verbs_take_an_object() {
+        let mut analyses = Vec::new();
+        for _ in 0..3 {
+            analyses.push(
+                DependencyAnalysis::from_conllu(
+                    "1\tI\tI\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+                     2\tsaw\tsee\tVERB\t_\tTense=Past\t0\troot\t_\t_\n\
+                     3\thim\the\tPRON\t_\t_\t2\tobj\t_\t_\n",
+                )
+                .expect("a well-formed analysis"),
+            );
+            analyses.push(
+                DependencyAnalysis::from_conllu(
+                    "1\tI\tI\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+                     2\tsat\tsit\tVERB\t_\tTense=Past\t0\troot\t_\t_\n",
+                )
+                .expect("a well-formed analysis"),
+            );
+        }
+        analyses.push(
+            DependencyAnalysis::from_conllu(
+                "1\tI\tI\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+                 2\tknow\tknow\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n",
+            )
+            .expect("a well-formed analysis"),
+        );
+
+        let catalog = Catalog::learned(&analyses, &"en".parse::<LanguageTag>().expect("a tag"));
+        let valency = |headword: &str| {
+            catalog
+                .lexicon
+                .iter()
+                .find(|entry| entry.headword == headword)
+                .map(|entry| entry.valency)
+        };
+        assert_eq!(
+            valency("see"),
+            Some(Valency::Transitive),
+            "an object was seen"
+        );
+        assert_eq!(
+            valency("sit"),
+            Some(Valency::Intransitive),
+            "three uses, no object"
+        );
+        assert_eq!(
+            valency("know"),
+            Some(Valency::Unknown),
+            "one use says nothing"
+        );
+    }
 
     #[test]
     fn builtin_catalog_spans_families_and_dialects() {

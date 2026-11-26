@@ -574,6 +574,7 @@ mod tests {
                 upos: None,
                 spellings: Vec::new(),
                 inflections: Vec::new(),
+                ..Lexeme::default()
             }],
         };
 

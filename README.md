@@ -435,7 +435,9 @@ moves features both ways (a determiner takes its noun's gender, a predicate
 adjective its subject's); `case` assigns a case from the relation; `SuffixRule`s
 write words no lexicon lists, including replacing endings (*city* → *cities*,
 *luz* → *luces*). Three genders and four cases are data: see
-`LanguageProfile::german()`.
+`LanguageProfile::german()`. An entry can also say what it governs: `Valency`
+is how *comprar* and *cantar* differ, which is what a reader needs to tell
+*la casa que compró* from *el hombre que canta*.
 3. **Spelling.** `Realizer` orders, inflects, fuses (*de el* is *del*, *da me
 lo* is *dámelo*), spaces, capitalizes, and records the span of every word and
 the token of every word run.
@@ -653,9 +655,10 @@ not know rather than by waiting for a new release.
   verb-second clause with its subject after the verb. Two limits show in the
   numbers above: the shipped order table ranks relations by judgement (a
   learned one does better), and a relative clause whose subject is dropped is
-  read with the marker as subject unless the verb is first or second person --
-  *la casa que compré* reads, but at third person *que compró* is ambiguous
-  without knowing the verb is transitive.
+  read with the marker as subject unless the lexicon says the verb takes an
+  object (*la casa que compró*) or its person rules the marker out
+  (*la casa que compré*), and a verb whose valency nobody recorded is taken at
+  its word rather than guessed at.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.

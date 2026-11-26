@@ -339,6 +339,7 @@ mod tests {
                     dialect: None,
                 })
                 .collect(),
+            ..Lexeme::default()
         }
     }
 
