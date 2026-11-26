@@ -1,6 +1,6 @@
 use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span};
 
-use crate::{Catalog, LanguageProfile, Realized};
+use crate::{Catalog, LanguageProfile, Orthography, Realized};
 
 /// Writes a dependency tree out as text: the analysis-to-text direction of
 /// [`DiscourseParser`](crate::DiscourseParser)'s text-to-analysis one.
@@ -13,7 +13,9 @@ use crate::{Catalog, LanguageProfile, Realized};
 /// 2. **Morphology.** Each word's form is selected from its lemma's paradigm
 ///    by the features it carries, plus those of the head it agrees with, so
 ///    *blanco* is written *blanca* because *casa* is feminine.
-/// 3. **Orthography.** The words are spaced and the sentence is capitalized.
+/// 3. **Orthography.** The words are spaced and the sentence capitalized, as
+///    the profile says: apart and with a capital in a cased script, run
+///    together and with no capital in one that has none.
 ///
 /// A word the lexicon does not have, or a feature bundle its paradigm does not
 /// carry, is an error naming the word: a realizer that invented a form would
@@ -94,12 +96,15 @@ impl<'a> Realizer<'a> {
             };
             // The sentence's capital goes on the first *token*, once it is
             // known: a fused run is one token, and its first word may not be
-            // the one that opens it ("da me lo" is "dámelo").
-            if at == 0 {
+            // the one that opens it ("da me lo" is "dámelo"). A script without
+            // case has no capital to put there.
+            if at == 0 && profile.orthography.cased {
                 token = capitalized(&token);
             }
-
-            previous = write(&mut text, &token, previous);
+            // `write` puts a space between tokens only where the language puts
+            // one, so a language that writes its words together writes this
+            // token against the last without the words changing at all.
+            previous = write(&mut text, &token, previous, profile.orthography);
             let end = text.len() as u64;
             // A fused run's words are written as their token, so they share
             // its span rather than each claiming bytes of it.
@@ -245,6 +250,8 @@ impl<'a> Realizer<'a> {
 /// Gives each word the case its relation asks for, unless it already has one.
 fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
     for word in &mut analysis.words {
+        // A word that carries a case of its own keeps it: an analysis written
+        // out by hand says more than a relation does.
         if word
             .features
             .iter()
@@ -278,13 +285,21 @@ enum Edge {
     Connector,
 }
 
-fn write(text: &mut String, piece: &str, previous: Edge) -> Edge {
+fn write(text: &mut String, piece: &str, previous: Edge, orthography: Orthography) -> Edge {
+    let space = |text: &mut String| {
+        if orthography.separates() {
+            text.push(' ');
+        }
+    };
     let connects = matches!(piece, "-" | "/");
     let attaches = matches!(
         piece,
-        ")" | "]" | "," | "." | ";" | ":" | "!" | "?" | "»" | "%"
+        ")" | "]" | "," | "." | ";" | ":" | "!" | "?" | "»" | "%" | "。" | "、" | "）" | "」"
     );
-    let opens = matches!(piece, "(" | "[" | "¿" | "¡" | "«" | "\"" | "'");
+    let opens = matches!(
+        piece,
+        "(" | "[" | "¿" | "¡" | "«" | "\"" | "'" | "（" | "「"
+    );
     if connects {
         text.push_str(piece);
         return Edge::Connector;
@@ -295,13 +310,13 @@ fn write(text: &mut String, piece: &str, previous: Edge) -> Edge {
     }
     if opens {
         if !matches!(previous, Edge::Start | Edge::Opener) {
-            text.push(' ');
+            space(text);
         }
         text.push_str(piece);
         return Edge::Opener;
     }
     if !matches!(previous, Edge::Start | Edge::Opener | Edge::Connector) {
-        text.push(' ');
+        space(text);
     }
     text.push_str(piece);
     Edge::Word

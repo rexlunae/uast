@@ -1,6 +1,7 @@
 use uast_core::{Inflection, Lexeme, Spelling, UPos, Valency};
 
 use crate::Catalog;
+use crate::catalog::language_record;
 
 /// One entry, with the forms and features that realize it.
 fn entry(upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
@@ -65,7 +66,7 @@ impl Catalog {
     /// ```
     pub fn seed_english() -> Self {
         Self {
-            languages: Vec::new(),
+            languages: vec![language_record("en").expect("a recorded language")],
             lexicon: vec![
                 entry(
                     UPos::Det,
@@ -124,6 +125,75 @@ impl Catalog {
         }
     }
 
+    /// The Japanese seed: the particles, the copula and the words the
+    /// documentation's sentence uses, written for this repository and so under
+    /// its licence.
+    ///
+    /// Japanese is the case a seed has to work hardest for. It is written
+    /// without spaces, so a piece is not yet a word; 活火山である is one piece
+    /// holding three; and its clauses are read from particles rather than from
+    /// order. The entries here are the ones those facts need: the particles, so
+    /// a reader can see what a phrase is; である, so the verb that ends the
+    /// clause is known; and the nouns of 富士山は日本の活火山である。
+    ///
+    /// The treebank route is Universal Dependencies Japanese-GSD
+    /// (<https://github.com/UniversalDependencies/UD_Japanese-GSD>), which is
+    /// licensed CC BY-SA 4.0: a lexicon learned from it carries that licence,
+    /// where this seed carries this repository's.
+    ///
+    /// ```
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let japanese = Catalog::seed_japanese();
+    /// assert!(japanese.lexicon.iter().any(|entry| entry.headword == "富士山"));
+    /// ```
+    pub fn seed_japanese() -> Self {
+        let ja = "ja";
+        Self {
+            languages: vec![language_record("ja").expect("a recorded language")],
+            lexicon: vec![
+                entry_in(ja, UPos::Propn, "富士山", &[("富士山", &[])]),
+                entry_in(ja, UPos::Propn, "日本", &[("日本", &[])]),
+                entry_in(ja, UPos::Noun, "活火山", &[("活火山", &[])]),
+                entry_in(ja, UPos::Noun, "火山", &[("火山", &[])]),
+                entry_in(ja, UPos::Noun, "山体", &[("山体", &[])]),
+                entry_in(ja, UPos::Noun, "山", &[("山", &[])]),
+                entry_in(ja, UPos::Noun, "体", &[("体", &[])]),
+                entry_in(ja, UPos::Noun, "標高", &[("標高", &[])]),
+                entry_in(ja, UPos::Noun, "最高", &[("最高", &[])]),
+                entry_in(ja, UPos::Noun, "地点", &[("地点", &[])]),
+                entry_in(ja, UPos::Propn, "剣が峰", &[("剣が峰", &[])]),
+                entry_in(ja, UPos::Noun, "県", &[("県", &[])]),
+                entry_in(ja, UPos::Propn, "山梨県", &[("山梨県", &[])]),
+                entry_in(ja, UPos::Propn, "静岡県", &[("静岡県", &[])]),
+                // The copula writes itself as だ, and as で when it carries on:
+                // である is で + ある. In a Universal Dependencies tree of
+                // Japanese だ is the lexical *ある* carrying on the predicate
+                // nominal, so it is a verb; で is the copula's auxiliary form,
+                // and the one relation `cop` names.
+                entry_in(
+                    ja,
+                    UPos::Verb,
+                    "だ",
+                    &[
+                        ("だ", &["Tense=Pres"]),
+                        ("で", &["Tense=Pres", "VerbForm=Ger"]),
+                    ],
+                ),
+                entry_in(ja, UPos::Aux, "ある", &[("ある", &["Tense=Pres"])]),
+                entry_in(ja, UPos::Verb, "ある", &[("ある", &["Tense=Pres"])]),
+                entry_in(ja, UPos::Verb, "跨る", &[("跨る", &["Tense=Pres"])]),
+                entry_in(ja, UPos::Adp, "は", &[("は", &["Prominence=Top"])]),
+                entry_in(ja, UPos::Adp, "が", &[("が", &["Case=Nom"])]),
+                entry_in(ja, UPos::Adp, "を", &[("を", &["Case=Acc"])]),
+                entry_in(ja, UPos::Adp, "に", &[("に", &["Case=Dat"])]),
+                entry_in(ja, UPos::Adp, "の", &[("の", &["Case=Gen"])]),
+                entry_in(ja, UPos::Cconj, "と", &[("と", &["Case=Com"])]),
+                entry_in(ja, UPos::Adp, "へ", &[("へ", &["Case=All"])]),
+            ],
+        }
+    }
+
     /// The Spanish seed, for the same sentences.
     ///
     /// ```
@@ -135,7 +205,7 @@ impl Catalog {
     pub fn seed_spanish() -> Self {
         let es = "es";
         Self {
-            languages: Vec::new(),
+            languages: vec![language_record(es).expect("a recorded language")],
             lexicon: vec![
                 entry_in(
                     es,

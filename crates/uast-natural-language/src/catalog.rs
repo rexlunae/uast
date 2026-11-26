@@ -3,8 +3,8 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use uast_core::{
     Character, CharacterCategory, Component, ComponentRole, DependencyAnalysis, Dialect,
-    GrammaticalCategory, Inflection, Language, LanguageFamily, LanguageTag, Lexeme, LexemeMatch,
-    Script, ScriptKind, Spelling, Valency, WritingSystem,
+    GrammaticalCategory, Inflection, Language, LanguageError, LanguageFamily, LanguageTag, Lexeme,
+    LexemeMatch, Script, ScriptKind, Spelling, Valency, WritingSystem,
 };
 
 /// The languages and lexicon the parser can draw on.
@@ -101,6 +101,55 @@ impl Catalog {
             languages: Vec::new(),
             lexicon: lexicon.into_values().collect(),
         }
+    }
+
+    /// The same lexicon, with a record of each language its entries are in --
+    /// at least the code and the family -- so that the catalog can name what
+    /// it knows. A language whose family the record cannot settle is left
+    /// unnamed rather than guessed at.
+    ///
+    /// This is what a seed needs as much as a learned lexicon does: a catalog
+    /// of `es` words that carries no record of `es` cannot say that a Spanish
+    /// sentence is Spanish, and `parse_detected_with` answers `und` for a
+    /// sentence made entirely of its own lexicon.
+    pub fn with_languages(mut self) -> Self {
+        let mut named: Vec<Language> = Vec::new();
+        for lexeme in &self.lexicon {
+            let tag = &lexeme.language;
+            let known = self.languages.iter().chain(&named).any(|language| {
+                !language.code.is_undetermined() && language.code.is_compatible_with(tag)
+            });
+            if tag.is_undetermined() || known {
+                continue;
+            }
+            if let Some(record) = language_record(tag.as_str()) {
+                named.push(record);
+            }
+        }
+        self.languages.extend(named);
+        self
+    }
+
+    /// The catalog as JSON, the format `examples/build_lexicon` writes: a
+    /// lexicon built once is a file, and this is the file's text.
+    pub fn to_json(&self) -> Result<String, LanguageError> {
+        serde_json::to_string(self)
+            .map_err(|error| LanguageError::new(format!("the catalog cannot be written: {error}")))
+    }
+
+    /// A catalog read from JSON: what `examples/build_lexicon` wrote, opened by
+    /// the crate that wrote it.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let text = std::fs::read_to_string("lexicon.json").expect("the file");
+    /// let catalog = Catalog::from_json(&text).expect("a catalog");
+    /// assert!(!catalog.lexicon.is_empty());
+    /// ```
+    pub fn from_json(text: &str) -> Result<Self, LanguageError> {
+        serde_json::from_str(text)
+            .map_err(|error| LanguageError::new(format!("the catalog cannot be read: {error}")))
     }
 
     /// The built-in catalog: several families and languages with their
@@ -358,6 +407,61 @@ impl Catalog {
             .find_map(|lexeme| lexeme.match_word(word))
     }
 
+    /// The lexicon's words inside `token`, read as `language` writes them: a
+    /// word the lexicon lists, followed only by particles and other entries
+    /// the lexicon also lists.
+    ///
+    /// This is how a sentence in a language written without spaces between
+    /// words is recognized from a lexicon: 富士山は is the entry 富士山 and the
+    /// particle は, and neither of them is a token. The reading must end at the
+    /// end of the token, so 山 inside 富士山 is not the entry 山 followed by an
+    /// unknown 富士 -- a word is a word when what follows it is words too.
+    ///
+    /// Returns how many lexicon entries the token was read as, or `None` when
+    /// it cannot be read that way.
+    pub fn words_in(&self, token: &str, language: &LanguageTag) -> Option<usize> {
+        let forms: Vec<&str> = self
+            .lexicon
+            .iter()
+            .filter(|entry| entry.language == *language)
+            .flat_map(|entry| {
+                std::iter::once(entry.headword.as_str())
+                    .chain(entry.inflections.iter().map(|form| form.form.as_str()))
+                    .chain(
+                        entry
+                            .spellings
+                            .iter()
+                            .map(|spelling| spelling.form.as_str()),
+                    )
+            })
+            .filter(|form| !form.is_empty())
+            .collect();
+        // The fewest entries the token can be read as, from its end: a word
+        // that is longer is preferred, as Japanese words are.
+        let mut best: Vec<Option<usize>> = vec![None; token.len() + 1];
+        best[0] = Some(0);
+        for at in 0..token.len() {
+            let Some(count) = best[at] else {
+                continue;
+            };
+            // A form is matched at a character boundary only: a byte inside a
+            // character is not where a Japanese word starts.
+            if !token.is_char_boundary(at) {
+                continue;
+            }
+            for form in &forms {
+                if token[at..].starts_with(form) {
+                    let end = at + form.len();
+                    if best[end].is_none_or(|seen| seen > count + 1) {
+                        best[end] = Some(count + 1);
+                    }
+                }
+            }
+        }
+        let count = best[token.len()]?;
+        Some(count)
+    }
+
     /// Finds the language recorded under `code`.
     pub fn language(&self, code: &LanguageTag) -> Option<&Language> {
         self.languages
@@ -437,6 +541,21 @@ fn lexeme(
 }
 
 /// `text` with its first letter in lower case, for a lexicon's citation form.
+/// The record of the language `code` names, without scripts or dialects: the
+/// family its lexicon's words belong to, and nothing claimed beyond it. It is
+/// taken from the built-in catalog, which already records the families and
+/// scripts of the languages this crate reads, so a seed and the built-in
+/// catalog never disagree about a language.
+pub(crate) fn language_record(code: &str) -> Option<Language> {
+    let tag = code.parse::<LanguageTag>().ok()?;
+    let mut record = Catalog::builtin().language(&tag)?.clone();
+    // A seed's record is the family and the dialects, nothing invented: script
+    // inventories belong to a catalog that means to classify characters, and a
+    // seed is about words.
+    record.scripts = Vec::new();
+    Some(record)
+}
+
 fn uncapitalized(text: &str) -> String {
     let mut characters = text.chars();
     match characters.next() {

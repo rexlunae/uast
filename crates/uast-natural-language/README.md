@@ -17,6 +17,13 @@ workspace, in two forms:
   written in, down from a family to a language and a dialect. The result is a
   `uast_core::NaturalLanguageAnalysis`, an annotation layer rather than a
   tree.
+- `Translator` moves a `DependencyAnalysis` from one language to another --
+  substituting lemmas through a phrase table, spelling numbers the target's
+  way -- and every hop is a tree, so a chain of hops is trees all the way.
+- `JapaneseMorphology` reads a language written without spaces the way its
+  words are written: a lattice over the segmenter's pieces, so a listed
+  compound is one word (山体, not 山 + 体) and a word's morphemes are recorded
+  (である is で + ある).
 
 `DiscourseParser::parse_detected` joins the two: it names the language the
 analysis decides on, and `und` when the analysis is not decided.
@@ -77,6 +84,34 @@ for the round trip, and `cargo run --example measure_treebank -- <file>.conllu
 `parse_detected_with` does the same against a `Catalog` of your own, and
 `parse_detected_embedding` and `parse_detected_with_embedding` also read the
 parts of the text written in another language, each into a subtree of its own.
+The seed catalogs (`Catalog::seed_english()`, `seed_spanish()`,
+`seed_japanese()`) carry a record of their own language, so each detects a
+sentence made of its words; a lexicon built once is a file, and
+`Catalog::to_json` and `Catalog::from_json` are its write and read sides.
+
+## Japanese
+
+Japanese is written without spaces, marks each phrase with a particle and puts
+the verb last, and the crate states each of those as a fact about the language
+rather than a constant of the reader or the writer:
+
+- `LanguageProfile::japanese()` carries the order table, the particles as
+  `CaseMarking`, no agreement, no articles and no relative pronoun, and an
+  `Orthography` with no spaces and no case. `Chunker::analyse_with` reads a
+  verb-final clause with a `Morphology`, and `ClauseOrder::of` selects the
+  reader from the profile, so every other language still reads positionally.
+- `JapaneseMorphology::new(&catalog, &profile.case_marking)` reads the
+  segmenter's pieces through the lexicon: the longest listed word wins, so
+  山体 is one noun where ICU gave 山 and 体, and a word's morphemes are kept --
+  活火山である's are the noun 活火山, the copula で and its auxiliary ある.
+- The realizer writes words together and without a capital where the profile
+  says so, so a sentence read and written again is the sentence:
+  `富士山は日本の活火山である。`.
+
+`NumberFormat` and `Number` carry a number across a hop by its value and not
+its spelling: `3775.56` is `3775,56` in Spanish, and the source's value comes
+back exactly. `Translator::translate` makes that hop over trees, so a chain of
+hops -- Japanese into Spanish, Spanish into English -- is trees all the way.
 
 ## What the discourse tree holds
 

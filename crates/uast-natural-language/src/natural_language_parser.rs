@@ -47,7 +47,29 @@ impl NaturalLanguageParser {
                 continue;
             };
 
-            add_vote(&mut language_votes, &lexeme.language, index);
+            add_vote(&mut language_votes, &lexeme.language, index, 1);
+        }
+
+        // A language written without spaces between words marks a phrase's
+        // role with a particle that is written against the word: 富士山は is
+        // the noun and the topic, and no token of it is the lexicon's word.
+        // A catalog that records which of its languages are written that way
+        // finds the words inside the longer token instead.
+        let unspaced: Vec<&LanguageTag> = catalog
+            .languages
+            .iter()
+            .filter(|language| writes_words_together(language))
+            .map(|language| &language.code)
+            .collect();
+        for (index, occurrence) in words.iter().enumerate() {
+            if occurrence.lexeme.is_some() {
+                continue;
+            }
+            for tag in &unspaced {
+                if let Some(matches) = catalog.words_in(&occurrence.word, tag) {
+                    add_vote(&mut language_votes, tag, index, matches);
+                }
+            }
         }
 
         let hypotheses = rank_hypotheses(catalog, &words, &language_votes);
@@ -407,7 +429,7 @@ fn resolved_path(
             continue;
         }
         if let Some(dialect) = &lexeme.dialect {
-            add_vote(&mut dialect_votes, dialect, index);
+            add_vote(&mut dialect_votes, dialect, index, 1);
         }
     }
     LanguagePath {
@@ -422,11 +444,32 @@ fn add_vote<'a>(
     votes: &mut Vec<(&'a LanguageTag, usize, usize)>,
     tag: &'a LanguageTag,
     index: usize,
+    count: usize,
 ) {
     match votes.iter_mut().find(|(candidate, _, _)| *candidate == tag) {
-        Some(entry) => entry.1 += 1,
-        None => votes.push((tag, 1, index)),
+        Some(entry) => entry.1 += count,
+        None => votes.push((tag, count, index)),
     }
+}
+
+/// Whether `language` writes its words together, with no space between one and
+/// the next: its scripts include one that is written without word spaces, such
+/// as Han, Hiragana or Thai. It is the same fact a profile states as
+/// [`Spacing::None`](crate::Spacing), read here from the record a catalog
+/// already carries.
+fn writes_words_together(language: &uast_core::Language) -> bool {
+    language.scripts.iter().any(|script| {
+        matches!(
+            script.system,
+            WritingSystem::Han
+                | WritingSystem::Hiragana
+                | WritingSystem::Katakana
+                | WritingSystem::Thai
+                | WritingSystem::Lao
+                | WritingSystem::Khmer
+                | WritingSystem::Myanmar
+        )
+    })
 }
 
 /// Picks the most-voted tag, breaking ties by the earliest occurrence.

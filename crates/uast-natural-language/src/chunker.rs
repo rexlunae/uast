@@ -1,8 +1,9 @@
 use uast_core::{
-    DependencyAnalysis, Feature, LanguageError, LanguageTag, MultiwordToken, NodeType, Span,
-    SyntacticWord, TokenKind, UPos, UniversalRelation,
+    DependencyAnalysis, Feature, LanguageError, LanguageTag, Morpheme, MultiwordToken, NodeType,
+    Span, SyntacticWord, TokenKind, UPos, UniversalRelation,
 };
 
+use crate::{CaseMarker, CaseMarking, Morphology, Piece, WordUnits};
 use crate::{Catalog, DiscourseParser, LanguageProfile};
 
 /// Reads one sentence into a shallow dependency analysis.
@@ -22,6 +23,46 @@ pub struct Chunker<'a> {
     profile: &'a LanguageProfile,
 }
 
+/// The shape a clause has, which decides how a reader finds its roles.
+///
+/// A reader that walked a sentence as subject, then verb, then object was
+/// reading English's shape into every language. Japanese puts its verb last
+/// and marks each phrase's role with a particle, so the sentence stops at its
+/// second word under that reader -- the clause's *shape* is a fact about the
+/// language, beside its order table, not a property of the reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClauseOrder {
+    /// The subject first, then the verb or copula, then what it asks for:
+    /// English, Spanish and German. Roles come from place, with the markers
+    /// where a language writes any.
+    SubjectFirst,
+    /// Every phrase before the verb, which is last; roles come from the
+    /// particles that follow each phrase: Japanese.
+    VerbLast,
+}
+
+impl ClauseOrder {
+    /// The shape a language's clauses have. A language's order table says
+    /// where its words stand; this says how its clauses are read, and the two
+    /// are one fact: a verb-final language names its dependents *before* and
+    /// its own predicate's parts *after* precisely because its phrases all
+    /// come first.
+    ///
+    /// Every language but Japanese reads as it always did. Japanese is the
+    /// one whose phrases are marked by particles and whose predicate is last,
+    /// and it is named here rather than inferred: a hand-written table and a
+    /// learned one both put a verb last, but a learned table says nothing
+    /// about how a reader should find the verb, so the shape is stated where
+    /// the language is stated.
+    pub fn of(profile: &LanguageProfile) -> Self {
+        if profile.case_marking.marks() {
+            Self::VerbLast
+        } else {
+            Self::SubjectFirst
+        }
+    }
+}
+
 /// One word of the sentence, as the lexicon describes it.
 struct Word {
     form: String,
@@ -30,6 +71,26 @@ struct Word {
     features: Vec<Feature>,
     /// The bytes it covers, when it is a whole token.
     span: Option<Span>,
+    /// The morphemes a morphological layer read it as, when there was one.
+    morphemes: Vec<Morpheme>,
+}
+
+/// One phrase of a verb-final clause: its head noun, and the particle that
+/// follows it, if one does.
+struct Phrase {
+    noun: usize,
+    /// The particle that follows it, if one does: where it is, and what it
+    /// says.
+    marker: Option<(usize, CaseMarker)>,
+}
+
+/// What a particle says a phrase is, when the particle names a relation: が is
+/// the subject, を the object, に the dative, の the possessor, と what is
+/// coordinated with it.
+fn phrase_role(marker: &CaseMarker) -> Option<UniversalRelation> {
+    marker
+        .relation
+        .filter(|relation| !matches!(relation, UniversalRelation::Conj | UniversalRelation::Nmod))
 }
 
 impl<'a> Chunker<'a> {
@@ -92,6 +153,70 @@ impl<'a> Chunker<'a> {
 
         let (words, multiword_tokens) = self.words(&tokens, language)?;
         self.read(words, multiword_tokens, punctuation, language)
+    }
+
+    /// `text` read as `language` with a morphological layer: the pieces are
+    /// words once `morphology` has read them, and every word carries the
+    /// morphemes it was read from.
+    ///
+    /// This is the reader for a language written without spaces between words
+    /// and marking its clauses with particles -- Japanese. The layer settles
+    /// what a word is and what it is made of; the profile settles where it
+    /// stands and what marks it; and the clause shape [`ClauseOrder::of`] reads
+    /// from the profile decides which reader runs. English, Spanish and German
+    /// read exactly as they did.
+    pub fn analyse_with(
+        &self,
+        text: &str,
+        language: &LanguageTag,
+        morphology: &dyn Morphology,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let tree = DiscourseParser::parse(text, language)
+            .map_err(|error| LanguageError::new(format!("the text cannot be read: {error}")))?;
+        let sentence = tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| tree.node(id).node_type == NodeType::SENTENCE)
+            .ok_or_else(|| LanguageError::new("the text holds no sentence to read"))?;
+        let mut tokens: Vec<Span> = tree
+            .subtree_ids(sentence)
+            .into_iter()
+            .filter(|&id| tree.node(id).node_type == NodeType::TOKEN)
+            .map(|id| tree.node(id).span)
+            .filter(|span| {
+                TokenKind::of_text(&text[span.start as usize..span.end as usize])
+                    != TokenKind::Whitespace
+            })
+            .collect();
+
+        // Punctuation goes after the clause and hangs from its root.
+        let mut punctuation = Vec::new();
+        while let Some(span) = tokens.last() {
+            let piece = &text[span.start as usize..span.end as usize];
+            if TokenKind::of_text(piece) != TokenKind::Symbol {
+                break;
+            }
+            punctuation.push((piece.to_string(), *span));
+            tokens.pop();
+        }
+        punctuation.reverse();
+
+        let pieces: Vec<Piece> = tokens
+            .iter()
+            .map(|span| Piece {
+                text: text[span.start as usize..span.end as usize].to_string(),
+                span: *span,
+            })
+            .collect();
+        let mut words = Vec::new();
+        for units in morphology.words(&pieces) {
+            words.push(self.morphemic_word(&units, morphology, language)?);
+        }
+
+        match ClauseOrder::of(self.profile) {
+            ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language),
+            ClauseOrder::SubjectFirst => self.read(words, Vec::new(), punctuation, language),
+        }
     }
 
     /// The lexicon's reading of each token, or the first one it does not have.
@@ -165,6 +290,44 @@ impl<'a> Chunker<'a> {
             upos,
             features: matched.features,
             span,
+            morphemes: Vec::new(),
+        })
+    }
+
+    /// A word a morphological layer read: its lemma and class come from the
+    /// layer, its features from the lexicon entry its stem matches, and its
+    /// morphemes are kept, so the analysis says how the word was built rather
+    /// than only what it is.
+    fn morphemic_word(
+        &self,
+        units: &WordUnits,
+        morphology: &dyn Morphology,
+        language: &LanguageTag,
+    ) -> Result<Word, LanguageError> {
+        let lemma = morphology.lemma(units);
+        let matched = self
+            .catalog
+            .lexicon
+            .iter()
+            .filter(|entry| entry.language == *language)
+            .find_map(|entry| entry.match_word(&lemma).map(|matched| (entry, matched)));
+        let Some((lexeme, matched)) = matched else {
+            return Err(LanguageError::new(format!(
+                "the lexicon has no {lemma:?} in {language}, so {units:?} cannot be read"
+            )));
+        };
+        let upos = lexeme.upos.ok_or_else(|| {
+            LanguageError::new(format!(
+                "the lexicon does not say what part of speech {lemma:?} is"
+            ))
+        })?;
+        Ok(Word {
+            form: units.form.clone(),
+            lemma,
+            upos,
+            features: matched.features,
+            span: Some(units.span),
+            morphemes: units.morphemes.clone(),
         })
     }
 
@@ -501,12 +664,22 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, relative, noun, UniversalRelation::Acl);
                 continue;
             }
-            // Coordination: "the cat and the dog".
+            // Coordination: "the cat and the dog". In a language that marks
+            // with particles, the marker before the second noun is written
+            // before it and belongs to it -- 山梨県 + と + 静岡県 -- while the
+            // marker after that noun is the second noun's own: 静岡県 + に.
             if words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
                 let conjunction = *at;
                 *at += 1;
                 let other = self.noun_phrase(words, nodes, at, language)?;
                 self.attach(nodes, conjunction, other, UniversalRelation::Cc);
+                // 静岡県に: the particle right after the second noun marks that
+                // noun, not the phrase the two make.
+                let next = *at;
+                if words.get(next).is_some_and(|word| word.upos == UPos::Adp) {
+                    self.attach(nodes, next, other, UniversalRelation::Case);
+                    *at += 1;
+                }
                 self.attach(nodes, other, noun, UniversalRelation::Conj);
                 continue;
             }
@@ -536,7 +709,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
-                morphemes: Vec::new(),
+                morphemes: word.morphemes.clone(),
             })
             .collect();
 
@@ -551,6 +724,276 @@ impl<'a> Chunker<'a> {
             punctuation,
             multiword_tokens,
         )
+    }
+
+    /// A clause whose roles come from the particles and not from place: every
+    /// phrase before the predicate, which is last.
+    ///
+    /// Each phrase is a noun phrase followed by its marker -- 富士山は is a noun
+    /// and the topic は, which makes it the subject; 日本に is a noun and the
+    /// dative に, which makes it a place. A phrase marked by nothing is read by
+    /// its place, the way the positional reader reads English: the first is the
+    /// subject, the next a place, and then an object. The predicate comes last
+    /// and may be a copula -- である, だ -- with a noun before it, which is the
+    /// predicate nominal.
+    fn particle_clause(
+        &self,
+        words: Vec<Word>,
+        punctuation: Vec<(String, Span)>,
+        language: &LanguageTag,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let CaseMarking::Particles(markers) = &self.profile.case_marking else {
+            return Err(LanguageError::new(
+                "the profile marks no phrase with a particle, so a verb-final clause has no roles to read",
+            ));
+        };
+        let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+        let mut nodes: Vec<SyntacticWord> = words
+            .iter()
+            .map(|word| SyntacticWord {
+                form: word.form.clone(),
+                lemma: Some(word.lemma.clone()),
+                upos: word.upos,
+                xpos: None,
+                features: word.features.clone(),
+                head: None,
+                relation: "dep".parse().expect("a relation"),
+                span: word.span,
+                misc: None,
+                morphemes: word.morphemes.clone(),
+            })
+            .collect();
+
+        // The predicate is the last verb or copula; what follows it is a
+        // particle that continued it -- である is で + ある -- and what
+        // precedes it is the predicate's nominal when the predicate is a
+        // copula.
+        let predicate = words
+            .iter()
+            .rposition(|word| matches!(word.upos, UPos::Verb | UPos::Aux))
+            .ok_or_else(|| {
+                LanguageError::new(format!(
+                    "the clause ends at {:?} without a verb or a copula",
+                    words.last().map(|word| word.form.as_str()).unwrap_or("")
+                ))
+            })?;
+        // What the copula says of the subject: the noun nearest before the
+        // predicate, stepped back over the copula's own words -- である's で is
+        // a verb that is the copula and ある an auxiliary that carries it on,
+        // and だ is the copula itself.
+        let copular = |at: usize| {
+            words[at].upos == UPos::Aux
+                || words[at]
+                    .morphemes
+                    .iter()
+                    .any(|morpheme| morpheme.form == "だ")
+        };
+        let is_nominal = |at: usize| {
+            matches!(
+                words[at].upos,
+                UPos::Noun | UPos::Propn | UPos::Pron | UPos::Num | UPos::Adj
+            )
+        };
+        let mut predicate_start = predicate;
+        while predicate_start > 0 && copular(predicate_start - 1) {
+            predicate_start -= 1;
+        }
+        if predicate_start > 0 && is_nominal(predicate_start - 1) {
+            predicate_start -= 1;
+        }
+        let copula = predicate_start < predicate;
+        // A nominal is what a *copula* says of the subject: である's ある is one,
+        // and だ carries on its noun as a compound instead.
+        let nominal = (predicate_start < predicate && words[predicate].upos == UPos::Aux)
+            .then_some(predicate_start);
+        let content_end = predicate_start;
+
+        let mut phrases: Vec<Phrase> = Vec::new();
+        let mut at = 0;
+        while at < content_end {
+            if !self.starts_noun_phrase(&words, at) {
+                let found = format!("{:?} is a {:?}", words[at].form, words[at].upos);
+                return Err(LanguageError::new(format!(
+                    "a noun phrase was expected before the predicate, and {found}"
+                )));
+            }
+            let noun = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
+            let mut phrase = Phrase { noun, marker: None };
+            // A の glues its phrase to the noun that follows it: 日本の活火山 is
+            // one phrase, the possessor 日本 said as a `case` of 活火山. A と
+            // coordinates: 山梨県と静岡県 is one phrase too, and the second
+            // noun is the first's `conj`. Only `case` and `cc` glue -- は and
+            // が end a phrase -- and only when a noun follows them.
+            let glues = markers.iter().any(|marker| {
+                marker.particle == words.get(at).map(|word| word.form.as_str()).unwrap_or("")
+                    && matches!(marker.own, UniversalRelation::Case | UniversalRelation::Cc)
+            });
+            let mut glued = false;
+            if glues
+                && at < content_end
+                && let Some(marker) = markers
+                    .iter()
+                    .find(|marker| marker.particle == words[at].form)
+                && self.starts_noun_phrase(&words, at + 1)
+            {
+                let particle = at;
+                at += 1;
+                let head = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
+                self.attach(&mut nodes, particle, noun, marker.own);
+                let joined = match marker.own {
+                    UniversalRelation::Cc => UniversalRelation::Conj,
+                    _ => UniversalRelation::Nmod,
+                };
+                self.attach(&mut nodes, noun, head, joined);
+                glued = true;
+                phrase = Phrase {
+                    noun: head,
+                    marker: None,
+                };
+            }
+            if glued {
+                phrases.push(phrase);
+                continue;
+            }
+            let coordinates = at + 1 < content_end
+                && markers.iter().any(|marker| {
+                    marker.particle == words[at].form && marker.own == UniversalRelation::Cc
+                })
+                && self.starts_noun_phrase(&words, at + 1);
+            if coordinates {
+                // 山梨県と静岡県: the と is written before the second noun and
+                // belongs to it, and that noun is the first's `conj`.
+                let particle = at;
+                at += 1;
+                let second = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
+                self.attach(&mut nodes, particle, second, UniversalRelation::Cc);
+                self.attach(&mut nodes, second, noun, UniversalRelation::Conj);
+                phrases.push(Phrase { noun, marker: None });
+                continue;
+            }
+            if at < content_end
+                && let Some(marker) = markers
+                    .iter()
+                    .find(|marker| marker.particle == words[at].form)
+            {
+                phrase.marker = Some((at, marker.clone()));
+                at += 1;
+            }
+            phrases.push(phrase);
+        }
+
+        self.assign_phrases(&mut nodes, &phrases, predicate);
+        // A particle after the predicate carried it on -- である is で + ある --
+        // so it hangs from the predicate as `aux`, on its right.
+        for node in &mut nodes[predicate + 1..] {
+            node.head = Some(predicate);
+            node.relation = "aux".parse().expect("a relation");
+        }
+        nodes[predicate].head = None;
+        nodes[predicate].relation = "root".parse().expect("a relation");
+        // What the copula says of the subject hangs from it as `cop`, and the
+        // root is the predicate -- ある in である, だ in だ. What the predicate
+        // carries on besides its nominal -- である's で -- is its `compound`.
+        match nominal {
+            // である: the nominal is `cop` and the copula before the auxiliary
+            // is the predicate's `compound`.
+            Some(nominal) => {
+                self.attach(&mut nodes, nominal, predicate, UniversalRelation::Cop);
+                for carried in nominal + 1..predicate {
+                    self.attach(&mut nodes, carried, predicate, UniversalRelation::Compound);
+                }
+            }
+            // だ: its nominal is the predicate's `compound`.
+            None => {
+                for carried in predicate_start..predicate {
+                    self.attach(&mut nodes, carried, predicate, UniversalRelation::Compound);
+                }
+            }
+        }
+        // The copula before an auxiliary writes its carrying-on form: である's
+        // で is だ as a gerund.
+        if copula
+            && let Some(carried) = (predicate_start..predicate).find(|&at| {
+                nodes[at]
+                    .morphemes
+                    .iter()
+                    .any(|morpheme| morpheme.form == "だ")
+            })
+            && !nodes[carried]
+                .features
+                .iter()
+                .any(|feature| feature.name.as_str() == "VerbForm")
+        {
+            nodes[carried]
+                .features
+                .push("VerbForm=Ger".parse().expect("a UD feature"));
+        }
+
+        let words_len = words.len();
+        let root = predicate;
+        self.finish(
+            &forms,
+            words_len,
+            nodes,
+            words_len,
+            root,
+            punctuation,
+            Vec::new(),
+        )
+    }
+
+    /// Marks each phrase's head with the particle that follows it, and hangs
+    /// the phrase, and the particle, on the predicate.
+    ///
+    /// A marked phrase takes the role its particle names: が the subject, を the
+    /// object, に the dative. A phrase whose particle names no relation, or is
+    /// unmarked, takes the role its place gives it among such phrases -- the
+    /// subject first, then a place, then an object -- and a role already taken
+    /// falls back the same way. The topic は is not a role: it attaches as
+    /// `discourse`, so 富士山は is the topic and, by place, the subject.
+    fn assign_phrases(&self, nodes: &mut [SyntacticWord], phrases: &[Phrase], predicate: usize) {
+        let named: Vec<Option<UniversalRelation>> = phrases
+            .iter()
+            .map(|phrase| {
+                phrase
+                    .marker
+                    .as_ref()
+                    .and_then(|(_, marker)| phrase_role(marker))
+            })
+            .collect();
+        // A phrase a particle names keeps that name; the others are placed by
+        // their order among the phrases a particle does not name.
+        let mut by_place: Vec<UniversalRelation> = vec![UniversalRelation::Nsubj; phrases.len()];
+        let mut unplaced = 0;
+        for (index, role) in by_place.iter_mut().enumerate() {
+            *role = match named[index] {
+                Some(role) => role,
+                None => {
+                    let role = match unplaced {
+                        0 => UniversalRelation::Nsubj,
+                        1 => UniversalRelation::Obl,
+                        _ => UniversalRelation::Obj,
+                    };
+                    unplaced += 1;
+                    role
+                }
+            };
+        }
+        let mut taken: Vec<UniversalRelation> = Vec::new();
+        for (index, phrase) in phrases.iter().enumerate() {
+            let mut role = by_place[index];
+            while taken.contains(&role) {
+                role = match role {
+                    UniversalRelation::Nsubj | UniversalRelation::Iobj => UniversalRelation::Obl,
+                    _ => UniversalRelation::Obj,
+                };
+            }
+            taken.push(role);
+            self.attach(nodes, phrase.noun, predicate, role);
+            if let Some((particle, marker)) = &phrase.marker {
+                self.attach(nodes, *particle, phrase.noun, marker.own);
+            }
+        }
     }
 
     /// Everything after the clause: punctuation, and nothing else.
