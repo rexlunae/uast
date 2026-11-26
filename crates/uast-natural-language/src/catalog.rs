@@ -2,9 +2,9 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
-    Inflection, Language, LanguageFamily, LanguageTag, Lexeme, LexemeMatch, Script, ScriptKind,
-    Spelling, WritingSystem,
+    Character, CharacterCategory, Component, ComponentRole, DependencyAnalysis, Dialect,
+    GrammaticalCategory, Inflection, Language, LanguageFamily, LanguageTag, Lexeme, LexemeMatch,
+    Script, ScriptKind, Spelling, WritingSystem,
 };
 
 /// The languages and lexicon the parser can draw on.
@@ -15,6 +15,55 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// A generation lexicon learned from annotated sentences: every lemma with
+    /// the forms a treebank recorded for it, and the features they carried.
+    ///
+    /// This is how a realizer gets a lexicon for a language nobody wrote one
+    /// for: a treebank already lists each word's lemma, form and features, so
+    /// realizing its sentences needs nothing else. A form that is the lemma
+    /// with no features is the headword and need not be listed.
+    pub fn learned(analyses: &[DependencyAnalysis], language: &LanguageTag) -> Self {
+        let mut lexicon: std::collections::BTreeMap<String, Lexeme> =
+            std::collections::BTreeMap::new();
+        for analysis in analyses {
+            for (index, word) in analysis.words.iter().enumerate() {
+                let Some(lemma) = &word.lemma else {
+                    continue;
+                };
+                let entry = lexicon.entry(lemma.clone()).or_insert_with(|| Lexeme {
+                    headword: lemma.clone(),
+                    language: language.clone(),
+                    upos: Some(word.upos),
+                    spellings: Vec::new(),
+                    inflections: Vec::new(),
+                });
+                // A sentence's first capital is spelling, not morphology: a
+                // lexicon records the word as it is written inside a sentence,
+                // and the realizer puts the capital back when it needs one.
+                let mut form = word.form.clone();
+                if index == 0 && word.upos != uast_core::UPos::Propn {
+                    form = uncapitalized(&form);
+                }
+                if form != *lemma || !word.features.is_empty() {
+                    let inflection = Inflection {
+                        form,
+                        features: word.features.clone(),
+                        dialect: None,
+                    };
+                    if !entry.inflections.iter().any(|seen| {
+                        seen.form == inflection.form && seen.features == inflection.features
+                    }) {
+                        entry.inflections.push(inflection);
+                    }
+                }
+            }
+        }
+        Self {
+            languages: Vec::new(),
+            lexicon: lexicon.into_values().collect(),
+        }
+    }
+
     /// The built-in catalog: several families and languages with their
     /// dialects and script inventories, plus a small lexicon of spelling and
     /// grammatical variants. Built once and shared across calls.
@@ -341,8 +390,18 @@ fn lexeme(
         language: language
             .parse::<LanguageTag>()
             .expect("valid catalog language tag"),
+        upos: None,
         spellings,
         inflections,
+    }
+}
+
+/// `text` with its first letter in lower case, for a lexicon's citation form.
+fn uncapitalized(text: &str) -> String {
+    let mut characters = text.chars();
+    match characters.next() {
+        Some(first) => first.to_lowercase().collect::<String>() + characters.as_str(),
+        None => String::new(),
     }
 }
 

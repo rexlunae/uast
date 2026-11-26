@@ -1,4 +1,4 @@
-use uast_core::Span;
+use uast_core::{MultiwordToken, Span};
 
 /// Text a [`Realizer`](crate::Realizer) wrote, and where each word of it stands.
 ///
@@ -8,7 +8,12 @@ use uast_core::Span;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Realized {
     pub text: String,
+    /// The text each word is written as, in the order it was written. Words a
+    /// fusion wrote as one token share that token's span.
     pub spans: Vec<Span>,
+    /// The tokens that hold more than one word (*del* holds *de* and *el*),
+    /// by their place in the order written.
+    pub multiword_tokens: Vec<MultiwordToken>,
 }
 
 impl Realized {

@@ -51,7 +51,8 @@ pub use language::{
     LanguagePath, LanguageTag, Lexeme, LexemeMatch, Linearization, Morpheme, MorphemeKind,
     MultiwordToken, NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision,
     ProtocolStatus, RelationSubtype, Rule, Script, ScriptCode, ScriptKind, Side, SourceLanguage,
-    Spelling, SyntacticWord, UPos, UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
+    Spelling, SuffixRule, SyntacticWord, UPos, UniversalRelation, WireEncoding, WordOccurrence,
+    WritingSystem, inflect,
 };
 pub use line::Line;
 pub use machine::{

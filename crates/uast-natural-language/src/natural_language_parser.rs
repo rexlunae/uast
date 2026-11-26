@@ -743,18 +743,21 @@ mod tests {
                 Lexeme {
                     headword: "hello".to_string(),
                     language: "en".parse::<LanguageTag>().expect("valid language tag"),
+                    upos: None,
                     spellings: vec![],
                     inflections: vec![],
                 },
                 Lexeme {
                     headword: "hi".to_string(),
                     language: "en".parse::<LanguageTag>().expect("valid language tag"),
+                    upos: None,
                     spellings: vec![],
                     inflections: vec![],
                 },
                 Lexeme {
                     headword: "color".to_string(),
                     language: "en".parse::<LanguageTag>().expect("valid language tag"),
+                    upos: None,
                     spellings: vec![Spelling {
                         form: "colour".to_string(),
                         dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
@@ -764,6 +767,7 @@ mod tests {
                 Lexeme {
                     headword: "hogar".to_string(),
                     language: "es".parse::<LanguageTag>().expect("valid language tag"),
+                    upos: None,
                     spellings: vec![],
                     inflections: vec![Inflection::of(
                         "hogares",
@@ -813,6 +817,7 @@ mod tests {
             lexicon: vec![Lexeme {
                 headword: "kelvin".to_string(),
                 language: "en".parse::<LanguageTag>().expect("valid language tag"),
+                upos: None,
                 spellings: vec![],
                 inflections: vec![],
             }],
@@ -863,6 +868,7 @@ mod tests {
             lexicon: vec![Lexeme {
                 headword: "casa".to_string(),
                 language: "es".parse::<LanguageTag>().expect("valid language tag"),
+                upos: None,
                 spellings: vec![],
                 inflections: vec![],
             }],

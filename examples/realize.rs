@@ -10,8 +10,8 @@
 //! ```
 
 use uast_grammar::{
-    Catalog, DependencyAnalysis, Feature, Inflection, LanguageProfile, LanguageTag, Lexeme,
-    Realizer, SyntacticWord, UPos,
+    Catalog, Chunker, DependencyAnalysis, Feature, Inflection, LanguageProfile, LanguageTag,
+    Lexeme, Realizer, SyntacticWord, UPos,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -60,6 +60,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(&written.text[span.start as usize..span.end as usize], word);
     }
 
+    // 4. The loop closes: the chunker reads that sentence into the same tree,
+    //    and the realizer writes it again.
+    let read = Chunker::new(&spanish).analyse("La casa blanca es grande.", &tag("es"))?;
+    let written =
+        Realizer::new(&spanish).realize(&read, &tag("es"), &LanguageProfile::spanish())?;
+    assert_eq!(written.text, "La casa blanca es grande.");
+    println!("read ->  {}", written.text);
+
     // A word the lexicon cannot inflect is refused, not guessed: *casa* has no
     // masculine form.
     let mut broken = english_tree();
@@ -83,11 +91,12 @@ fn features(list: &[&str]) -> Vec<Feature> {
         .collect()
 }
 
-/// One lexicon entry, with the forms a generator may write it in.
-fn word(language: &str, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
+/// One lexicon entry: its part of speech, and the forms a generator may write.
+fn word(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
     Lexeme {
         headword: headword.to_string(),
         language: tag(language),
+        upos: Some(upos),
         spellings: Vec::new(),
         inflections: forms
             .iter()
@@ -109,6 +118,7 @@ fn spanish_lexicon() -> Catalog {
         lexicon: vec![
             word(
                 "es",
+                UPos::Det,
                 "el",
                 &[
                     ("el", &["Gender=Masc", "Number=Sing"]),
@@ -119,6 +129,7 @@ fn spanish_lexicon() -> Catalog {
             ),
             word(
                 "es",
+                UPos::Noun,
                 "casa",
                 &[
                     ("casa", &["Gender=Fem", "Number=Sing"]),
@@ -127,6 +138,7 @@ fn spanish_lexicon() -> Catalog {
             ),
             word(
                 "es",
+                UPos::Adj,
                 "blanco",
                 &[
                     ("blanco", &["Gender=Masc", "Number=Sing"]),
@@ -137,6 +149,7 @@ fn spanish_lexicon() -> Catalog {
             ),
             word(
                 "es",
+                UPos::Adj,
                 "grande",
                 &[
                     ("grande", &["Gender=Masc", "Number=Sing"]),
@@ -147,6 +160,7 @@ fn spanish_lexicon() -> Catalog {
             ),
             word(
                 "es",
+                UPos::Aux,
                 "ser",
                 &[
                     ("es", &["Number=Sing", "Person=3", "Tense=Pres"]),
@@ -163,18 +177,21 @@ fn english_lexicon() -> Catalog {
         lexicon: vec![
             word(
                 "en",
+                UPos::Det,
                 "the",
                 &[("the", &["Number=Sing"]), ("the", &["Number=Plur"])],
             ),
             word(
                 "en",
+                UPos::Noun,
                 "house",
                 &[("house", &["Number=Sing"]), ("houses", &["Number=Plur"])],
             ),
-            word("en", "white", &[("white", &["Number=Sing"])]),
-            word("en", "big", &[("big", &["Number=Sing"])]),
+            word("en", UPos::Adj, "white", &[("white", &["Number=Sing"])]),
+            word("en", UPos::Adj, "big", &[("big", &["Number=Sing"])]),
             word(
                 "en",
+                UPos::Aux,
                 "be",
                 &[
                     ("is", &["Number=Sing", "Person=3", "Tense=Pres"]),

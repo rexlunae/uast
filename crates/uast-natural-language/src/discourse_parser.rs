@@ -571,6 +571,7 @@ mod tests {
             lexicon: vec![Lexeme {
                 headword: "nuqneH".to_string(),
                 language: "tlh".parse::<LanguageTag>().expect("valid language tag"),
+                upos: None,
                 spellings: Vec::new(),
                 inflections: Vec::new(),
             }],

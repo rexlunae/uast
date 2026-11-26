@@ -1,4 +1,4 @@
-use super::{Feature, FeatureName, UniversalRelation};
+use super::{DependencyAnalysis, Feature, FeatureName, UPos, UniversalRelation};
 use crate::DependencyRelation;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,13 @@ pub struct Agreement {
     /// The relations whose words agree with their head -- `det` and `amod` in
     /// both languages here, and whatever else a language adds.
     pub relations: Vec<UniversalRelation>,
+    /// Relations whose words a head agrees *with*, when it carries none of the
+    /// marked features itself, and the part of speech of the words that do:
+    /// a predicate adjective takes the gender and number of its subject, and a
+    /// verb does not, so the pair is `(nsubj, Adj)`. A relation alone would put
+    /// the subject's gender on its verb, which no language marks.
+    #[serde(default)]
+    pub from_dependent: Vec<(UniversalRelation, UPos)>,
 }
 
 impl Agreement {
@@ -36,7 +43,23 @@ impl Agreement {
                 .map(|name| name.parse().expect("a UD feature name"))
                 .collect(),
             relations: relations.to_vec(),
+            from_dependent: Vec::new(),
         }
+    }
+
+    /// The same policy, with a head also agreeing with the dependents bearing
+    /// `relations` -- how a predicate adjective agrees with its subject.
+    ///
+    /// ```
+    /// use uast_core::{Agreement, UPos, UniversalRelation};
+    ///
+    /// let spanish = Agreement::new(&["Gender", "Number"], &[UniversalRelation::Det])
+    ///     .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]);
+    /// assert_eq!(spanish.from_dependent, [(UniversalRelation::Nsubj, UPos::Adj)]);
+    /// ```
+    pub fn taking_from(mut self, relations: &[(UniversalRelation, UPos)]) -> Self {
+        self.from_dependent = relations.to_vec();
+        self
     }
 
     /// Whether a word bearing `relation` takes its head's features.
@@ -55,6 +78,37 @@ impl Agreement {
             .iter()
             .filter_map(|name| head.iter().find(|feature| &feature.name == name).cloned())
             .collect()
+    }
+
+    /// The marked features the word at `at` takes from the dependents named in
+    /// [`from_dependent`](Self::from_dependent): the first of them to carry a
+    /// feature decides it.
+    ///
+    /// This is agreement that runs against the tree's direction -- a predicate
+    /// adjective agrees with its subject, which hangs from it -- and it is why
+    /// that relation is named separately from [`relations`](Self::relations).
+    pub fn of_dependents(&self, at: usize, analysis: &DependencyAnalysis) -> Vec<Feature> {
+        let mut found: Vec<Feature> = Vec::new();
+        let agreeing: Vec<UniversalRelation> = self
+            .from_dependent
+            .iter()
+            .filter(|(_, upos)| *upos == analysis.words[at].upos)
+            .map(|(relation, _)| *relation)
+            .collect();
+        if agreeing.is_empty() {
+            return found;
+        }
+        for word in &analysis.words {
+            if word.head != Some(at) || !agreeing.contains(&word.relation.relation) {
+                continue;
+            }
+            for feature in self.of(&word.features) {
+                if !found.iter().any(|seen| seen.name == feature.name) {
+                    found.push(feature);
+                }
+            }
+        }
+        found
     }
 }
 
@@ -97,6 +151,26 @@ mod tests {
         assert!(spanish.agrees(&"det".parse().expect("a relation")));
         assert!(spanish.agrees(&"amod".parse().expect("a relation")));
         assert!(!spanish.agrees(&"nsubj".parse().expect("a relation")));
+    }
+
+    #[test]
+    fn a_head_takes_the_marked_features_of_its_subject() {
+        use crate::DependencyAnalysis;
+        // "La niña está cansada.": the predicate `cansada` is the root, and
+        // agrees with its subject, which hangs from it.
+        let analysis = DependencyAnalysis::from_conllu(
+            "1\tLa\tel\tDET\t_\tGender=Fem|Number=Sing\t2\tdet\t_\t_\n\
+             2\tniña\tniño\tNOUN\t_\tGender=Fem|Number=Sing\t3\tnsubj\t_\t_\n\
+             3\tcansada\tcansado\tADJ\t_\t_\t0\troot\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        let spanish = Agreement::new(&["Gender", "Number"], &[UniversalRelation::Det])
+            .taking_from(&[(UniversalRelation::Nsubj, crate::UPos::Adj)]);
+        assert_eq!(
+            spanish.of_dependents(2, &analysis),
+            [feature("Gender=Fem"), feature("Number=Sing")]
+        );
+        assert!(spanish.of_dependents(0, &analysis).is_empty());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::language::{Feature, Inflection, LanguageTag, LexemeMatch, Spelling};
+use crate::language::{Feature, Inflection, LanguageTag, LexemeMatch, Spelling, UPos};
 use serde::{Deserialize, Serialize};
 
 /// A dictionary entry: a headword with its regional spellings and inflected
@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 pub struct Lexeme {
     pub headword: String,
     pub language: LanguageTag,
+    /// What part of speech the entry is, when the dictionary says. A generator
+    /// does not need it -- a lemma and features are enough to write a word --
+    /// but a reader does: it is what tells a subject from its verb.
+    #[serde(default)]
+    pub upos: Option<UPos>,
     pub spellings: Vec<Spelling>,
     pub inflections: Vec<Inflection>,
 }
@@ -112,6 +117,7 @@ mod tests {
         let lexeme = Lexeme {
             headword: "color".to_string(),
             language: "en".parse::<LanguageTag>().expect("valid language tag"),
+            upos: None,
             spellings: vec![Spelling {
                 form: "colour".to_string(),
                 dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
@@ -150,6 +156,7 @@ mod tests {
         let lexeme = Lexeme {
             headword: "straße".to_string(),
             language: "de".parse::<LanguageTag>().expect("valid language tag"),
+            upos: None,
             spellings: vec![Spelling {
                 form: "STRASSE".to_string(),
                 dialect: Some("de-CH".parse::<LanguageTag>().expect("valid language tag")),
@@ -167,6 +174,7 @@ mod tests {
         let lexeme = Lexeme {
             headword: "istanbul".to_string(),
             language: "tr".parse::<LanguageTag>().expect("valid language tag"),
+            upos: None,
             spellings: vec![],
             inflections: vec![],
         };
@@ -186,6 +194,7 @@ mod tests {
         let lexeme = Lexeme {
             headword: "σοφία".to_string(),
             language: "el".parse::<LanguageTag>().expect("valid language tag"),
+            upos: None,
             spellings: vec![],
             inflections: vec![],
         };
@@ -207,6 +216,7 @@ mod form_tests {
         Lexeme {
             headword: headword.to_string(),
             language: "es".parse().expect("a language tag"),
+            upos: None,
             spellings: Vec::<Spelling>::new(),
             inflections: forms
                 .iter()
