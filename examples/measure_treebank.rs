@@ -5,11 +5,13 @@
 //! ```
 //!
 //! The lexicon is learned from the first 70% of the file and the rest is
-//! written back, so the forms measured are ones the lexicon did not see.
+//! written back, so the forms measured are ones the lexicon did not see. Pass
+//! a fourth word, `learn`, to take the order table from the training sentences
+//! instead of the hand-written profile, and compare the two numbers.
 
 use std::fs;
 
-use uast_core::{DependencyAnalysis, LanguageTag};
+use uast_core::{DependencyAnalysis, LanguageTag, Linearization};
 use uast_natural_language::{Catalog, LanguageProfile, Realizer};
 
 /// The readable sentences of a treebank file, and how many did not read.
@@ -33,11 +35,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).expect("a conllu file");
     let language: LanguageTag = std::env::args().nth(2).expect("a language").parse()?;
     let train = std::env::args().nth(3);
-    let profile = if language.as_str().starts_with("es") {
+    let mut profile = if language.as_str().starts_with("es") {
         LanguageProfile::spanish()
     } else {
         LanguageProfile::english()
     };
+    let learn_order = std::env::args().nth(4).is_some_and(|word| word == "learn");
 
     let (analyses, unreadable) = read(&path)?;
 
@@ -48,6 +51,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(train) => (read(train)?.0, analyses),
         None => (analyses[..split].to_vec(), analyses[split..].to_vec()),
     };
+    if learn_order {
+        profile.order = Linearization::learned(&learned);
+    }
     let catalog = Catalog::learned(&learned, &language);
     let realizer = Realizer::new(&catalog);
 

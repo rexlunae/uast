@@ -252,6 +252,9 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
         {
             continue;
         }
+        // Even a word whose paradigm has no case takes one, because the words
+        // that agree with it need it to; writing it is the lexicon's problem,
+        // and a paradigm is allowed to decline (see `form`).
         if let Some((_, case)) = profile
             .case
             .iter()

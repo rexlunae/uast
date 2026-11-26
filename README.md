@@ -441,12 +441,14 @@ lo* is *dámelo*), spaces, capitalizes, and records the span of every word and
 the token of every word run.
 
 `Chunker` is the way back in. It reads a subject, a copula or verb, an object,
-prepositional phrases, coordination, reported clauses and relative clauses; it
-splits a fused token into the words it holds, reads a run of clitics after the
-verb, and **drops the subject where the language marks it on the verb** --
-`Vengo del centro.` -- while still refusing `Sat on the mat.` in English, whose
-profile allows a missing subject only in the imperative. What it cannot place,
-it refuses with the word it stopped at.
+prepositional phrases, coordination, reported clauses, relative clauses (with
+their own subject, as in *la casa que yo compré*), and the particle a separable
+verb leaves at the end (*Der Hund steht auf.*). It splits a fused token into
+the words it holds, reads a run of clitics after the verb, and **drops the
+subject where the language marks it on the verb** -- `Vengo del centro.` --
+while still refusing `Sat on the mat.` in English, whose profile allows a
+missing subject only in the imperative. What it cannot place, it refuses with
+the word it stopped at.
 
 ```text
 $ cargo run --example realize
@@ -470,10 +472,30 @@ Measured on held-out dev with it:
 | forms right, where it writes | 97.8% | 95.8% |
 
 Morphology is nearly solved: where the lexicon has the word, the form is right
-98 times in 100. Order is where the work is: the table now names every
-relation, but naming one and ranking it like the treebank do are different
-things, and English stays six times Spanish because SVO is what the shared
-table already is.
+98 times in 100. Order is where the work is: the hand-written table names every
+relation but ranks them by judgement, and English stays six times Spanish
+because SVO is what the shared table already is.
+
+So the table can be learned instead of guessed. `Linearization::learned` reads
+annotated sentences and works out, for every relation, which side of its head
+it stands on and where among its siblings -- no model, just counting. Measured
+on the same held-out dev, with the order learned from the train split:
+
+| order as the treebank wrote it | hand table | learned table |
+|---|---|---|
+| English-EWT | 24.1% | **33.5%** |
+| Spanish-GSD | 4.7% | **11.1%** |
+
+```text
+$ cargo run --example measure_treebank -- en_ewt-ud-dev.conllu en en_ewt-ud-train.conllu learn
+```
+
+A few hundred sentences of evidence beat the hand-written guess, and Spanish
+more than doubles. A shipped profile keeps its hand table -- it must work with
+no treebank at all -- and a caller with data and a licence to use it replaces
+one field. A lexicon is data in the same way: the seed is written here and
+ships with the crate; one built from a treebank is a JSON file the caller
+ships instead, under whatever its source allows.
 
 ## Parsing anything with one walker
 
@@ -621,10 +643,12 @@ not know rather than by waiting for a new release.
   language identity and embedded fragments are produced; a clause is read by a
   shallow chunker that knows a subject (or its absence, where the language
   marks one on the verb), a copula or verb, objects, prepositional phrases,
-  coordination, reported clauses, one shape of relative clause, clitic runs and
-  fused tokens. Its order table names every relation but ranks them coarsely
-  against a treebank's own choices, and German separable verbs are placed but
-  not read -- which is what the numbers above measure.
+  coordination, reported clauses, a relative clause with or without its own
+  subject, clitic runs, fused tokens and separable particles. Two limits show
+  in the numbers above: the shipped order table ranks relations by judgement,
+  and a relative clause *whose subject is dropped* is read with the marker as
+  its subject -- Spanish needs the pronoun there (*que yo compré*) for the
+  object reading.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.

@@ -3,7 +3,7 @@ use crate::LanguageError;
 use serde::{Deserialize, Serialize};
 
 /// Which side of its head a dependent is spoken on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Side {
     Before,
     After,
@@ -155,6 +155,120 @@ impl Linearization {
             })
             .map(|rule| (rule.side, rule.rank))
             .unwrap_or((self.otherwise, u8::MAX))
+    }
+
+    /// A table learned from annotated sentences: the side each relation stands
+    /// on most often, and its rank among the relations that share that side.
+    ///
+    /// The rank is the relation's average place in the group of siblings it
+    /// belongs to -- a relation that always comes first averages near zero --
+    /// so a few hundred sentences settle the order a hand-written table can
+    /// only guess at. Ties break by name, so the result is deterministic.
+    ///
+    /// ```
+    /// use uast_core::{DependencyAnalysis, Linearization, Side, UniversalRelation};
+    ///
+    /// let analyses = [
+    ///     DependencyAnalysis::from_conllu(
+    ///         "1\tThe\tthe\tDET\t_\t_\t2\tdet\t_\t_\n\
+    ///          2\thouse\thouse\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+    ///          3\tis\tbe\tAUX\t_\t_\t4\tcop\t_\t_\n\
+    ///          4\tbig\tbig\tADJ\t_\t_\t0\troot\t_\t_\n",
+    ///     ).expect("a well-formed analysis"),
+    /// ];
+    /// let learned = Linearization::learned(&analyses);
+    /// assert_eq!(learned.key(&analyses[0].words[0], None).0, Side::Before);
+    /// assert_eq!(learned.key(&analyses[0].words[2], None).0, Side::Before);
+    /// ```
+    pub fn learned(analyses: &[DependencyAnalysis]) -> Self {
+        use std::collections::HashMap;
+
+        let mut sides: HashMap<UniversalRelation, (usize, usize)> = HashMap::new();
+        let mut places: HashMap<(UniversalRelation, Side), (f64, usize)> = HashMap::new();
+        for analysis in analyses {
+            let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (at, word) in analysis.words.iter().enumerate() {
+                if let Some(head) = word.head
+                    && head < analysis.words.len()
+                    && head != at
+                {
+                    groups.entry(head).or_default().push(at);
+                }
+            }
+            for (head, mut kids) in groups {
+                kids.sort_unstable();
+                for side in [Side::Before, Side::After] {
+                    let group: Vec<usize> = kids
+                        .iter()
+                        .copied()
+                        .filter(|&kid| (kid < head) == (side == Side::Before))
+                        .collect();
+                    let width = group.len();
+                    for (place, &kid) in group.iter().enumerate() {
+                        let relation = analysis.words[kid].relation.relation;
+                        let counts = sides.entry(relation).or_default();
+                        match side {
+                            Side::Before => counts.0 += 1,
+                            Side::After => counts.1 += 1,
+                        }
+                        // Where in its group the word stands, as a share: one of
+                        // three is 0.25, the middle of two is 0.5.
+                        let share = (place as f64 + 1.0) / (width as f64 + 1.0);
+                        let entry = places.entry((relation, side)).or_insert((0.0, 0));
+                        entry.0 += share;
+                        entry.1 += 1;
+                    }
+                }
+            }
+        }
+
+        let mut chosen: Vec<(UniversalRelation, Side, f64)> = Vec::new();
+        for (&relation, &(before, after)) in &sides {
+            let side = if before > after {
+                Side::Before
+            } else {
+                Side::After
+            };
+            let (total, count) = places.get(&(relation, side)).copied().unwrap_or((0.5, 1));
+            chosen.push((
+                relation,
+                side,
+                if count == 0 {
+                    0.5
+                } else {
+                    total / count as f64
+                },
+            ));
+        }
+
+        // Ranks within a side: lower mean place, then name, for determinism.
+        let mut rules = Vec::new();
+        for side in [Side::Before, Side::After] {
+            let mut on_side: Vec<&(UniversalRelation, Side, f64)> =
+                chosen.iter().filter(|(_, at, _)| *at == side).collect();
+            on_side.sort_by(|a, b| {
+                a.2.partial_cmp(&b.2)
+                    .expect("finite means")
+                    .then_with(|| a.0.to_string().cmp(&b.0.to_string()))
+            });
+            for (rank, (relation, _, _)) in on_side.iter().enumerate() {
+                let rank = u8::try_from(rank).unwrap_or(250);
+                rules.push(match side {
+                    Side::Before => Rule::before(*relation, rank),
+                    Side::After => Rule::after(*relation, rank),
+                });
+            }
+        }
+
+        // What the table does not name stands where most relations do.
+        let before: usize = sides.values().map(|(before, _)| before).sum();
+        let after: usize = sides.values().map(|(_, after)| after).sum();
+        let otherwise = if before > after {
+            Side::Before
+        } else {
+            Side::After
+        };
+        Self::new(rules, otherwise)
     }
 
     /// The words of `analysis` in the order the language speaks them: for each
