@@ -51,6 +51,11 @@ pub(crate) struct Lowerer<'a> {
     /// anywhere: a reference held apart from the variable's name may
     /// write them ([`Lowerer::lent_last`]).
     pub(crate) lent: HashSet<String>,
+    /// Which records have a finalizer, and which types hold an owner,
+    /// read from the program once.
+    pub(crate) owners: uast_semantic::Owners,
+    /// The records that have members.
+    pub(crate) with_members: HashSet<uast_semantic::TypeId>,
 }
 
 impl<'a> Lowerer<'a> {

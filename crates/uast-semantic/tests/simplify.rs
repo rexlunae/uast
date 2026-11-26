@@ -528,3 +528,133 @@ fn a_call_through_an_address_stays_where_it_is() {
     );
     assert!(format!("{:?}", p.functions[0].body).contains("CallAddress"));
 }
+
+/// `count` records, each with a finalizer, a function that gives the
+/// zero of each, and one that binds what that gives and reads its
+/// number.
+fn finalized_given(count: u32) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let mut program = Program::default();
+    for i in 0..count {
+        let record = ValueType::Aggregate(TypeId(2 * i));
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "n".into(),
+                value_type: i32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        program.functions.push(Function {
+            name: format!("end{i}"),
+            parameters: vec![Parameter::new(
+                "t",
+                ValueType::Reference(TypeId(2 * i + 1)),
+                Span::EMPTY,
+            )],
+            return_type: ValueType::Unit,
+            body: vec![],
+            span: Span::EMPTY,
+        });
+        program.functions.push(Function {
+            name: format!("make{i}"),
+            parameters: vec![],
+            return_type: record,
+            body: vec![Statement::Return {
+                value: e(ExpressionKind::Zero(record)),
+            }],
+            span: Span::EMPTY,
+        });
+        let made = || {
+            e(ExpressionKind::Call {
+                function: format!("make{i}"),
+                arguments: vec![],
+            })
+        };
+        program.functions.push(Function {
+            name: format!("use{i}"),
+            parameters: vec![],
+            return_type: i32,
+            body: vec![
+                Statement::Let {
+                    name: "v".into(),
+                    value_type: Some(record),
+                    value: made(),
+                    span: Span::EMPTY,
+                },
+                Statement::Let {
+                    name: "w".into(),
+                    value_type: Some(record),
+                    value: made(),
+                    span: Span::EMPTY,
+                },
+                Statement::Let {
+                    name: "x".into(),
+                    value_type: Some(record),
+                    value: made(),
+                    span: Span::EMPTY,
+                },
+                Statement::Return {
+                    value: e(ExpressionKind::Field {
+                        value: Box::new(name("v")),
+                        field: "n".into(),
+                    }),
+                },
+            ],
+            span: Span::EMPTY,
+        });
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("end{i}"),
+            name: "end".into(),
+            role: MemberRole::Finalizer,
+        });
+    }
+    program
+}
+
+/// Which records have a finalizer is read once where bodies are
+/// simplified, not by a scan of the members for each call that gives a
+/// record: four times as many records with finalizers, each given by
+/// three calls, are simplified in less than eight times as long, where
+/// they took eleven. A body that makes such a value is left as it is,
+/// and the program still checks. Each size is timed as the least of
+/// three runs, the two in turn.
+#[test]
+fn calls_that_give_records_of_many_with_finalizers_are_simplified_in_time_near_linear_in_them() {
+    const COUNT: u32 = 4000;
+    let simplifying = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        program.simplify();
+        started.elapsed()
+    };
+    let (few, many) = (finalized_given(COUNT / 4), finalized_given(COUNT));
+    many.check()
+        .unwrap_or_else(|e| panic!("checks: {:?}", e.first()));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(simplifying(&few));
+        least_many = least_many.min(simplifying(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "simplifying {COUNT} took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+    let mut simplified = few.clone();
+    simplified.simplify();
+    assert_eq!(simplified.functions, few.functions);
+    simplified
+        .check()
+        .unwrap_or_else(|e| panic!("checks after: {:?}", e.first()));
+}

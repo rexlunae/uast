@@ -914,3 +914,417 @@ fn a_record_nested_in_thousands_is_laid_out_on_a_thread_of_the_default_stack() {
         })
     );
 }
+
+/// A program of `count` records, each with a finalizer that adds its
+/// `id` to the global `log`, and a function that binds a variable of
+/// it, reads its `id` many times and lets it end.
+fn records_finalized(count: u32) -> Program {
+    const I32: ValueType = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let fixed = |value: i64| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: value.to_string(),
+            bits: 32,
+            signedness: Signedness::Signed,
+        }))
+    };
+    let field = |root: &str, field: &str| {
+        e(ExpressionKind::Field {
+            value: Box::new(name(root)),
+            field: field.into(),
+        })
+    };
+    let add = |left: Expression, right: Expression| {
+        e(ExpressionKind::Binary {
+            op: BinaryOp::Add,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    };
+    let mut program = Program {
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: fixed(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        ..Program::default()
+    };
+    for i in 0..count {
+        let record = ValueType::Aggregate(TypeId(2 * i));
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        let reached = e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name("t")),
+            })),
+            field: "id".into(),
+        });
+        program.functions.push(Function {
+            name: format!("end_{i}"),
+            parameters: vec![Parameter::new(
+                "t",
+                ValueType::Reference(TypeId(2 * i + 1)),
+                Span::EMPTY,
+            )],
+            return_type: ValueType::Unit,
+            body: vec![Statement::Assign {
+                name: "log".into(),
+                value: add(name("log"), reached),
+                span: Span::EMPTY,
+            }],
+            span: Span::EMPTY,
+        });
+        let mut body = vec![Statement::Let {
+            name: "v".into(),
+            value_type: Some(record),
+            value: e(ExpressionKind::Record {
+                value_type: record,
+                fields: vec![("id".into(), fixed(i64::from(i) + 1))],
+            }),
+            span: Span::EMPTY,
+        }];
+        for _ in 0..64 {
+            body.push(Statement::Assign {
+                name: "log".into(),
+                value: add(name("log"), field("v", "id")),
+                span: Span::EMPTY,
+            });
+        }
+        program.functions.push(Function {
+            name: format!("hold_{i}"),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body,
+            span: Span::EMPTY,
+        });
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("end_{i}"),
+            name: "end".into(),
+            role: MemberRole::Finalizer,
+        });
+    }
+    program
+}
+
+/// The check finds a member's function by its name, and whether a
+/// value's record has a finalizer, in what it reads of the program once,
+/// so that a program of four times as many records with finalizers,
+/// each read many times, is checked in less than eight times as long,
+/// where looking through every member for each value took sixteen.
+/// Each size is timed as the least of three runs, the two in turn.
+#[test]
+fn a_program_of_many_finalized_records_is_checked_in_time_near_linear_in_them() {
+    const COUNT: u32 = 2400;
+    let checking = |program: &Program| {
+        let started = std::time::Instant::now();
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        started.elapsed()
+    };
+    let (few, many) = (records_finalized(COUNT / 4), records_finalized(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(checking(&few));
+        least_many = least_many.min(checking(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "checking {COUNT} records took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// What [`Owners`] reads of a program's types and members once answers
+/// as the program does for each type: which records have a finalizer,
+/// the first stated, and which types hold an owner, whether a reference
+/// that owns what it reaches or a record with a finalizer, as a field, an
+/// element of an array or of a run, or a part of a part.
+#[test]
+fn what_is_read_of_the_owners_once_is_what_the_program_says() {
+    let at = |i: u32| ValueType::Aggregate(TypeId(i));
+    let reaching = |i: u32| ValueType::Reference(TypeId(i));
+    let record = |name: &str, fields: &[ValueType]| TypeDefinition::Record {
+        name: name.into(),
+        fields: fields
+            .iter()
+            .enumerate()
+            .map(|(i, value_type)| Field {
+                name: format!("f{i}"),
+                value_type: *value_type,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let access = |target: ValueType, hold: Hold| TypeDefinition::Access {
+        target,
+        hold,
+        nullable: true,
+    };
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let program = Program {
+        types: vec![
+            // 0: a plain record; 1: an owner of one; 2: a borrow of one.
+            record("plain", &[i32]),
+            access(at(0), Hold::Owned),
+            access(at(0), Hold::Borrowed { mutable: true }),
+            // 3: holds the owner; 4: holds the borrow.
+            record("owning", &[i32, reaching(1)]),
+            record("lending", &[reaching(2)]),
+            // 5: an array of 3; 6: a run of 3; 7: an array of 0.
+            TypeDefinition::Array {
+                element: at(3),
+                length: 2,
+            },
+            TypeDefinition::Run {
+                element: at(3),
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Array {
+                element: at(0),
+                length: 2,
+            },
+            // 8: holds 10, defined after it; 9: has two finalizers.
+            record("before", &[at(10)]),
+            record("finalized", &[i32]),
+            // 10: holds the array of 3, after 8 that holds it.
+            record("after", &[at(5)]),
+            // 11: holds the finalized record; 12: an array of it.
+            record("holding", &[at(9)]),
+            TypeDefinition::Array {
+                element: at(9),
+                length: 1,
+            },
+            // 13: holds the plain record, its array and the borrow.
+            record("none", &[at(0), at(7), at(4)]),
+        ],
+        members: vec![
+            Member {
+                of: TypeId(9),
+                function: "end_9".into(),
+                name: "end".into(),
+                role: MemberRole::Finalizer,
+            },
+            Member {
+                of: TypeId(9),
+                function: "also_9".into(),
+                name: "also".into(),
+                role: MemberRole::Finalizer,
+            },
+        ],
+        ..Program::default()
+    };
+    let owners = Owners::new(&program);
+    let mut holding = vec![];
+    for i in 0..program.types.len() as u32 {
+        for ty in [at(i), reaching(i)] {
+            assert_eq!(owners.holds_owner(ty), program.holds_owner(ty), "{ty:?}");
+            assert_eq!(owners.finalized(ty), program.finalized(ty), "{ty:?}");
+            if owners.holds_owner(ty) {
+                holding.push(ty);
+            }
+        }
+        assert_eq!(
+            owners.finalizer(TypeId(i)),
+            program
+                .finalizer(TypeId(i))
+                .map(|member| member.function.as_str()),
+        );
+    }
+    assert_eq!(
+        holding,
+        vec![
+            reaching(1),
+            at(3),
+            at(5),
+            at(6),
+            at(8),
+            at(9),
+            at(10),
+            at(11),
+            at(12)
+        ]
+    );
+    assert!(owners.any_finalized());
+    assert!(!Owners::new(&Program::default()).any_finalized());
+}
+
+/// `depth` records, each holding the next, the last an owner of a number
+/// that may hold nothing; and a function that makes the first as its
+/// zero and reads it whole into another variable.
+fn owner_nested(depth: u32) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let mut types: Vec<TypeDefinition> = (0..depth)
+        .map(|i| TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "next".into(),
+                value_type: if i + 1 < depth {
+                    ValueType::Aggregate(TypeId(i + 1))
+                } else {
+                    ValueType::Reference(TypeId(depth))
+                },
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        })
+        .collect();
+    types.push(TypeDefinition::Access {
+        target: i32,
+        hold: Hold::Owned,
+        nullable: true,
+    });
+    let first = ValueType::Aggregate(TypeId(0));
+    Program {
+        types,
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body: vec![
+                Statement::Let {
+                    name: "v".into(),
+                    value_type: Some(first),
+                    value: e(ExpressionKind::Zero(first)),
+                    span: Span::EMPTY,
+                },
+                Statement::Let {
+                    name: "w".into(),
+                    value_type: Some(first),
+                    value: name("v"),
+                    span: Span::EMPTY,
+                },
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    }
+}
+
+/// A value holds an owner however deep in it the owner is: a record
+/// that holds one a hundred records down is not copied, and the program
+/// and what is read of its owners once both say that it holds one,
+/// where the program looked no more than sixty-four records down and
+/// the check let the copy be.
+#[test]
+fn a_record_that_holds_an_owner_nested_deep_is_not_copied() {
+    let program = owner_nested(100);
+    let first = ValueType::Aggregate(TypeId(0));
+    assert!(program.holds_owner(first));
+    assert!(Owners::new(&program).holds_owner(first));
+    let errors = program.check().expect_err("a copy of an owner");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("an owner is not copied")),
+        "{errors:?}"
+    );
+    // Without the owner the copy is a value's.
+    let mut plain = program;
+    plain.types.pop();
+    let TypeDefinition::Record { fields, .. } = &mut plain.types[99] else {
+        panic!("a record");
+    };
+    fields[0].value_type = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    assert!(!plain.holds_owner(first));
+    plain.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+}
+
+/// A record of `count` numbers, and a function that makes one as its zero
+/// and reads it whole into four times `count` other variables.
+fn read_whole(count: u32) -> Program {
+    let i32 = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let record = ValueType::Aggregate(TypeId(0));
+    let mut body = vec![Statement::Let {
+        name: "v".into(),
+        value_type: Some(record),
+        value: e(ExpressionKind::Zero(record)),
+        span: Span::EMPTY,
+    }];
+    for i in 0..4 * count {
+        body.push(Statement::Let {
+            name: format!("w{i}"),
+            value_type: Some(record),
+            value: name("v"),
+            span: Span::EMPTY,
+        });
+    }
+    Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|i| Field {
+                    name: format!("f{i}"),
+                    value_type: i32,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+            body,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    }
+}
+
+/// Whether a value read whole holds an owner is found in what the check
+/// reads of the program's types once, not by a walk of the value's
+/// parts for each read: a record of four times as many fields, read
+/// whole four times as many times, is checked in less than eight times
+/// as long, where it took thirteen. Each size is timed as the least of
+/// three runs, the two in turn.
+#[test]
+fn a_record_of_many_fields_read_whole_many_times_is_checked_in_time_near_linear_in_them() {
+    const COUNT: u32 = 4000;
+    let checking = |program: &Program| {
+        let started = std::time::Instant::now();
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        started.elapsed()
+    };
+    let (few, many) = (read_whole(COUNT / 4), read_whole(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(checking(&few));
+        least_many = least_many.min(checking(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "checking {COUNT} fields read {} times took {least_many:?}, {} {least_few:?}",
+        4 * COUNT,
+        COUNT / 4
+    );
+}

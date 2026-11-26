@@ -984,3 +984,259 @@ fn an_implementation_s_number_is_above_every_address_or_is_none() {
         assert_eq!(mark(usize::MAX), None);
     }
 }
+
+/// A record of `count` numbers and an owner that holds nothing, bound
+/// to a value made of its fields, each number read into a variable, and
+/// `result`, its last number.
+fn numbers_and_an_owner(count: u32) -> Program {
+    let record = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let mut fields: Vec<Field> = (0..count)
+        .map(|i| Field {
+            name: format!("f{i}"),
+            value_type: int32(),
+        })
+        .collect();
+    fields.push(Field {
+        name: "o".into(),
+        value_type: owner,
+    });
+    let mut values: Vec<(String, Expression)> = (0..count)
+        .map(|i| {
+            (
+                format!("f{i}"),
+                fixed(i64::from(i) + 1, 32, Signedness::Signed),
+            )
+        })
+        .collect();
+    values.push(("o".into(), e(K::Zero(owner))));
+    let read = |i: u32| {
+        e(K::Field {
+            value: Box::new(name("v")),
+            field: format!("f{i}"),
+        })
+    };
+    let mut body = vec![let_(
+        "v",
+        Some(record),
+        e(K::Record {
+            value_type: record,
+            fields: values,
+        }),
+    )];
+    body.extend((0..count).map(|i| let_(&format!("x{i}"), Some(int32()), read(i))));
+    body.push(let_("result", Some(int32()), read(count - 1)));
+    Program {
+        types: vec![
+            TypeDefinition::Record {
+                name: "r".into(),
+                fields,
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: int32(),
+                hold: Hold::Owned,
+                nullable: true,
+            },
+        ],
+        body,
+        ..Program::default()
+    }
+}
+
+/// Where the owners of a record lie, and where each field a value made
+/// or read names is, are found once for each record, from the offsets
+/// of its fields found in one walk of them and kept by name, and only in
+/// the parts that hold an owner; a step to a field reads the record's
+/// definition where it is: so a record of four times as many numbers and
+/// an owner, made once and each number read, is lowered in less than
+/// eight times as long, where finding each field's offset by a walk of
+/// the fields before it, for the owners and for each field named, and
+/// copying the record's definition for each field read took sixteen.
+/// The program gives its last number. Each size is timed as the least of
+/// three runs, the two in turn.
+#[test]
+fn the_owners_in_a_record_of_many_fields_are_found_in_time_near_linear_in_them() {
+    let small = numbers_and_an_owner(3);
+    small.check().expect("checks");
+    assert!(matches!(run(small).expect("runs"), Value::Int(3)));
+    let lowering = |program: &Program| {
+        let program = program.clone();
+        let started = std::time::Instant::now();
+        let lowered = lower(program);
+        let took = started.elapsed();
+        assert!(!lowered.body.is_empty());
+        took
+    };
+    let (few, many) = (numbers_and_an_owner(1000), numbers_and_an_owner(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 fields took {least_many:?}, 1000 {least_few:?}"
+    );
+}
+
+/// A chain of `count` records, each holding an owner and then the next,
+/// but the last, which holds an owner alone; the program makes the
+/// first, zero, and gives the number 1.
+fn owners_nested(count: u32) -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let mut types = vec![TypeDefinition::Access {
+        target: int32(),
+        hold: Hold::Owned,
+        nullable: true,
+    }];
+    for i in 1..=count {
+        let mut fields = vec![Field {
+            name: "o".into(),
+            value_type: owner,
+        }];
+        if i < count {
+            fields.push(Field {
+                name: "inner".into(),
+                value_type: ValueType::Aggregate(TypeId(i + 1)),
+            });
+        }
+        types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields,
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let first = ValueType::Aggregate(TypeId(1));
+    Program {
+        types,
+        body: vec![
+            let_("v", Some(first), e(K::Zero(first))),
+            let_("result", Some(int32()), fixed(1, 32, Signedness::Signed)),
+        ],
+        ..Program::default()
+    }
+}
+
+/// Where the owners of a chain of nested records lie is kept as each
+/// record's own parts that hold one, and as every owner only of the
+/// record a value is made of, not of each record in the chain, so that
+/// what is kept is linear in the records, not in their square: 40 and
+/// 160 records keep 119 and 479 parts and offsets, where 821 and 12,881
+/// offsets were kept. The program gives 1.
+#[test]
+fn the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them() {
+    let small = owners_nested(3);
+    small.check().expect("checks");
+    assert!(matches!(run(small).expect("runs"), Value::Int(1)));
+    for count in [40, 160] {
+        let program = owners_nested(count);
+        program.check().expect("checks");
+        let before = Lowering::kept();
+        let lowered = lower(program);
+        let kept = Lowering::kept() - before;
+        assert!(!lowered.body.is_empty());
+        assert_eq!(kept, 3 * count as usize - 1, "{count}");
+    }
+}
+
+/// A chain of `count` records, each with two fields of the one before it,
+/// ending in an array of no owners; the top record holds the last of the
+/// chain and an owner of its own. A value of the top holds one owner,
+/// under a chain that holds none.
+fn owners_over_an_empty_array(count: u32) -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let array = TypeId(1);
+    let mut types = vec![
+        TypeDefinition::Access {
+            target: int32(),
+            hold: Hold::Owned,
+            nullable: true,
+        },
+        TypeDefinition::Array {
+            element: owner,
+            length: 0,
+        },
+    ];
+    for i in 0..count {
+        let inner = match i {
+            0 => ValueType::Aggregate(array),
+            i => ValueType::Aggregate(TypeId(i + 1)),
+        };
+        types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![
+                Field {
+                    name: "a".into(),
+                    value_type: inner,
+                },
+                Field {
+                    name: "b".into(),
+                    value_type: inner,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let last = ValueType::Aggregate(TypeId(count + 1));
+    types.push(TypeDefinition::Record {
+        name: "top".into(),
+        fields: vec![
+            Field {
+                name: "chain".into(),
+                value_type: last,
+            },
+            Field {
+                name: "o".into(),
+                value_type: owner,
+            },
+        ],
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    let top = ValueType::Aggregate(TypeId(count + 2));
+    Program {
+        types,
+        body: vec![
+            let_("v", Some(top), e(K::Zero(top))),
+            let_("result", Some(int32()), fixed(1, 32, Signedness::Signed)),
+        ],
+        ..Program::default()
+    }
+}
+
+/// A chain whose records hold no owner is passed over where its type
+/// occurs, so what a value of the top holds is found once: 30 records
+/// over an array of none are walked as few steps as 3, not once per path
+/// down the chain, of which there are over a billion. The one owner of
+/// the top is still found where it lies, and the program gives 1.
+#[test]
+fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
+    let small = owners_over_an_empty_array(3);
+    small.check().expect("checks");
+    assert!(matches!(run(small).expect("runs"), Value::Int(1)));
+    // Each count checked as it is walked, so that a walk which takes a
+    // step per path down the chain fails at 12, before 30 could take a
+    // billion of them.
+    let mut first = None;
+    for count in [3, 12, 20, 30] {
+        let program = owners_over_an_empty_array(count);
+        program.check().expect("checks");
+        let before = Lowering::walked();
+        let lowered = lower(program);
+        assert!(!lowered.body.is_empty());
+        let steps = Lowering::walked() - before;
+        let first = match first {
+            Some(first) => first,
+            None => *first.insert(steps),
+        };
+        assert_eq!(
+            steps, first,
+            "{count} records over an empty array were walked {steps} steps, 3 were walked {first}"
+        );
+        assert!(steps <= 8, "{count} records were walked {steps} steps");
+    }
+}

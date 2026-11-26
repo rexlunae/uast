@@ -68,6 +68,8 @@ mod statements;
 mod storage;
 mod tag;
 mod typed;
+#[cfg(test)]
+mod typed_tests;
 mod virtual_bases;
 mod virtuals;
 

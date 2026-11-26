@@ -31,6 +31,13 @@ struct Ended<'a> {
     /// function's own assignments changes: its parameters and what it
     /// binds, but for those it takes the address of, borrows or moves.
     stable: HashSet<String>,
+    /// The parameters, and the variables of the scopes open at the
+    /// statement: a name that is none of them is a global's.
+    open: HashSet<String>,
+    /// The variables each open scope binds, innermost last.
+    binds: Vec<Vec<String>>,
+    /// The variables of the function whose address it takes.
+    addressed: HashSet<String>,
     /// The loops around the statement, innermost last: each one's label
     /// and how many scopes are open outside its body.
     loops: Vec<(Option<String>, usize)>,
@@ -109,6 +116,7 @@ impl Ended<'_> {
     fn block(&mut self, body: Vec<Statement>) -> Option<Vec<Statement>> {
         use Statement as S;
         self.scopes.push(vec![]);
+        self.binds.push(vec![]);
         let depth = self.scopes.len() - 1;
         let mut out = vec![];
         let mut left = false;
@@ -124,9 +132,23 @@ impl Ended<'_> {
                     value,
                     span,
                 } => {
+                    // A variable bound after one of the record, which
+                    // the destructor may reach by its address, ends
+                    // before a finalizer would run, where it ended after
+                    // the call.
+                    let later = self.addressed.contains(&name)
+                        && self
+                            .scopes
+                            .iter()
+                            .any(|scope| scope.iter().any(|(_, record)| *record));
+                    if later {
+                        return None;
+                    }
                     if let Some(record) = self.held(value_type, &value) {
                         self.scopes[depth].push((name.clone(), record));
                     }
+                    self.open.insert(name.clone());
+                    self.binds[depth].push(name.clone());
                     out.push(S::Let {
                         name,
                         value_type,
@@ -162,10 +184,12 @@ impl Ended<'_> {
                     // where the calls written ran before: the same thing
                     // when the value is one no call changes, a constant
                     // or a variable of the function that only the
-                    // function reaches.
+                    // function reaches. A name no variable in scope has
+                    // is a global's, whatever the function binds it to
+                    // elsewhere.
                     let computed = match &value.kind {
                         K::Literal(_) | K::Zero(_) => true,
-                        K::Name(name) => self.stable.contains(name),
+                        K::Name(name) => self.open.contains(name) && self.stable.contains(name),
                         _ => false,
                     };
                     let any = self
@@ -198,6 +222,9 @@ impl Ended<'_> {
             return None;
         }
         self.scopes.pop();
+        for name in self.binds.pop().into_iter().flatten() {
+            self.open.remove(&name);
+        }
         Some(out)
     }
 }
@@ -267,10 +294,14 @@ fn finalized(
         || function.return_type != ValueType::Unit
         || index.finalized.contains(&of)
         || index.outside.contains(destructor)
+        || index.refused.contains(&of)
     {
         return None;
     }
     let holding = index.holds.get(&of);
+    if holding.is_some_and(|holding| holding.iter().any(|at| index.labelled.contains(at))) {
+        return None;
+    }
     let mut made = vec![];
     for at in index.tried(of, destructor) {
         let f = &program.functions[at];
@@ -284,12 +315,16 @@ fn finalized(
         }
         let mut stable: HashSet<String> = f.parameters.iter().map(|p| p.name.clone()).collect();
         let mut reached = HashSet::new();
+        let mut addressed = HashSet::new();
         each_statement(&f.body, &mut |statement| {
             if let Statement::Let { name, .. } = statement {
                 stable.insert(name.clone());
             }
             for expression in expressions(statement) {
                 each(expression, &mut |e| {
+                    if let K::Address(place) = &e.kind {
+                        addressed.insert(place.root.clone());
+                    }
                     if let K::Address(place)
                     | K::Borrow { place, .. }
                     | K::Move { place }
@@ -310,6 +345,9 @@ fn finalized(
             scopes: vec![],
             loops: vec![],
             stable,
+            open: f.parameters.iter().map(|p| p.name.clone()).collect(),
+            binds: vec![],
+            addressed,
         };
         let body = ended.block(f.body.clone())?;
         // What is left of the destructor's calls is no finalizer's.
@@ -318,7 +356,7 @@ fn finalized(
         }
         made.push((at, body));
     }
-    index.members.contains_key(destructor).then_some(made)
+    Some(made)
 }
 
 /// Makes finalizers of the destructors of `program` that are called as
@@ -327,7 +365,10 @@ fn finalized(
 /// A destructor that is not a finalizer's while another is still called
 /// after it may be one once that other is a finalizer, so each is tried
 /// in the order of the members, round after round, until a round
-/// changes nothing. Past the first round only those are tried whose
+/// changes nothing. Each is tried alone: two whose records' variables
+/// are bound in both orders, in two functions, each find the other's
+/// call after theirs, and both stay called, though they would be
+/// finalizers made together. Past the first round only those are tried whose
 /// answer may have changed: the destructors called in, or of a record
 /// held in, a function the last ones made finalizers were tried against.
 /// Whether a destructor is a finalizer's is read from those functions
@@ -336,7 +377,11 @@ fn finalized(
 /// With `checked`, each is kept only if the program then checks, and
 /// every other is tried again once one is kept: what checks is read
 /// from the whole program. Nothing is then given to put back.
-fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: bool) -> Promoted {
+fn promote(
+    program: &mut Program,
+    destructors: &[(usize, TypeId, String)],
+    checked: bool,
+) -> Promoted {
     let mut index = Called::new(program, destructors);
     let mut changed = Promoted::default();
     let mut left: BTreeSet<usize> = (0..destructors.len()).collect();
@@ -346,11 +391,11 @@ fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: boo
     while let Some(&at) = left.range(from..).next().or_else(|| left.iter().next()) {
         left.remove(&at);
         from = at + 1;
-        let (of, destructor) = &destructors[at];
+        let (member, of, destructor) = &destructors[at];
+        let member = *member;
         let Some(made) = finalized(program, &index, *of, destructor) else {
             continue;
         };
-        let member = index.members[destructor.as_str()];
         let mut one = Promoted::default();
         for (function, body) in made {
             let old = std::mem::replace(&mut program.functions[function].body, body);
@@ -386,26 +431,29 @@ fn promote(program: &mut Program, destructors: &[(TypeId, String)], checked: boo
 
 /// See [`Program::finalize`].
 pub(crate) fn run(program: &mut Program) {
-    let destructors: Vec<(TypeId, String)> = program
+    let destructors: Vec<(usize, TypeId, String)> = program
         .members
         .iter()
-        .filter(|m| m.role == MemberRole::Destructor)
-        .map(|m| (m.of, m.function.clone()))
+        .enumerate()
+        .filter(|(_, m)| m.role == MemberRole::Destructor)
+        .map(|(at, m)| (at, m.of, m.function.clone()))
         .collect();
-    if destructors.is_empty() {
+    // What does not check is left as it is: what the check holds a
+    // finalizer to cannot be read from it.
+    if destructors.is_empty() || program.check().is_err() {
         return;
     }
     // Making a finalizer of a destructor holds the program to more and
     // takes out calls that broke nothing, so a program that checked
     // before and checks with every finalizer made checks with each of
     // them made in turn: it is then checked once, not once for each.
-    if program.check().is_ok() {
-        let changed = promote(program, &destructors, false);
-        if changed.members.is_empty() || program.check().is_ok() {
-            return;
-        }
-        changed.undo(program);
+    // What the check would refuse of a record's finalizer is declined
+    // before (Called::refused), so this is the path a program takes.
+    let changed = promote(program, &destructors, false);
+    if changed.members.is_empty() || program.check().is_ok() {
+        return;
     }
+    changed.undo(program);
     // Otherwise each is kept only if the program checks with it.
     promote(program, &destructors, true);
 }

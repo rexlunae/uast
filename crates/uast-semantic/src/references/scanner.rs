@@ -33,6 +33,8 @@ pub(crate) struct Scanner<'a> {
     pub(crate) owning: &'a Owning,
     /// The program's constant text.
     pub(crate) constants: &'a [Constant],
+    /// Which types hold an owner, read once.
+    pub(crate) owners: &'a crate::Owners,
 }
 
 impl Scanner<'_> {
@@ -100,14 +102,10 @@ impl Scanner<'_> {
         });
         // A name the function binds that a variable outside it has too
         // stands for either, by where it is read: it is not one variable.
-        let outside = self
-            .program
-            .globals
-            .iter()
-            .map(|g| &g.name)
-            .chain(self.program.declarations.iter().map(|d| &d.name));
-        for name in outside {
-            if let Some(count) = self.facts.bound.get_mut(name) {
+        // Each name it binds is looked up among the program's, read once.
+        let global = std::rc::Rc::clone(&self.facts.global);
+        for (name, count) in &mut self.facts.bound {
+            if global.held(name).is_some() || global.declared(name).is_some() {
                 *count += 1;
             }
         }
@@ -541,12 +539,7 @@ impl Scanner<'_> {
         if self.defined.contains(function.as_str()) {
             // A function of the program that returns an address may be
             // returning an owner; whether it is is found with the rest.
-            let returns = self
-                .program
-                .functions
-                .iter()
-                .find(|f| f.name == *function)?
-                .return_type;
+            let returns = self.facts.global.call(function)?;
             let target = declared().filter(|_| returns == ValueType::Pointer)?;
             self.offsets.size(self.program, target)?;
             return Some((target, Some(function.clone()), false));
@@ -562,7 +555,7 @@ impl Scanner<'_> {
         // Any other number of bytes is room for a run of them. One whose
         // elements hold owners is not followed.
         allocated_run(&self.claims.roles, function, arguments)
-            .filter(|_| !self.program.holds_owner(target))
+            .filter(|_| !self.owners.holds_owner(target))
             .map(|_| (target, None, true))
     }
 
@@ -591,11 +584,10 @@ impl Scanner<'_> {
                 self.claims.roles.get(function),
                 Some(MemoryRole::Measures { pointer }) if *pointer == index
             )
-            && self
-                .program
-                .declarations
-                .iter()
-                .any(|d| d.name == function && matches!(d.return_type, ValueType::Fixed { .. }))
+            && matches!(
+                self.facts.global.declared(function),
+                Some(ValueType::Fixed { .. })
+            )
     }
 
     /// The argument that says how many bytes, when `value` is a call of a

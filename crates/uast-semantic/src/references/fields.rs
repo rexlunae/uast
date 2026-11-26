@@ -7,27 +7,35 @@ use crate::{
     BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Hold, Literal, MemoryRole,
     Place, Program, Projection, Statement, TypeDefinition, TypeId, ValueType,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Whether a value of type `ty` has a `record` in it: itself, a field or
-/// an element. What a reference in it reaches is not in it.
-fn within(program: &Program, ty: ValueType, record: TypeId) -> bool {
-    fn inside(program: &Program, ty: ValueType, record: TypeId, depth: usize) -> bool {
-        let (Some(depth), ValueType::Aggregate(id)) = (depth.checked_sub(1), ty) else {
-            return false;
-        };
-        if id == record {
-            return true;
+/// The records and arrays a value of each type of `roots` has in it, at
+/// any depth: itself, a field or an element, each found once. What a
+/// reference in it reaches is not in it.
+fn within(program: &Program, roots: impl IntoIterator<Item = ValueType>) -> HashSet<TypeId> {
+    let aggregate = |ty: ValueType| match ty {
+        ValueType::Aggregate(id) => Some(id),
+        _ => None,
+    };
+    let mut found = HashSet::new();
+    let mut walking: Vec<TypeId> = roots.into_iter().filter_map(aggregate).collect();
+    while let Some(id) = walking.pop() {
+        if !found.insert(id) {
+            continue;
         }
         match program.definition(id) {
-            Some(TypeDefinition::Record { fields, .. }) => fields
-                .iter()
-                .any(|field| inside(program, field.value_type, record, depth)),
-            Some(TypeDefinition::Array { element, .. }) => inside(program, *element, record, depth),
-            _ => false,
+            Some(TypeDefinition::Record { fields, .. }) => {
+                walking.extend(
+                    fields
+                        .iter()
+                        .filter_map(|field| aggregate(field.value_type)),
+                );
+            }
+            Some(TypeDefinition::Array { element, .. }) => walking.extend(aggregate(*element)),
+            _ => {}
         }
     }
-    inside(program, ty, record, 64)
+    found
 }
 
 /// The fields a frontend declared the target of that may own what they
@@ -35,67 +43,70 @@ fn within(program: &Program, ty: ValueType, record: TypeId) -> bool {
 /// the record's fields do not overlap and it is in no record whose fields
 /// do; no variable that lives for the whole run holds one; and no
 /// function that code outside the program may call takes, returns or
-/// reaches one.
+/// reaches one. What is in the records whose fields overlap, in the
+/// globals and in what those functions take, return or reach is found
+/// once for all the fields, at any depth, and each field and target by
+/// its name and its layout once.
 pub(crate) fn candidates(
     program: &Program,
     claims: &Claims,
 ) -> (BTreeSet<Part>, Vec<(Part, FallbackReason)>) {
     let mut standing = BTreeSet::new();
     let mut refuted = vec![];
+    let overlapped = within(
+        program,
+        program
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, definition)| {
+                matches!(
+                    definition,
+                    TypeDefinition::Record {
+                        overlapping: true,
+                        ..
+                    }
+                )
+            })
+            .map(|(id, _)| ValueType::Aggregate(TypeId(id as u32))),
+    );
+    let lasting = within(
+        program,
+        program.globals.iter().map(|global| global.value_type),
+    );
+    let shared = within(
+        program,
+        program
+            .functions
+            .iter()
+            .filter(|function| claims.exported.contains(&function.name))
+            .flat_map(|function| {
+                let targets = claims.targets.get(&function.name).into_iter().flatten();
+                std::iter::once(function.return_type)
+                    .chain(function.parameters.iter().map(|p| p.value_type))
+                    .chain(targets.flatten().copied())
+            }),
+    );
+    let offsets = super::Offsets::default();
     for (record, fields) in &claims.fields {
         for (field, target) in fields {
             let part = (*record, field.clone());
-            let Some(TypeDefinition::Record {
-                fields: declared,
-                overlapping,
-                ..
-            }) = program.definition(*record)
+            let Some(TypeDefinition::Record { overlapping, .. }) = program.definition(*record)
             else {
                 continue;
             };
-            let pointer = declared
-                .iter()
-                .any(|f| f.name == *field && f.value_type == ValueType::Pointer);
-            if !pointer {
+            if offsets.field_type(program, *record, field) != Some(ValueType::Pointer) {
                 continue;
             }
-            if program.layout(*target).is_none() {
+            if offsets.layout(program, *target).is_none() {
                 refuted.push((part, FallbackReason::NoTarget));
                 continue;
             }
-            let overlapped = *overlapping
-                || program.types.iter().enumerate().any(|(id, definition)| {
-                    matches!(
-                        definition,
-                        TypeDefinition::Record {
-                            overlapping: true,
-                            ..
-                        }
-                    ) && within(program, ValueType::Aggregate(TypeId(id as u32)), *record)
-                });
-            if overlapped {
+            if *overlapping || overlapped.contains(record) {
                 refuted.push((part, FallbackReason::Overlapping));
                 continue;
             }
-            let lasting = program
-                .globals
-                .iter()
-                .any(|global| within(program, global.value_type, *record));
-            let shared = program.functions.iter().any(|function| {
-                claims.exported.contains(&function.name)
-                    && (within(program, function.return_type, *record)
-                        || function
-                            .parameters
-                            .iter()
-                            .any(|p| within(program, p.value_type, *record))
-                        || claims.targets.get(&function.name).is_some_and(|targets| {
-                            targets
-                                .iter()
-                                .flatten()
-                                .any(|target| within(program, *target, *record))
-                        }))
-            });
-            if lasting || shared {
+            if lasting.contains(record) || shared.contains(record) {
                 refuted.push((part, FallbackReason::Copied));
                 continue;
             }
@@ -117,14 +128,16 @@ pub(crate) fn rewrite(
     if owning.is_empty() {
         return vec![];
     }
+    let global = std::rc::Rc::new(super::GlobalNames::new(program));
     let shape = program.clone();
     // Where the fields of each record of the program as it was lie.
     let offsets = super::Offsets::default();
-    let mut fell = vec![];
+    let mut fell = BTreeMap::new();
+    let mut copies = HashSet::new();
     let mut seen = BTreeSet::new();
     for index in 0..program.functions.len() {
         let function = &shape.functions[index];
-        let mut facts = FunctionFacts::default();
+        let mut facts = FunctionFacts::new(global.clone());
         for parameter in &function.parameters {
             *facts.bound.entry(parameter.name.clone()).or_default() += 1;
             facts
@@ -149,11 +162,12 @@ pub(crate) fn rewrite(
             owning,
             facts: &facts,
             fell: &mut fell,
+            copies: &mut copies,
             seen: &mut seen,
         };
         walk.block(&mut program.functions[index].body);
     }
-    let facts = FunctionFacts::default();
+    let facts = FunctionFacts::new(global);
     let mut walk = Fields {
         program: &shape,
         offsets: &offsets,
@@ -161,6 +175,7 @@ pub(crate) fn rewrite(
         owning,
         facts: &facts,
         fell: &mut fell,
+        copies: &mut copies,
         seen: &mut seen,
     };
     // The top level's variables are not followed.
@@ -169,22 +184,31 @@ pub(crate) fn rewrite(
     }
     if fell.is_empty() {
         // A field nothing reaches as a field is left as it was: what
-        // holds its record is reached by address alone.
+        // holds its record is reached by address alone. Each record's
+        // fields are found by their names once, the first of each name.
+        let mut named: Option<(TypeId, HashMap<String, usize>)> = None;
         for ((record, field), owner) in owning {
             if !seen.contains(&(*record, field.clone())) {
                 continue;
             }
-            if let Some(TypeDefinition::Record { fields, .. }) =
+            let Some(TypeDefinition::Record { fields, .. }) =
                 program.types.get_mut(record.0 as usize)
-                && let Some(declared) = fields.iter_mut().find(|f| f.name == *field)
-            {
-                declared.value_type = *owner;
+            else {
+                continue;
+            };
+            if named.as_ref().is_none_or(|(id, _)| id != record) {
+                let mut index = HashMap::with_capacity(fields.len());
+                for (at, declared) in fields.iter().enumerate() {
+                    index.entry(declared.name.clone()).or_insert(at);
+                }
+                named = Some((*record, index));
+            }
+            if let Some(at) = named.as_ref().and_then(|(_, index)| index.get(field)) {
+                fields[*at].value_type = *owner;
             }
         }
     }
-    fell.sort_by(|a, b| a.0.cmp(&b.0));
-    fell.dedup_by(|a, b| a.0 == b.0);
-    fell
+    fell.into_iter().collect()
 }
 
 /// The walk [`rewrite`] makes of one function.
@@ -196,38 +220,71 @@ struct Fields<'a> {
     claims: &'a Claims,
     owning: &'a Owning,
     facts: &'a FunctionFacts,
-    fell: &'a mut Vec<(Part, FallbackReason)>,
+    /// The fields a use refutes, each with the first reason found.
+    fell: &'a mut BTreeMap<Part, FallbackReason>,
+    /// The records and arrays whose fields, and the fields of what they
+    /// have in it, have fallen as copied.
+    copies: &'a mut HashSet<TypeId>,
     /// The fields the walk met a use of.
     seen: &'a mut BTreeSet<Part>,
 }
 
 impl Fields<'_> {
+    /// The field `part` falls, for the first reason it falls for: one
+    /// given again is not kept.
     fn fall(&mut self, part: &Part, reason: FallbackReason) {
-        self.fell.push((part.clone(), reason));
-    }
-
-    /// Every field falls: something here is not followed.
-    fn all(&mut self, reason: FallbackReason) {
-        for part in self.owning.keys() {
-            self.fell.push((part.clone(), reason));
+        if !self.fell.contains_key(part) {
+            self.fell.insert(part.clone(), reason);
         }
     }
 
-    /// The fields of the records a value of type `ty` has in it fall: the
-    /// value is copied whole, or its address taken.
+    /// Every field falls: something here is not followed. Once every
+    /// field has fallen, nothing is left to do.
+    fn all(&mut self, reason: FallbackReason) {
+        if self.fell.len() >= self.owning.len() {
+            return;
+        }
+        let owning = self.owning;
+        for part in owning.keys() {
+            self.fall(part, reason);
+        }
+    }
+
+    /// The fields of the records a value of type `ty` has in it, at any
+    /// depth, fall: the value is copied whole, or its address taken. A
+    /// record or an array whose fields have fallen so once is not walked
+    /// again, nor what it has in it, which fell with it.
     fn copied(&mut self, ty: Option<ValueType>) {
         let Some(ty) = ty else {
             // What it is is not known.
             return self.all(FallbackReason::Copied);
         };
-        let held: Vec<Part> = self
-            .owning
-            .keys()
-            .filter(|(record, _)| within(self.program, ty, *record))
-            .cloned()
-            .collect();
-        for part in held {
-            self.fall(&part, FallbackReason::Copied);
+        let ValueType::Aggregate(id) = ty else {
+            return;
+        };
+        let owning = self.owning;
+        let mut walking = vec![id];
+        while let Some(id) = walking.pop() {
+            if !self.copies.insert(id) {
+                continue;
+            }
+            let held = owning
+                .range((id, String::new())..)
+                .take_while(|((record, _), _)| *record == id);
+            for (part, _) in held {
+                self.fall(part, FallbackReason::Copied);
+            }
+            let inner = |ty: &ValueType| match ty {
+                ValueType::Aggregate(id) => Some(*id),
+                _ => None,
+            };
+            match self.program.definition(id) {
+                Some(TypeDefinition::Record { fields, .. }) => {
+                    walking.extend(fields.iter().filter_map(|field| inner(&field.value_type)));
+                }
+                Some(TypeDefinition::Array { element, .. }) => walking.extend(inner(element)),
+                _ => {}
+            }
         }
     }
 
@@ -376,7 +433,7 @@ impl Fields<'_> {
         else {
             return None;
         };
-        if self.program.functions.iter().any(|f| f.name == *function) {
+        if self.facts.global.function(function).is_some() {
             return None;
         }
         let Some(MemoryRole::Releases { pointer }) = self.claims.roles.get(function) else {
@@ -412,7 +469,7 @@ impl Fields<'_> {
             K::Call {
                 function,
                 arguments,
-            } if !self.program.functions.iter().any(|f| f.name == *function)
+            } if self.facts.global.function(function).is_none()
                 && allocated_bytes(&self.claims.roles, function, arguments).is_some_and(
                     |bytes| bytes > 0 && self.offsets.size(self.program, target) == Some(bytes),
                 ) =>
@@ -491,10 +548,10 @@ impl Fields<'_> {
                 arguments,
             } => {
                 let parameters: Vec<ValueType> = self
-                    .program
-                    .functions
-                    .iter()
-                    .find(|f| f.name == *function)
+                    .facts
+                    .global
+                    .function(function)
+                    .and_then(|at| self.program.functions.get(at))
                     .map(|f| f.parameters.iter().map(|p| p.value_type).collect())
                     .unwrap_or_default();
                 for (index, argument) in arguments.iter_mut().enumerate() {

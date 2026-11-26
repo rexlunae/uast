@@ -145,39 +145,12 @@ impl Program {
 
     /// Whether a value of type `ty` is, or has as a part, a reference
     /// that owns what it reaches or a record with a finalizer: such a
-    /// value has one holder and is moved, never copied.
+    /// value has one holder and is moved, never copied. However deep in
+    /// it the owner is: the program's types and members are read once
+    /// for the answer ([`Owners`](crate::Owners)), which a reader that
+    /// asks of many types keeps instead.
     pub fn holds_owner(&self, ty: ValueType) -> bool {
-        fn holds(program: &Program, ty: ValueType, depth: usize) -> bool {
-            let Some(depth) = depth.checked_sub(1) else {
-                return false;
-            };
-            let (ValueType::Aggregate(id) | ValueType::Reference(id)) = ty else {
-                return false;
-            };
-            match (ty, program.definition(id)) {
-                (
-                    ValueType::Reference(_),
-                    Some(TypeDefinition::Access {
-                        hold: crate::Hold::Owned,
-                        ..
-                    }),
-                ) => true,
-                (ValueType::Aggregate(_), Some(TypeDefinition::Record { fields, .. })) => {
-                    program.finalizer(id).is_some()
-                        || fields
-                            .iter()
-                            .any(|field| holds(program, field.value_type, depth))
-                }
-                (
-                    ValueType::Aggregate(_),
-                    Some(
-                        TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. },
-                    ),
-                ) => holds(program, *element, depth),
-                _ => false,
-            }
-        }
-        holds(self, ty, 64)
+        crate::Owners::new(self).holds_owner(ty)
     }
 
     /// The definition of a type this program defines.
@@ -396,7 +369,8 @@ impl Program {
         let claims = self.claims.clone();
         let fallbacks = crate::references::infer(self, &claims);
         self.finalize();
-        self.construct();
+        let mut fallbacks = fallbacks;
+        fallbacks.extend(self.construct());
         fallbacks
     }
 
@@ -410,13 +384,20 @@ impl Program {
     /// record is ended by a call of it at the end of the variable's
     /// scope, the last bound first, and before each `Return`, `Break`
     /// or `Continue` that leaves the scope, where the `Return` gives a
-    /// literal, a zero or a variable of the function that is not
-    /// addressed or borrowed; no variable with a finalizer already that
+    /// literal, a zero or a variable of the function, in a scope open
+    /// there, that is not addressed or borrowed; no variable whose
+    /// address the function takes is bound after a variable of the
+    /// record while that one's scope is open; no variable with a finalizer already that
     /// was bound later ends in the same place; it is called and named nowhere else; no
     /// function that holds the record binds a name twice; and the
     /// program then passes [`check`](Self::check), which holds a value
     /// with a finalizer to a variable of a function. Otherwise the
-    /// destructor stays a method the program calls.
+    /// destructor stays a method the program calls. A program that does
+    /// not check is left as it is. What of the check the records' types
+    /// and the values made of them show declines a destructor before the
+    /// program is checked, which is then checked once with every
+    /// finalizer made, and each with a check of its own only where that
+    /// fails.
     /// [`infer_references`](Self::infer_references) runs this once the
     /// pointers are references, before [`construct`](Self::construct).
     pub fn finalize(&mut self) {
@@ -426,10 +407,11 @@ impl Program {
     /// Makes constructors of the program's initializers
     /// ([`MemberRole::Initializer`](crate::MemberRole::Initializer)): for
     /// an initializer whose first parameter is a borrow of its record
-    /// that writes and always reaches one, each variable bound to the
-    /// record's zero and filled by the initializer in the next
-    /// statement, with nothing else of the variable used there, is
-    /// bound to what a new function gives. That function takes the
+    /// that writes and always reaches one, each variable of a function
+    /// bound to the record's zero and filled by the initializer in the
+    /// next statement, with nothing else of the variable used there, is
+    /// bound to what a new function gives (a variable of the top-level
+    /// body is filled where it is bound, and nothing is said of it). That function takes the
     /// initializer's other parameters, binds a variable to the zero,
     /// runs the initializer on it and returns it, and is a
     /// [`Constructor`](crate::MemberRole::Constructor) of the record
@@ -437,15 +419,38 @@ impl Program {
     /// initializer stays a method, which is what fills a value where it
     /// stands: a field of another record, or a place the caller gives.
     ///
-    /// A borrow does not outlast the call it is passed to, so the value
-    /// filled is the same wherever it stands. The function moves the
+    /// The function's variable ends when it returns, so an initializer
+    /// makes one only where it holds the borrow it is given for the call
+    /// alone: it reads and writes through it, and passes it on only to
+    /// a parameter of a function of the program that holds it so too.
+    /// The value filled is then the same wherever it stands. The
+    /// function moves the
     /// variable out where the record has a finalizer, which then runs
     /// for the caller's variable only.
+    ///
+    /// Each initializer that fills a variable and of which no
+    /// constructor is made is given back, by its function and its
+    /// member's name, with why: it does not take such a borrow first,
+    /// takes its other parameters otherwise than plainly by position,
+    /// or gives a value
+    /// ([`InitializerShape`](crate::FallbackReason::InitializerShape));
+    /// it may keep the borrow
+    /// ([`BorrowKept`](crate::FallbackReason::BorrowKept)); its record
+    /// holds an owner and has no finalizer, so no function gives a value
+    /// of it back ([`OwnerHeld`](crate::FallbackReason::OwnerHeld)); it
+    /// takes an owner, which the function would have to hand on
+    /// ([`OwnerTaken`](crate::FallbackReason::OwnerTaken)). The others
+    /// make theirs, each function named apart from every name of the
+    /// program. The program is checked once with them all; only where
+    /// that fails is each kept with a check of its own, and the rest
+    /// given back
+    /// ([`ConstructorUnchecked`](crate::FallbackReason::ConstructorUnchecked)).
     /// [`infer_references`](Self::infer_references) runs this once the
-    /// pointers are references. The program must pass
-    /// [`check`](Self::check) before, and passes it after.
-    pub fn construct(&mut self) {
-        crate::constructed::run(self);
+    /// pointers are references, and gives these with its own. The
+    /// program must pass [`check`](Self::check) before, and passes it
+    /// after.
+    pub fn construct(&mut self) -> Vec<crate::Fallback> {
+        crate::constructed::run(self)
     }
 
     fn simplify_bodies(&mut self) {
@@ -453,8 +458,10 @@ impl Program {
         let globals: std::collections::HashSet<&str> =
             self.globals.iter().map(|g| g.name.as_str()).collect();
         // What makes a value with a finalizer binds a variable whose end
-        // runs it, stated or not: such a body is left as it is.
-        let finalized = |ty: ValueType| self.finalized(ty);
+        // runs it, stated or not: such a body is left as it is. Which
+        // records have one is read once.
+        let owners = crate::Owners::new(self);
+        let finalized = |ty: ValueType| owners.finalized(ty);
         let makes = |body: &[Statement]| {
             let mut makes = false;
             crate::names::each_statement(body, &mut |statement| {

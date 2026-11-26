@@ -350,6 +350,75 @@ fn addresses_of_variables_become_references() {
     assert!(!main.contains("unsafe fn"), "{main}");
 }
 
+/// The rewrite reads the type of what a call gives as the scan read it,
+/// from the program as it was: a function that stores through the
+/// pointer it is given what a call of itself gives, which the rewrite
+/// found no function of while it rewrote it, takes a reference that
+/// writes, where the whole inference fell back since the program did
+/// not check. `run` gives 19 before the inference and after, in the
+/// evaluator and as Rust.
+#[test]
+fn a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference() {
+    let f = function(
+        "f",
+        &[("p", POINTER), ("n", I32)],
+        I32,
+        vec![
+            Statement::If {
+                condition: binary(BinaryOp::Equal, name("n"), int(0, 32)),
+                then_body: vec![ret(int(7, 32))],
+                else_body: vec![],
+            },
+            store(
+                name("p"),
+                call(
+                    "f",
+                    vec![name("p"), binary(BinaryOp::Subtract, name("n"), int(1, 32))],
+                ),
+            ),
+            ret(add(load(I32, name("p")), int(1, 32))),
+        ],
+    );
+    let run = function(
+        "run",
+        &[],
+        I32,
+        vec![
+            bind("x", I32, int(0, 32)),
+            bind("px", POINTER, address("x")),
+            bind("r", I32, call("f", vec![name("px"), int(3, 32)])),
+            ret(add(load(I32, name("px")), name("r"))),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![f, run],
+        ..Program::default()
+    };
+    let mut claims = Claims::default();
+    claims.targets.insert("f".into(), vec![Some(I32), None]);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 19);
+    let fallbacks = infer(&mut program, &claims);
+    assert_eq!(fallbacks, vec![]);
+    program.check().expect("checks with references");
+    let f = &program.functions[0];
+    assert_eq!(
+        match f.parameters[0].value_type {
+            ValueType::Reference(id) => program.definition(id).cloned(),
+            other => panic!("f takes a {other:?}"),
+        },
+        Some(TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        })
+    );
+    assert_eq!(evaluated(&program), 19, "the reference means the same");
+    let (status, main) = compiled(&program, "stores_its_own");
+    assert_eq!(status, 19, "{main}");
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
 /// Without the inference the same program compiles as it did before: raw
 /// addresses, and the same value.
 #[test]
@@ -3719,6 +3788,39 @@ fn members_are_written_with_their_type() {
     let (status, main) = compiled(&plain, "members_plain");
     assert_eq!(status, 27, "{main}");
     assert!(!main.contains("impl "), "{main}");
+
+    // A field of the zero of a record with members, read where a
+    // condition is: the zero, written out, is in parentheses there.
+    let mut zeroed = program.clone();
+    let counter = ValueType::Aggregate(TypeId(0));
+    let run = zeroed
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .expect("run");
+    run.body.insert(
+        0,
+        Statement::If {
+            condition: binary(
+                BinaryOp::Equal,
+                e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Zero(counter))),
+                    field: "count".into(),
+                }),
+                int(0, 32),
+            ),
+            then_body: vec![],
+            else_body: vec![ret(int(1, 32))],
+        },
+    );
+    zeroed.check().expect("checks with the zero read");
+    assert_eq!(evaluated(&zeroed), 27);
+    let (status, main) = compiled(&zeroed, "members_zero_read");
+    assert_eq!(status, 27, "{main}");
+    assert!(
+        main.contains("if ( counter { count : 0i32 , step : 0i32 } ) . count == 0i32 {"),
+        "{main}"
+    );
 }
 
 /// A method stated to give a value its first state makes a constructor:
@@ -3789,19 +3891,715 @@ fn an_initializer_makes_a_constructor() {
     }
     assert!(!main.contains("unsafe {"), "{main}");
     assert!(!main.contains("unsafe fn"), "{main}");
-    // Nothing is made of an initializer no variable is made by, or of
-    // one that takes an address.
+    // Nothing is made of an initializer no variable is made by, nor of
+    // one that takes an address, and nothing is said of either.
     let mut unused = stated.clone();
+    unused.functions.push(function(
+        "counter_init_at",
+        &[("p", POINTER), ("step", I32)],
+        ValueType::Unit,
+        vec![store(name("p"), name("step"))],
+    ));
+    unused.members.push(member(
+        "counter_init_at",
+        "init_at",
+        MemberRole::Initializer,
+    ));
     let run = unused
         .functions
         .iter_mut()
         .find(|f| f.name == "run")
         .unwrap();
+    // `k` is bound to the zero and not filled.
     run.body.remove(1);
-    run.body.insert(1, fill("m", int(3, 32)));
+    run.body.splice(
+        0..0,
+        [
+            bind("z", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call("counter_init_at", vec![address("z"), int(3, 32)]),
+            },
+        ],
+    );
+    unused.check().expect("checks");
     let before = unused.clone();
-    unused.construct();
+    assert_eq!(unused.construct(), vec![]);
     assert_eq!(unused, before);
+}
+
+/// Each initializer that fills a variable and of which no constructor
+/// is made is said, with why, and the others make theirs: one that
+/// gives a value, one whose record holds an owner and has no finalizer
+/// (which no function gives back), and one that takes an owner (which a
+/// constructor would have to hand on). A constructor is named apart
+/// from every name of the program, a variable's among them.
+#[test]
+fn an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others() {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(2));
+    let set = |root: &str, field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: root.into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let mut program = with_members();
+    program.functions.extend([
+        function(
+            "counter_init",
+            &[("c", writing), ("step", I32)],
+            ValueType::Unit,
+            vec![
+                set("c", "count", int(0, 32)),
+                set("c", "step", name("step")),
+            ],
+        ),
+        // Gives a value: no constructor is made of it.
+        function(
+            "counter_reset",
+            &[("c", writing)],
+            I32,
+            vec![set("c", "count", int(0, 32)), ret(int(0, 32))],
+        ),
+    ]);
+    program.members.extend([
+        member("counter_init", "init", MemberRole::Initializer),
+        member("counter_reset", "reset", MemberRole::Initializer),
+    ]);
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.splice(
+        0..1,
+        [
+            // The name the constructor would have, a variable's here.
+            bind("counter_init_new", I32, int(1, 32)),
+            bind("k", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call(
+                    "counter_init",
+                    vec![lend("k", vec![], writing), name("counter_init_new")],
+                ),
+            },
+            bind("j", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call("counter_reset", vec![lend("j", vec![], writing)]),
+            },
+            Statement::Evaluate {
+                value: call("counter_init", vec![lend("k", vec![], writing), int(3, 32)]),
+            },
+        ],
+    );
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let fallbacks = program.construct();
+    assert_eq!(
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "`reset` in `counter_reset` stays an initializer of what it fills, with no \
+          constructor made of it: it does not take a borrow that writes its record first, \
+          the rest by position, and give nothing"
+        ],
+    );
+    program.check().expect("checks with a constructor");
+    assert!(
+        program
+            .functions
+            .iter()
+            .any(|f| f.name == "counter_init_new_"),
+        "{:?}",
+        program.functions
+    );
+    assert_eq!(evaluated(&program), 27);
+    let (status, main) = compiled(&program, "initializer_declined");
+    assert_eq!(status, 27, "{main}");
+    for expected in [
+        "let mut k : counter = counter :: new_2 ( counter_init_new ) ;",
+        "let mut j : counter = counter { count : 0i32 , step : 0i32 } ; let _ = j . reset ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // A record that holds an owner, and an initializer that takes one.
+    let mut program = with_held_owners();
+    let holder = TypeId(2);
+    let owner = ValueType::Reference(TypeId(1));
+    let pair_writing = ValueType::Reference(TypeId(program.types.len() as u32));
+    program.types.push(TypeDefinition::Access {
+        target: PAIR,
+        hold: Hold::Borrowed { mutable: true },
+        nullable: false,
+    });
+    program.functions.extend([
+        function(
+            "pair_init",
+            &[("p", pair_writing), ("o", owner)],
+            ValueType::Unit,
+            vec![set(
+                "p",
+                "b",
+                e(ExpressionKind::Field {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(name("o")),
+                    })),
+                    field: "b".into(),
+                }),
+            )],
+        ),
+        function(
+            "paired",
+            &[],
+            I32,
+            vec![
+                bind("x", PAIR, e(ExpressionKind::Zero(PAIR))),
+                Statement::Evaluate {
+                    value: call(
+                        "pair_init",
+                        vec![
+                            lend("x", vec![], pair_writing),
+                            e(ExpressionKind::Own {
+                                value: Box::new(e(ExpressionKind::Record {
+                                    value_type: PAIR,
+                                    fields: vec![
+                                        ("a".into(), int(0, 16)),
+                                        ("b".into(), int(6, 64)),
+                                    ],
+                                })),
+                                value_type: owner,
+                            }),
+                        ],
+                    ),
+                },
+                ret(convert(
+                    I32,
+                    e(ExpressionKind::Field {
+                        value: Box::new(name("x")),
+                        field: "b".into(),
+                    }),
+                )),
+            ],
+        ),
+    ]);
+    program.members.extend([
+        Member {
+            of: holder,
+            function: "refill".into(),
+            name: "init".into(),
+            role: MemberRole::Initializer,
+        },
+        Member {
+            of: TypeId(0),
+            function: "pair_init".into(),
+            name: "init".into(),
+            role: MemberRole::Initializer,
+        },
+    ]);
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let before = program.clone();
+    let fallbacks = program.construct();
+    assert_eq!(program, before);
+    assert_eq!(
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "`init` in `pair_init` stays an initializer of what it fills, with no constructor \
+             made of it: it takes an owner, which a constructor would hand on",
+            "`init` in `refill` stays an initializer of what it fills, with no constructor \
+             made of it: its record holds an owner and has no finalizer, so none is given back",
+        ],
+    );
+}
+
+/// An initializer of a record that holds an owner however deep, and has
+/// no finalizer, makes no constructor, and `construct` says why: here
+/// the owner is a field of a record nested in the next, two deep and a
+/// hundred deep.
+#[test]
+fn an_initializer_of_a_record_that_holds_an_owner_nested_deep_makes_no_constructor() {
+    for depth in [2, 100] {
+        let owner = ValueType::Reference(TypeId(0));
+        let outer = ValueType::Aggregate(TypeId(depth));
+        let writing = ValueType::Reference(TypeId(depth + 1));
+        let record = |name: String, field: &str, value_type| TypeDefinition::Record {
+            name,
+            fields: vec![Field {
+                name: field.into(),
+                value_type,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        };
+        let mut types = vec![
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+            record("d1".into(), "n", owner),
+        ];
+        for at in 2..=depth {
+            types.push(record(
+                format!("d{at}"),
+                "inner",
+                ValueType::Aggregate(TypeId(at - 1)),
+            ));
+        }
+        types.push(TypeDefinition::Access {
+            target: outer,
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        let mut program = Program {
+            types,
+            functions: vec![
+                function("d_init", &[("d", writing)], ValueType::Unit, vec![]),
+                function(
+                    "run",
+                    &[],
+                    I32,
+                    vec![
+                        bind("k", outer, e(ExpressionKind::Zero(outer))),
+                        Statement::Evaluate {
+                            value: call("d_init", vec![lend("k", vec![], writing)]),
+                        },
+                        ret(int(7, 32)),
+                    ],
+                ),
+            ],
+            members: vec![Member {
+                of: TypeId(depth),
+                function: "d_init".into(),
+                name: "init".into(),
+                role: MemberRole::Initializer,
+            }],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        let before = program.clone();
+        let fallbacks = program.construct();
+        assert_eq!(program, before, "{depth} deep");
+        assert_eq!(
+            fallbacks
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                "`init` in `d_init` stays an initializer of what it fills, with no constructor \
+                 made of it: its record holds an owner and has no finalizer, so none is given back",
+            ],
+            "{depth} deep",
+        );
+    }
+}
+
+/// An initializer that takes first a borrow of its record that only
+/// reads, or one that may reach nothing, or that takes a parameter with
+/// a default, makes no constructor, and `construct` says why of each;
+/// two initializers of one record each make one, named apart from its
+/// members in the order of the initializers' names.
+#[test]
+fn initializers_of_one_record_make_constructors_named_in_turn() {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let shared = ValueType::Reference(TypeId(1));
+    let writing = ValueType::Reference(TypeId(2));
+    let maybe = ValueType::Reference(TypeId(3));
+    let set = |field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: "c".into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let mut program = with_members();
+    program.types.push(TypeDefinition::Access {
+        target: counter,
+        hold: Hold::Borrowed { mutable: true },
+        nullable: true,
+    });
+    let mut by_default = function(
+        "counter_by",
+        &[("c", writing), ("step", I32)],
+        ValueType::Unit,
+        vec![set("step", name("step"))],
+    );
+    by_default.parameters[1].default = Some(int(1, 32));
+    program.functions.extend([
+        function("counter_peek", &[("c", shared)], ValueType::Unit, vec![]),
+        function("counter_maybe", &[("c", maybe)], ValueType::Unit, vec![]),
+        by_default,
+        function(
+            "counter_one",
+            &[("c", writing)],
+            ValueType::Unit,
+            vec![set("count", int(1, 32))],
+        ),
+        function(
+            "counter_two",
+            &[("c", writing)],
+            ValueType::Unit,
+            vec![set("count", int(2, 32))],
+        ),
+    ]);
+    program.members.extend([
+        member("counter_peek", "peek", MemberRole::Initializer),
+        member("counter_maybe", "maybe", MemberRole::Initializer),
+        member("counter_by", "by", MemberRole::Initializer),
+        member("counter_two", "two", MemberRole::Initializer),
+        member("counter_one", "one", MemberRole::Initializer),
+    ]);
+    let filled = |n: &str, function: &str, borrow: ValueType, rest: Vec<Expression>| {
+        let mut arguments = vec![lend(n, vec![], borrow)];
+        arguments.extend(rest);
+        [
+            bind(n, counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call(function, arguments),
+            },
+        ]
+    };
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    let mut sites = vec![];
+    sites.extend(filled("p", "counter_peek", shared, vec![]));
+    sites.extend(filled("q", "counter_maybe", maybe, vec![]));
+    sites.extend(filled("r", "counter_by", writing, vec![int(4, 32)]));
+    sites.extend(filled("y", "counter_two", writing, vec![]));
+    sites.extend(filled("x", "counter_one", writing, vec![]));
+    run.body.splice(0..0, sites);
+    program.check().expect("checks");
+    let before = evaluated(&program);
+    let fallbacks = program.construct();
+    let shape = "stays an initializer of what it fills, with no constructor made of it: \
+                 it does not take a borrow that writes its record first, the rest by \
+                 position, and give nothing";
+    assert_eq!(
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            format!("`by` in `counter_by` {shape}"),
+            format!("`maybe` in `counter_maybe` {shape}"),
+            format!("`peek` in `counter_peek` {shape}"),
+        ],
+    );
+    program.check().expect("checks with constructors");
+    assert_eq!(evaluated(&program), before);
+    let (status, main) = compiled(&program, "initializers_in_turn");
+    assert_eq!(i128::from(status), before, "{main}");
+    for expected in [
+        "let mut x : counter = counter :: new_2 ( ) ;",
+        "let mut y : counter = counter :: new_3 ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+}
+
+/// The checker holds an initializer and a destructor to a method's first
+/// parameter alone: one that gives a value checks, and `construct` and
+/// `finalize` leave it as it is, `construct` saying why, where one whose
+/// first parameter is a number does not check. A variable of the
+/// top-level body filled by an initializer is filled where it is bound,
+/// and nothing is said of it.
+#[test]
+fn what_the_checker_holds_an_initializer_and_a_destructor_to_is_a_method_s_first_parameter() {
+    let counter = ValueType::Aggregate(TypeId(0));
+    let writing = ValueType::Reference(TypeId(2));
+    let set = |field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: "c".into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let mut program = with_members();
+    program.functions.extend([
+        // Each gives a value.
+        function(
+            "counter_reset",
+            &[("c", writing)],
+            I32,
+            vec![set("count", int(0, 32)), ret(int(0, 32))],
+        ),
+        function(
+            "counter_done",
+            &[("c", writing)],
+            I32,
+            vec![ret(reached_field("c", "count"))],
+        ),
+    ]);
+    program.members.extend([
+        member("counter_reset", "reset", MemberRole::Initializer),
+        member("counter_done", "done", MemberRole::Destructor),
+    ]);
+    let run = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "run")
+        .unwrap();
+    run.body.splice(
+        0..0,
+        [
+            bind("j", counter, e(ExpressionKind::Zero(counter))),
+            Statement::Evaluate {
+                value: call("counter_reset", vec![lend("j", vec![], writing)]),
+            },
+            Statement::Evaluate {
+                value: call("counter_done", vec![lend("j", vec![], writing)]),
+            },
+        ],
+    );
+    // A variable of the top-level body, filled by an initializer that
+    // would make a constructor in a function.
+    program.functions.push(function(
+        "counter_init",
+        &[("c", writing), ("step", I32)],
+        ValueType::Unit,
+        vec![set("count", int(0, 32)), set("step", name("step"))],
+    ));
+    program
+        .members
+        .push(member("counter_init", "init", MemberRole::Initializer));
+    program.body.extend([
+        bind("top", counter, e(ExpressionKind::Zero(counter))),
+        Statement::Evaluate {
+            value: call(
+                "counter_init",
+                vec![lend("top", vec![], writing), int(3, 32)],
+            ),
+        },
+    ]);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 27);
+    let before = program.clone();
+    program.finalize();
+    assert_eq!(program, before);
+    let fallbacks = program.construct();
+    assert_eq!(program, before);
+    assert_eq!(
+        fallbacks
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "`reset` in `counter_reset` stays an initializer of what it fills, with no \
+          constructor made of it: it does not take a borrow that writes its record first, \
+          the rest by position, and give nothing"
+        ],
+    );
+    // One whose first parameter is a number is no method.
+    let mut numbered = before.clone();
+    numbered.functions.push(function(
+        "counter_from",
+        &[("n", I32)],
+        ValueType::Unit,
+        vec![],
+    ));
+    numbered
+        .members
+        .push(member("counter_from", "from", MemberRole::Initializer));
+    let errors = numbered.check().expect_err("refused");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message == "a method's first parameter is a borrow of its record"),
+        "{errors:?}"
+    );
+}
+
+/// A constructor is made of an initializer only where the borrow it is
+/// given of the value it fills is held for the call alone: written and
+/// read through, and passed on only to a function that holds it so.
+/// Where the initializer keeps the borrow, in a record the caller holds
+/// or through a function it passes it to, the value stays where the
+/// caller bound it, since the constructor's own variable would end when
+/// the constructor returns.
+#[test]
+fn an_initializer_that_keeps_its_borrow_makes_no_constructor() {
+    let t = ValueType::Aggregate(TypeId(0));
+    let fills = ValueType::Reference(TypeId(1));
+    let kept = ValueType::Reference(TypeId(2));
+    let keeper = ValueType::Aggregate(TypeId(3));
+    let keeps = ValueType::Reference(TypeId(4));
+    let set = |root: &str, field: &str, value: Expression| Statement::Set {
+        place: Place {
+            root: root.into(),
+            path: vec![Projection::Target, Projection::Field(field.into())],
+        },
+        value,
+        span: Span::EMPTY,
+    };
+    let keep = |from: &str| set("keep", "last", convert(kept, name(from)));
+    // `T_init` is the initializer; `run` gives what `x` holds, or what
+    // `k` keeps a reference to.
+    let program = |init: Vec<Statement>, others: Vec<Function>, read_kept: bool| {
+        let read = if read_kept {
+            e(ExpressionKind::Field {
+                value: Box::new(e(ExpressionKind::Target {
+                    reference: Box::new(e(ExpressionKind::Field {
+                        value: Box::new(name("k")),
+                        field: "last".into(),
+                    })),
+                })),
+                field: "v".into(),
+            })
+        } else {
+            e(ExpressionKind::Field {
+                value: Box::new(name("x")),
+                field: "v".into(),
+            })
+        };
+        let mut functions = vec![function(
+            "T_init",
+            &[("t", fills), ("keep", keeps), ("v", I32)],
+            ValueType::Unit,
+            init,
+        )];
+        functions.extend(others);
+        functions.push(function(
+            "run",
+            &[],
+            I32,
+            vec![
+                bind("k", keeper, e(ExpressionKind::Zero(keeper))),
+                bind("x", t, e(ExpressionKind::Zero(t))),
+                Statement::Evaluate {
+                    value: call(
+                        "T_init",
+                        vec![
+                            lend("x", vec![], fills),
+                            lend("k", vec![], keeps),
+                            int(7, 32),
+                        ],
+                    ),
+                },
+                ret(read),
+            ],
+        ));
+        let program = Program {
+            functions,
+            types: vec![
+                TypeDefinition::Record {
+                    name: "T".into(),
+                    fields: vec![Field {
+                        name: "v".into(),
+                        value_type: I32,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: t,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+                TypeDefinition::Access {
+                    target: t,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: true,
+                },
+                TypeDefinition::Record {
+                    name: "Keeper".into(),
+                    fields: vec![Field {
+                        name: "last".into(),
+                        value_type: kept,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: keeper,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+            ],
+            members: vec![member("T_init", "init", MemberRole::Initializer)],
+            ..Program::default()
+        };
+        program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+        program
+    };
+    let fill = function(
+        "T_fill",
+        &[("t", fills), ("v", I32)],
+        ValueType::Unit,
+        vec![set("t", "v", name("v"))],
+    );
+    let lend_on = function(
+        "T_lend",
+        &[("t", fills), ("keep", keeps)],
+        ValueType::Unit,
+        vec![keep("t")],
+    );
+    let kept_cases = vec![
+        (
+            "kept",
+            program(vec![set("t", "v", name("v")), keep("t")], vec![], true),
+        ),
+        (
+            "lent_on",
+            program(
+                vec![
+                    set("t", "v", name("v")),
+                    Statement::Evaluate {
+                        value: call("T_lend", vec![name("t"), name("keep")]),
+                    },
+                ],
+                vec![lend_on],
+                true,
+            ),
+        ),
+    ];
+    for (case, mut program) in kept_cases {
+        assert_eq!(evaluated(&program), 7, "{case}");
+        let before = program.clone();
+        let fallbacks = program.construct();
+        assert_eq!(program, before, "{case}");
+        assert_eq!(
+            fallbacks,
+            [Fallback {
+                function: "T_init".into(),
+                name: "init".into(),
+                reason: FallbackReason::BorrowKept,
+            }],
+            "{case}"
+        );
+        assert_eq!(evaluated(&program), 7, "{case}");
+    }
+    // Passed on to a function that writes through it and keeps nothing.
+    let mut program = program(
+        vec![Statement::Evaluate {
+            value: call("T_fill", vec![name("t"), name("v")]),
+        }],
+        vec![fill],
+        false,
+    );
+    assert_eq!(evaluated(&program), 7);
+    program.construct();
+    program.check().expect("checks with a constructor");
+    assert!(
+        program
+            .members
+            .iter()
+            .any(|m| m.role == MemberRole::Constructor),
+        "{:?}",
+        program.members
+    );
+    assert_eq!(evaluated(&program), 7);
 }
 
 /// What is stated of a member is checked: it is a function of the
@@ -4187,7 +4985,7 @@ fn a_destructor_called_where_values_end_is_a_finalizer() {
     assert_eq!(main.matches(". end ( )").count(), 1, "{main}");
 
     // Ended before a later variable is bound, ended twice, not ended,
-    // or ended where a return computes its value after: as stated.
+    // or not the last bound first: as stated.
     let kept: Vec<(&str, Vec<Statement>, i128)> = vec![
         (
             "early",
@@ -4214,6 +5012,169 @@ fn a_destructor_called_where_values_end_is_a_finalizer() {
     }
 }
 
+/// A destructor stays a method the program calls, and the program is as
+/// it was, where its record or its calls lack what `finalize` asks: a
+/// function that holds the record binds a name twice; the destructor is
+/// named where it is not called, or called in the top-level body; it
+/// takes a second parameter, or a borrow that may reach nothing; a
+/// `return` computes its value after the call; a variable a `return`
+/// gives is borrowed.
+#[test]
+fn a_destructor_stays_called_where_finalize_finds_what_it_asks_for_missing() {
+    let less = |left, right| binary(BinaryOp::Less, left, right);
+    let stated = |body: Vec<Statement>| {
+        let mut program = with_a_finalizer(body);
+        program.members[1].role = MemberRole::Destructor;
+        program
+    };
+    // `body` gives a number, which `run` gives.
+    let returning = |body: Vec<Statement>| {
+        let mut program = stated(body);
+        program.functions[2].return_type = I32;
+        program.functions[3].body = vec![ret(call("body", vec![]))];
+        program
+    };
+    let rebound = stated(vec![
+        tagged("a", 1),
+        Statement::If {
+            condition: less(int(0, 32), int(1, 32)),
+            then_body: vec![tagged("a", 2), ended("a")],
+            else_body: vec![],
+        },
+        ended("a"),
+    ]);
+    let named = stated(vec![
+        tagged("a", 1),
+        bind(
+            "f",
+            POINTER,
+            e(ExpressionKind::FunctionAddress {
+                name: "tag_end".into(),
+            }),
+        ),
+        ended("a"),
+    ]);
+    let mut outside = stated(vec![tagged("a", 1), ended("a")]);
+    outside.body = vec![tagged("t", 5), ended("t")];
+    let mut second = stated(vec![
+        tagged("a", 1),
+        Statement::Evaluate {
+            value: call(
+                "tag_end",
+                vec![
+                    lend("a", vec![], ValueType::Reference(TypeId(1))),
+                    int(0, 32),
+                ],
+            ),
+        },
+    ]);
+    second.functions[1]
+        .parameters
+        .push(Parameter::new("k", I32, Span::EMPTY));
+    let mut nullable = stated(vec![tagged("a", 1), ended("a")]);
+    if let TypeDefinition::Access { nullable, .. } = &mut nullable.types[1] {
+        *nullable = true;
+    }
+    let computed = returning(vec![
+        tagged("a", 1),
+        ended("a"),
+        ret(add(name("log"), int(0, 32))),
+    ]);
+    let reads_i32 = ValueType::Reference(TypeId(2));
+    let mut borrowed = returning(vec![
+        bind("n", I32, int(7, 32)),
+        bind("r", reads_i32, lend("n", vec![], reads_i32)),
+        tagged("a", 1),
+        ended("a"),
+        ret(name("n")),
+    ]);
+    borrowed.types.push(TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Borrowed { mutable: false },
+        nullable: false,
+    });
+    for (case, mut program, expected) in [
+        ("rebound", rebound, 21),
+        ("named", named, 1),
+        ("outside", outside, 51),
+        ("second", second, 1),
+        ("nullable", nullable, 1),
+        ("computed", computed, 1),
+        ("borrowed", borrowed, 7),
+    ] {
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        let before = program.clone();
+        program.finalize();
+        assert_eq!(program, before, "{case}");
+        assert_eq!(evaluated(&program), expected, "{case}");
+    }
+}
+
+/// A `break` to an outer loop that leaves two scopes, each variable of
+/// which is ended before it, leaves them as a finalizer would: the
+/// destructor is made the finalizer, and the program runs the same.
+#[test]
+fn a_destructor_ended_before_a_break_that_leaves_two_scopes_is_a_finalizer() {
+    let less = |left, right| binary(BinaryOp::Less, left, right);
+    let mut program = with_a_finalizer(vec![Statement::While {
+        condition: less(int(0, 32), int(1, 32)),
+        body: vec![
+            tagged("a", 1),
+            Statement::While {
+                condition: less(int(0, 32), int(1, 32)),
+                body: vec![
+                    tagged("b", 2),
+                    ended("b"),
+                    ended("a"),
+                    Statement::Break {
+                        label: Some("outer".into()),
+                    },
+                ],
+                label: None,
+            },
+            ended("a"),
+        ],
+        label: Some("outer".into()),
+    }]);
+    program.members[1].role = MemberRole::Destructor;
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 21);
+    program.finalize();
+    assert_eq!(program.members[1].role, MemberRole::Finalizer);
+    program.check().expect("checks with the finalizer");
+    assert_eq!(evaluated(&program), 21);
+    let (status, main) = compiled(&program, "destructor_outer_break");
+    assert_eq!(status, 21, "{main}");
+    assert_eq!(main.matches(". end ( )").count(), 1, "{main}");
+}
+
+/// A finalizer may take a borrow of its record that only reads: the
+/// checker holds it to one that always reaches a value and gives
+/// nothing, and the program runs the same in Rust. One that may reach
+/// nothing is refused.
+#[test]
+fn a_finalizer_that_only_reads_its_record_checks() {
+    let mut program = with_a_finalizer(vec![tagged("a", 3)]);
+    if let TypeDefinition::Access { hold, .. } = &mut program.types[1] {
+        *hold = Hold::Borrowed { mutable: false };
+    }
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 3);
+    let (status, main) = compiled(&program, "finalizer_reads");
+    assert_eq!(status, 3, "{main}");
+    if let TypeDefinition::Access { nullable, .. } = &mut program.types[1] {
+        *nullable = true;
+    }
+    let errors = program.check().expect_err("refused");
+    assert!(
+        errors.iter().any(|e| e.message
+            == "a finalizer takes one borrow of its record, which reaches one, and gives nothing"),
+        "{errors:?}"
+    );
+}
+
 /// A destructor stays called where a finalizer in its place would run
 /// at another time: before a `return` that gives what the destructor
 /// may change, and where a variable with a finalizer already, bound
@@ -4237,6 +5198,38 @@ fn a_destructor_stays_called_where_a_finalizer_would_run_later() {
         (
             "global",
             vec![tagged("a", 1), ended("a"), ret(name("log"))],
+            1,
+        ),
+        // The global, where a variable of the function has its name in
+        // a scope the `return` is not in: bound in a branch before it,
+        // or after it.
+        (
+            "hidden_before",
+            vec![
+                tagged("a", 1),
+                Statement::If {
+                    condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+                    then_body: vec![bind("log", I32, int(5, 32))],
+                    else_body: vec![],
+                },
+                ended("a"),
+                ret(name("log")),
+            ],
+            1,
+        ),
+        (
+            "hidden_after",
+            vec![
+                tagged("a", 1),
+                Statement::If {
+                    condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+                    then_body: vec![ended("a"), ret(name("log"))],
+                    else_body: vec![],
+                },
+                bind("log", I32, int(5, 32)),
+                ended("a"),
+                ret(int(0, 32)),
+            ],
             1,
         ),
         // A variable whose address is taken.
@@ -4366,6 +5359,175 @@ fn a_destructor_stays_called_where_a_finalizer_would_run_later() {
         let (status, main) = compiled(&program, &format!("destructor_order_{case}"));
         assert_eq!(i128::from(status), expected, "{case}: {main}");
     }
+}
+
+/// Two destructors each called where values end, whose records'
+/// variables one function binds in one order and another in the other,
+/// stay called, both: each is tried while the other is still called, and
+/// the other's call then ends the block, where a finalizer of the one
+/// would run after it. Without the second function, both are made
+/// finalizers, the one called last first. The program is as it was, and
+/// runs the same.
+#[test]
+fn destructors_of_records_bound_in_both_orders_stay_called() {
+    let mark = ValueType::Aggregate(TypeId(2));
+    let mark_writing = ValueType::Reference(TypeId(3));
+    let marked = |n: &str, id: i64| {
+        bind(
+            n,
+            mark,
+            e(ExpressionKind::Record {
+                value_type: mark,
+                fields: vec![("id".into(), int(id, 32))],
+            }),
+        )
+    };
+    let mark_ended = |n: &str| Statement::Evaluate {
+        value: call("mark_end", vec![lend(n, vec![], mark_writing)]),
+    };
+    let stated = |both: bool| {
+        let mut program = with_a_finalizer(vec![
+            tagged("a", 1),
+            marked("b", 2),
+            mark_ended("b"),
+            ended("a"),
+        ]);
+        program.members[1].role = MemberRole::Destructor;
+        program.types.extend([
+            TypeDefinition::Record {
+                name: "mark".into(),
+                fields: vec![Field {
+                    name: "id".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: mark,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ]);
+        let mut end = program.functions[1].clone();
+        end.name = "mark_end".into();
+        end.parameters[0].value_type = mark_writing;
+        program.functions.push(end);
+        program.members.push(Member {
+            of: TypeId(2),
+            function: "mark_end".into(),
+            name: "end".into(),
+            role: MemberRole::Destructor,
+        });
+        if both {
+            program.functions.push(function(
+                "other",
+                &[],
+                ValueType::Unit,
+                vec![marked("c", 3), tagged("d", 4), ended("d"), mark_ended("c")],
+            ));
+            program.functions[3].body.insert(
+                1,
+                Statement::Evaluate {
+                    value: call("other", vec![]),
+                },
+            );
+        }
+        program.check().expect("checks");
+        program
+    };
+    let mut program = stated(true);
+    let before = program.clone();
+    assert_eq!(evaluated(&program), 2143);
+    program.finalize();
+    assert_eq!(program, before);
+    let mut program = stated(false);
+    assert_eq!(evaluated(&program), 21);
+    program.finalize();
+    let roles: Vec<MemberRole> = program.members[1..].iter().map(|m| m.role).collect();
+    assert_eq!(roles, [MemberRole::Finalizer, MemberRole::Finalizer]);
+    program.check().expect("checks with the finalizers");
+    assert_eq!(evaluated(&program), 21);
+}
+
+/// A destructor stays called where a variable bound after a variable of
+/// its record, in a scope still open where that one ends, has its
+/// address taken: the destructor may read it through the address, and
+/// as a finalizer it would run once that variable has ended. Bound
+/// before, the variable outlives the record's, and the destructor is a
+/// finalizer.
+#[test]
+fn a_destructor_that_may_reach_a_later_variable_stays_called() {
+    let set_seen = |from: &str| Statement::Set {
+        place: Place {
+            root: "w".into(),
+            path: vec![Projection::Field("seen".into())],
+        },
+        value: address(from),
+        span: Span::EMPTY,
+    };
+    let assign = |n: &str, value: Expression| Statement::Assign {
+        name: n.into(),
+        value,
+        span: Span::EMPTY,
+    };
+    let watching = |body: Vec<Statement>| {
+        let mut program = with_a_finalizer(body);
+        program.members[1].role = MemberRole::Destructor;
+        let TypeDefinition::Record { fields, .. } = &mut program.types[0] else {
+            panic!("a record");
+        };
+        fields.push(Field {
+            name: "seen".into(),
+            value_type: POINTER,
+        });
+        // The destructor reads what the address it holds reaches.
+        program.functions[1].body = vec![assign(
+            "log",
+            add(
+                binary(BinaryOp::Multiply, name("log"), int(10, 32)),
+                load(
+                    I32,
+                    e(ExpressionKind::Field {
+                        value: Box::new(e(ExpressionKind::Target {
+                            reference: Box::new(name("t")),
+                        })),
+                        field: "seen".into(),
+                    }),
+                ),
+            ),
+        )];
+        program.check().expect("checks");
+        program
+    };
+    let mut later = watching(vec![
+        tagged("w", 1),
+        bind("v", I32, int(5, 32)),
+        set_seen("v"),
+        assign("v", int(7, 32)),
+        ended("w"),
+    ]);
+    assert_eq!(evaluated(&later), 7);
+    let before = later.clone();
+    later.finalize();
+    assert_eq!(later, before);
+    let (status, main) = compiled(&later, "destructor_reaches_later");
+    assert_eq!(status, 7, "{main}");
+
+    let mut earlier = watching(vec![
+        bind("v", I32, int(5, 32)),
+        tagged("w", 1),
+        set_seen("v"),
+        assign("v", int(7, 32)),
+        ended("w"),
+    ]);
+    assert_eq!(evaluated(&earlier), 7);
+    earlier.finalize();
+    earlier.check().expect("checks with a finalizer");
+    assert_eq!(earlier.members[1].role, MemberRole::Finalizer);
+    assert_eq!(evaluated(&earlier), 7);
+    let (status, main) = compiled(&earlier, "destructor_reaches_earlier");
+    assert_eq!(status, 7, "{main}");
 }
 
 /// Destructors called one inside another are all finalizers', however
@@ -4612,6 +5774,290 @@ fn a_destructor_of_a_record_held_as_a_part_stays_one() {
     assert_eq!(evaluated(&program), 32_121);
 }
 
+/// Records each with a destructor called where its variable ends, as
+/// many as `count`: `end_i` adds the id of what it is given to `log`, and
+/// `hold_i` binds a variable of `r_i` and ends it. `run` calls each
+/// `hold_i` and gives `log`.
+fn records_ended(count: u32) -> Program {
+    let record = |i: u32| ValueType::Aggregate(TypeId(2 * i));
+    let borrow = |i: u32| ValueType::Reference(TypeId(2 * i + 1));
+    let mut program = Program {
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: int(0, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        ..Program::default()
+    };
+    let mut run = vec![];
+    for i in 0..count {
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record(i),
+            hold: Hold::Borrowed { mutable: true },
+            nullable: false,
+        });
+        program.functions.push(function(
+            &format!("end_{i}"),
+            &[("t", borrow(i))],
+            ValueType::Unit,
+            vec![Statement::Assign {
+                name: "log".into(),
+                value: add(name("log"), reached_field("t", "id")),
+                span: Span::EMPTY,
+            }],
+        ));
+        program.functions.push(function(
+            &format!("hold_{i}"),
+            &[],
+            ValueType::Unit,
+            vec![
+                bind(
+                    "v",
+                    record(i),
+                    e(ExpressionKind::Record {
+                        value_type: record(i),
+                        fields: vec![("id".into(), int(i64::from(i) + 1, 32))],
+                    }),
+                ),
+                Statement::Evaluate {
+                    value: call(&format!("end_{i}"), vec![lend("v", vec![], borrow(i))]),
+                },
+            ],
+        ));
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("end_{i}"),
+            name: "end".into(),
+            role: MemberRole::Destructor,
+        });
+        run.push(Statement::Evaluate {
+            value: call(&format!("hold_{i}"), vec![]),
+        });
+    }
+    run.push(ret(name("log")));
+    program.functions.push(function("run", &[], I32, run));
+    program
+}
+
+/// [`records_ended`] with `count` records, of which what the check holds
+/// a finalizer to that the records' types and the values made of them
+/// show is to decline three: the first is a global's type, the second
+/// is held where a label is, and a value of the third is made and read,
+/// and not bound.
+fn records_screened(count: u32) -> Program {
+    let mut program = records_ended(count);
+    // The first record is a global's type.
+    program.globals.push(Global {
+        name: "kept".into(),
+        value_type: ValueType::Aggregate(TypeId(0)),
+        value: e(ExpressionKind::Zero(ValueType::Aggregate(TypeId(0)))),
+        span: Span::EMPTY,
+        constant: false,
+    });
+    // The second is held where a label is.
+    let hold_1 = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "hold_1")
+        .unwrap();
+    hold_1.body.insert(0, Statement::Label { name: "l".into() });
+    // A value of the third is made and read, and not bound.
+    let hold_2 = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "hold_2")
+        .unwrap();
+    hold_2.body.insert(
+        0,
+        Statement::Evaluate {
+            value: e(ExpressionKind::Field {
+                value: Box::new(e(ExpressionKind::Zero(ValueType::Aggregate(TypeId(4))))),
+                field: "id".into(),
+            }),
+        },
+    );
+    program.check().expect("checks");
+    program
+}
+
+/// What the check holds a finalizer to that the records' types and the
+/// values made of them show is declined before the program is checked:
+/// a record that is a global's type, one held by a function with a label,
+/// and one a value of which is made and not bound. The others are made
+/// finalizers with the program checked twice in all, not once for each:
+/// finalizing four times as many records takes less than eight times as
+/// long, where a check for each would take sixteen. Each size is timed
+/// as the least of three runs, the two sizes in turn, as a pause of the
+/// machine lengthens a run and never shortens one.
+#[test]
+fn what_the_check_refuses_of_a_finalizer_is_declined_before_it() {
+    const COUNT: u32 = 400;
+    let mut program = records_screened(COUNT);
+    let before = evaluated(&program);
+    assert_eq!(before, i128::from(COUNT * (COUNT + 1) / 2));
+    program.finalize();
+    let roles: Vec<MemberRole> = program.members.iter().map(|m| m.role).collect();
+    assert_eq!(&roles[..3], &[MemberRole::Destructor; 3]);
+    assert!(roles[3..].iter().all(|r| *r == MemberRole::Finalizer));
+    program.check().expect("checks with the finalizers");
+    assert_eq!(evaluated(&program), before);
+    let finalizing = |program: &Program| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        program.finalize();
+        started.elapsed()
+    };
+    let (few, many) = (records_screened(COUNT / 4), records_screened(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(finalizing(&few));
+        least_many = least_many.min(finalizing(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "finalizing 400 records took {least_many:?}, 100 {least_few:?}"
+    );
+}
+
+/// A program that does not check is left as it is: a function listed as
+/// a member twice, a method of one record and the destructor of another,
+/// keeps both roles.
+#[test]
+fn a_program_that_does_not_check_has_no_destructor_made_a_finalizer() {
+    let mut program = records_ended(2);
+    program.members.insert(
+        0,
+        Member {
+            of: TypeId(0),
+            function: "end_1".into(),
+            name: "also".into(),
+            role: MemberRole::Method,
+        },
+    );
+    assert!(program.check().is_err());
+    let before = program.clone();
+    program.finalize();
+    assert_eq!(program, before);
+}
+
+/// `count` records, each with an `id` and a method that reads it, and a
+/// record `w` that holds one of each. `run` adds up, for each record `w`
+/// holds, the `id` of that field of a zero of `w`.
+fn zeroed_often(count: u32) -> Program {
+    let record = |i: u32| ValueType::Aggregate(TypeId(2 * i));
+    let borrow = |i: u32| ValueType::Reference(TypeId(2 * i + 1));
+    let whole = ValueType::Aggregate(TypeId(2 * count));
+    let mut program = Program::default();
+    let mut fields = vec![];
+    let mut run = vec![bind("s", I32, int(0, 32))];
+    for i in 0..count {
+        program.types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![Field {
+                name: "id".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: record(i),
+            hold: Hold::Borrowed { mutable: false },
+            nullable: false,
+        });
+        fields.push(Field {
+            name: format!("f{i}"),
+            value_type: record(i),
+        });
+        program.functions.push(function(
+            &format!("get_{i}"),
+            &[("t", borrow(i))],
+            I32,
+            vec![ret(reached_field("t", "id"))],
+        ));
+        program.members.push(Member {
+            of: TypeId(2 * i),
+            function: format!("get_{i}"),
+            name: "get".into(),
+            role: MemberRole::Method,
+        });
+        let field = e(ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Zero(whole))),
+            field: format!("f{i}"),
+        });
+        run.push(Statement::Assign {
+            name: "s".into(),
+            value: add(
+                name("s"),
+                e(ExpressionKind::Field {
+                    value: Box::new(field),
+                    field: "id".into(),
+                }),
+            ),
+            span: Span::EMPTY,
+        });
+    }
+    program.types.push(TypeDefinition::Record {
+        name: "w".into(),
+        fields,
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    run.push(ret(name("s")));
+    program.functions.push(function("run", &[], I32, run));
+    program
+}
+
+/// Whether a record has members or a finalizer, and whether a value of a
+/// type holds an owner, are found where the program is written in Rust
+/// from what is read of its members and types once, not by a scan of
+/// every member for each record written, for each zero and for each
+/// record a zero holds; and a zero that is not written out field by
+/// field is not written so first only to be dropped. With 100 and with
+/// 400 records, each with a member, held by one record a zero of which
+/// is written once for each, writing four times as many takes less than
+/// eight times as long, where it took twelve, and eleven with the scans
+/// gone but each zero still written out. Each size is timed as the
+/// least of three runs, the two sizes in turn.
+#[test]
+fn records_with_members_held_by_a_zero_written_often_are_written_in_time_near_linear_in_them() {
+    let program = zeroed_often(3);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 0);
+    let (status, main) = compiled(&program, "zeroed_often");
+    assert_eq!(status, 0, "{main}");
+    assert!(main.contains("impl r2 {"), "{main}");
+    let writing = |program: &Program| {
+        let started = std::time::Instant::now();
+        let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), "zeroed")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = started.elapsed();
+        std::hint::black_box(tree);
+        took
+    };
+    let (few, many) = (zeroed_often(100), zeroed_often(400));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(writing(&few));
+        least_many = least_many.min(writing(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "writing 400 records took {least_many:?}, 100 {least_few:?}"
+    );
+}
+
 /// A constructor made of an initializer moves the variable it filled
 /// out to its caller where the record has a finalizer, which runs once,
 /// for the caller's variable.
@@ -4675,6 +6121,47 @@ fn a_constructor_moves_out_a_value_with_a_finalizer() {
     ]);
     moved.functions[2].return_type = ValueType::Unit;
     assert!(moved.check().is_err());
+
+    // What a `return` moves out is the innermost variable of its name:
+    // an owner bound inside the scope of a variable with a finalizer of
+    // the same name, which then ends as the function returns.
+    let owner = ValueType::Reference(TypeId(2));
+    let own = |n: i64| {
+        e(ExpressionKind::Own {
+            value: Box::new(int(n, 32)),
+            value_type: owner,
+        })
+    };
+    let mut shadowed = with_a_finalizer(vec![
+        tagged("x", 1),
+        Statement::If {
+            condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+            then_body: vec![
+                bind("x", owner, own(5)),
+                ret(e(ExpressionKind::Move {
+                    place: Place {
+                        root: "x".into(),
+                        path: vec![],
+                    },
+                })),
+            ],
+            else_body: vec![],
+        },
+        ret(own(6)),
+    ]);
+    shadowed.types.push(TypeDefinition::Access {
+        target: I32,
+        hold: Hold::Owned,
+        nullable: false,
+    });
+    shadowed.functions[2].return_type = owner;
+    shadowed.functions[3].body = vec![bind("kept", owner, call("body", vec![])), ret(name("log"))];
+    shadowed
+        .check()
+        .expect("checks with an owner of the same name");
+    assert_eq!(evaluated(&shadowed), 1);
+    let (status, main) = compiled(&shadowed, "finalizer_shadowed");
+    assert_eq!(status, 1, "{main}");
 }
 
 /// A finalizer is `impl` of the trait by its whole path, so that a
@@ -4708,6 +6195,51 @@ fn a_record_named_drop_hides_no_finalizer() {
     assert_eq!(status, 4, "{main}");
     assert!(main.contains("pub struct Drop"), "{main}");
     assert!(main.contains("impl core :: ops :: Drop for tag"), "{main}");
+}
+
+/// A record with a finalizer written with some of its fields is one
+/// value: the fields left out are written as their zeros, and no second
+/// value of the record is made for them, which Rust would end. A field
+/// left out may be an owner, which holds nothing.
+#[test]
+fn a_record_with_a_finalizer_written_in_part_is_one_value() {
+    let tag = ValueType::Aggregate(TypeId(0));
+    for (case, extra) in [("number", I32), ("owner", ValueType::Reference(TypeId(2)))] {
+        let mut program = with_a_finalizer(vec![
+            Statement::If {
+                condition: binary(BinaryOp::Less, int(0, 32), int(1, 32)),
+                then_body: vec![tagged("c", 3)],
+                else_body: vec![],
+            },
+            bind(
+                "b",
+                tag,
+                e(ExpressionKind::Record {
+                    value_type: tag,
+                    fields: vec![("id".into(), int(2, 32))],
+                }),
+            ),
+        ]);
+        let TypeDefinition::Record { fields, .. } = &mut program.types[0] else {
+            panic!("a record");
+        };
+        fields.push(Field {
+            name: "extra".into(),
+            value_type: extra,
+        });
+        program.types.push(TypeDefinition::Access {
+            target: I32,
+            hold: Hold::Owned,
+            nullable: true,
+        });
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{case} checks: {e:?}"));
+        assert_eq!(evaluated(&program), 32, "{case}");
+        let (status, main) = compiled(&program, &format!("finalized_in_part_{case}"));
+        assert_eq!(status, 32, "{case}: {main}");
+        assert!(!main.contains(".."), "{case}: {main}");
+    }
 }
 
 /// A change made to a program before it is checked.
@@ -5057,4 +6589,100 @@ fn addresses_taken_where_they_are_used_are_bound_first() {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
     assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// A record of `count` numbers and an owner, made in `run` with its
+/// first half of numbers given and the rest left out, giving its first.
+/// The fields' names are of one length and alike but at their ends, as
+/// a library's often are.
+fn written_in_part(count: usize) -> Program {
+    let record = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let mut fields: Vec<Field> = (0..count)
+        .map(|at| Field {
+            name: format!("{}{at:05}", "field_".repeat(160)),
+            value_type: I32,
+        })
+        .collect();
+    fields.push(Field {
+        name: "o".into(),
+        value_type: owner,
+    });
+    let given: Vec<(String, Expression)> = (0..count / 2)
+        .map(|at| {
+            (
+                format!("{}{at:05}", "field_".repeat(160)),
+                int(at as i64 + 1, 32),
+            )
+        })
+        .collect();
+    Program {
+        types: vec![
+            TypeDefinition::Record {
+                name: "wide".into(),
+                fields,
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Owned,
+                nullable: true,
+            },
+        ],
+        functions: vec![function(
+            "run",
+            &[],
+            I32,
+            vec![
+                bind(
+                    "w",
+                    record,
+                    e(ExpressionKind::Record {
+                        value_type: record,
+                        fields: given,
+                    }),
+                ),
+                ret(e(ExpressionKind::Field {
+                    value: Box::new(name("w")),
+                    field: format!("{}00000", "field_".repeat(160)),
+                })),
+            ],
+        )],
+        ..Program::default()
+    }
+}
+
+/// A record that holds an owner, written with some of its fields, has
+/// those left out found in a set of the names given, made once, not by a
+/// scan of the fields given for each field it declares: with 2,000 and
+/// with 8,000 fields, half of them given, writing four times as many
+/// takes less than eight times as long, where it took ten. The program
+/// gives its first number, evaluated and compiled. Each size is timed as
+/// the least of three runs, the two sizes in turn.
+#[test]
+fn a_record_of_many_fields_written_in_part_is_written_in_time_near_linear_in_them() {
+    let program = written_in_part(4);
+    program.check().expect("checks");
+    assert_eq!(evaluated(&program), 1);
+    let (status, main) = compiled(&program, "written_in_part");
+    assert_eq!(status, 1, "{main}");
+    let writing = |program: &Program| {
+        let started = std::time::Instant::now();
+        let tree = uast_rustgen::compile_program(program, &HashSet::new(), Some("run"), "part")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = started.elapsed();
+        std::hint::black_box(tree);
+        took
+    };
+    let (few, many) = (written_in_part(2000), written_in_part(8000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(writing(&few));
+        least_many = least_many.min(writing(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "writing 8000 fields took {least_many:?}, 2000 {least_few:?}"
+    );
 }

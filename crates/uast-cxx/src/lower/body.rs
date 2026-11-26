@@ -622,13 +622,10 @@ impl<'p, 's> Body<'p, 's> {
             .push(local);
     }
 
-    /// The local in scope named `name`.
+    /// The local in scope named `name`: the innermost scope's that has
+    /// one, found by each scope's map of its locals' names.
     pub(crate) fn local(&self, name: &str) -> Option<&Local> {
-        self.scopes
-            .iter()
-            .rev()
-            .flat_map(|s| s.locals.iter().rev())
-            .find(|l| &*l.name == name)
+        self.scopes.iter().rev().find_map(|s| s.local(name))
     }
 
     pub(crate) fn span(&self, at: usize) -> Span {

@@ -46,6 +46,11 @@ struct Checker<'a> {
     offsets: crate::references::Offsets,
     /// What each fault was found in.
     faulted: BTreeSet<CheckedIn>,
+    /// Each function of the program by its name, the first of a name.
+    defined: HashMap<&'a str, &'a Function>,
+    /// The records with a finalizer, and the types that hold an owner,
+    /// read once.
+    owners: crate::Owners,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let c = checked(program);
@@ -83,7 +88,12 @@ fn checked(program: &Program) -> Checker<'_> {
         named: std::cell::RefCell::new(HashMap::new()),
         offsets: crate::references::Offsets::default(),
         faulted: BTreeSet::new(),
+        defined: HashMap::new(),
+        owners: crate::Owners::new(program),
     };
+    for f in &program.functions {
+        c.defined.entry(f.name.as_str()).or_insert(f);
+    }
     for (index, f) in program.functions.iter().enumerate() {
         c.within = CheckedIn::Function(index);
         if f.name.is_empty()
@@ -660,10 +670,22 @@ impl<'a> Checker<'a> {
             );
         }
     }
+    /// Whether a value of type `ty` is a record with a finalizer
+    /// ([`Program::finalized`]), read from the records found once.
+    fn has_finalizer(&self, ty: ValueType) -> bool {
+        self.owners.finalized(ty)
+    }
+
+    /// Whether a value of type `ty` holds an owner
+    /// ([`Program::holds_owner`]), from the types read once.
+    fn holds_owner(&self, ty: ValueType) -> bool {
+        self.owners.holds_owner(ty)
+    }
+
     /// Reports a read of a whole value of type `ty` that holds an owner,
     /// unless it is only reached through (`reaching`).
     fn uncopied(&mut self, ty: ValueType, reaching: bool, span: Span) {
-        if !reaching && self.program.holds_owner(ty) {
+        if !reaching && self.holds_owner(ty) {
             self.error(
                 span,
                 "an owner is not copied: it is reached, or what it reaches is borrowed",
@@ -832,7 +854,7 @@ impl<'a> Checker<'a> {
                             self.error(*span, "binding annotation does not match initializer");
                         }
                         self.declare(name, value_type.unwrap_or(actual), *span);
-                        if self.program.finalized(actual) && !self.labels.is_empty() {
+                        if self.has_finalizer(actual) && !self.labels.is_empty() {
                             self.error(
                                 *span,
                                 "a function with a jump to a label holds no value with a \
@@ -1086,12 +1108,7 @@ impl<'a> Checker<'a> {
                     &format!("empty or duplicate member name {:?}", member.name),
                 );
             }
-            let Some(function) = self
-                .program
-                .functions
-                .iter()
-                .find(|f| f.name == member.function)
-            else {
+            let Some(function) = self.defined.get(member.function.as_str()).copied() else {
                 self.error(
                     Span::EMPTY,
                     &format!("member {:?} is no function of the program", member.function),
@@ -1164,11 +1181,7 @@ impl<'a> Checker<'a> {
     /// global, and nothing owns it.
     fn finalized(&mut self) {
         let program = self.program;
-        if !program
-            .members
-            .iter()
-            .any(|m| m.role == MemberRole::Finalizer)
-        {
+        if !self.owners.any_finalized() {
             return;
         }
         let part = "a record with a finalizer is held by a variable, not as a part of a value, \
@@ -1188,18 +1201,18 @@ impl<'a> Checker<'a> {
                 } => vec![*target],
                 TypeDefinition::Access { .. } | TypeDefinition::Interface { .. } => vec![],
             };
-            if parts.iter().any(|ty| program.finalized(*ty)) {
+            if parts.iter().any(|ty| self.has_finalizer(*ty)) {
                 self.error(Span::EMPTY, part);
             }
         }
         for g in &program.globals {
-            if program.finalized(g.value_type) {
+            if self.has_finalizer(g.value_type) {
                 self.error(g.span, part);
             }
         }
         for f in &program.functions {
             for p in &f.parameters {
-                if program.finalized(p.value_type) {
+                if self.has_finalizer(p.value_type) {
                     self.error(p.span, part);
                 }
             }
@@ -1246,7 +1259,7 @@ impl<'a> Checker<'a> {
     /// has one holder and is not copied, so each is then the element's
     /// zero, which holds nothing.
     fn each(&mut self, value: &Expression, element: ValueType) {
-        if self.program.holds_owner(element)
+        if self.holds_owner(element)
             && !matches!(value.kind, ExpressionKind::Zero(ty) if ty == element)
         {
             self.error(
@@ -1270,7 +1283,7 @@ impl<'a> Checker<'a> {
                 | ExpressionKind::Index { .. }
                 | ExpressionKind::Target { .. }
         );
-        if self.program.finalized(ty)
+        if self.has_finalizer(ty)
             && !read
             && (!placed || (matches!(expression.kind, ExpressionKind::Move { .. }) && !given))
         {
@@ -1323,7 +1336,7 @@ impl<'a> Checker<'a> {
             ExpressionKind::Name(name) => {
                 let reaching = std::mem::take(&mut self.reaching);
                 let ty = self.lookup(name, expression.span)?;
-                if !reaching && self.program.holds_owner(ty) {
+                if !reaching && self.holds_owner(ty) {
                     self.error(
                         expression.span,
                         "an owner is not copied: it is reached, or what it reaches is borrowed",
@@ -1544,7 +1557,7 @@ impl<'a> Checker<'a> {
                     || matches!(self.access(ty, expression.span), Some((_, _, true)));
                 // A variable that holds a value with a finalizer is
                 // moved out of whole, where its function returns it.
-                let ended = self.program.finalized(ty) && place.path.is_empty();
+                let ended = self.has_finalizer(ty) && place.path.is_empty();
                 if !ended && (!self.owned(ty) || !left) {
                     self.error(
                         expression.span,

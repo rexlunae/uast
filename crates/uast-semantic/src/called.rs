@@ -1,6 +1,9 @@
 //! Where a program calls its destructors and holds their records.
 use crate::names::{each, each_statement, expressions};
-use crate::{Expression, ExpressionKind as K, MemberRole, Program, Statement, TypeId, ValueType};
+use crate::{
+    Expression, ExpressionKind as K, Hold, MemberRole, Program, Statement, TypeDefinition, TypeId,
+    ValueType,
+};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The type of what a `Let` of `value` as `stated` binds, where the
@@ -29,8 +32,13 @@ pub(crate) struct Called {
     pub(crate) returns: HashMap<String, ValueType>,
     /// Where each function is among the program's, the first of a name.
     pub(crate) functions: HashMap<String, usize>,
-    /// Where the first member of each function is among the program's.
-    pub(crate) members: HashMap<String, usize>,
+    /// The records the checker holds no finalizer of: those that are a
+    /// part of a type, or the type of a global or a parameter, and those
+    /// a value of which is made where no variable of a function is bound
+    /// to it and no function returns it.
+    pub(crate) refused: HashSet<TypeId>,
+    /// The functions with a label, which hold no value with a finalizer.
+    pub(crate) labelled: HashSet<usize>,
     /// The functions that bind a variable to each record, in order.
     pub(crate) holds: HashMap<TypeId, BTreeSet<usize>>,
     /// The functions that named each destructor when the index was
@@ -48,19 +56,18 @@ pub(crate) struct Called {
 }
 
 impl Called {
-    pub(crate) fn new(program: &Program, destructors: &[(TypeId, String)]) -> Self {
+    /// The index of `program` for `destructors`: each the member that
+    /// states it, its record and its function.
+    pub(crate) fn new(program: &Program, destructors: &[(usize, TypeId, String)]) -> Self {
         let returns = program.returns();
         let mut functions = HashMap::new();
         for (at, f) in program.functions.iter().enumerate() {
             functions.entry(f.name.clone()).or_insert(at);
         }
-        let mut members = HashMap::new();
-        for (at, m) in program.members.iter().enumerate() {
-            members.entry(m.function.clone()).or_insert(at);
-        }
+        let refused = refused(program, &returns);
         let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut by_record: HashMap<TypeId, Vec<usize>> = HashMap::new();
-        for (at, (of, destructor)) in destructors.iter().enumerate() {
+        for (at, (_, of, destructor)) in destructors.iter().enumerate() {
             by_name.entry(destructor).or_default().push(at);
             by_record.entry(*of).or_default().push(at);
         }
@@ -85,9 +92,13 @@ impl Called {
         let mut holds: HashMap<TypeId, BTreeSet<usize>> = HashMap::new();
         let mut named: HashMap<String, BTreeSet<usize>> = HashMap::new();
         let mut within = vec![BTreeSet::new(); program.functions.len()];
+        let mut labelled = HashSet::new();
         for (at, f) in program.functions.iter().enumerate() {
             let mut names = HashSet::new();
             each_statement(&f.body, &mut |statement| {
+                if matches!(statement, Statement::Label { .. }) {
+                    labelled.insert(at);
+                }
                 if let Statement::Let {
                     value_type, value, ..
                 } = statement
@@ -115,7 +126,8 @@ impl Called {
         Self {
             returns,
             functions,
-            members,
+            refused,
+            labelled,
             holds,
             named,
             outside,
@@ -133,4 +145,74 @@ impl Called {
         }
         tried
     }
+}
+
+/// The records the checker holds no finalizer of, as far as their types
+/// and the values made of them show: those that are a part of another
+/// type (a field, an element, what an owner reaches), a global's or a
+/// parameter's type, and those a value of which a call, a record written
+/// out, a load or a zero makes other than as what a `Let` of a function
+/// binds or a `Return` gives. A destructor of one is then declined
+/// without a check of the program.
+fn refused(program: &Program, returns: &HashMap<String, ValueType>) -> HashSet<TypeId> {
+    let mut refused = HashSet::new();
+    let mut note = |ty: ValueType| {
+        if let ValueType::Aggregate(id) = ty {
+            refused.insert(id);
+        }
+    };
+    for definition in &program.types {
+        match definition {
+            TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => {
+                fields.iter().for_each(|f| note(f.value_type));
+            }
+            TypeDefinition::Array { element, .. }
+            | TypeDefinition::Run { element, .. }
+            | TypeDefinition::List { element } => note(*element),
+            TypeDefinition::Access {
+                target,
+                hold: Hold::Owned,
+                ..
+            } => note(*target),
+            TypeDefinition::Access { .. } | TypeDefinition::Interface { .. } => {}
+        }
+    }
+    program.globals.iter().for_each(|g| note(g.value_type));
+    for f in &program.functions {
+        f.parameters.iter().for_each(|p| note(p.value_type));
+    }
+    let mut made = |e: &Expression| {
+        each(e, &mut |e| {
+            let ty = match &e.kind {
+                K::Call { function, .. } => returns.get(function).copied(),
+                K::CallAddress { return_type, .. } => Some(*return_type),
+                K::Record { value_type, .. } | K::Load { value_type, .. } | K::Zero(value_type) => {
+                    Some(*value_type)
+                }
+                _ => None,
+            };
+            if let Some(ValueType::Aggregate(id)) = ty {
+                refused.insert(id);
+            }
+        });
+    };
+    // What a `Let` of a function binds or a `Return` gives may be made
+    // there: only what is inside it is looked at.
+    for f in &program.functions {
+        each_statement(&f.body, &mut |statement| match statement {
+            Statement::Let { value, .. } | Statement::Return { value } => {
+                crate::references::children(value)
+                    .into_iter()
+                    .for_each(&mut made);
+            }
+            _ => expressions(statement).into_iter().for_each(&mut made),
+        });
+    }
+    each_statement(&program.body, &mut |statement| {
+        expressions(statement).into_iter().for_each(&mut made);
+    });
+    for global in &program.globals {
+        made(&global.value);
+    }
+    refused
 }

@@ -151,6 +151,13 @@ pub(crate) struct ProgramLowering<'s> {
     /// The array each function's `__func__` (or `__PRETTY_FUNCTION__`)
     /// names, one for every use: by its unit, scope and text.
     pub(crate) function_names: HashMap<(usize, EntityId, String), super::Operand>,
+    /// The name of each member stated of each record, which another of
+    /// its members may not have.
+    pub(crate) member_names: HashSet<(uast_semantic::TypeId, String)>,
+    /// For each record and name a member of it was to have, the number
+    /// put after the name in the last name given one so (1 for the name
+    /// alone).
+    pub(crate) member_numbers: HashMap<(uast_semantic::TypeId, String), usize>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -200,6 +207,8 @@ impl<'s> ProgramLowering<'s> {
             implemented: HashMap::new(),
             holding: HashMap::new(),
             function_names: HashMap::new(),
+            member_names: HashSet::new(),
+            member_numbers: HashMap::new(),
         }
     }
 
@@ -634,6 +643,38 @@ impl<'s> ProgramLowering<'s> {
         Ok(ValueType::Aggregate(id))
     }
 
+    /// The type of the object the variable `def` defines: its declared
+    /// type, or, for an array it defines without a bound, the array of
+    /// the bound another declaration of it in the same scope gives, as
+    /// C++ completes it (`extern int a[3];` then `int a[];`).
+    fn completed_type(&mut self, def: EntityId) -> TypeId {
+        let ty = self.sema.declared_type(def);
+        let c = self.sema.canonical(ty);
+        let u = self.sema.unqualified(c);
+        let Type::IncompleteArray(element) = self.sema.ty(u).clone() else {
+            return ty;
+        };
+        let element = self.sema.canonical(element);
+        let name = self.sema.entity(def).name.clone();
+        let Some(parent) = self.sema.entity(def).parent else {
+            return ty;
+        };
+        for other in self.sema.lookup_in(parent, &name) {
+            if other == def || !matches!(self.sema.entity(other).kind, EntityKind::Variable(_)) {
+                continue;
+            }
+            let declared = self.sema.declared_type(other);
+            let c = self.sema.canonical(declared);
+            let u = self.sema.unqualified(c);
+            if let Type::ConstantArray { element: of, .. } = self.sema.ty(u).clone()
+                && self.sema.canonical(of) == element
+            {
+                return declared;
+            }
+        }
+        ty
+    }
+
     /// The global holding a variable at namespace scope or a static data
     /// member, made with its constant initial value the first time.
     pub(crate) fn global(&mut self, e: EntityId, at: usize) -> Result<String> {
@@ -674,21 +715,37 @@ impl<'s> ProgramLowering<'s> {
             error.undefined = Some(spelled);
             return Err(error);
         }
-        // The declaration that defines it, with its initializer.
+        // The declaration that defines it, with its initializer; with no
+        // initializer anywhere, the one not declared `extern`.
         let mut def = e;
         if v.initializer.is_none() {
             let name = self.sema.entity(e).name.clone();
             if let Some(parent) = self.sema.entity(e).parent {
+                let mut bare = None;
                 for other in self.sema.lookup_in(parent, &name) {
-                    if let EntityKind::Variable(o) = &self.sema.entity(other).kind
-                        && o.initializer.is_some()
-                    {
-                        def = other;
+                    if let EntityKind::Variable(o) = &self.sema.entity(other).kind {
+                        if o.initializer.is_some() {
+                            def = other;
+                        } else if !o.is_extern && bare.is_none() {
+                            bare = Some(other);
+                        }
                     }
+                }
+                if def == e
+                    && v.is_extern
+                    && let Some(bare) = bare
+                {
+                    def = bare;
                 }
             }
         }
-        let ty = self.sema.declared_type(def);
+        // Made already where it was named by the declaration that defines
+        // it: one object, whichever declaration names it.
+        if let Some(name) = self.globals.get(&(self.unit, def)).cloned() {
+            self.globals.insert((self.unit, e), name.clone());
+            return Ok(name);
+        }
+        let ty = self.completed_type(def);
         let spelling = self.sema.qualified_spelling(def);
         let name = self.fresh(&spelling);
         let ctx = self.sema.context_of(def);

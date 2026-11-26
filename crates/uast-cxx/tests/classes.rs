@@ -1756,14 +1756,22 @@ fn a_method_s_parameter_may_have_the_name_of_a_global() {
 /// A constructor writes what its object is before anything else, so
 /// its body may lend the object as the interface and call a virtual
 /// function on it: the class is still a `struct` that implements the
-/// `trait`.
+/// `trait`. What it lends the object to is not followed, so it is not
+/// shown to hold its borrow for the call alone, and no `new` is made of
+/// it, which is said.
 #[test]
 fn a_constructor_lends_its_object_as_the_interface() {
     let (main, fallbacks) = translated(
         "interface_constructing",
         include_str!("classes/interface_constructing.cc"),
     );
-    assert_eq!(fallbacks, Vec::<String>::new());
+    assert_eq!(
+        fallbacks,
+        [
+            "`init` in `Square_Square` stays an initializer of what it fills, with no \
+             constructor made of it: it may keep the borrow of what it fills past the call"
+        ]
+    );
     has(
         &main,
         &[
@@ -2729,4 +2737,24 @@ fn an_interface_not_made_leaves_those_a_method_s_other_versions_reach_in_one_mor
         let (status, main) = compiled(&program, &entry, &name);
         assert_eq!(status, expected, "{links}: {main}");
     }
+}
+
+/// An object declared `extern` before it is defined is one global, made
+/// once where it is defined: what reads it through the first declaration
+/// and what writes it after the definition reach the same object.
+#[test]
+fn an_object_declared_before_it_is_defined_is_one_global() {
+    let source = include_str!("classes/extern_global.cc");
+    let (program, _) = lowered(source);
+    let squares: Vec<&str> = program
+        .globals
+        .iter()
+        .filter(|g| matches!(g.value_type, uast_semantic::ValueType::Aggregate(_)))
+        .map(|g| g.name.as_str())
+        .collect();
+    assert_eq!(squares.len(), 1, "{:?}", program.globals);
+    // The object is made once, by the one initializer of the one global.
+    let (main, _) = translated("extern_global", source);
+    assert_eq!(main.matches("fn g_initializer").count(), 1, "{main}");
+    assert!(!main.contains("g_2"), "{main}");
 }

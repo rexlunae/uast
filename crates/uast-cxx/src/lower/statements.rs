@@ -4,6 +4,7 @@
 //! condition's effects run each time it is tested. A loop's body is a loop
 //! of one iteration inside it, which `continue` leaves.
 
+use std::collections::HashSet;
 use uast_core::Span;
 use uast_semantic::{Expression, ExpressionKind as K, Literal, Statement, UnaryOp};
 
@@ -325,11 +326,21 @@ impl Body<'_, '_> {
         let open = self.pos;
         let close = self.matching(open)?;
         let ctx = self.ctx.clone();
-        // A requires-expression in the condition can use the body's locals.
-        let locals: Vec<_> = self
-            .scopes
-            .iter()
-            .flat_map(|s| s.locals.iter().map(|l| (l.name.clone(), l.ty)))
+        // A requires-expression in the condition can use the body's
+        // locals: those it names, each the innermost of its name, as a
+        // name in it finds one, found by the map of each scope. Only
+        // those are given, so that a condition costs what it names, where
+        // every local of every scope was given and looked through.
+        let mut named = HashSet::new();
+        let locals: Vec<_> = (open + 1..close)
+            .filter_map(|i| {
+                let text = self.text(i);
+                if !named.insert(text) {
+                    return None;
+                }
+                let local = self.local(text)?;
+                Some((local.name.clone(), local.ty))
+            })
             .collect();
         let depth = self.p.sema.named_types.len();
         self.p.sema.named_types.extend(locals);

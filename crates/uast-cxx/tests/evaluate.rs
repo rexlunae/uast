@@ -5068,3 +5068,155 @@ fn a_variable_has_no_function_s_name() {
     same("named_p0", include_str!("classes/named_p0.cc"));
     same("named_locals", include_str!("classes/named_locals.cc"));
 }
+
+/// A function of `count` locals, each bound to what is computed of a
+/// global and the first local, the two names looked up past every local
+/// declared since.
+fn many_locals(count: usize) -> String {
+    let mut source = String::from("int g = 1;\nint main() {\n    int x = 2;\n");
+    for at in 0..count {
+        source.push_str(&format!("    int a{at} = g + x + g * x;\n"));
+    }
+    source.push_str(&format!("    return a{} - 5;\n}}\n", count - 1));
+    source
+}
+
+/// Each name is looked up among the locals in scope by a map of each
+/// scope's, not by a walk of every local declared: four times as many
+/// locals are lowered in less than eight times as long, where they took
+/// nine. Each size is timed as the least of three runs, the two in turn;
+/// the function gives what the C++ compiler's build gives.
+#[test]
+fn a_function_of_many_locals_is_lowered_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let lowering = |source: &str| {
+        let mut files = Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("lowers: {e}"));
+        started.elapsed()
+    };
+    let (few, many) = (many_locals(COUNT / 4), many_locals(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "lowering {COUNT} locals took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+    same("many_locals", &many_locals(100));
+}
+
+/// A function of `count` locals, each followed by an `if constexpr`
+/// whose condition names it and, sixteen times, the first local.
+fn many_constant_branches(count: usize) -> String {
+    let mut source = String::from("int main() {\n    int t = 0;\n");
+    let first = vec!["t"; 16].join(" + ");
+    for at in 0..count {
+        source.push_str(&format!(
+            "    int a{at} = {at};\n    if constexpr (sizeof({first}) == sizeof(a{at})) {{ t += a{at} & 1; }} else {{ t -= 1; }}\n"
+        ));
+    }
+    source.push_str("    return t & 7;\n}\n");
+    source
+}
+
+/// The condition of an `if constexpr` is given the locals it names, each
+/// found by the map of each scope, not every local of every scope open,
+/// each looked through for each name: four times as many locals, each
+/// with a branch whose condition names the first local sixteen times,
+/// are lowered in less than eight times as long, where they took twelve.
+/// Each size is timed as the least of three runs, the two in turn; the
+/// function gives what the C++ compiler's build gives.
+#[test]
+fn many_constant_branches_among_many_locals_are_lowered_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let lowering = |source: &str| {
+        let mut files = Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )]));
+        let config = Config {
+            cplusplus: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let started = std::time::Instant::now();
+        uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("lowers: {e}"));
+        started.elapsed()
+    };
+    let (few, many) = (
+        many_constant_branches(COUNT / 4),
+        many_constant_branches(COUNT),
+    );
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "lowering {COUNT} constant branches took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+    same("many_constant_branches", &many_constant_branches(100));
+}
+
+/// An array defined without its bound takes the bound an earlier
+/// declaration of it in the same scope gives, as C++ has it: the one
+/// global it is has the three elements, what reads it before the
+/// definition and what writes it after reach the same elements, and
+/// `sizeof` after the definition counts three. Each program gives what
+/// the C++ compiler's build gives.
+#[test]
+fn an_array_defined_without_its_bound_takes_the_bound_declared_before() {
+    let inherited = "extern int a[3];\n\
+                     int main() { a[2] = 7; return a[2]; }\n\
+                     int a[];\n";
+    same("inherited_bound", inherited);
+    let shared = "extern int a[3];\n\
+                  static int read() { return a[1] + a[2]; }\n\
+                  int a[];\n\
+                  static void write(int v) { a[1] = v; a[2] = v + 2; }\n\
+                  int main() { write(5); return read() * 10 + sizeof(a) / sizeof(a[0]); }\n";
+    same("inherited_bound_shared", shared);
+    // And the other way: a bound the definition gives completes an
+    // earlier declaration without one.
+    same(
+        "completed_bound",
+        "extern int a[];\nstatic int read() { return a[2]; }\nint a[3];\n\
+         int main() { a[2] = 4; return read() + a[0]; }\n",
+    );
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        shared.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("{e}"));
+    let arrays: Vec<&uast_semantic::Global> = lowered
+        .program
+        .globals
+        .iter()
+        .filter(|g| g.name.starts_with('a'))
+        .collect();
+    assert_eq!(arrays.len(), 1, "{:?}", lowered.program.globals);
+}

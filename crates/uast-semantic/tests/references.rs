@@ -498,6 +498,67 @@ fn unseen_callers_may_pass_one_value_twice() {
     assert_eq!(reference(&program, "copy", 1), Some((false, false)));
 }
 
+/// What a function whose callers are not seen reaches by an address it is
+/// not given as a reference may be what one of its references reaches: a
+/// pointer that stays an address beside it, or an address a global holds,
+/// read by it or by a function it calls. Where either writes, the
+/// reference stays an address; where both only read, it stands.
+#[test]
+fn what_else_an_unseen_caller_points_at_a_reference_reaches_is_weighed() {
+    let twice = || ret(add(load(I32, name("b")), load(I32, name("b"))));
+    // `a` reaches past its first value, a run no caller gives the count
+    // of, so stays an address; it writes, or only reads.
+    let second = || add(name("a"), int(4, 64));
+    let beside = |n: &str, access: Statement| {
+        function(
+            n,
+            &[("a", POINTER), ("b", POINTER)],
+            I32,
+            vec![access, twice()],
+        )
+    };
+    // Through the address the global holds, here or in what it calls.
+    let held = |n: &str, body: Vec<Statement>| {
+        let mut body = body;
+        body.push(ret(load(I32, name("b"))));
+        function(n, &[("b", POINTER)], I32, body)
+    };
+    let poke = function(
+        "poke",
+        &[],
+        ValueType::Unit,
+        vec![store(name("kept"), int(1, 32))],
+    );
+    let (program, fallbacks) = infer(
+        vec![
+            beside("writes_beside", store(second(), int(1, 32))),
+            beside("reads_beside", evaluate(load(I32, second()))),
+            held("writes_held", vec![store(name("kept"), int(1, 32))]),
+            held("reads_held", vec![evaluate(load(I32, name("kept")))]),
+            held("calls_poke", vec![evaluate(call("poke", vec![]))]),
+            poke,
+        ],
+        &[
+            "writes_beside",
+            "reads_beside",
+            "writes_held",
+            "reads_held",
+            "calls_poke",
+        ],
+    );
+    for (function, index) in [("writes_beside", 1), ("writes_held", 0), ("calls_poke", 0)] {
+        assert_eq!(reference(&program, function, index), None, "{function}");
+        assert!(
+            fallbacks.iter().any(|f| f.function == function
+                && f.name == "b"
+                && f.reason == FallbackReason::CallersMayAlias),
+            "{function}: {fallbacks:?}"
+        );
+    }
+    assert_eq!(reference(&program, "reads_beside", 1), Some((false, false)));
+    assert_eq!(reference(&program, "reads_held", 0), Some((false, false)));
+}
+
 /// The address one past the last element of an array is an address a
 /// program may hold and compare, and reaches no element: it is not a
 /// reference. The address of an element is.
@@ -2235,5 +2296,604 @@ fn the_fields_of_a_record_of_many_fields_lent_by_name_are_found_in_time_near_lin
     assert!(
         least_many < least_few * 8,
         "4000 fields took {least_many:?}, 1000 {least_few:?}"
+    );
+}
+
+/// A program of `count` functions, each storing through the pointer it
+/// is given what a call of the function `one` gives, what a call of a
+/// function the program declares and does not define gives, and what a
+/// global holds; `one` is stated last.
+fn storing_calls(count: usize) -> (Program, Claims) {
+    let mut functions = vec![];
+    let mut claims = Claims::default();
+    for at in 0..count {
+        let writer = format!("w{at}");
+        functions.push(function(
+            &writer,
+            &[("p", POINTER)],
+            ValueType::Unit,
+            vec![
+                store(name("p"), call("one", vec![])),
+                store(name("p"), call("outside", vec![])),
+                store(name("p"), name("level")),
+                store(name("p"), call("one", vec![])),
+                store(name("p"), call("outside", vec![])),
+                store(name("p"), call("one", vec![])),
+            ],
+        ));
+        claims.targets.insert(writer, vec![Some(I32)]);
+    }
+    functions.push(function("one", &[], I32, vec![ret(int(1, 32))]));
+    let program = Program {
+        functions,
+        globals: vec![Global {
+            name: "level".into(),
+            value_type: I32,
+            value: int(2, 32),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        declarations: vec![Declaration {
+            name: "outside".into(),
+            kind: DeclarationKind::Function,
+            parameters: vec![],
+            return_type: I32,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// The type of what a call gives and of what a global holds is found
+/// by name from what is read of the program once, not by a walk of its
+/// functions, declarations and globals for each: four times as many
+/// functions that each store such values through a pointer take less
+/// than eight times as long to infer, where they took more than ten.
+/// Each size is timed as the least of three runs, the two in turn.
+#[test]
+fn values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        // Each value stored is found to be what the pointer reaches.
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(reference(&program, "w0", 0), Some((true, false)));
+        took
+    };
+    let (few, many) = (storing_calls(COUNT / 4), storing_calls(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} functions took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// A program of `count` functions that each give an owner of a number
+/// they allocate, each called by a function of its own that binds what
+/// it gives, reads it and releases it.
+fn owners_given(count: usize) -> (Program, Claims) {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let mut functions = vec![];
+    let mut claims = Claims::default();
+    for at in 0..count {
+        let maker = format!("make{at}");
+        functions.push(function(
+            &maker,
+            &[],
+            POINTER,
+            vec![
+                bind(
+                    "p",
+                    POINTER,
+                    call(
+                        "obtain",
+                        vec![e(ExpressionKind::Literal(Literal::Fixed {
+                            value: "4".into(),
+                            bits: 64,
+                            signedness: Signedness::Unsigned,
+                        }))],
+                    ),
+                ),
+                store(name("p"), int(at as i64, 32)),
+                ret(name("p")),
+            ],
+        ));
+        claims
+            .locals
+            .entry(maker.clone())
+            .or_default()
+            .insert("p".into(), I32);
+        let user = format!("use{at}");
+        functions.push(function(
+            &user,
+            &[],
+            I32,
+            vec![
+                bind("q", POINTER, call(&maker, vec![])),
+                bind("r", I32, load(I32, name("q"))),
+                evaluate(call("dispose", vec![name("q")])),
+                ret(name("r")),
+            ],
+        ));
+        claims
+            .locals
+            .entry(user)
+            .or_default()
+            .insert("q".into(), I32);
+    }
+    claims
+        .roles
+        .insert("obtain".into(), MemoryRole::Allocates { size: 0 });
+    claims
+        .roles
+        .insert("dispose".into(), MemoryRole::Releases { pointer: 0 });
+    let declared = |n: &str, parameter: ValueType, returns: ValueType| Declaration {
+        name: n.into(),
+        parameters: vec![Parameter::new("a", parameter, Span::EMPTY)],
+        return_type: returns,
+        span: Span::EMPTY,
+        kind: DeclarationKind::Function,
+    };
+    let program = Program {
+        functions,
+        declarations: vec![
+            declared("obtain", u64_, POINTER),
+            declared("dispose", POINTER, ValueType::Unit),
+        ],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Which functions give an owner, and whether each gives a run, is
+/// found from the functions by their places and from the calls and the
+/// owners bound counted once for each name, not by a scan of the
+/// functions, of every function's calls and of every owner for each
+/// function that gives one, nor by a scan of the functions for each call
+/// that binds what one gives: four times as many functions that give an
+/// owner, each called once, take less than eight times as long to
+/// infer, where they took more than eighteen. Each size is timed as the
+/// least of three runs, the two in turn.
+#[test]
+fn owners_given_by_many_functions_are_found_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        let Some(Statement::Let {
+            value_type: Some(ValueType::Reference(owner)),
+            ..
+        }) = program.functions[1].body.first()
+        else {
+            panic!("an owner: {:?}", program.functions[1].body);
+        };
+        assert!(matches!(
+            program.definition(*owner),
+            Some(TypeDefinition::Access {
+                hold: Hold::Owned,
+                ..
+            })
+        ));
+        took
+    };
+    let (few, many) = (owners_given(COUNT / 4), owners_given(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} givers took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// A record of `count` numbers, and a function that stores each number
+/// of a value of it through the pointer it is given, four times.
+fn fields_stored(count: usize) -> (Program, Claims) {
+    let record = ValueType::Aggregate(TypeId(0));
+    let mut body = vec![bind("v", record, e(ExpressionKind::Zero(record)))];
+    for _ in 0..4 {
+        for at in 0..count {
+            body.push(store(
+                name("p"),
+                e(ExpressionKind::Field {
+                    value: Box::new(name("v")),
+                    field: format!("f{at}"),
+                }),
+            ));
+        }
+    }
+    let program = Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|at| Field {
+                    name: format!("f{at}"),
+                    value_type: I32,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![function("w", &[("p", POINTER)], ValueType::Unit, body)],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    let mut claims = Claims::default();
+    claims.targets.insert("w".into(), vec![Some(I32)]);
+    (program, claims)
+}
+
+/// The type of a field of a record, read where a value is stored, is
+/// found in an index of the record's fields by name made once, not by a
+/// scan of its fields for each: four times as many fields, each stored
+/// four times through a pointer, take less than eight times as long to
+/// infer, where they took ten. Each size is timed as the least of three
+/// runs, the two in turn.
+#[test]
+fn fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(reference(&program, "w", 0), Some((true, false)));
+        took
+    };
+    let (few, many) = (fields_stored(COUNT / 4), fields_stored(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} fields took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// A function that measures `count` times the text it is given with a
+/// function the program declares, among `count` other functions that
+/// give nothing and `count` other declarations, each named as that
+/// function is but for its last letters, as the functions of one library
+/// often are.
+fn measuring(count: usize) -> (Program, Claims) {
+    let u64_ = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let i8_ = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let mut claims = Claims::default();
+    let mut functions: Vec<Function> = (0..count)
+        .map(|at| {
+            function(
+                &format!("text_extent_{at:05}"),
+                &[],
+                ValueType::Unit,
+                vec![],
+            )
+        })
+        .collect();
+    functions.push(function(
+        "size",
+        &[("s", POINTER)],
+        u64_,
+        (0..count)
+            .map(|k| {
+                bind(
+                    &format!("m{k}"),
+                    u64_,
+                    call("text_extent_bytes", vec![name("s")]),
+                )
+            })
+            .chain([ret(name("m0"))])
+            .collect(),
+    ));
+    claims.targets.insert("size".into(), vec![Some(i8_)]);
+    claims.roles.insert(
+        "text_extent_bytes".into(),
+        MemoryRole::Measures { pointer: 0 },
+    );
+    let program = Program {
+        functions,
+        declarations: (0..count)
+            .map(|at| format!("text_extent_d{at:04}"))
+            .chain(["text_extent_bytes".into()])
+            .map(|n| Declaration {
+                name: n,
+                parameters: vec![Parameter::new("a", POINTER, Span::EMPTY)],
+                return_type: u64_,
+                span: Span::EMPTY,
+                kind: DeclarationKind::Function,
+            })
+            .collect(),
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Whether a call measures text, what the function it calls gives and
+/// whether it is one the program defines, the parameters of a function
+/// called, and whether a name a function binds is one outside it too,
+/// are found in the names read of the program once, not by a scan of its
+/// functions, declarations and globals for each call or each function:
+/// a function that measures its text four times as often, among four
+/// times as many functions and declarations, takes less than eight times
+/// as long to infer, where it took eleven. Each size is timed as the
+/// least of three runs, the two in turn.
+#[test]
+fn a_function_among_many_that_measures_its_text_often_is_inferred_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        assert_eq!(ends_at_zero(&program, "size", 0), Some(true));
+        took
+    };
+    let (few, many) = (measuring(COUNT / 4), measuring(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} functions took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// The holder of [`with_a_holder`], held `depth` records down in a global
+/// of the first: what holds it lives for the whole run.
+fn with_a_holder_in_a_global(depth: u32) -> Program {
+    let mut program = with_a_holder(vec![
+        bind(
+            "r",
+            I32,
+            load(
+                I32,
+                e(ExpressionKind::Field {
+                    value: Box::new(name("a")),
+                    field: "inner".into(),
+                }),
+            ),
+        ),
+        evaluate(call(
+            "dispose",
+            vec![e(ExpressionKind::Field {
+                value: Box::new(name("a")),
+                field: "inner".into(),
+            })],
+        )),
+        ret(name("r")),
+    ]);
+    for i in 0..depth {
+        program.types.push(TypeDefinition::Record {
+            name: format!("n{i}"),
+            fields: vec![Field {
+                name: "inner".into(),
+                value_type: ValueType::Aggregate(TypeId(if i + 1 < depth { i + 2 } else { 0 })),
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let outer = ValueType::Aggregate(TypeId(1));
+    program.globals.push(Global {
+        name: "kept".into(),
+        value_type: outer,
+        value: e(ExpressionKind::Zero(outer)),
+        span: Span::EMPTY,
+        constant: false,
+    });
+    program
+}
+
+/// A field does not own what it holds where its record is held, however
+/// deep, by a global, which lives for the whole run: two records down or
+/// a hundred, where only sixty-four were looked at and the field owned.
+#[test]
+fn a_field_of_a_record_held_deep_in_a_global_does_not_own() {
+    for depth in [2, 100] {
+        let mut program = with_a_holder_in_a_global(depth);
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{depth} checks: {e:?}"));
+        let fallbacks = program.infer_references();
+        program
+            .check()
+            .unwrap_or_else(|e| panic!("{depth} checks after: {e:?}"));
+        assert_eq!(inner_type(&program), POINTER, "{depth}");
+        assert_eq!(
+            fallbacks,
+            vec![Fallback {
+                function: "holder".into(),
+                name: "inner".into(),
+                reason: FallbackReason::Copied,
+            }],
+            "{depth}"
+        );
+    }
+}
+
+/// A record of `count` fields, each claimed to own a number, beside
+/// `count` globals and `count` functions called from outside the program,
+/// none of which holds the record.
+fn fields_claimed(count: usize) -> (Program, Claims) {
+    let mut claims = Claims::default();
+    let record = TypeId(0);
+    for at in 0..count {
+        claims
+            .fields
+            .entry(record)
+            .or_default()
+            .insert(format!("f{at}"), I32);
+        claims.exported.insert(format!("outside{at}"));
+    }
+    let program = Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|at| Field {
+                    name: format!("f{at}"),
+                    value_type: POINTER,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        globals: (0..count)
+            .map(|at| Global {
+                name: format!("g{at}"),
+                value_type: I32,
+                value: int(at as i64, 32),
+                span: Span::EMPTY,
+                constant: false,
+            })
+            .collect(),
+        functions: (0..count)
+            .map(|at| {
+                function(
+                    &format!("outside{at}"),
+                    &[("x", I32)],
+                    I32,
+                    vec![ret(name("x"))],
+                )
+            })
+            .collect(),
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Whether each of many fields claimed to own what it holds may, as far
+/// as its record goes, is found in time near linear in them, beside as
+/// many globals and functions called from outside the program: what is
+/// in the globals and in what those functions take is found once for all
+/// the fields, where each field scanned every global, every function and
+/// every type for its record. Four times as many take less than eight
+/// times as long, where they took eighteen.
+#[test]
+fn many_fields_claimed_to_own_are_weighed_in_time_near_linear_in_them() {
+    const COUNT: usize = 4000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks, vec![]);
+        took
+    };
+    let (few, many) = (fields_claimed(COUNT / 4), fields_claimed(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} claimed fields took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
+    );
+}
+
+/// A record of `count` fields, each claimed to own a number, and a
+/// function that copies one whole `count` times.
+fn fields_copied(count: usize) -> (Program, Claims) {
+    let mut claims = Claims::default();
+    let record = TypeId(0);
+    for at in 0..count {
+        claims
+            .fields
+            .entry(record)
+            .or_default()
+            .insert(format!("f{at}"), I32);
+    }
+    let whole = ValueType::Aggregate(record);
+    let mut body: Vec<Statement> = (0..count)
+        .map(|at| bind(&format!("v{at}"), whole, name("p")))
+        .collect();
+    body.push(ret(int(0, 32)));
+    let program = Program {
+        types: vec![TypeDefinition::Record {
+            name: "r".into(),
+            fields: (0..count)
+                .map(|at| Field {
+                    name: format!("f{at}"),
+                    value_type: POINTER,
+                })
+                .collect(),
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![function("copies", &[("p", whole)], I32, body)],
+        ..Program::default()
+    };
+    program.check().unwrap_or_else(|e| panic!("checks: {e:?}"));
+    (program, claims)
+}
+
+/// Many fields claimed to own what they hold, in a record copied whole
+/// many times, fall in time near linear in them: the fields of a record
+/// copied once fall once, where each copy scanned every field and gave
+/// each again. Four times as many fields, copied four times as often,
+/// take less than eight times as long, where they took twenty-two.
+#[test]
+fn many_fields_claimed_to_own_copied_often_are_weighed_in_time_near_linear_in_them() {
+    const COUNT: usize = 2000;
+    let inferring = |(program, claims): &(Program, Claims)| {
+        let mut program = program.clone();
+        let started = std::time::Instant::now();
+        let fallbacks = infer_with(&mut program, claims);
+        let took = started.elapsed();
+        assert_eq!(fallbacks.len(), claims.fields[&TypeId(0)].len());
+        assert!(
+            fallbacks
+                .iter()
+                .all(|f| f.function == "r" && f.reason == FallbackReason::Copied),
+            "{fallbacks:?}"
+        );
+        took
+    };
+    let (few, many) = (fields_copied(COUNT / 4), fields_copied(COUNT));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        least_few = least_few.min(inferring(&few));
+        least_many = least_many.min(inferring(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "inferring {COUNT} claimed fields copied {COUNT} times took {least_many:?}, {} {least_few:?}",
+        COUNT / 4
     );
 }

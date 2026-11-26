@@ -257,8 +257,24 @@ Rust lowering accepts.
   value. Two targets may share bytes when they are of one type, when one
   is a part of the other, or when one is a single byte or an integer as
   wide as the other; other pairs rest on the frontend's claim that a value
-  is reached as its own type (C's rule on the type of an access). The rule
-  is applied after mutability is known, and what falls is solved again.
+  is reached as its own type (C's rule on the type of an access). So too
+  a parameter and what else the call reaches by an address such a caller
+  may have pointed at the same value: a pointer parameter that stays an
+  address (the values its uses read and write, and any value where a use
+  is not followed), and what the function, or any function it calls,
+  reads or writes by an address it did not get from its parameters or its
+  own variables (one a global or any memory holds, one a call gives back),
+  by the name of a global whose address is taken, or by handing such an
+  address to a function the program does not define or to a call through
+  an address. A Rust reference is the one way to its value for the whole
+  call, so where either side may write it the parameter stays an address.
+  A global never written, as C's string literals are, is reached by no
+  reference that writes. The rule is applied after mutability is known,
+  and what falls is solved again. What the calls reach so is found once
+  for each function and carried to its callers, each call once for each
+  type read or written so, and only where an exported function keeps a
+  reference, the one thing that asks it (tested,
+  `what_calls_reach_is_found_only_for_an_exported_function_with_a_reference`).
   (`CallersMayAlias`)
 - *The variable is reached no other way.* For the address of a variable:
   no other `Address` of it exists, and every candidate to it stands.
@@ -358,7 +374,8 @@ Memory the allocator leaves unspecified starts as zero, which is one of
 the contents the source allowed for. In Rust the zero is written field by
 field (`point { x: 0, y: 0 }`, `[0; N]`), with no `unsafe`: nothing
 reaches an owner's value but through its parts, so the bytes between
-fields are never read. Only a target that is or holds a record whose
+fields are never read (nor would `core::mem::zeroed()` set them: see the
+zero of a record that has members, §2.4d). Only a target that is or holds a record whose
 fields overlap, or a vector, keeps `core::mem::zeroed()`: a union has no
 one field whose initializer zeroes all of it.
 
@@ -442,8 +459,9 @@ The record must be one the program reaches only as a record:
 
 - its fields do not overlap, and it is in no record whose fields do
   (`Overlapping`);
-- no variable that lives for the whole run holds one, and no function in
-  `Claims::exported` takes, returns or reaches one (`Copied`);
+- no variable that lives for the whole run holds one, at any depth, and
+  no function in `Claims::exported` takes, returns or reaches one
+  (`Copied`);
 - the program never reads a value that holds one whole: binding,
   assigning, passing or returning a copy of it would make a second holder
   of what the field owns. Nor does it take the address of a variable that
@@ -495,6 +513,27 @@ The field's type becomes the owned access that may be null. `Move` of
 the field's place is the release; reads and writes go through
 `Projection::Target` after the field. The checker holds any value with
 an owner in it to being reached and never copied.
+
+What is in the records whose fields overlap, in the globals and in what
+the functions in `Claims::exported` take, return or reach is found once
+for all the fields claimed, at any depth, where each field scanned every
+type, every global and every function for its record, and looked no
+deeper than sixty-four records; each field's type is found by its name,
+and each target's layout, once for the reading. A value copied makes the
+fields of the records in it fall once, and a record whose fields fell so
+is not walked into again; a field that falls again keeps the reason it
+first fell for, and a called function is found by its name in the names
+read of the program once, where each call scanned the functions (tested,
+`tests/references.rs`,
+`a_field_of_a_record_held_deep_in_a_global_does_not_own`, a record a
+hundred records down in a global, where the field owned;
+`many_fields_claimed_to_own_are_weighed_in_time_near_linear_in_them`,
+four times as many fields beside four times as many globals and
+exported functions in less than eight times as long, where they took
+eighteen;
+`many_fields_claimed_to_own_copied_often_are_weighed_in_time_near_linear_in_them`,
+four times as many fields in a record copied four times as often, in
+less than eight times as long, where they took twenty-two).
 
 ### 2.4 Views (tranche 3, implemented)
 
@@ -861,8 +900,18 @@ no match on `TypeDefinition` breaks. The roles (`MemberRole`):
 | `Finalizer` | run on a value of the type when its life ends: one parameter, a borrow of `of` that always reaches one, and no result | `impl core::ops::Drop for T` |
 
 The checker's rules: `of` is a record; `function` is a function of the
-program and a member once; the names of one type's members differ; each
-role's signature is as the table says.
+program and a member once; the names of one type's members differ; a
+`Method`, an `Initializer` and a `Destructor` take first a borrow of
+`of`, or an address; a `Constructor` gives `of` or a new owner of one;
+a `Finalizer` is as the table says, its borrow one that reads or one
+that writes (tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_finalizer_that_only_reads_its_record_checks`). What else the table says of an
+`Initializer` and a `Destructor` (that it gives nothing, that it is
+the last thing done with a value) the checker does not hold them to:
+it is what `construct` and `finalize` ask of them, each leaving as it
+is a member that does not have it, `construct` saying why (tested,
+`uast-rustgen`, `tests/borrows.rs`,
+`what_the_checker_holds_an_initializer_and_a_destructor_to_is_a_method_s_first_parameter`).
 
 **Rendering.** Members are written in one `impl` block after their
 type. A call of a member is `T::name(..)`; a call of a method whose
@@ -873,27 +922,120 @@ function neither assigns nor binds its name again; otherwise it stays
 an ordinary first parameter, and the function is still in the `impl`.
 The zero of a record that has members is written out field by field
 (`T { a: 0, b: 0 }`) where every part has a zero Rust can write, and not
-as `core::mem::zeroed()`: the bytes between its fields are then not
-set, which no program that reads the record by its fields sees.
+as `core::mem::zeroed()`, so that it needs no `unsafe`; a program that
+reads the record by its fields sees no difference. A known limit, of
+every record with bytes between its fields, with members or not: Rust
+guarantees those bytes in neither form, since they are no part of a
+value, which a move or a copy of it at its type does not keep (the
+standard library says so of `MaybeUninit::zeroed`, which
+`core::mem::zeroed()` is made with), and where the record is written out
+they are not zero in practice either. So a program that reads them
+through an address, as a copy of a record byte by byte does, reads in
+the evaluator the zeros its memory holds, and in Rust what Rust does not
+define. The semantic `Zero` does not record whether the source language
+zero-initialized the object (static storage, `= {}`, value-initialization)
+or a lowering made it only to fill it at once, as it makes the object a
+C++ constructor fills, whose bytes between fields C++ leaves
+indeterminate; so whether those bytes are owed zero cannot be decided
+from it yet. Where
+such a value is an operand, as a field of it read in a condition, it is
+in parentheses, since Rust reads no struct written out there (tested,
+`uast-rustgen`, `tests/borrows.rs`,
+`members_are_written_with_their_type`). Which records have members
+or a finalizer, and which types hold an owner, are read from the
+program once for its rendering (`Owners`), and a zero written as
+`core::mem::zeroed()` is not first written out field by field, so that
+the zeros of a record that holds many records with members are written
+in time near linear in them (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`records_with_members_held_by_a_zero_written_often_are_written_in_time_near_linear_in_them`). A
+record written with some of its fields is `T { a: x, ..zero }`, but
+for a record with a finalizer or one that holds an owner, whose fields
+left out are each written as their zero (`T { a: x, b: 0 }`): `..`
+would make a second value, which Rust would end, and could not move an
+owner out of a value with `Drop` (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`a_record_with_a_finalizer_written_in_part_is_one_value`); the fields
+left out are found in a set of the names given, made once, where each
+declared field scanned those given (tested,
+`a_record_of_many_fields_written_in_part_is_written_in_time_near_linear_in_them`,
+four times as many fields, half of them given, written in less than
+eight times as long, where it took ten).
 
 **Constructors from initializers (`Program::construct`).** Languages
 whose constructors fill an object where it stands (C++, Objective-C,
 Python's `__init__`) lower one to a method, stated an `Initializer`.
 Where the method's first parameter is a borrow of the record that
-writes and always reaches one, each variable bound to the record's zero
-and filled by the method in the next statement, with nothing else of
-the variable used there, is bound to what a new function gives. That
+writes and always reaches one, each variable of a function bound to the
+record's zero and filled by the method in the next statement, with
+nothing else of the variable used there, is bound to what a new
+function gives (a variable of the top-level body is filled where it is
+bound, and nothing is said of it). That
 function takes the method's other parameters, binds a variable to the
 zero, runs the method on it and returns it; it is a `Constructor` of
-the record named `new` (`new_2`, ... beside others). A borrow does not
-outlast the call it is passed to, so the value is the same wherever it
-was filled. The method stays, for a value filled where it stands: a
+the record named `new` (`new_2`, ... beside others). The function's
+variable ends when it returns, so this is done only where the method
+holds the borrow it is given for the call alone: it reads and writes
+through it (and measures or resizes a run there), and passes it, or a
+borrow of a part of what it reaches, only to a parameter of a function
+of the program that holds it so too (a fixed point, so a method that
+passes it on to itself holds it so). A method that keeps it in a
+record, a global, a value it gives, or passes it to what the program
+does not define, makes no constructor, and its values are filled where
+they are bound (tested, `uast-rustgen`, `tests/borrows.rs`,
+`an_initializer_that_keeps_its_borrow_makes_no_constructor`). The
+value is then the same wherever it was filled. Each initializer that
+fills a variable and of which no constructor is made is given back by
+`construct` (and by `infer_references` with its own reports), by its
+function and its member's name, with why: it does not take such a
+borrow first, takes its other parameters otherwise than plainly by
+position, or gives a value (`InitializerShape`); it may keep the borrow
+(`BorrowKept`); its record holds an owner, at any depth, and has no
+finalizer, so no function gives a value of it back, since only a value
+with a finalizer is moved out of the variable a function returns
+(`OwnerHeld`; tested, `uast-rustgen`, `tests/borrows.rs`,
+`an_initializer_of_a_record_that_holds_an_owner_nested_deep_makes_no_constructor`,
+two records deep and a hundred); it takes an owner, which the new
+function would have to hand on (`OwnerTaken`). What holds an owner is
+found once for the program, from the parts that are owners up to each
+type that has them (`Owners`), not read again for each initializer
+(tested, `uast-rustgen`, `tests/borrows.rs`,
+`initializers_of_one_record_make_constructors_named_in_turn`, with
+initializers that take a borrow that reads, one that may reach nothing,
+and a parameter with a default; an initializer that takes an address
+first fills no variable, and nothing is said of it).
+These are read once, before anything is made, and the others make
+their constructors, each function named apart from every name of the
+program, a parameter's or a variable's among them. The program is then
+checked once with them all, and only where that fails is each kept
+with a check of its own, in the order of their names, the rest given
+back (`ConstructorUnchecked`; no program is known to reach this, since
+what is read first is meant to be all the check holds the made program
+to, and the check stays as a guard against a gap between the two)
+(tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`an_initializer_of_which_no_constructor_is_made_is_said_and_leaves_the_others`). The method stays, for a value filled where it stands: a
 field of another record, or the place a caller gives. Nothing is made
 of an initializer no variable is made by. `infer_references` runs this
 once the pointers are references.
 
 **Finalizers.** A value of a type with a finalizer is not copied: like
-a record that holds an owner it has one holder (`Program::holds_owner`).
+a record that holds an owner it has one holder (`Program::holds_owner`,
+however deep in the value the owner is; tested, `uast-semantic`,
+`tests/check.rs`, `a_record_that_holds_an_owner_nested_deep_is_not_copied`,
+a hundred records down, where only sixty-four were looked at). The
+check and the inference read which types hold one once, from the
+program's types (`Owners`), and not by a walk of a value's parts for
+each value read whole or allocated (tested,
+`a_record_of_many_fields_read_whole_many_times_is_checked_in_time_near_linear_in_them`,
+four times as many fields read whole four times as many times in less
+than eight times as long, where it took thirteen). `Program::simplify`,
+which leaves as it is a body that makes a value with a finalizer, reads
+which records have one once, not by a scan of the members for each
+call that gives a record (tested, `uast-semantic`, `tests/simplify.rs`,
+`calls_that_give_records_of_many_with_finalizers_are_simplified_in_time_near_linear_in_them`,
+four times as many in less than eight times as long, where it took
+eleven).
 The finalizer runs once, when the holder's life ends. A frontend lowers
 a C++ destructor, a Swift `deinit` or a Rust `Drop` to it and does not
 call it itself.
@@ -908,7 +1050,11 @@ evaluator and in Rust: a value with a finalizer is made only as what a
 `Let` in a function binds or a `Return` gives (so one made for nothing,
 which Rust would end at once, is not written); it is moved only out of
 the variable that holds it, whole, where the function returns it
-(`Return` of a `Move`), and the caller's variable then ends it; its
+(`Return` of a `Move`), and the caller's variable then ends it (the
+variable the name is of where the `Return` stands: an owner of the same
+name bound in a scope inside hides the variable with a finalizer, which
+then ends as the function returns; tested, `uast-rustgen`,
+`tests/borrows.rs`, `a_constructor_moves_out_a_value_with_a_finalizer`); its
 type is no field, element, parameter or global and nothing owns it; and
 a function with a label holds none. The evaluator writes the calls out
 before it runs the program (`uast-eval`, `machine::finalizers`). In
@@ -927,24 +1073,74 @@ takes one borrow of the record that always reaches one and gives
 nothing; every variable that holds the record is ended by a call of it
 at the end of the variable's scope, the last bound first, and before
 each `Return`, `Break` or `Continue` that leaves the scope, where the
-`Return` gives a literal, a zero, or a variable of the function whose
-address is not taken and which is not borrowed (so no call changes
-it); no variable that has a finalizer already and was bound later ends
+`Return` gives a literal, a zero, or a variable of the function, in
+a scope open at the `Return`, whose address is not taken and which is
+not borrowed, moved, measured or resized (so no call changes it; a name no variable in scope has
+there is a global's, though the function binds it elsewhere); no
+variable whose address the function takes is bound after a variable of
+the record while that one's scope is open (the destructor may reach it
+by the address, and a finalizer would run once it has ended, where the
+call ran before: tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_destructor_that_may_reach_a_later_variable_stays_called`); no variable that has a finalizer already and was bound later ends
 in the same place (it would then end first, where it ended after); it
 is called and named nowhere else; no function that holds the record
 binds a name twice; and the program then passes the checker's rules
 for a value with a finalizer. A variable holds the record where its
 `Let` states it, or, stating no type, binds a call of a function or of
 an interface method that gives it (`Program::returns`). Otherwise it
-stays a method the program calls, and the program is as it was. The destructors are tried in the
+stays a method the program calls, and the program is as it was
+(tested, `uast-rustgen`, `tests/borrows.rs`,
+`a_destructor_stays_called_where_finalize_finds_what_it_asks_for_missing`;
+a `break` to an outer loop, with each variable of the two scopes it
+leaves ended before it, leaves them as a finalizer would:
+`a_destructor_ended_before_a_break_that_leaves_two_scopes_is_a_finalizer`). A
+program that does not check is left as it is (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`a_program_that_does_not_check_has_no_destructor_made_a_finalizer`).
+What of the checker's rules the records' types and the values made of
+them show is read once, before any check, and declines a destructor:
+its record is a part of a type, a global's or a parameter's type, or
+made other than as what a `Let` of a function binds or a `Return`
+gives, or a function with a label holds it. The program is then checked
+once with every finalizer made, and only where that fails is each kept
+with a check of its own (tested, `uast-rustgen`, `tests/borrows.rs`,
+`what_the_check_refuses_of_a_finalizer_is_declined_before_it`). The
+destructors are tried in the
 order of the members, again until a round makes no finalizer, since
-one may be a finalizer's only once another called after it is. `infer_references` runs this before `construct`,
+one may be a finalizer's only once another called after it is. Each is
+tried alone, while every other is still called: so two destructors
+whose records' variables one function binds in one order and another
+in the other stay called, both, since each finds the other's call
+ending the block where its finalizer would run after it, and a
+destructor that stays called keeps called each whose record has a
+variable bound after one of its own in a scope (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`destructors_of_records_bound_in_both_orders_stay_called`). A known
+limit: both would end as Rust ends them were they made finalizers
+together, which asks for the set made at once to be found, and is not
+built. `infer_references` runs this before `construct`,
 whose constructor for a record with a finalizer moves its variable out.
 
 Not built: a value with a finalizer that is moved anywhere but out of
 the function that made it, passed by value, held in a field or an
 element, or owned (`Box<T>`, `Vec<T>`), where the finalizer must run
 when the holder is released or written over.
+
+A known difference, where the program stops: an `Index` outside its
+array, list or run, or a `Target` of a reference that reaches nothing,
+stops the program, and the evaluator then runs no finalizer, where the
+Rust stops with a panic that unwinds, as the crate written asks for no
+other (`panic = "abort"`), and so runs the `Drop` of each value with a
+finalizer in scope (and aborts where one panics again). A `Finalizer`
+stated by a frontend had this from the first; `finalize` gives it to
+the destructors it makes finalizers, whose calls, written, ran neither
+in the evaluator nor in Rust on that path. C and C++ reach these stops
+only through what they leave undefined (an index past the end, the
+target of a null pointer), which the Rust reader of either takes for
+no program's meaning, so a program of defined behaviour never shows
+the difference; a frontend whose language defines them as an error the
+program may survive would ask for the evaluator to run the finalizers
+in scope there too.
 
 **C++ classes (`uast-cxx`, implemented for plain classes).**
 `uast_cxx::lower::lower_classes` is `lower` with classes kept. The
@@ -1634,7 +1830,70 @@ by its name, the dispatcher of a virtual function) is read once per
 pass into a map, by the checker, the inference, the evaluator, the Rust
 backend and the C++ lowering: a call costs the same whatever the
 number of types and implementations, and in a program with no
-interface it costs one lookup. Where the inference reaches a part of a
+interface it costs one lookup. The C++ lowering names each member of a
+class, and each method of an interface, apart from the others of its
+class by the next number after the last one given with the same name,
+from the names kept as each is given, where each member scanned every
+member of the program for each number tried (tested, `uast-cxx`,
+`many_members_of_one_name_are_named_in_time_near_linear_in_them`, four
+times as many members of one name in less than eight times as long,
+where a quarter as many took sixty-eight times as long as a
+sixteenth). The evaluator finds the function of each
+finalizer so too, by its name in a map of the functions made once
+(tested, `uast-eval`,
+`the_function_of_each_of_many_finalizers_is_found_in_time_near_linear_in_them`,
+four times as many written out in less than eight times as long, where
+a scan of the functions for each took sixteen), and where the owners
+in a value of each type lie, and where each field of a record that is
+named lies, once for each record, from the offsets of its fields found
+in one walk of them, where each field's offset was found by a walk of
+those before it for each field named and for each value with owners
+made or copied (tested, `uast-eval`,
+`the_owners_in_a_record_of_many_fields_are_found_in_time_near_linear_in_them`,
+four times as many fields made and read in less than eight times as
+long, where it took sixteen). What it keeps of them is linear in the
+types as well: each record or array keeps its own parts that hold an
+owner, one step down, and only a type a value is made or copied of
+keeps where all its owners lie, so that a chain of nested records,
+each with an owner, keeps three entries for each record, where each
+record in it kept every owner of those it holds (tested, `uast-eval`,
+`the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them`,
+119 and 479 kept for 40 and 160 records, where 821 and 12,881 were).
+The inference finds the
+type of what a call gives and of what a global holds so too, by name in
+maps made once for the program (tested, `uast-semantic`,
+`tests/references.rs`,
+`values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions`,
+four times as many functions in less than eight times as long, where a
+scan of the functions, declarations and globals for each took more than
+ten), and the type of a field of a record by its name in an index of
+the record's fields made once (tested,
+`fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them`,
+four times as many fields stored in less than eight times as long,
+where a scan of the fields for each took ten). So are the function a
+call names, among the functions and the declarations, for whether it
+measures text and for what it takes, and whether a name a function
+binds is a global's or a declaration's too, where each call scanned the
+functions and the declarations and each function the globals and the
+declarations (tested,
+`a_function_among_many_that_measures_its_text_often_is_inferred_in_time_near_linear_in_them`,
+four times as many in less than eight times as long, where it took
+eleven). The rewrite reads those types as the scan read them, from the
+program as it was, not from the program it is changing, where a
+function being rewritten is not found (tested, `uast-rustgen`,
+`tests/borrows.rs`,
+`a_function_that_stores_through_its_pointer_what_it_gives_itself_takes_a_reference`,
+in the evaluator before and after the inference and as Rust, where the
+whole inference had fallen back). Which functions give an owner is
+found so too: each function by its place, found by its name once, and
+the calls of each and the owners bound to what each gives counted once
+for each name, where each function that gives one scanned the
+functions, every function's calls and every owner, and each call that
+binds what one gives scanned the functions (tested, `uast-semantic`,
+`tests/references.rs`,
+`owners_given_by_many_functions_are_found_in_time_near_linear_in_them`,
+four times as many in less than eight times as long, where it took
+more than eighteen). Where the inference reaches a part of a
 record at an offset, where each field lies is found in one walk of the
 record's fields for its reading of the program, and the field an offset
 is in by a search of them, where each was walked to from the first

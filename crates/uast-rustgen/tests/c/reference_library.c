@@ -49,3 +49,49 @@ void add_small(struct account *a, const int16_t *n) { a->balance += *n; }
 
 /* An account has a 32-bit part, which `id` may be: both stay addresses. */
 void rename_to(struct account *a, const int32_t *id) { a->id = *id; }
+
+/* Bytes that stay an address, which a caller may point at the integer `q`
+   reaches: the write may change it, so `q` stays an address too. */
+int32_t stamp(unsigned char *bytes, int32_t n, const int32_t *q) {
+    int32_t before = *q;
+    for (int32_t i = 0; i < n; i++) {
+        bytes[i] = 0;
+    }
+    return before + *q;
+}
+
+/* 64-bit values have no 16-bit part: `out` is a reference beside them. */
+void sum_into(const int64_t *xs, int32_t n, int16_t *out) {
+    for (int32_t i = 0; i < n; i++) {
+        *out += (int16_t)xs[i];
+    }
+}
+
+/* A caller may have given the global the address it passes `q`. */
+static int32_t *watched;
+void watch(int32_t *p) { watched = p; }
+int32_t bump_watched(const int32_t *q) {
+    int32_t before = *q;
+    *watched += 1;
+    return before + *q;
+}
+
+/* And a record's field the address it passes `q`. */
+struct ledger {
+    int64_t total;
+    int32_t *seen;
+};
+int32_t note(const struct ledger *l, const int32_t *q) {
+    int32_t before = *q;
+    *l->seen += 1;
+    return before + *q;
+}
+
+/* And a global's own address, which the library gives out. */
+static int32_t tally;
+int32_t *tally_at(void) { return &tally; }
+int32_t bump_tally(const int32_t *q) {
+    int32_t before = *q;
+    tally += 1;
+    return before + *q;
+}

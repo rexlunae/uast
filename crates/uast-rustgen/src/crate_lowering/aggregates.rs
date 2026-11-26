@@ -461,7 +461,7 @@ impl Lowerer<'_> {
             // A record that holds an owner has one holder, as the owner
             // has: it is moved, not copied.
             if !self
-                .program
+                .owners
                 .holds_owner(ValueType::Aggregate(TypeId(index as u32)))
             {
                 items.push(attribute_item("derive", &["Clone", "Copy"]));
@@ -479,8 +479,8 @@ impl Lowerer<'_> {
             if let Some(members) = members.remove(&index) {
                 items.push(self.impl_item(index, members)?);
             }
-            if let Some(finalizer) = self.program.finalizer(TypeId(index as u32)) {
-                items.push(self.drop_item(index, &finalizer.function)?);
+            if let Some(finalizer) = self.owners.finalizer(TypeId(index as u32)) {
+                items.push(self.drop_item(index, finalizer)?);
             }
         }
         Ok(items)
@@ -1055,7 +1055,14 @@ impl Lowerer<'_> {
         })
     }
 
-    /// The value of `ty` whose bytes are all zero.
+    /// The value of `ty` whose parts are all zero: each field, element
+    /// and lane, and so each byte of a type with no bytes between its
+    /// fields. Rust guarantees those bytes in neither form, since they are
+    /// no part of a value, which a move or a copy of it at its type does
+    /// not keep (the standard library says so of `MaybeUninit::zeroed`),
+    /// and a record written out leaves them unset in practice too; the
+    /// semantic `Zero` does not say whether the source zero-initialized
+    /// them (spec 0005, §2.4d).
     pub(crate) fn zero(&self, ty: ValueType) -> Result<S> {
         if matches!(self.access(ty)?, Some((_, _, true))) {
             return Ok(S::leaf("identifier", "None"));
@@ -1070,13 +1077,20 @@ impl Lowerer<'_> {
             ValueType::Float => S::leaf("float_literal", "0.0f64"),
             ValueType::Float32 => S::leaf("float_literal", "0.0f32"),
             ValueType::Vector { .. } => self.vector_zero(ty)?,
-            ValueType::Aggregate(_) => match self.plain_zero(ty)? {
-                // What holds an owner is written out, each owner holding
-                // nothing, and so is a record with methods, which is
-                // made as its fields say.
-                Some(zero) if self.program.holds_owner(ty) || self.has_members(ty) => zero,
-                _ => unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?)),
-            },
+            // What holds an owner is written out, each owner holding
+            // nothing, and so is a record with methods, which is made as
+            // its fields say: each found before anything is written, so
+            // that a zero of anything else is not written out only to be
+            // dropped.
+            ValueType::Aggregate(_) if self.owners.holds_owner(ty) || self.has_members(ty) => {
+                match self.plain_zero(ty)? {
+                    Some(zero) => zero,
+                    None => unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?)),
+                }
+            }
+            ValueType::Aggregate(_) => {
+                unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?))
+            }
             other => bail!("{other:?} has no zero value"),
         })
     }
@@ -1133,7 +1147,7 @@ impl Lowerer<'_> {
                 ))
             }
             // An element that holds an owner is made anew for each place.
-            TypeDefinition::Array { element, .. } if self.program.holds_owner(*element) => {
+            TypeDefinition::Array { element, .. } if self.owners.holds_owner(*element) => {
                 self.plain_zero(*element)?.map(|zero| {
                     call(
                         scoped(&["core", "array", "from_fn"]),
@@ -1245,11 +1259,42 @@ impl Lowerer<'_> {
                     ));
                 }
                 if !overlapping && fields.len() < declared.len() {
-                    body.push(tok(","));
-                    body.push(S::node(
-                        "base_field_initializer",
-                        vec![tok(".."), self.zero(*value_type)?],
-                    ));
+                    // A record that ends with a finalizer, or holds an
+                    // owner, is one value with its other fields zero:
+                    // `..` would make a second, which Rust would end,
+                    // and move an owner out of it.
+                    let whole =
+                        self.owners.finalized(*value_type) || self.owners.holds_owner(*value_type);
+                    if whole {
+                        // The fields given, found by name in a set made
+                        // once, not by a scan of them for each declared.
+                        let given: std::collections::HashSet<&str> =
+                            fields.iter().map(|(given, _)| given.as_str()).collect();
+                        for field in declared {
+                            if given.contains(field.name.as_str()) {
+                                continue;
+                            }
+                            body.push(tok(","));
+                            body.push(S::node(
+                                "field_initializer",
+                                vec![
+                                    S::leaf(
+                                        "field_identifier",
+                                        self.names.identifier(&field.name)?,
+                                    )
+                                    .at("field"),
+                                    tok(":"),
+                                    self.zero(field.value_type)?.at("value"),
+                                ],
+                            ));
+                        }
+                    } else {
+                        body.push(tok(","));
+                        body.push(S::node(
+                            "base_field_initializer",
+                            vec![tok(".."), self.zero(*value_type)?],
+                        ));
+                    }
                 }
                 body.push(tok("}"));
                 S::node(
@@ -1347,7 +1392,7 @@ impl Lowerer<'_> {
                     },
                     _ => self.expression(value)?,
                 };
-                if self.program.holds_owner(element) {
+                if self.owners.holds_owner(element) {
                     // An element that holds an owner is made anew for
                     // each place.
                     let count = self.index(count)?;
@@ -1418,7 +1463,7 @@ impl Lowerer<'_> {
                         let made = match element {
                             // An element that holds an owner is made
                             // anew for each place.
-                            Ok((element, _)) if self.program.holds_owner(element) => method(
+                            Ok((element, _)) if self.owners.holds_owner(element) => method(
                                 call(
                                     scoped(&["core", "iter", "repeat_with"]),
                                     vec![S::node(
