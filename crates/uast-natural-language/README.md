@@ -7,6 +7,10 @@ workspace, in two forms:
   tree, `Root { language } › Discourse › Paragraph › Sentence › Token`, using
   language-neutral Unicode rules only. Every byte of the source is in exactly
   one `Token`, so the tokens read in order give the source back.
+- `Chunker` reads a shallow clause into a `uast_core::DependencyAnalysis`, and
+  `Realizer` writes one back as text: word order from the relation table,
+  inflection and agreement from the lexicon, fusions for what a language writes
+  as one token.
 - `NaturalLanguageParser` analyses text against a `Catalog` of languages and
   a lexicon: it segments words, matches them to lexemes, classifies their
   characters by writing system, and ranks the languages the text may be
@@ -20,10 +24,24 @@ analysis decides on, and `und` when the analysis is not decided.
 `Realizer` goes the other way. Given a `DependencyAnalysis` -- Universal
 Dependencies words with lemmas, features and heads -- it orders the words by a
 `LanguageProfile`'s relation table, inflects each from its lemma's paradigm by
-its features and its head's, and writes the sentence, returning the span of
-every word it wrote. It is the tree-to-text half of the pipeline, and the half
-a translation needs: see
-[`examples/realize.rs`](https://github.com/rexlunae/uast/blob/main/examples/realize.rs).
+its features and its head's, fuses what the language fuses (*de el* is *del*),
+and writes the sentence, returning the span of every word and the tokens that
+hold more than one. A word no lexicon lists is written by the language's own
+`SuffixRule`s, and a word neither can write is an error naming it. The
+`LanguageProfile` also carries the agreement a language marks, in both
+directions: a determiner takes its noun's gender, and a predicate adjective
+takes its subject's.
+
+`Chunker` is the small reader that feeds it: a clause with a subject, a copula
+or a verb, an object or a prepositional phrase becomes a `DependencyAnalysis`,
+and anything else is refused with the word it stopped at. `Catalog::learned`
+builds the lexicon from annotated sentences, so a treebank is enough to realize
+its own sentences.
+
+See
+[`examples/realize.rs`](https://github.com/rexlunae/uast/blob/main/examples/realize.rs)
+for the round trip, and `cargo run --example measure_treebank -- <file>.conllu
+<language>` for how a realizer of this shape scores against a treebank.
 `parse_detected_with` does the same against a `Catalog` of your own, and
 `parse_detected_embedding` and `parse_detected_with_embedding` also read the
 parts of the text written in another language, each into a subtree of its own.

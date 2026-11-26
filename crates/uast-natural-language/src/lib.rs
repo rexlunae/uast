@@ -1,6 +1,8 @@
 mod catalog;
+mod chunker;
 mod discourse_parser;
 mod embedder;
+mod fusion;
 mod language_profile;
 mod natural_language_parser;
 mod realized;
@@ -8,8 +10,10 @@ mod realizer;
 mod words;
 
 pub use catalog::Catalog;
+pub use chunker::Chunker;
 pub use discourse_parser::DiscourseParser;
 pub use embedder::Embedder;
+pub use fusion::Fusion;
 pub use language_profile::LanguageProfile;
 pub use natural_language_parser::NaturalLanguageParser;
 pub use realized::Realized;

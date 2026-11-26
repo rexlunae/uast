@@ -1,4 +1,4 @@
-use super::{DependencyAnalysis, DependencyRelation, UniversalRelation};
+use super::{DependencyAnalysis, Feature, SyntacticWord, UniversalRelation};
 use crate::LanguageError;
 use serde::{Deserialize, Serialize};
 
@@ -11,9 +11,20 @@ pub enum Side {
 
 /// Where one relation's words stand: the side of their head, and their rank
 /// among the words on that side, lowest first.
+///
+/// A rule may also be *conditioned* on a word's features, which is how a
+/// language's freer order is expressed without giving up determinism: Spanish
+/// puts a neutral subject before the verb and a focused one after it, so its
+/// profile lists `nsubj` once with `Prominence=Foc` before the general rule.
+/// The narrower rule comes first and the first match wins, so a table reads as
+/// exceptions followed by the rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub relation: UniversalRelation,
+    /// Features a word must carry for this rule to apply; empty for any word
+    /// of the relation.
+    #[serde(default)]
+    pub when: Vec<Feature>,
     pub side: Side,
     pub rank: u8,
 }
@@ -23,6 +34,7 @@ impl Rule {
     pub fn before(relation: UniversalRelation, rank: u8) -> Self {
         Self {
             relation,
+            when: Vec::new(),
             side: Side::Before,
             rank,
         }
@@ -32,9 +44,29 @@ impl Rule {
     pub fn after(relation: UniversalRelation, rank: u8) -> Self {
         Self {
             relation,
+            when: Vec::new(),
             side: Side::After,
             rank,
         }
+    }
+
+    /// The rule applies only to words carrying `features`, written as UD
+    /// features (`Number=Plur`, `Prominence=Foc`); a word carrying all of them
+    /// matches, one carrying fewer does not.
+    ///
+    /// ```
+    /// use uast_core::{Rule, Side, UniversalRelation};
+    ///
+    /// let focused = Rule::after(UniversalRelation::Nsubj, 0).only(&["Prominence=Foc"]);
+    /// assert_eq!(focused.when.len(), 1);
+    /// assert_eq!(focused.side, Side::After);
+    /// ```
+    pub fn only(mut self, features: &[&str]) -> Self {
+        self.when = features
+            .iter()
+            .map(|feature| feature.parse().expect("a UD feature"))
+            .collect();
+        self
     }
 }
 
@@ -59,11 +91,18 @@ impl Linearization {
         Self { rules, otherwise }
     }
 
-    /// The side and rank of `relation`, for sorting a head's dependents.
-    pub fn key(&self, relation: &DependencyRelation) -> (Side, u8) {
+    /// The side and rank of `word`, for sorting a head's dependents: the first
+    /// rule whose relation matches and whose features the word carries.
+    pub fn key(&self, word: &SyntacticWord) -> (Side, u8) {
         self.rules
             .iter()
-            .find(|rule| rule.relation == relation.relation)
+            .find(|rule| {
+                rule.relation == word.relation.relation
+                    && rule
+                        .when
+                        .iter()
+                        .all(|wanted| word.features.contains(wanted))
+            })
             .map(|rule| (rule.side, rule.rank))
             .unwrap_or((self.otherwise, u8::MAX))
     }
@@ -107,7 +146,7 @@ impl Linearization {
         // order the words were given in, so the result is deterministic.
         for kids in &mut children {
             kids.sort_by_key(|&kid| {
-                let (side, rank) = self.key(&analysis.words[kid].relation);
+                let (side, rank) = self.key(&analysis.words[kid]);
                 (side == Side::After, rank, kid)
             });
         }
@@ -141,7 +180,7 @@ impl Linearization {
         let kids = &children[at];
         let split = kids
             .iter()
-            .position(|&kid| self.key(&analysis.words[kid].relation).0 == Side::After)
+            .position(|&kid| self.key(&analysis.words[kid]).0 == Side::After)
             .unwrap_or(kids.len());
         for &kid in &kids[..split] {
             self.emit(analysis, children, kid, seen, out)?;

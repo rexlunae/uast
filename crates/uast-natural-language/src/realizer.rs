@@ -1,4 +1,4 @@
-use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, Span};
+use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span};
 
 use crate::{Catalog, LanguageProfile, Realized};
 
@@ -52,22 +52,72 @@ impl<'a> Realizer<'a> {
         profile: &LanguageProfile,
     ) -> Result<Realized, LanguageError> {
         let order = profile.order.order(analysis)?;
-        let mut text = String::new();
-        let mut spans = Vec::with_capacity(order.len());
-        let mut previous = Edge::Start;
-        for (position, &at) in order.iter().enumerate() {
-            let mut form = self.form(analysis, language, profile, at)?;
-            if position == 0 {
-                form = capitalized(&form);
-            }
-            previous = write(&mut text, &form, previous);
-            let end = text.len() as u64;
-            // The piece ends where the text does; the space before it is not
-            // part of any word.
-            let start = end - form.len() as u64;
-            spans.push(Span::new(start, end).expect("a span written forwards"));
+
+        // Every word's form first: whether two of them fuse is decided on the
+        // forms written, not on their lemmas ("de el" is "del", "de la" is not).
+        let mut forms: Vec<String> = Vec::with_capacity(order.len());
+        for &at in &order {
+            forms.push(self.form(analysis, language, profile, at)?);
         }
-        Ok(Realized { text, spans })
+
+        let mut text = String::new();
+        let mut spans = vec![Span::EMPTY; forms.len()];
+        let mut multiword_tokens: Vec<MultiwordToken> = Vec::new();
+        let mut previous = Edge::Start;
+        let mut at = 0;
+        while at < forms.len() {
+            // The longest run the language fuses wins; anything else is one word.
+            let width = (1..=forms.len() - at)
+                .rev()
+                .find(|&width| {
+                    profile
+                        .fusions
+                        .iter()
+                        .any(|fusion| fusion.writes(&forms[at..at + width]))
+                })
+                .unwrap_or(1);
+            let mut token = if width == 1 {
+                forms[at].clone()
+            } else {
+                profile
+                    .fusions
+                    .iter()
+                    .find(|fusion| fusion.writes(&forms[at..at + width]))
+                    .map(|fusion| fusion.token.clone())
+                    .expect("the fusion that matched")
+            };
+            // The sentence's capital goes on the first *token*, once it is
+            // known: a fused run is one token, and its first word may not be
+            // the one that opens it ("da me lo" is "dámelo").
+            if at == 0 {
+                token = capitalized(&token);
+            }
+
+            previous = write(&mut text, &token, previous);
+            let end = text.len() as u64;
+            // A fused run's words are written as their token, so they share
+            // its span rather than each claiming bytes of it.
+            let span = Span::new(end - token.len() as u64, end).expect("a span written forwards");
+            for slot in &mut spans[at..at + width] {
+                *slot = span;
+            }
+            if width > 1 {
+                multiword_tokens.push(MultiwordToken {
+                    form: token,
+                    first: at,
+                    last: at + width - 1,
+                    span: Some(span),
+                    misc: None,
+                });
+            }
+            at += width;
+        }
+
+        Ok(Realized {
+            text,
+            spans,
+            multiword_tokens,
+        })
     }
 
     /// The form of the word at `at`: its lemma's paradigm, selected by the
@@ -97,6 +147,14 @@ impl<'a> Realizer<'a> {
             }
         }
 
+        // Agreement that runs against the tree: a predicate takes the features
+        // of its subject, which hangs from it and not the other way round.
+        for feature in profile.agreement.of_dependents(at, analysis) {
+            if !features.iter().any(|own| own.name == feature.name) {
+                features.push(feature);
+            }
+        }
+
         let lexeme = self
             .catalog
             .lexicon
@@ -107,16 +165,40 @@ impl<'a> Realizer<'a> {
                     "the lexicon has no {lemma:?} in {language}, so it cannot be written"
                 ))
             })?;
-        lexeme.form(&features).map(str::to_string).ok_or_else(|| {
-            LanguageError::new(format!(
-                "no form of {lemma:?} in {language} for {}",
-                features
-                    .iter()
-                    .map(|feature| feature.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        })
+        if let Some(form) = self.write(lexeme, lemma, &features, profile) {
+            return Ok(form);
+        }
+        // A paradigm that cannot express a feature the sentence agreed on is
+        // written without it: English *the* carries no number, and a sentence
+        // still needs its article. The word's own features are the fallback,
+        // never a different word's.
+        if features.len() != word.features.len()
+            && let Some(form) = self.write(lexeme, lemma, &word.features, profile)
+        {
+            return Ok(form);
+        }
+        Err(LanguageError::new(format!(
+            "no form of {lemma:?} in {language} for {}: the lexicon does not list one and no rule writes it",
+            features
+                .iter()
+                .map(|feature| feature.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )))
+    }
+
+    /// The lexicon's form for `features`, or the language's own rule for it.
+    fn write(
+        &self,
+        lexeme: &uast_core::Lexeme,
+        lemma: &str,
+        features: &[uast_core::Feature],
+        profile: &LanguageProfile,
+    ) -> Option<String> {
+        if let Some(form) = lexeme.form(features) {
+            return Some(form.to_string());
+        }
+        uast_core::inflect(lemma, features, &profile.suffixes).map(|(form, _rule)| form)
     }
 }
 
@@ -181,6 +263,7 @@ mod tests {
         Lexeme {
             headword: headword.to_string(),
             language: language.parse().expect("a language tag"),
+            upos: None,
             spellings: Vec::new(),
             inflections: forms
                 .iter()
@@ -253,6 +336,57 @@ mod tests {
                         ("son", &["Number=Plur", "Person=3", "Tense=Pres"]),
                     ],
                 ),
+                lexeme("es", "de", &[("de", &[])]),
+                lexeme(
+                    "es",
+                    "centro",
+                    &[("centro", &["Gender=Masc", "Number=Sing"])],
+                ),
+                lexeme(
+                    "es",
+                    "venir",
+                    &[("vengo", &["Number=Sing", "Person=1", "Tense=Pres"])],
+                ),
+                lexeme(
+                    "es",
+                    "niña",
+                    &[
+                        ("niña", &["Gender=Fem", "Number=Sing"]),
+                        ("niñas", &["Gender=Fem", "Number=Plur"]),
+                    ],
+                ),
+                lexeme(
+                    "es",
+                    "estar",
+                    &[("está", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                ),
+                lexeme(
+                    "es",
+                    "cansado",
+                    &[
+                        ("cansado", &["Gender=Masc", "Number=Sing"]),
+                        ("cansada", &["Gender=Fem", "Number=Sing"]),
+                        ("cansados", &["Gender=Masc", "Number=Plur"]),
+                        ("cansadas", &["Gender=Fem", "Number=Plur"]),
+                    ],
+                ),
+                // Singular only: the plural comes from a suffix rule.
+                lexeme("es", "flor", &[("flor", &["Gender=Fem", "Number=Sing"])]),
+                lexeme(
+                    "es",
+                    "verde",
+                    &[
+                        ("verde", &["Gender=Fem", "Number=Sing"]),
+                        ("verde", &["Gender=Masc", "Number=Sing"]),
+                    ],
+                ),
+                lexeme(
+                    "es",
+                    "dar",
+                    &[("da", &["Number=Sing", "Person=2", "Mood=Imp"])],
+                ),
+                lexeme("es", "me", &[("me", &[])]),
+                lexeme("es", "lo", &[("lo", &[])]),
             ],
         }
     }
@@ -409,6 +543,87 @@ mod tests {
         for (span, word) in realized.spans.iter().zip(realized.words()) {
             assert_eq!(&realized.text[span.start as usize..span.end as usize], word);
         }
+    }
+
+    #[test]
+    fn a_predicate_agrees_with_its_subject() {
+        // `cansada` carries no features of its own: the adjective agrees with
+        // the subject that hangs from it, which is why agreement needs a
+        // direction the tree does not have.
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tLa\tel\tDET\t_\tGender=Fem|Number=Sing\t2\tdet\t_\t_\n\
+             2\tniña\tniña\tNOUN\t_\tGender=Fem|Number=Sing\t4\tnsubj\t_\t_\n\
+             3\testá\testar\tAUX\t_\tNumber=Sing|Person=3|Tense=Pres\t4\tcop\t_\t_\n\
+             4\tcansada\tcansado\tADJ\t_\t_\t0\troot\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(3));
+        let realized = Realizer::new(&es_catalog())
+            .realize(&analysis, &language("es"), &LanguageProfile::spanish())
+            .expect("it writes");
+        assert_eq!(realized.text, "La niña está cansada.");
+    }
+
+    #[test]
+    fn words_a_language_fuses_are_written_as_one_token() {
+        // "de el" is spoken as "del": two words, one token, and the token is
+        // recorded so the words keep their identity.
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tVengo\tvenir\tVERB\t_\tNumber=Sing|Person=1|Tense=Pres\t0\troot\t_\t_\n\
+             2\tde\tde\tADP\t_\t_\t4\tcase\t_\t_\n\
+             3\tel\tel\tDET\t_\tGender=Masc|Number=Sing\t4\tdet\t_\t_\n\
+             4\tcentro\tcentro\tNOUN\t_\tGender=Masc|Number=Sing\t1\tobl\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(0));
+        let realized = Realizer::new(&es_catalog())
+            .realize(&analysis, &language("es"), &LanguageProfile::spanish())
+            .expect("it writes");
+        assert_eq!(realized.text, "Vengo del centro.");
+        assert_eq!(realized.multiword_tokens.len(), 1);
+        let token = &realized.multiword_tokens[0];
+        assert_eq!(token.form, "del");
+        assert_eq!((token.first, token.last), (1, 2), "de and el");
+    }
+
+    #[test]
+    fn a_plural_no_paradigm_lists_is_written_by_the_languages_rule() {
+        // *flor* and *verde* are in the lexicon in the singular only: the
+        // plurals are the language's, `es` after a consonant and `s` after a
+        // vowel, and the agreement that asks for them is the noun's gender.
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tLas\tel\tDET\t_\tGender=Fem|Number=Plur\t2\tdet\t_\t_\n\
+             2\tflores\tflor\tNOUN\t_\tGender=Fem|Number=Plur\t4\tnsubj\t_\t_\n\
+             3\tson\tser\tAUX\t_\tNumber=Plur|Person=3|Tense=Pres\t4\tcop\t_\t_\n\
+             4\tverdes\tverde\tADJ\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(3));
+        let realized = Realizer::new(&es_catalog())
+            .realize(&analysis, &language("es"), &LanguageProfile::spanish())
+            .expect("it writes");
+        assert_eq!(realized.text, "Las flores son verdes.");
+    }
+
+    #[test]
+    fn a_verb_and_its_clitics_are_written_as_one_token() {
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tDa\tdar\tVERB\t_\tNumber=Sing|Person=2|Mood=Imp\t0\troot\t_\t_\n\
+             2\tme\tme\tPRON\t_\t_\t1\tiobj\t_\t_\n\
+             3\tlo\tlo\tPRON\t_\t_\t1\tobj\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(0));
+        let realized = Realizer::new(&es_catalog())
+            .realize(&analysis, &language("es"), &LanguageProfile::spanish())
+            .expect("it writes");
+        assert_eq!(realized.text, "Dámelo.");
+        let token = &realized.multiword_tokens[0];
+        // The token is recorded as written, capital and all.
+        assert_eq!(
+            (token.form.as_str(), token.first, token.last),
+            ("Dámelo", 0, 2)
+        );
     }
 
     #[test]

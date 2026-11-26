@@ -155,7 +155,7 @@ default.
 
 | Crate | Feature | What it does |
 |---|---|---|
-| [uast-natural-language](https://crates.io/crates/uast-natural-language) | **natural-language** | A lossless `Discourse › Paragraph › Sentence › Token` tree for text in any human language (Unicode segmentation with ICU4X dictionaries); language identification ranked from family down to dialect; and a realizer that writes a dependency tree back as text, with word order, agreement and inflection. |
+| [uast-natural-language](https://crates.io/crates/uast-natural-language) | **natural-language** | A lossless `Discourse › Paragraph › Sentence › Token` tree for text in any human language (Unicode segmentation with ICU4X dictionaries); language identification ranked from family down to dialect; a shallow chunker that reads a clause into a dependency analysis; and a realizer that writes one back as text, with word order, agreement, inflection, fusions and a lexicon learned from a treebank. |
 | [uast-text](https://crates.io/crates/uast-text) | **text** | Plain text as lines of word, number, whitespace and symbol fragments. |
 | [uast-contents](https://crates.io/crates/uast-contents) | **treesitter** | Reads the languages inside string literals, docstrings and comments: regular expressions, JSON, XML, SQL, format strings and prose. |
 
@@ -421,53 +421,54 @@ takes your own catalog and lexicon.
 
 ## From tree to text: order and morphology
 
-`DiscourseParser` goes from text to a tree. Going back -- which a translator
-needs once it has a tree in the target language -- is three separable steps,
-and each is a type rather than a habit:
+`DiscourseParser` goes from text to a tree. Going back is three separable
+steps, and each is a type rather than a habit:
 
 1. **Order.** `Linearization` is a table of where each relation stands beside
-   its head: Spanish puts `amod` after its noun and English before it, both put
-   `det` first, `nsubj` before the predicate and `obj` after it. The order is
-   read off the *tree*, so the words may have been stored in any order at all.
+   its head, and a `Rule` may be conditioned on a word's features: Spanish puts
+   a neutral subject before the verb and a focused one (`Prominence=Foc`) after
+   it, so free order stays deterministic. The order is read off the *tree*, so
+   the words may have been stored in any order at all.
 2. **Morphology.** `Lexeme::form` selects a form from a paradigm by the
-   features asked for -- exactly those, or the specialization that adds the
-   fewest -- and `Agreement` says which features a dependent takes from its
-   head. *blanco* is written *blanca* because *casa* is feminine.
-3. **Orthography.** `Realizer` spaces the words, capitalizes the sentence, and
-   records the span of each word, so what it writes is addressable text like
-   anything that was parsed.
+   features asked for; `Agreement` says which features a dependent takes from
+   its head (*blanca* from *casa*), and which a head takes from a dependent (a
+   predicate adjective from its subject). A word no lexicon lists is written by
+   the language's own `SuffixRule`s -- Spanish adds `s` after a vowel and `es`
+   after anything else -- and a word neither can write is an error naming it.
+3. **Spelling.** `Realizer` orders, inflects, fuses (*de el* is *del*, one
+   token holding two words), spaces, capitalizes, and records the span of every
+   word it writes.
 
-`LanguageProfile::english()` and `LanguageProfile::spanish()` bind the two
-language-specific pieces -- the order table and the agreement features;
-everything else is shared. A word the lexicon lacks, or a feature its paradigm
-does not carry, is an error naming the word: a realizer that invented a form
-would be a translation nobody could check.
+The way back into a tree is `Chunker`: a shallow reader that takes a clause --
+subject, copula or verb, object or prepositional phrase -- into the same
+`DependencyAnalysis`, and refuses what it cannot place. So the loop closes,
+and the example shows it:
 
 ```text
 $ cargo run --example realize
 es       La casa blanca es grande.
 en       The white house is big.
 en -> es La casa blanca es grande.
+read ->  La casa blanca es grande.
 ```
 
-The last line is the translation: the English tree's lemmas are swapped for
-Spanish ones, *casa* is given the gender English never shows, and the Spanish
-table then orders the adjective after its noun while agreement picks *la* and
-*blanca*. The program is
-[`examples/realize.rs`](https://github.com/rexlunae/uast/blob/main/examples/realize.rs).
+`Catalog::learned` builds the lexicon a realizer needs straight from annotated
+sentences, so none of this depends on a hand-written dictionary. How far it is
+from a treebank is measurable, and the measurement is unflattering in a useful
+way: against Universal Dependencies' English-EWT and Spanish-GSD, with a
+lexicon learned from 70% of each file and the rest held out, it can write **98
+of 601 English sentences and 9 of 420 Spanish ones** -- the lexicon does not
+cover the proper nouns, numbers and rare words of the rest -- and where it does
+write, the order matches the treebank's on **18.3% of English and 2.6% of
+Spanish** sentences, while the forms are right **96.6% and 95.5%** of the time.
 
-What this does *not* yet do is find the tree: the discourse parser segments to
-sentences, and the clause layer it would feed is a Universal Dependencies
-annotation (`SyntacticWord`, `Feature`, `UPos`, `UniversalRelation`,
-`DependencyAnalysis`, with CoNLL-U reading and span alignment) that a treebank
-supplies today. Realizing is what turns such an annotation into text.
-
-What a table cannot say, and what comes next: free order (Spanish moves the
-subject after the verb for focus, which is a second key beside the relation),
-clitics that fuse into one token (*dámelo* is three words and one token, which
-is what `MultiwordToken` is for), and agreement with something other than a
-word's own head -- a predicate adjective agrees with the subject, two relations
-the tree keeps apart.
+The two halves have different problems. Morphology is nearly solved by a
+paradigm: when the lexicon has the word, the form is the form. Order is a table
+that names eleven of the thirty-seven relations, so real text leaves it almost
+immediately -- and the sentences it *can* write are exactly the shallow ones
+`Chunker` reads. What comes next is more relations and a bigger lexicon, not
+different machinery. `cargo run --example measure_treebank` reproduces the
+numbers on any CoNLL-U file.
 
 ## Parsing anything with one walker
 
@@ -611,10 +612,12 @@ not know rather than by waiting for a new release.
 - **Revisions are not incremental.** An edit clones and compacts the arena; a
   path-copying revision is a recorded follow-up, so editing a very large tree
   costs what the tree costs.
-- **Human language is analysed to sentences, not clauses.** Segmentation,
-  language identity, embedded fragments and realization are there; the clause
-  layer is a Universal Dependencies annotation that a treebank supplies, and
-  nothing annotates it automatically yet.
+- **Human language: sentences automatically, clauses shallowly.** Segmentation,
+  language identity and embedded fragments are produced; a clause is read by a
+  shallow chunker that knows a subject, a copula or verb, an object and a
+  prepositional phrase, and refuses the rest. Relative, coordinated and
+  subordinate clauses are not read yet, which is what the treebank numbers
+  above measure.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.
