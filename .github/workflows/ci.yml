@@ -28,6 +28,9 @@ jobs:
       # opt-in compiler stages, so they are compiled out above and run here.
       - name: README examples with every feature
         run: cargo test --doc -p uast-grammar --all-features
+      # The example the front page prints, run so that what it shows is real.
+      - name: The translation example
+        run: cargo run --example translate
       - name: GN with Python scripts run in-process
         run: |
           cargo clippy -p uast-gn --features python --all-targets -- -D warnings

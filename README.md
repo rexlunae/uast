@@ -338,95 +338,25 @@ instead of being split at every character. Nothing is dropped -- whitespace and
 punctuation are `Token`s like the words are.
 
 A translator works in sentences, and each sentence's word tokens are what it
-matches on. Below, the phrase table stands in for a translation model; the
-decoder, the segmentation and the output tree are the workspace's:
+matches on. The whole program is
+[`examples/translate.rs`](https://github.com/rexlunae/uast/blob/main/examples/translate.rs),
+run in CI so the sentence below is produced rather than pasted:
 
-```rust
-use uast_grammar::{leaf_text, DiscourseParser, LanguageBearing, NodeType, TokenKind};
-
-// Stands in for a translation model. Longest match first, so a phrase can
-// become words in another order: "the cat" is one unit, "on the mat" another.
-let phrases = [
-    ("the cat", "el gato"),
-    ("on the mat", "en la alfombra"),
-    ("sat", "se sentó"),
-    ("the", "el"),
-];
-
-let source = "The cat sat on the mat.";
-let english = DiscourseParser::parse(source, &"en".parse().expect("a tag")).expect("reads");
-assert_eq!(leaf_text(&english, source), source, "no byte is lost");
-
-// The tokens in order. Punctuation is a token too, which is how the full stop
-// survives; the words among them are what the table is matched against.
-let text = |id| {
-    let span = english.node(id).span;
-    &source[span.start as usize..span.end as usize]
-};
-let tokens: Vec<&str> = english
-    .pre_order_ids()
-    .into_iter()
-    .filter(|&id| english.node(id).node_type == NodeType::TOKEN)
-    .map(text)
-    .collect();
-let words: Vec<&str> = tokens
-    .iter()
-    .copied()
-    .filter(|token| TokenKind::of_text(token) == TokenKind::Word)
-    .collect();
-
-// Greedy longest match over up to three words; an unknown word passes through.
-let mut pieces: Vec<&str> = Vec::new();
-let mut at = 0;
-while at < words.len() {
-    let (width, piece) = (1..=3)
-        .rev()
-        .find_map(|width| {
-            let phrase = words.get(at..at + width)?.join(" ").to_lowercase();
-            phrases
-                .iter()
-                .find(|(from, _)| *from == phrase)
-                .map(|(_, to)| (width, *to))
-        })
-        .unwrap_or((1, words[at]));
-    pieces.push(piece);
-    at += width;
-}
-
-// Case and the full stop are the target language's, not the table's.
-let mut translated = pieces.join(" ");
-let mut chars = translated.chars();
-let first = chars.next().expect("a sentence").to_uppercase().to_string();
-translated = first + chars.as_str();
-translated.push_str(
-    tokens
-        .last()
-        .copied()
-        .filter(|token| TokenKind::of_text(token) == TokenKind::Symbol)
-        .unwrap_or(""),
-);
-assert_eq!(translated, "El gato se sentó en la alfombra.");
-
-// The result is a tree in the target language, not a string: it parses,
-// checks, carries `es`, and is segmented into the sentences the source had.
-let spanish = DiscourseParser::parse(&translated, &"es".parse().expect("a tag")).expect("reads");
-assert_eq!(
-    spanish.natural_language().expect("a language"),
-    Some("es".parse().expect("a tag"))
-);
-let sentences = |tree: &uast_grammar::Tree| {
-    tree.pre_order_ids()
-        .into_iter()
-        .filter(|&id| tree.node(id).node_type == NodeType::SENTENCE)
-        .count()
-};
-assert_eq!(sentences(&spanish), sentences(&english));
+```text
+$ cargo run --example translate
+source:      The cat sat on the mat.
+translation: El gato se sentó en la alfombra.
 ```
 
-The lesson generalises: whatever produces the target text -- a phrase table, a
-neural model, a human -- the sentence is the unit, the tokens are the words,
-and the result is read back as a tree in the target language, so a translation
-is checked and segmented the way an original is.
+It is a small deterministic translator built out of the tree. A phrase table
+stands in for a translation model -- "the cat" is one unit and "on the mat"
+another, so the target may order the words differently -- and the decoder runs
+over the sentence's own tokens: the words are what the table matches, and
+punctuation is a token like any other, which is how the full stop survives.
+The result is then parsed back as Spanish, checked, and segmented into the
+sentences the source had. That is the point, whatever does the translating: a
+translation is a tree in the target language, and it is read the way an
+original is. Swapping the table for a model changes one function.
 
 Which language the text is in is a question answered with evidence rather than
 a guess. Candidates are ranked from family down to dialect, a lexicon match
