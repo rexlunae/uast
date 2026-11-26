@@ -723,9 +723,13 @@ impl Host for PythonHost {
     fn steps_itself(&mut self, value: &Value) -> bool {
         // A file on disk gives its next line when asked: what has been
         // added to it since the loop began, or that it cannot be read.
+        // The matches of `finditer` are each looked for when asked for.
         value
             .opaque::<crate::library::py_file::PyFile>()
             .is_some_and(|file| file.place.is_some())
+            || value
+                .opaque::<crate::library::py_scanner::PyScanner>()
+                .is_some()
     }
 
     fn exhausted(&mut self, exception: &Value) -> bool {
@@ -793,6 +797,10 @@ impl Host for PythonHost {
         if let Some(found) = value.opaque::<crate::library::py_match::PyMatch>() {
             return Some(vec![found.subject.clone()]);
         }
+        // So do the matches yet to be looked for.
+        if let Some(scanner) = value.opaque::<crate::library::py_scanner::PyScanner>() {
+            return Some(scanner.subject().into_iter().collect());
+        }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![
                 proxy.object.clone(),
@@ -821,6 +829,9 @@ impl Host for PythonHost {
             || value
                 .opaque::<crate::library::py_match::PyMatch>()
                 .is_some_and(|found| matches!(found.subject, Value::Object(_)))
+            || value
+                .opaque::<crate::library::py_scanner::PyScanner>()
+                .is_some_and(|scanner| matches!(scanner.subject(), Some(Value::Object(_))))
             || value
                 .opaque::<crate::library::super_proxy::SuperProxy>()
                 .is_some()

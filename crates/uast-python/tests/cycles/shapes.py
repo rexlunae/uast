@@ -279,6 +279,16 @@ def t_re(root):
     m = re.match("(a)", "a")
     root.extra = (m, re.compile("a").sub)
 
+def t_finditer(root):
+    # Matches yet to be looked for keep what they are looked for in: a
+    # buffer that holds the iterator and the tree.
+    class Buffer(bytearray): pass
+    held = Buffer(b"aa")
+    held.matches = re.finditer(b"a", held)
+    held.first = next(held.matches)
+    held.root = root
+    root.extra = held.matches
+
 def t_setattr_dict(root):
     root.__dict__["z"] = root
     setattr(root, "w", root.__dict__)

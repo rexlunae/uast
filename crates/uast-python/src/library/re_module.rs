@@ -11,6 +11,8 @@ use crate::library::pattern_place::PatternPlace;
 use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
 use crate::library::py_regex::{ASCII, DOTALL, IGNORECASE, MULTILINE, PyRegex, Spans, VERBOSE};
+use crate::library::py_scanner::PyScanner;
+use crate::library::sys_module::index;
 use std::cell::RefCell;
 use std::rc::Rc;
 use stdpython::stdlib::re::escape;
@@ -68,11 +70,11 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         ("match", |i, p, a, b| find(i, p, a, b, Anchor::Start), 2),
         ("search", |i, p, a, b| find(i, p, a, b, Anchor::Anywhere), 2),
         ("fullmatch", |i, p, a, b| find(i, p, a, b, Anchor::Whole), 2),
-        ("findall", |i, p, a, b| findall(i, p, a, b, false), 2),
-        ("finditer", |i, p, a, b| findall(i, p, a, b, true), 2),
+        ("findall", |i, p, a, b| findall(i, p, a, b), 2),
+        ("finditer", finditer, 2),
         ("sub", |i, p, a, b| sub(i, p, a, b, false), 4),
         ("subn", |i, p, a, b| sub(i, p, a, b, true), 4),
-        ("split", split, 3),
+        ("split", |i, p, a, b| split(i, p, a, b), 3),
     ];
     for &(name, operation, flags_at) in functions {
         entries.push((
@@ -81,7 +83,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 let p = arg(i, &a, 0, "pattern")?;
                 let flags = flags(i, &a, flags_at)?;
                 let compiled = pattern(i, &p, flags)?;
-                let Some(p) = compiled.opaque::<PyPattern>() else {
+                let Some(p) = compiled_of(&compiled) else {
                     unreachable!()
                 };
                 // The flags are the pattern's now; what follows the string
@@ -89,7 +91,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 let mut a = a;
                 a.positional.truncate(flags_at);
                 a.keywords.retain(|(k, _)| &**k != "flags");
-                operation(i, p, &a, 1)
+                operation(i, &p, &a, 1)
             }),
         ));
     }
@@ -113,11 +115,19 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
 
 /// An operation on a compiled pattern, whose other arguments start at the
 /// given position.
-type Operation = fn(&mut Interpreter, &PyPattern, &Arguments, usize) -> Outcome;
+type Operation = fn(&mut Interpreter, &Rc<PyPattern>, &Arguments, usize) -> Outcome;
+
+/// The compiled pattern `value` is, for what goes on holding it.
+fn compiled_of(value: &Value) -> Option<Rc<PyPattern>> {
+    match value {
+        Value::Opaque(any) => any.clone().downcast().ok(),
+        _ => None,
+    }
+}
 
 /// Bytes as the string of their Latin-1 characters, so that a bytes
 /// pattern or subject is matched by the same engine, one character a byte.
-fn latin1(bytes: &[u8]) -> String {
+pub(crate) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
@@ -144,7 +154,11 @@ fn no_text(i: &mut Interpreter, v: &Value) -> Exception {
 
 /// The subject `v` a pattern is matched against, which must be bytes for
 /// a bytes pattern and text for a text one.
-fn subject_of(i: &mut Interpreter, p: &PyPattern, v: &Value) -> Result<Rc<str>, Exception> {
+pub(crate) fn subject_of(
+    i: &mut Interpreter,
+    p: &PyPattern,
+    v: &Value,
+) -> Result<Rc<str>, Exception> {
     // What is neither text nor one run of bytes is refused as neither.
     let Ok(Some((s, bytes))) = text_or_bytes(i, v) else {
         let class = crate::library::sys_module::class_name(i, v);
@@ -344,7 +358,7 @@ fn location(i: &mut Interpreter, pattern: &Value, pos: &Value) -> Result<Pattern
 }
 
 /// The first match of `regex` in `haystack` at or after `pos`.
-fn spans_at(
+pub(crate) fn spans_at(
     i: &mut Interpreter,
     regex: &PyRegex,
     haystack: &str,
@@ -373,30 +387,31 @@ pub(crate) fn pattern_member(value: &Value, p: &PyPattern, name: &str) -> Option
         "match" => |i, p, a, b| find(i, p, a, b, Anchor::Start),
         "search" => |i, p, a, b| find(i, p, a, b, Anchor::Anywhere),
         "fullmatch" => |i, p, a, b| find(i, p, a, b, Anchor::Whole),
-        "findall" => |i, p, a, b| findall(i, p, a, b, false),
-        "finditer" => |i, p, a, b| findall(i, p, a, b, true),
+        "findall" => |i, p, a, b| findall(i, p, a, b),
+        "finditer" => finditer,
         "sub" => |i, p, a, b| sub(i, p, a, b, false),
         "subn" => |i, p, a, b| sub(i, p, a, b, true),
-        "split" => split,
+        "split" => |i, p, a, b| split(i, p, a, b),
         _ => return None,
     };
     Some(method(name, value, move |i, r, a| {
-        let Some(p) = r.opaque::<PyPattern>() else {
+        let Some(p) = compiled_of(r) else {
             unreachable!()
         };
-        operation(i, p, &a, 0)
+        operation(i, &p, &a, 0)
     }))
 }
 
 /// The byte offset of character `n` of `s`, clamped to its end.
-fn byte_of(s: &str, n: usize) -> usize {
+pub(crate) fn byte_of(s: &str, n: usize) -> usize {
     if s.is_ascii() {
         return n.min(s.len());
     }
     s.char_indices().nth(n).map_or(s.len(), |(b, _)| b)
 }
 
-fn chars_before(s: &str, byte: usize) -> usize {
+/// How many characters of `s` come before its byte `byte`.
+pub(crate) fn chars_before(s: &str, byte: usize) -> usize {
     let before = &s[..byte];
     if before.is_ascii() {
         return byte;
@@ -412,20 +427,25 @@ fn subject(
     at: usize,
 ) -> Result<(Value, Rc<str>, usize, usize), Exception> {
     let given = arg(i, a, at, "string")?;
+    // The bounds are made whole numbers before the subject is read, as
+    // CPython takes its arguments: what makes one (`__index__`) may
+    // change the subject, and what is no bound is refused first.
+    let mut bound = |at: usize, name: &str| match opt(a, at, name) {
+        Some(v) => index(i, &v).map(Some),
+        None => Ok(None),
+    };
+    let (pos, endpos) = (bound(at + 1, "pos")?, bound(at + 2, "endpos")?);
     let s = subject_of(i, p, &given)?;
     let length = s.chars().count();
-    let window = |v: Option<Value>, i: &mut Interpreter, default: usize| match v {
-        Some(v) => integer(i, &v).map(|n| n.clamp(0, length as i128) as usize),
-        None => Ok(default),
-    };
-    let pos = window(opt(a, at + 1, "pos"), i, 0)?;
-    let endpos = window(opt(a, at + 2, "endpos"), i, length)?;
-    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos.max(pos)));
+    let place = |n: i128| n.clamp(0, length as i128) as usize;
+    let pos = pos.map_or(0, place);
+    let endpos = endpos.map_or(length, place).max(pos);
+    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos));
     Ok((given, s, pos, endpos))
 }
 
 /// The match of `p` at `spans` of `s`, the text of the subject `given`.
-fn make(
+pub(crate) fn make(
     p: &PyPattern,
     given: &Value,
     s: &Rc<str>,
@@ -447,7 +467,7 @@ fn make(
 }
 
 /// The span of the whole match.
-fn whole(spans: &Spans) -> (usize, usize) {
+pub(crate) fn whole(spans: &Spans) -> (usize, usize) {
     spans[0].expect("group 0 always takes part")
 }
 
@@ -467,8 +487,8 @@ fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: An
     Ok(make(p, &given, &s, spans, pos, endpos))
 }
 
-fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate: bool) -> Outcome {
-    let (given, s, pos, endpos) = subject(i, p, a, at)?;
+fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcome {
+    let (_, s, pos, endpos) = subject(i, p, a, at)?;
     let haystack = &s[..endpos];
     let mut out = vec![];
     let mut start = pos;
@@ -477,16 +497,12 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
             break;
         };
         let (from, to) = whole(&spans);
-        if iterate {
-            out.push(make(p, &given, &s, spans, pos, endpos));
-        } else {
-            let group = |n: usize| piece(p.bytes, spans[n].map_or("", |(a, b)| &haystack[a..b]));
-            out.push(match spans.len() {
-                1 => group(0),
-                2 => group(1),
-                n => Value::tuple((1..n).map(group).collect()),
-            });
-        }
+        let group = |n: usize| piece(p.bytes, spans[n].map_or("", |(a, b)| &haystack[a..b]));
+        out.push(match spans.len() {
+            1 => group(0),
+            2 => group(1),
+            n => Value::tuple((1..n).map(group).collect()),
+        });
         start = if to == from {
             // Step past an empty match by one character.
             to + haystack[to..].chars().next().map_or(1, char::len_utf8)
@@ -495,6 +511,14 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
         };
     }
     Ok(Value::list(out))
+}
+
+/// `finditer`: an iterator that looks for each match when it is asked
+/// for it, and for none before.
+fn finditer(i: &mut Interpreter, p: &Rc<PyPattern>, a: &Arguments, at: usize) -> Outcome {
+    let (given, s, pos, endpos) = subject(i, p, a, at)?;
+    let scanner = PyScanner::new(p.clone(), given, s, pos, endpos);
+    Ok(Value::Opaque(Rc::new(scanner)))
 }
 
 /// A replacement that is not called, as the text of its template and

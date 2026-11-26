@@ -85,6 +85,7 @@ mod py_file;
 mod py_match;
 mod py_pattern;
 mod py_regex;
+mod py_scanner;
 mod py_set;
 mod py_subparsers;
 mod python_host;

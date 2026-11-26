@@ -1,0 +1,158 @@
+finditer next 'ab'
+finditer rest ['ac', 'ad']
+finditer spent []
+finditer iter is True
+finditer compiled ((1, 2), (3, 4), None)
+finditer has no len or index (True, True)
+finditer none []
+finditer empty matches [(0, 0), (1, 2), (2, 2), (3, 3)]
+finditer bool True
+finditer in zip [(0, 'a'), (1, 'b')]
+stringio iter is True
+stringio next 'one\n'
+stringio then readline 'two\n'
+stringio loop ['three\n']
+stringio spent ('end', '')
+stringio break ('a\n', 'b\nc\n')
+stringio grown ['a\n', 'more\n', 'more\n']
+bytesio (True, b'x\n', b'y\n')
+stringio closed iter ValueError I/O operation on closed file.
+stringio closed next ValueError I/O operation on closed file
+stringio closed midway ValueError I/O operation on closed file
+stringio no newline end ['a\n', 'b']
+stringio empty []
+stringio enumerate [(0, 'a\n'), (1, 'b\n')]
+stringio readlines after next ('a\n', ['b\n', 'c\n'])
+bytesio lines [b'a\n', b'b']
+stringio newline arg ['a\n', 'b\n', 'c\n']
+init '\n' value 'a\r\nb\rc\nd'
+init '\n' lines ['a\r\n', 'b\rc\n', 'd']
+init '\n' readlines ['a\r\n', 'b\rc\n', 'd']
+init '\n' read 'a\r\nb\rc\nd'
+init '\n' readline 2 'a\r'
+write '\n' (8, 'a\r\nb\rc\nd', ['a\r\n', 'b\rc\n', 'd'])
+split write '\n' ('x\r\ny', ['x\r\n', 'y'])
+tell '\n' ('a\r\n', 3)
+init None value 'a\nb\nc\nd'
+init None lines ['a\n', 'b\n', 'c\n', 'd']
+init None readlines ['a\n', 'b\n', 'c\n', 'd']
+init None read 'a\nb\nc\nd'
+init None readline 2 'a\n'
+write None (8, 'a\nb\nc\nd', ['a\n', 'b\n', 'c\n', 'd'])
+split write None ('x\n\ny', ['x\n', '\n', 'y'])
+tell None ('a\n', 2)
+init '' value 'a\r\nb\rc\nd'
+init '' lines ['a\r\n', 'b\r', 'c\n', 'd']
+init '' readlines ['a\r\n', 'b\r', 'c\n', 'd']
+init '' read 'a\r\nb\rc\nd'
+init '' readline 2 'a\r'
+write '' (8, 'a\r\nb\rc\nd', ['a\r\n', 'b\r', 'c\n', 'd'])
+split write '' ('x\r\ny', ['x\r\n', 'y'])
+tell '' ('a\r\n', 3)
+init '\r' value 'a\r\rb\rc\rd'
+init '\r' lines ['a\r', '\r', 'b\r', 'c\r', 'd']
+init '\r' readlines ['a\r', '\r', 'b\r', 'c\r', 'd']
+init '\r' read 'a\r\rb\rc\rd'
+init '\r' readline 2 'a\r'
+write '\r' (8, 'a\r\rb\rc\rd', ['a\r', '\r', 'b\r', 'c\r', 'd'])
+split write '\r' ('x\r\ry', ['x\r', '\r', 'y'])
+tell '\r' ('a\r', 2)
+init '\r\n' value 'a\r\r\nb\rc\r\nd'
+init '\r\n' lines ['a\r\r\n', 'b\rc\r\n', 'd']
+init '\r\n' readlines ['a\r\r\n', 'b\rc\r\n', 'd']
+init '\r\n' read 'a\r\r\nb\rc\r\nd'
+init '\r\n' readline 2 'a\r'
+write '\r\n' (8, 'a\r\r\nb\rc\r\nd', ['a\r\r\n', 'b\rc\r\n', 'd'])
+split write '\r\n' ('x\r\r\ny', ['x\r\r\n', 'y'])
+tell '\r\n' ('a\r\r\n', 4)
+bad newline ValueError illegal newline value: 'x'
+bad newline type TypeError newline must be str or None, not int
+positional 'a\n'
+keyword initial 'q\r\n'
+print into 'a b\r\nc'
+line_buffering False
+writelines 'a\nb\n'
+finditer edited ahead ((0, 2), b'ab', [((4, 6), b'ad')])
+finditer edited behind ((0, 2), b'zz', [((2, 4), b'ac'), ((4, 6), b'ad')])
+finditer edited high bytes ((1, 3), b'a1', [((4, 6), b'a2'), ((7, 9), b'a3')])
+finditer edited view ((0, 2), [((4, 6), b'a3')])
+finditer left early (3, [5], 'spent')
+finditer window [(3, 4)]
+finditer wide text ([(1, 3), (4, 5)], [(0, 0), (1, 1)])
+finditer through map [(0, 1), (1, 2)]
+finditer unpacked (0, 1)
+finditer own next (0, True, 2)
+finditer yield from [1, 2]
+finditer pos by index [(1, 2), (2, 3)]
+finditer pos no index TypeError 'str' object cannot be interpreted as an integer
+finditer of no text TypeError expected string or bytes-like object, got 'int'
+finditer bytes in text TypeError cannot use a bytes pattern on a string-like object
+subclass write not called ('abc', 'a\n')
+subclass write counted (0, 1, 1, 'abc\nd')
+newlines None [None, '\n', '\r', '\r\n', ('\r', '\n', '\r\n'), ('\r', '\r\n'), ('\n', '\r\n')]
+newlines None written (['\n', ('\r', '\n'), ('\r', '\n'), ('\r', '\n'), ('\r', '\n', '\r\n')], 'a\nbc\nde\n\nf\n')
+newlines '' [None, '\n', '\r', '\r\n', ('\r', '\n', '\r\n'), ('\r', '\r\n'), ('\n', '\r\n')]
+newlines '' written (['\n', ('\r', '\n'), ('\r', '\n'), ('\r', '\n'), ('\r', '\n', '\r\n')], 'a\nbc\rde\r\nf\r\n')
+newlines '\n' [None, None, None, None, None, None, None]
+newlines '\n' written ([None, None, None, None, None], 'a\nbc\rde\r\nf\r\n')
+newlines '\r' [None, None, None, None, None, None, None]
+newlines '\r' written ([None, None, None, None, None], 'a\rbc\rde\r\rf\r\r')
+newlines '\r\n' [None, None, None, None, None, None, None]
+newlines '\r\n' written ([None, None, None, None, None], 'a\r\nbc\rde\r\r\nf\r\r\n')
+newlines default (None, None)
+newlines after truncate ('\r\n', '')
+newlines closed ValueError I/O operation on closed file
+again '\r\n' None ('a\nb\nc', ['a\n', 'b\n', 'c'], 5, ('\r', '\n'))
+again None '\r\n' ('a\rb\r\nc', ['a\rb\r\n', 'c'], 6, None)
+again '' '\n' ('a\rb\nc', ['a\rb\n', 'c'], 5, None)
+again '\n' '' ('a\rb\nc', ['a\r', 'b\n', 'c'], 5, ('\r', '\n'))
+again '\r' '\n' ('a\rb\nc', ['a\rb\n', 'c'], 5, None)
+again '\r\n' '\n' ('a\rb\nc', ['a\rb\n', 'c'], 5, None)
+again '\r' '' ('a\rb\nc', ['a\r', 'b\n', 'c'], 5, ('\r', '\n'))
+again '\r\n' '\r' ('a\rb\rc', ['a\r', 'b\r', 'c'], 5, None)
+again default ('a\nb', 1, '\n\nb', ['\n', 'b'])
+again closed (False, 0, 'def')
+again bytes (0, b'defg')
+finditer within (True, [2, 3], False, True)
+changed by item (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by piece (([(6, 8)], True), ([(6, 8)], True))
+changed by stepped (([], True), ([], True))
+changed by turned (([(3, 5), (5, 7)], True), ([(3, 5), (5, 7)], True))
+changed by through_view (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by through_view_piece (([(6, 8)], True), ([(6, 8)], True))
+changed by through_part (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by packed (([(4, 6), (6, 8)], True), ([(4, 6), (6, 8)], True))
+changed by read_into (([], True), ([], True))
+changed under two iterators (((0, 2), (0, 2)), (4, 6), [], [])
+finditer unchanged buffer (500, (998, 1000), b'ab')
+bound edits, search (3, 4)
+bound edits, match (3, 4)
+bound edits, fullmatch (3, 4)
+bound edits, findall [b'a']
+bound edits, finditer [(3, 4)]
+bound before subject TypeError 'str' object cannot be interpreted as an integer
+bound before kind TypeError 'str' object cannot be interpreted as an integer
+subclass text '\n' (5, 'ax\ny\r\n', None, 'str')
+subclass initial '\n' ('p\r\nq', None, 'str')
+subclass text None (5, 'ax\ny\n', ('\n', '\r\n'), 'str')
+subclass initial None ('p\nq', '\r\n', 'str')
+subclass text '' (5, 'ax\ny\r\n', ('\n', '\r\n'), 'str')
+subclass initial '' ('p\r\nq', '\r\n', 'str')
+subclass text '\r' (5, 'ax\ry\r\r', None, 'str')
+subclass initial '\r' ('p\r\rq', None, 'str')
+subclass text '\r\n' (5, 'ax\r\ny\r\r\n', None, 'str')
+subclass initial '\r\n' ('p\r\r\nq', None, 'str')
+subclass newline 'a\r\nb'
+subclass writelines 'a\nb'
+write bytes TypeError string argument expected, got 'bytes'
+write none TypeError string argument expected, got 'NoneType'
+falsy initial ('abc', 'abc')
+falsy initial newline 'a\nb'
+stream helper '\n' (3, 'abc')
+stream helper initial '\n' 'abc'
+stream helper None (3, 'abc')
+stream helper initial None 'abc'
+stream with its own _kind (2, 2, 'ab345')
+bytearray subclass keeps its own _changes (['made'], b'bcb', [])
+bytearray subclass saved ('Tagged', b'ab', ['made'])
+bytearray subclass with a text _changes written to (b'Bb', 'x')

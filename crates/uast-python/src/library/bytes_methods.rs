@@ -155,6 +155,39 @@ fn buffer_class(class: &Rc<Class>) -> Option<Rc<Class>> {
     }
 }
 
+/// Whether `value` is one of the library's buffers of bytes, whose bytes
+/// may be others the next time they are read.
+pub(crate) fn is_buffer(value: &Value) -> bool {
+    matches!(value, Value::Object(o) if buffer_class(&o.class).is_some())
+}
+
+/// How many times the bytes the buffer `value` holds have been changed,
+/// where that is counted: by a bytearray, and for a view by what it is
+/// a view of (bytes never change). While the count stands the buffer
+/// holds what it held. `None` for what keeps no count and has to be
+/// read to be known: an array, a view that was released.
+pub(crate) fn buffer_changes(value: &Value) -> Option<i128> {
+    let Value::Object(object) = value else {
+        return None;
+    };
+    let class = buffer_class(&object.class)?;
+    let fields = object.fields.borrow();
+    match &*class.name {
+        "bytearray" => Some(match fields.get_str("_bytearray__changes") {
+            Some(Value::Int(changes)) => changes,
+            _ => 0,
+        }),
+        "memoryview" => match (fields.get_str("_released"), fields.get_str("_object")) {
+            (Some(Value::Bool(false)), Some(Value::Bytes(_))) => Some(0),
+            (Some(Value::Bool(false)), Some(viewed)) if is_bytearray(&viewed) => {
+                buffer_changes(&viewed)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether `value` is a bytearray, or of a class deriving from it.
 pub(crate) fn is_bytearray(value: &Value) -> bool {
     matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| &*c.name == "bytearray"))
@@ -968,6 +1001,18 @@ fn whole(i: &mut Interpreter, v: &Value) -> Result<Option<i128>, Exception> {
 fn values(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     if let Some(held) = bytes_like(i, v)? {
         return Ok(held);
+    }
+    // A list of plain numbers that are each a byte's is read at once:
+    // reading a plain number runs nothing that could change the list.
+    if let Value::List(list) = v {
+        let plain = |element: &Value| match element {
+            Value::Int(n) => u8::try_from(*n).ok(),
+            _ => None,
+        };
+        let bytes: Option<Vec<u8>> = list.borrow().iter().map(plain).collect();
+        if let Some(bytes) = bytes {
+            return Ok(bytes.into());
+        }
     }
     let class = class_name(i, v);
     let mut steps = match i.steps(v) {

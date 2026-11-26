@@ -9,6 +9,7 @@ use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_file::PyFile;
 use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
+use crate::library::py_scanner::PyScanner;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
 use crate::library::struct_iter::StructIter;
@@ -469,6 +470,17 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                             None => {
                                 Err(crate::library::builtins::raise(i, "StopIteration", vec![]))
                             }
+                        }
+                    })),
+                    _ => None,
+                }
+            } else if value.opaque::<PyScanner>().is_some() {
+                match name {
+                    "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    "__next__" => Some(method(name, value, |i, r, _| {
+                        match r.opaque::<PyScanner>() {
+                            Some(scanner) => scanner.next(i),
+                            None => unreachable!(),
                         }
                     })),
                     _ => None,

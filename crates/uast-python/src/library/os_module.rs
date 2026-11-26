@@ -130,6 +130,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ),
             ("access", native("access", access)),
             ("walk", native("walk", walk)),
+            ("_walk_list", native("_walk_list", walk_list)),
             // Given as `followlinks`, `walk` lists a link to a directory
             // among the files, as `Path.walk` wants by default.
             (
@@ -444,85 +445,55 @@ const WALK_SYMLINKS_AS_FILES: &str = "_walk_symlinks_as_files";
 
 /// `os.walk(top, topdown=True, onerror=None, followlinks=False)`: each
 /// directory under `top` with the names of its directories and its other
-/// files. A link to a directory is listed with the directories but not
-/// entered unless `followlinks`; given `os._walk_symlinks_as_files` it is
-/// listed with the files. `onerror` is called with the `OSError` of a
-/// directory that cannot be listed.
+/// files, each when the walk reaches it (lib/os_walk.py, over
+/// [`walk_list`]).
 fn walk(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let top = arg(i, &a, 0, "top")?;
-    let top = path_text(i, &top)?.to_string();
-    let top_down = a.get(1, "topdown").is_none_or(Value::truthy);
-    let on_error = opt(&a, 2, "onerror");
-    let follow = a
-        .get(3, "followlinks")
-        .cloned()
-        .unwrap_or(Value::Bool(false));
-    let links_as_files = matches!(&follow, Value::Class(c) if &*c.name == WALK_SYMLINKS_AS_FILES);
-    let follow = !links_as_files && follow.truthy();
-    let mut out = vec![];
-    walk_into(
-        i,
-        &top,
-        top_down,
-        on_error.as_ref(),
-        follow,
-        links_as_files,
-        &mut out,
-    )?;
-    Ok(Value::list(out))
+    let module = i.import("_os_walk")?;
+    let walk = i.member(&module, "walk")?;
+    i.call(&walk, a)
 }
 
-fn walk_into(
-    i: &mut Interpreter,
-    dir: &str,
-    top_down: bool,
-    on_error: Option<&Value>,
-    follow: bool,
-    links_as_files: bool,
-    out: &mut Vec<Value>,
-) -> Result<(), Exception> {
-    let names = match with_environment(i, |e| e.list_dir(dir))? {
+/// `os._walk_list(directory, links_as_files)`: what `os.walk` gives of
+/// one directory: the names of its directories, the names of its other
+/// files, and which of the directories are links. A link to a directory
+/// is with the directories, or with the files when `links_as_files`. A
+/// directory that cannot be listed is an `OSError`; the empty path names
+/// none.
+fn walk_list(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let directory = arg(i, &a, 0, "directory")?;
+    let directory = path_text(i, &directory)?.to_string();
+    let links_as_files = a.get(1, "links_as_files").is_some_and(Value::truthy);
+    let listed = if directory.is_empty() {
+        Err(std::io::ErrorKind::NotFound.into())
+    } else {
+        with_environment(i, |e| e.list_dir(&directory))?
+    };
+    let names = match listed {
         Ok(names) => names,
-        Err(e) => {
-            if let Some(on_error) = on_error {
-                let error = os_error(i, &e, dir).value;
-                i.call(on_error, Arguments::new(vec![error]))?;
-            }
-            return Ok(());
-        }
+        Err(e) => return Err(os_error(i, &e, &directory)),
     };
     let mut dirs = vec![];
     let mut files = vec![];
-    let mut enter = vec![];
+    let mut links = vec![];
     for name in names {
-        let full = join(&[dir.to_string(), name.clone()]);
+        let full = join(&[directory.clone(), name.clone()]);
         let is_dir = with_environment(i, |e| e.is_dir(&full))?;
         let is_link = is_dir && with_environment(i, |e| e.is_link(&full))?;
+        let name = Value::str(name);
         if is_dir && !(is_link && links_as_files) {
-            if !is_link || follow {
-                enter.push(full);
+            if is_link {
+                links.push(name.clone());
             }
             dirs.push(name);
         } else {
             files.push(name);
         }
     }
-    let entry = Value::tuple(vec![
-        Value::str(dir),
-        Value::list(dirs.into_iter().map(Value::str).collect()),
-        Value::list(files.into_iter().map(Value::str).collect()),
-    ]);
-    let mut after = None;
-    if top_down {
-        out.push(entry);
-    } else {
-        after = Some(entry);
-    }
-    for sub in enter {
-        walk_into(i, &sub, top_down, on_error, follow, links_as_files, out)?;
-    }
-    out.extend(after);
-    Ok(())
+    Ok(Value::tuple(vec![
+        Value::list(dirs),
+        Value::list(files),
+        Value::list(links),
+    ]))
 }
 
 /// `os.utime(path, times=None, *, ns=None)`: sets the access and

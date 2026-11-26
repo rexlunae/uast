@@ -428,8 +428,25 @@ class TextIOWrapper(TextIOBase):
         return self.buffer.name
 
 
+def _plain_of(kind, data):
+    # What is written, as a stream of `kind` holds it. Text is the text
+    # an object of a class deriving from `str` is: the class is asked
+    # nothing (it may say anew how it is counted, searched or added to),
+    # and neither is the stream's own class, which may have a helper of
+    # the same name.
+    if kind is str:
+        if not isinstance(data, str):
+            raise TypeError(
+                "string argument expected, got '%s'" % type(data).__name__
+            )
+        return str.__str__(data)
+    return data
+
+
 class _Memory:
     _empty = ""
+    # Whether what is written is changed on its way in (`_translated`).
+    _translates = False
 
     def __init__(self, initial=None):
         self._value = self._empty if initial is None else initial
@@ -444,12 +461,18 @@ class _Memory:
     def write(self, data):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
+        if type(data) is not self._Memory__kind:
+            data = _plain_of(self._Memory__kind, data)
+        # What the caller is told was written is what it gave.
+        written = len(data)
+        if self._translates:
+            data = self._translated(data)
         value = self._value
         if self._at > len(value):
             value = value + self._pad(self._at - len(value))
         self._value = value[: self._at] + data + value[self._at + len(data):]
         self._at += len(data)
-        return len(data)
+        return written
 
     def writelines(self, lines):
         # Asked before any line is looked at: a closed stream refuses even
@@ -470,7 +493,7 @@ class _Memory:
 
     def readline(self, size=-1):
         end = self._value.find(self._newline, self._at)
-        end = len(self._value) if end < 0 else end + 1
+        end = len(self._value) if end < 0 else end + len(self._newline)
         if size is not None and size >= 0:
             end = min(end, self._at + size)
         data = self._value[self._at:end]
@@ -486,7 +509,17 @@ class _Memory:
             lines.append(line)
 
     def __iter__(self):
-        return iter(self.readlines())
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+        return self
+
+    def __next__(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
 
     def seek(self, offset, whence=0):
         if whence == 1:
@@ -531,25 +564,116 @@ class _Memory:
         return False
 
 
+# What `StringIO.newlines` says for each set of line ends met: "\r" is
+# 1, "\n" is 2 and "\r\n" is 4.
+_LINE_ENDS = (
+    None,
+    "\r",
+    "\n",
+    ("\r", "\n"),
+    "\r\n",
+    ("\r", "\r\n"),
+    ("\n", "\r\n"),
+    ("\r", "\n", "\r\n"),
+)
+
+
 class StringIO(_Memory, TextIOBase):
     _empty = ""
     _newline = "\n"
+    _Memory__kind = str
+    line_buffering = False
 
     def __init__(self, initial_value="", newline="\n"):
+        if newline is not None and not isinstance(newline, str):
+            raise TypeError(
+                "newline must be str or None, not %s" % type(newline).__name__
+            )
+        if newline is not None:
+            newline = _plain_of(str, newline)
+        if newline not in (None, "", "\n", "\r", "\r\n"):
+            raise ValueError("illegal newline value: %r" % (newline,))
         if initial_value is not None and not isinstance(initial_value, str):
             raise TypeError(
                 "initial_value must be str or None, not %s"
                 % type(initial_value).__name__
             )
-        _Memory.__init__(self, initial_value or "")
+        # What is written is kept as `newline` says: with None, "\r\n"
+        # and "\r" become "\n"; with "\r" or "\r\n", "\n" becomes that,
+        # and a line ends there. With "", nothing is changed and a line
+        # ends at any of the three. All of it is said anew each time, so
+        # a stream made again keeps nothing of how it was made before.
+        self._universal = newline is None
+        self._any_end = newline == ""
+        self._newline = newline or "\n"
+        self._translates = newline != "\n"
+        self._seen = 0
+        _Memory.__init__(self, "")
+        if initial_value is not None:
+            # Written as the stream itself writes: a class deriving from
+            # this one is not asked (its `write` may count, or refuse).
+            # Whether there is anything to write is said of the text the
+            # value is, not of what its class says of its truth.
+            text = _plain_of(str, initial_value)
+            if text:
+                _Memory.write(self, text)
+                self._at = 0
+
+    @property
+    def newlines(self):
+        # The line ends met in what was written, where they are told
+        # apart at all (`newline` None or ""): one, or those met in the
+        # order "\r", "\n", "\r\n".
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+        return _LINE_ENDS[self._seen]
 
     def _pad(self, count):
         return "\0" * count
+
+    def _translated(self, data):
+        if not (self._universal or self._any_end):
+            return data.replace("\n", self._newline)
+        # Each piece written is whole: a "\r" at its end is a line end
+        # by itself, whatever the next piece starts with.
+        if "\r" in data or "\n" in data:
+            pairs = data.count("\r\n")
+            seen = self._seen
+            if data.count("\r") > pairs:
+                seen |= 1
+            if data.count("\n") > pairs:
+                seen |= 2
+            if pairs:
+                seen |= 4
+            self._seen = seen
+            if self._universal:
+                return data.replace("\r\n", "\n").replace("\r", "\n")
+        return data
+
+    def readline(self, size=-1):
+        if not self._any_end:
+            return _Memory.readline(self, size)
+        value = self._value
+        at = self._at
+        feed = value.find("\n", at)
+        back = value.find("\r", at)
+        if back >= 0 and (feed < 0 or back < feed):
+            end = back + 2 if back + 1 == feed else back + 1
+        elif feed >= 0:
+            end = feed + 1
+        else:
+            end = len(value)
+        if size is not None and size >= 0:
+            end = min(end, at + size)
+        data = value[at:end]
+        self._at = max(at, end)
+        return data
 
 
 class BytesIO(_Memory, BufferedIOBase):
     _empty = b""
     _newline = b"\n"
+    _Memory__kind = bytes
 
     def __init__(self, initial_bytes=b""):
         if initial_bytes is None:
