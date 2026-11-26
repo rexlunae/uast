@@ -332,6 +332,12 @@ impl<'a> Chunker<'a> {
                     }
                     *at += run.len();
                 }
+                // A separable particle belongs to the verb that left it here:
+                // "Der Hund steht auf."
+                Some(UPos::Part) => {
+                    self.attach(nodes, *at, verb, UniversalRelation::Compound);
+                    *at += 1;
+                }
                 Some(UPos::Det | UPos::Noun | UPos::Propn | UPos::Pron | UPos::Adj | UPos::Num)
                     if object.is_none() =>
                 {
@@ -403,9 +409,15 @@ impl<'a> Chunker<'a> {
             {
                 let marker = *at;
                 *at += 1;
-                nodes[marker]
+                if !nodes[marker]
                     .features
-                    .push("PronType=Rel".parse().expect("a UD feature"));
+                    .iter()
+                    .any(|feature| feature.name.as_str() == "PronType")
+                {
+                    nodes[marker]
+                        .features
+                        .push("PronType=Rel".parse().expect("a UD feature"));
+                }
                 let with_subject = words.get(*at).is_some_and(|word| {
                     matches!(
                         word.upos,
@@ -682,6 +694,14 @@ mod tests {
                 ),
                 entry("es", UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry("es", UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
+                entry("es", UPos::Pron, "que", &[("que", &["PronType=Rel"])]),
+                entry("es", UPos::Pron, "yo", &[("yo", &[])]),
+                entry(
+                    "es",
+                    UPos::Verb,
+                    "comprar",
+                    &[("compré", &["Number=Sing", "Person=1", "Tense=Past"])],
+                ),
             ],
         }
     }
@@ -852,6 +872,70 @@ mod tests {
             .expect("it reads");
         let written = Realizer::new(&catalog)
             .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    fn german() -> Catalog {
+        Catalog {
+            languages: Vec::new(),
+            lexicon: vec![
+                entry(
+                    "de",
+                    UPos::Det,
+                    "der",
+                    &[
+                        ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                    ],
+                ),
+                entry(
+                    "de",
+                    UPos::Noun,
+                    "Hund",
+                    &[("Hund", &["Gender=Masc", "Number=Sing"])],
+                ),
+                entry(
+                    "de",
+                    UPos::Verb,
+                    "aufstehen",
+                    &[("steht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                ),
+                entry("de", UPos::Part, "auf", &[("auf", &[])]),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_separable_verb_is_read_with_its_particle() {
+        let source = "Der Hund steht auf.";
+        let catalog = german();
+        let profile = LanguageProfile::german();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("de"))
+            .expect("it reads");
+        let particle = analysis
+            .words
+            .iter()
+            .find(|word| word.form == "auf")
+            .expect("the particle");
+        assert_eq!(particle.relation.to_string(), "compound");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("de"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_relative_object_can_have_its_own_subject() {
+        let source = "La casa que yo compré es grande.";
+        let catalog = spanish();
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("es"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &profile)
             .expect("it writes");
         assert_eq!(written.text, source);
     }

@@ -34,9 +34,10 @@ takes its subject's.
 
 `Chunker` is the small reader that feeds it: a clause with a subject, a copula
 or a verb, its object, prepositional phrases, coordination, a reported clause
-and a relative clause becomes a `DependencyAnalysis`, and anything else is
-refused with the word it stopped at. A token the language fuses is read as the
-words it holds, so *del* comes back as *de* and *el* under one token; a run of
+a relative clause (with or without a subject of its own), and a separable
+verb's particle become a `DependencyAnalysis`, and anything else is refused
+with the word it stopped at. A token the language fuses is read as the words
+it holds, so *del* comes back as *de* and *el* under one token; a run of
 clitics after the verb is read as the pronouns it is; and a subject is optional
 exactly where the language's `NullSubject` says it is -- always in Spanish,
 only in the imperative in English.
@@ -49,12 +50,20 @@ and a language with three genders and four cases is a `LanguageProfile` like
 any other -- one that may also move its finite verb to second position
 (`Linearization::verb_second()`) and put a separable particle last.
 
+`Linearization::learned` is the other way to get an order: given annotated
+sentences it counts, per relation, which side of its head it stands on and
+where among its siblings, and returns a table. On UD dev with the table
+learned from the train split, order as written rises from 24.1% to 33.5% for
+English and from 4.7% to 11.1% for Spanish, so a caller with a treebank and the
+right to use it does not have to agree with the shipped judgement.
+
 `Catalog::seed_english()` and `Catalog::seed_spanish()` ship with the crate:
 the words its examples use, written for this repository and so under its
 licence. `Catalog::learned` builds a full lexicon from annotated sentences, and
 `examples/build_lexicon.rs` writes it as JSON, so a treebank is enough to
-realize its own sentences and a real lexicon is a build step rather than a
-hand-written file.
+realize its own sentences. A `Catalog` is `Serialize`/`Deserialize`: a lexicon
+is a file a caller builds, inspects and ships -- under its source's licence,
+which is why the crate ships a seed of its own words and not a treebank's.
 
 See
 [`examples/realize.rs`](https://github.com/rexlunae/uast/blob/main/examples/realize.rs)

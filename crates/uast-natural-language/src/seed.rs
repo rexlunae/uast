@@ -302,6 +302,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lexicon_is_a_file_a_caller_can_ship() {
+        // The seed is written for this crate, but a lexicon learned from a
+        // treebank carries that treebank's licence. Either way it is data: it
+        // goes to JSON, comes back, and writes the same sentence.
+        let catalog = Catalog::seed_spanish();
+        let json = serde_json::to_string(&catalog).expect("it serializes");
+        let back: Catalog = serde_json::from_str(&json).expect("it parses");
+        assert_eq!(back.lexicon.len(), catalog.lexicon.len());
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&back, &profile)
+            .analyse("La casa es grande.", &language("es"))
+            .expect("it reads");
+        let written = Realizer::new(&back)
+            .realize(&analysis, &language("es"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, "La casa es grande.");
+    }
+
+    #[test]
     fn the_spanish_seed_reads_and_writes_a_sentence() {
         let catalog = Catalog::seed_spanish();
         let profile = LanguageProfile::spanish();
