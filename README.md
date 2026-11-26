@@ -155,7 +155,7 @@ default.
 
 | Crate | Feature | What it does |
 |---|---|---|
-| [uast-natural-language](https://crates.io/crates/uast-natural-language) | **natural-language** | A lossless `Discourse › Paragraph › Sentence › Token` tree for text in any human language (Unicode segmentation with ICU4X dictionaries), and language identification ranked from family down to dialect. |
+| [uast-natural-language](https://crates.io/crates/uast-natural-language) | **natural-language** | A lossless `Discourse › Paragraph › Sentence › Token` tree for text in any human language (Unicode segmentation with ICU4X dictionaries); language identification ranked from family down to dialect; and a realizer that writes a dependency tree back as text, with word order, agreement and inflection. |
 | [uast-text](https://crates.io/crates/uast-text) | **text** | Plain text as lines of word, number, whitespace and symbol fragments. |
 | [uast-contents](https://crates.io/crates/uast-contents) | **treesitter** | Reads the languages inside string literals, docstrings and comments: regular expressions, JSON, XML, SQL, format strings and prose. |
 
@@ -248,7 +248,7 @@ uast-grammar = { version = "0.1", default-features = false, features = [
 | Feature | Default | Enables |
 |---|---|---|
 | `asm`, `machine`, `object` | yes | assembly, machine code, object files (`machine` implies `asm`, `object` implies `machine`) |
-| `text`, `natural-language` | yes | plain text, human-language discourse and identification |
+| `text`, `natural-language` | yes | plain text, human-language discourse, identification and realization |
 | `treesitter` | yes | the tree-sitter bridge and `ContentParser` (`contents` is an alias) |
 | `chumsky` | yes | the textual tree notation |
 | `json`, `xml`, `math` | yes | data, markup and mathematical notation |
@@ -419,6 +419,56 @@ built-in language catalog is a small worked example (eight languages, thirteen
 headwords) rather than a language pack; `NaturalLanguageParser::parse_with`
 takes your own catalog and lexicon.
 
+## From tree to text: order and morphology
+
+`DiscourseParser` goes from text to a tree. Going back -- which a translator
+needs once it has a tree in the target language -- is three separable steps,
+and each is a type rather than a habit:
+
+1. **Order.** `Linearization` is a table of where each relation stands beside
+   its head: Spanish puts `amod` after its noun and English before it, both put
+   `det` first, `nsubj` before the predicate and `obj` after it. The order is
+   read off the *tree*, so the words may have been stored in any order at all.
+2. **Morphology.** `Lexeme::form` selects a form from a paradigm by the
+   features asked for -- exactly those, or the specialization that adds the
+   fewest -- and `Agreement` says which features a dependent takes from its
+   head. *blanco* is written *blanca* because *casa* is feminine.
+3. **Orthography.** `Realizer` spaces the words, capitalizes the sentence, and
+   records the span of each word, so what it writes is addressable text like
+   anything that was parsed.
+
+`LanguageProfile::english()` and `LanguageProfile::spanish()` bind the two
+language-specific pieces -- the order table and the agreement features;
+everything else is shared. A word the lexicon lacks, or a feature its paradigm
+does not carry, is an error naming the word: a realizer that invented a form
+would be a translation nobody could check.
+
+```text
+$ cargo run --example realize
+es       La casa blanca es grande.
+en       The white house is big.
+en -> es La casa blanca es grande.
+```
+
+The last line is the translation: the English tree's lemmas are swapped for
+Spanish ones, *casa* is given the gender English never shows, and the Spanish
+table then orders the adjective after its noun while agreement picks *la* and
+*blanca*. The program is
+[`examples/realize.rs`](https://github.com/rexlunae/uast/blob/main/examples/realize.rs).
+
+What this does *not* yet do is find the tree: the discourse parser segments to
+sentences, and the clause layer it would feed is a Universal Dependencies
+annotation (`SyntacticWord`, `Feature`, `UPos`, `UniversalRelation`,
+`DependencyAnalysis`, with CoNLL-U reading and span alignment) that a treebank
+supplies today. Realizing is what turns such an annotation into text.
+
+What a table cannot say, and what comes next: free order (Spanish moves the
+subject after the verb for focus, which is a second key beside the relation),
+clitics that fuse into one token (*dámelo* is three words and one token, which
+is what `MultiwordToken` is for), and agreement with something other than a
+word's own head -- a predicate adjective agrees with the subject, two relations
+the tree keeps apart.
+
 ## Parsing anything with one walker
 
 Because every reader returns the same tree, a walker written once works on
@@ -537,7 +587,7 @@ assert!(done.is_finished());
 | Production rules | in the grammar, not queryable at run time | in the grammar | in the compiler | no | in the tree, queryable before a node closes |
 | Semantics | none | none | the deepest available | none | typed IR, interpreted or compiled to Rust |
 | Beyond source code | no | no | no | no | binaries, disk images, protocols, geometry, meshes, CAD, human text |
-| Human language | syntax only, community grammars | grammar only | no | no | discourse segmentation and ranked language identification |
+| Human language | syntax only, community grammars | grammar only | no | no | discourse segmentation, ranked identification, and realization from a dependency tree |
 
 This is a comparison of kinds, not a scoreboard. If you need the deepest
 possible model of one language, use that language's compiler: Clang, rustc and
@@ -561,8 +611,10 @@ not know rather than by waiting for a new release.
 - **Revisions are not incremental.** An edit clones and compacts the arena; a
   path-copying revision is a recorded follow-up, so editing a very large tree
   costs what the tree costs.
-- **Human language stops at sentences.** Segmentation, language identity and
-  embedded fragments are there; clauses, phrases and parts of speech are not.
+- **Human language is analysed to sentences, not clauses.** Segmentation,
+  language identity, embedded fragments and realization are there; the clause
+  layer is a Universal Dependencies annotation that a treebank supplies, and
+  nothing annotates it automatically yet.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.

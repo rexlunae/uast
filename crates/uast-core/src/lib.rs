@@ -44,14 +44,14 @@ pub use geo::{
     RingOrientation, S2CellId, Utm,
 };
 pub use language::{
-    ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
-    DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName, FeatureValue,
-    Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, HypothesisRationale,
-    Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis, LanguagePath,
-    LanguageTag, Lexeme, LexemeMatch, Morpheme, MorphemeKind, MultiwordToken,
-    NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision, ProtocolStatus,
-    RelationSubtype, Script, ScriptCode, ScriptKind, SourceLanguage, Spelling, SyntacticWord, UPos,
-    UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
+    Agreement, ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component,
+    ComponentRole, DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName,
+    FeatureValue, Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory,
+    HypothesisRationale, Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis,
+    LanguagePath, LanguageTag, Lexeme, LexemeMatch, Linearization, Morpheme, MorphemeKind,
+    MultiwordToken, NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision,
+    ProtocolStatus, RelationSubtype, Rule, Script, ScriptCode, ScriptKind, Side, SourceLanguage,
+    Spelling, SyntacticWord, UPos, UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
 pub use machine::{

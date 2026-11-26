@@ -31,6 +31,9 @@ jobs:
       # The example the front page prints, run so that what it shows is real.
       - name: The translation example
         run: cargo run --example translate
+      # The realizer example the front page prints.
+      - name: The realization example
+        run: cargo run --example realize
       - name: GN with Python scripts run in-process
         run: |
           cargo clippy -p uast-gn --features python --all-targets -- -D warnings

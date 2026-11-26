@@ -1,25 +1,26 @@
 pub use uast_core::{
-    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, Arity, AssemblySyntax,
-    AttributeValue, AxisOrder, BaseDimension, ByteOrder, Character, CharacterCategory,
-    CharacterOccurrence, Component, ComponentRole, CoordinateDimension, CrsAuthority, CrsId,
-    CrsInfo, CrsKind, Decimal, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation,
-    Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
-    Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
-    FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily,
-    Fragment, GeoNode, Geohash, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode,
-    GptNode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, H3Index,
-    HypothesisRationale, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
+    AclAccess, AclEntry, AclRight, AclSubject, Agreement, Archive, ArchiveEntry, Arity,
+    AssemblySyntax, AttributeValue, AxisOrder, BaseDimension, ByteOrder, Character,
+    CharacterCategory, CharacterOccurrence, Component, ComponentRole, CoordinateDimension,
+    CrsAuthority, CrsId, CrsInfo, CrsKind, Decimal, DecodeError, DecodeFailure, DependencyAnalysis,
+    DependencyRelation, Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded,
+    Encoding, EntryMetadata, Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature,
+    FeatureName, FeatureValue, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
+    FormatBearing, FormatFamily, Fragment, GeoNode, Geohash, Geometry, GeometryIssue, GeometryKind,
+    GgufNode, Glottocode, GptNode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory,
+    H3Index, HypothesisRationale, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
-    LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
-    MappingError, MarkupNode, MbrNode, MeshNode, Mgrs, Morpheme, MorphemeKind, MultiwordToken,
-    NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode, Ordinate, Ownership,
-    PermissionBits, Permissions, PickleNode, PlusCode, Position, Prefix, Qcow2Node, Quantity,
-    Rational, RelationSubtype, RingOrientation, S2CellId, SafetensorsNode, Script, ScriptCode,
-    ScriptKind, SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken,
-    SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder,
-    TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation,
-    UnixPermissions, Utm, VdiNode, VhdNode, VmdkNode, VocabularyCensus, WordOccurrence,
-    WritingSystem, XmlNode, group, is_leaf_only, leaf, literal, name, structural, token,
+    LanguageTag, Lexeme, LexemeMatch, Line, Linearization, Link, LinkKind, LiteralKind,
+    MachineError, MachineNode, MappingError, MarkupNode, MbrNode, MeshNode, Mgrs, Morpheme,
+    MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode,
+    Ordinate, Ownership, PermissionBits, Permissions, PickleNode, PlusCode, Position, Prefix,
+    Qcow2Node, Quantity, Rational, RelationSubtype, RingOrientation, Rule, S2CellId,
+    SafetensorsNode, Script, ScriptCode, ScriptKind, Side, SourceLanguage, Span, Speaker, Special,
+    SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps,
+    TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation,
+    UnitTerm, UniversalRelation, UnixPermissions, Utm, VdiNode, VhdNode, VmdkNode,
+    VocabularyCensus, WordOccurrence, WritingSystem, XmlNode, group, is_leaf_only, leaf, literal,
+    name, structural, token,
 };
 
 #[cfg(feature = "asm")]
@@ -95,7 +96,9 @@ pub use uast_model::{
     SbmlDocument, SbmlError, SbmlParser, SdformatParser, UrdfParser,
 };
 #[cfg(feature = "natural-language")]
-pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};
+pub use uast_natural_language::{
+    Catalog, DiscourseParser, Embedder, LanguageProfile, NaturalLanguageParser, Realized, Realizer,
+};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]
 pub use uast_net as net;

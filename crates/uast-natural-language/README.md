@@ -16,6 +16,14 @@ workspace, in two forms:
 
 `DiscourseParser::parse_detected` joins the two: it names the language the
 analysis decides on, and `und` when the analysis is not decided.
+
+`Realizer` goes the other way. Given a `DependencyAnalysis` -- Universal
+Dependencies words with lemmas, features and heads -- it orders the words by a
+`LanguageProfile`'s relation table, inflects each from its lemma's paradigm by
+its features and its head's, and writes the sentence, returning the span of
+every word it wrote. It is the tree-to-text half of the pipeline, and the half
+a translation needs: see
+[`examples/realize.rs`](https://github.com/rexlunae/uast/blob/main/examples/realize.rs).
 `parse_detected_with` does the same against a `Catalog` of your own, and
 `parse_detected_embedding` and `parse_detected_with_embedding` also read the
 parts of the text written in another language, each into a subtree of its own.

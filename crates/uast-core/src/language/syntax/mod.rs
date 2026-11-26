@@ -1,10 +1,12 @@
 //! Universal Dependencies syntax as an annotation layer over the spine.
 
+mod agreement;
 mod dependency_analysis;
 mod dependency_relation;
 mod feature;
 mod feature_name;
 mod feature_value;
+mod linearization;
 mod morpheme;
 mod morpheme_kind;
 mod multiword_token;
@@ -13,11 +15,13 @@ mod syntactic_word;
 mod universal_relation;
 mod upos;
 
+pub use agreement::Agreement;
 pub use dependency_analysis::DependencyAnalysis;
 pub use dependency_relation::DependencyRelation;
 pub use feature::Feature;
 pub use feature_name::FeatureName;
 pub use feature_value::FeatureValue;
+pub use linearization::{Linearization, Rule, Side};
 pub use morpheme::Morpheme;
 pub use morpheme_kind::MorphemeKind;
 pub use multiword_token::MultiwordToken;
