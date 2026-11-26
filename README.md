@@ -424,28 +424,29 @@ takes your own catalog and lexicon.
 `DiscourseParser` goes from text to a tree. Going back is three separable
 steps, and each is a type rather than a habit:
 
-1. **Order.** `Linearization` is a table of where each relation stands beside
-   its head, and a `Rule` can be narrowed by the word's features *or its
-   head's*. That is how free order and clitic placement are both said: Spanish
-   puts a focused subject (`Prominence=Foc`) after the verb, and the same two
-   pronouns stand before a finite verb (`Me lo da.`) and fuse after an
-   imperative (`Dámelo.`).
+1. **Order.** `Linearization` names all thirty-six relations that can hang from
+a head -- a shared table, with each language's exceptions written first. A
+`Rule` can be narrowed by the word's features or by its head's, which is how
+focus, clitic placement and German's verb-second are all said: *Me lo da.*
+against *Dámelo.*, and *Heute sieht der Hund den Mann* rather than *Heute der
+Hund sieht*.
 2. **Morphology.** `Lexeme::form` selects a form from a paradigm; `Agreement`
-   moves features in both directions -- a determiner takes its noun's gender,
-   and a predicate adjective takes its subject's -- while `case` assigns a case
-   from the relation, and `SuffixRule`s write a word no lexicon lists
-   (*city* → *cities*, *luz* → *luces*). Three genders and four cases are data
-   in a profile, not a change to the mechanism: `LanguageProfile::german()`.
+moves features both ways (a determiner takes its noun's gender, a predicate
+adjective its subject's); `case` assigns a case from the relation; `SuffixRule`s
+write words no lexicon lists, including replacing endings (*city* → *cities*,
+*luz* → *luces*). Three genders and four cases are data: see
+`LanguageProfile::german()`.
 3. **Spelling.** `Realizer` orders, inflects, fuses (*de el* is *del*, *da me
-   lo* is *dámelo*), spaces, capitalizes, and records the span of every word
-   and the token of every word run.
+lo* is *dámelo*), spaces, capitalizes, and records the span of every word and
+the token of every word run.
 
-`Chunker` is the way back in: a shallow reader that knows a subject, a copula
-or verb, an object, a prepositional phrase, **coordination** (`the cat and the
-dog`, `The cat sat and the dog ran`), **reported clauses** (`I know that the
-cat sat`) and **relative clauses** (`The house which I bought is big`). It
-reads a fused token as the words it holds, and it refuses anything else with
-the word it stopped at. So the loop closes:
+`Chunker` is the way back in. It reads a subject, a copula or verb, an object,
+prepositional phrases, coordination, reported clauses and relative clauses; it
+splits a fused token into the words it holds, reads a run of clitics after the
+verb, and **drops the subject where the language marks it on the verb** --
+`Vengo del centro.` -- while still refusing `Sat on the mat.` in English, whose
+profile allows a missing subject only in the imperative. What it cannot place,
+it refuses with the word it stopped at.
 
 ```text
 $ cargo run --example realize
@@ -455,24 +456,24 @@ en -> es La casa blanca es grande.
 read ->  La casa blanca es grande.
 ```
 
-A real lexicon is a build step, not a hand-written file: `cargo run --example
-build_lexicon -- train.conllu es lexicon.json` writes every lemma a treebank
-uses with the forms it recorded (33,754 lemmas for Spanish-GSD's training
-split). The treebank's licence travels with it. Measured against Universal
-Dependencies with that lexicon, on held-out sentences it never saw:
+A lexicon ships with the crate (`Catalog::seed_english()`, `seed_spanish()`):
+the words the examples use, written for this repository, so the documentation
+runs without a download. A real lexicon is a build step --
+`cargo run --example build_lexicon -- train.conllu es lexicon.json` writes
+33,754 lemmas from Spanish-GSD's training split, under that treebank's licence.
+Measured on held-out dev with it:
 
 | | English-EWT | Spanish-GSD |
 |---|---|---|
 | held-out sentences written | 883 / 2001 | 290 / 1400 |
-| order as the treebank wrote it | 24.6% | 4.2% |
+| order as the treebank wrote it | 24.1% | 4.7% |
 | forms right, where it writes | 97.8% | 95.8% |
 
-The two halves have different problems. Morphology is nearly solved by a
-paradigm and a case rule: where the lexicon has the word, the form is right 98
-times in 100. Order is a table that names a dozen of the thirty-seven
-relations, and real text leaves it immediately -- which is why the English
-number is six times the Spanish one: English is SVO and the table is too.
-What comes next is more relations, not different machinery.
+Morphology is nearly solved: where the lexicon has the word, the form is right
+98 times in 100. Order is where the work is: the table now names every
+relation, but naming one and ranking it like the treebank do are different
+things, and English stays six times Spanish because SVO is what the shared
+table already is.
 
 ## Parsing anything with one walker
 
@@ -618,11 +619,12 @@ not know rather than by waiting for a new release.
   costs what the tree costs.
 - **Human language: sentences automatically, clauses shallowly.** Segmentation,
   language identity and embedded fragments are produced; a clause is read by a
-  shallow chunker that knows a subject, a copula or verb, its object and
-  prepositional phrases, coordination, reported clauses and one shape of
-  relative clause. It has no lexicon of its own beyond what a treebank or a
-  caller supplies, does not handle pro-drop, and its order table covers a dozen
-  relations -- which is what the numbers above measure.
+  shallow chunker that knows a subject (or its absence, where the language
+  marks one on the verb), a copula or verb, objects, prepositional phrases,
+  coordination, reported clauses, one shape of relative clause, clitic runs and
+  fused tokens. Its order table names every relation but ranks them coarsely
+  against a treebank's own choices, and German separable verbs are placed but
+  not read -- which is what the numbers above measure.
 - **Analysis is per program, not a code index.** `uast-semantic` checks the
   program it is given. There is no persistent, queryable database of a whole
   repository.

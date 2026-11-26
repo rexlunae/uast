@@ -10,13 +10,13 @@
 //! ```
 
 use uast_grammar::{
-    Catalog, Chunker, DependencyAnalysis, Feature, Inflection, LanguageProfile, LanguageTag,
-    Lexeme, Realizer, SyntacticWord, UPos,
+    Catalog, Chunker, DependencyAnalysis, Feature, LanguageProfile, LanguageTag, Realizer,
+    SyntacticWord, UPos,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. A tree written back gives the sentence it was annotated from.
-    let spanish = spanish_lexicon();
+    let spanish = Catalog::seed_spanish();
     let written = Realizer::new(&spanish).realize(
         &spanish_tree(),
         &tag("es"),
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. The same sentence's English tree: the adjective stands before its
     //    noun, because the English table says `amod` goes there.
-    let english = english_lexicon();
+    let english = Catalog::seed_english();
     let written = Realizer::new(&english).realize(
         &english_tree(),
         &tag("en"),
@@ -90,117 +90,6 @@ fn features(list: &[&str]) -> Vec<Feature> {
     list.iter()
         .map(|text| text.parse().expect("a UD feature"))
         .collect()
-}
-
-/// One lexicon entry: its part of speech, and the forms a generator may write.
-fn word(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
-    Lexeme {
-        headword: headword.to_string(),
-        language: tag(language),
-        upos: Some(upos),
-        spellings: Vec::new(),
-        inflections: forms
-            .iter()
-            .map(|(form, features)| Inflection {
-                form: form.to_string(),
-                features: features
-                    .iter()
-                    .map(|text| text.parse().expect("a UD feature"))
-                    .collect(),
-                dialect: None,
-            })
-            .collect(),
-    }
-}
-
-fn spanish_lexicon() -> Catalog {
-    Catalog {
-        languages: Vec::new(),
-        lexicon: vec![
-            word(
-                "es",
-                UPos::Det,
-                "el",
-                &[
-                    ("el", &["Gender=Masc", "Number=Sing"]),
-                    ("la", &["Gender=Fem", "Number=Sing"]),
-                    ("los", &["Gender=Masc", "Number=Plur"]),
-                    ("las", &["Gender=Fem", "Number=Plur"]),
-                ],
-            ),
-            word(
-                "es",
-                UPos::Noun,
-                "casa",
-                &[
-                    ("casa", &["Gender=Fem", "Number=Sing"]),
-                    ("casas", &["Gender=Fem", "Number=Plur"]),
-                ],
-            ),
-            word(
-                "es",
-                UPos::Adj,
-                "blanco",
-                &[
-                    ("blanco", &["Gender=Masc", "Number=Sing"]),
-                    ("blanca", &["Gender=Fem", "Number=Sing"]),
-                    ("blancos", &["Gender=Masc", "Number=Plur"]),
-                    ("blancas", &["Gender=Fem", "Number=Plur"]),
-                ],
-            ),
-            word(
-                "es",
-                UPos::Adj,
-                "grande",
-                &[
-                    ("grande", &["Gender=Masc", "Number=Sing"]),
-                    ("grande", &["Gender=Fem", "Number=Sing"]),
-                    ("grandes", &["Gender=Fem", "Number=Plur"]),
-                    ("grandes", &["Gender=Masc", "Number=Plur"]),
-                ],
-            ),
-            word(
-                "es",
-                UPos::Aux,
-                "ser",
-                &[
-                    ("es", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                    ("son", &["Number=Plur", "Person=3", "Tense=Pres"]),
-                ],
-            ),
-        ],
-    }
-}
-
-fn english_lexicon() -> Catalog {
-    Catalog {
-        languages: Vec::new(),
-        lexicon: vec![
-            word(
-                "en",
-                UPos::Det,
-                "the",
-                &[("the", &["Number=Sing"]), ("the", &["Number=Plur"])],
-            ),
-            word(
-                "en",
-                UPos::Noun,
-                "house",
-                &[("house", &["Number=Sing"]), ("houses", &["Number=Plur"])],
-            ),
-            word("en", UPos::Adj, "white", &[("white", &["Number=Sing"])]),
-            word("en", UPos::Adj, "big", &[("big", &["Number=Sing"])]),
-            word(
-                "en",
-                UPos::Aux,
-                "be",
-                &[
-                    ("is", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                    ("are", &["Number=Plur", "Person=3", "Tense=Pres"]),
-                ],
-            ),
-        ],
-    }
 }
 
 /// "La casa blanca es grande.", as a treebank annotates it.

@@ -1,4 +1,4 @@
-use super::{DependencyAnalysis, Feature, SyntacticWord, UniversalRelation};
+use super::{DependencyAnalysis, Feature, SyntacticWord, UPos, UniversalRelation};
 use crate::LanguageError;
 use serde::{Deserialize, Serialize};
 
@@ -107,12 +107,34 @@ impl Rule {
 pub struct Linearization {
     pub rules: Vec<Rule>,
     pub otherwise: Side,
+    /// Whether the finite verb stands second in a main clause, after the first
+    /// constituent: German says *Heute sieht der Hund den Mann*, not *Heute der
+    /// Hund sieht den Mann*.
+    #[serde(default)]
+    pub verb_second: bool,
 }
 
 impl Linearization {
     /// The order `rules` give, and `otherwise` for anything they do not name.
     pub fn new(rules: Vec<Rule>, otherwise: Side) -> Self {
-        Self { rules, otherwise }
+        Self {
+            rules,
+            otherwise,
+            verb_second: false,
+        }
+    }
+
+    /// The same table, with the finite verb second in a main clause.
+    ///
+    /// ```
+    /// use uast_core::{Linearization, Side};
+    ///
+    /// let german = Linearization::new(Vec::new(), Side::After).verb_second();
+    /// assert!(german.verb_second);
+    /// ```
+    pub fn verb_second(mut self) -> Self {
+        self.verb_second = true;
+        self
     }
 
     /// The side and rank of `word`, for sorting a head's dependents: the first
@@ -184,7 +206,7 @@ impl Linearization {
 
         let mut out = Vec::with_capacity(analysis.words.len());
         let mut seen = vec![false; analysis.words.len()];
-        self.emit(analysis, &children, roots[0], &mut seen, &mut out)?;
+        self.emit(analysis, &children, roots[0], true, &mut seen, &mut out)?;
         if out.len() != analysis.words.len() {
             return Err(LanguageError::new(
                 "the analysis is not one tree: some words are reached by no head",
@@ -199,6 +221,7 @@ impl Linearization {
         analysis: &DependencyAnalysis,
         children: &[Vec<usize>],
         at: usize,
+        root: bool,
         seen: &mut [bool],
         out: &mut Vec<usize>,
     ) -> Result<(), LanguageError> {
@@ -219,15 +242,39 @@ impl Linearization {
                 .0 == Side::After
             })
             .unwrap_or(kids.len());
-        for &kid in &kids[..split] {
-            self.emit(analysis, children, kid, seen, out)?;
+        // A verb-second language puts the first constituent, then the finite
+        // verb, then everything else the verb asks for before it.
+        let second = root && self.verb_second && split > 1 && finite_verb(&analysis.words[at]);
+        if second {
+            self.emit(analysis, children, kids[0], false, seen, out)?;
+            out.push(at);
+            for &kid in &kids[1..split] {
+                self.emit(analysis, children, kid, false, seen, out)?;
+            }
+        } else {
+            for &kid in &kids[..split] {
+                self.emit(analysis, children, kid, false, seen, out)?;
+            }
+            out.push(at);
         }
-        out.push(at);
         for &kid in &kids[split..] {
-            self.emit(analysis, children, kid, seen, out)?;
+            self.emit(analysis, children, kid, false, seen, out)?;
         }
         Ok(())
     }
+}
+
+/// Whether a word is a finite verb, which is the one a verb-second language
+/// moves: not an infinitive, a participle or a gerund.
+fn finite_verb(word: &SyntacticWord) -> bool {
+    matches!(word.upos, UPos::Verb | UPos::Aux)
+        && !word.features.iter().any(|feature| {
+            feature.name.as_str() == "VerbForm"
+                && feature
+                    .values
+                    .iter()
+                    .any(|value| matches!(value.as_str(), "Inf" | "Ger" | "Part"))
+        })
 }
 
 #[cfg(test)]

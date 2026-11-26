@@ -177,8 +177,25 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         with_subject: bool,
     ) -> Result<usize, LanguageError> {
-        let subject = if with_subject {
+        let subject = if with_subject && self.starts_noun_phrase(words, *at) {
             Some(self.noun_phrase(words, nodes, at)?)
+        } else if with_subject {
+            // No subject to read. A language that marks it on the verb allows
+            // that; one that does not requires the subject it did not find.
+            let allowed = words.get(*at).is_some_and(|word| {
+                matches!(word.upos, UPos::Verb | UPos::Aux)
+                    && self.profile.null_subject.allows(&word.features)
+            });
+            if !allowed {
+                let found = words
+                    .get(*at)
+                    .map(|word| format!("{:?} is a {:?}", word.form, word.upos))
+                    .unwrap_or_else(|| "the sentence ends".to_string());
+                return Err(LanguageError::new(format!(
+                    "a noun phrase was expected, and {found}"
+                )));
+            }
+            None
         } else {
             None
         };
@@ -212,6 +229,16 @@ impl<'a> Chunker<'a> {
             self.attach(nodes, other, root, UniversalRelation::Conj);
         }
         Ok(root)
+    }
+
+    /// Whether the word at `at` can open a noun phrase.
+    fn starts_noun_phrase(&self, words: &[Word], at: usize) -> bool {
+        words.get(at).is_some_and(|word| {
+            matches!(
+                word.upos,
+                UPos::Det | UPos::Num | UPos::Adj | UPos::Noun | UPos::Propn | UPos::Pron
+            )
+        })
     }
 
     /// A copula and what is said of the subject: the predicate is the root and
@@ -279,6 +306,31 @@ impl<'a> Chunker<'a> {
                     let reported = self.clause(words, nodes, at, true)?;
                     self.attach(nodes, marker, reported, UniversalRelation::Mark);
                     self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
+                }
+                Some(UPos::Pron)
+                    if words[*at]
+                        .features
+                        .iter()
+                        .any(|feature| feature.name.as_str() == "Clitic") =>
+                {
+                    let run: Vec<usize> = (*at..words.len())
+                        .take_while(|&index| {
+                            words[index]
+                                .features
+                                .iter()
+                                .any(|feature| feature.name.as_str() == "Clitic")
+                        })
+                        .collect();
+                    for (position, &clitic) in run.iter().enumerate() {
+                        // Spanish writes the dative first: "me lo da".
+                        let relation = if run.len() > 1 && position == 0 {
+                            UniversalRelation::Iobj
+                        } else {
+                            UniversalRelation::Obj
+                        };
+                        self.attach(nodes, clitic, verb, relation);
+                    }
+                    *at += run.len();
                 }
                 Some(UPos::Det | UPos::Noun | UPos::Propn | UPos::Pron | UPos::Adj | UPos::Num)
                     if object.is_none() =>
@@ -537,7 +589,12 @@ mod tests {
                 entry("en", UPos::Noun, "mat", &[("mat", &["Number=Sing"])]),
                 entry("en", UPos::Cconj, "and", &[("and", &[])]),
                 entry("en", UPos::Noun, "dog", &[("dog", &["Number=Sing"])]),
-                entry("en", UPos::Verb, "run", &[("ran", &["Tense=Past"])]),
+                entry(
+                    "en",
+                    UPos::Verb,
+                    "run",
+                    &[("ran", &["Tense=Past"]), ("run", &["Mood=Imp"])],
+                ),
                 entry("en", UPos::Verb, "know", &[("know", &["Tense=Pres"])]),
                 entry("en", UPos::Verb, "buy", &[("bought", &["Tense=Past"])]),
                 entry("en", UPos::Pron, "I", &[("I", &["Case=Nom"])]),
@@ -617,6 +674,14 @@ mod tests {
                     "hombre",
                     &[("hombre", &["Gender=Masc", "Number=Sing"])],
                 ),
+                entry(
+                    "es",
+                    UPos::Verb,
+                    "dar",
+                    &[("da", &["Number=Sing", "Person=2", "Mood=Imp"])],
+                ),
+                entry("es", UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
+                entry("es", UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
             ],
         }
     }
@@ -728,6 +793,51 @@ mod tests {
             .expect("it reads");
         let written = Realizer::new(&catalog)
             .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_language_that_marks_the_subject_drops_it() {
+        let source = "Vengo del centro.";
+        let catalog = spanish();
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("es"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn an_imperative_stands_without_a_subject() {
+        let source = "Run!";
+        let catalog = english();
+        let profile = LanguageProfile::english();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("en"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_clitic_token_is_read_as_the_words_it_holds() {
+        let source = "Dámelo.";
+        let catalog = spanish();
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("es"))
+            .expect("it reads");
+        assert_eq!(analysis.words.len(), 4, "da me lo .");
+        assert_eq!(analysis.multiword_tokens.len(), 1);
+        assert_eq!(analysis.multiword_tokens[0].form, "Dámelo");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &profile)
             .expect("it writes");
         assert_eq!(written.text, source);
     }
