@@ -337,44 +337,96 @@ Thai, Lao, Khmer, Burmese, Chinese and Japanese are segmented with dictionaries
 instead of being split at every character. Nothing is dropped -- whitespace and
 punctuation are `Token`s like the words are.
 
-A translator works in sentences, and the sentence's span is its text:
+A translator works in sentences, and each sentence's word tokens are what it
+matches on. Below, the phrase table stands in for a translation model; the
+decoder, the segmentation and the output tree are the workspace's:
 
 ```rust
-use uast_grammar::{DiscourseParser, LanguageBearing, LanguageTag, NodeType};
+use uast_grammar::{leaf_text, DiscourseParser, LanguageBearing, NodeType, TokenKind};
 
-let source = "The cat sat. It was warm!\n\n  A second paragraph.\n";
-let document = DiscourseParser::parse(source, &"en".parse().expect("a language tag"))
-    .expect("text in any language reads");
-assert_eq!(
-    document.natural_language().expect("a language"),
-    Some("en".parse::<LanguageTag>().expect("a tag"))
+// Stands in for a translation model. Longest match first, so a phrase can
+// become words in another order: "the cat" is one unit, "on the mat" another.
+let phrases = [
+    ("the cat", "el gato"),
+    ("on the mat", "en la alfombra"),
+    ("sat", "se sentó"),
+    ("the", "el"),
+];
+
+let source = "The cat sat on the mat.";
+let english = DiscourseParser::parse(source, &"en".parse().expect("a tag")).expect("reads");
+assert_eq!(leaf_text(&english, source), source, "no byte is lost");
+
+// The tokens in order. Punctuation is a token too, which is how the full stop
+// survives; the words among them are what the table is matched against.
+let text = |id| {
+    let span = english.node(id).span;
+    &source[span.start as usize..span.end as usize]
+};
+let tokens: Vec<&str> = english
+    .pre_order_ids()
+    .into_iter()
+    .filter(|&id| english.node(id).node_type == NodeType::TOKEN)
+    .map(text)
+    .collect();
+let words: Vec<&str> = tokens
+    .iter()
+    .copied()
+    .filter(|token| TokenKind::of_text(token) == TokenKind::Word)
+    .collect();
+
+// Greedy longest match over up to three words; an unknown word passes through.
+let mut pieces: Vec<&str> = Vec::new();
+let mut at = 0;
+while at < words.len() {
+    let (width, piece) = (1..=3)
+        .rev()
+        .find_map(|width| {
+            let phrase = words.get(at..at + width)?.join(" ").to_lowercase();
+            phrases
+                .iter()
+                .find(|(from, _)| *from == phrase)
+                .map(|(_, to)| (width, *to))
+        })
+        .unwrap_or((1, words[at]));
+    pieces.push(piece);
+    at += width;
+}
+
+// Case and the full stop are the target language's, not the table's.
+let mut translated = pieces.join(" ");
+let mut chars = translated.chars();
+let first = chars.next().expect("a sentence").to_uppercase().to_string();
+translated = first + chars.as_str();
+translated.push_str(
+    tokens
+        .last()
+        .copied()
+        .filter(|token| TokenKind::of_text(token) == TokenKind::Symbol)
+        .unwrap_or(""),
 );
+assert_eq!(translated, "El gato se sentó en la alfombra.");
 
-// The unit a translator replaces is the sentence; the span is its text.
-let sentences: Vec<&str> = document
-    .pre_order_ids()
-    .into_iter()
-    .filter(|&id| document.node(id).node_type == NodeType::SENTENCE)
-    .map(|id| {
-        let span = document.node(id).span;
-        &source[span.start as usize..span.end as usize]
-    })
-    .collect();
-assert_eq!(sentences, ["The cat sat.", "It was warm!", "A second paragraph."]);
-
-// Everything that is not a sentence is a token beside it, so a translation
-// placed back into these spans rebuilds the document without losing layout.
-let rebuilt: String = document
-    .pre_order_ids()
-    .into_iter()
-    .filter(|&id| document.node(id).node_type == NodeType::TOKEN)
-    .map(|id| {
-        let span = document.node(id).span;
-        &source[span.start as usize..span.end as usize]
-    })
-    .collect();
-assert_eq!(rebuilt, source);
+// The result is a tree in the target language, not a string: it parses,
+// checks, carries `es`, and is segmented into the sentences the source had.
+let spanish = DiscourseParser::parse(&translated, &"es".parse().expect("a tag")).expect("reads");
+assert_eq!(
+    spanish.natural_language().expect("a language"),
+    Some("es".parse().expect("a tag"))
+);
+let sentences = |tree: &uast_grammar::Tree| {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|&id| tree.node(id).node_type == NodeType::SENTENCE)
+        .count()
+};
+assert_eq!(sentences(&spanish), sentences(&english));
 ```
+
+The lesson generalises: whatever produces the target text -- a phrase table, a
+neural model, a human -- the sentence is the unit, the tokens are the words,
+and the result is read back as a tree in the target language, so a translation
+is checked and segmented the way an original is.
 
 Which language the text is in is a question answered with evidence rather than
 a guess. Candidates are ranked from family down to dialect, a lexicon match
