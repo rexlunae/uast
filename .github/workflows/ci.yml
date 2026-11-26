@@ -24,6 +24,10 @@ jobs:
         run: cargo check --locked --no-default-features --features deps
       - name: Test
         run: cargo test --workspace
+      # The facade's README is a doctest module. Some of its examples need the
+      # opt-in compiler stages, so they are compiled out above and run here.
+      - name: README examples with every feature
+        run: cargo test --doc -p uast-grammar --all-features
       - name: GN with Python scripts run in-process
         run: |
           cargo clippy -p uast-gn --features python --all-targets -- -D warnings

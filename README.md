@@ -1,58 +1,96 @@
 # uast-grammar
 
-One lossless tree for every language, natural or artificial.
+**One lossless tree for every language, natural or artificial.**
 
-`uast-grammar` reads source code, data and document formats, model
-checkpoints, machine code and object files, disk images, network captures,
-scientific and engineering models, and human-language text into a single tree
-model, the *spine*. On top of that tree it provides a typed semantic IR, an
-evaluator, and a compiler to Rust. Tools that work across many kinds of
-structure (compilers and translators, analysis tools, editors, tree-native
+`uast-grammar` reads source code, data and document formats, model checkpoints,
+machine code and object files, disk images and network captures, geometry and
+3D models, engineering models and human-language text into a single tree model,
+the *spine*. On top of that tree the workspace provides a typed semantic IR, an
+interpreter, and a compiler to Rust. Tools that work across many kinds of
+structure (compilers and translators, analysers and editors, tree-native
 language models) can share one representation instead of keeping one ad hoc
 AST per input format.
 
 This crate is the facade of the [uast](https://github.com/rexlunae/uast)
-workspace. It re-exports [`uast-core`](https://crates.io/crates/uast-core) and,
+workspace: it re-exports [`uast-core`](https://crates.io/crates/uast-core) and,
 by Cargo feature, the readers and compiler stages described below. Each of them
 is also published as its own crate.
 
-## The tree
+## Why a universal abstract syntax tree
+
+Every tool that understands structure has an abstract syntax tree, and every
+AST is a contract with one language, drawn around what that tool needs. A
+compiler drops comments and whitespace; a formatter keeps every byte; a linter
+keeps positions; a model wants a linear sequence of tokens. So each tool writes
+its own parser for each input it accepts, and the work is quadratic: M
+languages times N tools, producing M times N trees that agree on nothing.
+
+A universal AST turns that into M readers and N tools over *one* tree. The
+difficulty is that a universal model is easy to make useless in two opposite
+ways:
+
+- **Flatten it.** `struct Node { kind: String, children: Vec<Node> }` accepts
+  anything and tells you nothing: no closed vocabulary to match on, no rules to
+  check, no way to know what a `kind` means without the reader's private notes.
+- **Enumerate everything.** One enum with a variant for every construct of
+  every language is precise but not extensible: a new language is a breaking
+  change, and a consumer that does not know a language cannot even carry its
+  tree.
+
+The spine takes a third way. A `NodeType` is a pair, `(DialectId, u8)`: a small
+core vocabulary of 42 types that every language shares, extended by *dialects*
+that own the rest. Dialect 0 is the core -- `Root`, `Group`, `Token`, `Module`,
+`FunctionDef`, `Object`, `Member`, `Array`, `Sentence`, `Stream` -- and the 34
+registered dialects (`rust`, `xml`, `machine`, `wire`, `math`, `geo`, `mesh`,
+`model`, `pickle`, and so on) add the types their language needs. A dialect's
+ids are private to it, and its nodes keep their identity as a name plus a
+dialect id, never a bare string. A consumer that has never heard of a dialect
+can carry its subtree through unchanged, which is what keeps the model open
+without making it untyped.
+
+Three further decisions make a tree usable rather than merely representable:
+
+- **It is lossless.** A node stores a byte span, not text. A reader of text
+  puts every byte of the source in exactly one leaf, so the leaves in order
+  give the source back: whitespace, comments and error regions included. The
+  tree is not a lossy summary of a file; it is the file, indexed.
+- **It is checked.** Production rules -- arity, allowed child types, the body
+  a grammar's root must have -- are enforced when a tree closes. A producer
+  that builds a tree one action at a time is not left guessing: `Tree::production`
+  and `Arity` report what a node may still accept *before* it closes.
+- **It is editable without mutation.** `Hole` nodes mark what is still to be
+  produced, and `fill_hole`, `close_hole` and `replace_subtree` return a new,
+  checked tree, leaving the old one as it was.
+
+## The tree in detail
 
 Every reader produces the same kind of tree, defined in `uast-core` and
 specified in [spec 0001](https://github.com/rexlunae/uast/blob/main/docs/specs/0001-universal-ast-specification.md):
+an arena of `Node`s addressed by `NodeId`, exactly one `Root` with one body, a
+byte span on every node, and attributes that carry values but never structure.
 
-- **One vocabulary, extended by dialects.** A `NodeType` is a `(DialectId, id)`
-  pair. Dialect 0 is a core vocabulary of 42 types shared by every language:
-  structural (`Root`, `Group`, `Token`, `Hole`, `Error`), discourse
-  (`Discourse`, `Paragraph`, `Sentence`), data (`Object`, `Member`, `Array`,
-  `String`, `Number`), code (`Module`, `FunctionDef`, `Call`, `If`, `Loop`) and
-  `Stream`/`Barrier`. Registered dialects (`rust`, `xml`, `machine`, `wire`,
-  `math`, `geo`, `mesh`, `model`, `pickle` and others) add the types a language
-  needs beyond those. A consumer that does not know a dialect can still carry
-  its subtrees.
-- **Lossless.** A node stores a byte span, not text. Readers of text put every
-  byte of the source in exactly one leaf, so the leaves read in order give the
-  source back, whitespace, comments and error regions included. Readers of
-  binary formats keep byte spans and record each checksum or redundant field
-  beside their verdict on it.
-- **Checked.** Production rules (how many children a `Member`, `If` or `Root`
-  takes, which types an `Object` holds) are checked when a tree is finished,
-  and `Arity` and `Tree::production` report a node's rule as soon as it opens,
-  which is what constrained generation needs.
-- **Typed identity.** A tree's language is a `SourceLanguage`: a grammar
-  (`code:rust`, `code:json`, `code:ucum`) or a BCP 47 language tag (`en`,
-  `pt-BR`). `LanguageBearing` answers "what language is this" for a tree, a
-  fragment or a stream segment alike.
-- **Editable without mutation.** `Hole` nodes mark what is still to be
-  produced. `fill_hole`, `close_hole` and `replace_subtree` return a new
-  checked tree.
-
-A reader returns a `Uast` envelope: a spine `Tree`, a plain-text `Document`, a
-`Stream` of segments in different languages, an `Archive`, or a speaker's
-turn. Trees and envelopes implement `serde::Serialize` and `Deserialize`.
-
-The [`uast-core` README](https://crates.io/crates/uast-core) describes the
-model in detail.
+- **Dialects are opaque, not untyped.** A `NodeType` is a `(DialectId, u8)`
+  pair: 42 core types, and 34 dialects whose ids are private to them. A
+  reader exposes its kinds as an enum (`XmlNode`, `GgufNode`, `GeoNode`,
+  `MachineNode`, `MathNode`, ...) that converts to and from a `NodeType`, so
+  code that knows the dialect can match exhaustively, and code that does not
+  can match on the dialect and carry the subtree unchanged.
+- **Identity is typed.** A tree's language is a `SourceLanguage`: a grammar
+  (`code:rust`, `code:json`, `code:python@3.12`) or a BCP 47 tag (`en`,
+  `pt-BR`, `und`). `LanguageBearing` answers "what language is this" for a
+  tree, a node or a stream segment alike. A node whose `language` differs from
+  its parent's opens an embedded language -- SQL in a string literal, a
+  formula in a sentence -- and its body is checked against that grammar.
+- **One envelope, many shapes.** A reader returns a `Uast`: a spine `Tree`, a
+  plain-text `Document`, a `Stream` of segments in different languages, an
+  `Archive`, or a speaker's turn. All are `serde` types, so a tree is also an
+  interchange format between processes, tools and runs.
+- **Failure is a value.** Every reader returns `Result<_, SpecificError>`
+  (40 error types across the workspace), naming the byte offset where reading
+  stopped: a malformed file is an error value, not a panic. Where a format can
+  record an
+  unreadable region instead of stopping, the tree holds an `Error` node there
+  (never nested in another `Error`), so the rest of the file is still read.
 
 ## Quick start
 
@@ -61,31 +99,44 @@ model in detail.
 uast-grammar = "0.1"
 ```
 
+Rust source and a JSON document come out as the same kind of tree:
+
 ```rust
-use uast_grammar::{JsonParser, LanguageBearing, NodeType, SourceLanguage, Uast};
-use uast_grammar::{leaf_text, parse_rust};
+use uast_grammar::{
+    leaf_text, parse_rust, JsonParser, LanguageBearing, NodeType, SourceLanguage, Uast,
+};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-// Source code, through tree-sitter. Every byte is in exactly one leaf.
+// Rust, through tree-sitter: every byte of the source is in exactly one leaf.
 let source = "fn add(a: i32, b: i32) -> i32 { a + b }\n";
-let Uast::Tree(tree) = parse_rust(source)? else {
-    unreachable!("a spine tree");
+let Uast::Tree(tree) = parse_rust(source).expect("Rust parses") else {
+    unreachable!("a reader returns a spine tree");
 };
-tree.check()?;
+tree.check().expect("well formed");
 assert_eq!(leaf_text(&tree, source), source);
-assert_eq!(tree.source_language()?, Some("code:rust".parse::<SourceLanguage>()?));
-assert_eq!(tree.node(tree.body().unwrap()).node_type, NodeType::MODULE);
+assert_eq!(
+    tree.source_language().expect("a language"),
+    Some("code:rust".parse::<SourceLanguage>().expect("a grammar name"))
+);
+assert_eq!(tree.node(tree.body().expect("a body")).node_type, NodeType::MODULE);
 
-// A data format, into the same core vocabulary.
-let Uast::Tree(config) = JsonParser::parse(r#"{"hidden_size": 5120}"#)? else {
-    unreachable!("a spine tree");
+// JSON, into the same core vocabulary: an object of members, key and value.
+let Uast::Tree(config) = JsonParser::parse(r#"{"hidden_size": 5120}"#).expect("JSON parses") else {
+    unreachable!("a reader returns a spine tree");
 };
-let object = config.body().unwrap();
+let object = config.body().expect("a body");
 assert_eq!(config.node(object).node_type, NodeType::OBJECT);
-assert_eq!(config.node(config.node(object).children[0]).node_type, NodeType::MEMBER);
-# Ok(())
-# }
+assert_eq!(
+    config.node(config.node(object).children[0]).node_type,
+    NodeType::MEMBER
+);
 ```
+
+A node stores a span rather than text, so the source remains the only copy:
+`&source[node.span.start as usize..node.span.end as usize]` is any node's text,
+and `leaf_text` gives the whole document back. That is what lets a tool rewrite
+a document it does not fully understand without disturbing the parts it does
+not touch -- and it is why a reader never has to invent a value the source did
+not write.
 
 ## The crates
 
@@ -213,7 +264,7 @@ uast-grammar = { version = "0.1", default-features = false, features = [
 
 `uast-cxx` and `uast-python` are not re-exported. Depend on them directly.
 
-## Compilers and translators
+## Compilers and source-to-source translation
 
 The workspace is built to carry a program from source text to a target without
 losing anything on the way, and to refuse rather than guess when it cannot.
@@ -277,7 +328,126 @@ assert!(matches!(compile_notation(mixed), Err(Error::Semantic(_))));
 # fn main() {}
 ```
 
-## AI research
+## Translating human language
+
+The same tree holds human text. `DiscourseParser` reads text in any language
+into `Root { language } > Discourse > Paragraph > Sentence > Token`, using
+Unicode rules only: UAX #29 sentence boundaries, and ICU4X word boundaries, so
+Thai, Lao, Khmer, Burmese, Chinese and Japanese are segmented with dictionaries
+instead of being split at every character. Nothing is dropped -- whitespace and
+punctuation are `Token`s like the words are.
+
+A translator works in sentences, and the sentence's span is its text:
+
+```rust
+use uast_grammar::{DiscourseParser, LanguageBearing, LanguageTag, NodeType};
+
+let source = "The cat sat. It was warm!\n\n  A second paragraph.\n";
+let document = DiscourseParser::parse(source, &"en".parse().expect("a language tag"))
+    .expect("text in any language reads");
+assert_eq!(
+    document.natural_language().expect("a language"),
+    Some("en".parse::<LanguageTag>().expect("a tag"))
+);
+
+// The unit a translator replaces is the sentence; the span is its text.
+let sentences: Vec<&str> = document
+    .pre_order_ids()
+    .into_iter()
+    .filter(|&id| document.node(id).node_type == NodeType::SENTENCE)
+    .map(|id| {
+        let span = document.node(id).span;
+        &source[span.start as usize..span.end as usize]
+    })
+    .collect();
+assert_eq!(sentences, ["The cat sat.", "It was warm!", "A second paragraph."]);
+
+// Everything that is not a sentence is a token beside it, so a translation
+// placed back into these spans rebuilds the document without losing layout.
+let rebuilt: String = document
+    .pre_order_ids()
+    .into_iter()
+    .filter(|&id| document.node(id).node_type == NodeType::TOKEN)
+    .map(|id| {
+        let span = document.node(id).span;
+        &source[span.start as usize..span.end as usize]
+    })
+    .collect();
+assert_eq!(rebuilt, source);
+```
+
+Which language the text is in is a question answered with evidence rather than
+a guess. Candidates are ranked from family down to dialect, a lexicon match
+outweighs any amount of script evidence, and the analysis reports ambiguity
+instead of pretending to be sure:
+
+```rust
+use uast_grammar::NaturalLanguageParser;
+
+let analysis = NaturalLanguageParser::parse("The colour was learnt quickly.");
+assert!(analysis.is_decided());
+let path = analysis.path.as_ref().expect("a language");
+assert_eq!(path.language.name, "English");
+assert_eq!(
+    path.dialect.as_ref().map(|d| d.name.as_str()),
+    Some("British English")
+);
+
+// Latin script alone cannot tell English from Spanish, and it says so.
+assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
+```
+
+A part of a sentence written in another language is a subtree of its own: a
+formula, a `printf` format string, a quoted identifier, each read by its own
+reader and grafted in with its own `language` (`DiscourseParser::parse_embedding`,
+with `FormulaEmbedder` from `uast-math` or `FormatEmbedder` from `uast-contents`).
+That is the same mechanism a translation uses to place a fragment the target
+language does not spell the source way.
+
+What this is not: no clause, phrase or part-of-speech layer is produced. The
+built-in language catalog is a small worked example (eight languages, thirteen
+headwords) rather than a language pack; `NaturalLanguageParser::parse_with`
+takes your own catalog and lexicon.
+
+## Parsing anything with one walker
+
+Because every reader returns the same tree, a walker written once works on
+all of them. The workspace has 60 reader types across 21 crates: JSON, XML and
+YAML; Rust, TypeScript, TSX, JavaScript, Python, C and C++; the C preprocessor;
+GN and depot_tools `DEPS`; LaTeX, AsciiMath, Unicode math, MathML and OpenMath;
+GGUF, safetensors, pickle and `tokenizer.json`; ELF, PE, Mach-O and instruction
+sets; ext4, FAT, qcow2, VHD, VDI, VMDK, squashfs, ISO 9660 and GPT/MBR disk
+images; network captures dissected by protocol; GeoJSON, WKT/WKB, shapefiles,
+KML, GPX, GML, GeoTIFF, FlatGeobuf, PMTiles, MBTiles, GeoParquet and TopoJSON;
+STL, OBJ, PLY, OFF, 3MF, COLLADA, X3D and glTF; STEP and IGES; FMI, SBML, CellML,
+Modelica, URDF, SDFormat and MJCF.
+
+A binary format keeps the same contract: spans and attributes instead of text,
+and a writer that has to reproduce the bytes it read.
+
+```rust
+use uast_grammar::{PickleNode, PickleParser, PickleWriter, Uast};
+
+// pickle.dumps([1, "a"], protocol=2), as CPython writes it.
+let data = b"\x80\x02]q\x00(K\x01X\x01\x00\x00\x00aq\x01e.";
+let Uast::Tree(tree) = PickleParser::parse(data).expect("a pickle") else {
+    unreachable!("a reader returns a spine tree");
+};
+let pickle = tree.body().expect("a body");
+assert_eq!(
+    PickleNode::from_type(tree.node(pickle).node_type),
+    Some(PickleNode::Pickle)
+);
+// Written back, the bytes are CPython's: nothing was lost on the way through.
+assert_eq!(PickleWriter::write(&tree, None).expect("it writes"), data);
+```
+
+For a tool, the practical effect is that a single analysis pass -- "find every
+`Name`, count every `String`, check every span nests" -- can run across a
+repository's source, its config files, its build scripts, its container images
+and its documentation, and then serialize the results as one kind of tree.
+
+## Trees for language models
 
 The tree is also a training and interchange format for tree-native language
 models. A research workspace built on these crates uses it at every step:
@@ -306,8 +476,7 @@ models. A research workspace built on these crates uses it at every step:
 
 ```rust
 use uast_grammar::{
-    Arity, AttributeValue, JsonParser, NaturalLanguageParser, Node, NodeType, Span, TreeBuilder,
-    Uast,
+    Arity, AttributeValue, JsonParser, Node, NodeType, Span, TreeBuilder, Uast,
 };
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -332,13 +501,63 @@ let Uast::Tree(object) = JsonParser::parse(r#"{"ok": true}"#)? else { unreachabl
 let done = draft.fill_hole(hole, &object)?;
 assert!(done.is_finished());
 
-// Language identification goes down to the dialect when the words decide it.
-let analysis = NaturalLanguageParser::parse("The colour was learnt quickly.");
-let path = analysis.path.as_ref().expect("a language");
-assert_eq!(path.dialect.as_ref().map(|d| d.name.as_str()), Some("British English"));
 # Ok(())
 # }
 ```
+
+## How complete is it, and how does it compare?
+
+### What is here
+
+| | |
+|---|---|
+| Crates | 35: the facade and 34 published beside it |
+| Node vocabulary | 42 core types shared by every language, and 34 dialects (ids 1-34) with their own |
+| Languages that can be named | 414: the 34 dialects and 380 listed names |
+| Readers | 60 reader types in 21 crates |
+| Above the tree | a typed IR (`uast-semantic`), an interpreter (`uast-eval`), a Rust generator (`uast-rustgen`), a C/C++ front end (`uast-cxx`) and Python (`uast-python`) |
+
+### Against the alternatives
+
+| | tree-sitter | ANTLR | a language's own front end (Clang, rustc, Roslyn) | Babelfish `uast` | this workspace |
+|---|---|---|---|---|---|
+| Output | one CST per grammar | one parse tree per grammar | a typed AST for one language | a shared AST across a fixed set of source languages | one tree model for every input |
+| Vocabulary | per grammar, numeric kinds | per grammar | the language's own | shared | 42 core types, plus 34 dialects that extend them |
+| Lossless | every token, within that grammar | tokens, with trivia on a side channel | no | no | every byte of the source in exactly one leaf |
+| Production rules | in the grammar, not queryable at run time | in the grammar | in the compiler | no | in the tree, queryable before a node closes |
+| Semantics | none | none | the deepest available | none | typed IR, interpreted or compiled to Rust |
+| Beyond source code | no | no | no | no | binaries, disk images, protocols, geometry, meshes, CAD, human text |
+| Human language | syntax only, community grammars | grammar only | no | no | discourse segmentation and ranked language identification |
+
+This is a comparison of kinds, not a scoreboard. If you need the deepest
+possible model of one language, use that language's compiler: Clang, rustc and
+Roslyn know more about C++, Rust and C# than any universal model will. What the
+spine offers instead is one representation to write a tool against once, which
+loses nothing, and which a consumer can extend by carrying a dialect it does
+not know rather than by waiting for a new release.
+
+### Where the coverage stops
+
+- **Named is not parsed.** 380 language names are listed so that a tree can
+  carry them, but a name is not a reader. Dedicated readers exist for the 34
+  dialects; a listed language reaches the spine through tree-sitter groups or
+  as text, and is named faithfully, not parsed into a typed dialect.
+- **C++ declarations, not bodies.** `uast-cxx` types namespaces, classes,
+  templates, functions and variables with name lookup. Function bodies and
+  initializers are kept as the tokens they span.
+- **Python is not CPython.** `uast-python` runs a large part of the standard
+  library, natively or in Python, and reaches C through `ctypes`. It is not a
+  CPython-compatible runtime for arbitrary C extensions.
+- **Revisions are not incremental.** An edit clones and compacts the arena; a
+  path-copying revision is a recorded follow-up, so editing a very large tree
+  costs what the tree costs.
+- **Human language stops at sentences.** Segmentation, language identity and
+  embedded fragments are there; clauses, phrases and parts of speech are not.
+- **Analysis is per program, not a code index.** `uast-semantic` checks the
+  program it is given. There is no persistent, queryable database of a whole
+  repository.
+- **Pre-1.0.** The tree ABI is a 1.0 draft and the crates are 0.1: expect
+  breaking changes.
 
 ## Notes
 
