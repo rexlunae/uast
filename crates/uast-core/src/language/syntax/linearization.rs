@@ -25,6 +25,11 @@ pub struct Rule {
     /// of the relation.
     #[serde(default)]
     pub when: Vec<Feature>,
+    /// Features the word's *head* must carry; empty for any head. Clitic
+    /// placement is said this way: the same object stands before a finite verb
+    /// and fuses after an imperative.
+    #[serde(default)]
+    pub when_head: Vec<Feature>,
     pub side: Side,
     pub rank: u8,
 }
@@ -35,6 +40,7 @@ impl Rule {
         Self {
             relation,
             when: Vec::new(),
+            when_head: Vec::new(),
             side: Side::Before,
             rank,
         }
@@ -45,6 +51,7 @@ impl Rule {
         Self {
             relation,
             when: Vec::new(),
+            when_head: Vec::new(),
             side: Side::After,
             rank,
         }
@@ -63,6 +70,23 @@ impl Rule {
     /// ```
     pub fn only(mut self, features: &[&str]) -> Self {
         self.when = features
+            .iter()
+            .map(|feature| feature.parse().expect("a UD feature"))
+            .collect();
+        self
+    }
+
+    /// The rule applies only to words whose head carries `features`: a clitic
+    /// that follows an imperative but precedes a finite verb.
+    ///
+    /// ```
+    /// use uast_core::{Rule, UniversalRelation};
+    ///
+    /// let enclitic = Rule::after(UniversalRelation::Obj, 0).when_head(&["Mood=Imp"]);
+    /// assert_eq!(enclitic.when_head.len(), 1);
+    /// ```
+    pub fn when_head(mut self, features: &[&str]) -> Self {
+        self.when_head = features
             .iter()
             .map(|feature| feature.parse().expect("a UD feature"))
             .collect();
@@ -93,7 +117,7 @@ impl Linearization {
 
     /// The side and rank of `word`, for sorting a head's dependents: the first
     /// rule whose relation matches and whose features the word carries.
-    pub fn key(&self, word: &SyntacticWord) -> (Side, u8) {
+    pub fn key(&self, word: &SyntacticWord, head: Option<&SyntacticWord>) -> (Side, u8) {
         self.rules
             .iter()
             .find(|rule| {
@@ -102,6 +126,10 @@ impl Linearization {
                         .when
                         .iter()
                         .all(|wanted| word.features.contains(wanted))
+                    && rule
+                        .when_head
+                        .iter()
+                        .all(|wanted| head.is_some_and(|head| head.features.contains(wanted)))
             })
             .map(|rule| (rule.side, rule.rank))
             .unwrap_or((self.otherwise, u8::MAX))
@@ -146,7 +174,10 @@ impl Linearization {
         // order the words were given in, so the result is deterministic.
         for kids in &mut children {
             kids.sort_by_key(|&kid| {
-                let (side, rank) = self.key(&analysis.words[kid]);
+                let (side, rank) = self.key(
+                    &analysis.words[kid],
+                    analysis.words[kid].head.map(|head| &analysis.words[head]),
+                );
                 (side == Side::After, rank, kid)
             });
         }
@@ -180,7 +211,13 @@ impl Linearization {
         let kids = &children[at];
         let split = kids
             .iter()
-            .position(|&kid| self.key(&analysis.words[kid]).0 == Side::After)
+            .position(|&kid| {
+                self.key(
+                    &analysis.words[kid],
+                    analysis.words[kid].head.map(|head| &analysis.words[head]),
+                )
+                .0 == Side::After
+            })
             .unwrap_or(kids.len());
         for &kid in &kids[..split] {
             self.emit(analysis, children, kid, seen, out)?;

@@ -51,6 +51,12 @@ impl<'a> Realizer<'a> {
         language: &LanguageTag,
         profile: &LanguageProfile,
     ) -> Result<Realized, LanguageError> {
+        // Case belongs to the relation, and a determiner agrees in it, so it
+        // is assigned before anything is ordered or inflected.
+        let mut analysis = analysis.clone();
+        assign_case(&mut analysis, profile);
+        let analysis = &analysis;
+
         let order = profile.order.order(analysis)?;
 
         // Every word's form first: whether two of them fuse is decided on the
@@ -135,6 +141,17 @@ impl<'a> Realizer<'a> {
             return Ok(word.form.clone());
         };
 
+        let lexeme = self
+            .catalog
+            .lexicon
+            .iter()
+            .find(|entry| entry.language == *language && entry.headword == *lemma)
+            .ok_or_else(|| {
+                LanguageError::new(format!(
+                    "the lexicon has no {lemma:?} in {language}, so it cannot be written"
+                ))
+            })?;
+
         let mut features = word.features.clone();
         if let Some(head) = word
             .head
@@ -155,17 +172,40 @@ impl<'a> Realizer<'a> {
             }
         }
 
-        let lexeme = self
-            .catalog
-            .lexicon
+        // Case is the relation's, not the word's: English writes *I* as a
+        // subject and *me* as an object, and a language that marks case on a
+        // word's paradigm gets one only if the word has the paradigm for it.
+        if !features
             .iter()
-            .find(|entry| entry.language == *language && entry.headword == *lemma)
-            .ok_or_else(|| {
-                LanguageError::new(format!(
-                    "the lexicon has no {lemma:?} in {language}, so it cannot be written"
-                ))
-            })?;
+            .any(|feature| feature.name.as_str() == "Case")
+            && let Some((_, case)) = profile
+                .case
+                .iter()
+                .find(|(relation, _)| *relation == word.relation.relation)
+            && lexeme.inflections.iter().any(|inflection| {
+                inflection
+                    .features
+                    .iter()
+                    .any(|feature| feature.name.as_str() == "Case")
+            })
+        {
+            features.push(case.clone());
+        }
+
         if let Some(form) = self.write(lexeme, lemma, &features, profile) {
+            return Ok(form);
+        }
+        // A paradigm may syncretise a case -- German *Mann* is the same in the
+        // nominative and the accusative -- so the case is a request the lexicon
+        // may decline, not a demand.
+        let caseless: Vec<uast_core::Feature> = features
+            .iter()
+            .filter(|feature| feature.name.as_str() != "Case")
+            .cloned()
+            .collect();
+        if caseless.len() != features.len()
+            && let Some(form) = self.write(lexeme, lemma, &caseless, profile)
+        {
             return Ok(form);
         }
         // A paradigm that cannot express a feature the sentence agreed on is
@@ -199,6 +239,26 @@ impl<'a> Realizer<'a> {
             return Some(form.to_string());
         }
         uast_core::inflect(lemma, features, &profile.suffixes).map(|(form, _rule)| form)
+    }
+}
+
+/// Gives each word the case its relation asks for, unless it already has one.
+fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
+    for word in &mut analysis.words {
+        if word
+            .features
+            .iter()
+            .any(|feature| feature.name.as_str() == "Case")
+        {
+            continue;
+        }
+        if let Some((_, case)) = profile
+            .case
+            .iter()
+            .find(|(relation, _)| *relation == word.relation.relation)
+        {
+            word.features.push(case.clone());
+        }
     }
 }
 
@@ -383,10 +443,13 @@ mod tests {
                 lexeme(
                     "es",
                     "dar",
-                    &[("da", &["Number=Sing", "Person=2", "Mood=Imp"])],
+                    &[
+                        ("da", &["Number=Sing", "Person=3", "Mood=Ind", "Tense=Pres"]),
+                        ("da", &["Number=Sing", "Person=2", "Mood=Imp"]),
+                    ],
                 ),
-                lexeme("es", "me", &[("me", &[])]),
-                lexeme("es", "lo", &[("lo", &[])]),
+                lexeme("es", "me", &[("me", &["Clitic=Yes"])]),
+                lexeme("es", "lo", &[("lo", &["Clitic=Yes"])]),
             ],
         }
     }
@@ -415,6 +478,43 @@ mod tests {
                         ("is", &["Number=Sing", "Person=3", "Tense=Pres"]),
                         ("are", &["Number=Plur", "Person=3", "Tense=Pres"]),
                     ],
+                ),
+                lexeme("en", "I", &[("I", &["Case=Nom"]), ("me", &["Case=Acc"])]),
+                lexeme("en", "he", &[("he", &["Case=Nom"]), ("him", &["Case=Acc"])]),
+                lexeme(
+                    "en",
+                    "see",
+                    &[
+                        ("saw", &["Tense=Past"]),
+                        ("sees", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                    ],
+                ),
+            ],
+        }
+    }
+
+    /// German, with three genders: *der Hund*, *den Mann*.
+    fn de_catalog() -> Catalog {
+        Catalog {
+            languages: Vec::new(),
+            lexicon: vec![
+                lexeme(
+                    "de",
+                    "der",
+                    &[
+                        ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                        ("dem", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
+                        ("die", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                        ("das", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
+                    ],
+                ),
+                lexeme("de", "Hund", &[("Hund", &["Gender=Masc", "Number=Sing"])]),
+                lexeme("de", "Mann", &[("Mann", &["Gender=Masc", "Number=Sing"])]),
+                lexeme(
+                    "de",
+                    "sehen",
+                    &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
                 ),
             ],
         }
@@ -624,6 +724,57 @@ mod tests {
             (token.form.as_str(), token.first, token.last),
             ("Dámelo", 0, 2)
         );
+    }
+
+    #[test]
+    fn a_clitic_before_a_finite_verb_is_a_word_of_its_own() {
+        // The same two pronouns that fuse after an imperative stand apart, and
+        // before the verb, when it is finite.
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tMe\tme\tPRON\t_\tClitic=Yes\t3\tiobj\t_\t_\n\
+             2\tlo\tlo\tPRON\t_\tClitic=Yes\t3\tobj\t_\t_\n\
+             3\tda\tdar\tVERB\t_\tNumber=Sing|Person=3|Mood=Ind|Tense=Pres\t0\troot\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(2));
+        let realized = Realizer::new(&es_catalog())
+            .realize(&analysis, &language("es"), &LanguageProfile::spanish())
+            .expect("it writes");
+        assert_eq!(realized.text, "Me lo da.");
+        assert!(realized.multiword_tokens.is_empty(), "no fusion");
+    }
+
+    #[test]
+    fn case_is_the_relations_and_only_pronouns_show_it() {
+        // The treebank leaves the pronouns unmarked; the relations decide.
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tI\tI\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+             2\tsaw\tsee\tVERB\t_\tTense=Past\t0\troot\t_\t_\n\
+             3\thim\the\tPRON\t_\t_\t2\tobj\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(1));
+        let realized = Realizer::new(&en_catalog())
+            .realize(&analysis, &language("en"), &LanguageProfile::english())
+            .expect("it writes");
+        assert_eq!(realized.text, "I saw him.");
+    }
+
+    #[test]
+    fn a_language_with_three_genders_and_case_is_a_profile_too() {
+        let mut analysis = DependencyAnalysis::from_conllu(
+            "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+             2\tHund\tHund\tNOUN\t_\tGender=Masc|Number=Sing\t3\tnsubj\t_\t_\n\
+             3\tsieht\tsehen\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n\
+             4\tden\tder\tDET\t_\t_\t5\tdet\t_\t_\n\
+             5\tMann\tMann\tNOUN\t_\tGender=Masc|Number=Sing\t3\tobj\t_\t_\n",
+        )
+        .expect("a well-formed analysis");
+        analysis.words.push(full_stop(2));
+        let realized = Realizer::new(&de_catalog())
+            .realize(&analysis, &language("de"), &LanguageProfile::german())
+            .expect("it writes");
+        assert_eq!(realized.text, "Der Hund sieht den Mann.");
     }
 
     #[test]

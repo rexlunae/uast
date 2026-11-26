@@ -264,3 +264,6 @@ uast-xml = { workspace = true, optional = true }
 uast-mesh = { workspace = true, optional = true }
 uast-model = { workspace = true, optional = true }
 uast-cad = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

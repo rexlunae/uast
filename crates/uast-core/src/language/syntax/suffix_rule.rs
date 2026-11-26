@@ -20,8 +20,13 @@ pub struct SuffixRule {
     pub features: Vec<Feature>,
     /// The endings the lemma must have for this rule; empty applies to any.
     pub endings: Vec<String>,
-    /// What is appended to the lemma.
+    /// What is appended to the lemma, or written in place of the ending.
     pub add: String,
+    /// Whether the ending is replaced rather than added to: *city* is
+    /// *cities* and *luz* is *luces*, where the last letter changes rather
+    /// than a suffix following it.
+    #[serde(default)]
+    pub replace: bool,
 }
 
 impl SuffixRule {
@@ -42,6 +47,23 @@ impl SuffixRule {
                 .collect(),
             endings: endings.iter().map(|ending| ending.to_string()).collect(),
             add: add.to_string(),
+            replace: false,
+        }
+    }
+
+    /// A rule whose `add` replaces the matched ending: *city* with `y` to `ies`
+    /// is *cities*, and Spanish *luz* with `z` to `ces` is *luces*.
+    ///
+    /// ```
+    /// use uast_core::SuffixRule;
+    ///
+    /// let plural = SuffixRule::replacing(&["Number=Plur"], &["y"], "ies");
+    /// assert_eq!(plural.form("city"), "cities");
+    /// ```
+    pub fn replacing(features: &[&str], endings: &[&str], add: &str) -> Self {
+        Self {
+            replace: true,
+            ..Self::new(features, endings, add)
         }
     }
 
@@ -62,8 +84,17 @@ impl SuffixRule {
                     .any(|ending| lemma.ends_with(ending.as_str())))
     }
 
-    /// The form this rule writes for `lemma`, and the ending it matched.
+    /// The form this rule writes for `lemma`: the lemma with `add` after it,
+    /// or, when the rule replaces, with the matched ending written as `add`.
     pub fn form(&self, lemma: &str) -> String {
+        if self.replace
+            && let Some(ending) = self
+                .endings
+                .iter()
+                .find(|ending| lemma.ends_with(ending.as_str()))
+        {
+            return format!("{}{}", &lemma[..lemma.len() - ending.len()], self.add);
+        }
         format!("{lemma}{}", self.add)
     }
 }
@@ -141,6 +172,29 @@ mod tests {
         let rules = spanish();
         assert!(inflect("casa", &features(&["Case=Gen"]), &rules).is_none());
         assert!(inflect("casa", &[], &rules).is_none(), "nothing asked for");
+    }
+
+    #[test]
+    fn a_replacing_rule_changes_the_ending_it_matched() {
+        let rules = [
+            SuffixRule::replacing(&["Number=Plur"], &["y"], "ies"),
+            SuffixRule::new(&["Number=Plur"], &[], "s"),
+        ];
+        let plural = features(&["Number=Plur"]);
+        assert_eq!(
+            inflect("city", &plural, &rules).expect("a rule").0,
+            "cities"
+        );
+        assert_eq!(
+            inflect("house", &plural, &rules).expect("a rule").0,
+            "houses"
+        );
+        // Spanish writes *luz* as *luces* the same way.
+        let spanish = [SuffixRule::replacing(&["Number=Plur"], &["z"], "ces")];
+        assert_eq!(
+            inflect("luz", &plural, &spanish).expect("a rule").0,
+            "luces"
+        );
     }
 
     #[test]

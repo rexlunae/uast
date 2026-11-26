@@ -1,9 +1,9 @@
 use uast_core::{
-    DependencyAnalysis, Feature, LanguageError, LanguageTag, NodeType, SyntacticWord, TokenKind,
-    UPos, UniversalRelation,
+    DependencyAnalysis, Feature, LanguageError, LanguageTag, MultiwordToken, NodeType, Span,
+    SyntacticWord, TokenKind, UPos, UniversalRelation,
 };
 
-use crate::{Catalog, DiscourseParser};
+use crate::{Catalog, DiscourseParser, LanguageProfile};
 
 /// Reads one sentence into a shallow dependency analysis.
 ///
@@ -19,6 +19,7 @@ use crate::{Catalog, DiscourseParser};
 #[derive(Debug, Clone, Copy)]
 pub struct Chunker<'a> {
     catalog: &'a Catalog,
+    profile: &'a LanguageProfile,
 }
 
 /// One word of the sentence, as the lexicon describes it.
@@ -27,12 +28,16 @@ struct Word {
     lemma: String,
     upos: UPos,
     features: Vec<Feature>,
+    /// The bytes it covers, when it is a whole token.
+    span: Option<Span>,
 }
 
 impl<'a> Chunker<'a> {
-    /// Reads from `catalog`'s lexicon: every word of the sentence must be there.
-    pub fn new(catalog: &'a Catalog) -> Self {
-        Self { catalog }
+    /// Reads from `catalog`'s lexicon, with `profile`'s fusions: a token a
+    /// language writes as one word's worth of letters is read as the words it
+    /// holds (*del* is *de* and *el*).
+    pub fn new(catalog: &'a Catalog, profile: &'a LanguageProfile) -> Self {
+        Self { catalog, profile }
     }
 
     /// `text` read as `language`.
@@ -42,7 +47,8 @@ impl<'a> Chunker<'a> {
     ///
     /// // The built-in catalog is a lexicon without parts of speech, so a
     /// // sentence cannot be tagged from it, and the reader says so.
-    /// let chunker = Chunker::new(Catalog::builtin());
+    /// let profile = uast_natural_language::LanguageProfile::english();
+    /// let chunker = Chunker::new(Catalog::builtin(), &profile);
     /// assert!(chunker.analyse("The cat sat.", &"en".parse().expect("a tag")).is_err());
     /// ```
     pub fn analyse(
@@ -58,7 +64,7 @@ impl<'a> Chunker<'a> {
             .find(|&id| tree.node(id).node_type == NodeType::SENTENCE)
             .ok_or_else(|| LanguageError::new("the text holds no sentence to read"))?;
 
-        let mut tokens: Vec<(String, TokenKind)> = tree
+        let mut tokens: Vec<(String, TokenKind, Span)> = tree
             .subtree_ids(sentence)
             .into_iter()
             .filter(|&id| tree.node(id).node_type == NodeType::TOKEN)
@@ -67,200 +73,229 @@ impl<'a> Chunker<'a> {
                 (
                     text[span.start as usize..span.end as usize].to_string(),
                     TokenKind::of_text(&text[span.start as usize..span.end as usize]),
+                    span,
                 )
             })
-            .filter(|(_, kind)| *kind != TokenKind::Whitespace)
+            .filter(|(_, kind, _)| *kind != TokenKind::Whitespace)
             .collect();
 
         // Punctuation goes after the clause and hangs from its root.
         let mut punctuation = Vec::new();
-        while let Some((text, kind)) = tokens.last() {
+        while let Some((text, kind, span)) = tokens.last() {
             if *kind != TokenKind::Symbol {
                 break;
             }
-            punctuation.push(text.clone());
+            punctuation.push((text.clone(), *span));
             tokens.pop();
         }
         punctuation.reverse();
 
-        let words = self.words(&tokens, language)?;
-        self.read(words, punctuation)
+        let (words, multiword_tokens) = self.words(&tokens, language)?;
+        self.read(words, multiword_tokens, punctuation)
     }
 
     /// The lexicon's reading of each token, or the first one it does not have.
+    ///
+    /// A token the language fuses is read as the words it holds -- *del* is
+    /// *de* and *el* -- and recorded as a multiword token, so the analysis says
+    /// two words where the text wrote one.
     fn words(
         &self,
-        tokens: &[(String, TokenKind)],
+        tokens: &[(String, TokenKind, Span)],
         language: &LanguageTag,
-    ) -> Result<Vec<Word>, LanguageError> {
+    ) -> Result<(Vec<Word>, Vec<MultiwordToken>), LanguageError> {
         let mut words = Vec::new();
-        for (form, kind) in tokens {
+        let mut multiword = Vec::new();
+        for (form, kind, span) in tokens {
             if *kind != TokenKind::Word {
                 return Err(LanguageError::new(format!(
                     "{form:?} is not a word, so it cannot be read as one"
                 )));
             }
-            let (lexeme, matched) = self
-                .catalog
-                .lexicon
+            if let Some(fusion) = self
+                .profile
+                .fusions
                 .iter()
-                .filter(|entry| entry.language == *language)
-                .find_map(|entry| entry.match_word(form).map(|matched| (entry, matched)))
-                .ok_or_else(|| {
-                    LanguageError::new(format!(
-                        "the lexicon has no {form:?} in {language}, so it cannot be read"
-                    ))
-                })?;
-            let upos = lexeme.upos.ok_or_else(|| {
+                .find(|fusion| fusion.token.eq_ignore_ascii_case(form))
+            {
+                let first = words.len();
+                for part in &fusion.forms {
+                    words.push(self.word(part, language, None)?);
+                }
+                multiword.push(MultiwordToken {
+                    form: form.clone(),
+                    first,
+                    last: words.len() - 1,
+                    span: Some(*span),
+                    misc: None,
+                });
+                continue;
+            }
+            words.push(self.word(form, language, Some(*span))?);
+        }
+        Ok((words, multiword))
+    }
+
+    /// One word, as the lexicon describes it.
+    fn word(
+        &self,
+        form: &str,
+        language: &LanguageTag,
+        span: Option<Span>,
+    ) -> Result<Word, LanguageError> {
+        let (lexeme, matched) = self
+            .catalog
+            .lexicon
+            .iter()
+            .filter(|entry| entry.language == *language)
+            .find_map(|entry| entry.match_word(form).map(|matched| (entry, matched)))
+            .ok_or_else(|| {
                 LanguageError::new(format!(
-                    "the lexicon does not say what part of speech {form:?} is"
+                    "the lexicon has no {form:?} in {language}, so it cannot be read"
                 ))
             })?;
-            words.push(Word {
-                form: form.clone(),
-                lemma: matched.headword,
-                upos,
-                features: matched.features,
-            });
-        }
-        Ok(words)
-    }
-
-    /// The clause: a subject, then a copula or a verb, then at most one
-    /// complement.
-    fn read(
-        &self,
-        words: Vec<Word>,
-        punctuation: Vec<String>,
-    ) -> Result<DependencyAnalysis, LanguageError> {
-        let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
-        let mut nodes: Vec<SyntacticWord> = words
-            .iter()
-            .map(|word| SyntacticWord {
-                form: word.form.clone(),
-                lemma: Some(word.lemma.clone()),
-                upos: word.upos,
-                xpos: None,
-                features: word.features.clone(),
-                head: None,
-                relation: "dep".parse().expect("a relation"),
-                span: None,
-                misc: None,
-                morphemes: Vec::new(),
-            })
-            .collect();
-
-        let mut at = 0;
-        let subject = self.noun_phrase(&words, &mut nodes, &mut at)?;
-
-        let Some(verb) = words.get(at) else {
-            return Err(LanguageError::new(format!(
-                "the sentence ends after {:?}, with no predicate",
-                forms[subject]
-            )));
-        };
-        match verb.upos {
-            // A copula: the predicate is what is said of the subject, and in
-            // the dependency layer it is the root with the copula below it.
-            UPos::Aux => {
-                let cop = at;
-                at += 1;
-                let predicate = match words.get(at).map(|word| word.upos) {
-                    Some(UPos::Adj) => {
-                        let adjective = at;
-                        at += 1;
-                        adjective
-                    }
-                    Some(UPos::Noun | UPos::Propn | UPos::Det | UPos::Num) => {
-                        self.noun_phrase(&words, &mut nodes, &mut at)?
-                    }
-                    _ => {
-                        return Err(LanguageError::new(format!(
-                            "{copula:?} is followed by nothing that can be said of {:?}",
-                            forms[subject],
-                            copula = forms[cop]
-                        )));
-                    }
-                };
-                self.attach(&mut nodes, subject, predicate, UniversalRelation::Nsubj);
-                self.attach(&mut nodes, cop, predicate, UniversalRelation::Cop);
-                nodes[predicate].head = None;
-                nodes[predicate].relation = "root".parse().expect("a relation");
-                self.finish(&forms, words.len(), nodes, at, predicate, punctuation)
-            }
-            UPos::Verb => {
-                let verb = at;
-                at += 1;
-                self.attach(&mut nodes, subject, verb, UniversalRelation::Nsubj);
-                nodes[verb].head = None;
-                nodes[verb].relation = "root".parse().expect("a relation");
-                // One complement, if there is one: a noun phrase is the
-                // object, an adposition starts a prepositional phrase.
-                match words.get(at).map(|word| word.upos) {
-                    Some(UPos::Adp) => {
-                        let phrase = self.adpositional_phrase(&words, &mut nodes, &mut at)?;
-                        self.attach(&mut nodes, phrase, verb, UniversalRelation::Obl);
-                    }
-                    Some(UPos::Det | UPos::Noun | UPos::Propn | UPos::Adj | UPos::Num) => {
-                        let object = self.noun_phrase(&words, &mut nodes, &mut at)?;
-                        self.attach(&mut nodes, object, verb, UniversalRelation::Obj);
-                    }
-                    Some(_) => {
-                        return Err(LanguageError::new(format!(
-                            "{:?} is followed by {:?}, which this reader cannot place",
-                            forms[verb], forms[at]
-                        )));
-                    }
-                    None => {}
-                }
-                self.finish(&forms, words.len(), nodes, at, verb, punctuation)
-            }
-            _ => Err(LanguageError::new(format!(
-                "{:?} is a {:?}, where a verb or a copula belongs",
-                forms[at], verb.upos
-            ))),
-        }
-    }
-
-    /// Everything after the clause: punctuation, and nothing else.
-    #[allow(clippy::too_many_arguments)]
-    fn finish(
-        &self,
-        forms: &[String],
-        words_len: usize,
-        mut nodes: Vec<SyntacticWord>,
-        at: usize,
-        root: usize,
-        punctuation: Vec<String>,
-    ) -> Result<DependencyAnalysis, LanguageError> {
-        if at < words_len {
-            return Err(LanguageError::new(format!(
-                "this reader cannot place {:?} after the clause",
-                forms[at]
-            )));
-        }
-        for symbol in punctuation {
-            nodes.push(SyntacticWord {
-                form: symbol,
-                lemma: None,
-                upos: UPos::Punct,
-                xpos: None,
-                features: Vec::new(),
-                head: Some(root),
-                relation: "punct".parse().expect("a relation"),
-                span: None,
-                misc: None,
-                morphemes: Vec::new(),
-            });
-        }
-        Ok(DependencyAnalysis {
-            words: nodes,
-            multiword_tokens: Vec::new(),
+        let upos = lexeme.upos.ok_or_else(|| {
+            LanguageError::new(format!(
+                "the lexicon does not say what part of speech {form:?} is"
+            ))
+        })?;
+        Ok(Word {
+            form: form.to_string(),
+            lemma: matched.headword,
+            upos,
+            features: matched.features,
+            span,
         })
     }
 
-    /// A noun phrase: determiners, numbers and adjectives before a noun, and
-    /// adjectives after it. Returns the index of the noun.
+    /// The clause: a subject, a copula or a verb, its complements, and the
+    /// clauses coordinated with it.
+    fn clause(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        with_subject: bool,
+    ) -> Result<usize, LanguageError> {
+        let subject = if with_subject {
+            Some(self.noun_phrase(words, nodes, at)?)
+        } else {
+            None
+        };
+        let root = match words.get(*at).map(|word| word.upos) {
+            Some(UPos::Aux) => self.copular(words, nodes, at, subject)?,
+            Some(UPos::Verb) => self.verbal(words, nodes, at, subject)?,
+            Some(upos) => {
+                return Err(LanguageError::new(format!(
+                    "{:?} is a {upos:?}, where a verb or a copula belongs",
+                    words[*at].form
+                )));
+            }
+            None => {
+                return Err(LanguageError::new(format!(
+                    "the sentence ends before a predicate{}",
+                    match subject {
+                        Some(subject) => format!(" after {:?}", words[subject].form),
+                        None => String::new(),
+                    }
+                )));
+            }
+        };
+
+        // Coordination: a conjunction joins another clause to this one, and
+        // the later clause hangs from the first as `conj`.
+        while words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
+            let conjunction = *at;
+            *at += 1;
+            let other = self.clause(words, nodes, at, true)?;
+            self.attach(nodes, conjunction, other, UniversalRelation::Cc);
+            self.attach(nodes, other, root, UniversalRelation::Conj);
+        }
+        Ok(root)
+    }
+
+    /// A copula and what is said of the subject: the predicate is the root and
+    /// the copula hangs from it, as the dependency layer wants it.
+    fn copular(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        subject: Option<usize>,
+    ) -> Result<usize, LanguageError> {
+        let copula = *at;
+        *at += 1;
+        let predicate = match words.get(*at).map(|word| word.upos) {
+            Some(UPos::Adj) => {
+                let adjective = *at;
+                *at += 1;
+                adjective
+            }
+            Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
+                self.noun_phrase(words, nodes, at)?
+            }
+            _ => {
+                return Err(LanguageError::new(format!(
+                    "{:?} is followed by nothing that can be said of the subject",
+                    words[copula].form
+                )));
+            }
+        };
+        nodes[predicate].head = None;
+        nodes[predicate].relation = "root".parse().expect("a relation");
+        if let Some(subject) = subject {
+            self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+        }
+        self.attach(nodes, copula, predicate, UniversalRelation::Cop);
+        Ok(predicate)
+    }
+
+    /// A verb, its subject and its complements: an object, a prepositional
+    /// phrase, or a clause it reports.
+    fn verbal(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        subject: Option<usize>,
+    ) -> Result<usize, LanguageError> {
+        let verb = *at;
+        *at += 1;
+        nodes[verb].head = None;
+        nodes[verb].relation = "root".parse().expect("a relation");
+        if let Some(subject) = subject {
+            self.attach(nodes, subject, verb, UniversalRelation::Nsubj);
+        }
+        let mut object = None;
+        loop {
+            match words.get(*at).map(|word| word.upos) {
+                Some(UPos::Adp) => {
+                    let phrase = self.adpositional_phrase(words, nodes, at)?;
+                    self.attach(nodes, phrase, verb, UniversalRelation::Obl);
+                }
+                Some(UPos::Sconj) => {
+                    let marker = *at;
+                    *at += 1;
+                    let reported = self.clause(words, nodes, at, true)?;
+                    self.attach(nodes, marker, reported, UniversalRelation::Mark);
+                    self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
+                }
+                Some(UPos::Det | UPos::Noun | UPos::Propn | UPos::Pron | UPos::Adj | UPos::Num)
+                    if object.is_none() =>
+                {
+                    let direct = self.noun_phrase(words, nodes, at)?;
+                    self.attach(nodes, direct, verb, UniversalRelation::Obj);
+                    object = Some(direct);
+                }
+                _ => break,
+            }
+        }
+        Ok(verb)
+    }
+
+    /// A noun phrase: determiners, numbers and adjectives before a noun,
+    /// adjectives after it, a relative clause that narrows it, and phrases
+    /// coordinated with it. Returns the index of the first noun.
     fn noun_phrase(
         &self,
         words: &[Word],
@@ -279,7 +314,7 @@ impl<'a> Chunker<'a> {
         }
         if !words
             .get(*at)
-            .is_some_and(|word| matches!(word.upos, UPos::Noun | UPos::Propn))
+            .is_some_and(|word| matches!(word.upos, UPos::Noun | UPos::Propn | UPos::Pron))
         {
             let found = words
                 .get(*at)
@@ -306,7 +341,122 @@ impl<'a> Chunker<'a> {
             self.attach(nodes, *at, noun, UniversalRelation::Amod);
             *at += 1;
         }
+
+        loop {
+            // A relative clause narrows the noun: the marker is the subject of
+            // the clause when none follows it, and its object when one does.
+            if words
+                .get(*at)
+                .is_some_and(|word| self.profile.relatives.contains(&word.lemma))
+            {
+                let marker = *at;
+                *at += 1;
+                nodes[marker]
+                    .features
+                    .push("PronType=Rel".parse().expect("a UD feature"));
+                let with_subject = words.get(*at).is_some_and(|word| {
+                    matches!(
+                        word.upos,
+                        UPos::Det | UPos::Pron | UPos::Noun | UPos::Propn | UPos::Adj | UPos::Num
+                    )
+                });
+                let relative = self.clause(words, nodes, at, with_subject)?;
+                let relation = if with_subject {
+                    UniversalRelation::Obj
+                } else {
+                    UniversalRelation::Nsubj
+                };
+                self.attach(nodes, marker, relative, relation);
+                self.attach(nodes, relative, noun, UniversalRelation::Acl);
+                continue;
+            }
+            // Coordination: "the cat and the dog".
+            if words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
+                let conjunction = *at;
+                *at += 1;
+                let other = self.noun_phrase(words, nodes, at)?;
+                self.attach(nodes, conjunction, other, UniversalRelation::Cc);
+                self.attach(nodes, other, noun, UniversalRelation::Conj);
+                continue;
+            }
+            break;
+        }
         Ok(noun)
+    }
+
+    /// The words as nodes, read as one clause.
+    fn read(
+        &self,
+        words: Vec<Word>,
+        multiword_tokens: Vec<MultiwordToken>,
+        punctuation: Vec<(String, Span)>,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+        let mut nodes: Vec<SyntacticWord> = words
+            .iter()
+            .map(|word| SyntacticWord {
+                form: word.form.clone(),
+                lemma: Some(word.lemma.clone()),
+                upos: word.upos,
+                xpos: None,
+                features: word.features.clone(),
+                head: None,
+                relation: "dep".parse().expect("a relation"),
+                span: word.span,
+                misc: None,
+                morphemes: Vec::new(),
+            })
+            .collect();
+
+        let mut at = 0;
+        let root = self.clause(&words, &mut nodes, &mut at, true)?;
+        self.finish(
+            &forms,
+            words.len(),
+            nodes,
+            at,
+            root,
+            punctuation,
+            multiword_tokens,
+        )
+    }
+
+    /// Everything after the clause: punctuation, and nothing else.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        &self,
+        forms: &[String],
+        words_len: usize,
+        mut nodes: Vec<SyntacticWord>,
+        at: usize,
+        root: usize,
+        punctuation: Vec<(String, Span)>,
+        multiword_tokens: Vec<MultiwordToken>,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        if at < words_len {
+            return Err(LanguageError::new(format!(
+                "this reader cannot place {:?} after the clause",
+                forms[at]
+            )));
+        }
+        for (symbol, span) in punctuation {
+            nodes.push(SyntacticWord {
+                form: symbol,
+                lemma: None,
+                upos: UPos::Punct,
+                xpos: None,
+                features: Vec::new(),
+                head: Some(root),
+                relation: "punct".parse().expect("a relation"),
+                span: Some(span),
+                misc: None,
+                morphemes: Vec::new(),
+            });
+        }
+        Ok(DependencyAnalysis {
+            words: nodes,
+            multiword_tokens,
+        })
     }
 
     /// A prepositional phrase: an adposition and a noun phrase. Returns the
@@ -385,6 +535,19 @@ mod tests {
                 entry("en", UPos::Verb, "sit", &[("sat", &["Tense=Past"])]),
                 entry("en", UPos::Adp, "on", &[("on", &[])]),
                 entry("en", UPos::Noun, "mat", &[("mat", &["Number=Sing"])]),
+                entry("en", UPos::Cconj, "and", &[("and", &[])]),
+                entry("en", UPos::Noun, "dog", &[("dog", &["Number=Sing"])]),
+                entry("en", UPos::Verb, "run", &[("ran", &["Tense=Past"])]),
+                entry("en", UPos::Verb, "know", &[("know", &["Tense=Pres"])]),
+                entry("en", UPos::Verb, "buy", &[("bought", &["Tense=Past"])]),
+                entry("en", UPos::Pron, "I", &[("I", &["Case=Nom"])]),
+                entry("en", UPos::Sconj, "that", &[("that", &[])]),
+                entry(
+                    "en",
+                    UPos::Pron,
+                    "which",
+                    &[("which", &[]), ("which", &["PronType=Rel"])],
+                ),
             ],
         }
     }
@@ -432,6 +595,28 @@ mod tests {
                     "ser",
                     &[("es", &["Number=Sing", "Person=3", "Tense=Pres"])],
                 ),
+                entry("es", UPos::Adp, "de", &[("de", &[])]),
+                entry(
+                    "es",
+                    UPos::Noun,
+                    "centro",
+                    &[("centro", &["Gender=Masc", "Number=Sing"])],
+                ),
+                entry(
+                    "es",
+                    UPos::Verb,
+                    "venir",
+                    &[
+                        ("vengo", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                        ("viene", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                    ],
+                ),
+                entry(
+                    "es",
+                    UPos::Noun,
+                    "hombre",
+                    &[("hombre", &["Gender=Masc", "Number=Sing"])],
+                ),
             ],
         }
     }
@@ -444,7 +629,7 @@ mod tests {
     fn a_copular_sentence_is_read_and_written_back() {
         let source = "The house is big.";
         let catalog = english();
-        let analysis = Chunker::new(&catalog)
+        let analysis = Chunker::new(&catalog, &LanguageProfile::english())
             .analyse(source, &tag("en"))
             .expect("it reads");
         let written = Realizer::new(&catalog)
@@ -457,7 +642,7 @@ mod tests {
     fn an_adjective_after_the_noun_is_read_and_written_back() {
         let source = "La casa blanca es grande.";
         let catalog = spanish();
-        let analysis = Chunker::new(&catalog)
+        let analysis = Chunker::new(&catalog, &LanguageProfile::english())
             .analyse(source, &tag("es"))
             .expect("it reads");
         let written = Realizer::new(&catalog)
@@ -470,7 +655,7 @@ mod tests {
     fn a_prepositional_phrase_is_read_and_written_back() {
         let source = "The cat sat on the mat.";
         let catalog = english();
-        let analysis = Chunker::new(&catalog)
+        let analysis = Chunker::new(&catalog, &LanguageProfile::english())
             .analyse(source, &tag("en"))
             .expect("it reads");
         let written = Realizer::new(&catalog)
@@ -480,9 +665,92 @@ mod tests {
     }
 
     #[test]
+    fn a_fused_token_is_read_as_the_words_it_holds() {
+        // "del" is one token and two words: the reader splits it, and the
+        // analysis says so.
+        let catalog = spanish();
+        let analysis = Chunker::new(&catalog, &LanguageProfile::spanish())
+            .analyse("El hombre viene del centro.", &tag("es"))
+            .expect("it reads");
+        assert_eq!(analysis.words.len(), 7, "el hombre viene de el centro .");
+        assert_eq!(analysis.multiword_tokens.len(), 1);
+        let token = &analysis.multiword_tokens[0];
+        assert_eq!(
+            (token.form.as_str(), token.first, token.last),
+            ("del", 3, 4)
+        );
+        assert!(token.span.is_some(), "the token has bytes of its own");
+        // And the words read inside it have none.
+        assert!(analysis.words[3].span.is_none());
+        assert!(analysis.words[4].span.is_none());
+
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &LanguageProfile::spanish())
+            .expect("it writes");
+        assert_eq!(written.text, "El hombre viene del centro.");
+    }
+
+    #[test]
+    fn two_noun_phrases_are_coordinated() {
+        let source = "The cat and the dog sat.";
+        let catalog = english();
+        let profile = LanguageProfile::english();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("en"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn two_clauses_are_coordinated() {
+        let source = "The cat sat and the dog ran.";
+        let catalog = english();
+        let profile = LanguageProfile::english();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("en"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_reported_clause_hangs_from_its_verb() {
+        let source = "I know that the cat sat.";
+        let catalog = english();
+        let profile = LanguageProfile::english();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("en"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_relative_clause_narrows_its_noun() {
+        let source = "The house which I bought is big.";
+        let catalog = english();
+        let profile = LanguageProfile::english();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("en"))
+            .expect("it reads");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("en"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
     fn a_sentence_it_cannot_place_is_refused() {
         let catalog = english();
-        let chunker = Chunker::new(&catalog);
+        let profile = LanguageProfile::english();
+        let chunker = Chunker::new(&catalog, &profile);
         // No subject: the clause starts with its verb.
         let error = chunker
             .analyse("Sat on the mat.", &tag("en"))
@@ -490,8 +758,8 @@ mod tests {
         assert!(error.to_string().contains("noun phrase"), "{error}");
         // A word the lexicon does not have.
         let error = chunker
-            .analyse("The dog is big.", &tag("en"))
+            .analyse("The cat is purple.", &tag("en"))
             .expect_err("no such word");
-        assert!(error.to_string().contains("dog"), "{error}");
+        assert!(error.to_string().contains("purple"), "{error}");
     }
 }
