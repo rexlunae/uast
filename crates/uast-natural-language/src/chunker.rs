@@ -177,8 +177,29 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         with_subject: bool,
     ) -> Result<usize, LanguageError> {
+        let mut opening = None;
         let subject = if with_subject && self.starts_noun_phrase(words, *at) {
             Some(self.noun_phrase(words, nodes, at)?)
+        } else if with_subject
+            && self.profile.order.verb_second
+            && words
+                .get(*at)
+                .is_some_and(|word| matches!(word.upos, UPos::Adv | UPos::Adp))
+        {
+            // A verb-second clause may open with any one constituent: read it,
+            // let the verb follow, and hang it on the verb once there is one.
+            let (constituent, relation) = if words[*at].upos == UPos::Adv {
+                let adverb = *at;
+                *at += 1;
+                (adverb, UniversalRelation::Advmod)
+            } else {
+                (
+                    self.adpositional_phrase(words, nodes, at)?,
+                    UniversalRelation::Obl,
+                )
+            };
+            opening = Some((constituent, relation));
+            None
         } else if with_subject {
             // No subject to read. A language that marks it on the verb allows
             // that; one that does not requires the subject it did not find.
@@ -218,6 +239,10 @@ impl<'a> Chunker<'a> {
                 )));
             }
         };
+
+        if let Some((constituent, relation)) = opening {
+            self.attach(nodes, constituent, root, relation);
+        }
 
         // Coordination: a conjunction joins another clause to this one, and
         // the later clause hangs from the first as `conj`.
@@ -341,9 +366,19 @@ impl<'a> Chunker<'a> {
                 Some(UPos::Det | UPos::Noun | UPos::Propn | UPos::Pron | UPos::Adj | UPos::Num)
                     if object.is_none() =>
                 {
-                    let direct = self.noun_phrase(words, nodes, at)?;
-                    self.attach(nodes, direct, verb, UniversalRelation::Obj);
-                    object = Some(direct);
+                    let start = *at;
+                    let nominal = self.noun_phrase(words, nodes, at)?;
+                    // A noun phrase the verb did not expect may be its subject,
+                    // standing after it because the clause opened with
+                    // something else: "Heute sieht der Hund den Mann." The case
+                    // says which it is; with no case to read, the object comes
+                    // first, as it does in English and Spanish.
+                    if subject.is_none() && leads_with_nominative(words, start) {
+                        self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
+                    } else {
+                        self.attach(nodes, nominal, verb, UniversalRelation::Obj);
+                        object = Some(nominal);
+                    }
                 }
                 _ => break,
             }
@@ -424,8 +459,14 @@ impl<'a> Chunker<'a> {
                         UPos::Det | UPos::Pron | UPos::Noun | UPos::Propn | UPos::Adj | UPos::Num
                     )
                 });
+                // No subject stands after the marker. If the verb is first or
+                // second person the subject cannot be the marker -- *que* and
+                // *which* are third -- so the subject was dropped and the
+                // marker is the object: "la casa que compré".
+                let of_someone_else =
+                    !with_subject && words.get(*at).is_some_and(is_first_or_second_person);
                 let relative = self.clause(words, nodes, at, with_subject)?;
-                let relation = if with_subject {
+                let relation = if with_subject || of_someone_else {
                     UniversalRelation::Obj
                 } else {
                     UniversalRelation::Nsubj
@@ -548,6 +589,31 @@ impl<'a> Chunker<'a> {
         nodes[word].head = Some(head);
         nodes[word].relation = relation.to_string().parse().expect("a relation");
     }
+}
+
+/// Whether the noun phrase at `at` opens with a nominative determiner, which
+/// says it is a subject and not an object.
+fn leads_with_nominative(words: &[Word], at: usize) -> bool {
+    words[at..]
+        .iter()
+        .take_while(|word| matches!(word.upos, UPos::Det | UPos::Num | UPos::Adj))
+        .any(|word| {
+            word.features
+                .iter()
+                .any(|feature| feature.to_string() == "Case=Nom")
+        })
+}
+
+/// Whether a word is marked first or second person, which no third-person
+/// relative pronoun can be.
+fn is_first_or_second_person(word: &Word) -> bool {
+    word.features.iter().any(|feature| {
+        feature.name.as_str() == "Person"
+            && feature
+                .values
+                .iter()
+                .any(|value| matches!(value.as_str(), "1" | "2"))
+    })
 }
 
 #[cfg(test)]
@@ -902,6 +968,19 @@ mod tests {
                     &[("steht", &["Number=Sing", "Person=3", "Tense=Pres"])],
                 ),
                 entry("de", UPos::Part, "auf", &[("auf", &[])]),
+                entry(
+                    "de",
+                    UPos::Noun,
+                    "Mann",
+                    &[("Mann", &["Gender=Masc", "Number=Sing"])],
+                ),
+                entry(
+                    "de",
+                    UPos::Verb,
+                    "sehen",
+                    &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                ),
+                entry("de", UPos::Adv, "heute", &[("Heute", &[])]),
             ],
         }
     }
@@ -922,6 +1001,45 @@ mod tests {
         assert_eq!(particle.relation.to_string(), "compound");
         let written = Realizer::new(&catalog)
             .realize(&analysis, &tag("de"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_verb_second_clause_opens_with_something_else() {
+        let source = "Heute sieht der Hund den Mann.";
+        let catalog = german();
+        let profile = LanguageProfile::german();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("de"))
+            .expect("it reads");
+        // The reading the order asks for: the adverb opens the clause, the
+        // subject stands after the verb, and the object after that.
+        assert_eq!(analysis.words[0].relation.to_string(), "advmod");
+        assert_eq!(analysis.words[3].relation.to_string(), "nsubj");
+        assert_eq!(analysis.words[5].relation.to_string(), "obj");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("de"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_relative_without_a_subject_is_read_by_the_person_of_the_verb() {
+        let source = "La casa que compré es grande.";
+        let catalog = spanish();
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("es"))
+            .expect("it reads");
+        let marker = analysis
+            .words
+            .iter()
+            .find(|word| word.form == "que")
+            .expect("the marker");
+        assert_eq!(marker.relation.to_string(), "obj");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &profile)
             .expect("it writes");
         assert_eq!(written.text, source);
     }

@@ -34,9 +34,10 @@ takes its subject's.
 
 `Chunker` is the small reader that feeds it: a clause with a subject, a copula
 or a verb, its object, prepositional phrases, coordination, a reported clause
-a relative clause (with or without a subject of its own), and a separable
-verb's particle become a `DependencyAnalysis`, and anything else is refused
-with the word it stopped at. A token the language fuses is read as the words
+a relative clause (with or without a subject of its own), a separable
+verb's particle, and a verb-second clause whose subject follows its verb become
+a `DependencyAnalysis`, and anything else is refused with the word it stopped
+at. A token the language fuses is read as the words
 it holds, so *del* comes back as *de* and *el* under one token; a run of
 clitics after the verb is read as the pronouns it is; and a subject is optional
 exactly where the language's `NullSubject` says it is -- always in Spanish,
@@ -51,11 +52,13 @@ any other -- one that may also move its finite verb to second position
 (`Linearization::verb_second()`) and put a separable particle last.
 
 `Linearization::learned` is the other way to get an order: given annotated
-sentences it counts, per relation, which side of its head it stands on and
-where among its siblings, and returns a table. On UD dev with the table
-learned from the train split, order as written rises from 24.1% to 33.5% for
-English and from 4.7% to 11.1% for Spanish, so a caller with a treebank and the
-right to use it does not have to agree with the shipped judgement.
+sentences it counts, per relation, which side of its head it stands on, where
+among its siblings, and which feature of a word or its head explains the cases
+that go the other way -- so an exception is fitted, not judged. On UD dev with
+the order learned from the train split, order as written rises from 24.1% to
+36.2% for English and from 4.7% to 12.1% for Spanish, so a caller with a
+treebank and the right to use it does not have to agree with the shipped
+judgement.
 
 `Catalog::seed_english()` and `Catalog::seed_spanish()` ship with the crate:
 the words its examples use, written for this repository and so under its
