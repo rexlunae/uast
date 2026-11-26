@@ -91,7 +91,7 @@ impl<'a> Chunker<'a> {
         punctuation.reverse();
 
         let (words, multiword_tokens) = self.words(&tokens, language)?;
-        self.read(words, multiword_tokens, punctuation)
+        self.read(words, multiword_tokens, punctuation, language)
     }
 
     /// The lexicon's reading of each token, or the first one it does not have.
@@ -176,10 +176,11 @@ impl<'a> Chunker<'a> {
         nodes: &mut [SyntacticWord],
         at: &mut usize,
         with_subject: bool,
+        language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
         let mut opening = None;
         let subject = if with_subject && self.starts_noun_phrase(words, *at) {
-            Some(self.noun_phrase(words, nodes, at)?)
+            Some(self.noun_phrase(words, nodes, at, language)?)
         } else if with_subject
             && self.profile.order.verb_second
             && words
@@ -194,7 +195,7 @@ impl<'a> Chunker<'a> {
                 (adverb, UniversalRelation::Advmod)
             } else {
                 (
-                    self.adpositional_phrase(words, nodes, at)?,
+                    self.adpositional_phrase(words, nodes, at, language)?,
                     UniversalRelation::Obl,
                 )
             };
@@ -221,8 +222,8 @@ impl<'a> Chunker<'a> {
             None
         };
         let root = match words.get(*at).map(|word| word.upos) {
-            Some(UPos::Aux) => self.copular(words, nodes, at, subject)?,
-            Some(UPos::Verb) => self.verbal(words, nodes, at, subject)?,
+            Some(UPos::Aux) => self.copular(words, nodes, at, subject, language)?,
+            Some(UPos::Verb) => self.verbal(words, nodes, at, subject, language)?,
             Some(upos) => {
                 return Err(LanguageError::new(format!(
                     "{:?} is a {upos:?}, where a verb or a copula belongs",
@@ -249,11 +250,21 @@ impl<'a> Chunker<'a> {
         while words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
             let conjunction = *at;
             *at += 1;
-            let other = self.clause(words, nodes, at, true)?;
+            let other = self.clause(words, nodes, at, true, language)?;
             self.attach(nodes, conjunction, other, UniversalRelation::Cc);
             self.attach(nodes, other, root, UniversalRelation::Conj);
         }
         Ok(root)
+    }
+
+    /// What the lexicon says the word governs, when it says anything. A word
+    /// the lexicon does not have is unknown, not intransitive.
+    fn valency_of(&self, word: &Word, language: &LanguageTag) -> Option<bool> {
+        self.catalog
+            .lexicon
+            .iter()
+            .find(|entry| entry.language == *language && entry.headword == word.lemma)
+            .and_then(|entry| entry.valency.takes_an_object())
     }
 
     /// Whether the word at `at` can open a noun phrase.
@@ -274,6 +285,7 @@ impl<'a> Chunker<'a> {
         nodes: &mut [SyntacticWord],
         at: &mut usize,
         subject: Option<usize>,
+        language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
         let copula = *at;
         *at += 1;
@@ -284,7 +296,7 @@ impl<'a> Chunker<'a> {
                 adjective
             }
             Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
-                self.noun_phrase(words, nodes, at)?
+                self.noun_phrase(words, nodes, at, language)?
             }
             _ => {
                 return Err(LanguageError::new(format!(
@@ -310,6 +322,7 @@ impl<'a> Chunker<'a> {
         nodes: &mut [SyntacticWord],
         at: &mut usize,
         subject: Option<usize>,
+        language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
         let verb = *at;
         *at += 1;
@@ -322,13 +335,13 @@ impl<'a> Chunker<'a> {
         loop {
             match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Adp) => {
-                    let phrase = self.adpositional_phrase(words, nodes, at)?;
+                    let phrase = self.adpositional_phrase(words, nodes, at, language)?;
                     self.attach(nodes, phrase, verb, UniversalRelation::Obl);
                 }
                 Some(UPos::Sconj) => {
                     let marker = *at;
                     *at += 1;
-                    let reported = self.clause(words, nodes, at, true)?;
+                    let reported = self.clause(words, nodes, at, true, language)?;
                     self.attach(nodes, marker, reported, UniversalRelation::Mark);
                     self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
                 }
@@ -367,7 +380,7 @@ impl<'a> Chunker<'a> {
                     if object.is_none() =>
                 {
                     let start = *at;
-                    let nominal = self.noun_phrase(words, nodes, at)?;
+                    let nominal = self.noun_phrase(words, nodes, at, language)?;
                     // A noun phrase the verb did not expect may be its subject,
                     // standing after it because the clause opened with
                     // something else: "Heute sieht der Hund den Mann." The case
@@ -394,6 +407,7 @@ impl<'a> Chunker<'a> {
         words: &[Word],
         nodes: &mut [SyntacticWord],
         at: &mut usize,
+        language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
         let mut before = Vec::new();
         while let Some(word) = words.get(*at) {
@@ -459,14 +473,26 @@ impl<'a> Chunker<'a> {
                         UPos::Det | UPos::Pron | UPos::Noun | UPos::Propn | UPos::Adj | UPos::Num
                     )
                 });
-                // No subject stands after the marker. If the verb is first or
-                // second person the subject cannot be the marker -- *que* and
-                // *which* are third -- so the subject was dropped and the
-                // marker is the object: "la casa que compré".
-                let of_someone_else =
-                    !with_subject && words.get(*at).is_some_and(is_first_or_second_person);
-                let relative = self.clause(words, nodes, at, with_subject)?;
-                let relation = if with_subject || of_someone_else {
+                let relative = self.clause(words, nodes, at, with_subject, language)?;
+                // What the marker is depends on what the clause already has. A
+                // subject of its own settles it: the marker is the object. A
+                // verb that governs an object of its own leaves the marker as
+                // the subject. With neither, the lexicon decides -- a
+                // transitive verb with nothing to govern takes the marker as
+                // its object ("la casa que compré"), an intransitive one
+                // cannot; and when the lexicon does not say, a first or second
+                // person verb at least rules the marker out as the subject.
+                let governs_an_object = nodes.iter().any(|node| {
+                    node.head == Some(relative) && node.relation.relation == UniversalRelation::Obj
+                });
+                let valency = self.valency_of(&words[relative], language);
+                let person_rules_it_out =
+                    valency.is_none() && is_first_or_second_person(&words[relative]);
+                let relation = if with_subject
+                    || governs_an_object
+                    || valency == Some(true)
+                    || person_rules_it_out
+                {
                     UniversalRelation::Obj
                 } else {
                     UniversalRelation::Nsubj
@@ -479,7 +505,7 @@ impl<'a> Chunker<'a> {
             if words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
                 let conjunction = *at;
                 *at += 1;
-                let other = self.noun_phrase(words, nodes, at)?;
+                let other = self.noun_phrase(words, nodes, at, language)?;
                 self.attach(nodes, conjunction, other, UniversalRelation::Cc);
                 self.attach(nodes, other, noun, UniversalRelation::Conj);
                 continue;
@@ -495,6 +521,7 @@ impl<'a> Chunker<'a> {
         words: Vec<Word>,
         multiword_tokens: Vec<MultiwordToken>,
         punctuation: Vec<(String, Span)>,
+        language: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
         let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
         let mut nodes: Vec<SyntacticWord> = words
@@ -514,7 +541,7 @@ impl<'a> Chunker<'a> {
             .collect();
 
         let mut at = 0;
-        let root = self.clause(&words, &mut nodes, &mut at, true)?;
+        let root = self.clause(&words, &mut nodes, &mut at, true, language)?;
         self.finish(
             &forms,
             words.len(),
@@ -571,10 +598,11 @@ impl<'a> Chunker<'a> {
         words: &[Word],
         nodes: &mut [SyntacticWord],
         at: &mut usize,
+        language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
         let adposition = *at;
         *at += 1;
-        let noun = self.noun_phrase(words, nodes, at)?;
+        let noun = self.noun_phrase(words, nodes, at, language)?;
         self.attach(nodes, adposition, noun, UniversalRelation::Case);
         Ok(noun)
     }
@@ -620,7 +648,7 @@ fn is_first_or_second_person(word: &Word) -> bool {
 mod tests {
     use super::Chunker;
     use crate::{Catalog, LanguageProfile, Realizer};
-    use uast_core::{Inflection, LanguageTag, Lexeme, Spelling, UPos};
+    use uast_core::{Inflection, LanguageTag, Lexeme, Spelling, UPos, Valency};
 
     fn entry(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
         Lexeme {
@@ -639,6 +667,7 @@ mod tests {
                     dialect: None,
                 })
                 .collect(),
+            ..Lexeme::default()
         }
     }
 
@@ -762,12 +791,29 @@ mod tests {
                 entry("es", UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 entry("es", UPos::Pron, "que", &[("que", &["PronType=Rel"])]),
                 entry("es", UPos::Pron, "yo", &[("yo", &[])]),
-                entry(
-                    "es",
-                    UPos::Verb,
-                    "comprar",
-                    &[("compré", &["Number=Sing", "Person=1", "Tense=Past"])],
-                ),
+                {
+                    let mut comprar = entry(
+                        "es",
+                        UPos::Verb,
+                        "comprar",
+                        &[
+                            ("compré", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("compró", &["Number=Sing", "Person=3", "Tense=Past"]),
+                        ],
+                    );
+                    comprar.valency = Valency::Transitive;
+                    comprar
+                },
+                {
+                    let mut cantar = entry(
+                        "es",
+                        UPos::Verb,
+                        "cantar",
+                        &[("canta", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                    );
+                    cantar.valency = Valency::Intransitive;
+                    cantar
+                },
             ],
         }
     }
@@ -1038,6 +1084,46 @@ mod tests {
             .find(|word| word.form == "que")
             .expect("the marker");
         assert_eq!(marker.relation.to_string(), "obj");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn a_transitive_verb_with_nothing_to_govern_takes_the_marker() {
+        let source = "La casa que compró es grande.";
+        let catalog = spanish();
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("es"))
+            .expect("it reads");
+        let marker = analysis
+            .words
+            .iter()
+            .find(|word| word.form == "que")
+            .expect("the marker");
+        assert_eq!(marker.relation.to_string(), "obj");
+        let written = Realizer::new(&catalog)
+            .realize(&analysis, &tag("es"), &profile)
+            .expect("it writes");
+        assert_eq!(written.text, source);
+    }
+
+    #[test]
+    fn an_intransitive_verb_leaves_the_marker_as_its_subject() {
+        let source = "El hombre que canta es grande.";
+        let catalog = spanish();
+        let profile = LanguageProfile::spanish();
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("es"))
+            .expect("it reads");
+        let marker = analysis
+            .words
+            .iter()
+            .find(|word| word.form == "que")
+            .expect("the marker");
+        assert_eq!(marker.relation.to_string(), "nsubj");
         let written = Realizer::new(&catalog)
             .realize(&analysis, &tag("es"), &profile)
             .expect("it writes");

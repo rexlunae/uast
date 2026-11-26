@@ -1,4 +1,4 @@
-use uast_core::{Inflection, Lexeme, Spelling, UPos};
+use uast_core::{Inflection, Lexeme, Spelling, UPos, Valency};
 
 use crate::Catalog;
 
@@ -20,6 +20,23 @@ fn entry(upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
                 dialect: None,
             })
             .collect(),
+        ..Lexeme::default()
+    }
+}
+
+/// The same entry, saying what it governs: a verb that wants an object.
+fn transitive(lexeme: Lexeme) -> Lexeme {
+    Lexeme {
+        valency: Valency::Transitive,
+        ..lexeme
+    }
+}
+
+/// A verb that does not take one.
+fn intransitive(lexeme: Lexeme) -> Lexeme {
+    Lexeme {
+        valency: Valency::Intransitive,
+        ..lexeme
     }
 }
 
@@ -94,15 +111,15 @@ impl Catalog {
                     "I",
                     &[("I", &["Case=Nom"]), ("me", &["Case=Acc"])],
                 ),
-                entry(UPos::Verb, "sit", &[("sat", &["Tense=Past"])]),
-                entry(
+                intransitive(entry(UPos::Verb, "sit", &[("sat", &["Tense=Past"])])),
+                intransitive(entry(
                     UPos::Verb,
                     "run",
                     &[("ran", &["Tense=Past"]), ("run", &["Mood=Imp"])],
-                ),
-                entry(UPos::Verb, "know", &[("know", &["Tense=Pres"])]),
-                entry(UPos::Verb, "buy", &[("bought", &["Tense=Past"])]),
-                entry(UPos::Verb, "see", &[("saw", &["Tense=Past"])]),
+                )),
+                transitive(entry(UPos::Verb, "know", &[("know", &["Tense=Pres"])])),
+                transitive(entry(UPos::Verb, "buy", &[("bought", &["Tense=Past"])])),
+                transitive(entry(UPos::Verb, "see", &[("saw", &["Tense=Past"])])),
             ],
         }
     }
@@ -235,7 +252,7 @@ impl Catalog {
                     "estar",
                     &[("está", &["Number=Sing", "Person=3", "Tense=Pres"])],
                 ),
-                entry_in(
+                intransitive(entry_in(
                     es,
                     UPos::Verb,
                     "venir",
@@ -243,20 +260,20 @@ impl Catalog {
                         ("vengo", &["Number=Sing", "Person=1", "Tense=Pres"]),
                         ("viene", &["Number=Sing", "Person=3", "Tense=Pres"]),
                     ],
-                ),
-                entry_in(
+                )),
+                intransitive(entry_in(
                     es,
                     UPos::Verb,
                     "cantar",
                     &[("canta", &["Number=Sing", "Person=3", "Tense=Pres"])],
-                ),
-                entry_in(
+                )),
+                transitive(entry_in(
                     es,
                     UPos::Verb,
                     "comprar",
                     &[("compré", &["Number=Sing", "Person=1", "Tense=Past"])],
-                ),
-                entry_in(
+                )),
+                transitive(entry_in(
                     es,
                     UPos::Verb,
                     "dar",
@@ -264,7 +281,7 @@ impl Catalog {
                         ("da", &["Number=Sing", "Person=3", "Mood=Ind", "Tense=Pres"]),
                         ("da", &["Number=Sing", "Person=2", "Mood=Imp"]),
                     ],
-                ),
+                )),
                 entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "yo", &[("yo", &[])]),

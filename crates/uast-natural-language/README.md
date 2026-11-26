@@ -60,9 +60,11 @@ the order learned from the train split, order as written rises from 24.1% to
 treebank and the right to use it does not have to agree with the shipped
 judgement.
 
-`Catalog::seed_english()` and `Catalog::seed_spanish()` ship with the crate:
-the words its examples use, written for this repository and so under its
-licence. `Catalog::learned` builds a full lexicon from annotated sentences, and
+An entry says what it is (`upos`), what it governs (`valency`), and which
+forms carry which features; the last is what a writer needs, the first two are
+what a reader needs. `Catalog::seed_english()` and `Catalog::seed_spanish()`
+ship with the crate: the words its examples use, with all three, written for
+this repository and so under its licence. `Catalog::learned` builds a full lexicon from annotated sentences, and
 `examples/build_lexicon.rs` writes it as JSON, so a treebank is enough to
 realize its own sentences. A `Catalog` is `Serialize`/`Deserialize`: a lexicon
 is a file a caller builds, inspects and ships -- under its source's licence,

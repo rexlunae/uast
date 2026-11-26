@@ -252,7 +252,8 @@ assert!(Encoded::new(vec![0xC3], Encoding::Utf8).decode().is_err());
 - `language`: `LanguageTag`, `Language`, `LanguageFamily`, `Glottocode`,
   `Dialect`, writing systems (`WritingSystem` with ISO 15924 `ScriptCode`,
   `Script`, `Character`, `Component`), lexicon types (`Lexeme`, `Spelling`,
-  `Inflection`, `GrammaticalCategory`), a Universal Dependencies annotation
+  `Inflection`, `GrammaticalCategory`, `Valency` -- what a verb governs, which
+  a reader needs and a writer does not), a Universal Dependencies annotation
   layer (`DependencyAnalysis`, `SyntacticWord`, `UPos`, `UniversalRelation`,
   `Feature`) with the way back out of it (`Lexeme::form` selects a form by
   features, `Agreement` projects a head's features onto its dependents, and

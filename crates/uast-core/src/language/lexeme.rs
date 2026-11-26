@@ -1,6 +1,33 @@
 use crate::language::{Feature, Inflection, LanguageTag, LexemeMatch, Spelling, UPos};
 use serde::{Deserialize, Serialize};
 
+/// Whether a word takes a direct object.
+///
+/// A reader needs to know more than what a word *is*: a relative clause whose
+/// subject is dropped is read by what its verb wants, so the difference between
+/// *cantar* and *comprar* is a fact about the entry, not about the sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Valency {
+    /// Nothing is known: every word of a lexicon built from forms alone.
+    #[default]
+    Unknown,
+    /// The word governs a direct object when it has one to govern.
+    Transitive,
+    /// The word does not take a direct object.
+    Intransitive,
+}
+
+impl Valency {
+    /// Whether the word takes an object, when that is known.
+    pub fn takes_an_object(&self) -> Option<bool> {
+        match self {
+            Valency::Unknown => None,
+            Valency::Transitive => Some(true),
+            Valency::Intransitive => Some(false),
+        }
+    }
+}
+
 /// A dictionary entry: a headword with its regional spellings and inflected
 /// forms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,8 +39,29 @@ pub struct Lexeme {
     /// but a reader does: it is what tells a subject from its verb.
     #[serde(default)]
     pub upos: Option<UPos>,
+    /// What the word governs, when the dictionary says. Absent from most
+    /// entries, and never guessed from a single sentence.
+    #[serde(default)]
+    pub valency: Valency,
     pub spellings: Vec<Spelling>,
     pub inflections: Vec<Inflection>,
+}
+
+impl Default for Lexeme {
+    /// An entry with nothing said about it: no headword, no language, no forms.
+    /// It exists so that a field added to the schema does not have to be
+    /// written into every literal that builds one -- a caller says what it
+    /// knows and takes the rest from here.
+    fn default() -> Self {
+        Self {
+            headword: String::new(),
+            language: LanguageTag::undetermined(),
+            upos: None,
+            valency: Valency::Unknown,
+            spellings: Vec::new(),
+            inflections: Vec::new(),
+        }
+    }
 }
 
 impl Lexeme {
@@ -118,6 +166,15 @@ mod tests {
     use crate::language::{GrammaticalCategory, Inflection, LanguageTag, Spelling};
 
     #[test]
+    fn a_default_entry_says_nothing_and_says_it_safely() {
+        let entry = Lexeme::default();
+        assert_eq!(entry.language.as_str(), "und");
+        assert_eq!(entry.upos, None);
+        assert_eq!(entry.valency, super::Valency::Unknown);
+        assert!(entry.inflections.is_empty());
+    }
+
+    #[test]
     fn lexemes_match_headwords_spellings_and_inflections() {
         let lexeme = Lexeme {
             headword: "color".to_string(),
@@ -132,6 +189,7 @@ mod tests {
                 GrammaticalCategory::PastTense,
                 None,
             )],
+            ..Lexeme::default()
         };
 
         assert_eq!(
@@ -167,6 +225,7 @@ mod tests {
                 dialect: Some("de-CH".parse::<LanguageTag>().expect("valid language tag")),
             }],
             inflections: vec![],
+            ..Lexeme::default()
         };
 
         assert!(lexeme.match_word("STRASSE").is_some());
@@ -182,6 +241,7 @@ mod tests {
             upos: None,
             spellings: vec![],
             inflections: vec![],
+            ..Lexeme::default()
         };
 
         assert!(lexeme.match_word("İSTANBUL").is_some());
@@ -202,6 +262,7 @@ mod tests {
             upos: None,
             spellings: vec![],
             inflections: vec![],
+            ..Lexeme::default()
         };
 
         assert!(lexeme.match_word("ΣΟΦΊΑ").is_some());
@@ -231,6 +292,7 @@ mod form_tests {
                     dialect: None,
                 })
                 .collect(),
+            ..Lexeme::default()
         }
     }
 

@@ -746,6 +746,7 @@ mod tests {
                     upos: None,
                     spellings: vec![],
                     inflections: vec![],
+                    ..Lexeme::default()
                 },
                 Lexeme {
                     headword: "hi".to_string(),
@@ -753,6 +754,7 @@ mod tests {
                     upos: None,
                     spellings: vec![],
                     inflections: vec![],
+                    ..Lexeme::default()
                 },
                 Lexeme {
                     headword: "color".to_string(),
@@ -763,6 +765,7 @@ mod tests {
                         dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
                     }],
                     inflections: vec![],
+                    ..Lexeme::default()
                 },
                 Lexeme {
                     headword: "hogar".to_string(),
@@ -774,6 +777,7 @@ mod tests {
                         GrammaticalCategory::Plural,
                         Some("es-MX".parse::<LanguageTag>().expect("valid language tag")),
                     )],
+                    ..Lexeme::default()
                 },
             ],
         };
@@ -820,6 +824,7 @@ mod tests {
                 upos: None,
                 spellings: vec![],
                 inflections: vec![],
+                ..Lexeme::default()
             }],
         };
 
@@ -871,6 +876,7 @@ mod tests {
                 upos: None,
                 spellings: vec![],
                 inflections: vec![],
+                ..Lexeme::default()
             }],
         };
 

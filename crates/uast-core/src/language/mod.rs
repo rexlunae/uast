@@ -43,7 +43,7 @@ pub use language_hypothesis::LanguageHypothesis;
 pub use language_path::LanguagePath;
 pub use language_tag::LanguageTag;
 pub(crate) use legacy_category::LegacyCategory;
-pub use lexeme::Lexeme;
+pub use lexeme::{Lexeme, Valency};
 pub use lexeme_match::LexemeMatch;
 pub use natural_language_analysis::NaturalLanguageAnalysis;
 pub use protocol::{
