@@ -485,11 +485,15 @@ impl LanguageProfile {
     /// assert_eq!(indonesian.null_subject, NullSubject::Never);
     /// ```
     pub fn indonesian() -> Self {
-        // English's table, except for the adjective: Indonesian writes it after
-        // its noun, as Spanish does -- *rumah besar*, a big house.
+        // English's table, except for the adjective, which Indonesian writes
+        // after its noun as Spanish does -- *rumah besar*, a big house -- and
+        // the determiner, which it also writes after: *kucing itu*, that cat.
+        // A determiner here is a demonstrative, not an article, because
+        // Indonesian has no articles.
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
+            Rule::after(UniversalRelation::Det, 2),
         ];
         rules.extend(shared());
         Self {

@@ -437,6 +437,10 @@ impl Catalog {
             languages: vec![language_record(id).expect("a recorded language")],
             lexicon: vec![
                 entry_in(id, UPos::Noun, "kucing", &[("kucing", &[])]),
+                // *itu* is the demonstrative determiner, and it follows its
+                // noun: *kucing itu*, that cat. Indonesian has no articles, so
+                // a determiner here is this word and no other.
+                entry_in(id, UPos::Det, "itu", &[("itu", &["PronType=Dem"])]),
                 // *tidur* is one word for every subject and every tense, which
                 // is what an entry with no features says: the form is the
                 // headword.

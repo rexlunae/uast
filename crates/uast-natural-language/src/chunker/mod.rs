@@ -1,6 +1,6 @@
 use uast_core::{
-    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, NodeType, Span, SyntacticWord,
-    TokenKind, UPos, UniversalRelation,
+    DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, MultiwordToken, NodeType,
+    Side, Span, SyntacticWord, TokenKind, UPos, UniversalRelation,
 };
 
 mod clause_order;
@@ -555,10 +555,20 @@ impl<'a> Chunker<'a> {
             self.attach(nodes, index, noun, relation);
         }
         while let Some(word) = words.get(*at) {
-            if word.upos != UPos::Adj {
-                break;
-            }
-            self.attach(nodes, *at, noun, UniversalRelation::Amod);
+            // What may follow a noun is the language's to say: an adjective in
+            // Spanish, and a determiner too in a language whose determiner is
+            // postnominal -- Indonesian *kucing itu*. The table answers for the
+            // relation, so the same sentence reads differently per language
+            // without the reader naming any of them.
+            let relation = match word.upos {
+                UPos::Adj => UniversalRelation::Amod,
+                UPos::Num => UniversalRelation::Nummod,
+                UPos::Det if self.follows_its_head(UniversalRelation::Det) => {
+                    UniversalRelation::Det
+                }
+                _ => break,
+            };
+            self.attach(nodes, *at, noun, relation);
             *at += 1;
         }
 
@@ -998,6 +1008,31 @@ impl<'a> Chunker<'a> {
             words: nodes,
             multiword_tokens,
         })
+    }
+
+    /// Whether the profile's table puts `relation`'s words after their head.
+    ///
+    /// A reader asks when it meets a word that may either open or close a
+    /// phrase: for most relations the answer is the same in every language, and
+    /// for a determiner it is not -- Indonesian writes *itu* after the noun and
+    /// English writes *the* before it.
+    fn follows_its_head(&self, relation: UniversalRelation) -> bool {
+        let word = SyntacticWord {
+            form: String::new(),
+            lemma: None,
+            upos: UPos::Det,
+            xpos: None,
+            features: Vec::new(),
+            head: None,
+            relation: DependencyRelation {
+                relation,
+                subtype: None,
+            },
+            span: None,
+            misc: None,
+            morphemes: Vec::new(),
+        };
+        self.profile.order.key(&word, None).0 == Side::After
     }
 
     /// A prepositional phrase: an adposition and a noun phrase. Returns the

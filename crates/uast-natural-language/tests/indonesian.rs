@@ -248,23 +248,26 @@ fn the_indonesian_seed_names_its_language() {
 }
 
 #[test]
-fn a_determiner_after_its_noun_is_not_read_yet() {
+fn a_determiner_after_its_noun_is_read() {
     // Indonesian writes its demonstrative after its noun -- *kucing itu*, that
-    // cat -- and the crate's reader reads a noun phrase as the words before the
-    // noun and stops at it. So the sentence an Indonesian speaker would write
-    // comes back with the demonstrative where a verb belongs. This is a limit
-    // of the reader, recorded here so that the seed's shorter sentence is seen
-    // for the choice it is and not for an accident.
-    let mut catalog = Catalog::seed_indonesian();
-    let mut itu = catalog.lexicon[0].clone();
-    itu.headword = "itu".to_string();
-    itu.upos = Some(UPos::Det);
-    itu.inflections.clear();
-    catalog.lexicon.push(itu);
-    let error = Chunker::new(&catalog, &LanguageProfile::indonesian())
+    // cat. The reader asks the profile's table which side a determiner stands
+    // on, so this sentence reads and writes as it was written; English, whose
+    // `the` is prenominal, is unaffected.
+    let catalog = Catalog::seed_indonesian();
+    let profile = LanguageProfile::indonesian();
+    let analysis = Chunker::new(&catalog, &profile)
         .analyse("Kucing itu tidur.", &indonesian())
-        .expect_err("a det after its noun is not read");
-    assert!(error.to_string().contains("itu"), "{error}");
+        .expect("a det after its noun is read");
+    let itu = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "itu")
+        .expect("the demonstrative");
+    assert_eq!(itu.relation.to_string(), "det");
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &indonesian(), &profile)
+        .expect("it writes");
+    assert_eq!(written.text, "Kucing itu tidur.");
 }
 
 #[test]
