@@ -137,14 +137,16 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        // A hop between compatible tags -- `es` into `es-ES` -- changes
+        // nothing, so it needs neither profile.
+        if from.is_compatible_with(to) {
+            return Ok(source.clone());
+        }
         let target = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
                 "no profile was given for {to}, so its words have nowhere to stand"
             ))
         })?;
-        if from.is_compatible_with(to) {
-            return Ok(source.clone());
-        }
         // Where the source spelled its numbers, and which of its features were
         // its agreement's rather than the word's. Reading a source with no
         // profile means guessing at its fraction, and a guess is not a
@@ -202,6 +204,9 @@ impl Translator {
                     && !target_influenced.contains(&feature.name);
                 !source_only || INHERENT.contains(&feature.name.as_str())
             });
+            // The target's realizer decides whether it can spell what stays:
+            // a paradigm with no plural form writes the word without it, and
+            // one that has a plural writes it with.
             // A number's value crosses and its spelling does not; its lemma is
             // the value, and a target that writes numbers itself needs none.
             if let Ok(number) = Number::parse(&word.form, &source_numbers) {

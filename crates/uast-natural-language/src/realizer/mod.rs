@@ -225,6 +225,17 @@ impl<'a> Realizer<'a> {
         {
             return Ok(form);
         }
+        // A feature no inflection of the paradigm expresses at all is one the
+        // language does not write -- Japanese has no plural to spell -- and the
+        // word is its headword, which is what the lexicon lists for it.
+        if lexeme.inflections.iter().all(|inflection| {
+            !inflection
+                .features
+                .iter()
+                .any(|own| features.iter().any(|wanted| wanted.name == own.name))
+        }) {
+            return Ok(lexeme.headword.clone());
+        }
         Err(LanguageError::new(format!(
             "no form of {lemma:?} in {language} for {}: the lexicon does not list one and no rule writes it",
             features

@@ -510,6 +510,81 @@ fn a_marked_subject_outranks_a_topic_and_keeps_its_role() {
 }
 
 #[test]
+fn a_displaced_topic_is_read_correctly_and_its_order_is_a_known_limit() {
+    // The reader is right: 静岡県 keeps the subject its が names, the topic
+    // 富士山は is still the topic, and the に-phrase is a place. Writing it back
+    // puts the topic last rather than first, because the order table can rank
+    // a word only among the words that share its head, and the topic and the
+    // subject do share one. That is a limit of the table and not of the
+    // reading, and this test states both so neither is lost.
+    let analysis = read("富士山は静岡県が日本にある。").expect("it reads");
+    assert_eq!(
+        word(&analysis, "静岡県").1,
+        UniversalRelation::Nsubj.to_string()
+    );
+    assert_eq!(
+        word(&analysis, "は"),
+        ("は".into(), "discourse".into(), Some("富士山".into()))
+    );
+    assert_eq!(
+        word(&analysis, "に"),
+        ("に".into(), "case".into(), Some("日本".into()))
+    );
+    analysis.check().expect("a tree");
+    assert_eq!(
+        round_trip("富士山は静岡県が日本にある。"),
+        "静岡県が日本に富士山はある。"
+    );
+}
+
+#[test]
+fn a_hop_between_compatible_tags_needs_no_profile() {
+    // `es` into `es-ES` changes nothing, so it is answered before any profile
+    // is looked for.
+    let source =
+        DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let out = Translator::new()
+        .translate(&source, &tag("es"), &tag("es-ES"))
+        .expect("a hop that changes nothing");
+    assert_eq!(out, source);
+}
+
+#[test]
+fn a_number_a_target_cannot_spell_still_crosses() {
+    // Japanese has no plural form, so the number stays on the word -- a later
+    // English hop needs it -- and the realizer writes the headword rather than
+    // failing on a feature its paradigms do not express.
+    let translator = Translator::new()
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .say(&tag("es"), &tag("ja"), "casa", "富士山");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let spanish_to_japanese = translator
+        .translate(&source, &tag("es"), &tag("ja"))
+        .expect("the hop");
+    assert!(
+        translated_has(&spanish_to_japanese, "Number=Plur"),
+        "the plural stays with the word"
+    );
+    let written = translator
+        .realize(&Catalog::seed_japanese(), &source, &tag("es"), &tag("ja"))
+        .expect("it writes");
+    assert_eq!(written.text, "富士山");
+}
+
+/// Whether the analysis's first word carries `feature`.
+fn translated_has(analysis: &DependencyAnalysis, feature: &str) -> bool {
+    analysis.words[0]
+        .features
+        .iter()
+        .any(|own| own.to_string() == feature)
+}
+
+#[test]
 fn a_lexicon_is_a_file_the_crate_opens() {
     // What `examples/build_lexicon` writes, this crate reads: a catalog goes
     // to JSON and comes back with its languages and its words.
