@@ -696,24 +696,24 @@ fn a_record_lists_no_dialect_that_is_its_own_language() {
 
 #[test]
 fn a_regional_lexicon_does_not_hide_the_base_language() {
-    // Sorted so `es-ES` is seen first: the record must still be Spanish, with
-    // `es-ES` among its dialects, and no second Spanish record.
-    let mut lexicon = vec![
-        uast_core::Lexeme {
-            headword: "piso".to_string(),
-            language: tag("es-ES"),
-            ..uast_core::Lexeme::default()
-        },
-        uast_core::Lexeme {
-            headword: "casa".to_string(),
-            language: tag("es"),
-            ..uast_core::Lexeme::default()
-        },
-    ];
-    lexicon.sort_by(|left, right| left.language.cmp(&right.language));
+    // `es-ES` before `es` in the lexicon: the record must still be Spanish,
+    // with `es-ES` among its dialects, and no second Spanish record. The order
+    // is set by hand because `LanguageTag`'s `Ord` compares the tags' text,
+    // where `es` sorts before `es-ES`.
     let catalog = Catalog {
         languages: Vec::new(),
-        lexicon,
+        lexicon: vec![
+            uast_core::Lexeme {
+                headword: "piso".to_string(),
+                language: tag("es-ES"),
+                ..uast_core::Lexeme::default()
+            },
+            uast_core::Lexeme {
+                headword: "casa".to_string(),
+                language: tag("es"),
+                ..uast_core::Lexeme::default()
+            },
+        ],
     }
     .with_languages();
     let spanish: Vec<_> = catalog
@@ -726,8 +726,44 @@ fn a_regional_lexicon_does_not_hide_the_base_language() {
         spanish[0]
             .dialects
             .iter()
-            .any(|dialect| dialect.tag.as_str() == "es-ES")
+            .any(|dialect| dialect.tag.as_str() == "es-ES"),
+        "es-ES should be one of Spanish's dialects"
     );
+}
+
+#[test]
+fn every_regional_tag_a_lexicon_uses_is_one_of_its_dialects() {
+    // `de-AT` and `de-DE` name the same language and both of its dialects,
+    // whichever of them the lexicon lists first.
+    for order in [["de-AT", "de-DE"], ["de-DE", "de-AT"]] {
+        let lexicon = order
+            .iter()
+            .map(|code| uast_core::Lexeme {
+                headword: code.to_string(),
+                language: tag(code),
+                ..uast_core::Lexeme::default()
+            })
+            .collect();
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon,
+        }
+        .with_languages();
+        let german: Vec<_> = catalog
+            .languages
+            .iter()
+            .filter(|record| record.code.as_str() == "de")
+            .collect();
+        assert_eq!(german.len(), 1, "{order:?}: {:?}", catalog.languages);
+        let dialects: Vec<&str> = german[0]
+            .dialects
+            .iter()
+            .map(|dialect| dialect.tag.as_str())
+            .collect();
+        for code in order {
+            assert!(dialects.contains(&code), "{order:?}: {dialects:?}");
+        }
+    }
 }
 
 #[test]

@@ -113,28 +113,49 @@ impl Catalog {
     /// sentence is Spanish, and `parse_detected_with` answers `und` for a
     /// sentence made entirely of its own lexicon.
     pub fn with_languages(mut self) -> Self {
-        let mut named: Vec<Language> = Vec::new();
+        // A record names the base language, so `en-GB` and `en` name the same
+        // language once -- and every narrower tag the lexicon uses is one of
+        // that record's dialects, whichever comes first in the lexicon. The
+        // test is by the base language, not by tag compatibility: `es` is
+        // compatible with a catalog holding only `es-ES`, and such a catalog
+        // still has no Spanish record with its dialects.
         for lexeme in &self.lexicon {
             let tag = &lexeme.language;
-            // A record names the base language, so `en-GB` and `en` name the
-            // same language once. The test is by the record the tag would make,
-            // not by compatibility: `es` is compatible with a catalog that
-            // holds only `es-ES`, and that catalog still has no Spanish record
-            // with its dialects.
-            let base = base_language(tag);
-            let known = self
-                .languages
-                .iter()
-                .chain(&named)
-                .any(|language| language.code == base);
-            if tag.is_undetermined() || known {
+            if tag.is_undetermined() {
                 continue;
             }
-            if let Some(record) = language_record(tag.as_str()) {
-                named.push(record);
+            let base = base_language(tag);
+            let mut record = match language_record(tag.as_str()) {
+                Some(record) => record,
+                None => continue,
+            };
+            // What is new here is the dialect this entry names, if any.
+            let dialect = (tag != &base).then(|| Dialect {
+                name: tag.as_str().to_string(),
+                tag: tag.clone(),
+            });
+            match self
+                .languages
+                .iter_mut()
+                .find(|language| language.code == base)
+            {
+                Some(known) => {
+                    if let Some(dialect) = dialect
+                        && known.dialects.iter().all(|seen| seen.tag != dialect.tag)
+                    {
+                        known.dialects.push(dialect);
+                    }
+                }
+                None => {
+                    if let Some(dialect) = dialect
+                        && record.dialects.iter().all(|seen| seen.tag != dialect.tag)
+                    {
+                        record.dialects.push(dialect);
+                    }
+                    self.languages.push(record);
+                }
             }
         }
-        self.languages.extend(named);
         self
     }
 
