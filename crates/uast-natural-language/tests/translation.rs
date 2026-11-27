@@ -761,3 +761,76 @@ fn the_hops_that_cannot_be_written_yet() {
         );
     }
 }
+
+#[test]
+fn a_plural_the_suffix_rules_can_write_crosses_even_when_the_lexicon_lists_no_plural_form() {
+    // A word the seed lists only in the singular: `dog` has `dog (Number=Sing)`
+    // and no plural entry. English inflects for number and its suffix rules
+    // write the plural -- *dogs* -- so the hop must keep it. A hop that asked
+    // only the lexicon paradigm would drop the plural and report a false loss.
+    let en = language("en");
+    let de = language("de");
+    let translator = Translator::new()
+        .with_lexicon(&en.catalog)
+        .in_profile(&de.tag, de.profile.clone())
+        .in_profile(&en.tag, en.profile.clone())
+        .say(&de.tag, &en.tag, "Hund", "dog");
+    let source =
+        DependencyAnalysis::from_conllu("1\tHunde\tHund\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let translation = translator
+        .translate_recorded(&source, &de.tag, &en.tag)
+        .expect("German into English");
+    assert!(
+        translation.analysis.words[0]
+            .features
+            .iter()
+            .any(|feature| feature.to_string() == "Number=Plur"),
+        "English suffix rules write the plural, so it must cross: {:?}",
+        translation.analysis.words[0].features
+    );
+    assert!(
+        translation.losses.is_empty(),
+        "no loss: {:?}",
+        translation.losses
+    );
+}
+
+#[test]
+fn two_undeclared_features_on_incompatible_forms_are_both_lost_regardless_of_input_order() {
+    // An entry that lists one form with Mood=Ind and another with Tense=Past,
+    // but no form that is both: neither feature can be expressed with the
+    // other, so both are lost. The result must not depend on which feature
+    // appears first in the source annotation.
+    let kwn_entry = verb("kwn", &[("kana", &["Mood=Ind"]), ("kan", &["Tense=Past"])]);
+    // Mood=Ind first, then Tense=Past.
+    let mood_first = english_into_arabic(vec![kwn_entry.clone()], "Mood=Ind|Tense=Past");
+    // Tense=Past first, then Mood=Ind.
+    let tense_first = english_into_arabic(vec![kwn_entry.clone()], "Tense=Past|Mood=Ind");
+
+    for (label, translation) in [
+        ("Mood=Ind first", mood_first),
+        ("Tense=Past first", tense_first),
+    ] {
+        assert!(
+            translation.analysis.words[0].features.is_empty(),
+            "{label}: both features lost, got {:?}",
+            translation.analysis.words[0].features
+        );
+        let lost: Vec<&str> = translation
+            .losses
+            .iter()
+            .map(|loss| loss.feature.as_str())
+            .collect();
+        assert!(
+            lost.contains(&"Mood"),
+            "{label}: Mood lost: {:?}",
+            translation.losses
+        );
+        assert!(
+            lost.contains(&"Tense"),
+            "{label}: Tense lost: {:?}",
+            translation.losses
+        );
+    }
+}
