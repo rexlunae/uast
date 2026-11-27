@@ -260,7 +260,11 @@ fn the_swahili_seed_names_its_language() {
     }
     assert!(headwords.contains(&"ninasoma"));
     assert!(!headwords.contains(&"soma"));
-    assert!(!headwords.contains(&"ni"));
+    // *ni* is the copula and a headword; what is *not* a headword is the first
+    // person prefix the verb carries, which is bound inside *ninasoma*.
+    assert!(headwords.contains(&"ni"));
+    assert!(!headwords.contains(&"na"));
+    assert!(!headwords.contains(&"nina"));
 
     let built = Catalog::seed_swahili().with_languages();
     assert_eq!(built.languages.len(), 1);

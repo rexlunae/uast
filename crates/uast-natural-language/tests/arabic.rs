@@ -237,8 +237,10 @@ fn the_arabic_seed_names_its_language() {
         catalog.languages[0].family,
         uast_core::LanguageFamily::AfroAsiatic
     );
-    // Every entry is an Arabic word, and the article is part of its noun: no
-    // entry is ال on its own, and no entry is a determiner.
+    // Every entry is an Arabic word. The article is written against its noun
+    // in prose, and the one determiner entry is the article itself, listed as
+    // a word so that a hop which carries a source's article has somewhere to
+    // put it.
     for entry in &catalog.lexicon {
         assert_eq!(
             entry.language,
@@ -246,7 +248,11 @@ fn the_arabic_seed_names_its_language() {
             "{} is not an ar word",
             entry.headword
         );
-        assert!(entry.upos != Some(UPos::Det), "{}", entry.headword);
+        assert!(
+            entry.upos != Some(UPos::Det) || entry.headword == "ال",
+            "{} is a determiner that is not the article",
+            entry.headword
+        );
     }
     let headwords: Vec<&str> = catalog
         .lexicon
@@ -255,7 +261,7 @@ fn the_arabic_seed_names_its_language() {
         .collect();
     assert!(headwords.contains(&"يقرأ"));
     assert!(headwords.contains(&"الكتاب"));
-    assert!(!headwords.contains(&"ال"));
+    // The book is one headword with its article, not a bare noun.
     assert!(!headwords.contains(&"كتاب"));
 
     let built = Catalog::seed_arabic().with_languages();

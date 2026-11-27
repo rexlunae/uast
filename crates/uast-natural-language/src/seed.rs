@@ -190,6 +190,11 @@ impl Catalog {
                 entry_in(ja, UPos::Adp, "の", &[("の", &["Case=Gen"])]),
                 entry_in(ja, UPos::Cconj, "と", &[("と", &["Case=Com"])]),
                 entry_in(ja, UPos::Adp, "へ", &[("へ", &["Case=All"])]),
+                // The words a hop into Japanese needs for the sentence these
+                // tests translate, so that a translation has somewhere to be
+                // written: *house*, *big* and the topic は already above.
+                entry_in(ja, UPos::Noun, "家", &[("家", &[])]),
+                entry_in(ja, UPos::Adj, "大きい", &[("大きい", &[])]),
             ],
         }
     }
@@ -393,6 +398,13 @@ impl Catalog {
                 entry_in(zh, UPos::Pron, "我", &[("我", &[])]),
                 transitive(entry_in(zh, UPos::Verb, "喜欢", &[("喜欢", &[])])),
                 entry_in(zh, UPos::Noun, "猫", &[("猫", &[])]),
+                // The words a hop into Chinese needs for the sentence these
+                // tests translate: *house*, *big*, the copula 是, and the
+                // demonstrative 这, which Chinese writes before its noun.
+                entry_in(zh, UPos::Noun, "房子", &[("房子", &[])]),
+                entry_in(zh, UPos::Adj, "大", &[("大", &[])]),
+                entry_in(zh, UPos::Verb, "是", &[("是", &[])]),
+                entry_in(zh, UPos::Det, "这", &[("这", &["PronType=Dem"])]),
             ],
         }
     }
@@ -445,6 +457,11 @@ impl Catalog {
                 // is what an entry with no features says: the form is the
                 // headword.
                 intransitive(entry_in(id, UPos::Verb, "tidur", &[("tidur", &[])])),
+                // The words a hop into Indonesian needs for the sentence these
+                // tests translate: *house*, *big* and the copula *adalah*.
+                entry_in(id, UPos::Noun, "rumah", &[("rumah", &[])]),
+                entry_in(id, UPos::Adj, "besar", &[("besar", &[])]),
+                entry_in(id, UPos::Verb, "adalah", &[("adalah", &[])]),
             ],
         }
     }
@@ -495,6 +512,77 @@ impl Catalog {
                     &[("ninasoma", &["Tense=Pres"])],
                 )),
                 entry_in(sw, UPos::Noun, "kitabu", &[("kitabu", &[])]),
+                // The words a hop into Swahili needs for the sentence these
+                // tests translate: *house*, *big* and the demonstrative *huyu*.
+                // The copula is not among them: Swahili writes *ni*, which is
+                // also the 1st-person prefix, and the seed keeps that prefix
+                // inside the verb rather than as a word of its own.
+                entry_in(sw, UPos::Noun, "nyumba", &[("nyumba", &[])]),
+                entry_in(sw, UPos::Adj, "kubwa", &[("kubwa", &[])]),
+                entry_in(sw, UPos::Det, "huyu", &[("huyu", &["PronType=Dem"])]),
+                // The copula, as a word of its own. It is spelled like the
+                // first person prefix, and the two are different things: the
+                // prefix is bound inside a verb (*ninasoma*), and this is the
+                // free word *ni* that joins a subject to what it is.
+                entry_in(sw, UPos::Verb, "ni", &[("ni", &["Tense=Pres"])]),
+            ],
+        }
+    }
+
+    /// The German seed, for one sentence: Der Hund sieht den Mann, *the dog
+    /// sees the man*.
+    ///
+    /// German is the language this crate has the most to say about -- three
+    /// genders, four cases, the verb second, a separable particle last -- so a
+    /// seed for it needs a case a reader can see: `den` is the accusative
+    /// masculine article and `der` the nominative, which is how the object is
+    /// told from the subject without the verb moving.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let german = Catalog::seed_german();
+    /// assert!(german.lexicon.iter().any(|entry| entry.headword == "Hund"));
+    /// ```
+    pub fn seed_german() -> Self {
+        let de = "de";
+        let masculine = &["Gender=Masc", "Number=Sing"];
+        Self {
+            languages: vec![language_record(de).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(
+                    de,
+                    UPos::Det,
+                    "der",
+                    &[
+                        ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                    ],
+                ),
+                entry_in(de, UPos::Noun, "Hund", &[("Hund", masculine)]),
+                entry_in(de, UPos::Noun, "Mann", &[("Mann", masculine)]),
+                transitive(entry_in(
+                    de,
+                    UPos::Verb,
+                    "sehen",
+                    &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )),
+                // The words a hop into German needs for the sentence these
+                // tests translate, so that a translation has somewhere to be
+                // written: *Haus*, *groß* and the copula *sein*.
+                entry_in(
+                    de,
+                    UPos::Noun,
+                    "Haus",
+                    &[("Haus", &["Gender=Neut", "Number=Sing"])],
+                ),
+                entry_in(de, UPos::Adj, "groß", &[("groß", &["Number=Sing"])]),
+                entry_in(
+                    de,
+                    UPos::Aux,
+                    "sein",
+                    &[("ist", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                ),
             ],
         }
     }
@@ -558,6 +646,13 @@ impl Catalog {
                     "읽다",
                     &[("읽는다", &["Tense=Pres"])],
                 )),
+                // The words a hop into Korean needs for the sentence these
+                // tests translate: *house*, *big*, the copula 이다 and the
+                // demonstrative 그, which Korean writes before its noun.
+                entry_in(ko, UPos::Noun, "집", &[("집", &[])]),
+                entry_in(ko, UPos::Adj, "크다", &[("크다", &[])]),
+                entry_in(ko, UPos::Verb, "이다", &[("이다", &[])]),
+                entry_in(ko, UPos::Det, "그", &[("그", &["PronType=Dem"])]),
             ],
         }
     }
@@ -617,12 +712,38 @@ impl Catalog {
                 // The verb first, as the clause opens with it, and transitive
                 // because الكتاب is what it reads.
                 transitive(entry_in(ar, UPos::Verb, "يقرأ", &[("يقرأ", &[])])),
-                // The subject of the full clause, يقرأ الطفل الكتاب, which reads
-                // in the lexicon and is refused only by the reader: see the doc
-                // comment. ال is part of the noun.
+                // The subject of the full clause, يقرأ الطفل الكتاب, which the
+                // verb-initial reader reads as the subject and the object after
+                // it. ال is part of the noun.
                 entry_in(ar, UPos::Noun, "الطفل", &[("الطفل", &[])]),
                 // *The book*, one word, with its article.
                 entry_in(ar, UPos::Noun, "الكتاب", &[("الكتاب", &[])]),
+                // The words a hop into Arabic needs for the sentence these
+                // tests translate: *house*, *big* and the copula *كان*. The
+                // article is written against the noun, so the house is البيته
+                // only when the table asks for it as one word.
+                entry_in(ar, UPos::Noun, "بيت", &[("بيت", &["Number=Sing"])]),
+                entry_in(ar, UPos::Adj, "كبير", &[("كبير", &["Number=Sing"])]),
+                // The copula as the hop's features ask for it: the source is
+                // English's present *is*, and Arabic writes *يكون* for that.
+                entry_in(
+                    ar,
+                    UPos::Verb,
+                    "كان",
+                    &[
+                        ("كان", &["Tense=Past"]),
+                        ("يكون", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                    ],
+                ),
+                // The article as a word of its own, which Arabic's prose writes
+                // against its noun: it is listed so that a hop that carries the
+                // source's article word for word has somewhere to put it.
+                entry_in(
+                    ar,
+                    UPos::Det,
+                    "ال",
+                    &[("ال", &["Definite=Def", "Number=Sing"])],
+                ),
             ],
         }
     }
