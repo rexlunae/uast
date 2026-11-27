@@ -192,18 +192,63 @@ impl<'a> Realizer<'a> {
             .head
             .filter(|_| profile.agreement.agrees(&word.relation))
         {
-            for feature in profile.agreement.of(&analysis.words[head].features) {
+            // The head's features are what the head *is*, which the tree does
+            // not always say: a noun the analysis gave no gender still has one
+            // in its paradigm, and a determiner agreeing with it needs that,
+            // not nothing. The tree's own word comes first, the lexicon's after.
+            let mut head_features = analysis.words[head].features.clone();
+            if let Some(head_lemma) = &analysis.words[head].lemma
+                && let Some(head_lexeme) = self
+                    .catalog
+                    .lexicon
+                    .iter()
+                    .find(|entry| entry.language == *language && &entry.headword == head_lemma)
+            {
+                for name in &profile.agreement.marked {
+                    if head_features.iter().any(|own| &own.name == name) {
+                        continue;
+                    }
+                    if let Some(feature) = head_lexeme
+                        .inflections
+                        .iter()
+                        .flat_map(|inflection| inflection.features.iter())
+                        .find(|feature| &feature.name == name)
+                    {
+                        head_features.push(feature.clone());
+                    }
+                }
+            }
+            for feature in profile.agreement.of(&head_features) {
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
                 }
             }
         }
-
         // Agreement that runs against the tree: a predicate takes the features
         // of its subject, which hangs from it and not the other way round.
         for feature in profile.agreement.of_dependents(at, analysis) {
             if !features.iter().any(|own| own.name == feature.name) {
                 features.push(feature);
+            }
+        }
+
+        // A feature the language assigns by agreement, which neither the word
+        // nor its head nor a dependent supplies, is the lexicon's fact about the
+        // word: Spanish's *casa* is feminine whether or not the analysis said
+        // so, and a determiner that agrees with it needs the gender its entry
+        // records. It is asked last, so every value the tree gave -- from the
+        // head, or from a dependent a predicate agrees with -- is kept.
+        for name in &profile.agreement.marked {
+            if features.iter().any(|own| &own.name == name) {
+                continue;
+            }
+            if let Some(feature) = lexeme
+                .inflections
+                .iter()
+                .flat_map(|inflection| inflection.features.iter())
+                .find(|feature| &feature.name == name)
+            {
+                features.push(feature.clone());
             }
         }
 
@@ -230,6 +275,46 @@ impl<'a> Realizer<'a> {
         if let Some(form) = self.write(lexeme, lemma, &features, profile) {
             return Ok(form);
         }
+        // A feature no inflection of this entry expresses, and that is not one
+        // the language's grammar of forms covers, is one this word cannot
+        // spell: Spanish's `el` records a gender and a number, and a
+        // `PronType` the analysis carries in from another language is not a
+        // grammatical category it has. The grammar of forms is the profile's:
+        // what its agreement marks, what its case assigns, and what it
+        // inflects for. An English gerund the lexicon lacks is still required
+        // -- `VerbForm` is among those -- so a missing form is reported rather
+        // than papered over with the citation form.
+        let grammatical = |name: &uast_core::FeatureName| {
+            profile.agreement.marked.contains(name)
+                || profile
+                    .case
+                    .iter()
+                    .any(|(_, feature)| &feature.name == name)
+                || profile.inflects.contains(name)
+        };
+        let scriptable: Vec<uast_core::Feature> = features
+            .iter()
+            .filter(|wanted| {
+                !grammatical(&wanted.name)
+                    || lexeme.inflections.iter().any(|inflection| {
+                        inflection
+                            .features
+                            .iter()
+                            .any(|own| own.name == wanted.name)
+                    })
+            })
+            .cloned()
+            .collect();
+        // `run`'s paradigm records a tense and a mood and no `VerbForm`, so an
+        // unexpressed *grammatical* feature is a missing form; an entry with no
+        // forms at all whose one feature is not grammatical has nothing to
+        // express and is written as its headword, which is what the lexicon
+        // lists. Asking with no features at all is not a form of the word.
+        let unexpressed = scriptable.len() != features.len()
+            && (!scriptable.is_empty() || lexeme.inflections.is_empty());
+        if unexpressed && let Some(form) = self.write(lexeme, lemma, &scriptable, profile) {
+            return Ok(form);
+        }
         // A paradigm may syncretise a case -- German *Mann* is the same in the
         // nominative and the accusative -- so the case is a request the lexicon
         // may decline, not a demand.
@@ -246,8 +331,10 @@ impl<'a> Realizer<'a> {
         // A paradigm that cannot express a feature the sentence agreed on is
         // written without it: English *the* carries no number, and a sentence
         // still needs its article. The word's own features are the fallback,
-        // never a different word's.
+        // never a different word's -- and never the very bundle that failed,
+        // which would write the citation form for a form the language has.
         if features.len() != word.features.len()
+            && features != word.features
             && let Some(form) = self.write(lexeme, lemma, &word.features, profile)
         {
             return Ok(form);

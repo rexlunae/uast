@@ -194,18 +194,32 @@ impl Translator {
             // word, and so does one the source's agreement never touched:
             // Spanish's plurals must still be plural after passing through
             // Japanese, whose agreement is empty.
-            // What a hop may leave behind: a feature the source's agreement
+            // What a hop may leave behind: a feature the source's *agreement*
             // introduced and the target's agreement does not know. Gender is
             // such a feature -- Spanish's noun is feminine because its
             // determiner says so, and English has no such category to write --
-            // while number is what the word itself says, so Spanish's plurals
-            // stay plural through Japanese and English writes them plural
-            // afterwards.
+            // while a number, or a demonstrative's `PronType`, is what the word
+            // itself says and crosses every hop. The test is the source's
+            // agreement, not a list of names: a feature agreement never touched
+            // is the word's, whatever it is called.
             word.features.retain(|feature| {
                 let source_only = source_influenced.contains(&feature.name)
                     && !target_influenced.contains(&feature.name);
                 !source_only || INHERENT.contains(&feature.name.as_str())
             });
+            // A feature the target cannot express at all does not cross: a
+            // language that marks no `PronType`, assigns no `Case` and inflects
+            // nothing for it has no form that differs by it, and handing it on
+            // would only make a word its lexicon cannot write. What the target
+            // does cover is kept, and its own value may be supplied by its
+            // paradigm, which is the realizer's business.
+            let covered = |name: &uast_core::FeatureName| {
+                INHERENT.contains(&name.as_str())
+                    || target_influenced.contains(name)
+                    || target.case.iter().any(|(_, feature)| &feature.name == name)
+                    || target.inflects.contains(name)
+            };
+            word.features.retain(|feature| covered(&feature.name));
             // The target's realizer decides whether it can spell what stays:
             // a paradigm with no plural form writes the word without it, and
             // one that has a plural writes it with.

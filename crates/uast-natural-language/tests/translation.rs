@@ -320,8 +320,15 @@ fn every_supported_language_is_a_source_and_a_target() {
 #[test]
 fn a_hop_produces_a_tree_its_target_can_write() {
     // A translation nobody can write is a translation nobody can read: each
-    // hop's result is written in its target, and the text is read back as that
-    // language.
+    // hop's result is written in its target, and what is written is held to
+    // three things -- the target's lexicon must list every word the hop
+    // produced, the text must be the target language's own, and it must not be
+    // the source's sentence handed back.
+    //
+    // Three hops are not here and are listed by
+    // `the_hops_that_cannot_be_written_yet` instead: Japanese, Chinese and
+    // Korean into English, where a particle is a word of the source and no word
+    // of the target. That is a gap in the table, not in the reader.
     for (from, to) in [
         ("en", "es"),
         ("en", "de"),
@@ -331,48 +338,129 @@ fn a_hop_produces_a_tree_its_target_can_write() {
         ("en", "id"),
         ("en", "sw"),
         ("en", "ar"),
+        ("es", "en"),
+        ("de", "en"),
+        ("ar", "en"),
+        ("zh", "ja"),
+        ("id", "es"),
+        ("sw", "en"),
     ] {
-        let target = language(to);
-        let translation = hop(&language(from), &target);
-        // A translation is only writable where the target has the words it was
-        // handed: the table's lemmas must be the target lexicon's headwords, or
-        // the target names the word it cannot write. Both halves are asserted,
-        // so the test says which words the lexicon is missing rather than
-        // silently passing.
-        let missing: Vec<String> = translation
-            .analysis
-            .words
+        write_hop(&language(from), &language(to));
+    }
+}
+
+/// `from`'s sentence translated into `to` and written there, held to what a
+/// written translation must be.
+fn write_hop(source: &Language, target: &Language) {
+    let (from, to) = (source.tag.as_str(), target.tag.as_str());
+    let translation = hop(source, target);
+    // Every lemma the hop produced is a headword the target can write.
+    let missing: Vec<String> = translation
+        .analysis
+        .words
+        .iter()
+        .filter(|word| word.relation.relation != uast_core::UniversalRelation::Punct)
+        .filter_map(|word| word.lemma.as_ref())
+        .filter(|lemma| {
+            !target
+                .catalog
+                .lexicon
+                .iter()
+                .any(|entry| entry.language == target.tag && &entry.headword == *lemma)
+        })
+        .cloned()
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{from} into {to} needs {missing:?}, which the {to} seed does not list"
+    );
+    let written = Realizer::new(&target.catalog)
+        .realize(&translation.analysis, &target.tag, &target.profile)
+        .unwrap_or_else(|error| {
+            panic!(
+                "{from} into {to} produced a tree {to} cannot write: {error}\n{}",
+                translation.analysis.to_conllu()
+            )
+        });
+    // The text is the target language's, and it is not the source's sentence:
+    // a hop that passed its source through would be no hop at all.
+    let tree = uast_natural_language::DiscourseParser::parse(&written.text, &target.tag)
+        .expect("the text is that language's");
+    assert!(
+        !tree.pre_order_ids().is_empty() && !written.text.trim().is_empty(),
+        "{from} into {to} wrote nothing"
+    );
+    assert_ne!(
+        written.text.trim(),
+        source.sentence.trim(),
+        "{from} into {to} wrote the source back"
+    );
+}
+
+#[test]
+fn a_hop_agrees_with_the_target_it_writes() {
+    // The translation matrix found this: English has no gender, so a hop into
+    // Spanish left *casa* without one, and the determiner that agrees with it
+    // was written masculine -- *El casa*. A word's own paradigm supplies what
+    // the tree does not say, and its head's does too, so the target agrees with
+    // itself.
+    let (from, to) = (language("en"), language("es"));
+    let translation = hop(&from, &to);
+    let written = Realizer::new(&to.catalog)
+        .realize(&translation.analysis, &to.tag, &to.profile)
+        .expect("it writes");
+    assert_eq!(written.text, "La casa es grande.");
+    // The text agrees, which is what a reader sees. The analysis keeps the
+    // features the hop carried -- number, not the gender English never had --
+    // and the realizer supplies the rest from the target's own lexicon while it
+    // writes. A caller that edits the tree further sees what crossed, not what
+    // the target's paradigms add.
+    let casa = translation
+        .analysis
+        .words
+        .iter()
+        .find(|word| word.lemma.as_deref() == Some("casa"))
+        .expect("the noun");
+    assert!(
+        casa.features
             .iter()
-            .filter(|word| word.relation.relation != uast_core::UniversalRelation::Punct)
-            .filter_map(|word| word.lemma.as_ref())
-            .filter(|lemma| {
-                !target
-                    .catalog
-                    .lexicon
-                    .iter()
-                    .any(|entry| entry.language == target.tag && &entry.headword == *lemma)
-            })
-            .cloned()
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "{from} into {to} needs {missing:?}, which the {to} seed does not list"
+            .any(|feature| feature.to_string() == "Number=Sing"),
+        "{:?}",
+        casa.features
+            .iter()
+            .map(|f| f.to_string())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_hops_that_cannot_be_written_yet() {
+    // Three directions read and translate, and their translations cannot be
+    // written: a language written with particles puts words in the sentence
+    // that the target has no word for -- Japanese は, Chinese and Korean's
+    // particles -- and the hop carries every word of its source. Dropping them
+    // needs the hop to know a particle is function rather than content, which
+    // is a rule the shared layer does not have yet.
+    //
+    // The test fails the moment one of them becomes writable, so the list
+    // cannot quietly go stale.
+    for (from, to) in [("ja", "en"), ("zh", "en"), ("ko", "en")] {
+        let source = language(from);
+        let target = language(to);
+        let translation = hop(&source, &target);
+        // The reading and the hop are right: a tree, every word carried.
+        translation
+            .keeps(&tree(&source))
+            .unwrap_or_else(|error| panic!("{from} into {to}: {error}"));
+        let written = Realizer::new(&target.catalog).realize(
+            &translation.analysis,
+            &target.tag,
+            &target.profile,
         );
-        let written = Realizer::new(&target.catalog)
-            .realize(&translation.analysis, &target.tag, &target.profile)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "{from} into {to} produced a tree {to} cannot write: {error}\n{}",
-                    translation.analysis.to_conllu()
-                )
-            });
-        // The text is the target language's: it parses as that language, and it
-        // holds a sentence to read.
-        let tree = uast_natural_language::DiscourseParser::parse(&written.text, &target.tag)
-            .expect("the text is that language's");
         assert!(
-            !tree.pre_order_ids().is_empty() && !written.text.trim().is_empty(),
-            "{from} into {to} wrote nothing"
+            written.is_err(),
+            "{from} into {to} can now be written as {:?}; drop it from this list",
+            written.map(|realized| realized.text)
         );
     }
 }

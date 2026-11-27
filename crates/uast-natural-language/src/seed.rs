@@ -121,6 +121,15 @@ impl Catalog {
                 transitive(entry(UPos::Verb, "know", &[("know", &["Tense=Pres"])])),
                 transitive(entry(UPos::Verb, "buy", &[("bought", &["Tense=Past"])])),
                 transitive(entry(UPos::Verb, "see", &[("saw", &["Tense=Past"])])),
+                transitive(entry(UPos::Verb, "read", &[("read", &["Tense=Pres"])])),
+                // Words a hop into English needs for the sentences these tests
+                // translate, so that a translation has somewhere to be written.
+                entry(UPos::Noun, "dog", &[("dog", &["Number=Sing"])]),
+                entry(UPos::Noun, "man", &[("man", &["Number=Sing"])]),
+                entry(UPos::Noun, "book", &[("book", &["Number=Sing"])]),
+                entry(UPos::Noun, "child", &[("child", &["Number=Sing"])]),
+                entry(UPos::Propn, "Fuji", &[("Fuji", &[])]),
+                entry(UPos::Noun, "volcano", &[("volcano", &["Number=Sing"])]),
             ],
         }
     }
@@ -195,6 +204,14 @@ impl Catalog {
                 // written: *house*, *big* and the topic は already above.
                 entry_in(ja, UPos::Noun, "家", &[("家", &[])]),
                 entry_in(ja, UPos::Adj, "大きい", &[("大きい", &[])]),
+                // The words a hop from Chinese into Japanese needs.
+                entry_in(ja, UPos::Pron, "私", &[("私", &[])]),
+                entry_in(ja, UPos::Verb, "好き", &[("好き", &[])]),
+                entry_in(ja, UPos::Noun, "猫", &[("猫", &[])]),
+                // The words a hop from Korean into Japanese needs.
+                entry_in(ja, UPos::Noun, "子供", &[("子供", &[])]),
+                entry_in(ja, UPos::Noun, "本", &[("本", &[])]),
+                entry_in(ja, UPos::Verb, "読む", &[("読む", &["Tense=Pres"])]),
             ],
         }
     }
@@ -360,6 +377,19 @@ impl Catalog {
                 entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "yo", &[("yo", &[])]),
+                // The words a hop from Indonesian into Spanish needs.
+                entry_in(
+                    es,
+                    UPos::Noun,
+                    "gato",
+                    &[("gato", &["Gender=Masc", "Number=Sing"])],
+                ),
+                intransitive(entry_in(
+                    es,
+                    UPos::Verb,
+                    "dormir",
+                    &[("duerme", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )),
                 entry_in(
                     es,
                     UPos::Pron,
