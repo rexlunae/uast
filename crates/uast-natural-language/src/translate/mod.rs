@@ -27,6 +27,10 @@ use phrase::Phrase;
 pub struct Translator {
     phrases: Vec<(LanguageTag, LanguageTag, Phrase)>,
     profiles: Vec<(LanguageTag, LanguageProfile)>,
+    /// The lexicon the target can draw on, when a caller gave one. It says
+    /// which forms exist, as the profile says which forms can be made: a
+    /// language with no productive rule for a plural may still list one.
+    lexicon: Vec<uast_core::Lexeme>,
 }
 
 impl Translator {
@@ -35,7 +39,20 @@ impl Translator {
         Self {
             phrases: Vec::new(),
             profiles: Vec::new(),
+            lexicon: Vec::new(),
         }
+    }
+
+    /// The lexicon the translations can draw on.
+    ///
+    /// A profile says which forms a language can *make*; a lexicon says which
+    /// forms it *has*. Swahili has no productive noun-class rule and can still
+    /// list a plural, so a hop that only asked the profile would lose a plural
+    /// the target could have written. With the lexicon given, a feature the
+    /// target's own entry records crosses and is not reported lost.
+    pub fn with_lexicon(mut self, catalog: &crate::Catalog) -> Self {
+        self.lexicon = catalog.lexicon.clone();
+        self
     }
 
     /// The phrase table says `from` is `to` when crossing from `source` into
@@ -168,16 +185,11 @@ impl Translator {
         // The features a language assigns by agreement -- the ones a dependent
         // copies from its head -- as opposed to the ones a word carries in its
         // own right.
-        let influenced = |profile: &LanguageProfile| -> Vec<uast_core::FeatureName> {
-            profile.agreement.marked.clone()
-        };
-        let source_influenced = influenced(source_profile);
-        let target_influenced = influenced(target);
+        let target_influenced = target.agreement.marked.clone();
         // What a chain through this language cannot carry out of it. A caller
         // asks for it when it wants the loss, and a later hop would otherwise
         // believe the feature survived.
         let mut losses: Vec<uast_core::Loss> = Vec::new();
-        let _ = &source_influenced;
         for word in out.words.iter_mut() {
             let lemma = word.lemma.clone().unwrap_or_else(|| word.form.clone());
             let entry = self.phrases.iter().find(|(s, t, phrase)| {
@@ -194,32 +206,25 @@ impl Translator {
                 }
                 word.lemma = Some(phrase.to.clone());
             }
-            // A feature that is agreement's rather than the word's -- the
-            // gender a Spanish noun carries, which a determiner and an
-            // adjective copy from it -- crosses only to a target that assigns
-            // that feature itself and so gives the word its own value. A
-            // feature the target's agreement never supplies stays with the
-            // word, and so does one the source's agreement never touched:
-            // Spanish's plurals must still be plural after passing through
-            // Japanese, whose agreement is empty.
-            // What a hop may leave behind: a feature the source's *agreement*
-            // introduced and the target's agreement does not know. Gender is
-            // such a feature -- Spanish's noun is feminine because its
-            // determiner says so, and English has no such category to write --
-            // while a number, or a demonstrative's `PronType`, is what the word
-            // itself says and crosses every hop. The test is the source's
-            // agreement, not a list of names: a feature agreement never touched
-            // is the word's, whatever it is called.
             // A feature the target grammaticalises crosses; one it does not is
             // lost, and the loss is recorded. Japanese marks no `Number` and no
             // `Gender` on any word, so a chain Spanish into Japanese into French
             // cannot carry them: the middle language has no form that differs by
             // them, and a later hop that found them still on the word would be
             // believing in information the chain had already spent.
+            //
+            // What a profile declares is what it can *generate*; a lexicon also
+            // says what it *has*. A form a lexicon records must not be dropped
+            // because the profile has no rule to make another one: Swahili has
+            // no productive noun-class rule and can still list a plural.
             let keeps = |name: &uast_core::FeatureName| {
                 target_influenced.contains(name)
                     || target.case.iter().any(|(_, feature)| &feature.name == name)
                     || target.inflects.contains(name)
+                    || word
+                        .lemma
+                        .as_ref()
+                        .is_some_and(|lemma| lexicon_records(&self.lexicon, to, lemma, name))
             };
             let mut lost: Vec<uast_core::FeatureName> = word
                 .features
@@ -300,12 +305,44 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<crate::Realized, LanguageError> {
-        let translated = self.translate(analysis, from, to)?;
+        // The catalog is the lexicon the target can write from, so the hop may
+        // use it: a form the target lists crosses even where its profile has no
+        // rule to make another.
+        let translated = self
+            .clone()
+            .with_lexicon(catalog)
+            .translate(analysis, from, to)?;
         let profile = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
                 "no profile was given for {to}, so it cannot be written"
             ))
         })?;
+
         Realizer::new(catalog).realize(&translated, to, profile)
     }
+}
+
+/// Whether `language`'s lexicon records a form of `word` that carries `name`.
+///
+/// A profile says which forms a language can *make*; a lexicon says which forms
+/// it *has*. Swahili has no productive noun-class rule and can still list a
+/// plural, and Spanish's `el` has no `PronType` in any form it records. Asking
+/// the entry is how a hop tells the two apart without asking the profile to
+/// describe a rule it does not have.
+fn lexicon_records(
+    lexicon: &[uast_core::Lexeme],
+    language: &LanguageTag,
+    lemma: &str,
+    name: &uast_core::FeatureName,
+) -> bool {
+    lexicon
+        .iter()
+        .filter(|entry| &entry.language == language && entry.headword == lemma)
+        .any(|entry| {
+            entry
+                .inflections
+                .iter()
+                .flat_map(|inflection| inflection.features.iter())
+                .any(|feature| &feature.name == name)
+        })
 }

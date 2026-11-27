@@ -29,10 +29,15 @@
 //! -- [`Translation`], from `uast-core` -- rather than against a notion of
 //! "translated" invented here, and every hop is then written in its target.
 
-use uast_core::{DependencyAnalysis, LanguageTag, Translation};
+use uast_core::{DependencyAnalysis, LanguageTag, Translation, UPos};
 use uast_natural_language::{
     Catalog, Chunker, JapaneseMorphology, LanguageProfile, Realizer, Translator,
 };
+
+/// Any language tag, for a test that names one without a profile.
+fn tag(code: &str) -> LanguageTag {
+    code.parse().expect("a language tag")
+}
 
 /// A language and what the workspace says about it: the tag, its profile, and
 /// the seed lexicon that gives it words.
@@ -226,16 +231,15 @@ const PHRASES: &[(&str, &str, &str, &str)] = &[
 ///
 /// The correspondence is one source word to one target word, in order: these
 /// hops substitute lemmas and never fuse or split a word.
+///
+/// The hop is the recorded one, so every pair in the matrix also says what it
+/// lost: a pair whose target cannot say a feature the source had reports it,
+/// and the contract is checked against the tree the hop actually produced.
 fn hop(from: &Language, to: &Language) -> Translation {
     let source = tree(from);
-    let translator = translator(from, to);
-    let analysis = translator
-        .translate(&source, &from.tag, &to.tag)
-        .unwrap_or_else(|error| panic!("{} into {}: {error}", from.tag, to.tag));
-    let origins: Vec<Option<usize>> = (0..analysis.words.len())
-        .map(|at| (at < source.words.len()).then_some(at))
-        .collect();
-    Translation::new(&source, &from.tag, &to.tag, analysis, origins)
+    let translator = translator(from, to).with_lexicon(&to.catalog);
+    translator
+        .translate_recorded(&source, &from.tag, &to.tag)
         .unwrap_or_else(|error| panic!("{} into {}: {error}", from.tag, to.tag))
 }
 
@@ -309,6 +313,17 @@ fn every_supported_language_is_a_source_and_a_target() {
         translation
             .keeps(&tree(&language(from)))
             .unwrap_or_else(|error| panic!("{from} into {to}: {error}"));
+        // And it says what it could not carry: every loss names this hop's two
+        // languages, and no loss names a language the hop did not use. A loss
+        // list that named the wrong language would be worse than none.
+        for loss in &translation.losses {
+            assert_eq!(
+                &loss.language, &translation.to,
+                "{from} into {to} reports a loss in {}",
+                loss.language
+            );
+            assert!(loss.words > 0, "{from} into {to}: a loss with no words");
+        }
         seen.push(from);
         seen.push(to);
     }
@@ -494,6 +509,76 @@ fn a_chain_through_a_language_that_cannot_say_a_feature_loses_it() {
         "nothing was left to lose: {:?}",
         through_french.losses
     );
+}
+
+#[test]
+fn a_form_the_target_lexicon_records_crosses_even_with_no_rule_to_make_it() {
+    // A profile says which forms a language can *make*; a lexicon says which it
+    // *has*. Swahili has no productive noun-class rule, and a treebank can
+    // still record a plural for it. A hop that asked only the profile would
+    // lose a plural the target could have written, so a lexicon given to the
+    // translator is asked too.
+    let mut swahili = Catalog::seed_swahili();
+    swahili.lexicon.push(uast_core::Lexeme {
+        headword: "nyumba".to_string(),
+        language: tag("sw"),
+        upos: Some(UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "nyumba".to_string(),
+            features: vec!["Number=Plur".parse().expect("a feature")],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    let translator = Translator::new()
+        .with_lexicon(&swahili)
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .in_profile(&tag("sw"), LanguageProfile::swahili())
+        .say(&tag("en"), &tag("sw"), "house", "nyumba");
+    let source =
+        DependencyAnalysis::from_conllu("1\thouses\thouse\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let translation = translator
+        .translate_recorded(&source, &tag("en"), &tag("sw"))
+        .expect("English into Swahili");
+    assert!(
+        translation.analysis.words[0]
+            .features
+            .iter()
+            .any(|feature| feature.to_string() == "Number=Plur"),
+        "the recorded plural crosses: {:?}",
+        translation.analysis.words[0].features
+    );
+    assert!(
+        translation.losses.is_empty(),
+        "nothing was lost: {:?}",
+        translation.losses
+    );
+}
+
+#[test]
+fn a_feature_neither_the_profile_nor_the_lexicon_has_is_lost() {
+    // The other side of the same rule: Japanese's lexicon records no number
+    // either, so a Spanish plural is lost there even when a lexicon is given.
+    let translator = Translator::new()
+        .with_lexicon(&Catalog::seed_japanese())
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .say(&tag("es"), &tag("ja"), "casa", "家");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translation = translator
+        .translate_recorded(&source, &tag("es"), &tag("ja"))
+        .expect("Spanish into Japanese");
+    let lost: Vec<&str> = translation
+        .losses
+        .iter()
+        .map(|loss| loss.feature.as_str())
+        .collect();
+    assert!(lost.contains(&"Number"), "{:?}", translation.losses);
+    assert!(lost.contains(&"Gender"), "{:?}", translation.losses);
 }
 
 #[test]
