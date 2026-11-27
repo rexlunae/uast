@@ -111,7 +111,12 @@ rather than a constant of the reader or the writer:
 `NumberFormat` and `Number` carry a number across a hop by its value and not
 its spelling: `3775.56` is `3775,56` in Spanish, and the source's value comes
 back exactly. `Translator::translate` makes that hop over trees, so a chain of
-hops -- Japanese into Spanish, Spanish into English -- is trees all the way.
+hops -- Japanese into Spanish, Spanish into English -- is trees all the way. It
+takes a profile for the source as well as the target, because the source's
+numbers and the features its agreement introduced can only be read if it is
+named; a feature the target leaves behind is one the source's agreement put on
+a word and the target does not assign, such as a Spanish noun's gender in
+English, while a number -- the word's own -- crosses every hop.
 
 ## What the discourse tree holds
 

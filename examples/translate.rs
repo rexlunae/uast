@@ -78,10 +78,12 @@ fn tag(language: &str) -> LanguageTag {
 
 /// The sentence's words as an analysis every word but the first hangs from:
 /// the shape the translator takes in, its work being on the words rather than
-/// on the clause.
+/// on the clause. The full stop is a word of the sentence like any other, so
+/// it crosses the hop with them and is written at the end.
 fn sentence(source: &str, tree: &Tree) -> DependencyAnalysis {
-    let (words, _) = words_and_stop(tree, source);
+    let (words, stop) = words_and_stop(tree, source);
     let mut block = String::new();
+    let count = words.len() + usize::from(stop.is_some());
     for (index, form) in words.iter().enumerate() {
         let (head, relation) = if index == 0 { (0, "root") } else { (1, "dep") };
         block.push_str(&format!(
@@ -89,6 +91,9 @@ fn sentence(source: &str, tree: &Tree) -> DependencyAnalysis {
             index + 1,
             form.to_lowercase()
         ));
+    }
+    if let Some(stop) = stop {
+        block.push_str(&format!("{count}\t{stop}\t_\tPUNCT\t_\t_\t1\tdep\t_\t_\n"));
     }
     DependencyAnalysis::from_conllu(&block).expect("a sentence of one word or more")
 }

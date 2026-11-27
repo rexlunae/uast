@@ -901,8 +901,9 @@ impl<'a> Chunker<'a> {
                     .and_then(|(_, marker)| phrase_role(marker))
             })
             .collect();
-        // A phrase a particle names keeps that name; the others are placed by
-        // their order among the phrases a particle does not name.
+        // A phrase a particle names keeps that name, and it claims it before
+        // any phrase is placed by position: in 富士山は…静岡県が… the が gives
+        // 静岡県 the subject, and the topic falls back to a role still free.
         let mut by_place: Vec<UniversalRelation> = vec![UniversalRelation::Nsubj; phrases.len()];
         let mut unplaced = 0;
         for (index, role) in by_place.iter_mut().enumerate() {
@@ -919,16 +920,21 @@ impl<'a> Chunker<'a> {
                 }
             };
         }
-        let mut taken: Vec<UniversalRelation> = Vec::new();
+        // A named role is spoken for before any phrase is placed, so an
+        // unmarked phrase that would take it by position falls back along a
+        // fixed list -- subject, dative, place, object -- one step per entry.
+        // An object is the one role a clause may hold twice (「…を…を」 is a
+        // clause a reader must still read), and the walk reaches it in three
+        // steps, so it is bounded.
+        let mut taken: Vec<UniversalRelation> = named.iter().flatten().copied().collect();
         for (index, phrase) in phrases.iter().enumerate() {
-            // A role already taken falls back along a fixed list -- subject,
-            // dative, place, object -- for at most one step per entry, and an
-            // object is the one role a clause may hold twice (「…を…を」 is a
-            // clause a reader must still read). The walk is therefore bounded:
-            // it reaches `Obj` after three steps and stops there.
             let mut role = by_place[index];
             let mut steps = 0;
-            while role != UniversalRelation::Obj && taken.contains(&role) && steps < 3 {
+            while named[index].is_none()
+                && role != UniversalRelation::Obj
+                && taken.contains(&role)
+                && steps < 3
+            {
                 role = match role {
                     UniversalRelation::Nsubj => UniversalRelation::Iobj,
                     UniversalRelation::Iobj => UniversalRelation::Obl,

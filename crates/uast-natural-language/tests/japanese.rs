@@ -433,6 +433,83 @@ fn a_number_carries_its_localized_spelling_and_no_lemma() {
 }
 
 #[test]
+fn a_plural_survives_a_hop_through_a_language_with_no_agreement() {
+    // Spanish marks words as plural; Japanese marks nothing. The plural is the
+    // word's own, not its language's agreement, so it crosses the hop and the
+    // hop after it can still write the noun plural.
+    let translator = Translator::new()
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .say(&tag("es"), &tag("ja"), "casa", "ie")
+        .say(&tag("ja"), &tag("en"), "ie", "house");
+    // A plural noun whose adjective agrees with it: number is the noun's own,
+    // gender is the source's agreement.
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t2\tnsubj\t_\t_\n\
+         2\tblancas\tblanco\tADJ\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let through_japanese = translator
+        .translate(&source, &tag("es"), &tag("ja"))
+        .expect("the first hop");
+    let features: Vec<String> = through_japanese.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(
+        features.contains(&"Number=Plur".to_string()),
+        "{features:?}"
+    );
+    // Gender is Spanish's agreement, and Japanese assigns none: it does not cross.
+    assert!(
+        !features.iter().any(|f| f.starts_with("Gender=")),
+        "{features:?}"
+    );
+
+    let english = translator
+        .translate(&through_japanese, &tag("ja"), &tag("en"))
+        .expect("the second hop");
+    assert_eq!(english.words[0].lemma.as_deref(), Some("house"));
+    let features: Vec<String> = english.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(
+        features.contains(&"Number=Plur".to_string()),
+        "{features:?}"
+    );
+}
+
+#[test]
+fn a_marked_subject_outranks_a_topic_and_keeps_its_role() {
+    // が names the subject, so it holds that role even though the topic
+    // 富士山は comes first: the topic falls back, and the に-marked phrase is
+    // not displaced.
+    let analysis = read("富士山は静岡県が日本にある。").expect("it reads");
+    assert_eq!(
+        word(&analysis, "静岡県").1,
+        UniversalRelation::Nsubj.to_string()
+    );
+    assert_eq!(
+        word(&analysis, "が"),
+        ("が".into(), "case".into(), Some("静岡県".into()))
+    );
+    assert_eq!(
+        word(&analysis, "に"),
+        ("に".into(), "case".into(), Some("日本".into()))
+    );
+    // The topic is still the topic, and is not a second subject.
+    assert_eq!(
+        word(&analysis, "は"),
+        ("は".into(), "discourse".into(), Some("富士山".into()))
+    );
+    analysis.check().expect("a tree");
+}
+
+#[test]
 fn a_lexicon_is_a_file_the_crate_opens() {
     // What `examples/build_lexicon` writes, this crate reads: a catalog goes
     // to JSON and comes back with its languages and its words.
