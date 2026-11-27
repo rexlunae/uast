@@ -397,6 +397,104 @@ impl Catalog {
         }
     }
 
+    /// The Indonesian seed, for one sentence: Kucing tidur, *the cat sleeps*.
+    ///
+    /// Every word of it is a word Indonesian writes by itself, and every one is
+    /// in the lexicon the reader asks: *kucing* a cat, and *tidur* to sleep, the
+    /// same form whichever subject it is said of, since Indonesian inflects no
+    /// verb. Nothing is glued: *rumah-rumah* would be, as reduplication is, and
+    /// so would a verb with its *me-* or *ber-* prefix; neither belongs in a
+    /// sentence this seed has to split.
+    ///
+    /// Two words a learner would expect are missing on purpose.
+    ///
+    /// *itu*, the demonstrative *that*, stands after its noun in Indonesian --
+    /// *kucing itu*, that cat -- and the crate's reader reads a noun phrase as
+    /// the things before its noun, a det included, and never looks past the noun
+    /// for one. A clause that opened with *kucing itu* is refused, naming *itu*
+    /// where a verb belongs; so the seed is a clause without a determiner, and
+    /// the demonstrative waits for a reader that can read one after its noun.
+    ///
+    /// *yang*, the relative marker, is not a relative pronoun: see
+    /// `LanguageProfile::indonesian`.
+    ///
+    /// The full stop is written ., as Indonesian writes it, and is punctuation
+    /// rather than a word.
+    ///
+    /// ```text
+    /// Kucing tidur.   The cat sleeps.
+    /// ```
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let indonesian = Catalog::seed_indonesian();
+    /// assert!(indonesian.lexicon.iter().any(|entry| entry.headword == "kucing"));
+    /// ```
+    pub fn seed_indonesian() -> Self {
+        let id = "id";
+        Self {
+            languages: vec![language_record(id).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(id, UPos::Noun, "kucing", &[("kucing", &[])]),
+                // *tidur* is one word for every subject and every tense, which
+                // is what an entry with no features says: the form is the
+                // headword.
+                intransitive(entry_in(id, UPos::Verb, "tidur", &[("tidur", &[])])),
+            ],
+        }
+    }
+
+    /// The Swahili seed, for one sentence: Mimi ninasoma kitabu, *I read a
+    /// book*.
+    ///
+    /// It is written the way Swahili writes it, with no morpheme taken off and
+    /// none added. *Mimi* is the free pronoun *I*, written where a clause may
+    /// also leave it out; *ninasoma* is one word holding the subject prefix ni-
+    /// (*I*), the present tense -na- and the stem -soma (*read*); *kitabu* is
+    /// *book*, of noun class 7. The reader asks the lexicon for each word as the
+    /// text writes it, and the verb is one word, so it is one entry -- the
+    /// prefix inside it is not something the reader has to split, and this
+    /// crate could not split it: nothing here takes a prefix off a word.
+    ///
+    /// The form is listed with `Tense=Pres` because *ninasoma* is the present,
+    /// as *nilisoma* is the past and *nitasoma* the future; the feature says
+    /// which of a paradigm the one form here belongs to, and `inflects` being
+    /// empty for Swahili means the realizer writes the headword whatever is
+    /// asked of it. It is one form because the prefix is part of it: a paradigm
+    /// of *soma* with *ninasoma* and *anasoma* would be written by no rule this
+    /// crate has.
+    ///
+    /// ```text
+    /// Mimi ninasoma kitabu.   I read a book.
+    /// ```
+    ///
+    /// The full stop is written ., as Swahili writes it, and is punctuation
+    /// rather than a word.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let swahili = Catalog::seed_swahili();
+    /// assert!(swahili.lexicon.iter().any(|entry| entry.headword == "kitabu"));
+    /// ```
+    pub fn seed_swahili() -> Self {
+        let sw = "sw";
+        Self {
+            languages: vec![language_record(sw).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(sw, UPos::Pron, "Mimi", &[("Mimi", &[])]),
+                transitive(entry_in(
+                    sw,
+                    UPos::Verb,
+                    "ninasoma",
+                    &[("ninasoma", &["Tense=Pres"])],
+                )),
+                entry_in(sw, UPos::Noun, "kitabu", &[("kitabu", &[])]),
+            ],
+        }
+    }
+
     /// The Korean seed, for one sentence: 아이가 책을 읽는다, *the child reads
     /// the book*, as the reader and the realizer meet it before the josa is
     /// joined back to its noun.

@@ -428,6 +428,88 @@ impl LanguageProfile {
         }
     }
 
+    /// Indonesian: a clause read subject first, as an English one is, with
+    /// adjectives after their noun and nothing inflected at all -- no tense, no
+    /// case, no gender, no number on the verb and no plural on the noun; no
+    /// article and no copula in an adjectival predicate; written with spaces, in
+    /// a script with letter case.
+    ///
+    /// Indonesian is the least the crate is asked to state. Its clause is the
+    /// same shape as English's -- the phrase before the verb is the subject, the
+    /// phrase after it the object -- and no word carries anything that says
+    /// otherwise, so the English reader and the English table serve it without a
+    /// second mechanism. What it shares with Chinese and Korean is what it does
+    /// not write, and each of those facts is a field left empty:
+    ///
+    /// - **no inflection.** A verb does not agree with its subject (*saya tidur*
+    ///   I sleep, *dia tidur* he sleeps), a noun does not mark its plural, an
+    ///   adjective does not agree with its noun, and no word has case. So
+    ///   `agreement`, `suffixes`, `case` and `inflects` are all empty and a word
+    ///   is written as its headword. Plurality is reduplication -- *buku* a book,
+    ///   *buku-buku* books -- which is not a suffix: it repeats the whole word
+    ///   rather than adding letters to it, and a `SuffixRule` can neither write
+    ///   the hyphen nor know where the base ends. That belongs in the morphology
+    ///   layer, and until it is there a plural noun is a second entry;
+    /// - **no article and no copula.** Indonesian writes neither *the* nor *is*
+    ///   for a predicate that is an adjective or a noun: *Rumah itu besar*, that
+    ///   house is big, has two words where English has four. So there is nothing
+    ///   to list as a determiner and no entry of the relation `cop` to place;
+    ///   the demonstrative *itu* is a determiner in a UD tree and stands after
+    ///   its noun, which the crate's reader does not look for -- it reads what
+    ///   precedes a noun and then stops at the noun -- so a clause that opens
+    ///   *kucing itu* is not read yet, and the seed writes *kucing* alone;
+    /// - **no relative pronoun.** A relative clause is introduced by *yang*,
+    ///   which is the same word the dictionary gives for *that* -- but it is not
+    ///   a pronoun the way English's *that* is, and a reader that took it for
+    ///   one would have to invent the role it stands for. `relatives` is
+    ///   therefore empty, as it is in Chinese.
+    ///
+    /// A subject is stated. Indonesian drops one in conversation -- *sudah makan*
+    /// is *has eaten* with nothing before it -- but it marks nothing on the verb
+    /// the dropped subject could be recovered from, so nothing in the text tells
+    /// a reader that the clause was meant to have one. `null_subject` is
+    /// `Never`, which is what the crate's reader needs: a clause it cannot find a
+    /// subject for is refused and named, rather than read as a clause that meant
+    /// to have none.
+    ///
+    /// Numbers are written the way Indonesian writes them and the way Spanish and
+    /// German write them: a comma before the fraction, a point between groups of
+    /// three (*1.000,50* for one thousand and a half).
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile, NullSubject};
+    ///
+    /// let indonesian = LanguageProfile::indonesian();
+    /// assert_eq!(indonesian.clause_order, ClauseOrder::SubjectFirst);
+    /// assert!(indonesian.inflects.is_empty());
+    /// assert_eq!(indonesian.null_subject, NullSubject::Never);
+    /// ```
+    pub fn indonesian() -> Self {
+        // English's table, except for the adjective: Indonesian writes it after
+        // its noun, as Spanish does -- *rumah besar*, a big house.
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            // Nothing agrees with anything, because nothing inflects.
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // *yang* is not a relative pronoun: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
+            inflects: Vec::new(),
+        }
+    }
+
     /// Korean: every dependent before its head, so the verb lands last; no
     /// agreement and no articles; a clause's roles marked by particles after
     /// the phrase rather than by the phrase's place; a subject a clause may
@@ -530,6 +612,85 @@ impl LanguageProfile {
                 spacing: Spacing::Space,
                 cased: false,
             },
+            numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+        }
+    }
+
+    /// Swahili: a clause read subject first, as an English one is, with
+    /// adjectives after their noun and a verb that is one word carrying what
+    /// agrees with it; no case, no particles, no relative pronoun; written with
+    /// spaces, in a script with letter case.
+    ///
+    /// Swahili is the case where the crate's two shapes of morphology both fall
+    /// short, and the profile says so rather than pretending one of them fits.
+    /// A Swahili verb carries its subject as a prefix and its object, when it
+    /// names one, as a second: *ni-na-soma kitabu* is *I read a book*, *a-na-soma
+    /// kitabu* is *he reads a book*, and *a-li-ki-soma* is *he read it*. The
+    /// agreement runs across a prefix, the tense, and the stem, and which prefix
+    /// a noun takes is decided by the noun class it belongs to -- ki- for
+    /// *kitabu*, vi- for *vitabu*, wa- for people. So:
+    ///
+    /// - **no agreement is stated.** `Agreement` copies a feature from a word to
+    ///   a head and a `SuffixRule` adds letters at the end; neither can write a
+    ///   prefix, and neither can look up a noun class. `agreement`, `suffixes`
+    ///   and `inflects` are empty, and a verb is written as its headword -- the
+    ///   one form the sentence needs, which is what the seed lists. A language
+    ///   whose paradigms are written out is still written correctly by a
+    ///   lexicon: a feature absent from `inflects` writes the headword, and an
+    ///   inflection entry writes the form it lists. Prefix agreement and noun
+    ///   classes have no place in this record yet, and this is the profile that
+    ///   needs one;
+    /// - **no subject is required.** Because the verb carries the subject, a
+    ///   clause can write it or leave it out: *ni-na-soma kitabu* and
+    ///   *mi-mi ni-na-soma kitabu* say the same thing. Only the second can be
+    ///   read, since this crate takes a prefix off no verb and so cannot know
+    ///   which subject a bare verb names; `null_subject` is `Always`, which is
+    ///   what the reader uses to accept a clause whose first word is its verb.
+    ///   The agreement itself is inside the verb's one word, where the ledger of
+    ///   words does not see it;
+    /// - **no relative pronoun.** A relative clause is built with *amba-* and a
+    ///   relative marker that agrees with the noun -- *kitabu amba-cho ni-ki-soma*,
+    ///   the book that I read -- which is a prefix on a word, with the marker's
+    ///   shape decided by the noun's class. There is no word to list in
+    ///   `relatives`;
+    /// - **no case and no particle.** Swahili marks no case on a noun and uses
+    ///   no postposition of the kind Japanese and Korean write; the object's
+    ///   place after the verb and the object prefix on it say what it is. So
+    ///   `case` is empty and `case_marking` is `None`.
+    ///
+    /// Numbers are written as they are in English: a point before the fraction,
+    /// a comma between groups of three.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile, NullSubject};
+    ///
+    /// let swahili = LanguageProfile::swahili();
+    /// assert_eq!(swahili.clause_order, ClauseOrder::SubjectFirst);
+    /// assert_eq!(swahili.null_subject, NullSubject::Always);
+    /// assert!(swahili.agreement.marked.is_empty());
+    /// ```
+    pub fn swahili() -> Self {
+        // English's table, except for the adjective, which Swahili writes after
+        // its noun: *kitabu kizuri*, a good book.
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            // Noun-class and subject-prefix agreement: see the doc comment.
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // *amba-* plus a relative marker: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
         }
