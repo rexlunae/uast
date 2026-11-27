@@ -1,4 +1,6 @@
-use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span};
+use uast_core::{
+    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span, UniversalRelation,
+};
 
 mod edge;
 
@@ -163,8 +165,14 @@ impl<'a> Realizer<'a> {
         at: usize,
     ) -> Result<String, LanguageError> {
         let word = &analysis.words[at];
+        // A word that carries its own form needs no paradigm: punctuation is
+        // written as it stands in every language -- a full stop is its own form
+        // whether the tree gave it a lemma or not -- and so is anything else
+        // with no lemma.
+        if word.relation.relation == UniversalRelation::Punct || word.lemma.is_none() {
+            return Ok(word.form.clone());
+        }
         let Some(lemma) = &word.lemma else {
-            // Punctuation and other uninflected words carry their own form.
             return Ok(word.form.clone());
         };
 

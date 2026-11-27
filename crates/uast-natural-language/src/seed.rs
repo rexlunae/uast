@@ -396,6 +396,69 @@ impl Catalog {
             ],
         }
     }
+
+    /// The Korean seed, for one sentence: 아이가 책을 읽는다, *the child reads
+    /// the book*, as the reader and the realizer meet it before the josa is
+    /// joined back to its noun.
+    ///
+    /// Korean writes the particle a noun takes against the noun -- 아이 + 가 is
+    /// 아이가, 책 + 을 is 책을 -- but the space that separates Korean words
+    /// separates phrases, not morphemes, and nothing in the text tells a reader
+    /// that ends a noun from the particle that follows it: 가 is a particle in
+    /// 아이가 and a syllable in 가방 (*bag*), and 아가방 is not what 가방 is.
+    /// This crate reads a token as one word, splits no morpheme off a spaced
+    /// token, and its one morphological layer is Japanese's, whose lattice
+    /// joins an unspaced run and does not split one. So the seed writes the
+    /// sentence with each josa a word after its noun, which is where Korean
+    /// writes it and the one place this crate's reader looks for it: 아이 가 책
+    /// 을 읽는다. A reader that wrote the sentence as Korean spells it would
+    /// need a Korean layer that split the josa off, and there is none here.
+    ///
+    /// Each particle is in the shape its noun takes, which the noun's last
+    /// syllable decides: 아이 ends in 아, an open syllable with no final
+    /// consonant, and takes 가; 책 ends in a closed syllable, with the final
+    /// consonant ㄱ, and takes 을.
+    ///
+    /// ```text
+    /// 아이 가 책 을 읽는다.   The child reads the book.
+    /// ```
+    ///
+    /// The verb is 읽는다, *reads*: the stem 읽- and -는다, the ending a verb
+    /// opens its plain present with in a written declarative, listed as a form
+    /// of the headword 읽다. The full stop is written ., as Korean writes it,
+    /// and is punctuation rather than a word.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let korean = Catalog::seed_korean();
+    /// assert!(korean.lexicon.iter().any(|entry| entry.headword == "읽다"));
+    /// ```
+    pub fn seed_korean() -> Self {
+        let ko = "ko";
+        Self {
+            languages: vec![language_record(ko).expect("a recorded language")],
+            lexicon: vec![
+                // The clause as the reader and the realizer meet it: a noun and
+                // its josa are two words with the josa after its noun, which is
+                // where Korean writes it. The two are set apart by a space so
+                // that the spaced reader sees them; see the doc comment.
+                entry_in(ko, UPos::Noun, "아이", &[("아이", &[])]),
+                entry_in(ko, UPos::Noun, "책", &[("책", &[])]),
+                entry_in(ko, UPos::Adp, "가", &[("가", &[])]),
+                entry_in(ko, UPos::Adp, "을", &[("을", &[])]),
+                // 읽는다 is the plain present, so the form says what it is: a
+                // form with no features would be the citation form, and the
+                // realizer would write 읽다 for a sentence that says 읽는다.
+                transitive(entry_in(
+                    ko,
+                    UPos::Verb,
+                    "읽다",
+                    &[("읽는다", &["Tense=Pres"])],
+                )),
+            ],
+        }
+    }
 }
 
 #[cfg(test)]

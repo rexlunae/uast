@@ -427,6 +427,113 @@ impl LanguageProfile {
             inflects: Vec::new(),
         }
     }
+
+    /// Korean: every dependent before its head, so the verb lands last; no
+    /// agreement and no articles; a clause's roles marked by particles after
+    /// the phrase rather than by the phrase's place; a subject a clause may
+    /// always leave out; written with spaces between words, in a script that
+    /// has no letter case.
+    ///
+    /// Korean stands between Japanese and Chinese in what it shares. With
+    /// Japanese it shares the particle -- 이/가 the subject, 을/를 the object, 에
+    /// the dative, the phrase before the verb it belongs to -- and the shape of
+    /// its clause, so `clause_order` is `VerbLast` and the table is Japanese's:
+    /// what a reader needs is where each phrase ends, and both languages say so
+    /// with a word after the phrase. With Chinese it shares what it does not
+    /// write: no articles, no agreement, no case on a noun or a verb, and a
+    /// subject no clause needs. It is not Japanese in what the text looks like:
+    /// Korean writes a space between words, so a piece of Korean text is a
+    /// word where a piece of Japanese text is not.
+    ///
+    /// Three facts have nowhere in an order table to be stated, and each of
+    /// them is stated by leaving a field empty:
+    ///
+    /// - **no relative pronoun.** Korean's relative clauses come before the
+    ///   noun they narrow and carry no word that introduces them: 아이가 읽는
+    ///   책, *the book the child reads*, is a clause the reader takes as the
+    ///   noun's modifier whole. There is no counterpart of *that* or *which*, so
+    ///   `relatives` is empty;
+    /// - **no case on a word.** Korean's nouns take no case ending; the case
+    ///   is the particle, which Korean writes as a word of its own after the
+    ///   noun. So `case` is empty -- the realizer asks a noun for no case it
+    ///   cannot write -- and `case_marking` holds the particles that say it;
+    /// - **no inflection, here.** Korean verbs inflect, but the seed's entries
+    ///   are written in the one form its sentence uses, and a verb's endings
+    ///   -- 읽는다, 읽어요, 읽었다 -- are formed across a stem and a word-final
+    ///   ending with the stem's shape deciding the ending's. That is not a
+    ///   suffix rule this crate can apply to an arbitrary headword, and a wrong
+    ///   rule would write a wrong word, so `inflects` is empty and every entry
+    ///   is written as its lexicon lists it. A language whose verb paradigms are
+    ///   written out inflects, and this profile still says so: a feature absent
+    ///   from `inflects` writes the headword, and a paradigm entry writes the
+    ///   form it lists.
+    ///
+    /// Numbers are written as they are in English and in Japanese: a point
+    /// before the fraction, a comma between groups of three. Korean writes
+    /// neither when it writes a number in a maths text, and this record follows
+    /// the shape the crate already has for a script it shares, as Japanese's
+    /// does.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile};
+    ///
+    /// let korean = LanguageProfile::korean();
+    /// assert_eq!(korean.clause_order, ClauseOrder::VerbLast);
+    /// assert!(korean.relatives.is_empty());
+    /// assert!(korean.orthography.separates());
+    /// ```
+    pub fn korean() -> Self {
+        // Japanese's table, because the clause is read the same way: the last
+        // verb or copula is the predicate, and each phrase before it is
+        // followed by the particle that says what it is. A dependent the table
+        // does not name stands after its head here, as a particle stands after
+        // the phrase it marks -- the table is read top to bottom and names the
+        // phrases that go before the predicate.
+        let rules = vec![
+            Rule::after(UniversalRelation::Punct, 1),
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Nummod, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Iobj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Nmod, 5).only(&["Case=Dat"]),
+            Rule::before(UniversalRelation::Nmod, 6),
+            Rule::before(UniversalRelation::Advmod, 7),
+            Rule::before(UniversalRelation::Obl, 7),
+            Rule::before(UniversalRelation::Advcl, 8),
+            Rule::before(UniversalRelation::Aux, 9),
+            Rule::before(UniversalRelation::Compound, 8),
+            Rule::before(UniversalRelation::Cop, 8),
+            // The particle a phrase is marked with stands after it.
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Conj, 0),
+            // A coordinator's particle -- 와, 과 -- follows the noun it joins
+            // rather than preceding it, which is where a word the table does
+            // not name would stand here and the opposite of where Japanese's
+            // coordinating と stands.
+            Rule::after(UniversalRelation::Cc, 0),
+        ];
+        Self {
+            // A word the table does not name stands after its head, as the
+            // particle that marks it does.
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // No relative pronoun: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::korean(),
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+        }
+    }
 }
 
 #[cfg(test)]

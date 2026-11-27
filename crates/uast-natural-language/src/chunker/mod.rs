@@ -90,7 +90,19 @@ impl<'a> Chunker<'a> {
         punctuation.reverse();
 
         let (words, multiword_tokens) = self.words(&tokens, language)?;
-        self.read(words, multiword_tokens, punctuation, language)
+        // The clause shape decides the reader, whatever the language's
+        // segmentation: a verb-final language whose text is already tokenized --
+        // Korean, whose particles are words of their own -- reads its phrases by
+        // the particles that follow them, exactly as Japanese does once its
+        // pieces are words. A subject-first language reads positionally.
+        match ClauseOrder::of(self.profile) {
+            // A verb-final language whose text is already tokenized reads its
+            // phrases by the particles that follow them, exactly as Japanese
+            // does once its pieces are words; a subject-first language reads
+            // positionally.
+            ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language),
+            ClauseOrder::SubjectFirst => self.read(words, multiword_tokens, punctuation, language),
+        }
     }
 
     /// `text` read as `language` with a morphological layer: the pieces are
