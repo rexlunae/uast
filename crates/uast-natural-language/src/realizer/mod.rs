@@ -1,6 +1,9 @@
 use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span};
 
+mod edge;
+
 use crate::{Catalog, LanguageProfile, Orthography, Realized};
+use edge::Edge;
 
 /// Writes a dependency tree out as text: the analysis-to-text direction of
 /// [`DiscourseParser`](crate::DiscourseParser)'s text-to-analysis one.
@@ -17,9 +20,13 @@ use crate::{Catalog, LanguageProfile, Orthography, Realized};
 ///    the profile says: apart and with a capital in a cased script, run
 ///    together and with no capital in one that has none.
 ///
-/// A word the lexicon does not have, or a feature bundle its paradigm does not
-/// carry, is an error naming the word: a realizer that invented a form would
-/// be a translation nobody could check.
+/// A word the lexicon does not have is an error naming the word, and so is a
+/// feature bundle the language inflects for and nothing can write: a realizer
+/// that invented a form would be a translation nobody could check. Two things
+/// are written rather than refused, and both are the language's own statement:
+/// a paradigm that syncretises a case is written without it, and a feature the
+/// language inflects nothing for -- a plural in Japanese -- is written as the
+/// headword the lexicon lists.
 #[derive(Debug, Clone, Copy)]
 pub struct Realizer<'a> {
     catalog: &'a Catalog,
@@ -133,6 +140,21 @@ impl<'a> Realizer<'a> {
 
     /// The form of the word at `at`: its lemma's paradigm, selected by the
     /// word's features and the head's that the language agrees with.
+    ///
+    /// # A known limit: agreement no inflection of the entry expresses
+    ///
+    /// The request is the word's features plus the ones agreement copies. It
+    /// is answered by the lexicon's paradigm, then by the language's suffix
+    /// rules, then, when a case is all that is missing, by the same request
+    /// without its case -- a paradigm may syncretise a case. What is *not* yet
+    /// done is dropping one other agreed feature while keeping the rest: a
+    /// German adjective whose entry records no gender but whose suffix rule
+    /// writes the plural answers with its citation form (`Rot Häuser`) where
+    /// the language writes `Rote Häuser`. Every attempt to add that step either
+    /// changed a form that was already right for German, Spanish and English or
+    /// left this one wrong, so it is left undone and stated here. The words
+    /// that do work -- a paradigm carrying the feature, or a suffix rule writing
+    /// the whole request -- are the ones the tests cover.
     fn form(
         &self,
         analysis: &DependencyAnalysis,
@@ -222,6 +244,19 @@ impl<'a> Realizer<'a> {
         {
             return Ok(form);
         }
+        // A form the lexicon does not list is two different things. Where the
+        // language inflects a word for the feature -- English verbs carry
+        // `VerbForm`, and a gerund the lexicon lacks is a gap in the lexicon --
+        // the realizer says so rather than writing a different form of the
+        // word. Where it inflects for no such feature at all -- a Japanese noun,
+        // which has no plural to spell -- the feature is not this language's to
+        // write and the headword is what it lists.
+        if features
+            .iter()
+            .all(|wanted| !profile.inflects.contains(&wanted.name))
+        {
+            return Ok(lexeme.headword.clone());
+        }
         Err(LanguageError::new(format!(
             "no form of {lemma:?} in {language} for {}: the lexicon does not list one and no rule writes it",
             features
@@ -270,19 +305,6 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
             word.features.push(case.clone());
         }
     }
-}
-
-/// What the last piece written wants beside the next one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Edge {
-    Start,
-    Word,
-    /// An opening bracket or quote: a word after it takes no space.
-    Opener,
-    /// A closing bracket, a comma or a full stop: no space before it, one after.
-    Attached,
-    /// A hyphen or a slash: no space on either side.
-    Connector,
 }
 
 fn write(text: &mut String, piece: &str, previous: Edge, orthography: Orthography) -> Edge {

@@ -15,11 +15,16 @@
 
 use uast_core::{DependencyAnalysis, LanguageBearing, LanguageTag, UniversalRelation};
 use uast_natural_language::{
-    Catalog, Chunker, DiscourseParser, JapaneseMorphology, LanguageProfile, Realizer,
+    Catalog, Chunker, DiscourseParser, JapaneseMorphology, LanguageProfile, Realizer, Translator,
 };
 
 fn japanese() -> LanguageTag {
     "ja".parse().expect("a language tag")
+}
+
+/// Any language tag, for the tests that name one directly.
+fn tag(language: &str) -> LanguageTag {
+    language.parse().expect("a language tag")
 }
 
 /// `text` read as Japanese with the crate's own seed, or the error it stopped
@@ -245,6 +250,91 @@ fn every_seed_detects_a_sentence_made_of_its_own_words() {
 }
 
 #[test]
+fn a_clause_of_more_phrases_than_roles_reads_rather_than_hanging() {
+    // Four unmarked phrases used to leave the role fallback looping on an
+    // object it had already taken. The reader now gives each phrase a role it
+    // can still hold, and an object may repeat.
+    let analysis = read("富士山 は 日本 は 山梨県 は 静岡県 は 山体 だ。").expect("it reads");
+    analysis.check().expect("a tree");
+    let roles: Vec<String> = analysis
+        .words
+        .iter()
+        .filter(|word| word.relation.relation == UniversalRelation::Nsubj)
+        .map(|word| word.form.clone())
+        .collect();
+    assert_eq!(roles, ["富士山"]);
+    assert_eq!(
+        word(&analysis, "静岡県").1,
+        UniversalRelation::Obj.to_string()
+    );
+}
+
+#[test]
+fn a_subject_and_a_place_both_keep_their_particles() {
+    // が names the subject: it ends a phrase rather than gluing one to the
+    // next, so both it and the に are read.
+    let analysis = read("富士山が日本にある。").expect("it reads");
+    assert_eq!(
+        word(&analysis, "が"),
+        ("が".into(), "case".into(), Some("富士山".into()))
+    );
+    assert_eq!(
+        word(&analysis, "に"),
+        ("に".into(), "case".into(), Some("日本".into()))
+    );
+    assert_eq!(round_trip("富士山が日本にある。"), "富士山が日本にある。");
+    // The particles license the order: the same predication, other way round.
+    let reordered = read("日本に富士山がある。").expect("it reads");
+    assert_eq!(
+        word(&reordered, "富士山").1,
+        UniversalRelation::Nsubj.to_string()
+    );
+}
+
+#[test]
+fn a_listed_compound_keeps_its_last_character() {
+    // 山体 is a compound the lexicon lists whole. Reading it as 山 + 体 would
+    // give the lemma 山 and write 山だ。 back.
+    let analysis = read("山体だ。").expect("it reads");
+    let subject = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "山体")
+        .expect("the nominal");
+    assert_eq!(subject.lemma.as_deref(), Some("山体"));
+    assert_eq!(round_trip("山体だ。"), "山体だ。");
+}
+
+#[test]
+fn english_coordination_still_reads_its_preposition() {
+    // "on" after "and the cat" belongs to the next phrase: the particle
+    // handling is for a language that marks with particles and must not take
+    // an English preposition for one.
+    use uast_natural_language::LanguageProfile;
+    let catalog = Catalog::seed_english();
+    let profile = LanguageProfile::english();
+    let text = "The cat saw the dog and the cat on the mat.";
+    let analysis = Chunker::new(&catalog, &profile)
+        .analyse(text, &"en".parse().expect("a tag"))
+        .expect("it reads");
+    let on = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "on")
+        .expect("the preposition");
+    // The preposition belongs to the phrase it introduces, and that phrase is
+    // read: "the mat" is a place, and the clause came back at all.
+    assert!(matches!(on.relation.to_string().as_str(), "case" | "obl"));
+    let mat = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "mat")
+        .expect("the place");
+    assert_eq!(mat.relation.to_string(), "obl");
+    assert_eq!(mat.head, on.head.map(|_| analysis.root().expect("a root")));
+}
+
+#[test]
 fn a_lexicon_of_dialects_names_each_language_once() {
     // Entries may carry a dialect (`en-GB`), and a language is named by the
     // first of its records, not once per dialect.
@@ -277,6 +367,447 @@ fn a_particle_marked_phrase_is_read_at_its_characters() {
     assert_eq!(catalog.words_in("富士山は", &ja), Some(2));
     assert_eq!(catalog.words_in("山体", &ja), Some(1));
     assert_eq!(catalog.words_in("ふじさん", &ja), None);
+}
+
+#[test]
+fn a_hop_with_no_source_profile_refuses_rather_than_guessing() {
+    // Spanish `12,50` read as English would be `1250`: a value the source never
+    // said. Without a source profile the hop says so.
+    let translator = Translator::new().in_profile(&tag("en"), LanguageProfile::english());
+    let source = DependencyAnalysis::from_conllu("1\t12,50\t12,50\tNUM\t_\t_\t0\troot\t_\t_\n")
+        .expect("an analysis");
+    let error = translator
+        .translate(&source, &tag("es"), &tag("en"))
+        .expect_err("a hop with no source profile");
+    assert!(error.to_string().contains("no profile"), "{error}");
+}
+
+#[test]
+fn a_word_loses_the_features_its_target_cannot_write() {
+    // `casa` is feminine in Spanish; English has no gender to write, so the
+    // feature must not reach its lexicon, which would refuse the word.
+    let translator = Translator::new()
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .say(&tag("es"), &tag("en"), "casa", "house");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasa\tcasa\tNOUN\t_\tGender=Fem|Number=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let english = translator
+        .translate(&source, &tag("es"), &tag("en"))
+        .expect("the hop");
+    let word = &english.words[0];
+    assert_eq!(word.lemma.as_deref(), Some("house"));
+    assert!(
+        !word
+            .features
+            .iter()
+            .any(|feature| feature.name.as_str() == "Gender"),
+        "{:?}",
+        word.features
+            .iter()
+            .map(|f| f.to_string())
+            .collect::<Vec<_>>()
+    );
+    let written = translator
+        .realize(&Catalog::seed_english(), &source, &tag("es"), &tag("en"))
+        .expect("it writes");
+    assert_eq!(written.text, "House");
+}
+
+#[test]
+fn a_number_carries_its_localized_spelling_and_no_lemma() {
+    // A numeral's lemma would take the realizer back to the source's spelling,
+    // so the hop writes the target's and leaves no lemma to look up.
+    let translator = Translator::new()
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .in_profile(&tag("es"), LanguageProfile::spanish());
+    let source = DependencyAnalysis::from_conllu("1\t3775.56\t3775.56\tNUM\t_\t_\t0\troot\t_\t_\n")
+        .expect("an analysis");
+    let spanish = translator
+        .translate(&source, &tag("ja"), &tag("es"))
+        .expect("the hop");
+    assert_eq!(spanish.words[0].form, "3775,56");
+    assert_eq!(spanish.words[0].lemma, None);
+}
+
+#[test]
+fn a_plural_survives_a_hop_through_a_language_with_no_agreement() {
+    // Spanish marks words as plural; Japanese marks nothing. The plural is the
+    // word's own, not its language's agreement, so it crosses the hop and the
+    // hop after it can still write the noun plural.
+    let translator = Translator::new()
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .say(&tag("es"), &tag("ja"), "casa", "ie")
+        .say(&tag("ja"), &tag("en"), "ie", "house");
+    // A plural noun whose adjective agrees with it: number is the noun's own,
+    // gender is the source's agreement.
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t2\tnsubj\t_\t_\n\
+         2\tblancas\tblanco\tADJ\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let through_japanese = translator
+        .translate(&source, &tag("es"), &tag("ja"))
+        .expect("the first hop");
+    let features: Vec<String> = through_japanese.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(
+        features.contains(&"Number=Plur".to_string()),
+        "{features:?}"
+    );
+    // Gender is Spanish's agreement, and Japanese assigns none: it does not cross.
+    assert!(
+        !features.iter().any(|f| f.starts_with("Gender=")),
+        "{features:?}"
+    );
+
+    let english = translator
+        .translate(&through_japanese, &tag("ja"), &tag("en"))
+        .expect("the second hop");
+    assert_eq!(english.words[0].lemma.as_deref(), Some("house"));
+    let features: Vec<String> = english.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(
+        features.contains(&"Number=Plur".to_string()),
+        "{features:?}"
+    );
+}
+
+#[test]
+fn a_marked_subject_outranks_a_topic_and_keeps_its_role() {
+    // が names the subject, so it holds that role even though the topic
+    // 富士山は comes first: the topic falls back, and the に-marked phrase is
+    // not displaced.
+    let analysis = read("富士山は静岡県が日本にある。").expect("it reads");
+    assert_eq!(
+        word(&analysis, "静岡県").1,
+        UniversalRelation::Nsubj.to_string()
+    );
+    assert_eq!(
+        word(&analysis, "が"),
+        ("が".into(), "case".into(), Some("静岡県".into()))
+    );
+    assert_eq!(
+        word(&analysis, "に"),
+        ("に".into(), "case".into(), Some("日本".into()))
+    );
+    // The topic is still the topic, and is not a second subject.
+    assert_eq!(
+        word(&analysis, "は"),
+        ("は".into(), "discourse".into(), Some("富士山".into()))
+    );
+    analysis.check().expect("a tree");
+}
+
+#[test]
+fn a_displaced_topic_is_read_correctly_and_its_order_is_a_known_limit() {
+    // The reader is right: 静岡県 keeps the subject its が names, the topic
+    // 富士山は is still the topic, and the に-phrase is a place. Writing it back
+    // puts the topic last rather than first, because the order table can rank
+    // a word only among the words that share its head, and the topic and the
+    // subject do share one. That is a limit of the table and not of the
+    // reading, and this test states both so neither is lost.
+    let analysis = read("富士山は静岡県が日本にある。").expect("it reads");
+    assert_eq!(
+        word(&analysis, "静岡県").1,
+        UniversalRelation::Nsubj.to_string()
+    );
+    assert_eq!(
+        word(&analysis, "は"),
+        ("は".into(), "discourse".into(), Some("富士山".into()))
+    );
+    assert_eq!(
+        word(&analysis, "に"),
+        ("に".into(), "case".into(), Some("日本".into()))
+    );
+    analysis.check().expect("a tree");
+    assert_eq!(
+        round_trip("富士山は静岡県が日本にある。"),
+        "静岡県が日本に富士山はある。"
+    );
+}
+
+#[test]
+fn a_hop_between_compatible_tags_needs_no_profile() {
+    // `es` into `es-ES` changes nothing, so it is answered before any profile
+    // is looked for.
+    let source =
+        DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let out = Translator::new()
+        .translate(&source, &tag("es"), &tag("es-ES"))
+        .expect("a hop that changes nothing");
+    assert_eq!(out, source);
+}
+
+#[test]
+fn a_number_a_target_cannot_spell_still_crosses() {
+    // Japanese has no plural form, so the number stays on the word -- a later
+    // English hop needs it -- and the realizer writes the headword rather than
+    // failing on a feature its paradigms do not express.
+    let translator = Translator::new()
+        .in_profile(&tag("es"), LanguageProfile::spanish())
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .say(&tag("es"), &tag("ja"), "casa", "富士山");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let spanish_to_japanese = translator
+        .translate(&source, &tag("es"), &tag("ja"))
+        .expect("the hop");
+    assert!(
+        translated_has(&spanish_to_japanese, "Number=Plur"),
+        "the plural stays with the word"
+    );
+    let written = translator
+        .realize(&Catalog::seed_japanese(), &source, &tag("es"), &tag("ja"))
+        .expect("it writes");
+    assert_eq!(written.text, "富士山");
+}
+
+/// Whether the analysis's first word carries `feature`.
+fn translated_has(analysis: &DependencyAnalysis, feature: &str) -> bool {
+    analysis.words[0]
+        .features
+        .iter()
+        .any(|own| own.to_string() == feature)
+}
+
+#[test]
+fn a_gerund_the_lexicon_lacks_is_reported_not_guessed() {
+    // English inflects verbs for `VerbForm`, so a gerund the seed does not list
+    // is a gap in the lexicon: the realizer names it rather than writing the
+    // citation form. Japanese inflects nothing for `Number`, so a plural there
+    // is written as the headword instead (see `a_number_a_target_cannot_spell_still_crosses`).
+    let running =
+        DependencyAnalysis::from_conllu("1\tRunning\trun\tVERB\t_\tVerbForm=Ger\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let error = Realizer::new(&Catalog::seed_english())
+        .realize(&running, &tag("en"), &LanguageProfile::english())
+        .expect_err("the gerund is not in the lexicon");
+    assert!(error.to_string().contains("VerbForm=Ger"), "{error}");
+}
+
+#[test]
+fn a_hop_between_compatible_tags_still_checks_its_tree() {
+    // The profile-free path returns the source as it stands, but it is still a
+    // hop, so a source that is not a tree is refused there too.
+    let empty = DependencyAnalysis::default();
+    let error = Translator::new()
+        .translate(&empty, &tag("es"), &tag("es-ES"))
+        .expect_err("an empty analysis has no root");
+    assert!(error.to_string().contains("root"), "{error}");
+}
+
+#[test]
+fn a_suffix_rule_still_writes_a_form_agreement_could_not() {
+    // The noun's own features carry no gender form in the paradigm, and
+    // agreement adds `Case` and `Gender` on top. Neither may stop the plural
+    // suffix rule from writing `Hunde`, which is the form the language has.
+    let unterminated = uast_core::Lexeme {
+        headword: "Hund".to_string(),
+        language: tag("de"),
+        upos: Some(uast_core::UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Hund".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("a feature"),
+                "Number=Sing".parse().expect("a feature"),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![unterminated],
+    };
+    let plural =
+        DependencyAnalysis::from_conllu("1\tHund\tHund\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let written = Realizer::new(&catalog)
+        .realize(&plural, &tag("de"), &LanguageProfile::german())
+        .expect("the suffix rule writes the plural");
+    assert_eq!(written.text, "Hunde");
+}
+
+#[test]
+fn a_lexicon_built_for_a_dialect_or_a_known_language_names_it() {
+    // A record names the base language, with a narrower tag as one of its
+    // dialects: `es-ES` words are Spanish words. German is known from the
+    // profiles although the built-in catalog does not list it.
+    for (code, base) in [("de", "de"), ("es-ES", "es"), ("en", "en"), ("ja", "ja")] {
+        let language = tag(code);
+        let analysis =
+            DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+                .expect("an analysis");
+        let catalog = Catalog::learned(&[analysis], &language).with_languages();
+        let record = catalog
+            .languages
+            .iter()
+            .find(|record| record.code.as_str() == base)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{code} should be recorded as {base}: {:?}",
+                    catalog
+                        .languages
+                        .iter()
+                        .map(|record| record.code.as_str())
+                        .collect::<Vec<_>>()
+                )
+            });
+        if code != base {
+            assert!(
+                record
+                    .dialects
+                    .iter()
+                    .any(|dialect| dialect.tag.as_str() == code),
+                "{code} should be a dialect of {base}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_record_lists_no_dialect_that_is_its_own_language() {
+    // `en` is English, not a dialect of English; only the narrower tags are.
+    for language in &Catalog::seed_english().languages {
+        assert!(
+            language
+                .dialects
+                .iter()
+                .all(|dialect| dialect.tag != language.code),
+            "{} lists itself as a dialect",
+            language.code.as_str()
+        );
+    }
+}
+
+#[test]
+fn a_regional_lexicon_does_not_hide_the_base_language() {
+    // `es-ES` before `es` in the lexicon: the record must still be Spanish,
+    // with `es-ES` among its dialects, and no second Spanish record. The order
+    // is set by hand because `LanguageTag`'s `Ord` compares the tags' text,
+    // where `es` sorts before `es-ES`.
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            uast_core::Lexeme {
+                headword: "piso".to_string(),
+                language: tag("es-ES"),
+                ..uast_core::Lexeme::default()
+            },
+            uast_core::Lexeme {
+                headword: "casa".to_string(),
+                language: tag("es"),
+                ..uast_core::Lexeme::default()
+            },
+        ],
+    }
+    .with_languages();
+    let spanish: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|record| record.code.as_str() == "es")
+        .collect();
+    assert_eq!(spanish.len(), 1, "{:?}", catalog.languages);
+    assert!(
+        spanish[0]
+            .dialects
+            .iter()
+            .any(|dialect| dialect.tag.as_str() == "es-ES"),
+        "es-ES should be one of Spanish's dialects"
+    );
+}
+
+#[test]
+fn every_regional_tag_a_lexicon_uses_is_one_of_its_dialects() {
+    // `de-AT` and `de-DE` name the same language and both of its dialects,
+    // whichever of them the lexicon lists first.
+    for order in [["de-AT", "de-DE"], ["de-DE", "de-AT"]] {
+        let lexicon = order
+            .iter()
+            .map(|code| uast_core::Lexeme {
+                headword: code.to_string(),
+                language: tag(code),
+                ..uast_core::Lexeme::default()
+            })
+            .collect();
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon,
+        }
+        .with_languages();
+        let german: Vec<_> = catalog
+            .languages
+            .iter()
+            .filter(|record| record.code.as_str() == "de")
+            .collect();
+        assert_eq!(german.len(), 1, "{order:?}: {:?}", catalog.languages);
+        let dialects: Vec<&str> = german[0]
+            .dialects
+            .iter()
+            .map(|dialect| dialect.tag.as_str())
+            .collect();
+        for code in order {
+            assert!(dialects.contains(&code), "{order:?}: {dialects:?}");
+        }
+    }
+}
+
+#[test]
+fn an_agreed_feature_the_paradigm_cannot_express_is_a_known_limit() {
+    // A German adjective whose entry records no gender, with a suffix rule that
+    // writes the plural: the language writes `Rote Häuser` and the realizer
+    // writes the citation form, because the request carries an agreed gender no
+    // inflection expresses and dropping it would also drop the plural.
+    // `Realizer::form` documents the limit; this test states the behaviour so
+    // that fixing it is a deliberate change to this assertion.
+    let adjective = uast_core::Lexeme {
+        headword: "rot".to_string(),
+        language: tag("de"),
+        upos: Some(uast_core::UPos::Adj),
+        inflections: Vec::new(),
+        ..uast_core::Lexeme::default()
+    };
+    let noun = uast_core::Lexeme {
+        headword: "Haus".to_string(),
+        language: tag("de"),
+        upos: Some(uast_core::UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Gender=Neut".parse().expect("a feature"),
+                "Number=Plur".parse().expect("a feature"),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![adjective, noun],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\trot\trot\tADJ\t_\t_\t2\tamod\t_\t_\n\
+         2\tHaus\tHaus\tNOUN\t_\tGender=Neut|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &tag("de"), &LanguageProfile::german())
+        .expect("it writes");
+    assert_eq!(written.text, "Rot Häuser");
 }
 
 #[test]

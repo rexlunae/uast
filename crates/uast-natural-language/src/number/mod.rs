@@ -29,52 +29,6 @@ pub struct Number {
     pub grouped: bool,
 }
 
-/// A number's value, as digits.
-///
-/// It is a newtype rather than a `String` because it is not text a reader sees:
-/// it is normalized, with a point before its fraction whatever the language
-/// writes there, and two equal values written differently in the source --
-/// `3775.5` and `3,775.50`, once trimmed -- are the same value here.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Value(String);
-
-impl Value {
-    /// The value `text` spells in `format`: `3775,56` read as Spanish is
-    /// `3775.56`.
-    pub fn read(text: &str, format: &NumberFormat) -> Result<Self, LanguageError> {
-        format.value(text).map(Self)
-    }
-
-    /// The digits of the value, normalized.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The digits before the point, without a sign.
-    pub fn whole(&self) -> &str {
-        let body = self.0.trim_start_matches('-');
-        body.split_once('.').map_or(body, |(whole, _)| whole)
-    }
-
-    /// The digits after the point, or `""` when there are none.
-    pub fn fraction(&self) -> &str {
-        self.0.split_once('.').map_or("", |(_, fraction)| fraction)
-    }
-
-    /// Whether the value is negative.
-    pub fn is_negative(&self) -> bool {
-        self.0.starts_with('-')
-    }
-}
-
-impl std::fmt::Display for Value {
-    /// The value with a point before its fraction, whatever language it came
-    /// from: `3775.56`.
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
 impl Number {
     /// `text` read as a number in `format`: `3775.56` in English, `3.775,56`
     /// in Spanish, `3775,56` in either.
@@ -146,51 +100,9 @@ impl std::fmt::Display for Number {
     }
 }
 
+mod value;
+
+pub use value::Value;
+
 #[cfg(test)]
-mod tests {
-    use super::Number;
-    use crate::NumberFormat;
-
-    #[test]
-    fn a_number_crosses_languages_by_value() {
-        let japanese = NumberFormat::ungrouped();
-        let spanish = NumberFormat::spanish();
-        let english = NumberFormat::english();
-        let height = Number::parse("3775.56", &japanese).expect("a number");
-        assert_eq!(height.write(&spanish), "3775,56");
-        assert_eq!(height.write(&english), "3775.56");
-        assert_eq!(height.fraction_digits, 2);
-        assert_eq!(height.value.as_str(), "3775.56");
-    }
-
-    #[test]
-    fn a_grouped_source_is_grouped_in_the_target() {
-        let english = NumberFormat::english();
-        let spanish = NumberFormat::spanish();
-        let height = Number::parse("3,776.24", &english).expect("a number");
-        assert!(height.grouped);
-        assert_eq!(height.write(&spanish), "3.776,24");
-        // A number the Spanish wrote without grouping is written without it in
-        // English too: the source did not group, and grouping is the source's
-        // choice to make.
-        let plain = Number::parse("3776,24", &spanish).expect("a number");
-        assert!(!plain.grouped);
-        assert_eq!(plain.write(&english), "3776.24");
-    }
-
-    #[test]
-    fn trailing_zeros_are_part_of_what_the_source_said() {
-        let number = Number::plain("2.50").expect("a number");
-        assert_eq!(number.fraction_digits, 2);
-        assert_eq!(number.write(&NumberFormat::spanish()), "2,50");
-    }
-
-    #[test]
-    fn text_that_is_not_a_number_is_refused_so_it_is_left_alone() {
-        assert!(Number::plain("m").is_err());
-        assert!(Number::plain("3775.56").is_ok());
-        // The plain format reads a grouped number by dropping its grouping.
-        let grouped = Number::plain("3,775.56").expect("a number");
-        assert_eq!(grouped.value.as_str(), "3775.56");
-    }
-}
+mod tests;

@@ -1,10 +1,18 @@
 use uast_core::{
-    DependencyAnalysis, Feature, LanguageError, LanguageTag, Morpheme, MultiwordToken, NodeType,
-    Span, SyntacticWord, TokenKind, UPos, UniversalRelation,
+    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, NodeType, Span, SyntacticWord,
+    TokenKind, UPos, UniversalRelation,
 };
 
-use crate::{CaseMarker, CaseMarking, Morphology, Piece, WordUnits};
+mod clause_order;
+mod phrase;
+mod word;
+
+use crate::{CaseMarking, Morphology, Piece, WordUnits};
+use phrase::{Phrase, phrase_role};
+use word::Word;
+
 use crate::{Catalog, DiscourseParser, LanguageProfile};
+pub use clause_order::ClauseOrder;
 
 /// Reads one sentence into a shallow dependency analysis.
 ///
@@ -21,76 +29,6 @@ use crate::{Catalog, DiscourseParser, LanguageProfile};
 pub struct Chunker<'a> {
     catalog: &'a Catalog,
     profile: &'a LanguageProfile,
-}
-
-/// The shape a clause has, which decides how a reader finds its roles.
-///
-/// A reader that walked a sentence as subject, then verb, then object was
-/// reading English's shape into every language. Japanese puts its verb last
-/// and marks each phrase's role with a particle, so the sentence stops at its
-/// second word under that reader -- the clause's *shape* is a fact about the
-/// language, beside its order table, not a property of the reader.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ClauseOrder {
-    /// The subject first, then the verb or copula, then what it asks for:
-    /// English, Spanish and German. Roles come from place, with the markers
-    /// where a language writes any.
-    SubjectFirst,
-    /// Every phrase before the verb, which is last; roles come from the
-    /// particles that follow each phrase: Japanese.
-    VerbLast,
-}
-
-impl ClauseOrder {
-    /// The shape a language's clauses have. A language's order table says
-    /// where its words stand; this says how its clauses are read, and the two
-    /// are one fact: a verb-final language names its dependents *before* and
-    /// its own predicate's parts *after* precisely because its phrases all
-    /// come first.
-    ///
-    /// Every language but Japanese reads as it always did. Japanese is the
-    /// one whose phrases are marked by particles and whose predicate is last,
-    /// and it is named here rather than inferred: a hand-written table and a
-    /// learned one both put a verb last, but a learned table says nothing
-    /// about how a reader should find the verb, so the shape is stated where
-    /// the language is stated.
-    pub fn of(profile: &LanguageProfile) -> Self {
-        if profile.case_marking.marks() {
-            Self::VerbLast
-        } else {
-            Self::SubjectFirst
-        }
-    }
-}
-
-/// One word of the sentence, as the lexicon describes it.
-struct Word {
-    form: String,
-    lemma: String,
-    upos: UPos,
-    features: Vec<Feature>,
-    /// The bytes it covers, when it is a whole token.
-    span: Option<Span>,
-    /// The morphemes a morphological layer read it as, when there was one.
-    morphemes: Vec<Morpheme>,
-}
-
-/// One phrase of a verb-final clause: its head noun, and the particle that
-/// follows it, if one does.
-struct Phrase {
-    noun: usize,
-    /// The particle that follows it, if one does: where it is, and what it
-    /// says.
-    marker: Option<(usize, CaseMarker)>,
-}
-
-/// What a particle says a phrase is, when the particle names a relation: が is
-/// the subject, を the object, に the dative, の the possessor, と what is
-/// coordinated with it.
-fn phrase_role(marker: &CaseMarker) -> Option<UniversalRelation> {
-    marker
-        .relation
-        .filter(|relation| !matches!(relation, UniversalRelation::Conj | UniversalRelation::Nmod))
 }
 
 impl<'a> Chunker<'a> {
@@ -673,10 +611,15 @@ impl<'a> Chunker<'a> {
                 *at += 1;
                 let other = self.noun_phrase(words, nodes, at, language)?;
                 self.attach(nodes, conjunction, other, UniversalRelation::Cc);
-                // 静岡県に: the particle right after the second noun marks that
-                // noun, not the phrase the two make.
+                // 静岡県に: in a language that marks its phrases with
+                // particles, the particle right after the second noun marks
+                // that noun, not the phrase the two make. English's "on" after
+                // "and the cat" is the preposition of the next phrase, and is
+                // left where the positional reader expects it.
                 let next = *at;
-                if words.get(next).is_some_and(|word| word.upos == UPos::Adp) {
+                if self.profile.case_marking.marks()
+                    && words.get(next).is_some_and(|word| word.upos == UPos::Adp)
+                {
                     self.attach(nodes, next, other, UniversalRelation::Case);
                     *at += 1;
                 }
@@ -820,13 +763,14 @@ impl<'a> Chunker<'a> {
             let noun = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
             let mut phrase = Phrase { noun, marker: None };
             // A の glues its phrase to the noun that follows it: 日本の活火山 is
-            // one phrase, the possessor 日本 said as a `case` of 活火山. A と
-            // coordinates: 山梨県と静岡県 is one phrase too, and the second
-            // noun is the first's `conj`. Only `case` and `cc` glue -- は and
-            // が end a phrase -- and only when a noun follows them.
+            // one phrase, the possessor 日本 said as a `case` of 活火山. Only の
+            // glues: が, を and に name a role, so they end a phrase -- 富士山が
+            // 日本に is a subject and a place, and treating が as a linker would
+            // read it as one and leave the に unread.
             let glues = markers.iter().any(|marker| {
                 marker.particle == words.get(at).map(|word| word.form.as_str()).unwrap_or("")
-                    && matches!(marker.own, UniversalRelation::Case | UniversalRelation::Cc)
+                    && marker.own == UniversalRelation::Case
+                    && marker.relation == Some(UniversalRelation::Nmod)
             });
             let mut glued = false;
             if glues
@@ -840,11 +784,7 @@ impl<'a> Chunker<'a> {
                 at += 1;
                 let head = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
                 self.attach(&mut nodes, particle, noun, marker.own);
-                let joined = match marker.own {
-                    UniversalRelation::Cc => UniversalRelation::Conj,
-                    _ => UniversalRelation::Nmod,
-                };
-                self.attach(&mut nodes, noun, head, joined);
+                self.attach(&mut nodes, noun, head, UniversalRelation::Nmod);
                 glued = true;
                 phrase = Phrase {
                     noun: head,
@@ -961,8 +901,9 @@ impl<'a> Chunker<'a> {
                     .and_then(|(_, marker)| phrase_role(marker))
             })
             .collect();
-        // A phrase a particle names keeps that name; the others are placed by
-        // their order among the phrases a particle does not name.
+        // A phrase a particle names keeps that name, and it claims it before
+        // any phrase is placed by position: in 富士山は…静岡県が… the が gives
+        // 静岡県 the subject, and the topic falls back to a role still free.
         let mut by_place: Vec<UniversalRelation> = vec![UniversalRelation::Nsubj; phrases.len()];
         let mut unplaced = 0;
         for (index, role) in by_place.iter_mut().enumerate() {
@@ -979,14 +920,27 @@ impl<'a> Chunker<'a> {
                 }
             };
         }
-        let mut taken: Vec<UniversalRelation> = Vec::new();
+        // A named role is spoken for before any phrase is placed, so an
+        // unmarked phrase that would take it by position falls back along a
+        // fixed list -- subject, dative, place, object -- one step per entry.
+        // An object is the one role a clause may hold twice (「…を…を」 is a
+        // clause a reader must still read), and the walk reaches it in three
+        // steps, so it is bounded.
+        let mut taken: Vec<UniversalRelation> = named.iter().flatten().copied().collect();
         for (index, phrase) in phrases.iter().enumerate() {
             let mut role = by_place[index];
-            while taken.contains(&role) {
+            let mut steps = 0;
+            while named[index].is_none()
+                && role != UniversalRelation::Obj
+                && taken.contains(&role)
+                && steps < 3
+            {
                 role = match role {
-                    UniversalRelation::Nsubj | UniversalRelation::Iobj => UniversalRelation::Obl,
+                    UniversalRelation::Nsubj => UniversalRelation::Iobj,
+                    UniversalRelation::Iobj => UniversalRelation::Obl,
                     _ => UniversalRelation::Obj,
                 };
+                steps += 1;
             }
             taken.push(role);
             self.attach(nodes, phrase.noun, predicate, role);

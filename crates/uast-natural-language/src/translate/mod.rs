@@ -1,6 +1,9 @@
 use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, UPos};
 
+mod phrase;
+
 use crate::{LanguageProfile, Number, Realizer};
+use phrase::Phrase;
 
 /// Translation as this crate can do it: a tree in one language becomes a tree
 /// in another, and every hop is a tree.
@@ -20,22 +23,21 @@ use crate::{LanguageProfile, Number, Realizer};
 ///
 /// A hop is [`translate`](Self::translate); a chain is two hops, and the
 /// second reads what the first wrote.
+/// The features a word carries in its own right, which no hop may drop even
+/// when the target's agreement does not assign them.
+///
+/// A feature name alone cannot say whether it is the word's or its language's
+/// agreement: Spanish marks `Gender` and `Number` alike, yet the gender is what
+/// `casa`'s determiner and adjective copy from it -- Spanish's, and unwritable
+/// in English -- while the number is what the word itself says. So the two are
+/// told apart here: a number crosses every hop, a gender crosses only to a
+/// language that assigns one.
+const INHERENT: &[&str] = &["Number"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translator {
     phrases: Vec<(LanguageTag, LanguageTag, Phrase)>,
     profiles: Vec<(LanguageTag, LanguageProfile)>,
-}
-
-/// One entry of the phrase table: a lemma in one language and its lemma in
-/// another, with what the target word says of itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Phrase {
-    from: String,
-    to: String,
-    /// The target's part of speech, when it differs from the source's.
-    upos: Option<UPos>,
-    /// Features the target word carries that the source word did not.
-    features: Vec<Feature>,
 }
 
 impl Translator {
@@ -116,34 +118,59 @@ impl Translator {
     /// is not a word to invent a meaning for. A number changes its spelling and
     /// not its value: `3775.56` is `3775,56` in Spanish, and the same value
     /// again in English. Every word stays in the tree, so nothing is lost
-    /// between hops, and what was dropped would have to be dropped by a stated
-    /// rule -- there is none.
+    /// between hops; the only thing a hop removes is a feature the source's
+    /// agreement put on a word and the target's agreement does not know, and
+    /// that rule is stated here and in the code that applies it.
     ///
     /// Fails when the source is not a tree, and when no profile was given for
-    /// `to`: a word has to stand somewhere, and where the target puts it is its
-    /// profile's answer.
+    /// `from` or for `to`. The target's profile says where a word stands and
+    /// how it is written; the source's says how its numbers were spelled and
+    /// which of a word's features were its own, so without it the hop could
+    /// read Spanish `12,50` as `1250` or drop a plural a later hop needs. Both
+    /// languages must be named, even when the text holds no number, because a
+    /// hop that guesses is not a hop that keeps the value. A hop between
+    /// compatible tags -- `es` into `es-ES` -- returns the source unchanged and
+    /// needs no profile at all.
     pub fn translate(
         &self,
         source: &DependencyAnalysis,
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        // A hop between compatible tags -- `es` into `es-ES` -- changes
+        // nothing, so it needs neither profile. It is still a hop, so what it
+        // returns must still be a tree.
+        if from.is_compatible_with(to) {
+            source.check()?;
+            return Ok(source.clone());
+        }
         let target = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
                 "no profile was given for {to}, so its words have nowhere to stand"
             ))
         })?;
-        if from.is_compatible_with(to) {
-            return Ok(source.clone());
-        }
-        // Where the source spelled its numbers: its own format, or the plain
-        // one when no profile says, which reads `3775.56` and `3,775.56` both.
-        let source_numbers = self
-            .profile(from)
-            .map_or_else(crate::NumberFormat::ungrouped, |profile| profile.numbers);
+        // Where the source spelled its numbers, and which of its features were
+        // its agreement's rather than the word's. Reading a source with no
+        // profile means guessing at its fraction, and a guess is not a
+        // translation -- Spanish `12,50` read as English is `1250` -- so the
+        // hop names what it cannot read rather than changing a value.
+        let source_profile = self.profile(from).ok_or_else(|| {
+            LanguageError::new(format!(
+                "no profile was given for {from}, so its numbers and words cannot be read"
+            ))
+        })?;
+        let source_numbers = source_profile.numbers;
 
         let mut out = source.clone();
-        for word in &mut out.words {
+        // The features a language assigns by agreement -- the ones a dependent
+        // copies from its head -- as opposed to the ones a word carries in its
+        // own right.
+        let influenced = |profile: &LanguageProfile| -> Vec<uast_core::FeatureName> {
+            profile.agreement.marked.clone()
+        };
+        let source_influenced = influenced(source_profile);
+        let target_influenced = influenced(target);
+        for word in out.words.iter_mut() {
             let lemma = word.lemma.clone().unwrap_or_else(|| word.form.clone());
             let entry = self.phrases.iter().find(|(s, t, phrase)| {
                 s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
@@ -159,9 +186,34 @@ impl Translator {
                 }
                 word.lemma = Some(phrase.to.clone());
             }
-            // A number's value crosses and its spelling does not.
+            // A feature that is agreement's rather than the word's -- the
+            // gender a Spanish noun carries, which a determiner and an
+            // adjective copy from it -- crosses only to a target that assigns
+            // that feature itself and so gives the word its own value. A
+            // feature the target's agreement never supplies stays with the
+            // word, and so does one the source's agreement never touched:
+            // Spanish's plurals must still be plural after passing through
+            // Japanese, whose agreement is empty.
+            // What a hop may leave behind: a feature the source's agreement
+            // introduced and the target's agreement does not know. Gender is
+            // such a feature -- Spanish's noun is feminine because its
+            // determiner says so, and English has no such category to write --
+            // while number is what the word itself says, so Spanish's plurals
+            // stay plural through Japanese and English writes them plural
+            // afterwards.
+            word.features.retain(|feature| {
+                let source_only = source_influenced.contains(&feature.name)
+                    && !target_influenced.contains(&feature.name);
+                !source_only || INHERENT.contains(&feature.name.as_str())
+            });
+            // The target's realizer decides whether it can spell what stays:
+            // a paradigm with no plural form writes the word without it, and
+            // one that has a plural writes it with.
+            // A number's value crosses and its spelling does not; its lemma is
+            // the value, and a target that writes numbers itself needs none.
             if let Ok(number) = Number::parse(&word.form, &source_numbers) {
                 word.form = number.write(&target.numbers);
+                word.lemma = None;
             }
         }
 

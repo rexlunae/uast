@@ -113,20 +113,48 @@ impl Catalog {
     /// sentence is Spanish, and `parse_detected_with` answers `und` for a
     /// sentence made entirely of its own lexicon.
     pub fn with_languages(mut self) -> Self {
-        let mut named: Vec<Language> = Vec::new();
+        // A record names the base language, so `en-GB` and `en` name the same
+        // language once -- and every narrower tag the lexicon uses is one of
+        // that record's dialects, whichever comes first in the lexicon. The
+        // test is by the base language, not by tag compatibility: `es` is
+        // compatible with a catalog holding only `es-ES`, and such a catalog
+        // still has no Spanish record with its dialects.
         for lexeme in &self.lexicon {
             let tag = &lexeme.language;
-            let known = self.languages.iter().chain(&named).any(|language| {
-                !language.code.is_undetermined() && language.code.is_compatible_with(tag)
-            });
-            if tag.is_undetermined() || known {
+            if tag.is_undetermined() {
                 continue;
             }
-            if let Some(record) = language_record(tag.as_str()) {
-                named.push(record);
+            let base = base_language(tag);
+            // What this entry adds is the dialect it names, if it names one.
+            let dialect = (tag != &base).then(|| Dialect {
+                name: tag.as_str().to_string(),
+                tag: tag.clone(),
+            });
+            // A language already recorded takes the dialect and nothing else:
+            // building a second record would clone and discard what the first
+            // already holds.
+            if let Some(known) = self
+                .languages
+                .iter_mut()
+                .find(|language| language.code == base)
+            {
+                if let Some(dialect) = dialect
+                    && known.dialects.iter().all(|seen| seen.tag != dialect.tag)
+                {
+                    known.dialects.push(dialect);
+                }
+                continue;
             }
+            let Some(mut record) = language_record(tag.as_str()) else {
+                continue;
+            };
+            if let Some(dialect) = dialect
+                && record.dialects.iter().all(|seen| seen.tag != dialect.tag)
+            {
+                record.dialects.push(dialect);
+            }
+            self.languages.push(record);
         }
-        self.languages.extend(named);
         self
     }
 
@@ -548,12 +576,59 @@ fn lexeme(
 /// catalog never disagree about a language.
 pub(crate) fn language_record(code: &str) -> Option<Language> {
     let tag = code.parse::<LanguageTag>().ok()?;
-    let mut record = Catalog::builtin().language(&tag)?.clone();
+    let base = base_language(&tag);
+    let mut record = match Catalog::builtin().language(&base) {
+        Some(record) => record.clone(),
+        // A language the built-in catalog does not list, but whose family this
+        // crate knows from its profiles: German is one, and a lexicon built for
+        // it must still name it.
+        None => known_language(&base)?,
+    };
+    record.code = base.clone();
+    if tag != base && record.dialects.iter().all(|dialect| dialect.tag != tag) {
+        record.dialects.push(Dialect {
+            name: tag.as_str().to_string(),
+            tag,
+        });
+    }
     // A seed's record is the family and the dialects, nothing invented: script
     // inventories belong to a catalog that means to classify characters, and a
     // seed is about words.
     record.scripts = Vec::new();
     Some(record)
+}
+
+/// The base language of `tag`: `es` for both `es` and `es-ES`.
+///
+/// A record names the base language, because a lexicon's words are Spanish
+/// words whoever speaks them -- and a tag that is already the base adds no
+/// dialect of its own: `es` is not a dialect of Spanish, it is Spanish.
+fn base_language(tag: &LanguageTag) -> LanguageTag {
+    tag.as_str()
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .parse::<LanguageTag>()
+        .unwrap_or_else(|_| tag.clone())
+}
+
+/// The record for a language the built-in catalog does not list but the
+/// profiles do: its name, its code and its family.
+fn known_language(code: &LanguageTag) -> Option<Language> {
+    let (name, family) = match code.as_str() {
+        "de" => ("German", LanguageFamily::IndoEuropean),
+        "fr" => ("French", LanguageFamily::IndoEuropean),
+        "it" => ("Italian", LanguageFamily::IndoEuropean),
+        _ => return None,
+    };
+    Some(Language {
+        name: name.to_string(),
+        code: code.clone(),
+        family,
+        lineage: Vec::new(),
+        dialects: Vec::new(),
+        scripts: Vec::new(),
+    })
 }
 
 fn uncapitalized(text: &str) -> String {
