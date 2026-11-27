@@ -585,6 +585,32 @@ fn translated_has(analysis: &DependencyAnalysis, feature: &str) -> bool {
 }
 
 #[test]
+fn a_gerund_the_lexicon_lacks_is_reported_not_guessed() {
+    // English inflects verbs for `VerbForm`, so a gerund the seed does not list
+    // is a gap in the lexicon: the realizer names it rather than writing the
+    // citation form. Japanese inflects nothing for `Number`, so a plural there
+    // is written as the headword instead (see `a_number_a_target_cannot_spell_still_crosses`).
+    let running =
+        DependencyAnalysis::from_conllu("1\tRunning\trun\tVERB\t_\tVerbForm=Ger\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let error = Realizer::new(&Catalog::seed_english())
+        .realize(&running, &tag("en"), &LanguageProfile::english())
+        .expect_err("the gerund is not in the lexicon");
+    assert!(error.to_string().contains("VerbForm=Ger"), "{error}");
+}
+
+#[test]
+fn a_hop_between_compatible_tags_still_checks_its_tree() {
+    // The profile-free path returns the source as it stands, but it is still a
+    // hop, so a source that is not a tree is refused there too.
+    let empty = DependencyAnalysis::default();
+    let error = Translator::new()
+        .translate(&empty, &tag("es"), &tag("es-ES"))
+        .expect_err("an empty analysis has no root");
+    assert!(error.to_string().contains("root"), "{error}");
+}
+
+#[test]
 fn a_lexicon_is_a_file_the_crate_opens() {
     // What `examples/build_lexicon` writes, this crate reads: a catalog goes
     // to JSON and comes back with its languages and its words.

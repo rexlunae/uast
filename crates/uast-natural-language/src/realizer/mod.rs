@@ -219,21 +219,33 @@ impl<'a> Realizer<'a> {
         // A paradigm that cannot express a feature the sentence agreed on is
         // written without it: English *the* carries no number, and a sentence
         // still needs its article. The word's own features are the fallback,
-        // never a different word's.
+        // never a different word's -- and only where the paradigm writes some
+        // form of them, so a verb with no gerund does not come back as its
+        // citation form when a gerund was asked for.
         if features.len() != word.features.len()
+            && word.features.iter().all(|wanted| {
+                lexeme.inflections.iter().any(|inflection| {
+                    inflection
+                        .features
+                        .iter()
+                        .any(|own| own.name == wanted.name)
+                })
+            })
             && let Some(form) = self.write(lexeme, lemma, &word.features, profile)
         {
             return Ok(form);
         }
-        // A feature no inflection of the paradigm expresses at all is one the
-        // language does not write -- Japanese has no plural to spell -- and the
-        // word is its headword, which is what the lexicon lists for it.
-        if lexeme.inflections.iter().all(|inflection| {
-            !inflection
-                .features
-                .iter()
-                .any(|own| features.iter().any(|wanted| wanted.name == own.name))
-        }) {
+        // A form the lexicon does not list is two different things. Where the
+        // language inflects a word for the feature -- English verbs carry
+        // `VerbForm`, and a gerund the lexicon lacks is a gap in the lexicon --
+        // the realizer says so rather than writing a different form of the
+        // word. Where it inflects for no such feature at all -- a Japanese noun,
+        // which has no plural to spell -- the feature is not this language's to
+        // write and the headword is what it lists.
+        if features
+            .iter()
+            .all(|wanted| !profile.inflects.contains(&wanted.name))
+        {
             return Ok(lexeme.headword.clone());
         }
         Err(LanguageError::new(format!(

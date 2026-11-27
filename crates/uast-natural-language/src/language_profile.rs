@@ -36,6 +36,12 @@ pub struct LanguageProfile {
     pub orthography: Orthography,
     /// How a number is written.
     pub numbers: NumberFormat,
+    /// The features this language inflects a word for. A feature here that a
+    /// word's paradigm cannot write is a missing form, and the realizer names
+    /// it; a feature absent from here is one the language does not write at
+    /// all -- Japanese has no `Number` on any word -- and a word asked for it
+    /// is written as its headword.
+    pub inflects: Vec<uast_core::FeatureName>,
 }
 
 /// The rules every profile here agrees on: the thirty-odd relations that place
@@ -86,6 +92,14 @@ fn feature(text: &str) -> Feature {
     text.parse().expect("a UD feature")
 }
 
+/// The feature names a language's words inflect for, written out.
+fn inflects(names: &[&str]) -> Vec<uast_core::FeatureName> {
+    names
+        .iter()
+        .map(|name| name.parse().expect("a UD feature name"))
+        .collect()
+}
+
 impl LanguageProfile {
     /// English: adjectives before their noun, both objects after the verb, an
     /// imperative may stand without a subject, and pronouns show case.
@@ -123,6 +137,9 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
+            inflects: inflects(&[
+                "Number", "Case", "Gender", "Tense", "Mood", "Person", "VerbForm",
+            ]),
         }
     }
 
@@ -189,6 +206,7 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
+            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
         }
     }
 
@@ -224,6 +242,7 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
+            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
         }
     }
 
@@ -303,6 +322,7 @@ impl LanguageProfile {
                 cased: false,
             },
             numbers: NumberFormat::english(),
+            inflects: Vec::new(),
         }
     }
 }

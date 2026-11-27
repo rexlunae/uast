@@ -33,7 +33,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let catalog = Catalog::learned(&analyses, &language);
+    // The catalog names the languages its lexicon is in, so the file is one a
+    // reader can detect with: a lexicon whose words say nothing about their
+    // language cannot say what language a sentence is.
+    let catalog = Catalog::learned(&analyses, &language).with_languages();
     fs::write(&output, serde_json::to_string_pretty(&catalog)?)?;
     println!(
         "{}: {} sentences read, {unreadable} skipped, {} lemmas written to {output}",

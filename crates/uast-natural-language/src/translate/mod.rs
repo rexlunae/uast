@@ -138,8 +138,10 @@ impl Translator {
         to: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
         // A hop between compatible tags -- `es` into `es-ES` -- changes
-        // nothing, so it needs neither profile.
+        // nothing, so it needs neither profile. It is still a hop, so what it
+        // returns must still be a tree.
         if from.is_compatible_with(to) {
+            source.check()?;
             return Ok(source.clone());
         }
         let target = self.profile(to).ok_or_else(|| {
