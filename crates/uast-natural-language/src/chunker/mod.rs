@@ -101,7 +101,12 @@ impl<'a> Chunker<'a> {
             // does once its pieces are words; a subject-first language reads
             // positionally.
             ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language),
-            ClauseOrder::SubjectFirst => self.read(words, multiword_tokens, punctuation, language),
+            // A verb-initial clause and a subject-first one differ in where the
+            // roles fall, and the clause reader decides that from the stated
+            // shape, so both read positionally.
+            ClauseOrder::SubjectFirst | ClauseOrder::VerbInitial => {
+                self.read(words, multiword_tokens, punctuation, language)
+            }
         }
     }
 
@@ -165,7 +170,9 @@ impl<'a> Chunker<'a> {
 
         match ClauseOrder::of(self.profile) {
             ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language),
-            ClauseOrder::SubjectFirst => self.read(words, Vec::new(), punctuation, language),
+            ClauseOrder::SubjectFirst | ClauseOrder::VerbInitial => {
+                self.read(words, Vec::new(), punctuation, language)
+            }
         }
     }
 
@@ -291,6 +298,27 @@ impl<'a> Chunker<'a> {
         with_subject: bool,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
+        // A verb-initial clause opens with its predicate: there is no subject
+        // to read before it, and the phrases after it are the subject and then
+        // the object.
+        if with_subject && self.profile.clause_order == ClauseOrder::VerbInitial {
+            let root = match words.get(*at).map(|word| word.upos) {
+                Some(UPos::Verb) => self.verbal(words, nodes, at, None, language)?,
+                Some(UPos::Aux) => self.copular(words, nodes, at, None, language)?,
+                Some(upos) => {
+                    return Err(LanguageError::new(format!(
+                        "{:?} is a {upos:?}, where the verb a verb-initial clause opens with belongs",
+                        words[*at].form
+                    )));
+                }
+                None => {
+                    return Err(LanguageError::new(
+                        "the sentence ends before the verb it opens with",
+                    ));
+                }
+            };
+            return Ok(root);
+        }
         let mut opening = None;
         let subject = if with_subject && self.starts_noun_phrase(words, *at) {
             Some(self.noun_phrase(words, nodes, at, language)?)
@@ -444,6 +472,10 @@ impl<'a> Chunker<'a> {
         if let Some(subject) = subject {
             self.attach(nodes, subject, verb, UniversalRelation::Nsubj);
         }
+        // A verb-initial clause has no subject before the verb, so the one it
+        // finds after it fills this slot and the phrase after that is the
+        // object; every other shape starts with the object slot empty too.
+        let mut subject = subject;
         let mut object = None;
         loop {
             match words.get(*at).map(|word| word.upos) {
@@ -497,10 +529,19 @@ impl<'a> Chunker<'a> {
                     // A noun phrase the verb did not expect may be its subject,
                     // standing after it because the clause opened with
                     // something else: "Heute sieht der Hund den Mann." The case
-                    // says which it is; with no case to read, the object comes
-                    // first, as it does in English and Spanish.
-                    if subject.is_none() && leads_with_nominative(words, start) {
+                    // says which it is; with no case to read, the subject is
+                    // the first of them in a language that opens with the verb
+                    // (Arabic *يقرأ الطفل الكتاب*) and the object comes first in
+                    // one that does not, as in English and Spanish.
+                    let verb_initial = self.profile.clause_order == ClauseOrder::VerbInitial;
+                    if subject.is_none() && (verb_initial || leads_with_nominative(words, start)) {
                         self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
+                        // A verb-initial clause takes its subject first and its
+                        // object next, so the subject fills the slot rather than
+                        // being the subject *instead of* an object.
+                        if verb_initial {
+                            subject = Some(nominal);
+                        }
                     } else {
                         self.attach(nodes, nominal, verb, UniversalRelation::Obj);
                         object = Some(nominal);

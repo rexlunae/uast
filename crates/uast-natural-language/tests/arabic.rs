@@ -31,7 +31,10 @@ fn arabic() -> LanguageTag {
 }
 
 /// The sentence this file is about, read and written again.
-const SENTENCE: &str = "يقرأ الكتاب.";
+/// The sentence the seed is built for. Arabic's verbal clause opens with its
+/// verb and then names the subject and the object: *يقرأ الطفل الكتاب*, "the
+/// child reads the book".
+const SENTENCE: &str = "يقرأ الطفل الكتاب.";
 
 /// The index of the word written `form`.
 fn at(analysis: &DependencyAnalysis, form: &str) -> usize {
@@ -93,7 +96,7 @@ fn the_arabic_seed_reads_and_writes_a_sentence() {
             .iter()
             .map(|word| word.form.as_str())
             .collect::<Vec<_>>(),
-        ["يقرأ", "الكتاب", "."]
+        ["يقرأ", "الطفل", "الكتاب", "."]
     );
     // The verb opens the clause and is its root.
     let verb = at(&analysis, "يقرأ");
@@ -131,30 +134,39 @@ fn the_arabic_seed_reads_and_writes_a_sentence() {
 }
 
 #[test]
-fn a_verb_initial_clause_of_three_words_is_refused_and_says_where() {
-    // Arabic's full verbal clause is يقرأ الطفل الكتاب, *the child reads the
-    // book*: verb, subject, object. The crate's reader is not verb-initial and
-    // reads one noun phrase after a verb, so it stops at the second and names
-    // it. This is the record of a missing capability, not a sentence the seed
-    // chose not to carry: `LanguageProfile::arabic` says the same thing.
+fn a_verb_initial_clause_reads_its_subject_then_its_object() {
+    // Arabic's verbal clause is يقرأ الطفل الكتاب, *the child reads the book*:
+    // verb, subject, object. The verb-initial shape makes the first phrase the
+    // subject and the second the object, and the sentence writes back as it
+    // was written.
     let catalog = Catalog::seed_arabic();
     let profile = LanguageProfile::arabic();
-    // All three words are in the lexicon, so what fails is the clause's shape
-    // and not the lexicon's coverage.
-    let headwords: Vec<&str> = catalog
-        .lexicon
-        .iter()
-        .map(|entry| entry.headword.as_str())
-        .collect();
-    for word in ["يقرأ", "الطفل", "الكتاب"] {
-        assert!(headwords.contains(&word), "{word} is not listed");
-    }
-    let error = Chunker::new(&catalog, &profile)
+    let analysis = Chunker::new(&catalog, &profile)
         .analyse("يقرأ الطفل الكتاب.", &arabic())
-        .expect_err("the reader cannot place a second phrase");
-    assert!(error.to_string().contains("cannot place"), "{error}");
-    // A verb with no phrase at all reads too: the subject is dropped, and
-    // Arabic's verb lets it be.
+        .expect("the reader opens with the verb");
+    analysis.check().expect("a tree");
+    let verb = at(&analysis, "يقرأ");
+    assert_eq!(analysis.words[verb].head, None);
+    assert_eq!(
+        role(&analysis, "الطفل"),
+        (UniversalRelation::Nsubj, Some("يقرأ".to_string()))
+    );
+    assert_eq!(
+        role(&analysis, "الكتاب"),
+        (UniversalRelation::Obj, Some("يقرأ".to_string()))
+    );
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &arabic(), &profile)
+        .expect("it writes");
+    assert_eq!(written.text, "يقرأ الطفل الكتاب.");
+}
+
+#[test]
+fn a_verb_initial_clause_with_no_phrase_after_it_still_reads() {
+    // A verb with no phrase at all: the subject is dropped, which Arabic's
+    // verb agreement lets it be.
+    let catalog = Catalog::seed_arabic();
+    let profile = LanguageProfile::arabic();
     let dropped = Chunker::new(&catalog, &profile)
         .analyse("يقرأ.", &arabic())
         .expect("a subject may be left out");
@@ -166,10 +178,10 @@ fn a_verb_initial_clause_of_three_words_is_refused_and_says_where() {
 #[test]
 fn an_arabic_clause_opens_with_its_verb_and_is_spaced_and_uncased() {
     let profile = LanguageProfile::arabic();
-    // No verb-initial shape exists, so the profile states the one that reads;
-    // the doc comment on `arabic` records the gap and what it costs.
-    assert_eq!(profile.clause_order, ClauseOrder::SubjectFirst);
-    assert_eq!(ClauseOrder::of(&profile), ClauseOrder::SubjectFirst);
+    // The clause opens with its verb, and the profile says so rather than
+    // leaving the reader to guess.
+    assert_eq!(profile.clause_order, ClauseOrder::VerbInitial);
+    assert_eq!(ClauseOrder::of(&profile), ClauseOrder::VerbInitial);
     // Written with spaces between words, in a script with no capital. Nothing
     // here says which way the text runs: Arabic's direction is modelled by no
     // type, and a sentence is held in logical order.
@@ -262,14 +274,15 @@ fn the_arabic_seed_names_its_language() {
 #[test]
 fn a_tree_written_by_hand_is_written_as_the_words_it_names() {
     // A verb-initial tree is the one this profile reads, given by hand: the
-    // realizer writes the verb first and the object after it, and a form the
-    // lexicon does not list is an error rather than a guess.
+    // realizer writes the verb first, then the subject and the object, and a
+    // form the lexicon does not list is an error rather than a guess.
     let catalog = Catalog::seed_arabic();
     let profile = LanguageProfile::arabic();
     let analysis = DependencyAnalysis::from_conllu(concat!(
         "1\tيقرأ\tيقرأ\tVERB\t_\t_\t0\troot\t_\t_\n",
-        "2\tالكتاب\tالكتاب\tNOUN\t_\t_\t1\tobj\t_\t_\n",
-        "3\t.\t.\tPUNCT\t_\t_\t1\tpunct\t_\t_\n",
+        "2\tالطفل\tالطفل\tNOUN\t_\t_\t1\tnsubj\t_\t_\n",
+        "3\tالكتاب\tالكتاب\tNOUN\t_\t_\t1\tobj\t_\t_\n",
+        "4\t.\t.\tPUNCT\t_\t_\t1\tpunct\t_\t_\n",
     ))
     .expect("a well-formed analysis");
     let written = Realizer::new(&catalog)

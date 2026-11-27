@@ -808,7 +808,7 @@ impl LanguageProfile {
             relatives: vec!["الذي".to_string()],
             case: Vec::new(),
             null_subject: NullSubject::Always,
-            clause_order: ClauseOrder::SubjectFirst,
+            clause_order: ClauseOrder::VerbInitial,
             case_marking: CaseMarking::None,
             orthography: Orthography {
                 spacing: Spacing::Space,
