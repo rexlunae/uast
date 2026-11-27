@@ -113,7 +113,7 @@ impl BuildSystem {
             "go.mod" | "go.work" => Some(Self::GoModules),
             "package.json" => Some(Self::Npm),
             "setup.py" | "setup.cfg" | "pyproject.toml" => Some(Self::PythonPackaging),
-            "moz.configure" | "moz.build" | "moz.build.in" | "moz.yaml" => Some(Self::Mozilla),
+            "moz.configure" | "moz.build" => Some(Self::Mozilla),
             _ => None,
         };
         if exact.is_some() {
@@ -178,7 +178,6 @@ mod tests {
             ("pyproject.toml", BuildSystem::PythonPackaging),
             ("moz.configure", BuildSystem::Mozilla),
             ("moz.build", BuildSystem::Mozilla),
-            ("moz.build.in", BuildSystem::Mozilla),
         ] {
             assert_eq!(BuildSystem::of_file_name(name), Some(system), "{name}");
         }
