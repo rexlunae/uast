@@ -365,6 +365,37 @@ impl Catalog {
             ],
         }
     }
+
+    /// The Chinese seed, for one sentence: 我喜欢猫, *I like cats*.
+    ///
+    /// Three words and nothing between them. Chinese has no article to stand
+    /// before 猫, no particle to mark 我 as the subject or 猫 as the object, and
+    /// no ending on 喜欢 to say who likes or when -- so the lexicon is the
+    /// pronoun, the verb and the noun, each written once and as it stands. The
+    /// full stop is written 。, the ideographic full stop, and is punctuation
+    /// rather than a word: it is not in the lexicon.
+    ///
+    /// The words carry no features, and that is the point of the entry rather
+    /// than an omission: nothing in the language inflects what they are, so 猫
+    /// is *cat* or *cats* and only the context says which.
+    ///
+    /// ```
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let chinese = Catalog::seed_chinese();
+    /// assert!(chinese.lexicon.iter().any(|entry| entry.headword == "猫"));
+    /// ```
+    pub fn seed_chinese() -> Self {
+        let zh = "zh";
+        Self {
+            languages: vec![language_record(zh).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(zh, UPos::Pron, "我", &[("我", &[])]),
+                transitive(entry_in(zh, UPos::Verb, "喜欢", &[("喜欢", &[])])),
+                entry_in(zh, UPos::Noun, "猫", &[("猫", &[])]),
+            ],
+        }
+    }
 }
 
 #[cfg(test)]

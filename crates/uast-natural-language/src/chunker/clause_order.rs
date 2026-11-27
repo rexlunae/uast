@@ -32,10 +32,6 @@ impl ClauseOrder {
     /// about how a reader should find the verb, so the shape is stated where
     /// the language is stated.
     pub fn of(profile: &LanguageProfile) -> Self {
-        if profile.case_marking.marks() {
-            Self::VerbLast
-        } else {
-            Self::SubjectFirst
-        }
+        profile.clause_order
     }
 }

@@ -54,7 +54,7 @@ pub use spelling::Spelling;
 pub use syntax::{
     Agreement, DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue,
     Linearization, Morpheme, MorphemeKind, MultiwordToken, RelationSubtype, Rule, Side, SuffixRule,
-    SyntacticWord, UPos, UniversalRelation, inflect,
+    SyntacticWord, Translation, UPos, UniversalRelation, inflect,
 };
 pub use word_occurrence::WordOccurrence;
 pub use writing::{

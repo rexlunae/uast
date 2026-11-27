@@ -13,6 +13,7 @@ mod multiword_token;
 mod relation_subtype;
 mod suffix_rule;
 mod syntactic_word;
+mod translation;
 mod universal_relation;
 mod upos;
 
@@ -29,5 +30,6 @@ pub use multiword_token::MultiwordToken;
 pub use relation_subtype::RelationSubtype;
 pub use suffix_rule::{SuffixRule, inflect};
 pub use syntactic_word::SyntacticWord;
+pub use translation::Translation;
 pub use universal_relation::UniversalRelation;
 pub use upos::UPos;

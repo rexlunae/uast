@@ -15,7 +15,8 @@
 
 use uast_core::{DependencyAnalysis, LanguageBearing, LanguageTag, UniversalRelation};
 use uast_natural_language::{
-    Catalog, Chunker, DiscourseParser, JapaneseMorphology, LanguageProfile, Realizer, Translator,
+    Catalog, Chunker, ClauseOrder, DiscourseParser, JapaneseMorphology, LanguageProfile, Realizer,
+    Translator,
 };
 
 fn japanese() -> LanguageTag {
@@ -827,4 +828,30 @@ fn a_lexicon_is_a_file_the_crate_opens() {
         .realize(&analysis, &japanese(), &profile)
         .expect("it writes");
     assert_eq!(written.text, "富士山は活火山だ。");
+}
+
+#[test]
+fn a_clause_shape_is_stated_and_not_inferred_from_particles() {
+    // Japanese is verb-final *and* particle-marked; Chinese is neither. The
+    // shape is its own fact, so a language may be one without the other --
+    // which is what makes the field necessary rather than inferred.
+    assert_eq!(
+        LanguageProfile::japanese().clause_order,
+        ClauseOrder::VerbLast
+    );
+    assert_eq!(
+        LanguageProfile::chinese().clause_order,
+        ClauseOrder::SubjectFirst
+    );
+    // Chinese marks no phrase with a particle and is still not verb-final.
+    assert!(!LanguageProfile::chinese().case_marking.marks());
+    // The reader follows the stated shape.
+    assert_eq!(
+        ClauseOrder::of(&LanguageProfile::japanese()),
+        ClauseOrder::VerbLast
+    );
+    assert_eq!(
+        ClauseOrder::of(&LanguageProfile::chinese()),
+        ClauseOrder::SubjectFirst
+    );
 }

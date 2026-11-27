@@ -1,6 +1,6 @@
 use uast_core::{Agreement, Feature, Linearization, Rule, Side, SuffixRule, UniversalRelation};
 
-use crate::{CaseMarking, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
+use crate::{CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
 
 /// What realizing a language needs beyond its lexicon: where its words stand
 /// beside their heads, what agrees with what, how an unlisted word is written,
@@ -29,6 +29,14 @@ pub struct LanguageProfile {
     pub case: Vec<(UniversalRelation, Feature)>,
     /// When a clause may stand without its subject.
     pub null_subject: NullSubject,
+    /// The shape a clause has, which decides how a reader finds its roles.
+    ///
+    /// It is stated rather than inferred. A language is verb-final *and*
+    /// particle-marked in Japanese, but the two are separate facts: Chinese is
+    /// SVO with no markers at all, and a language can mark its phrases with
+    /// particles and still order them subject-first. Deriving one from the other
+    /// would read the coincidence as a rule.
+    pub clause_order: ClauseOrder,
     /// What the clause's words stand on: particles after their phrase, or
     /// nothing at all.
     pub case_marking: CaseMarking,
@@ -134,6 +142,7 @@ impl LanguageProfile {
                 (UniversalRelation::Obj, feature("Case=Acc")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
@@ -203,6 +212,7 @@ impl LanguageProfile {
                 (UniversalRelation::Iobj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
@@ -239,6 +249,7 @@ impl LanguageProfile {
                 (UniversalRelation::Iobj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
@@ -316,12 +327,103 @@ impl LanguageProfile {
             relatives: Vec::new(),
             case: Vec::new(),
             null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
             case_marking: CaseMarking::particles(),
             orthography: Orthography {
                 spacing: Spacing::None,
                 cased: false,
             },
             numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+        }
+    }
+
+    /// Mandarin Chinese: a subject, then a verb, then its object; no articles;
+    /// every modifier before the noun it modifies, a relative clause along with
+    /// the rest; adverbs before the verb they qualify; nothing agreeing with
+    /// anything; no case at all, written or marked; a subject a clause may
+    /// always leave out; written without spaces, in a script that has no case.
+    ///
+    /// Chinese is close to Japanese in what it writes and far from it in how a
+    /// clause is shaped. It has no spaces and no case, and it marks no role
+    /// with a particle the way Japanese marks は and が -- a phrase's place
+    /// alone says what it does, which is why the clause reads as English's
+    /// does: subject, then the verb, then what the verb asks for. What it
+    /// shares with Japanese is what it leaves out: its verbs do not inflect,
+    /// so nothing agrees and nothing narrows on tense or number, and its
+    /// subjects are dropped whenever the context already says them, so no
+    /// clause needs one.
+    ///
+    /// Three facts have nowhere in an order table to be stated, and each of
+    /// them is stated by leaving a field empty:
+    ///
+    /// - **no relative pronoun.** Chinese introduces a relative clause with
+    ///   的, the same word that turns a phrase into a modifier (*他写的书*, the
+    ///   book he wrote). 的 is a nominaliser, not a pronoun: it names the
+    ///   relativized phrase's role by nothing at all, and a reader that took it
+    ///   for a marker would have to invent the role. So `relatives` is empty
+    ///   and a relative clause is read the way Japanese reads one -- as a
+    ///   modifier the clause reader does not cut into;
+    /// - **no case.** Chinese has no case on its words and no particle that
+    ///   marks one, so `case` is empty and `case_marking` is `None`; a reader
+    ///   gets the roles from place alone;
+    /// - **no inflection.** Not a verb's tense, not a noun's number, not an
+    ///   adjective's degree: `inflects` is empty and every entry in the lexicon
+    ///   is written as it stands. 猫 is *cat* or *cats*, and only the context
+    ///   says which.
+    ///
+    /// Numbers are the one place Chinese takes on a Western convention: the
+    /// text is written in Western digits, a point before the fraction and no
+    /// grouping between digits, so `NumberFormat::ungrouped`, and a value read
+    /// from another language crosses into Chinese unchanged.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::LanguageProfile;
+    ///
+    /// let chinese = LanguageProfile::chinese();
+    /// assert!(chinese.relatives.is_empty());
+    /// assert!(chinese.case.is_empty());
+    /// assert!(!chinese.orthography.separates());
+    /// ```
+    pub fn chinese() -> Self {
+        // The same table English has, with the three places a noun's modifiers
+        // stand changed to the order Chinese writes them in: everything that
+        // modifies a noun comes before it, and an adverb comes before the verb
+        // it qualifies rather than after. A dependent the table does not name
+        // stands after its head, as it does in English -- which is why the
+        // modifiers are named here: the default would put a whole clause after
+        // the noun it narrows, and Chinese writes it before.
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Nmod, 5),
+            Rule::before(UniversalRelation::Compound, 5),
+            Rule::before(UniversalRelation::Nummod, 2),
+            Rule::before(UniversalRelation::Advmod, 3),
+            Rule::before(UniversalRelation::Acl, 4),
+            Rule::before(UniversalRelation::Nsubj, 4),
+            Rule::after(UniversalRelation::Obj, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            // A dependent the table does not name takes the side a dependent
+            // takes in a language whose clause runs subject, verb, object: the
+            // verb is not last, and what follows it is what it asks for.
+            order: Linearization::new(rules, Side::After),
+            // Nothing agrees with anything, because nothing inflects.
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // 的 is a nominaliser, not a relative pronoun: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::None,
+                cased: false,
+            },
+            numbers: NumberFormat::ungrouped(),
             inflects: Vec::new(),
         }
     }
@@ -465,5 +567,71 @@ mod tests {
         // table was written with -- after its head, which is where a particle
         // stands.
         assert_eq!(japanese.order.otherwise, Side::After);
+    }
+
+    #[test]
+    fn a_language_with_nothing_marking_a_role_reads_its_clauses_subject_first() {
+        // Chinese marks no role and inflects nothing, so its clause is read the
+        // way English's is: the subject first, then the verb. It is the one
+        // shape a profile can be read for, and it is what decides which reader
+        // runs.
+        let chinese = LanguageProfile::chinese();
+        assert_eq!(
+            crate::ClauseOrder::of(&chinese),
+            crate::ClauseOrder::SubjectFirst
+        );
+        assert!(!chinese.case_marking.marks());
+        // And it differs from Japanese in that alone, which is why the two
+        // profiles are not one.
+        assert_eq!(
+            crate::ClauseOrder::of(&LanguageProfile::japanese()),
+            crate::ClauseOrder::VerbLast
+        );
+    }
+
+    #[test]
+    fn a_chinese_modifier_stands_before_what_it_modifies() {
+        let chinese = LanguageProfile::chinese();
+        // Everything that modifies a noun precedes it, a clause included: the
+        // noun phrase 我喜欢的猫 is *the cat I like*.
+        for relation in ["amod", "nmod", "compound", "acl"] {
+            assert_eq!(
+                chinese.order.key(&word(relation, &[]), None).0,
+                Side::Before,
+                "{relation}"
+            );
+        }
+        // An adverb precedes the verb it qualifies -- 喜欢 is preceded by 很 --
+        // where English puts it after.
+        assert_eq!(
+            chinese.order.key(&word("advmod", &[]), None).0,
+            Side::Before
+        );
+        assert_eq!(
+            LanguageProfile::english()
+                .order
+                .key(&word("advmod", &[]), None)
+                .0,
+            Side::After
+        );
+        // The clause's own parts stand where a verb that is not last leaves
+        // them: the subject before it, the object after.
+        assert_eq!(chinese.order.key(&word("nsubj", &[]), None).0, Side::Before);
+        assert_eq!(chinese.order.key(&word("obj", &[]), None).0, Side::After);
+        // No case is written, no case is marked, and nothing is inflected, so
+        // nothing agrees and no word has a form to agree in.
+        assert!(chinese.case.is_empty());
+        assert!(chinese.inflects.is_empty());
+        assert!(chinese.agreement.marked.is_empty());
+        assert!(chinese.agreement.relations.is_empty());
+        assert_eq!(chinese.null_subject, crate::NullSubject::Always);
+        // 的 is a nominaliser, not a relative pronoun, so the list is empty.
+        assert!(chinese.relatives.is_empty());
+        // Written together, in a script with no capital; numbers with a point
+        // and no grouping.
+        assert!(!chinese.orthography.separates());
+        assert!(!chinese.orthography.cased);
+        assert!(!chinese.numbers.groups());
+        assert_eq!(chinese.numbers.decimal_separator, '.');
     }
 }
