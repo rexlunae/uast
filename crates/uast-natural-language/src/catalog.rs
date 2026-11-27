@@ -125,36 +125,35 @@ impl Catalog {
                 continue;
             }
             let base = base_language(tag);
-            let mut record = match language_record(tag.as_str()) {
-                Some(record) => record,
-                None => continue,
-            };
-            // What is new here is the dialect this entry names, if any.
+            // What this entry adds is the dialect it names, if it names one.
             let dialect = (tag != &base).then(|| Dialect {
                 name: tag.as_str().to_string(),
                 tag: tag.clone(),
             });
-            match self
+            // A language already recorded takes the dialect and nothing else:
+            // building a second record would clone and discard what the first
+            // already holds.
+            if let Some(known) = self
                 .languages
                 .iter_mut()
                 .find(|language| language.code == base)
             {
-                Some(known) => {
-                    if let Some(dialect) = dialect
-                        && known.dialects.iter().all(|seen| seen.tag != dialect.tag)
-                    {
-                        known.dialects.push(dialect);
-                    }
+                if let Some(dialect) = dialect
+                    && known.dialects.iter().all(|seen| seen.tag != dialect.tag)
+                {
+                    known.dialects.push(dialect);
                 }
-                None => {
-                    if let Some(dialect) = dialect
-                        && record.dialects.iter().all(|seen| seen.tag != dialect.tag)
-                    {
-                        record.dialects.push(dialect);
-                    }
-                    self.languages.push(record);
-                }
+                continue;
             }
+            let Some(mut record) = language_record(tag.as_str()) else {
+                continue;
+            };
+            if let Some(dialect) = dialect
+                && record.dialects.iter().all(|seen| seen.tag != dialect.tag)
+            {
+                record.dialects.push(dialect);
+            }
+            self.languages.push(record);
         }
         self
     }
