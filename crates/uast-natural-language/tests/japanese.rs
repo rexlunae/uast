@@ -611,6 +611,63 @@ fn a_hop_between_compatible_tags_still_checks_its_tree() {
 }
 
 #[test]
+fn a_suffix_rule_still_writes_a_form_agreement_could_not() {
+    // The noun's own features carry no gender form in the paradigm, and
+    // agreement adds `Case` and `Gender` on top. Neither may stop the plural
+    // suffix rule from writing `Hunde`, which is the form the language has.
+    let unterminated = uast_core::Lexeme {
+        headword: "Hund".to_string(),
+        language: tag("de"),
+        upos: Some(uast_core::UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Hund".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("a feature"),
+                "Number=Sing".parse().expect("a feature"),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![unterminated],
+    };
+    let plural =
+        DependencyAnalysis::from_conllu("1\tHund\tHund\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let written = Realizer::new(&catalog)
+        .realize(&plural, &tag("de"), &LanguageProfile::german())
+        .expect("the suffix rule writes the plural");
+    assert_eq!(written.text, "Hunde");
+}
+
+#[test]
+fn a_lexicon_built_for_a_dialect_or_a_known_language_names_it() {
+    // `with_languages` names the language its words are in, including one the
+    // built-in catalog does not list (German) and a regional tag (`es-ES`).
+    for code in ["de", "es-ES", "en", "ja"] {
+        let language = tag(code);
+        let analysis =
+            DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+                .expect("an analysis");
+        let catalog = Catalog::learned(&[analysis], &language).with_languages();
+        assert!(
+            catalog
+                .languages
+                .iter()
+                .any(|record| record.code.as_str() == code),
+            "{code}: {:?}",
+            catalog
+                .languages
+                .iter()
+                .map(|record| record.code.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn a_lexicon_is_a_file_the_crate_opens() {
     // What `examples/build_lexicon` writes, this crate reads: a catalog goes
     // to JSON and comes back with its languages and its words.

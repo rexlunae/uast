@@ -548,12 +548,55 @@ fn lexeme(
 /// catalog never disagree about a language.
 pub(crate) fn language_record(code: &str) -> Option<Language> {
     let tag = code.parse::<LanguageTag>().ok()?;
-    let mut record = Catalog::builtin().language(&tag)?.clone();
+    // A regional or dialect tag -- `es-ES`, `de-AT` -- is the base language
+    // with a narrower name, so its record is the base language's with the
+    // dialect it names, when there is a base record to narrow.
+    let primary = tag
+        .as_str()
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let base = primary.parse::<LanguageTag>().ok()?;
+    let builtin = Catalog::builtin().language(&base);
+    let mut record = match builtin {
+        Some(record) => record.clone(),
+        // A language the built-in catalog does not list, but whose family this
+        // crate knows from its profiles: German is one, and a lexicon built for
+        // it must still name it.
+        None => known_language(&base)?,
+    };
+    record.code = tag.clone();
+    if record.dialects.iter().all(|dialect| dialect.tag != tag) {
+        record.dialects.push(Dialect {
+            name: tag.as_str().to_string(),
+            tag,
+        });
+    }
     // A seed's record is the family and the dialects, nothing invented: script
     // inventories belong to a catalog that means to classify characters, and a
     // seed is about words.
     record.scripts = Vec::new();
     Some(record)
+}
+
+/// The record for a language the built-in catalog does not list but the
+/// profiles do: its name, its code and its family.
+fn known_language(code: &LanguageTag) -> Option<Language> {
+    let (name, family) = match code.as_str() {
+        "de" => ("German", LanguageFamily::IndoEuropean),
+        "fr" => ("French", LanguageFamily::IndoEuropean),
+        "it" => ("Italian", LanguageFamily::IndoEuropean),
+        _ => return None,
+    };
+    Some(Language {
+        name: name.to_string(),
+        code: code.clone(),
+        family,
+        lineage: Vec::new(),
+        dialects: Vec::new(),
+        scripts: Vec::new(),
+    })
 }
 
 fn uncapitalized(text: &str) -> String {

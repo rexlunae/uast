@@ -219,18 +219,8 @@ impl<'a> Realizer<'a> {
         // A paradigm that cannot express a feature the sentence agreed on is
         // written without it: English *the* carries no number, and a sentence
         // still needs its article. The word's own features are the fallback,
-        // never a different word's -- and only where the paradigm writes some
-        // form of them, so a verb with no gerund does not come back as its
-        // citation form when a gerund was asked for.
+        // never a different word's.
         if features.len() != word.features.len()
-            && word.features.iter().all(|wanted| {
-                lexeme.inflections.iter().any(|inflection| {
-                    inflection
-                        .features
-                        .iter()
-                        .any(|own| own.name == wanted.name)
-                })
-            })
             && let Some(form) = self.write(lexeme, lemma, &word.features, profile)
         {
             return Ok(form);
