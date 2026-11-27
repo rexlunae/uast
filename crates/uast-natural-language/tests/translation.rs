@@ -434,6 +434,100 @@ fn a_hop_agrees_with_the_target_it_writes() {
 }
 
 #[test]
+fn a_chain_through_a_language_that_cannot_say_a_feature_loses_it() {
+    // Spanish marks gender and number; Japanese marks neither on any word; so a
+    // chain Spanish into Japanese into French cannot carry them. What it must do
+    // is say so: the first hop records the loss, and the second does not give
+    // back what the chain spent.
+    let spanish = language("es");
+    let japanese = language("ja");
+    // French and Spanish share a grammar of gender and number, so Spanish's
+    // profile stands in for French here; what the test is about is the middle of
+    // the chain, not the last hop.
+    let french = language("es");
+    let translator = Translator::new()
+        .in_profile(&spanish.tag, spanish.profile.clone())
+        .in_profile(&japanese.tag, japanese.profile.clone())
+        .in_profile(&french.tag, french.profile.clone())
+        .say(&spanish.tag, &japanese.tag, "casa", "家")
+        .say(&japanese.tag, &spanish.tag, "家", "casa");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+
+    let through_japanese = translator
+        .translate_recorded(&source, &spanish.tag, &japanese.tag)
+        .expect("Spanish into Japanese");
+    // Japanese writes neither feature, so the word arrives without them.
+    assert!(
+        through_japanese.analysis.words[0].features.is_empty(),
+        "{:?}",
+        through_japanese.analysis.words[0].features
+    );
+    // And the loss is named, per feature, with the language that could not say
+    // it -- so a caller can report it and a later hop cannot believe otherwise.
+    let lost: Vec<&str> = through_japanese
+        .losses
+        .iter()
+        .map(|loss| loss.feature.as_str())
+        .collect();
+    assert!(lost.contains(&"Gender"), "{:?}", through_japanese.losses);
+    assert!(lost.contains(&"Number"), "{:?}", through_japanese.losses);
+    for loss in &through_japanese.losses {
+        assert_eq!(loss.language, japanese.tag);
+        assert_eq!(loss.words, 1);
+    }
+
+    let through_french = translator
+        .translate_recorded(&through_japanese.analysis, &japanese.tag, &french.tag)
+        .expect("Japanese into French");
+    // Nothing survives to the third hop: the chain spent the gender and the
+    // number in the middle, and the last hop does not invent them.
+    assert!(
+        through_french.analysis.words[0].features.is_empty(),
+        "{:?}",
+        through_french.analysis.words[0].features
+    );
+    assert!(
+        through_french.losses.is_empty(),
+        "nothing was left to lose: {:?}",
+        through_french.losses
+    );
+}
+
+#[test]
+fn a_hop_that_loses_nothing_records_nothing() {
+    // Spanish into German: both mark number, so the plural crosses and there is
+    // no loss to report. A loss list that fired whenever a feature was absent
+    // would be noise; it fires only where the target cannot say it.
+    let (from, to) = (language("es"), language("de"));
+    let translator = Translator::new()
+        .in_profile(&from.tag, from.profile.clone())
+        .in_profile(&to.tag, to.profile.clone())
+        .say(&from.tag, &to.tag, "casas", "Häuser");
+    let source =
+        DependencyAnalysis::from_conllu("1\tcasas\tcasas\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let translation = translator
+        .translate_recorded(&source, &from.tag, &to.tag)
+        .expect("Spanish into German");
+    assert!(
+        translation.losses.is_empty(),
+        "German marks number, so nothing is lost: {:?}",
+        translation.losses
+    );
+    assert!(
+        translation.analysis.words[0]
+            .features
+            .iter()
+            .any(|feature| feature.to_string() == "Number=Plur"),
+        "{:?}",
+        translation.analysis.words[0].features
+    );
+}
+
+#[test]
 fn the_hops_that_cannot_be_written_yet() {
     // Three directions read and translate, and their translations cannot be
     // written: a language written with particles puts words in the sentence

@@ -121,6 +121,15 @@ translation must keep whatever the languages are -- a tree in, a tree out, every
 word of the source carried, and nothing but punctuation and a determiner
 introduced -- and each hop is then written in its target.
 
+**A chain through a language that does not grammaticalise a category loses it,
+and that is correct.** Spanish's *casas* is feminine and plural; Japanese marks
+neither gender nor number on any word; so Spanish into Japanese into French
+cannot carry them. The middle hop spends them and records the loss
+(`uast_core::Loss`: which feature, how many words, which language could not say
+it), so the third hop does not believe the feature survived.
+`Translator::translate_recorded` returns the translation with its losses;
+`translate` returns the tree alone.
+
 ## Japanese
 
 Japanese is written without spaces, marks each phrase with a particle and puts

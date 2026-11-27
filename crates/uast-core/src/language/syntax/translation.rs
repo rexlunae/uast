@@ -1,9 +1,8 @@
-use super::{DependencyAnalysis, SyntacticWord, UniversalRelation};
+use super::{DependencyAnalysis, Loss, SyntacticWord, UniversalRelation};
 use crate::LanguageError;
 use crate::language::LanguageTag;
 
-/// What a translation from one language to another must keep, whatever the
-/// languages are and whatever the model did between them.
+/// What a translation from one language to another keeps, and what it could not.
 ///
 /// The model's part is the words -- what a lemma is in another language. The
 /// pipeline's part is this: the source is a tree, the result is a tree, and the
@@ -11,6 +10,10 @@ use crate::language::LanguageTag;
 /// what lets every language be checked the same way instead of each frontend
 /// inventing its own notion of "translated": the semantic layer is for all
 /// languages.
+///
+/// A translation through a language that does not grammaticalise a category
+/// loses it -- Spanish's gender and number have no word in Japanese -- and
+/// [`Loss`] records that rather than pretending otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translation {
     pub from: LanguageTag,
@@ -21,6 +24,9 @@ pub struct Translation {
     /// the target's script, an article a language requires and the source had
     /// none of.
     pub origins: Vec<Option<usize>>,
+    /// What the target could not say, by feature. Empty when the target
+    /// grammaticalises everything the source did.
+    pub losses: Vec<Loss>,
 }
 
 impl Translation {
@@ -37,14 +43,37 @@ impl Translation {
         analysis: DependencyAnalysis,
         origins: Vec<Option<usize>>,
     ) -> Result<Self, LanguageError> {
+        Self::with_losses(source, from, to, analysis, origins, Vec::new())
+    }
+
+    /// The same, recording the features the target could not say.
+    ///
+    /// A translation through a language with no gender loses the source's
+    /// gender, and the loss is part of what the translation *is*: a caller that
+    /// wants to report it, or a later hop that must not believe the feature
+    /// survived, reads it here.
+    pub fn with_losses(
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+        analysis: DependencyAnalysis,
+        origins: Vec<Option<usize>>,
+        losses: Vec<Loss>,
+    ) -> Result<Self, LanguageError> {
         let translation = Self {
             from: from.clone(),
             to: to.clone(),
             analysis,
             origins,
+            losses,
         };
         translation.keeps(source)?;
         Ok(translation)
+    }
+
+    /// The features this translation could not carry, by name.
+    pub fn lost(&self) -> impl Iterator<Item = &Loss> {
+        self.losses.iter()
     }
 
     /// Checks the translation against `source`: the result is a tree, no origin

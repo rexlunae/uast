@@ -146,9 +146,11 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: inflects(&[
-                "Number", "Case", "Gender", "Tense", "Mood", "Person", "VerbForm",
-            ]),
+            // English inflects for number, case (in pronouns), tense, mood,
+            // person and verb form. It has no grammatical gender: *he* and
+            // *she* differ in what they refer to, not by a feature its nouns
+            // and adjectives agree in.
+            inflects: inflects(&["Number", "Case", "Tense", "Mood", "Person", "VerbForm"]),
         }
     }
 

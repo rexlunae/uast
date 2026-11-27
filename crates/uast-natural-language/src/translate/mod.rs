@@ -1,4 +1,4 @@
-use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, UPos};
+use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, Loss, Translation, UPos};
 
 mod phrase;
 
@@ -23,17 +23,6 @@ use phrase::Phrase;
 ///
 /// A hop is [`translate`](Self::translate); a chain is two hops, and the
 /// second reads what the first wrote.
-/// The features a word carries in its own right, which no hop may drop even
-/// when the target's agreement does not assign them.
-///
-/// A feature name alone cannot say whether it is the word's or its language's
-/// agreement: Spanish marks `Gender` and `Number` alike, yet the gender is what
-/// `casa`'s determiner and adjective copy from it -- Spanish's, and unwritable
-/// in English -- while the number is what the word itself says. So the two are
-/// told apart here: a number crosses every hop, a gender crosses only to a
-/// language that assigns one.
-const INHERENT: &[&str] = &["Number"];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translator {
     phrases: Vec<(LanguageTag, LanguageTag, Phrase)>,
@@ -117,18 +106,22 @@ impl Translator {
     /// the lemma it had, because a word whose meaning the table does not know
     /// is not a word to invent a meaning for. A number changes its spelling and
     /// not its value: `3775.56` is `3775,56` in Spanish, and the same value
-    /// again in English. Every word stays in the tree, so nothing is lost
-    /// between hops; the only thing a hop removes is a feature the source's
-    /// agreement put on a word and the target's agreement does not know, and
-    /// that rule is stated here and in the code that applies it.
+    /// again in English. Every word stays in the tree.
+    ///
+    /// **A feature the target does not grammaticalise is lost**, and that is the
+    /// right answer rather than a failure: Japanese marks no gender and no
+    /// number on any word, so a chain Spanish into Japanese into French cannot
+    /// carry them, and the middle hop spends them. This method returns the tree
+    /// alone; [`translate_recorded`](Self::translate_recorded) also returns what
+    /// was lost, so a caller can report it and a later hop does not believe the
+    /// feature survived.
     ///
     /// Fails when the source is not a tree, and when no profile was given for
-    /// `from` or for `to`. The target's profile says where a word stands and
-    /// how it is written; the source's says how its numbers were spelled and
-    /// which of a word's features were its own, so without it the hop could
-    /// read Spanish `12,50` as `1250` or drop a plural a later hop needs. Both
-    /// languages must be named, even when the text holds no number, because a
-    /// hop that guesses is not a hop that keeps the value. A hop between
+    /// `from` or for `to`. The target's profile says where a word stands, how it
+    /// is written and what it grammaticalises; the source's says how its numbers
+    /// were spelled, so without it the hop could read Spanish `12,50` as `1250`.
+    /// Both languages must be named, even when the text holds no number, because
+    /// a hop that guesses is not a hop that keeps the value. A hop between
     /// compatible tags -- `es` into `es-ES` -- returns the source unchanged and
     /// needs no profile at all.
     pub fn translate(
@@ -137,12 +130,22 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        self.hop(source, from, to).map(|(analysis, _)| analysis)
+    }
+
+    /// The hop itself: the tree, and what the target could not say.
+    fn hop(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+    ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
         // A hop between compatible tags -- `es` into `es-ES` -- changes
         // nothing, so it needs neither profile. It is still a hop, so what it
         // returns must still be a tree.
         if from.is_compatible_with(to) {
             source.check()?;
-            return Ok(source.clone());
+            return Ok((source.clone(), Vec::new()));
         }
         let target = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
@@ -170,6 +173,11 @@ impl Translator {
         };
         let source_influenced = influenced(source_profile);
         let target_influenced = influenced(target);
+        // What a chain through this language cannot carry out of it. A caller
+        // asks for it when it wants the loss, and a later hop would otherwise
+        // believe the feature survived.
+        let mut losses: Vec<uast_core::Loss> = Vec::new();
+        let _ = &source_influenced;
         for word in out.words.iter_mut() {
             let lemma = word.lemma.clone().unwrap_or_else(|| word.form.clone());
             let entry = self.phrases.iter().find(|(s, t, phrase)| {
@@ -202,24 +210,33 @@ impl Translator {
             // itself says and crosses every hop. The test is the source's
             // agreement, not a list of names: a feature agreement never touched
             // is the word's, whatever it is called.
-            word.features.retain(|feature| {
-                let source_only = source_influenced.contains(&feature.name)
-                    && !target_influenced.contains(&feature.name);
-                !source_only || INHERENT.contains(&feature.name.as_str())
-            });
-            // A feature the target cannot express at all does not cross: a
-            // language that marks no `PronType`, assigns no `Case` and inflects
-            // nothing for it has no form that differs by it, and handing it on
-            // would only make a word its lexicon cannot write. What the target
-            // does cover is kept, and its own value may be supplied by its
-            // paradigm, which is the realizer's business.
-            let covered = |name: &uast_core::FeatureName| {
-                INHERENT.contains(&name.as_str())
-                    || target_influenced.contains(name)
+            // A feature the target grammaticalises crosses; one it does not is
+            // lost, and the loss is recorded. Japanese marks no `Number` and no
+            // `Gender` on any word, so a chain Spanish into Japanese into French
+            // cannot carry them: the middle language has no form that differs by
+            // them, and a later hop that found them still on the word would be
+            // believing in information the chain had already spent.
+            let keeps = |name: &uast_core::FeatureName| {
+                target_influenced.contains(name)
                     || target.case.iter().any(|(_, feature)| &feature.name == name)
                     || target.inflects.contains(name)
             };
-            word.features.retain(|feature| covered(&feature.name));
+            let mut lost: Vec<uast_core::FeatureName> = word
+                .features
+                .iter()
+                .map(|feature| feature.name.clone())
+                .filter(|name| !keeps(name))
+                .collect();
+            word.features.retain(|feature| keeps(&feature.name));
+            // One loss per feature per hop, counting the words that carried it.
+            lost.sort();
+            lost.dedup();
+            for name in lost {
+                match losses.iter_mut().find(|loss| loss.feature == name) {
+                    Some(loss) => loss.words += 1,
+                    None => losses.push(Loss::new(name, 1, to)),
+                }
+            }
             // The target's realizer decides whether it can spell what stays:
             // a paradigm with no plural form writes the word without it, and
             // one that has a plural writes it with.
@@ -250,7 +267,29 @@ impl Translator {
             }
         }
         out.check()?;
-        Ok(out)
+        // The losses belong to the caller that asked for the hop: `translate`
+        // returns the tree alone, and `translate_recorded` hands back the tree
+        // and what it could not carry, so a chain can report what it spent.
+        Ok((out, losses))
+    }
+
+    /// `source` translated into `to`, with what the target could not say.
+    ///
+    /// This is [`translate`](Self::translate) with the loss made explicit: a
+    /// chain through a language that has no gender or no number loses them, and
+    /// the translation says so rather than letting the next hop believe they
+    /// survived.
+    pub fn translate_recorded(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+    ) -> Result<Translation, LanguageError> {
+        let (analysis, losses) = self.hop(source, from, to)?;
+        let origins: Vec<Option<usize>> = (0..analysis.words.len())
+            .map(|at| (at < source.words.len()).then_some(at))
+            .collect();
+        Translation::with_losses(source, from, to, analysis, origins, losses)
     }
 
     /// `analysis` moved into `to` and then written there.

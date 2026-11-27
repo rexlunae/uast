@@ -434,52 +434,68 @@ fn a_number_carries_its_localized_spelling_and_no_lemma() {
 }
 
 #[test]
-fn a_plural_survives_a_hop_through_a_language_with_no_agreement() {
-    // Spanish marks words as plural; Japanese marks nothing. The plural is the
-    // word's own, not its language's agreement, so it crosses the hop and the
-    // hop after it can still write the noun plural.
+fn a_plural_is_lost_through_a_language_with_no_grammatical_number() {
+    // Spanish marks its words plural; Japanese marks no number on any word, so
+    // a chain Spanish into Japanese into English cannot carry the plural: the
+    // middle language has no form that differs by it. That is information lost
+    // in translation, not a failure -- and it is recorded rather than carried
+    // silently, so the third hop does not believe the plural survived.
     let translator = Translator::new()
         .in_profile(&tag("es"), LanguageProfile::spanish())
         .in_profile(&tag("ja"), LanguageProfile::japanese())
         .in_profile(&tag("en"), LanguageProfile::english())
         .say(&tag("es"), &tag("ja"), "casa", "ie")
         .say(&tag("ja"), &tag("en"), "ie", "house");
-    // A plural noun whose adjective agrees with it: number is the noun's own,
-    // gender is the source's agreement.
     let source = DependencyAnalysis::from_conllu(
         "1\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t2\tnsubj\t_\t_\n\
          2\tblancas\tblanco\tADJ\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
     )
     .expect("an analysis");
-    let through_japanese = translator
-        .translate(&source, &tag("es"), &tag("ja"))
+    let japanese = translator
+        .translate_recorded(&source, &tag("es"), &tag("ja"))
         .expect("the first hop");
-    let features: Vec<String> = through_japanese.words[0]
+    // Neither gender nor number is a feature Japanese writes, so neither
+    // crosses, and both are recorded as lost in Japanese.
+    let features: Vec<String> = japanese.analysis.words[0]
         .features
         .iter()
         .map(|feature| feature.to_string())
         .collect();
+    assert!(features.is_empty(), "{features:?}");
+    let lost: Vec<String> = japanese
+        .losses
+        .iter()
+        .map(|loss| loss.to_string())
+        .collect();
     assert!(
-        features.contains(&"Number=Plur".to_string()),
-        "{features:?}"
+        lost.iter()
+            .any(|loss| loss.contains("Gender") && loss.contains("ja")),
+        "{lost:?}"
     );
-    // Gender is Spanish's agreement, and Japanese assigns none: it does not cross.
     assert!(
-        !features.iter().any(|f| f.starts_with("Gender=")),
-        "{features:?}"
+        lost.iter()
+            .any(|loss| loss.contains("Number") && loss.contains("ja")),
+        "{lost:?}"
     );
 
+    // The hop on has nothing left to lose, and nothing to give back: the
+    // English noun is singular because the chain had already spent its number.
+    // English assigns its own case to the subject, which is English's fact and
+    // not the source's.
     let english = translator
-        .translate(&through_japanese, &tag("ja"), &tag("en"))
+        .translate_recorded(&japanese.analysis, &tag("ja"), &tag("en"))
         .expect("the second hop");
-    assert_eq!(english.words[0].lemma.as_deref(), Some("house"));
-    let features: Vec<String> = english.words[0]
+    assert_eq!(english.analysis.words[0].lemma.as_deref(), Some("house"));
+    assert!(english.losses.is_empty(), "{:?}", english.losses);
+    let features: Vec<String> = english.analysis.words[0]
         .features
         .iter()
         .map(|feature| feature.to_string())
         .collect();
     assert!(
-        features.contains(&"Number=Plur".to_string()),
+        !features
+            .iter()
+            .any(|feature| feature.starts_with("Number=")),
         "{features:?}"
     );
 }
@@ -552,10 +568,11 @@ fn a_hop_between_compatible_tags_needs_no_profile() {
 }
 
 #[test]
-fn a_number_a_target_cannot_spell_still_crosses() {
-    // Japanese has no plural form, so the number stays on the word -- a later
-    // English hop needs it -- and the realizer writes the headword rather than
-    // failing on a feature its paradigms do not express.
+fn a_number_a_target_cannot_spell_is_lost_and_recorded() {
+    // Japanese has no plural form and marks no number on any word, so a plural
+    // does not cross into it: the hop drops it, records the loss, and the
+    // realizer writes the word Japanese does have rather than failing on a
+    // feature its paradigms never express.
     let translator = Translator::new()
         .in_profile(&tag("es"), LanguageProfile::spanish())
         .in_profile(&tag("ja"), LanguageProfile::japanese())
@@ -565,11 +582,19 @@ fn a_number_a_target_cannot_spell_still_crosses() {
     )
     .expect("an analysis");
     let spanish_to_japanese = translator
-        .translate(&source, &tag("es"), &tag("ja"))
+        .translate_recorded(&source, &tag("es"), &tag("ja"))
         .expect("the hop");
     assert!(
-        translated_has(&spanish_to_japanese, "Number=Plur"),
-        "the plural stays with the word"
+        !translated_has(&spanish_to_japanese.analysis, "Number=Plur"),
+        "Japanese has no number to carry it in"
+    );
+    assert!(
+        spanish_to_japanese
+            .losses
+            .iter()
+            .any(|loss| loss.feature.as_str() == "Number" && loss.language.as_str() == "ja"),
+        "{:?}",
+        spanish_to_japanese.losses
     );
     let written = translator
         .realize(&Catalog::seed_japanese(), &source, &tag("es"), &tag("ja"))
