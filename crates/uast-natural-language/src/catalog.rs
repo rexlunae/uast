@@ -116,9 +116,17 @@ impl Catalog {
         let mut named: Vec<Language> = Vec::new();
         for lexeme in &self.lexicon {
             let tag = &lexeme.language;
-            let known = self.languages.iter().chain(&named).any(|language| {
-                !language.code.is_undetermined() && language.code.is_compatible_with(tag)
-            });
+            // A record names the base language, so `en-GB` and `en` name the
+            // same language once. The test is by the record the tag would make,
+            // not by compatibility: `es` is compatible with a catalog that
+            // holds only `es-ES`, and that catalog still has no Spanish record
+            // with its dialects.
+            let base = base_language(tag);
+            let known = self
+                .languages
+                .iter()
+                .chain(&named)
+                .any(|language| language.code == base);
             if tag.is_undetermined() || known {
                 continue;
             }
@@ -548,26 +556,16 @@ fn lexeme(
 /// catalog never disagree about a language.
 pub(crate) fn language_record(code: &str) -> Option<Language> {
     let tag = code.parse::<LanguageTag>().ok()?;
-    // A regional or dialect tag -- `es-ES`, `de-AT` -- is the base language
-    // with a narrower name, so its record is the base language's with the
-    // dialect it names, when there is a base record to narrow.
-    let primary = tag
-        .as_str()
-        .split('-')
-        .next()
-        .unwrap_or_default()
-        .to_string();
-    let base = primary.parse::<LanguageTag>().ok()?;
-    let builtin = Catalog::builtin().language(&base);
-    let mut record = match builtin {
+    let base = base_language(&tag);
+    let mut record = match Catalog::builtin().language(&base) {
         Some(record) => record.clone(),
         // A language the built-in catalog does not list, but whose family this
         // crate knows from its profiles: German is one, and a lexicon built for
         // it must still name it.
         None => known_language(&base)?,
     };
-    record.code = tag.clone();
-    if record.dialects.iter().all(|dialect| dialect.tag != tag) {
+    record.code = base.clone();
+    if tag != base && record.dialects.iter().all(|dialect| dialect.tag != tag) {
         record.dialects.push(Dialect {
             name: tag.as_str().to_string(),
             tag,
@@ -578,6 +576,20 @@ pub(crate) fn language_record(code: &str) -> Option<Language> {
     // seed is about words.
     record.scripts = Vec::new();
     Some(record)
+}
+
+/// The base language of `tag`: `es` for both `es` and `es-ES`.
+///
+/// A record names the base language, because a lexicon's words are Spanish
+/// words whoever speaks them -- and a tag that is already the base adds no
+/// dialect of its own: `es` is not a dialect of Spanish, it is Spanish.
+fn base_language(tag: &LanguageTag) -> LanguageTag {
+    tag.as_str()
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .parse::<LanguageTag>()
+        .unwrap_or_else(|_| tag.clone())
 }
 
 /// The record for a language the built-in catalog does not list but the

@@ -644,27 +644,90 @@ fn a_suffix_rule_still_writes_a_form_agreement_could_not() {
 
 #[test]
 fn a_lexicon_built_for_a_dialect_or_a_known_language_names_it() {
-    // `with_languages` names the language its words are in, including one the
-    // built-in catalog does not list (German) and a regional tag (`es-ES`).
-    for code in ["de", "es-ES", "en", "ja"] {
+    // A record names the base language, with a narrower tag as one of its
+    // dialects: `es-ES` words are Spanish words. German is known from the
+    // profiles although the built-in catalog does not list it.
+    for (code, base) in [("de", "de"), ("es-ES", "es"), ("en", "en"), ("ja", "ja")] {
         let language = tag(code);
         let analysis =
             DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
                 .expect("an analysis");
         let catalog = Catalog::learned(&[analysis], &language).with_languages();
+        let record = catalog
+            .languages
+            .iter()
+            .find(|record| record.code.as_str() == base)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{code} should be recorded as {base}: {:?}",
+                    catalog
+                        .languages
+                        .iter()
+                        .map(|record| record.code.as_str())
+                        .collect::<Vec<_>>()
+                )
+            });
+        if code != base {
+            assert!(
+                record
+                    .dialects
+                    .iter()
+                    .any(|dialect| dialect.tag.as_str() == code),
+                "{code} should be a dialect of {base}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_record_lists_no_dialect_that_is_its_own_language() {
+    // `en` is English, not a dialect of English; only the narrower tags are.
+    for language in &Catalog::seed_english().languages {
         assert!(
-            catalog
-                .languages
+            language
+                .dialects
                 .iter()
-                .any(|record| record.code.as_str() == code),
-            "{code}: {:?}",
-            catalog
-                .languages
-                .iter()
-                .map(|record| record.code.as_str())
-                .collect::<Vec<_>>()
+                .all(|dialect| dialect.tag != language.code),
+            "{} lists itself as a dialect",
+            language.code.as_str()
         );
     }
+}
+
+#[test]
+fn a_regional_lexicon_does_not_hide_the_base_language() {
+    // Sorted so `es-ES` is seen first: the record must still be Spanish, with
+    // `es-ES` among its dialects, and no second Spanish record.
+    let mut lexicon = vec![
+        uast_core::Lexeme {
+            headword: "piso".to_string(),
+            language: tag("es-ES"),
+            ..uast_core::Lexeme::default()
+        },
+        uast_core::Lexeme {
+            headword: "casa".to_string(),
+            language: tag("es"),
+            ..uast_core::Lexeme::default()
+        },
+    ];
+    lexicon.sort_by(|left, right| left.language.cmp(&right.language));
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon,
+    }
+    .with_languages();
+    let spanish: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|record| record.code.as_str() == "es")
+        .collect();
+    assert_eq!(spanish.len(), 1, "{:?}", catalog.languages);
+    assert!(
+        spanish[0]
+            .dialects
+            .iter()
+            .any(|dialect| dialect.tag.as_str() == "es-ES")
+    );
 }
 
 #[test]
