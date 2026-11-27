@@ -89,6 +89,38 @@ The seed catalogs (`Catalog::seed_english()`, `seed_spanish()`,
 sentence made of its words; a lexicon built once is a file, and
 `Catalog::to_json` and `Catalog::from_json` are its write and read sides.
 
+## Every language the workspace supports
+
+`Catalog::builtin()` names eight languages -- English, Spanish, Japanese,
+Chinese, Korean, Indonesian, Swahili and Arabic -- and each has a profile, a
+seed lexicon and a round-trip test. German, whose profile predates the catalog
+record, is a ninth. A profile states what a language does with a clause, and the
+differences are data rather than branches in the reader:
+
+| | clause | marks roles with | writes | agreement |
+|---|---|---|---|---|
+| English, Spanish, German | subject first | place (and case) | spaces, capitals | number, gender |
+| Japanese | verb last | particles after the phrase | no spaces, no case | none |
+| Korean | verb last | particles after the phrase | spaces, no case | none |
+| Chinese | subject first | place | no spaces, no case | none |
+| Indonesian | subject first | place | spaces, capitals | none |
+| Swahili | subject first | place | spaces, capitals | none |
+| Arabic | **verb first** | place | spaces, no case | gender, number |
+
+Two of those were capabilities the crate did not have before this table did:
+a **verb-initial** clause (`ClauseOrder::VerbInitial`, Arabic's *يقرأ الطفل
+الكتاب*), and a **postnominal determiner**, which the reader now places by
+asking the profile's order table rather than assuming a determiner precedes its
+noun (Indonesian's *kucing itu*).
+
+`tests/translation.rs` takes every supported language in turn and translates it
+into another: Latin into Latin, Latin into a script with no spaces, a script
+with no spaces into a verb-final one, and an abjad into a language that writes
+spaces. Each hop is checked against `uast_core::Translation`, which is what a
+translation must keep whatever the languages are -- a tree in, a tree out, every
+word of the source carried, and nothing but punctuation and a determiner
+introduced -- and each hop is then written in its target.
+
 ## Japanese
 
 Japanese is written without spaces, marks each phrase with a particle and puts
