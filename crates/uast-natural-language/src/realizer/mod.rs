@@ -20,9 +20,13 @@ use edge::Edge;
 ///    the profile says: apart and with a capital in a cased script, run
 ///    together and with no capital in one that has none.
 ///
-/// A word the lexicon does not have, or a feature bundle its paradigm does not
-/// carry, is an error naming the word: a realizer that invented a form would
-/// be a translation nobody could check.
+/// A word the lexicon does not have is an error naming the word, and so is a
+/// feature bundle the language inflects for and nothing can write: a realizer
+/// that invented a form would be a translation nobody could check. Two things
+/// are written rather than refused, and both are the language's own statement:
+/// a paradigm that syncretises a case is written without it, and a feature the
+/// language inflects nothing for -- a plural in Japanese -- is written as the
+/// headword the lexicon lists.
 #[derive(Debug, Clone, Copy)]
 pub struct Realizer<'a> {
     catalog: &'a Catalog,
