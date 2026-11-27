@@ -561,6 +561,71 @@ impl Catalog {
             ],
         }
     }
+
+    /// The Arabic seed, for one sentence: يقرأ الكتاب, *he reads the book*, as
+    /// modern written Arabic writes it.
+    ///
+    /// Two words and a full stop. Arabic's verbal clause opens with its verb, so
+    /// the verb comes first: يقرأ *yaqraʼu*, *reads*, third person masculine
+    /// singular, agreeing with a subject it may leave unspoken, as it does here.
+    /// الكتاب *al-kitāb* is *the book*: the definite article ال is written
+    /// against its noun, not before it as a word, so it is one entry and there
+    /// is no entry for *the*.
+    ///
+    /// **What the seed cannot yet say.** The full verbal clause is يقرأ الطفل
+    /// الكتاب, *the child reads the book*, and this crate's reader refuses it:
+    /// it reads a verb and the one noun phrase after it, and stops at the
+    /// second. See `LanguageProfile::arabic` for both gaps. The seed lists all
+    /// three words, so that the refusal is the clause's and not the lexicon's;
+    /// what reads and writes is the verb and its object, *يقرأ الكتاب*, and a
+    /// verb with nothing after it, *يقرأ*, the subject dropped.
+    ///
+    /// Nothing is marked. The case endings that would say the book is the object
+    /// -- ـَ for the accusative, ـُ for the nominative of a subject -- are
+    /// harakat, the short vowels modern written Arabic leaves out, so the text
+    /// as written says the phrase is an object on no letter at all. That is why
+    /// the reader's guess of `obj` happens, for this sentence, to be right:
+    /// position alone is what tells a reader of unvocalized Arabic, and it is
+    /// what the lexicon's valency records instead of a case.
+    ///
+    /// ```text
+    /// يقرأ الكتاب.   He reads the book.
+    /// ```
+    ///
+    /// Each word is the form the sentence uses, listed as a form of its own
+    /// headword, with no features, because nothing in the text selects a form:
+    /// يقرأ is listed under itself rather than under a stem, and الكتاب is
+    /// listed with the article it takes. The full stop is written ., as Arabic
+    /// writes it, and is punctuation rather than a word.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let arabic = Catalog::seed_arabic();
+    /// assert!(
+    ///     arabic
+    ///         .lexicon
+    ///         .iter()
+    ///         .any(|entry| entry.headword == "الكتاب")
+    /// );
+    /// ```
+    pub fn seed_arabic() -> Self {
+        let ar = "ar";
+        Self {
+            languages: vec![language_record(ar).expect("a recorded language")],
+            lexicon: vec![
+                // The verb first, as the clause opens with it, and transitive
+                // because الكتاب is what it reads.
+                transitive(entry_in(ar, UPos::Verb, "يقرأ", &[("يقرأ", &[])])),
+                // The subject of the full clause, يقرأ الطفل الكتاب, which reads
+                // in the lexicon and is refused only by the reader: see the doc
+                // comment. ال is part of the noun.
+                entry_in(ar, UPos::Noun, "الطفل", &[("الطفل", &[])]),
+                // *The book*, one word, with its article.
+                entry_in(ar, UPos::Noun, "الكتاب", &[("الكتاب", &[])]),
+            ],
+        }
+    }
 }
 
 #[cfg(test)]

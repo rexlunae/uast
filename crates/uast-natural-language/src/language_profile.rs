@@ -699,6 +699,125 @@ impl LanguageProfile {
             inflects: Vec::new(),
         }
     }
+
+    /// Modern Standard Arabic: a verbal clause opens with its verb, so the
+    /// subject follows it and the object follows that; a verb agrees with its
+    /// subject in gender and number, and an adjective follows its noun and
+    /// agrees with it; the definite article is a prefix on the noun rather than
+    /// a word of its own; a subject a clause may leave out; written with spaces
+    /// between words, right to left, in a script that has no letter case.
+    ///
+    /// **The clause's shape has no name in this crate.** `ClauseOrder` holds two
+    /// variants, `SubjectFirst` and `VerbLast`, and Arabic's verbal clause is
+    /// neither: it is verb-initial, *يقرأ الطفل الكتاب*, *reads the child the
+    /// book*. A third shape is a genuine missing capability, and until it exists
+    /// this profile states `SubjectFirst`, which is the choice that *reads*.
+    /// With `VerbLast` the reader looks for a particle after each phrase and a
+    /// predicate after all of them, and an Arabic clause has no particles and
+    /// its verb first, so it would be refused. With `SubjectFirst` the reader
+    /// goes into its clause with no subject found -- which `null_subject`
+    /// permits, Arabic's verb agreeing with a subject it may drop -- reads the
+    /// first noun phrase after the verb as its object, and stops. So this
+    /// profile reads a verb-initial clause of a verb and *one* phrase, as
+    /// *يقرأ الكتاب*, and of a verb and two it cannot yet read the third word.
+    /// Neither the shape nor the reader's one-object limit can be fixed from a
+    /// profile, and both are recorded here rather than worked around.
+    ///
+    /// **Writing direction is not modelled anywhere.** No type in
+    /// `uast-natural-language` or `uast-core` holds a direction, and none is
+    /// invented here: `Orthography` says that Arabic sets its words apart and
+    /// has no case, and says nothing of which way the text runs. A sentence is
+    /// therefore held and written in logical order -- the order it is read and
+    /// spoken in, which is the convention for every script -- and a display
+    /// layer that meets a right-to-left script lays it out. Reversing the
+    /// characters here would be wrong: Arabic has no distinct right-to-left
+    /// character forms to reverse, its letters join into shaped contextual
+    /// forms, and its digits run left to right inside a right-to-left line.
+    ///
+    /// Four facts an order table cannot state are stated by leaving a field
+    /// empty or unlisted:
+    ///
+    /// - **no determiner.** ال is written against its noun -- الكتاب, *the book*
+    ///   -- so *the book* is one word and the lexicon lists it as one. A `det`
+    ///   entry would be a word Arabic does not write, and the reader would look
+    ///   for a separate word that is not there;
+    /// - **no case written or marked.** Arabic's case endings are short vowels
+    ///   written as harakat, and modern written Arabic leaves them out of
+    ///   nearly all prose; nothing else marks a phrase's role. So `case` is
+    ///   empty and `case_marking` is `None`;
+    /// - **no suffix rule.** Arabic's plural and its verb paradigms are written
+    ///   by interleaving vowels between a root's consonants: كتاب *kitāb*, كتب
+    ///   *kutub*; يكتب *yaktub*, كتب *kataba*. Neither is letters appended to
+    ///   the word, and a `SuffixRule` that wrote one would write a word Arabic
+    ///   does not have. `suffixes` is empty, and an entry lists the one form
+    ///   the sentence needs;
+    /// - **agreement stated, as far as the mechanism reaches.** A verb agrees with
+    ///   its subject and an adjective with its noun, in gender and number.
+    ///   `agreement` names them for `amod` and `det`, and `taking_from` names
+    ///   `nsubj` with `UPos::Verb`, so a verb takes them from its subject. What
+    ///   that cannot do is write the verb: `of_dependents` reads a dependent's
+    ///   *own* marked features, and the lexicon's entries carry none, so a
+    ///   subject's gender reaches its verb only when the subject's entry lists
+    ///   it. An Arabic verb's own person, number and gender are carried by its
+    ///   entry, and this profile says so rather than deriving a wrong form.
+    ///   `inflects` names `Gender` and `Number`: the language inflects for them,
+    ///   and a paradigm entry writes the form it lists.
+    ///
+    /// Arabic's relative pronoun الذي *alladhī* is a word of its own, and
+    /// `relatives` holds it: the masculine singular, which a plural or
+    /// non-human antecedent takes whatever its own gender. A relative clause it
+    /// opens is read as one when the clause reads at all; a verb-initial
+    /// relative clause meets the same gap as the clause above.
+    ///
+    /// Its digits are the Western ones, a point before the fraction and no
+    /// group between digits, so `NumberFormat::ungrouped`. Arabic also writes
+    /// the Arabic-Indic digits (٠١٢٣) and groups nothing; this record writes the
+    /// one set the crate's numbers are read in.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile, NullSubject, Spacing};
+    ///
+    /// let arabic = LanguageProfile::arabic();
+    /// assert_eq!(arabic.clause_order, ClauseOrder::SubjectFirst);
+    /// assert_eq!(arabic.null_subject, NullSubject::Always);
+    /// assert!(arabic.case.is_empty());
+    /// assert_eq!(arabic.orthography.spacing, Spacing::Space);
+    /// assert!(!arabic.orthography.cased);
+    /// ```
+    pub fn arabic() -> Self {
+        // A verb's dependents follow it: the subject at rank 0 and the object
+        // at rank 1, so the object comes after the subject -- Arabic's VSO as
+        // far as a table of relations can place it. The adjective follows its
+        // noun. A relation the table does not name goes before its head, which
+        // is where a word that is not a verb's complement stands.
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Nsubj, 0),
+            Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(
+                &["Gender", "Number"],
+                &[UniversalRelation::Amod, UniversalRelation::Det],
+            )
+            .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Verb)]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec!["الذي".to_string()],
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+            },
+            numbers: NumberFormat::ungrouped(),
+            inflects: inflects(&["Gender", "Number"]),
+        }
+    }
 }
 
 #[cfg(test)]
