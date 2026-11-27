@@ -519,12 +519,14 @@ fn a_form_the_target_lexicon_records_crosses_even_with_no_rule_to_make_it() {
     // lose a plural the target could have written, so a lexicon given to the
     // translator is asked too.
     let mut swahili = Catalog::seed_swahili();
+    // A word the seed does not list, so the entry written here is the one the
+    // writer will select from: an entry the seed already had would shadow it.
     swahili.lexicon.push(uast_core::Lexeme {
-        headword: "nyumba".to_string(),
+        headword: "zawadi".to_string(),
         language: tag("sw"),
         upos: Some(UPos::Noun),
         inflections: vec![uast_core::Inflection {
-            form: "nyumba".to_string(),
+            form: "zawadi".to_string(),
             features: vec!["Number=Plur".parse().expect("a feature")],
             dialect: None,
         }],
@@ -534,9 +536,9 @@ fn a_form_the_target_lexicon_records_crosses_even_with_no_rule_to_make_it() {
         .with_lexicon(&swahili)
         .in_profile(&tag("en"), LanguageProfile::english())
         .in_profile(&tag("sw"), LanguageProfile::swahili())
-        .say(&tag("en"), &tag("sw"), "house", "nyumba");
+        .say(&tag("en"), &tag("sw"), "gifts", "zawadi");
     let source =
-        DependencyAnalysis::from_conllu("1\thouses\thouse\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
+        DependencyAnalysis::from_conllu("1\tgifts\tgifts\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n")
             .expect("an analysis");
     let translation = translator
         .translate_recorded(&source, &tag("en"), &tag("sw"))
@@ -579,6 +581,122 @@ fn a_feature_neither_the_profile_nor_the_lexicon_has_is_lost() {
         .collect();
     assert!(lost.contains(&"Number"), "{:?}", translation.losses);
     assert!(lost.contains(&"Gender"), "{:?}", translation.losses);
+}
+
+/// A verb entry with the forms given, for the tests below.
+fn verb(headword: &str, forms: &[(&str, &[&str])]) -> uast_core::Lexeme {
+    uast_core::Lexeme {
+        headword: headword.to_string(),
+        language: tag("ar"),
+        upos: Some(UPos::Verb),
+        inflections: forms
+            .iter()
+            .map(|(form, features)| uast_core::Inflection {
+                form: (*form).to_string(),
+                features: features
+                    .iter()
+                    .map(|feature| feature.parse().expect("a feature"))
+                    .collect(),
+                dialect: None,
+            })
+            .collect(),
+        ..uast_core::Lexeme::default()
+    }
+}
+
+/// English `be` translated into Arabic with `lexicon`, as the hop sees it.
+fn english_into_arabic(lexicon: Vec<uast_core::Lexeme>, features: &str) -> Translation {
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon,
+    };
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .in_profile(&tag("ar"), LanguageProfile::arabic())
+        .say(&tag("en"), &tag("ar"), "be", "kwn");
+    let source = DependencyAnalysis::from_conllu(&format!(
+        "1\twas\tbe\tAUX\t_\t{features}\t0\troot\t_\t_\n"
+    ))
+    .expect("an analysis");
+    translator
+        .translate_recorded(&source, &tag("en"), &tag("ar"))
+        .expect("English into Arabic")
+}
+
+#[test]
+fn a_feature_only_crosses_where_one_form_holds_it_with_the_rest() {
+    // An entry with a past form and a present form, and no form that is past
+    // *and* singular: there is no singular past to write, and keeping the tense
+    // would hand the writer a bundle its paradigm cannot spell.
+    let translation = english_into_arabic(
+        vec![verb(
+            "kwn",
+            &[("kan", &["Tense=Past"]), ("yakun", &["Tense=Pres"])],
+        )],
+        "Number=Sing|Tense=Past",
+    );
+    assert!(
+        translation.analysis.words[0].features.is_empty(),
+        "{:?}",
+        translation.analysis.words[0].features
+    );
+    let lost: Vec<&str> = translation
+        .losses
+        .iter()
+        .map(|loss| loss.feature.as_str())
+        .collect();
+    assert!(lost.contains(&"Tense"), "{:?}", translation.losses);
+}
+
+#[test]
+fn a_value_the_target_does_not_list_is_lost() {
+    // The entry lists only the present. A past the target has no form for is
+    // lost, not carried into a tree whose written form is present.
+    let translation = english_into_arabic(
+        vec![verb("kwn", &[("yakun", &["Tense=Pres"])])],
+        "Tense=Past",
+    );
+    assert!(
+        translation.analysis.words[0].features.is_empty(),
+        "{:?}",
+        translation.analysis.words[0].features
+    );
+    assert!(
+        translation
+            .losses
+            .iter()
+            .any(|loss| loss.feature.as_str() == "Tense"),
+        "{:?}",
+        translation.losses
+    );
+}
+
+#[test]
+fn a_shadowed_entry_credits_nothing() {
+    // Two entries for one headword: the writer selects from the first, so a
+    // form listed only in the second cannot be written, and the hop must not
+    // report it as carried.
+    let translation = english_into_arabic(
+        vec![
+            verb("kwn", &[("yakun", &["Tense=Pres"])]),
+            verb("kwn", &[("kan", &["Tense=Past"])]),
+        ],
+        "Tense=Past",
+    );
+    assert!(
+        translation.analysis.words[0].features.is_empty(),
+        "{:?}",
+        translation.analysis.words[0].features
+    );
+    assert!(
+        translation
+            .losses
+            .iter()
+            .any(|loss| loss.feature.as_str() == "Tense"),
+        "{:?}",
+        translation.losses
+    );
 }
 
 #[test]
