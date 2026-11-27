@@ -731,6 +731,50 @@ fn a_regional_lexicon_does_not_hide_the_base_language() {
 }
 
 #[test]
+fn an_agreed_feature_the_paradigm_cannot_express_is_a_known_limit() {
+    // A German adjective whose entry records no gender, with a suffix rule that
+    // writes the plural: the language writes `Rote Häuser` and the realizer
+    // writes the citation form, because the request carries an agreed gender no
+    // inflection expresses and dropping it would also drop the plural.
+    // `Realizer::form` documents the limit; this test states the behaviour so
+    // that fixing it is a deliberate change to this assertion.
+    let adjective = uast_core::Lexeme {
+        headword: "rot".to_string(),
+        language: tag("de"),
+        upos: Some(uast_core::UPos::Adj),
+        inflections: Vec::new(),
+        ..uast_core::Lexeme::default()
+    };
+    let noun = uast_core::Lexeme {
+        headword: "Haus".to_string(),
+        language: tag("de"),
+        upos: Some(uast_core::UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Gender=Neut".parse().expect("a feature"),
+                "Number=Plur".parse().expect("a feature"),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![adjective, noun],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\trot\trot\tADJ\t_\t_\t2\tamod\t_\t_\n\
+         2\tHaus\tHaus\tNOUN\t_\tGender=Neut|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &tag("de"), &LanguageProfile::german())
+        .expect("it writes");
+    assert_eq!(written.text, "Rot Häuser");
+}
+
+#[test]
 fn a_lexicon_is_a_file_the_crate_opens() {
     // What `examples/build_lexicon` writes, this crate reads: a catalog goes
     // to JSON and comes back with its languages and its words.

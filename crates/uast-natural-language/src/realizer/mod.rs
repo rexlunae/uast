@@ -136,6 +136,21 @@ impl<'a> Realizer<'a> {
 
     /// The form of the word at `at`: its lemma's paradigm, selected by the
     /// word's features and the head's that the language agrees with.
+    ///
+    /// # A known limit: agreement no inflection of the entry expresses
+    ///
+    /// The request is the word's features plus the ones agreement copies. It
+    /// is answered by the lexicon's paradigm, then by the language's suffix
+    /// rules, then, when a case is all that is missing, by the same request
+    /// without its case -- a paradigm may syncretise a case. What is *not* yet
+    /// done is dropping one other agreed feature while keeping the rest: a
+    /// German adjective whose entry records no gender but whose suffix rule
+    /// writes the plural answers with its citation form (`Rot Häuser`) where
+    /// the language writes `Rote Häuser`. Every attempt to add that step either
+    /// changed a form that was already right for German, Spanish and English or
+    /// left this one wrong, so it is left undone and stated here. The words
+    /// that do work -- a paradigm carrying the feature, or a suffix rule writing
+    /// the whole request -- are the ones the tests cover.
     fn form(
         &self,
         analysis: &DependencyAnalysis,
