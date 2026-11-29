@@ -10,11 +10,27 @@ may also be an iterable of whole numbers.
 import operator
 import sys
 from _zlib import changed as _changed
+from _zlib import exports as _exports
 from _zlib import items as _items
 from _zlib import set_items as _set_items
 from _zlib import held as _held
 
 _UNSET = object()
+_HELD = 'Existing exports of data: object cannot be re-sized'
+
+
+def _resizable(buffer):
+    # A bytearray may not change its size while anything holds its bytes
+    # (a view, a search going through them): CPython's would move them.
+    if _exports(buffer):
+        raise BufferError(_HELD)
+
+
+def _sized(buffer, size):
+    # The bytearray is to hold `size` bytes, which may be as many as it
+    # holds: that it may do while its bytes are held.
+    if size != len(_items(buffer)):
+        _resizable(buffer)
 
 
 def _name(value):
@@ -193,7 +209,9 @@ class bytearray:
     # goes through them a piece at a time (`re.finditer`) reads them
     # again only then. Neither is an attribute of the bytearray, so a
     # class deriving from this one has every name for its own, and is
-    # not asked when its bytes are read or changed.
+    # not asked when its bytes are read or changed. While anything holds
+    # its bytes (`_exports`: a view, a search going through them), it
+    # may not change its size.
 
     def __init__(self, *given, **named):
         count = len(given) + len(named)
@@ -210,18 +228,22 @@ class bytearray:
         source = named.get('source', source)
         encoding = named.get('encoding', encoding)
         errors = named.get('errors', errors)
+        # Made again, it is emptied first of all.
+        _sized(self, 0)
         if isinstance(source, str):
             if encoding is _UNSET:
                 raise TypeError('string argument without an encoding')
-            _set_items(self, list(source.encode(encoding, 'strict' if errors is _UNSET else errors)))
+            values = list(source.encode(encoding, 'strict' if errors is _UNSET else errors))
         elif encoding is not _UNSET:
             raise TypeError('encoding without a string argument')
         elif errors is not _UNSET:
             raise TypeError('errors without a string argument')
         elif source is _UNSET:
-            _set_items(self, [])
+            values = []
         else:
-            _set_items(self, _made(source))
+            values = _made(source)
+        _sized(self, len(values))
+        _set_items(self, values)
 
     @classmethod
     def fromhex(cls, text):
@@ -282,7 +304,10 @@ class bytearray:
             values = _made(value)
         if step != 1:
             if not values:
-                # Nothing put in the places a step picks takes them out.
+                # Nothing put in the places a step picks takes them out,
+                # which may not be done while the bytes are held, even of
+                # no places.
+                _resizable(self)
                 del _items(self)[_plain(start, stop, step)]
                 _changed(self)
                 return
@@ -290,14 +315,23 @@ class bytearray:
             if count != len(values):
                 raise ValueError('attempt to assign bytes of size %d to extended slice of size %d'
                                  % (len(values), count))
+        else:
+            _sized(self, len(_items(self)) - max(0, stop - start) + len(values))
         _items(self)[_plain(start, stop, step)] = values
         _changed(self)
 
     def __delitem__(self, index):
         if isinstance(index, slice):
-            del _items(self)[_plain(*index.indices(len(_items(self))))]
+            start, stop, step = index.indices(len(_items(self)))
+            if step == 1:
+                _sized(self, len(_items(self)) - max(0, stop - start))
+            else:
+                _resizable(self)
+            del _items(self)[_plain(start, stop, step)]
         else:
-            del _items(self)[self._place(index)]
+            place = self._place(index)
+            _resizable(self)
+            del _items(self)[place]
         _changed(self)
 
     def __eq__(self, other):
@@ -365,14 +399,16 @@ class bytearray:
     def __iadd__(self, other):
         if other is self and _items(self):
             # It is read as a buffer while it is made longer.
-            raise BufferError('Existing exports of data: object cannot be re-sized')
+            raise BufferError(_HELD)
         if type(self) is bytearray:
             # Only a bytearray itself asks what is added first; an object
             # of a class deriving from it is made longer at once.
             result = _reflected(other, '__radd__', self)
             if result is not NotImplemented:
                 return result
-        _items(self).extend(self._after(other))
+        after = self._after(other)
+        _sized(self, len(_items(self)) + len(after))
+        _items(self).extend(after)
         _changed(self)
         return self
 
@@ -441,7 +477,9 @@ class bytearray:
         if result is not NotImplemented:
             return result
         # The same list, for what is going through it.
-        _items(self)[:] = self._times(count)
+        repeated = self._times(count)
+        _sized(self, len(repeated))
+        _items(self)[:] = repeated
         _changed(self)
         return self
 
@@ -454,7 +492,9 @@ class bytearray:
     __str__ = __repr__
 
     def append(self, value):
-        _items(self).append(_byte(value))
+        byte = _byte(value)
+        _resizable(self)
+        _items(self).append(byte)
         _changed(self)
 
     def extend(self, values):
@@ -462,6 +502,7 @@ class bytearray:
             held = _buffer(values)
             if held is None:
                 raise TypeError("can't set bytearray slice from %s" % _name(values))
+            _sized(self, len(_items(self)) + len(held))
             _items(self).extend(held)
             _changed(self)
             return
@@ -469,6 +510,7 @@ class bytearray:
             raise TypeError("expected iterable of integers; got: 'str'")
         held = _buffer(values)
         if held is not None:
+            _sized(self, len(_items(self)) + len(held))
             _items(self).extend(held)
             _changed(self)
             return
@@ -476,12 +518,17 @@ class bytearray:
             values = iter(values)
         except TypeError:
             raise TypeError("can't extend bytearray with %s" % _name(values)) from None
-        _items(self).extend([_byte(value) for value in values])
+        # Every value is taken before the bytearray is made longer.
+        taken = [_byte(value) for value in values]
+        _sized(self, len(_items(self)) + len(taken))
+        _items(self).extend(taken)
         _changed(self)
 
     def insert(self, index, value):
         index = _index(index)
-        _items(self).insert(index, _byte(value))
+        byte = _byte(value)
+        _resizable(self)
+        _items(self).insert(index, byte)
         _changed(self)
 
     def pop(self, index=-1):
@@ -490,6 +537,7 @@ class bytearray:
             raise IndexError('pop from empty bytearray')
         if not -len(_items(self)) <= index < len(_items(self)):
             raise IndexError('pop index out of range')
+        _resizable(self)
         value = _items(self).pop(index)
         _changed(self)
         return value
@@ -498,10 +546,12 @@ class bytearray:
         value = _byte(value)
         if value not in _items(self):
             raise ValueError('value not found in bytearray')
+        _resizable(self)
         _items(self).remove(value)
         _changed(self)
 
     def clear(self):
+        _sized(self, 0)
         _items(self).clear()
         _changed(self)
 

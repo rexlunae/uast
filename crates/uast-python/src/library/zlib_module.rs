@@ -6,8 +6,10 @@
 use crate::library::array_code::ArrayCode;
 use crate::library::buffer_state::BufferState;
 use crate::library::bytes_methods::bytes_required;
+use crate::library::exports::exports;
 use crate::library::helpers::{Outcome, arg, fail, integer, native, opt, text};
 use crate::library::modules::module_of;
+use crate::library::view_hold::ViewHold;
 use std::rc::Rc;
 use stdpython::PyException;
 use stdpython::stdlib::zlib;
@@ -120,6 +122,57 @@ pub(crate) fn module() -> Map {
                         _ => None,
                     }
                     .ok_or_else(|| not_a_buffer(i, &buffer))
+                }),
+            ),
+            // How many hold the bytes of a buffer or a view (a view, a
+            // search going through them): a buffer may not change its
+            // size while any do, nor a view be released.
+            (
+                "exports",
+                native("exports", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    Ok(Value::Int(exports(&buffer) as i128))
+                }),
+            ),
+            // A view holds the bytes of the buffer it is of (a bytearray,
+            // an array; `None` for bytes, which never change), until it
+            // is released or freed.
+            (
+                "hold",
+                native("hold", |i, a| {
+                    let view = arg(i, &a, 0, "view")?;
+                    let buffer = arg(i, &a, 1, "buffer")?;
+                    let hold = match &view {
+                        Value::Object(object) => object
+                            .host_state
+                            .get_or_init(|| Box::new(ViewHold::default()))
+                            .as_any()
+                            .downcast_ref::<ViewHold>(),
+                        _ => None,
+                    };
+                    let Some(hold) = hold else {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Type,
+                            format!("a {} holds no buffer", view.kind_name()),
+                        ));
+                    };
+                    if let Value::Object(_) = buffer {
+                        hold.hold(buffer);
+                    }
+                    Ok(Value::None)
+                }),
+            ),
+            (
+                "let_go",
+                native("let_go", |i, a| {
+                    if let Value::Object(object) = arg(i, &a, 0, "view")?
+                        && let Some(state) = object.host_state.get()
+                        && let Some(hold) = state.as_any().downcast_ref::<ViewHold>()
+                    {
+                        hold.let_go();
+                    }
+                    Ok(Value::None)
                 }),
             ),
             // An array's type code, kept where the program does not

@@ -5,9 +5,11 @@ The type codes b, B, h, H, i, I, l, L, q, Q, f and d are here; the
 character codes u and w are not, and asking for one is an error rather
 than an answer made up."""
 
+import operator
 import struct
 import sys
 from _zlib import changed as _changed
+from _zlib import exports as _exports
 from _zlib import items as _items
 from _zlib import code as _code
 from _zlib import set_code as _set_code
@@ -121,6 +123,20 @@ def _times(n):
     return _as_index(n, method)
 
 
+def _resizable(a):
+    # An array may not change its size while anything holds its bytes (a
+    # search going through them): CPython's would move them.
+    if _exports(a):
+        raise BufferError("cannot resize an array that is exporting buffers")
+
+
+def _sized(a, size):
+    # The array is to hold `size` items, which may be as many as it holds:
+    # that it may do while its bytes are held.
+    if size != len(_items(a)):
+        _resizable(a)
+
+
 def _not_writable(name):
     def refuse(self, *value):
         raise AttributeError(
@@ -189,13 +205,16 @@ class array:
     )
 
     def append(self, value):
-        _items(self).append(_check(_code(self), value))
+        value = _check(_code(self), value)
+        _resizable(self)
+        _items(self).append(value)
         _changed(self)
 
     def extend(self, iterable):
         if isinstance(iterable, array):
             if _code(iterable) != _code(self):
                 raise TypeError("can only extend with array of same kind")
+            _sized(self, len(_items(self)) + len(_items(iterable)))
             _items(self).extend(_items(iterable))
             _changed(self)
             return
@@ -205,13 +224,17 @@ class array:
         code = _code(self)
         try:
             for value in iterable:
-                items.append(_check(code, value))
+                value = _check(code, value)
+                _resizable(self)
+                items.append(value)
         finally:
             _changed(self)
 
     def fromlist(self, values):
         if not isinstance(values, list):
             raise TypeError("arg must be list")
+        # Made longer first, as CPython makes it, then each item checked.
+        _sized(self, len(_items(self)) + len(values))
         checked = [_check(_code(self), v) for v in values]
         _items(self).extend(checked)
         _changed(self)
@@ -230,6 +253,7 @@ class array:
         data = bytes(data)
         if len(data) % _SIZES[_code(self)]:
             raise ValueError("bytes length not a multiple of item size")
+        _sized(self, len(_items(self)) + len(data) // _SIZES[_code(self)])
         for (value,) in struct.iter_unpack("@" + _code(self), data):
             _items(self).append(value)
         _changed(self)
@@ -272,21 +296,27 @@ class array:
             raise ValueError("array.index(x): x not in array") from None
 
     def insert(self, index, value):
-        _items(self).insert(index, _check(_code(self), value))
+        value = _check(_code(self), value)
+        _resizable(self)
+        _items(self).insert(index, value)
         _changed(self)
 
     def pop(self, index=-1):
+        index = operator.index(index)
         if not _items(self):
             raise IndexError("pop from empty array")
+        if not -len(_items(self)) <= index < len(_items(self)):
+            raise IndexError("pop index out of range")
+        _resizable(self)
         value = _items(self).pop(index)
         _changed(self)
         return value
 
     def remove(self, value):
-        try:
-            _items(self).remove(value)
-        except ValueError:
-            raise ValueError("array.remove(x): x not in array") from None
+        if value not in _items(self):
+            raise ValueError("array.remove(x): x not in array")
+        _resizable(self)
+        _items(self).remove(value)
         _changed(self)
 
     def reverse(self):
@@ -327,6 +357,11 @@ class array:
             # say is where the items go.
             items = _items(self)
             start, stop, step = index.indices(len(items))
+            # While its bytes are held, an array may have no slice taken
+            # out, not even an empty one, nor put in its place one of
+            # another size.
+            if not given or len(given) != len(range(start, stop, step)):
+                _resizable(self)
             if step == 1:
                 items[start:max(start, stop)] = given
             else:
@@ -349,12 +384,19 @@ class array:
     def __delitem__(self, index):
         items = _items(self)
         if isinstance(index, slice):
-            del items[index]
+            start, stop, step = index.indices(len(items))
+            places = range(start, stop, step)
+            # Not even an empty slice while its bytes are held.
+            _resizable(self)
+            if places:
+                low, high = min(places[0], places[-1]), max(places[0], places[-1])
+                del items[low:high + 1:abs(step)]
         else:
-            try:
-                del items[_index(index)]
-            except IndexError:
-                raise IndexError("array assignment index out of range") from None
+            place = _index(index)
+            if not -len(items) <= place < len(items):
+                raise IndexError("array assignment index out of range")
+            _resizable(self)
+            del items[place]
         _changed(self)
 
     # Arrays are compared item by item, whatever their type codes; an
@@ -420,6 +462,7 @@ class array:
         # The count first: asking for it may change the array.
         n = _times(n)
         items = _items(self)
+        _sized(self, len(items) * max(n, 0))
         items[:] = items * n
         _changed(self)
         return self

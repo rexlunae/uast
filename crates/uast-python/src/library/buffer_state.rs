@@ -1,6 +1,7 @@
 //! What a buffer that can change keeps where a program does not reach.
 
 use crate::library::array_code::ArrayCode;
+use crate::library::exports::Exports;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use uast_eval::{HostState, Object, Value};
@@ -36,6 +37,9 @@ pub(crate) struct BufferState {
     /// What an array's items are, its type code; `None` for a bytearray,
     /// and for an array before its class says.
     code: Cell<Option<ArrayCode>>,
+    /// How many hold the bytes (a view, a search going through them),
+    /// while which the buffer may not change its size.
+    exports: Exports,
 }
 
 impl HostState for BufferState {
@@ -57,6 +61,11 @@ impl HostState for BufferState {
 }
 
 impl BufferState {
+    /// How many hold the bytes now.
+    pub(crate) fn exports(&self) -> &Exports {
+        &self.exports
+    }
+
     /// What `object` keeps, made as it is first asked for: no items, in
     /// a state of its own.
     fn of(object: &Object) -> Option<&BufferState> {
@@ -67,6 +76,7 @@ impl BufferState {
                     stamp: Cell::new(fresh()),
                     items: RefCell::new(Value::list(Vec::new())),
                     code: Cell::new(None),
+                    exports: Exports::default(),
                 }) as Box<dyn HostState>
             })
             .as_any()

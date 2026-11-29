@@ -1,0 +1,118 @@
+append BufferError Existing exports of data: object cannot be re-sized
+extend BufferError Existing exports of data: object cannot be re-sized
+extend a list BufferError Existing exports of data: object cannot be re-sized
++= BufferError Existing exports of data: object cannot be re-sized
+*= 2 BufferError Existing exports of data: object cannot be re-sized
+*= 1 ok bytearray(b'abc')
+del an item BufferError Existing exports of data: object cannot be re-sized
+del a slice BufferError Existing exports of data: object cannot be re-sized
+del no slice ok None
+del a stepped slice BufferError Existing exports of data: object cannot be re-sized
+del no stepped slice BufferError Existing exports of data: object cannot be re-sized
+slice, as long ok None
+slice, longer BufferError Existing exports of data: object cannot be re-sized
+slice, shorter BufferError Existing exports of data: object cannot be re-sized
+slice, from a list BufferError Existing exports of data: object cannot be re-sized
+stepped slice, as long ok None
+stepped slice, emptied BufferError Existing exports of data: object cannot be re-sized
+an item ok None
+pop BufferError Existing exports of data: object cannot be re-sized
+clear BufferError Existing exports of data: object cannot be re-sized
+insert BufferError Existing exports of data: object cannot be re-sized
+remove BufferError Existing exports of data: object cannot be re-sized
+reverse ok None
+extend by nothing ok None
+made again BufferError Existing exports of data: object cannot be re-sized
+made again empty BufferError Existing exports of data: object cannot be re-sized
+bytearray(b'qbA') b'qbA'
+append 300 ValueError byte must be in range(0, 256)
+insert a str TypeError 'str' object cannot be interpreted as an integer
+pop from empty IndexError pop from empty bytearray
+pop out of range IndexError pop index out of range
+remove a missing value ValueError value not found in bytearray
+extend with a str among ints TypeError 'str' object cannot be interpreted as an integer
+  gen yields
+  gen again
+extend from a generator BufferError Existing exports of data: object cannot be re-sized
++= an int TypeError can't concat int to bytearray
+*= a str TypeError can't multiply sequence by non-int of type 'str'
+*= 0 BufferError Existing exports of data: object cannot be re-sized
+*= -1 BufferError Existing exports of data: object cannot be re-sized
+slice set to an int TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
++= itself BufferError Existing exports of data: object cannot be re-sized
+clear an empty one ok None
+*= 3 an empty one ok bytearray(b'')
+make an empty one again BufferError Existing exports of data: object cannot be re-sized
+bytearray(b'ab') bytearray(b'')
+release a view with a slice of it ok None
+append with the slice BufferError Existing exports of data: object cannot be re-sized
+append once released ok None
+release again ok None
+use a released view ValueError operation forbidden on released memoryview object
+release a view with a view of it ok None
+append with the view of the view BufferError Existing exports of data: object cannot be re-sized
+append with none ok None
+in with BufferError Existing exports of data: object cannot be re-sized
+after with ok None
+after del ok None
+b'bA\x01' 6 [113, 98, 65]
+113 98
+while an iterator walks a view BufferError Existing exports of data: object cannot be re-sized
+once it is gone ok None
+one view of three left BufferError Existing exports of data: object cannot be re-sized
+none left ok None
+a view in a cycle, before a collection ok 11
+after it ok None
+search made BufferError Existing exports of data: object cannot be re-sized
+one match BufferError Existing exports of data: object cannot be re-sized
+the match let go of BufferError Existing exports of data: object cannot be re-sized
+both matches BufferError Existing exports of data: object cannot be re-sized
+no more StopIteration 
+run out ok None
+freed ok None
+a match kept ok None
+[b'a', b'a'] b'-X-\x01\x02\x03' 6
+release a view searched BufferError memoryview has 1 exported buffer
+searched twice BufferError memoryview has 2 exported buffers
+the bytearray BufferError Existing exports of data: object cannot be re-sized
+release once both are done ok None
+the bytearray after ok None
+array append BufferError cannot resize an array that is exporting buffers
+array append a str TypeError 'str' object cannot be interpreted as an integer
+array *= 1 ok array('b', [97, 98, 97])
+array *= 0 BufferError cannot resize an array that is exporting buffers
+array extend by nothing ok None
+  gen yields
+array extend from a generator BufferError cannot resize an array that is exporting buffers
+array extend by an array BufferError cannot resize an array that is exporting buffers
+array extend by no array ok None
+array fromlist BufferError cannot resize an array that is exporting buffers
+array fromlist with a str BufferError cannot resize an array that is exporting buffers
+array fromlist empty ok None
+array frombytes BufferError cannot resize an array that is exporting buffers
+array frombytes empty ok None
+array insert BufferError cannot resize an array that is exporting buffers
+array insert a str TypeError 'str' object cannot be interpreted as an integer
+array pop BufferError cannot resize an array that is exporting buffers
+array pop out of range IndexError pop index out of range
+array pop a str TypeError 'str' object cannot be interpreted as an integer
+array remove BufferError cannot resize an array that is exporting buffers
+array remove a missing value ValueError array.remove(x): x not in array
+array del an item BufferError cannot resize an array that is exporting buffers
+array del out of range IndexError array assignment index out of range
+array del no slice BufferError cannot resize an array that is exporting buffers
+array del a stepped slice BufferError cannot resize an array that is exporting buffers
+array slice, longer BufferError cannot resize an array that is exporting buffers
+array slice, as long ok None
+array slice, emptied BufferError cannot resize an array that is exporting buffers
+array slice, other kind TypeError bad argument type for built-in operation
+array stepped slice, wrong size BufferError cannot resize an array that is exporting buffers
+array += an array BufferError cannot resize an array that is exporting buffers
+array += no array ok array('b', [1, 98, 97])
+array an item ok None
+array byteswap ok None
+array reverse ok None
+array('b', [97, 98, 5]) [(0, 1)]
+array once the search ran out ok None
+array('h', [2, 4])
+array('h') 2 array('h')
