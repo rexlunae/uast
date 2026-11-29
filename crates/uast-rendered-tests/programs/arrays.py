@@ -63,7 +63,14 @@ say("reduce subclass", lambda: named(a.__reduce_ex__(4)))
 say("reduce subclass 2", lambda: named(o.__reduce_ex__(2)))
 for p in range(pickle.HIGHEST_PROTOCOL + 1):
     say("pickled %d" % p, lambda: (lambda b: (type(b).__name__, b, vars(b)))(pickle.loads(pickle.dumps(o, p))))
-say("pickled plain", lambda: [pickle.loads(pickle.dumps(array.array(c, [1, 2]), p)) for c in "bBhHiIlLqQfd" for p in (0, 4)][::7])
+def round_trips(code):
+    # One array of `code` pickled with every protocol and loaded back.
+    values = [-1, 2] if code in "bhilq" else [1.5, -2.25] if code in "fd" else [1, 2]
+    a = array.array(code, values)
+    back = [pickle.loads(pickle.dumps(a, p)) for p in range(pickle.HIGHEST_PROTOCOL + 1)]
+    return [b.typecode for b in back] == [code] * len(back), all(b == a for b in back), back[0]
+for code in "bBhHiIlLqQfd":
+    say("pickled plain " + code, lambda: round_trips(code))
 say("copy", lambda: (lambda c: (type(c).__name__, c))(copy.copy(o)))
 say("deepcopy", lambda: (lambda c: (type(c).__name__, c))(copy.deepcopy(o)))
 say("copy methods", lambda: (a.__copy__(), a.__deepcopy__({}), type(o.__copy__()).__name__, type(o.__deepcopy__({})).__name__))
@@ -162,6 +169,68 @@ say("set step size", lambda: (lambda x: x.__setitem__(slice(None, None, 2), arra
 say("set self", lambda: (lambda x: (x.__setitem__(slice(1, 2), x), x)[1])(h()))
 say("set out", lambda: (lambda x: x.__setitem__(3, 1))(h()))
 say("buffer_info length", lambda: h().buffer_info()[1])
+
+# what an `__index__` gives has to be a whole number
+class Slicing:
+    def __index__(self):
+        return slice(None)
+def kept_whole(f):
+    x = h()
+    try:
+        f(x)
+    except TypeError as e:
+        return "TypeError", str(e), x
+    return x
+for label, f in (("get", lambda x: x[Slicing()]), ("set", lambda x: x.__setitem__(Slicing(), 1)),
+                 ("del", lambda x: x.__delitem__(Slicing())), ("mul", lambda x: x * Slicing()),
+                 ("imul", lambda x: x.__imul__(Slicing()))):
+    say("index not whole, " + label, lambda: kept_whole(f))
+
+# a slice's bounds are asked for once, and the items go where they said
+class Step:
+    def __init__(self):
+        self.calls = 0
+    def __index__(self):
+        self.calls += 1
+        return 2 if self.calls == 1 else 3
+def stepped():
+    x = array.array("h", [1, 2, 3, 4])
+    step = Step()
+    x[::step] = array.array("h", [8, 9])
+    return x, step.calls
+say("slice bounds asked once", stepped)
+def stepped_back():
+    x = array.array("h", [1, 2, 3, 4, 5])
+    x[::-2] = array.array("h", [7, 8, 9])
+    y = array.array("h", [1, 2, 3])
+    y[2:0] = array.array("h", [6])
+    return x, y
+say("slice backwards", stepped_back)
+
+# what changes an array while it is being extended or repeated changes
+# the array that is extended or repeated
+def swapped_between():
+    x = array.array("h", [1])
+    def given():
+        yield 2
+        x.byteswap()
+        yield 3
+    x.extend(given())
+    return x
+say("swapped while extended", swapped_between)
+class Swap:
+    def __init__(self, x):
+        self.x = x
+    def __index__(self):
+        self.x.byteswap()
+        return 2
+def swapped_by_count():
+    x = array.array("h", [1])
+    y = x
+    y *= Swap(x)
+    z = array.array("h", [1])
+    return x, y is x, z * Swap(z), z
+say("swapped by the count", swapped_by_count)
 say("found", lambda: (h().count(2), h().index(3), h().index(3, 1, 3), 2 in h(), 9 in h(), "x" in h()))
 say("not found", lambda: h().index(9))
 say("walked", lambda: (list(iter(h())), list(reversed(h())), bool(array.array("h")), bool(h())))

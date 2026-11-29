@@ -9,9 +9,9 @@ import struct
 import sys
 from _zlib import changed as _changed
 from _zlib import items as _items
-from _zlib import kind as _code
+from _zlib import code as _code
+from _zlib import set_code as _set_code
 from _zlib import set_items as _set_items
-from _zlib import set_kind as _set_code
 
 typecodes = "bBuwhHiIlLqQfd"
 
@@ -93,6 +93,14 @@ def _typecode(typecode):
     return typecode
 
 
+def _as_index(value, method):
+    # What `value.__index__` gives, which has to be a whole number.
+    result = method(value)
+    if not isinstance(result, int):
+        raise TypeError("__index__ returned non-int (type %s)" % type(result).__name__)
+    return int(result)
+
+
 def _index(index):
     # `index` as a place in an array, or the error CPython gives for it.
     if isinstance(index, int):
@@ -100,7 +108,7 @@ def _index(index):
     method = getattr(type(index), "__index__", None)
     if method is None:
         raise TypeError("array indices must be integers")
-    return method(index)
+    return _as_index(index, method)
 
 
 def _times(n):
@@ -110,7 +118,7 @@ def _times(n):
     method = getattr(type(n), "__index__", None)
     if method is None:
         raise TypeError("can't multiply sequence by non-int of type '%s'" % type(n).__name__)
-    return method(n)
+    return _as_index(n, method)
 
 
 def _not_writable(name):
@@ -125,10 +133,13 @@ class array:
     # An array is made by `__new__`, as CPython makes it, so a class
     # deriving from this one need not ask for it in its own `__init__`.
     # Its type code and its items (`_code`, `_items`) are kept with it and
-    # are no attributes, so such a class has every name for its own. Each
-    # place that changes the items in place says so (`_changed`): what
-    # goes through its bytes a piece at a time (`re.finditer`) reads them
-    # again only then.
+    # are no attributes, so such a class has every name for its own. Its
+    # list of items is given once, when it is made, and only changed in
+    # place after: a method holding it while the program runs (an
+    # iterable's next item, an `__index__`) still holds the array's. Each
+    # place that changes the items says so (`_changed`): what goes through
+    # its bytes a piece at a time (`re.finditer`) reads them again only
+    # then.
 
     def __new__(cls, *given, **named):
         if named:
@@ -246,8 +257,10 @@ class array:
         swapped = b"".join(
             data[i : i + size][::-1] for i in range(0, len(data), size)
         )
-        _set_items(self, [])
-        array.frombytes(self, swapped)
+        # In place: what is putting items into this array now (an extend
+        # whose iterable swaps it) goes on putting them into this one.
+        _items(self)[:] = [v for (v,) in struct.iter_unpack("@" + _code(self), swapped)]
+        _changed(self)
 
     def count(self, value):
         return _items(self).count(value)
@@ -308,17 +321,23 @@ class array:
                 )
             if _code(value) != _code(self):
                 raise TypeError("bad argument type for built-in operation")
-            items = _items(self)
             # Taken before any is put: an array may be given itself.
             given = list(_items(value))
-            if index.step not in (None, 1):
-                size = len(range(*index.indices(len(items))))
-                if len(given) != size:
+            # The bounds are asked for once, as CPython asks: what they
+            # say is where the items go.
+            items = _items(self)
+            start, stop, step = index.indices(len(items))
+            if step == 1:
+                items[start:max(start, stop)] = given
+            else:
+                places = range(start, stop, step)
+                if len(given) != len(places):
                     raise ValueError(
                         "attempt to assign array of size %d to extended slice of size %d"
-                        % (len(given), size)
+                        % (len(given), len(places))
                     )
-            items[index] = given
+                for place, item in zip(places, given):
+                    items[place] = item
             _changed(self)
             return
         try:
@@ -390,15 +409,18 @@ class array:
         return self
 
     def __mul__(self, n):
+        n = _times(n)
         result = array(_code(self))
-        _set_items(result, _items(self) * _times(n))
+        _set_items(result, _items(self) * n)
         return result
 
     __rmul__ = __mul__
 
     def __imul__(self, n):
+        # The count first: asking for it may change the array.
+        n = _times(n)
         items = _items(self)
-        items[:] = items * _times(n)
+        items[:] = items * n
         _changed(self)
         return self
 

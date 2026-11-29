@@ -5,6 +5,7 @@
 mod action;
 mod argparse_module;
 mod argument_spec;
+mod array_code;
 mod buffer_state;
 pub(crate) mod builtins;
 mod bytes_case;

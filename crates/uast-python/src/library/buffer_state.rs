@@ -1,5 +1,6 @@
 //! What a buffer that can change keeps where a program does not reach.
 
+use crate::library::array_code::ArrayCode;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use uast_eval::{HostState, Object, Value};
@@ -32,9 +33,9 @@ pub(crate) struct BufferState {
     /// a bytearray's values, an array's numbers. The collector follows
     /// it as it follows the object's attributes.
     items: RefCell<Value>,
-    /// What the library's class says its items are, which it alone reads:
-    /// an array's type code. `None` for a bytearray.
-    kind: RefCell<Value>,
+    /// What an array's items are, its type code; `None` for a bytearray,
+    /// and for an array before its class says.
+    code: Cell<Option<ArrayCode>>,
 }
 
 impl HostState for BufferState {
@@ -65,7 +66,7 @@ impl BufferState {
                 Box::new(BufferState {
                     stamp: Cell::new(fresh()),
                     items: RefCell::new(Value::list(Vec::new())),
-                    kind: RefCell::new(Value::None),
+                    code: Cell::new(None),
                 }) as Box<dyn HostState>
             })
             .as_any()
@@ -109,19 +110,20 @@ impl BufferState {
         true
     }
 
-    /// What the items of `object` are said to be; `None` for an object
-    /// something else keeps things with.
-    pub(crate) fn kind(object: &Object) -> Option<Value> {
-        Some(Self::of(object)?.kind.borrow().clone())
+    /// The type code of the array `object`: `Some(None)` before its class
+    /// gave it one, `None` for an object something else keeps things
+    /// with.
+    pub(crate) fn code(object: &Object) -> Option<Option<ArrayCode>> {
+        Some(Self::of(object)?.code.get())
     }
 
-    /// Says what the items of `object` are. False for an object something
-    /// else keeps things with.
-    pub(crate) fn set_kind(object: &Object, kind: Value) -> bool {
+    /// Gives the array `object` its type code. False for an object
+    /// something else keeps things with.
+    pub(crate) fn set_code(object: &Object, code: ArrayCode) -> bool {
         let Some(state) = Self::of(object) else {
             return false;
         };
-        state.kind.replace(kind);
+        state.code.set(Some(code));
         true
     }
 }
