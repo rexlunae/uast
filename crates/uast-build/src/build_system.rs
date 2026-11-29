@@ -28,11 +28,13 @@ pub enum BuildSystem {
     Npm,
     /// `setup.py`, `setup.cfg` or `pyproject.toml`.
     PythonPackaging,
+    /// Firefox's: `moz.configure` and the `moz.build` files under it.
+    Mozilla,
 }
 
 impl BuildSystem {
     /// Every build system, in declaration order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Gn,
         Self::Gyp,
         Self::Make,
@@ -51,6 +53,7 @@ impl BuildSystem {
         Self::GoModules,
         Self::Npm,
         Self::PythonPackaging,
+        Self::Mozilla,
     ];
 
     /// The build system's usual name.
@@ -74,6 +77,7 @@ impl BuildSystem {
             Self::GoModules => "Go modules",
             Self::Npm => "npm",
             Self::PythonPackaging => "Python packaging",
+            Self::Mozilla => "mach (moz.build)",
         }
     }
 
@@ -109,6 +113,7 @@ impl BuildSystem {
             "go.mod" | "go.work" => Some(Self::GoModules),
             "package.json" => Some(Self::Npm),
             "setup.py" | "setup.cfg" | "pyproject.toml" => Some(Self::PythonPackaging),
+            "moz.configure" | "moz.build" => Some(Self::Mozilla),
             _ => None,
         };
         if exact.is_some() {
@@ -171,6 +176,8 @@ mod tests {
             ("go.mod", BuildSystem::GoModules),
             ("package.json", BuildSystem::Npm),
             ("pyproject.toml", BuildSystem::PythonPackaging),
+            ("moz.configure", BuildSystem::Mozilla),
+            ("moz.build", BuildSystem::Mozilla),
         ] {
             assert_eq!(BuildSystem::of_file_name(name), Some(system), "{name}");
         }
