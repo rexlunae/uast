@@ -272,3 +272,60 @@ STATES = [
 ]
 for label, f in STATES:
     say(label, f)
+
+# Where a state is refused, a StringIO is at its start and a BytesIO at
+# the end of the bytes it was given.
+for make, value, bad in ((io.StringIO, ("abc", "\n", -1, None), ("abc", "\n", 1.5, None)),
+                         (io.BytesIO, (b"abc", -1, None), (b"abc", 1.5, None))):
+    for state in (value, bad):
+        s = make()
+        say("%s refused state" % make.__name__, lambda: s.__setstate__(state))
+        say("%s after it" % make.__name__, lambda: (s.tell(), s.getvalue(), s.read()))
+
+# A class deriving from a stream may say anew what `closed` is. The
+# stream's own methods ask what it keeps; those all streams share (a
+# StringIO's `writelines`, `readlines`, `__iter__` and `isatty`, and
+# both kinds' `__enter__`) ask `closed`. A program may not set it.
+SHARED = ("getvalue", "read", "tell", "flush", "writelines", "readlines", "__iter__", "isatty", "__enter__", "__getstate__")
+for make in (io.StringIO, io.BytesIO):
+    class Says(make):
+        @property
+        def closed(self):
+            return True
+    class Hides(make):
+        @property
+        def closed(self):
+            return False
+    for kind in (Says, Hides):
+        s = kind()
+        if kind is Hides:
+            s.close()
+        for op in SHARED:
+            def call():
+                got = s.writelines([]) if op == "writelines" else getattr(s, op)()
+                return got is s if op in ("__iter__", "__enter__") else got
+            say("%s %s %s" % (make.__name__, kind.__name__, op), call)
+
+    class Backed(make):
+        def __init__(self, *given):
+            self.status = "open"
+            super().__init__(*given)
+
+        @property
+        def closed(self):
+            return self.status == "shut"
+
+        @closed.setter
+        def closed(self, value):
+            self.status = "shut" if value else "open"
+
+    b = Backed()
+    b.write("ab" if make is io.StringIO else b"ab")
+    say("%s backed copy" % make.__name__, lambda: (lambda c: (c.getvalue(), c.status, c.closed, c.tell()))(copy.copy(b)))
+    say("%s backed pickle" % make.__name__, lambda: (lambda c: (c.getvalue(), c.status, c.closed))(pickle.loads(pickle.dumps(b))))
+    say("%s backed close" % make.__name__, lambda: (b.close(), b.status, b.closed))
+    say("%s backed read" % make.__name__, lambda: b.read())
+    plain = make()
+    say("%s set closed" % make.__name__, lambda: setattr(plain, "closed", True))
+    say("%s delete closed" % make.__name__, lambda: delattr(plain, "closed"))
+    say("%s closed kept" % make.__name__, lambda: ("closed" in plain.__dict__, plain.closed))

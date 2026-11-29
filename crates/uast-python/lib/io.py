@@ -438,6 +438,24 @@ def _refuse_closed(stream, own=True):
     raise ValueError("I/O operation on closed file.")
 
 
+def _shut(stream):
+    # Whether a stream is closed, as the methods all streams share ask
+    # it: a StringIO's come from IOBase, which asks the stream's
+    # `closed`, and a class deriving from it may say anew what that is.
+    # A BytesIO has its own, which ask what the stream keeps.
+    if isinstance(stream, StringIO):
+        return stream.closed
+    return stream._Memory__closed
+
+
+def _not_writable(stream):
+    # `closed` is the stream's to say: a program may not set or delete it.
+    raise AttributeError(
+        "attribute 'closed' of '_io.%s' objects is not writable"
+        % ("StringIO" if isinstance(stream, StringIO) else "BytesIO")
+    )
+
+
 def _whole(stream):
     # What an in-memory stream holds, as one value: `_Memory__value`, and
     # then the pieces of `_Memory__tail` written at its end since it was
@@ -503,7 +521,7 @@ def _attributes(stream):
     given = {
         name: value
         for name, value in stream.__dict__.items()
-        if not name.startswith("_Memory__") and name != "closed"
+        if not name.startswith("_Memory__")
     }
     return given or None
 
@@ -514,8 +532,11 @@ class _Memory:
     # deriving from one may name its own attributes as it likes.
     _Memory__empty = ""
     # Open until it is closed, even when made without `__init__`, as a
-    # copy is before its state is given it.
-    closed = False
+    # copy is before its state is given it. The stream's own methods ask
+    # this, as CPython's do, not `closed`: a class deriving from one may
+    # say anew what `closed` is, and keep it in attributes the copy has
+    # not been given yet.
+    _Memory__closed = False
 
     def __init__(self, initial=None):
         # What it holds is `_Memory__value` and then the pieces of
@@ -526,23 +547,35 @@ class _Memory:
         self._Memory__tail = []
         self._Memory__size = len(self._Memory__value)
         self._Memory__at = 0
-        self.closed = False
+        self._Memory__closed = False
+
+    @property
+    def closed(self):
+        return self._Memory__closed
+
+    @closed.setter
+    def closed(self, value):
+        _not_writable(self)
+
+    @closed.deleter
+    def closed(self):
+        _not_writable(self)
 
     def getvalue(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return _whole(self)
 
     def writelines(self, lines):
         # Asked before any line is looked at: a closed stream refuses even
         # no lines, and a line that is not its kind of data.
-        if self.closed:
+        if _shut(self):
             _refuse_closed(self, False)
         for line in lines:
             self.write(line)
 
     def read(self, size=-1):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         if size is None or size < 0:
             end = self._Memory__size
@@ -553,7 +586,7 @@ class _Memory:
         return data
 
     def readline(self, size=-1):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         value = _whole(self)
         end = value.find(self._Memory__newline, self._Memory__at)
@@ -565,7 +598,7 @@ class _Memory:
         return data
 
     def readlines(self, hint=-1):
-        if self.closed:
+        if _shut(self):
             _refuse_closed(self, False)
         lines = []
         while True:
@@ -576,12 +609,12 @@ class _Memory:
 
     def __iter__(self):
         # A closed BytesIO is still its own iterator; a StringIO refuses.
-        if self.closed and isinstance(self, StringIO):
+        if isinstance(self, StringIO) and self.closed:
             _refuse_closed(self, False)
         return self
 
     def __next__(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         line = self.readline()
         if not line:
@@ -589,7 +622,7 @@ class _Memory:
         return line
 
     def seek(self, offset, whence=0):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         if whence == 1:
             offset += self._Memory__at
@@ -599,12 +632,12 @@ class _Memory:
         return self._Memory__at
 
     def tell(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return self._Memory__at
 
     def truncate(self, size=None):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         if size is None:
             size = self._Memory__at
@@ -614,33 +647,34 @@ class _Memory:
 
     def flush(self):
         # A closed StringIO lets this be; a BytesIO refuses.
-        if self.closed and not isinstance(self, StringIO):
+        if self._Memory__closed and not isinstance(self, StringIO):
             _refuse_closed(self)
 
     def close(self):
-        self.closed = True
+        self._Memory__closed = True
 
     def readable(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return True
 
     def writable(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return True
 
     def seekable(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return True
 
     def isatty(self):
-        if self.closed:
+        if _shut(self):
             _refuse_closed(self, False)
         return False
 
     def __enter__(self):
+        # IOBase's for both kinds: it asks `closed`.
         if self.closed:
             _refuse_closed(self, False)
         return self
@@ -753,7 +787,7 @@ class StringIO(_Memory, TextIOBase):
     def write(self, data):
         # What is no text is refused before a closed stream is.
         data = _text(data)
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return _write_text(self, data)
 
@@ -762,7 +796,7 @@ class StringIO(_Memory, TextIOBase):
         # The line ends met in what was written, where they are told
         # apart at all (`newline` None or ""): one, or those met in the
         # order "\r", "\n", "\r\n".
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return _LINE_ENDS[self._Memory__seen]
 
@@ -770,7 +804,7 @@ class StringIO(_Memory, TextIOBase):
         # What a copy or a pickle keeps, as CPython's: the text, the
         # `newline` it was made with, the place, and the attributes a
         # program gave it.
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         if self._Memory__universal:
             newline = None
@@ -781,7 +815,7 @@ class StringIO(_Memory, TextIOBase):
         return (_whole(self), newline, self._Memory__at, _attributes(self))
 
     def __setstate__(self, state):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         if not isinstance(state, tuple) or len(state) < 4:
             raise TypeError(
@@ -806,7 +840,7 @@ class StringIO(_Memory, TextIOBase):
     def readline(self, size=-1):
         if not self._Memory__any_end:
             return _Memory.readline(self, size)
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         value = _whole(self)
         at = self._Memory__at
@@ -838,25 +872,25 @@ class BytesIO(_Memory, BufferedIOBase):
         # Bytes, or what a buffer of them holds now (a bytearray, a
         # view, an array of numbers), counted by its bytes.
         data = _buffer_bytes(data)
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         _put(self, data, b"\0")
         return len(data)
 
     def getbuffer(self):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return _whole(self)
 
     def __getstate__(self):
         # What a copy or a pickle keeps, as CPython's: the bytes, the
         # place, and the attributes a program gave it.
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         return (_whole(self), self._Memory__at, _attributes(self))
 
     def __setstate__(self, state):
-        if self.closed:
+        if self._Memory__closed:
             _refuse_closed(self)
         if not isinstance(state, tuple) or len(state) < 3:
             raise TypeError(
@@ -864,7 +898,10 @@ class BytesIO(_Memory, BufferedIOBase):
                 % type(state).__name__
             )
         value, at, attributes = state[:3]
+        # The bytes are written first, as CPython writes them: where the
+        # given place is refused, the stream is at their end.
         _Memory.__init__(self, _buffer_bytes(value))
+        self._Memory__at = self._Memory__size
         self._Memory__at = _state_place(at, "second", "not")
         attributes = _state_attributes(attributes, "third")
         if attributes is not None:

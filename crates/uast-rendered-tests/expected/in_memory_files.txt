@@ -132,3 +132,65 @@ BytesIO value text TypeError a bytes-like object is required, not 'str'
 BytesIO value bytearray (None, b'b')
 BytesIO closed ValueError I/O operation on closed file.
 BytesIO place past the end (None, 5, b'')
+StringIO refused state ValueError position value cannot be negative
+StringIO after it (0, 'abc', 'abc')
+StringIO refused state TypeError third item of state must be an integer, got float
+StringIO after it (0, 'abc', 'abc')
+BytesIO refused state ValueError position value cannot be negative
+BytesIO after it (3, b'abc', b'')
+BytesIO refused state TypeError second item of state must be an integer, not float
+BytesIO after it (3, b'abc', b'')
+StringIO Says getvalue ''
+StringIO Says read ''
+StringIO Says tell 0
+StringIO Says flush None
+StringIO Says writelines ValueError I/O operation on closed file.
+StringIO Says readlines ValueError I/O operation on closed file.
+StringIO Says __iter__ ValueError I/O operation on closed file.
+StringIO Says isatty ValueError I/O operation on closed file.
+StringIO Says __enter__ ValueError I/O operation on closed file.
+StringIO Says __getstate__ ('', '\n', 0, None)
+StringIO Hides getvalue ValueError I/O operation on closed file
+StringIO Hides read ValueError I/O operation on closed file
+StringIO Hides tell ValueError I/O operation on closed file
+StringIO Hides flush None
+StringIO Hides writelines None
+StringIO Hides readlines ValueError I/O operation on closed file
+StringIO Hides __iter__ True
+StringIO Hides isatty False
+StringIO Hides __enter__ True
+StringIO Hides __getstate__ ValueError I/O operation on closed file
+StringIO backed copy ('ab', 'open', False, 2)
+StringIO backed pickle ('ab', 'open', False)
+StringIO backed close (None, 'open', False)
+StringIO backed read ValueError I/O operation on closed file
+StringIO set closed AttributeError attribute 'closed' of '_io.StringIO' objects is not writable
+StringIO delete closed AttributeError attribute 'closed' of '_io.StringIO' objects is not writable
+StringIO closed kept (False, False)
+BytesIO Says getvalue b''
+BytesIO Says read b''
+BytesIO Says tell 0
+BytesIO Says flush None
+BytesIO Says writelines None
+BytesIO Says readlines []
+BytesIO Says __iter__ True
+BytesIO Says isatty False
+BytesIO Says __enter__ ValueError I/O operation on closed file.
+BytesIO Says __getstate__ (b'', 0, None)
+BytesIO Hides getvalue ValueError I/O operation on closed file.
+BytesIO Hides read ValueError I/O operation on closed file.
+BytesIO Hides tell ValueError I/O operation on closed file.
+BytesIO Hides flush ValueError I/O operation on closed file.
+BytesIO Hides writelines ValueError I/O operation on closed file.
+BytesIO Hides readlines ValueError I/O operation on closed file.
+BytesIO Hides __iter__ True
+BytesIO Hides isatty ValueError I/O operation on closed file.
+BytesIO Hides __enter__ True
+BytesIO Hides __getstate__ ValueError I/O operation on closed file.
+BytesIO backed copy (b'ab', 'open', False, 2)
+BytesIO backed pickle (b'ab', 'open', False)
+BytesIO backed close (None, 'open', False)
+BytesIO backed read ValueError I/O operation on closed file.
+BytesIO set closed AttributeError attribute 'closed' of '_io.BytesIO' objects is not writable
+BytesIO delete closed AttributeError attribute 'closed' of '_io.BytesIO' objects is not writable
+BytesIO closed kept (False, False)
