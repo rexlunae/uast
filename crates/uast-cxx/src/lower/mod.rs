@@ -38,6 +38,8 @@ mod elision;
 mod expansion;
 mod expressions;
 mod field_place;
+#[cfg(test)]
+mod fresh_tests;
 mod function_key;
 mod function_values;
 mod heap;
