@@ -290,7 +290,10 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             ),
             None => (None, None),
         };
-        let given = init.as_ref().map(|_| a.clone());
+        // What is made may be of a class deriving from the type when the
+        // program gave the type its own `__new__`: its class's `__init__`
+        // runs then.
+        let given = (new.is_some() || init.is_some()).then(|| a.clone());
         let made = match (new, &factory) {
             (Some(new), Some(kind)) => {
                 a.positional.insert(0, Value::Native(kind.clone()));
@@ -308,9 +311,16 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                 make(i, items, shape.clone(), factory.clone())?
             }
         };
-        if let (Some(given), Some(kind)) = (given, &factory)
-            && factory_of(i, &made).is_some_and(|f| Rc::ptr_eq(&f, kind))
-        {
+        let initialized = match (&made, &factory) {
+            (Value::Tuple(_), Some(kind)) => {
+                init.is_some() && factory_of(i, &made).is_some_and(|f| Rc::ptr_eq(&f, kind))
+            }
+            (Value::Object(o), Some(kind)) => {
+                derives_from_type(&Value::Class(o.class.clone()), kind)
+            }
+            _ => false,
+        };
+        if let (true, Some(given)) = (initialized, given) {
             let init = i.member(&made, "__init__")?;
             let returned = i.call(&init, given)?;
             if !matches!(returned, Value::None) {
@@ -528,16 +538,17 @@ const FIELDS: &str = "$fields";
 const NEW: &str = "$new";
 
 /// What the named tuple type `kind` is made to run in place of the
-/// `__new__` it was made with: what the program gave it, or tuple's when
-/// it deleted its own. None while it has its own.
-fn constructor(i: &mut Interpreter, kind: &Native) -> Result<Option<Value>, Exception> {
+/// `__new__` it was made with: what the program gave it, read through the
+/// type as a class method binds to it, or tuple's when it deleted its
+/// own. None while it has its own.
+fn constructor(i: &mut Interpreter, kind: &Rc<Native>) -> Result<Option<Value>, Exception> {
     let (now, made) = {
         let fields = kind.fields.borrow();
         (fields.get_str("__new__"), fields.get_str(NEW))
     };
     match (now, made) {
         (Some(now), Some(made)) if now.same(&made) => Ok(None),
-        (Some(now), _) => Ok(Some(now)),
+        (Some(_), _) => i.member(&Value::Native(kind.clone()), "__new__").map(Some),
         (None, _) => {
             let Some(tuple) = crate::library::named_tuple_types::own_tuple(i) else {
                 return Err(fail(i, ErrorKind::Type, "tuple is not known"));

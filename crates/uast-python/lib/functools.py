@@ -32,20 +32,25 @@ def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
 
 class partial:
 
-    # The partial itself and the function are taken by place only, so that
-    # any name (`func`, `self`) can be given to the function, as CPython's
-    # partial takes them.
-    def __init__(*given, **keywords):
+    # Made by `__new__`, as CPython's is, so that a class deriving from it
+    # has its own `__init__` to itself. The class and the function are
+    # taken by place only, so that any name (`func`, `self`) can be given
+    # to the function.
+    def __new__(*given, **keywords):
         if len(given) < 2:
             raise TypeError("type 'partial' takes at least one argument")
-        self, func, args = given[0], given[1], given[2:]
+        cls, func, args = given[0], given[1], given[2:]
+        if not callable(func):
+            raise TypeError("the first argument must be callable")
         if isinstance(func, partial):
             args = func.args + args
             keywords = dict(func.keywords, **keywords)
             func = func.func
+        self = object.__new__(cls)
         self.func = func
         self.args = args
         self.keywords = keywords
+        return self
 
     def __call__(*given, **keywords):
         self, args = given[0], given[1:]
@@ -75,9 +80,18 @@ class partial:
         if (not callable(func) or not isinstance(args, tuple)
                 or (keywords is not None and not isinstance(keywords, dict))):
             raise TypeError("invalid partial state")
+        # A tuple and a dict are kept as they are, shared with whatever
+        # else holds them; one of a class deriving from them is made plain.
         self.func = func
-        self.args = tuple(args)
-        self.keywords = {} if keywords is None else dict(keywords)
+        self.args = args if type(args) is tuple else tuple(args)
+        if keywords is None:
+            keywords = {}
+        elif type(keywords) is not dict:
+            keywords = dict(keywords)
+        self.keywords = keywords
+        # Its attributes are then the state's, and only those.
+        for k in [k for k in self.__dict__ if k not in ('func', 'args', 'keywords')]:
+            delattr(self, k)
         if given is not None:
             for k, v in given.items():
                 setattr(self, k, v)

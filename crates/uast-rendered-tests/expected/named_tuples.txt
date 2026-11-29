@@ -135,6 +135,12 @@ names func self 3 T2(func=2, self=3)
 names func self 4 T2(func=2, self=3)
 names func self 5 T2(func=2, self=3)
 partial names (((), {'func': 1, 'self': 2}), ((), {'func': 1, 'self': 2}))
+partial shared 0 {'count': 2}
+partial shared 2 {'count': 2}
+partial shared 4 {'count': 2}
+partial copy shared (True, True)
+partial deleted attribute (False, False, 'Partial', 2)
+partial kept attribute (5, 5)
 args subclass (S1(x=2), (2,))
 names subclass (S2(x=2), 'Names', S2(x=2))
 outer subclass S3(x=2)
@@ -163,6 +169,12 @@ new replaced (E(x=42), E(x=1))
 init (F(x=3), F(x=4), [((3,), {}), ((), {'x': 4})])
 init returns TypeError __init__() should return None, not 'int'
 init names without new (F(x=3), {'flag': 1})
+new class method (3, 'N3')
+new static method N4(x=6)
+new makes derived (Child(x=1), (1,), 'Child')
+new makes other (7, {'flag': 1})
+derived init returns TypeError __init__() should return None, not 'int'
+plain init returns TypeError __init__() should return None, not 'Plain'
 derived deleted AttributeError 'Sub' object has no attribute 'x'
 derived later deleted AttributeError 'Sub2' object has no attribute 'x'
 derived set 5

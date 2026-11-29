@@ -522,7 +522,10 @@ impl Interpreter {
         if let Some(constructor) = constructs.member(&constructs.constructor) {
             let mut arguments = arguments;
             arguments.positional.insert(0, object.clone());
-            self.call(&constructor, arguments)?;
+            let returned = self.call(&constructor, arguments)?;
+            if let Some(message) = self.host.constructor_returned(&returned) {
+                return Err(self.error(crate::ErrorKind::Type, &message));
+            }
         } else if !made_itself
             && (!arguments.positional.is_empty() || !arguments.keywords.is_empty())
         {

@@ -801,6 +801,30 @@ impl Host for PythonHost {
         self.named.forget_types(functions);
     }
 
+    fn constructor_returned(&mut self, returned: &Value) -> Option<String> {
+        let kind = match returned {
+            Value::None => return None,
+            Value::Object(o) => o.class.name.to_string(),
+            Value::Tuple(t) => self
+                .named
+                .kind(t)
+                .map_or_else(|| "tuple".to_string(), |kind| kind.name.to_string()),
+            Value::Bool(_) => "bool".to_string(),
+            Value::Int(_) => "int".to_string(),
+            Value::Float(_) => "float".to_string(),
+            Value::Str(_) => "str".to_string(),
+            Value::Bytes(_) => "bytes".to_string(),
+            Value::List(_) => "list".to_string(),
+            Value::Map(_) => "dict".to_string(),
+            Value::Class(_) => "type".to_string(),
+            Value::Function(_) => Kind::Function.name().to_string(),
+            Value::Method(_) => Kind::Method.name().to_string(),
+            Value::Native(_) => Kind::Builtin.name().to_string(),
+            Value::Opaque(_) => returned.kind_name().to_string(),
+        };
+        Some(format!("__init__() should return None, not '{kind}'"))
+    }
+
     fn native_member_set(&mut self, native: &Rc<uast_eval::Native>, name: &str, value: &Value) {
         crate::library::named_tuples::changed(native, name, Some(value));
     }

@@ -242,6 +242,24 @@ for proto in range(6):
 def given(*a, **k):
     return (a, k)
 say("partial names", lambda: (functools.partial(given, func=1, self=2)(), functools.partial(given)(func=1, self=2)))
+# What a partial holds is kept as it is, shared with what else holds it,
+# and its attributes are its state's.
+counted = functools.partial(dict, count=1)
+def shared(proto):
+    again, keywords = pickle.loads(pickle.dumps((counted, counted.keywords), proto))
+    keywords["count"] = 2
+    return again()
+for proto in (0, 2, 4):
+    say("partial shared %d" % proto, lambda: shared(proto))
+say("partial copy shared", lambda: (copy.copy(counted).keywords is counted.keywords, copy.copy(counted).args is counted.args))
+class Partial(functools.partial):
+    def __init__(self, *a, **k):
+        self.default = 1
+held = Partial(len, "ab")
+del held.default
+say("partial deleted attribute", lambda: (hasattr(copy.copy(held), "default"), hasattr(pickle.loads(pickle.dumps(held, 2)), "default"), type(copy.copy(held)).__name__, held()))
+held.extra = 5
+say("partial kept attribute", lambda: (copy.copy(held).extra, pickle.loads(pickle.dumps(held, 2)).extra))
 
 # Tuples and dicts of classes deriving from them, taken for what they hold.
 class Args(tuple):
@@ -314,6 +332,34 @@ say("init returns", lambda: F(3))
 F.__init__ = lambda self, *a, **k: inits.append(k)
 del F.__new__
 say("init names without new", lambda: (F([3], flag=1), inits[-1]))
+N3 = namedtuple("N3", "x")
+N3.__new__ = classmethod(lambda owner, cls, x: tuple.__new__(cls, (x, owner.__name__)))
+say("new class method", lambda: tuple(N3(3)))
+N4 = namedtuple("N4", "x")
+N4.__new__ = staticmethod(lambda cls, x: tuple.__new__(cls, (x * 2,)))
+say("new static method", lambda: N4(3))
+# What a replaced `__new__` makes of a class deriving from the type is
+# initialized by its class; anything else is not.
+Base = namedtuple("Base", "x")
+class Child(Base):
+    def __init__(self, *a):
+        self.ready = a
+Base.__new__ = lambda cls, x: tuple.__new__(Child, (x,))
+say("new makes derived", lambda: (Base(1), Base(1).ready, type(Base(1)).__name__))
+Other = namedtuple("Other", "x")
+Other.__new__ = lambda cls, x: 7
+Other.__init__ = lambda self, x: inits.append("never")
+say("new makes other", lambda: (Other(1), inits[-1]))
+# An `__init__` returns None, through a class deriving from the type too.
+Returns = namedtuple("Returns", "x")
+Returns.__init__ = lambda self, x: 5
+class DerivedReturns(Returns):
+    pass
+say("derived init returns", lambda: DerivedReturns(3))
+class PlainReturns:
+    def __init__(self):
+        return Plain()
+say("plain init returns", lambda: PlainReturns())
 
 # Classes deriving from a named tuple type read its members as they are
 # now, whether it changed before they were made or after.

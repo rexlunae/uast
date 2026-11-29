@@ -109,6 +109,14 @@ pub trait Host: Any {
         None
     }
 
+    /// What is wrong with what an object's constructor returned, in the
+    /// words of an error the evaluator raises: Python's `__init__` must
+    /// return None. None when the host takes it.
+    fn constructor_returned(&mut self, returned: &Value) -> Option<String> {
+        let _ = returned;
+        None
+    }
+
     /// Told that the program set the member `name` of the host function
     /// `native` to `value`, once it is set, so that what the host made
     /// from the function keeps in step with it (the class a Python named
