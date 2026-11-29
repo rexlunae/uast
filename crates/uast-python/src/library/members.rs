@@ -312,12 +312,12 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         },
         Value::Native(n) => match (&*n.name, name) {
             (_, "__func__" | "__wrapped__") if decorated(value).is_some() => decorated(value),
-            // A builtin type's method bound to the type, by its name.
+            // A builtin type's method bound to the type.
             (_, "__self__") if n.fields.borrow().has_str(crate::library::helpers::OWNER) => {
-                match n.fields.borrow().get_str(crate::library::helpers::OWNER)? {
-                    Value::Str(owner) => host.builtins.get_str(&owner),
-                    _ => None,
-                }
+                let owner = n.fields.borrow().get_str(crate::library::helpers::OWNER)?;
+                owner
+                    .opaque::<crate::library::builtin_owner::BuiltinOwner>()?
+                    .get()
             }
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
             ("type", "__new__") => Some(crate::library::helpers::native(
@@ -810,7 +810,7 @@ fn type_member(host: &mut PythonHost, kind: &Rc<uast_eval::Native>, name: &str) 
 fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
     let name = name.to_string();
     // `int.__new__` and the like are bound to their type, as CPython's are.
-    let owner = (name == "__new__").then(|| kind.name.to_string());
+    let owner = (name == "__new__").then(|| Value::Native(kind.clone()));
     let function = crate::library::helpers::native(&name.clone(), move |i, a| {
         if name == "__new__" {
             let class = crate::library::builtins::type_class(i, &kind);

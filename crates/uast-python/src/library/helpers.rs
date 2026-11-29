@@ -12,20 +12,24 @@ pub(crate) fn native(
     Native::value(name, body)
 }
 
-/// The field of a builtin type's method that names the type it is bound to.
+/// The field of a builtin type's method that holds the type it is bound
+/// to, a `BuiltinOwner`.
 pub(crate) const OWNER: &str = "$owner";
 
-/// `method`, a native function, as a method of the builtin type named
-/// `owner` that Python binds to the type (`object.__new__`): its
-/// `__self__` is that type, which the pickler makes it again from, as
-/// `getattr(type, name)`. The type is named, not held, so that a type
-/// holding its own method is no cycle that outlives a run.
-pub(crate) fn owned_by(method: Value, owner: &str) -> Value {
-    if let Value::Native(native) = &method {
+/// `method`, a native function, as a method of the builtin type `owner`
+/// that Python binds to the type (`object.__new__`): its `__self__` is
+/// that type, which the pickler makes it again from, as
+/// `getattr(type, name)`. The type is held weakly, so that a type holding
+/// its own method is no cycle that outlives the interpreter.
+pub(crate) fn owned_by(method: Value, owner: &Value) -> Value {
+    if let (Value::Native(native), Some(owner)) = (
+        &method,
+        crate::library::builtin_owner::BuiltinOwner::of(owner),
+    ) {
         native
             .fields
             .borrow_mut()
-            .insert_str(OWNER, Value::str(owner));
+            .insert_str(OWNER, Value::Opaque(Rc::new(owner)));
     }
     method
 }

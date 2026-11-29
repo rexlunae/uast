@@ -66,7 +66,10 @@ class partial:
     # Copied and pickled as CPython's: made again from the function, then
     # given what it was made with, and the attributes the program gave it.
     def __reduce__(self):
-        given = {k: v for k, v in self.__dict__.items()
+        # Its own attributes, whatever its class says `__dict__` is, as
+        # CPython's partial reads its own dictionary.
+        from _pickle import own_fields
+        given = {k: v for k, v in own_fields(self).items()
                  if k not in ('func', 'args', 'keywords')}
         return (type(self), (self.func,),
                 (self.func, self.args, self.keywords, given or None))

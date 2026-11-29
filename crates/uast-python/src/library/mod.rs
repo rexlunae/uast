@@ -8,6 +8,7 @@ mod argparse_module;
 mod argument_spec;
 mod array_code;
 mod buffer_state;
+mod builtin_owner;
 pub(crate) mod builtins;
 mod bytes_case;
 mod bytes_hex;

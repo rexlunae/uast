@@ -291,7 +291,8 @@ class Snapshot(functools.partial):
     def __dict__(self):
         return {}
 snap = Snapshot(len, "abc")
-say("partial dict property", lambda: (copy.copy(snap)(), [pickle.loads(pickle.dumps(snap, proto))() for proto in (0, 2, 4)]))
+snap.extra = 5
+say("partial dict property", lambda: ((copy.copy(snap)(), copy.copy(snap).extra), [(lambda c: (c(), c.extra))(pickle.loads(pickle.dumps(snap, proto))) for proto in (0, 2, 4)]))
 
 # What CPython's pickler refuses of a reduction, in its words, and
 # `copyreg.__newobj__` and `__newobj_ex__` before protocol 2, where they
@@ -328,12 +329,12 @@ class Proxy:
     def __reduce__(self):
         return (copyreg.__newobj__, (Elsewhere,))
 say("newobj proxy", lambda: [type(pickle.loads(pickle.dumps(Proxy(), proto))).__name__ for proto in (2, 4)])
-# An iterator is one by its class, whatever its `__getattribute__` says.
-class Hidden:
+# An iterator is one by its class, whatever its `__getattribute__` says,
+# and is taken as it is, whatever its `__iter__` would give or if it has
+# none.
+class Steps:
     def __init__(self):
         self.done = False
-    def __iter__(self):
-        return self
     def __next__(self):
         if self.done:
             raise StopIteration
@@ -343,10 +344,15 @@ class Hidden:
         if name == "__next__":
             raise AttributeError(name)
         return object.__getattribute__(self, name)
+class Hidden(Steps):
+    def __iter__(self):
+        return iter([])
 class Listed(list):
+    def __init__(self, steps=Hidden):
+        self.steps = steps
     def __reduce__(self):
-        return (Listed, (), None, Hidden())
-say("reduce hidden iterator", lambda: [pickle.loads(pickle.dumps(Listed(), proto)) for proto in (0, 2)])
+        return (Listed, (), None, self.steps())
+say("reduce hidden iterator", lambda: [pickle.loads(pickle.dumps(Listed(steps), proto)) for steps in (Hidden, Steps) for proto in (0, 2)])
 say("newobj ex refused", lambda: (reduced(lambda c: (copyreg.__newobj_ex__, (c, ())), (2, 4)), reduced(lambda c: (copyreg.__newobj_ex__, (5, (), {})), (2, 4)), reduced(lambda c: (copyreg.__newobj_ex__, (c, 123, {})), (2, 3, 4, 5)), reduced(lambda c: (copyreg.__newobj_ex__, (c, (), None)), (2, 4))))
 class Remade:
     def __reduce__(self):

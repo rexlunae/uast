@@ -142,7 +142,6 @@ fn dumps(
         module_of: pickle_member(i, "_module_of")?,
         kind: builtin(i, "type")?,
         bytearray: builtin(i, "bytearray")?,
-        iter: builtin(i, "iter")?,
         batch: pickle_member(i, "_batch")?,
     };
     let mut lowering = PickleLowering::new(hooks, i64::from(protocol.number()));

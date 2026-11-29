@@ -272,12 +272,6 @@ impl PickleLowering {
         }
     }
 
-    /// An iterator over `items`, a reduction's items or pairs.
-    fn iterator(&mut self, i: &mut Interpreter, items: &Value) -> Result<Value, Exception> {
-        let iter = self.hooks.iter.clone();
-        i.call(&iter, Arguments::new(vec![items.clone()]))
-    }
-
     /// The next batch `iterator` gives, empty when it is exhausted.
     fn batch(&mut self, i: &mut Interpreter, iterator: &Value) -> Result<Vec<Value>, Exception> {
         let batch = self.hooks.batch.clone();
@@ -437,9 +431,9 @@ impl PickleLowering {
         };
         // The iterators are taken a batch at a time, each batch saved
         // before the next is taken, as CPython's pickler takes them: what
-        // making the next items changes shows in what is saved after.
-        if let Some(items) = part(3) {
-            let iterator = self.iterator(i, &items)?;
+        // making the next items changes shows in what is saved after. Each
+        // is taken as it is, not through what its `__iter__` gives.
+        if let Some(iterator) = part(3) {
             loop {
                 let batch = self.batch(i, &iterator)?;
                 if batch.is_empty() {
@@ -452,8 +446,7 @@ impl PickleLowering {
                 self.graph.fill(v, PickleNode::Extend, lowered);
             }
         }
-        if let Some(pairs) = part(4) {
-            let iterator = self.iterator(i, &pairs)?;
+        if let Some(iterator) = part(4) {
             loop {
                 let batch = self.batch(i, &iterator)?;
                 if batch.is_empty() {
