@@ -2,7 +2,6 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 use uast_eval::{HostState, Object, Value};
 
 thread_local! {
@@ -60,10 +59,10 @@ impl BufferState {
         object
             .host_state
             .get_or_init(|| {
-                Rc::new(BufferState {
+                Box::new(BufferState {
                     stamp: Cell::new(fresh()),
                     items: RefCell::new(Value::list(Vec::new())),
-                }) as Rc<dyn HostState>
+                }) as Box<dyn HostState>
             })
             .as_any()
             .downcast_ref::<BufferState>()

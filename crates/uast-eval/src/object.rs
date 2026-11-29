@@ -22,5 +22,5 @@ pub struct Object {
     pub keyed_as: OnceCell<Key>,
     /// What the host keeps with the object where the program does not
     /// reach (see [`HostState`]).
-    pub host_state: OnceCell<Rc<dyn HostState>>,
+    pub host_state: OnceCell<Box<dyn HostState>>,
 }

@@ -5,9 +5,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use uast_core::Span;
 use uast_eval::{
-    Arguments, BareHost, Class, ErrorKind, Host, HostState, Interpreter, Map, ModuleSource, Native,
-    Object, Scope, Value, equal,
+    Arguments, BareHost, Class, ErrorKind, Host, Interpreter, Map, ModuleSource, Native, Object,
+    Scope, Value, equal,
 };
+mod held;
+use held::Held;
 use uast_semantic::{
     Argument, Expression, ExpressionKind as K, Function, Literal, Parameter, ParameterKind,
     Program, Statement, ValueType,
@@ -423,20 +425,6 @@ fn an_object_holding_its_own_bound_method_is_freed() {
     );
 }
 
-/// What a host keeps with an object: one value.
-struct Held(RefCell<Value>);
-impl HostState for Held {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn values(&self, out: &mut dyn FnMut(&Value)) {
-        out(&self.0.borrow());
-    }
-    fn clear(&self) {
-        self.0.replace(Value::None);
-    }
-}
-
 /// An object of a class with no members, keeping nothing yet.
 fn plain_object() -> Rc<Object> {
     Rc::new(Object {
@@ -460,7 +448,7 @@ fn keep_list(object: &Rc<Object>, items: Vec<Value>) -> Value {
     assert!(
         object
             .host_state
-            .set(Rc::new(Held(RefCell::new(list.clone()))))
+            .set(Box::new(Held(RefCell::new(list.clone()))))
             .is_ok()
     );
     list
