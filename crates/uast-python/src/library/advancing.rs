@@ -3,9 +3,11 @@
 
 use crate::library::py_regex::Spans;
 use fancy_regex::{Assertion, Expr, Regex};
+use regex_automata::nfa::thompson::backtrack::BoundedBacktracker;
 use regex_automata::nfa::thompson::pikevm::{Cache, PikeVM};
-use regex_automata::nfa::thompson::{Builder, NFA, State, Transition};
-use regex_automata::util::primitives::StateID;
+use regex_automata::nfa::thompson::{Builder, NFA, State, Transition, WhichCaptures};
+use regex_automata::util::captures::Captures;
+use regex_automata::util::primitives::{NonMaxUsize, StateID};
 use regex_automata::{Anchored, Input};
 use std::cell::RefCell;
 
@@ -17,7 +19,15 @@ pub(crate) enum Advancing {
     /// each state twice, before and after anything is taken, and the
     /// match only after: it runs as far as the pattern's own search does,
     /// over any length of text.
-    Taking { vm: PikeVM, cache: RefCell<Cache> },
+    Taking {
+        /// The automaton without the pattern's groups, which finds where
+        /// the match ends keeping two places for each state.
+        ends: PikeVM,
+        cache: RefCell<Cache>,
+        /// The automaton with them, run over that match alone to find
+        /// where they are, when the pattern has any.
+        groups: Option<NFA>,
+    },
     /// A pattern the engine backtracks through anyway: the pattern
     /// followed by `(?!\G)`. The engine's `\G` holds only where the search
     /// started, so a match that ends there started there and took nothing.
@@ -38,28 +48,85 @@ impl Advancing {
         // The pattern as the engine hands it to regex-automata.
         let mut cooked = String::new();
         tree.expr.to_str(&mut cooked, 0);
-        let nfa = NFA::new(&cooked).map_err(|e| e.to_string())?;
-        let vm = PikeVM::new_from_nfa(taking(&nfa)?).map_err(|e| e.to_string())?;
-        let cache = RefCell::new(vm.create_cache());
-        Ok(Advancing::Taking { vm, cache })
+        let compiled = |which: WhichCaptures| {
+            NFA::compiler()
+                .configure(NFA::config().which_captures(which))
+                .build(&cooked)
+                .map_err(|e| e.to_string())
+        };
+        let ends = PikeVM::new_from_nfa(taking(&compiled(WhichCaptures::Implicit)?)?)
+            .map_err(|e| e.to_string())?;
+        let cache = RefCell::new(ends.create_cache());
+        let all = compiled(WhichCaptures::All)?;
+        let groups = match all.group_info().all_group_len() > 1 {
+            true => Some(taking(&all)?),
+            false => None,
+        };
+        Ok(Advancing::Taking {
+            ends,
+            cache,
+            groups,
+        })
     }
 
     /// For a pattern run without going back into it, the first way it
     /// matches at byte `pos` of `haystack` that takes something there.
-    pub(crate) fn taking_at(&self, haystack: &str, pos: usize) -> Option<Spans> {
-        let Advancing::Taking { vm, cache } = self else {
-            return None;
+    pub(crate) fn taking_at(&self, haystack: &str, pos: usize) -> Result<Option<Spans>, String> {
+        let Advancing::Taking {
+            ends,
+            cache,
+            groups,
+        } = self
+        else {
+            return Ok(None);
         };
         let input = Input::new(haystack)
             .span(pos..haystack.len())
             .anchored(Anchored::Yes);
-        let mut caps = vm.create_captures();
-        vm.search(&mut cache.borrow_mut(), &input, &mut caps);
-        caps.is_match().then(|| {
+        let Some(found) = ends.find(&mut cache.borrow_mut(), input) else {
+            return Ok(None);
+        };
+        let Some(groups) = groups else {
+            return Ok(Some(vec![Some((found.start(), found.end()))]));
+        };
+        // The first way that takes something is the first of those that
+        // end where it ends: searched for in that match alone (the
+        // assertions still see all the text), groups and all.
+        let input = Input::new(haystack)
+            .span(pos..found.end())
+            .anchored(Anchored::Yes);
+        let states = groups.states().len();
+        let slots = groups.group_info().slot_len();
+        // The backtracker marks each state at each place in the match
+        // once; the PikeVM keeps each group's place at each state, twice.
+        // Whichever needs less memory is used.
+        let marks = (found.end() - pos + 1)
+            .checked_mul(states)
+            .map_or(usize::MAX, |bits| bits.div_ceil(8));
+        let places = states
+            .saturating_mul(slots)
+            .saturating_mul(2 * size_of::<Option<NonMaxUsize>>());
+        let mut caps = Captures::all(groups.group_info().clone());
+        if marks <= places {
+            let backtracker = BoundedBacktracker::builder()
+                .configure(BoundedBacktracker::config().visited_capacity(marks))
+                .build_from_nfa(groups.clone())
+                .map_err(|e| e.to_string())?;
+            backtracker
+                .try_search(&mut backtracker.create_cache(), &input, &mut caps)
+                .map_err(|e| e.to_string())?;
+        } else {
+            let vm = PikeVM::new_from_nfa(groups.clone()).map_err(|e| e.to_string())?;
+            vm.search(&mut vm.create_cache(), &input, &mut caps);
+        }
+        if !caps.is_match() {
+            return Err("the match after an empty one was found without its groups".to_string());
+        }
+        Ok(Some(
             (0..caps.group_len())
                 .map(|n| caps.get_group(n).map(|span| (span.start, span.end)))
-                .collect()
-        })
+                .collect(),
+        ))
     }
 }
 

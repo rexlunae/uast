@@ -116,7 +116,7 @@ md-5 = "0.10"
 fancy-regex = "0.14"
 # The search after an empty match, on the automaton fancy-regex runs
 # patterns that need no backtracking on.
-regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "unicode", "nfa-thompson", "nfa-pikevm"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "unicode", "nfa-thompson", "nfa-pikevm", "nfa-backtrack"] }
 serde_json = "1"
 toml = "0.9"
 language-tags = "0.3.2"

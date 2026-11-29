@@ -3,6 +3,7 @@
 //! work as Python's do.
 
 use crate::library::advancing::Advancing;
+use crate::library::format::quote;
 use crate::library::pattern_fault::PatternFault;
 use fancy_regex::{Regex, RegexBuilder};
 
@@ -183,7 +184,7 @@ impl PyRegex {
         {
             return Ok(first);
         }
-        if let Some(spans) = advancing.taking_at(haystack, pos) {
+        if let Some(spans) = advancing.taking_at(haystack, pos)? {
             return Ok(Some(spans));
         }
         match haystack[pos..].chars().next() {
@@ -553,6 +554,19 @@ fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
                 class_start = false;
                 continue;
             }
+            // A group's number is one digit or two, and ends there even
+            // where verbose whitespace follows (`\1 2` is group 1, then
+            // `2`): it is written so that nothing after it can join it.
+            if !class && next.is_ascii_digit() {
+                let end = match chars.get(at + 2) {
+                    Some(digit) if digit.is_ascii_digit() => at + 3,
+                    _ => at + 2,
+                };
+                let number: String = chars[at + 1..end].iter().collect();
+                out.push_str(&format!("(?:\\{number})"));
+                at = end;
+                continue;
+            }
             match next {
                 'Z' if !class => out.push_str("\\z"),
                 // Under ASCII, the classes are ASCII's alone.
@@ -611,7 +625,8 @@ fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
             continue;
         }
         match c {
-            c if verbose && c.is_whitespace() => {}
+            // Verbose leaves out ASCII whitespace alone, as Python's does.
+            ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' if verbose => {}
             '#' if verbose => {
                 while at < chars.len() && chars[at] != '\n' {
                     at += 1;
@@ -660,7 +675,7 @@ fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
                         return Err(format!("missing ) in {source:?}").into());
                     };
                     out.push_str(&format!("\\k<{}>", &name[..end]));
-                    at += 2 + 2 + end;
+                    at += 2 + 2 + name[..end].chars().count();
                 } else if rest.starts_with('#') {
                     while at < chars.len() && chars[at] != ')' {
                         at += 1;
@@ -688,6 +703,27 @@ fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
                     };
                     out.push_str(&format!("(?{letters}:"));
                     at += 2 + on_len(&rest);
+                } else if let Some(name) = rest.strip_prefix("P<")
+                    && let Some(end) = name.find('>')
+                {
+                    // A group's name is read whole, whitespace and all, as
+                    // Python reads it, and is an identifier.
+                    let group = &name[..end];
+                    let mut letters = group.chars();
+                    let identifier = letters
+                        .next()
+                        .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+                        && letters.all(unicode_ident::is_xid_continue);
+                    if !identifier {
+                        let message = match group.is_empty() {
+                            true => "missing group name".to_string(),
+                            false => format!("bad character in group name {}", quote(group)),
+                        };
+                        return Err(PatternFault::at(message, at + 4));
+                    }
+                    outside.push(verbose);
+                    out.push_str(&format!("(?P<{group}>"));
+                    at += 2 + 2 + group.chars().count();
                 } else {
                     outside.push(verbose);
                     out.push_str("(?");
@@ -889,14 +925,52 @@ mod tests {
     }
 
     #[test]
+    fn many_groups_after_an_empty_match_take_little_memory() {
+        // The way that takes something is found without the groups, and
+        // the groups then in that match alone, so that a pattern with
+        // thousands of them keeps no table of them for each state.
+        let pattern = format!("|{}", "(a)".repeat(2500));
+        let regex = PyRegex::compile(&pattern, 0, false).expect("compiles");
+        let spans = regex.spans_advancing("!", 0).expect("runs");
+        assert_eq!(spans.and_then(|s| s[0]), Some((1, 1)));
+        let haystack = "a".repeat(2500);
+        let spans = regex.spans_advancing(&haystack, 0).expect("runs");
+        let spans = spans.expect("matches");
+        assert_eq!(spans[0], Some((0, 2500)));
+        assert_eq!(spans[1], Some((0, 1)));
+        assert_eq!(spans[2500], Some((2499, 2500)));
+    }
+
+    #[test]
     fn a_verbose_group_leaves_out_its_own_whitespace_and_comments() {
         assert_eq!(first("(?x:a # \\Q [ \n b)c", 0, "abc"), Some((0, 3)));
         assert_eq!(first("(?x)a(?-x: b)", 0, "a b"), Some((0, 3)));
         assert_eq!(first("(?x: a | (?-x: b))", 0, " b"), Some((0, 2)));
         // After the group, `#` is itself, and what follows it is read.
         assert_eq!(first("(?x:a)#b", 0, "a#b"), Some((0, 3)));
-        let fault = PyRegex::compile(r"(?x:a)# \Q", 0, false).err();
-        assert_eq!(fault, Some(PatternFault::at(r"bad escape \Q".into(), 8)));
+        let fault = |pattern: &str| PyRegex::compile(pattern, 0, false).err();
+        assert_eq!(
+            fault(r"(?x:a)# \Q"),
+            Some(PatternFault::at(r"bad escape \Q".into(), 8))
+        );
+        // A group's number ends where it is written, whitespace after it
+        // or not.
+        assert_eq!(first(r"(?x:(a)\1 2)", 0, "aa2"), Some((0, 3)));
+        assert_eq!(first(r"(a)\1 2", VERBOSE, "aa2"), Some((0, 3)));
+        // Only ASCII whitespace is left out.
+        assert_eq!(first("(?x:a\u{a0}b)", 0, "a\u{a0}b"), Some((0, 4)));
+        // A group's name is read whole, and is an identifier.
+        assert_eq!(
+            fault("(?x:(?P<a b>x))"),
+            Some(PatternFault::at(
+                "bad character in group name 'a b'".into(),
+                8
+            ))
+        );
+        assert_eq!(
+            fault("(?P<>x)"),
+            Some(PatternFault::at("missing group name".into(), 4))
+        );
     }
 
     #[test]
