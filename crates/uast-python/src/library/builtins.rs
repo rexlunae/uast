@@ -34,11 +34,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "__new__",
         native("__new__", |i, a| match arg(i, &a, 0, "cls")? {
             Value::Class(class) => Ok(i.allocate(&class)),
-            other => Err(fail(
-                i,
-                ErrorKind::Type,
-                format!("object.__new__(X): X is not a type ({})", other.kind_name()),
-            )),
+            other => {
+                let kind = crate::library::sys_module::class_name(i, &other);
+                let message = format!("object.__new__(X): X is not a type object ({kind})");
+                Err(fail(i, ErrorKind::Type, message))
+            }
         }),
     );
     // What every object has unless its class says otherwise, for code
@@ -125,16 +125,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "__init_subclass__",
         Native::class_method("__init_subclass__", |_, _| Ok(Value::None)),
     );
-    m.insert_str(
-        "object",
-        Value::Class(Rc::new(Class {
-            name: "object".into(),
-            bases: vec![],
-            members: RefCell::new(object_members),
-            constructor: "__init__".into(),
-            resolution: Default::default(),
-        })),
-    );
+    let object = Value::Class(Rc::new(Class {
+        name: "object".into(),
+        bases: vec![],
+        members: RefCell::new(object_members),
+        constructor: "__init__".into(),
+        resolution: Default::default(),
+    }));
+    // Its `__new__` is bound to it, as CPython's is.
+    if let Value::Class(class) = &object
+        && let Some(new) = class.member("__new__")
+    {
+        crate::library::helpers::owned_by(new, object.clone());
+    }
+    m.insert_str("object", object);
     // `type` as a class, for metaclasses to derive from.
     let mut type_members = Map::new();
     type_members.insert_str("__new__", native("__new__", type_new));
@@ -1723,27 +1727,27 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
     let changes = mutable(&name);
     let new_make = make.clone();
     let new_of = builtin.clone();
-    members.insert_str(
-        "__new__",
-        native("__new__", move |i, a| {
-            let mut a = a;
-            if a.positional.is_empty() {
-                let message = format!("{}.__new__(): not enough arguments", new_of.name);
-                return Err(fail(i, ErrorKind::Type, message));
-            }
-            let class = a.positional.remove(0);
-            let given = if changes { Arguments::default() } else { a };
-            let Value::Class(class) = class else {
-                return new_of_type(i, &new_of, class, given);
-            };
-            let value = i.call(&new_make, given)?;
-            let object = i.allocate(&class);
-            if let Value::Object(o) = &object {
-                o.fields.borrow_mut().insert_str(WRAPPED, value);
-            }
-            Ok(object)
-        }),
-    );
+    let new = native("__new__", move |i, a| {
+        let mut a = a;
+        if a.positional.is_empty() {
+            let message = format!("{}.__new__(): not enough arguments", new_of.name);
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+        let class = a.positional.remove(0);
+        let given = if changes { Arguments::default() } else { a };
+        let Value::Class(class) = class else {
+            return new_of_type(i, &new_of, class, given);
+        };
+        let value = i.call(&new_make, given)?;
+        let object = i.allocate(&class);
+        if let Value::Object(o) = &object {
+            o.fields.borrow_mut().insert_str(WRAPPED, value);
+        }
+        Ok(object)
+    });
+    // Bound to the type, as CPython's `tuple.__new__` is.
+    let new = crate::library::helpers::owned_by(new, make.clone());
+    members.insert_str("__new__", new);
     members.insert_str(
         "__init__",
         Native::method("__init__", move |i, a| {

@@ -7,7 +7,7 @@ use uast_core::{AttributeValue, PickleNode};
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
-use crate::library::builtins::{WRAPPED, type_of};
+use crate::library::builtins::{WRAPPED, callable, is_builtin_type, type_of};
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
@@ -17,6 +17,7 @@ use crate::library::named_tuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::pickle_module::pickle_member;
 use crate::library::py_set::PySet;
+use crate::library::sys_module::class_name;
 
 /// Python values lowered into the graph a pickle tree is made from: each
 /// object one vertex, met again by its identity; strings and bytes one
@@ -333,6 +334,17 @@ impl PickleLowering {
                 let Value::Str(module) = module else {
                     return Err(pickling_error(i, "a global's module is not a string"));
                 };
+                // Written only as what loading the pickle would find, as
+                // CPython's pickler writes a global.
+                let same_global = pickle_member(i, "_same_global")?;
+                i.call(
+                    &same_global,
+                    Arguments::new(vec![
+                        value.clone(),
+                        Value::Str(module.clone()),
+                        Value::Str(name.clone()),
+                    ]),
+                )?;
                 // An extension code is written each time: it is not
                 // memoized, as a global's names are.
                 if let Some(code) = self.extension_code(i, &module, name)? {
@@ -347,27 +359,40 @@ impl PickleLowering {
                 return Ok(v);
             }
             Value::Tuple(parts) if (2..=6).contains(&parts.len()) => parts.clone(),
+            Value::Tuple(_) => {
+                return Err(pickling_error(
+                    i,
+                    "tuple returned by __reduce__ must contain 2 through 6 elements",
+                ));
+            }
             _ => {
                 return Err(pickling_error(
                     i,
-                    "__reduce__ must return a string or tuple of 2 to 6 items",
+                    "__reduce__ must return a string or tuple",
                 ));
             }
         };
         let part = |n: usize| parts.get(n).filter(|p| !matches!(p, Value::None)).cloned();
         let (callable, args) = (&parts[0], &parts[1]);
-        let Value::Tuple(arguments) = args else {
-            return Err(pickling_error(
-                i,
-                "the second item of __reduce__ must be a tuple",
-            ));
+        check_reduction(i, &parts)?;
+        // A tuple of a class deriving from tuple is taken for what it
+        // holds, and saved as its class saves it.
+        let Value::Tuple(arguments) = unwrapped(args) else {
+            unreachable!("checked to be a tuple")
         };
+        // Below protocol 2 there is no NEWOBJ: `copyreg.__newobj__` and
+        // `__newobj_ex__` are called as any other callable is.
         let name = match i.member(callable, "__name__") {
-            Ok(Value::Str(name)) => Some(name),
+            Ok(Value::Str(name)) if self.protocol >= 2 => Some(name),
             _ => None,
         };
+        match name.as_deref() {
+            Some("__newobj_ex__") => new_ex_arguments(i, &arguments)?,
+            Some("__newobj__") => new_arguments(i, value, &arguments)?,
+            _ => {}
+        }
         let v = match name.as_deref() {
-            Some("__newobj__") if !arguments.is_empty() => {
+            Some("__newobj__") => {
                 let v = self.object(identity, PickleNode::New);
                 let class = self.lower(i, &arguments[0])?;
                 let rest = Value::tuple(arguments[1..].to_vec());
@@ -379,8 +404,8 @@ impl PickleLowering {
             // Before protocol 4 there is no NEWOBJ_EX: as CPython's pickler
             // does, the object is made again by calling
             // `functools.partial(cls.__new__, cls, *args, **kwargs)`.
-            Some("__newobj_ex__") if arguments.len() == 3 && self.protocol < 4 => {
-                let made = partial_new(i, arguments)?;
+            Some("__newobj_ex__") if self.protocol < 4 => {
+                let made = partial_new(i, &arguments)?;
                 let v = self.object(identity, PickleNode::Call);
                 let callable = self.lower(i, &made)?;
                 let args = self.lower(i, &Value::tuple(Vec::new()))?;
@@ -388,7 +413,7 @@ impl PickleLowering {
                 self.graph.push_child(v, args);
                 v
             }
-            Some("__newobj_ex__") if arguments.len() == 3 => {
+            Some("__newobj_ex__") => {
                 let v = self.object(identity, PickleNode::New);
                 // The arguments as they were given, of a class deriving
                 // from tuple or dict too, saved as that class saves them.
@@ -485,6 +510,105 @@ fn plain_object(value: &Value) -> Option<Value> {
         return None;
     }
     Some(Value::Class(class.clone()))
+}
+
+/// Refuses, in CPython's words, a reduction `(callable, args[, state[,
+/// items[, pairs[, setter]]]])` its pickler refuses.
+fn check_reduction(i: &mut Interpreter, parts: &[Value]) -> Result<(), Exception> {
+    if !callable(&parts[0]) {
+        return Err(pickling_error(
+            i,
+            "first item of the tuple returned by __reduce__ must be callable",
+        ));
+    }
+    if !matches!(unwrapped(&parts[1]), Value::Tuple(_)) {
+        return Err(pickling_error(
+            i,
+            "second item of the tuple returned by __reduce__ must be a tuple",
+        ));
+    }
+    for (n, ordinal) in [(3, "fourth"), (4, "fifth")] {
+        let Some(items) = parts.get(n).filter(|p| !matches!(p, Value::None)) else {
+            continue;
+        };
+        if i.member(items, "__next__").is_err() {
+            let kind = class_name(i, items);
+            let message = format!(
+                "{ordinal} element of the tuple returned by __reduce__ must be an iterator, not {kind}"
+            );
+            return Err(pickling_error(i, &message));
+        }
+    }
+    if let Some(setter) = parts.get(5).filter(|p| !matches!(p, Value::None))
+        && !callable(setter)
+    {
+        let kind = class_name(i, setter);
+        let message = format!(
+            "sixth element of the tuple returned by __reduce__ must be a function, not {kind}"
+        );
+        return Err(pickling_error(i, &message));
+    }
+    Ok(())
+}
+
+/// Refuses, in CPython's words, arguments `(cls, args, kwargs)` of
+/// `copyreg.__newobj_ex__` that its pickler refuses.
+fn new_ex_arguments(i: &mut Interpreter, arguments: &[Value]) -> Result<(), Exception> {
+    let [class, positional, keywords] = arguments else {
+        let message = format!(
+            "length of the NEWOBJ_EX argument tuple must be exactly 3, not {}",
+            arguments.len()
+        );
+        return Err(pickling_error(i, &message));
+    };
+    let wrong = if !is_class(class) {
+        Some(("first", "a class", class))
+    } else if !matches!(unwrapped(positional), Value::Tuple(_)) {
+        Some(("second", "a tuple", positional))
+    } else if !matches!(unwrapped(keywords), Value::Map(map) if !map.borrow().is_namespace()) {
+        Some(("third", "a dict", keywords))
+    } else {
+        None
+    };
+    let Some((ordinal, wanted, given)) = wrong else {
+        return Ok(());
+    };
+    let kind = class_name(i, given);
+    let message =
+        format!("{ordinal} item from NEWOBJ_EX argument tuple must be {wanted}, not {kind}");
+    Err(pickling_error(i, &message))
+}
+
+/// Refuses, in CPython's words, arguments `(cls, *args)` of
+/// `copyreg.__newobj__` that its pickler refuses: `cls` must be the class
+/// of `value`.
+fn new_arguments(i: &mut Interpreter, value: &Value, arguments: &[Value]) -> Result<(), Exception> {
+    let Some(class) = arguments.first() else {
+        return Err(pickling_error(i, "__newobj__ arglist is empty"));
+    };
+    if !is_class(class) {
+        return Err(pickling_error(
+            i,
+            "args[0] from __newobj__ args is not a type",
+        ));
+    }
+    if !type_of(i, value).same(class) {
+        return Err(pickling_error(
+            i,
+            "args[0] from __newobj__ args has the wrong class",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `value` is a class: one of the program's, or one of Python's
+/// types.
+fn is_class(value: &Value) -> bool {
+    match value {
+        Value::Class(_) => true,
+        Value::Native(native) => is_builtin_type(native),
+        _ => false,
+    }
 }
 
 /// `functools.partial(cls.__new__, cls, *args, **kwargs)` of the

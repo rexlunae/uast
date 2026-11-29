@@ -815,10 +815,13 @@ impl Host for PythonHost {
             Value::Str(_) => "str".to_string(),
             Value::Bytes(_) => "bytes".to_string(),
             Value::List(_) => "list".to_string(),
+            Value::Map(map) if map.borrow().is_namespace() => "module".to_string(),
             Value::Map(_) => "dict".to_string(),
             Value::Class(_) => "type".to_string(),
             Value::Function(_) => Kind::Function.name().to_string(),
             Value::Method(_) => Kind::Method.name().to_string(),
+            // One of Python's types, or a named tuple type, is a type.
+            Value::Native(native) if builtins::is_builtin_type(native) => "type".to_string(),
             Value::Native(_) => Kind::Builtin.name().to_string(),
             Value::Opaque(_) => returned.kind_name().to_string(),
         };

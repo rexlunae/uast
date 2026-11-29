@@ -12,6 +12,16 @@ pub(crate) fn native(
     Native::value(name, body)
 }
 
+/// `method`, a native function, as a method of the type `owner` that
+/// Python binds to the type (`object.__new__`): its `__self__` is `owner`,
+/// which the pickler makes it again from, as `getattr(owner, name)`.
+pub(crate) fn owned_by(method: Value, owner: Value) -> Value {
+    if let Value::Native(native) = &method {
+        native.fields.borrow_mut().insert_str("__self__", owner);
+    }
+    method
+}
+
 /// A native function bound to `receiver`, which it gets first.
 pub(crate) fn method(
     name: &str,

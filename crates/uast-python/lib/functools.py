@@ -82,19 +82,22 @@ class partial:
             raise TypeError("invalid partial state")
         # A tuple and a dict are kept as they are, shared with whatever
         # else holds them; one of a class deriving from them is made plain.
-        self.func = func
-        self.args = args if type(args) is tuple else tuple(args)
+        if type(args) is not tuple:
+            args = tuple(args)
         if keywords is None:
             keywords = {}
         elif type(keywords) is not dict:
             keywords = dict(keywords)
-        self.keywords = keywords
-        # Its attributes are then the state's, and only those.
-        for k in [k for k in self.__dict__ if k not in ('func', 'args', 'keywords')]:
-            delattr(self, k)
+        # Its attributes are then the state's, and only those, put in its
+        # `__dict__` as CPython puts them: no property of its class is
+        # asked to set or delete one.
+        fields = self.__dict__
+        fields.clear()
         if given is not None:
-            for k, v in given.items():
-                setattr(self, k, v)
+            fields.update(given)
+        fields['func'] = func
+        fields['args'] = args
+        fields['keywords'] = keywords
 
 
 class partialmethod:

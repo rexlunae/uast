@@ -249,17 +249,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // Python's own, such as an exception.
             "__module__" => Some(Value::str("builtins")),
             // Every class derives from `object`, whose `__new__` it has
-            // unless it defines its own.
-            "__new__" => Some(crate::library::helpers::native("__new__", |i, a| {
-                match crate::library::helpers::arg(i, &a, 0, "cls")? {
-                    Value::Class(class) => Ok(i.allocate(&class)),
-                    other => Err(crate::library::helpers::fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("__new__(X): X is not a type ({})", other.kind_name()),
-                    )),
-                }
-            })),
+            // unless it defines its own: `C.__new__ is object.__new__`.
+            "__new__" => match host.builtins.get_str("object")? {
+                Value::Class(object) => object.member("__new__"),
+                _ => None,
+            },
             "__bases__" => Some(Value::tuple(
                 c.bases.iter().cloned().map(Value::Class).collect(),
             )),
@@ -808,7 +802,9 @@ fn type_member(host: &mut PythonHost, kind: &Rc<uast_eval::Native>, name: &str) 
 
 fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
     let name = name.to_string();
-    crate::library::helpers::native(&name.clone(), move |i, a| {
+    // `int.__new__` and the like are bound to their type, as CPython's are.
+    let owner = (name == "__new__").then(|| Value::Native(kind.clone()));
+    let function = crate::library::helpers::native(&name.clone(), move |i, a| {
         if name == "__new__" {
             let class = crate::library::builtins::type_class(i, &kind);
             let new = i.member(&class, "__new__")?;
@@ -832,7 +828,11 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             None => i.member(&inner, &name)?,
         };
         i.call(&function, a)
-    })
+    });
+    match owner {
+        Some(owner) => crate::library::helpers::owned_by(function, owner),
+        None => function,
+    }
 }
 
 /// `list.__init__(self, ...)` and the like, called by a subclass's own

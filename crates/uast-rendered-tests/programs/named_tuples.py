@@ -12,6 +12,12 @@ def say(label, f):
     except Exception as e:
         print(label, type(e).__name__, e)
 
+def say_type(f):
+    try:
+        return f()
+    except TypeError as e:
+        return str(e)
+
 P = namedtuple("P", "x y")
 Q = namedtuple("Q", ["a", "b", "c"], defaults=[3])
 p = P(1, [2])
@@ -260,6 +266,72 @@ del held.default
 say("partial deleted attribute", lambda: (hasattr(copy.copy(held), "default"), hasattr(pickle.loads(pickle.dumps(held, 2)), "default"), type(copy.copy(held)).__name__, held()))
 held.extra = 5
 say("partial kept attribute", lambda: (copy.copy(held).extra, pickle.loads(pickle.dumps(held, 2)).extra))
+# A property of its class is not asked to set or delete what it restores.
+class Cached(functools.partial):
+    def __init__(self, *a, **k):
+        self.__dict__["cache"] = 1
+    @property
+    def cache(self):
+        return self.__dict__["cache"]
+    @property
+    def note(self):
+        return self.__dict__.get("note")
+    @note.setter
+    def note(self, value):
+        self.__dict__["note"] = ("set", value)
+cached = Cached(len, "abc")
+del cached.__dict__["cache"]
+cached.note = 1
+say("partial property copy", lambda: (lambda c: ("cache" in c.__dict__, c.note, c()))(copy.copy(cached)))
+for proto in (0, 2, 4):
+    say("partial property pickle %d" % proto, lambda: (lambda c: ("cache" in c.__dict__, c.note, c()))(pickle.loads(pickle.dumps(cached, proto))))
+
+# What CPython's pickler refuses of a reduction, in its words, and
+# `copyreg.__newobj__` and `__newobj_ex__` before protocol 2, where they
+# are called as any other callable is.
+class Reduced:
+    def __init__(self, reduction):
+        self.reduction = reduction
+    def __reduce__(self):
+        return self.reduction
+    def __repr__(self):
+        return "Reduced()"
+class Elsewhere:
+    pass
+def remade(*a):
+    return a
+def reduced(reduction, protos=(0, 2, 4)):
+    def attempt(proto):
+        try:
+            loaded = pickle.loads(pickle.dumps(Reduced(reduction(Reduced)), proto))
+        except pickle.PicklingError as e:
+            return str(e)
+        return loaded if isinstance(loaded, tuple) else type(loaded).__name__
+    return [attempt(proto) for proto in protos]
+say("reduce kinds", lambda: (reduced(lambda c: 5), reduced(lambda c: [remade, ()]), reduced(lambda c: (remade,)), reduced(lambda c: (remade, ()) + (None,) * 5)))
+say("reduce items", lambda: (reduced(lambda c: (5, ())), reduced(lambda c: (remade, [1])), reduced(lambda c: (remade, (), None, [1])), reduced(lambda c: (remade, (), None, None, [1])), reduced(lambda c: (remade, (), None, None, None, 5))))
+say("reduce globals", lambda: (reduced(lambda c: "remade"), reduced(lambda c: "absent")))
+say("newobj refused", lambda: (reduced(lambda c: (copyreg.__newobj__, ())), reduced(lambda c: (copyreg.__newobj__, (5,))), reduced(lambda c: (copyreg.__newobj__, (Elsewhere,)), (0, 1, 2))))
+say("newobj ex refused", lambda: (reduced(lambda c: (copyreg.__newobj_ex__, (c, ())), (2, 4)), reduced(lambda c: (copyreg.__newobj_ex__, (5, (), {})), (2, 4)), reduced(lambda c: (copyreg.__newobj_ex__, (c, 123, {})), (2, 3, 4, 5)), reduced(lambda c: (copyreg.__newobj_ex__, (c, (), None)), (2, 4))))
+class Remade:
+    def __reduce__(self):
+        return (copyreg.__newobj_ex__, (Remade, (), {}))
+for proto in range(6):
+    say("newobj ex %d" % proto, lambda: (lambda d: (d, type(pickle.loads(d)).__name__))(pickle.dumps(Remade(), proto)))
+# A builtin type's `__new__` is bound to the type, and pickled as
+# `getattr(type, "__new__")`: what a class with no `__new__` of its own,
+# or a named tuple type without its own, is made again by before
+# protocol 4.
+say("builtin new", lambda: (Elsewhere.__new__ is object.__new__, object.__new__.__self__, tuple.__new__.__self__))
+for proto in (0, 2):
+    say("builtin new pickle %d" % proto, lambda: [(pickle.dumps(new, proto), pickle.loads(pickle.dumps(new, proto)) is new) for new in (object.__new__, tuple.__new__)])
+say("builtin new pickle 4", lambda: [pickle.loads(pickle.dumps(new, 4)) is new for new in (object.__new__, tuple.__new__)])
+Bare = namedtuple("Bare", "a")
+del Bare.__new__
+Bare.__getnewargs_ex__ = lambda self: ((), {"a": 1})
+for proto in (2, 3):
+    say("deleted new names %d" % proto, lambda: pickle.dumps(Bare((5,)), proto))
+    say("deleted new names loaded %d" % proto, lambda: pickle.loads(pickle.dumps(Bare((5,)), proto)))
 
 # Tuples and dicts of classes deriving from them, taken for what they hold.
 class Args(tuple):
@@ -360,6 +432,10 @@ class PlainReturns:
     def __init__(self):
         return Plain()
 say("plain init returns", lambda: PlainReturns())
+class Gives:
+    def __init__(self, given):
+        return given
+say("init returns kinds", lambda: [say_type(lambda: Gives(v)) for v in (int, P, copy, len, {}, object())])
 
 # Classes deriving from a named tuple type read its members as they are
 # now, whether it changed before they were made or after.

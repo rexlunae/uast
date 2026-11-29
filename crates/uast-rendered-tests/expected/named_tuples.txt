@@ -141,6 +141,29 @@ partial shared 4 {'count': 2}
 partial copy shared (True, True)
 partial deleted attribute (False, False, 'Partial', 2)
 partial kept attribute (5, 5)
+partial property copy (False, ('set', 1), 3)
+partial property pickle 0 (False, ('set', 1), 3)
+partial property pickle 2 (False, ('set', 1), 3)
+partial property pickle 4 (False, ('set', 1), 3)
+reduce kinds (['__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple'], ['__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple'], ['tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements'], ['tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements'])
+reduce items (['first item of the tuple returned by __reduce__ must be callable', 'first item of the tuple returned by __reduce__ must be callable', 'first item of the tuple returned by __reduce__ must be callable'], ['second item of the tuple returned by __reduce__ must be a tuple', 'second item of the tuple returned by __reduce__ must be a tuple', 'second item of the tuple returned by __reduce__ must be a tuple'], ['fourth element of the tuple returned by __reduce__ must be an iterator, not list', 'fourth element of the tuple returned by __reduce__ must be an iterator, not list', 'fourth element of the tuple returned by __reduce__ must be an iterator, not list'], ['fifth element of the tuple returned by __reduce__ must be an iterator, not list', 'fifth element of the tuple returned by __reduce__ must be an iterator, not list', 'fifth element of the tuple returned by __reduce__ must be an iterator, not list'], ['sixth element of the tuple returned by __reduce__ must be a function, not int', 'sixth element of the tuple returned by __reduce__ must be a function, not int', 'sixth element of the tuple returned by __reduce__ must be a function, not int'])
+reduce globals (["Can't pickle Reduced(): it's not the same object as __main__.remade", "Can't pickle Reduced(): it's not the same object as __main__.remade", "Can't pickle Reduced(): it's not the same object as __main__.remade"], ["Can't pickle Reduced(): attribute lookup absent on __main__ failed", "Can't pickle Reduced(): attribute lookup absent on __main__ failed", "Can't pickle Reduced(): attribute lookup absent on __main__ failed"])
+newobj refused TypeError __newobj__() missing 1 required positional argument: 'cls'
+newobj ex refused (['length of the NEWOBJ_EX argument tuple must be exactly 3, not 2', 'length of the NEWOBJ_EX argument tuple must be exactly 3, not 2'], ['first item from NEWOBJ_EX argument tuple must be a class, not int', 'first item from NEWOBJ_EX argument tuple must be a class, not int'], ['second item from NEWOBJ_EX argument tuple must be a tuple, not int', 'second item from NEWOBJ_EX argument tuple must be a tuple, not int', 'second item from NEWOBJ_EX argument tuple must be a tuple, not int', 'second item from NEWOBJ_EX argument tuple must be a tuple, not int'], ['third item from NEWOBJ_EX argument tuple must be a dict, not NoneType', 'third item from NEWOBJ_EX argument tuple must be a dict, not NoneType'])
+newobj ex 0 (b'ccopy_reg\n__newobj_ex__\np0\n(c__main__\nRemade\np1\n(t(dp2\ntp3\nRp4\n.', 'Remade')
+newobj ex 1 (b'ccopy_reg\n__newobj_ex__\nq\x00(c__main__\nRemade\nq\x01)}q\x02tq\x03Rq\x04.', 'Remade')
+newobj ex 2 (b'\x80\x02cfunctools\npartial\nq\x00c__builtin__\ngetattr\nq\x01c__builtin__\nobject\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nRemade\nq\x08\x85q\t}q\nNtq\x0bb)Rq\x0c.', 'Remade')
+newobj ex 3 (b'\x80\x03cfunctools\npartial\nq\x00cbuiltins\ngetattr\nq\x01cbuiltins\nobject\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nRemade\nq\x08\x85q\t}q\nNtq\x0bb)Rq\x0c.', 'Remade')
+newobj ex 4 (b'\x80\x04\x95\x1c\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x06Remade\x94\x93\x94)}\x94\x92\x94.', 'Remade')
+newobj ex 5 (b'\x80\x05\x95\x1c\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x06Remade\x94\x93\x94)}\x94\x92\x94.', 'Remade')
+builtin new (True, <class 'object'>, <class 'tuple'>)
+builtin new pickle 0 [(b'c__builtin__\ngetattr\np0\n(c__builtin__\nobject\np1\nV__new__\np2\ntp3\nRp4\n.', True), (b'c__builtin__\ngetattr\np0\n(c__builtin__\ntuple\np1\nV__new__\np2\ntp3\nRp4\n.', True)]
+builtin new pickle 2 [(b'\x80\x02c__builtin__\ngetattr\nq\x00c__builtin__\nobject\nq\x01X\x07\x00\x00\x00__new__q\x02\x86q\x03Rq\x04.', True), (b'\x80\x02c__builtin__\ngetattr\nq\x00c__builtin__\ntuple\nq\x01X\x07\x00\x00\x00__new__q\x02\x86q\x03Rq\x04.', True)]
+builtin new pickle 4 [True, True]
+deleted new names 2 b'\x80\x02cfunctools\npartial\nq\x00c__builtin__\ngetattr\nq\x01c__builtin__\ntuple\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nBare\nq\x08\x85q\t}q\nX\x01\x00\x00\x00aq\x0bK\x01sNtq\x0cb)Rq\r.'
+deleted new names loaded 2 TypeError tuple() takes no keyword arguments
+deleted new names 3 b'\x80\x03cfunctools\npartial\nq\x00cbuiltins\ngetattr\nq\x01cbuiltins\ntuple\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nBare\nq\x08\x85q\t}q\nX\x01\x00\x00\x00aq\x0bK\x01sNtq\x0cb)Rq\r.'
+deleted new names loaded 3 TypeError tuple() takes no keyword arguments
 args subclass (S1(x=2), (2,))
 names subclass (S2(x=2), 'Names', S2(x=2))
 outer subclass S3(x=2)
@@ -175,6 +198,7 @@ new makes derived (Child(x=1), (1,), 'Child')
 new makes other (7, {'flag': 1})
 derived init returns TypeError __init__() should return None, not 'int'
 plain init returns TypeError __init__() should return None, not 'Plain'
+init returns kinds ["__init__() should return None, not 'type'", "__init__() should return None, not 'type'", "__init__() should return None, not 'module'", "__init__() should return None, not 'builtin_function_or_method'", "__init__() should return None, not 'dict'", "__init__() should return None, not 'object'"]
 derived deleted AttributeError 'Sub' object has no attribute 'x'
 derived later deleted AttributeError 'Sub2' object has no attribute 'x'
 derived set 5

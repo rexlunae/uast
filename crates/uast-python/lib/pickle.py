@@ -58,6 +58,15 @@ def _is_builtin(obj):
     return isinstance(name, str) and getattr(builtins, name, None) is obj
 
 
+def _bound_type(obj):
+    """The type a builtin method such as `object.__new__` is bound to: as
+    CPython's pickler makes such a method again, `getattr(type, name)`."""
+    if type(obj) is not type(len):
+        return None
+    owner = getattr(obj, '__self__', None)
+    return owner if isinstance(owner, type) else None
+
+
 def _wrapped(obj, base):
     """The builtin value `obj` extends, as it is held, not as the class's
     own conversions (`__str__`, `__iter__`) would give it."""
@@ -145,6 +154,9 @@ def _reduction(obj, proto):
     kind = type(obj)
     if _is_builtin(obj):
         return obj.__name__
+    owner = _bound_type(obj)
+    if owner is not None:
+        return (getattr, (owner, obj.__name__))
     if isinstance(obj, type) or hasattr(obj, '__qualname__'):
         module, name = _class_path(obj)
         _same_global(obj, module, name)
