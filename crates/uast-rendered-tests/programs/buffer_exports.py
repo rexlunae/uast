@@ -388,6 +388,21 @@ for record in struct.iter_unpack('b', b):
 tryit('append after the loop', lambda: b.append(1))
 print(b)
 
+# `in` reads records until one matches, and leaves the rest held.
+b = bytearray(b'abc')
+records = struct.iter_unpack('b', b)
+print((97,) in records)
+tryit('append after in', lambda: b.append(1))
+print(next(records))
+print((99,) not in records)
+tryit('append after not in', lambda: b.append(1))
+print(list(records))
+b.append(1)
+b = bytearray(b'abcd')
+print((120,) in struct.iter_unpack('b', b))
+tryit('append after a miss', lambda: b.append(1))
+print(b)
+
 
 # A buffer that keeps its own records is freed by a collection, and lets
 # go of what it held.

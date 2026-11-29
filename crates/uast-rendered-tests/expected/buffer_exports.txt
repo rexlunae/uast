@@ -154,5 +154,14 @@ append while the loop reads BufferError Existing exports of data: object cannot 
 append while the loop reads BufferError Existing exports of data: object cannot be re-sized
 append after the loop ok None
 bytearray(b'ab\x01')
+True
+append after in BufferError Existing exports of data: object cannot be re-sized
+(98,)
+False
+append after not in BufferError Existing exports of data: object cannot be re-sized
+[]
+False
+append after a miss ok None
+bytearray(b'abcd\x01')
 a buffer that keeps its records, before a collection BufferError Existing exports of data: object cannot be re-sized
 after it ok None
