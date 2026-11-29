@@ -1292,7 +1292,12 @@ fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
         let program = owners_over_an_empty_array(count);
         program.check().expect("checks");
         let top = ValueType::Aggregate(TypeId(count + 2));
-        assert_eq!(Lowering::new(&program).owners(top), vec![0], "{count}");
+        let shape = Lowering::shape(&program);
+        assert_eq!(
+            Lowering::new(&program, &shape).owners(top),
+            vec![0],
+            "{count}"
+        );
         assert!(
             matches!(run(program.clone()).expect("runs"), Value::Int(5)),
             "{count}"

@@ -12,14 +12,14 @@ use std::collections::HashMap;
 /// to have none while it is laid out, so a part of it that holds it has
 /// none, and so has it, as a value of it would be endless.
 ///
-/// A reader that asks for the layouts of many types of one program, or
-/// the offsets of the fields of many of its records, keeps one of these
-/// for all its questions, so that a record nested in many others is laid
-/// out once for the reader and not again for each question that reaches
-/// it. Its answers are those of that one program, as it was when first
-/// asked: a reader whose program's types change makes a new one.
+/// Its answers are kept by the program's own numbers of its types, so
+/// each is that of the program first asked of them: it is given the
+/// program it was made for on each question, or one that has only added
+/// types to it, as a reading of the program does. Outside this crate a
+/// reader keeps a [`ProgramLayouts`](crate::ProgramLayouts) instead,
+/// which holds the program it answers for.
 #[derive(Debug, Default)]
-pub struct Layouts {
+pub(crate) struct Layouts {
     found: HashMap<TypeId, Option<Layout>>,
 }
 
@@ -29,7 +29,7 @@ const START: Layout = Layout { size: 0, align: 1 };
 impl Layouts {
     /// Where a value of type `ty` sits in memory, as [`Program::layout`]
     /// says: a record's or an array's found once.
-    pub fn layout(&mut self, program: &Program, ty: ValueType) -> Option<Layout> {
+    pub(crate) fn layout(&mut self, program: &Program, ty: ValueType) -> Option<Layout> {
         let ValueType::Aggregate(id) = ty else {
             return program.unit_layout(ty);
         };

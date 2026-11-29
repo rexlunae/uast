@@ -172,12 +172,12 @@ impl Program {
     /// array is its elements end to end, aligned as one element. This is the C
     /// layout of the LP64 targets, and Rust's `#[repr(C)]`. A record or an
     /// array is laid out by a walk that keeps what it is laying out on the
-    /// heap, each once ([`Layouts`](crate::Layouts)), so a record
-    /// nested in many others takes no more of the stack than one alone.
-    /// Each call lays out again what it reaches: a reader that asks of
-    /// many types keeps a [`Layouts`](crate::Layouts) for them instead.
+    /// heap, each once, so a record nested in many others takes no more
+    /// of the stack than one alone. Each call lays out again what it
+    /// reaches: a reader that asks of many types keeps a
+    /// [`ProgramLayouts`](crate::ProgramLayouts) of the program instead.
     pub fn layout(&self, ty: ValueType) -> Option<Layout> {
-        crate::Layouts::default().layout(self, ty)
+        crate::ProgramLayouts::new(self).layout(ty)
     }
 
     /// The offset in bytes of `field` within record `id`, and its type.
@@ -209,10 +209,10 @@ impl Program {
     /// The offset in bytes of each field of record `id`, in order, and its
     /// type: [`Program::field_offset`] of each, found in one walk of the
     /// fields, each record or array they nest laid out once for the walk
-    /// ([`Layouts::field_offsets`](crate::Layouts::field_offsets), which a
-    /// reader that asks of many records keeps instead).
+    /// ([`ProgramLayouts::field_offsets`](crate::ProgramLayouts::field_offsets),
+    /// which a reader that asks of many records keeps instead).
     pub fn field_offsets(&self, id: TypeId) -> Option<Vec<(u64, ValueType)>> {
-        crate::Layouts::default().field_offsets(self, id)
+        crate::ProgramLayouts::new(self).field_offsets(id)
     }
 
     /// The layout of `ty` where it is no record or array, which are laid

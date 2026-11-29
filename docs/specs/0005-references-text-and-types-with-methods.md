@@ -1860,8 +1860,12 @@ record in it kept every owner of those it holds (tested, `uast-eval`,
 `the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them`,
 119 and 479 kept for 40 and 160 records, where 821 and 12,881 were).
 It lays out each record and array once for the lowering, from the
-layouts it keeps of their parts (`Layouts`, which `uast-semantic` gives
-any reader that asks of many types), where each size it asked for and
+layouts it keeps of their parts (`ProgramLayouts`, which `uast-semantic`
+gives any reader that asks of many types, and which holds the program
+it answers for, borrowed while it is kept, so that no other program
+can be asked of it: one cache given a program on each question gave
+another program the layouts of the first, tested,
+`a_cache_of_layouts_answers_for_its_own_program`), where each size it asked for and
 each record's field offsets laid out again every record nested below
 (tested, `uast-eval`,
 `a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it`, a

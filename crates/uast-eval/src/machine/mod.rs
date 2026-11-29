@@ -45,7 +45,8 @@ pub(crate) fn lower(program: Program) -> Program {
     let mut program = program;
     finalizers::run(&mut program);
     interfaces::run(&mut program);
-    Lowering::new(&program).program(program)
+    let shape = Lowering::shape(&program);
+    Lowering::new(&program, &shape).program(program)
 }
 
 /// Whether `program` has globals, records or arrays, or an expression or

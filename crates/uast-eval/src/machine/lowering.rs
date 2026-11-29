@@ -21,10 +21,10 @@ type Named = std::rc::Rc<HashMap<String, (u64, ValueType)>>;
 
 /// Rewrites a program's machine constructs into what the evaluator runs:
 /// see [`lower`](super::lower).
-pub(crate) struct Lowering {
+pub(crate) struct Lowering<'p> {
     /// The program's types, for layouts and fields, and which records
-    /// implement its interfaces.
-    shape: Program,
+    /// implement its interfaces ([`Lowering::shape`]).
+    shape: &'p Program,
     /// Where each implementation is among the program's, by its
     /// interface and its record.
     implemented: HashMap<(uast_semantic::TypeId, uast_semantic::TypeId), usize>,
@@ -80,7 +80,7 @@ pub(crate) struct Lowering {
     /// reached from one asked for, found once for the lowering: a record
     /// nested in many others is laid out once, not again for each layout
     /// or field offset that reaches it.
-    layouts: std::cell::RefCell<uast_semantic::Layouts>,
+    layouts: std::cell::RefCell<uast_semantic::ProgramLayouts<'p>>,
 }
 
 /// Where the addresses of the program's functions start: far above any
@@ -97,8 +97,21 @@ const GLOBAL: &str = "$global.";
 /// What the binding of each constant text starts with.
 const TEXT: &str = "$text.";
 
-impl Lowering {
-    pub(crate) fn new(program: &Program) -> Self {
+impl<'p> Lowering<'p> {
+    /// What of `program` the lowering reads its layouts and fields from:
+    /// its types and implementations. A lowering borrows it for as long
+    /// as it is kept, with the layouts it finds of it.
+    pub(crate) fn shape(program: &Program) -> Program {
+        Program {
+            types: program.types.clone(),
+            implementations: program.implementations.clone(),
+            ..Program::default()
+        }
+    }
+
+    /// A lowering of `program`, whose types and implementations are
+    /// `shape` ([`Lowering::shape`]).
+    pub(crate) fn new(program: &Program, shape: &'p Program) -> Self {
         let mut returns = HashMap::new();
         for f in &program.functions {
             returns.insert(f.name.clone(), f.return_type);
@@ -112,18 +125,13 @@ impl Lowering {
                 libc.insert(d.name.clone(), operation);
             }
         }
-        let shape = Program {
-            types: program.types.clone(),
-            implementations: program.implementations.clone(),
-            ..Program::default()
-        };
         Self {
-            owning: uast_semantic::Owners::new(&shape),
+            owning: uast_semantic::Owners::new(shape),
             owners_of: std::cell::RefCell::new(HashMap::new()),
             owner_parts: std::cell::RefCell::new(HashMap::new()),
             contributes: std::cell::RefCell::new(HashMap::new()),
             fields_of: std::cell::RefCell::new(HashMap::new()),
-            layouts: std::cell::RefCell::new(uast_semantic::Layouts::default()),
+            layouts: std::cell::RefCell::new(uast_semantic::ProgramLayouts::new(shape)),
             shape,
             implemented: program.implementation_index(),
             returns,
@@ -364,7 +372,7 @@ impl Lowering {
     fn layout(&self, ty: ValueType) -> (u64, u64) {
         self.layouts
             .borrow_mut()
-            .layout(&self.shape, ty)
+            .layout(ty)
             .map_or((0, 1), |layout| (layout.size, layout.align.max(1)))
     }
 
@@ -372,7 +380,7 @@ impl Lowering {
     /// type ([`Program::field_offsets`]), from the layouts kept for the
     /// lowering.
     fn field_offsets(&self, id: uast_semantic::TypeId) -> Option<Vec<(u64, ValueType)>> {
-        self.layouts.borrow_mut().field_offsets(&self.shape, id)
+        self.layouts.borrow_mut().field_offsets(id)
     }
 
     fn statement(&mut self, statement: Statement) -> Vec<Statement> {
