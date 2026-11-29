@@ -369,3 +369,37 @@ tryit('release while unpacked', lambda: m.release())
 del records
 m.release()
 print('released')
+
+# A loop reads the records one at a time: the buffer is held in its body,
+# and after a break while records are left.
+b = bytearray(b'abc')
+records = struct.iter_unpack('b', b)
+for record in records:
+    print(record)
+    tryit('append in the loop', lambda: b.append(1))
+    break
+tryit('append after a break', lambda: b.append(1))
+print(list(records))
+b.append(1)
+print(b)
+b = bytearray(b'ab')
+for record in struct.iter_unpack('b', b):
+    tryit('append while the loop reads', lambda: b.append(1))
+tryit('append after the loop', lambda: b.append(1))
+print(b)
+
+
+# A buffer that keeps its own records is freed by a collection, and lets
+# go of what it held.
+class Keeps(bytearray):
+    pass
+
+
+b = bytearray(b'xyz')
+k = Keeps(b'ab')
+k.view = memoryview(b)
+k.records = struct.iter_unpack('b', k)
+del k
+tryit('a buffer that keeps its records, before a collection', lambda: b.append(1))
+gc.collect()
+tryit('after it', lambda: b.append(1))

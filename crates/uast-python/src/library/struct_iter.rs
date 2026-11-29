@@ -59,6 +59,11 @@ impl StructIter {
         crate::library::struct_module::unpack(&self.format, chunk, &self.error).ok()
     }
 
+    /// The buffer held now, if any, which the collector follows.
+    pub(crate) fn buffer(&self) -> Option<Value> {
+        self.held.try_borrow().ok().and_then(|held| held.clone())
+    }
+
     /// Lets go of the buffer held, if any.
     fn let_go(&self) {
         let held = self

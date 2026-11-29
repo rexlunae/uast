@@ -145,3 +145,14 @@ append while unpacked BufferError Existing exports of data: object cannot be re-
 bytearray(b'abcd\x01')
 release while unpacked BufferError memoryview has 1 exported buffer
 released
+(97,)
+append in the loop BufferError Existing exports of data: object cannot be re-sized
+append after a break BufferError Existing exports of data: object cannot be re-sized
+[(98,), (99,)]
+bytearray(b'abc\x01')
+append while the loop reads BufferError Existing exports of data: object cannot be re-sized
+append while the loop reads BufferError Existing exports of data: object cannot be re-sized
+append after the loop ok None
+bytearray(b'ab\x01')
+a buffer that keeps its records, before a collection BufferError Existing exports of data: object cannot be re-sized
+after it ok None
