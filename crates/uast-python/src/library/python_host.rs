@@ -723,12 +723,17 @@ impl Host for PythonHost {
     fn steps_itself(&mut self, value: &Value) -> bool {
         // A file on disk gives its next line when asked: what has been
         // added to it since the loop began, or that it cannot be read.
-        // The matches of `finditer` are each looked for when asked for.
+        // The matches of `finditer` are each looked for when asked for,
+        // and the records of `struct.iter_unpack` each read when asked
+        // for, so that each holds its buffer until it runs out.
         value
             .opaque::<crate::library::py_file::PyFile>()
             .is_some_and(|file| file.place.is_some())
             || value
                 .opaque::<crate::library::py_scanner::PyScanner>()
+                .is_some()
+            || value
+                .opaque::<crate::library::struct_iter::StructIter>()
                 .is_some()
     }
 
@@ -801,6 +806,10 @@ impl Host for PythonHost {
         if let Some(scanner) = value.opaque::<crate::library::py_scanner::PyScanner>() {
             return Some(scanner.subject().into_iter().collect());
         }
+        // So do the records yet to be read.
+        if let Some(records) = value.opaque::<crate::library::struct_iter::StructIter>() {
+            return Some(records.buffer().into_iter().collect());
+        }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![
                 proxy.object.clone(),
@@ -832,6 +841,9 @@ impl Host for PythonHost {
             || value
                 .opaque::<crate::library::py_scanner::PyScanner>()
                 .is_some_and(|scanner| matches!(scanner.subject(), Some(Value::Object(_))))
+            || value
+                .opaque::<crate::library::struct_iter::StructIter>()
+                .is_some_and(|records| matches!(records.buffer(), Some(Value::Object(_))))
             || value
                 .opaque::<crate::library::super_proxy::SuperProxy>()
                 .is_some()

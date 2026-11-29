@@ -359,6 +359,15 @@ fn a_match_after_an_empty_one_may_start_where_it_ended() {
 }
 
 #[test]
+fn a_buffer_keeps_its_size_while_its_bytes_are_held() {
+    // While a view or a search holds the bytes of a bytearray or an
+    // array, it may not change its size, and a view whose bytes a search
+    // holds may not be released; what holds them lets go when it is
+    // released, runs out or is freed.
+    assert_eq!(prints_as_python("buffer_exports.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.

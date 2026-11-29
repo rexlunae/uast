@@ -9,10 +9,18 @@ which is all `bytes` and `bytearray` hold.
 The bytes are read from what holds them, the bytes themselves or a
 bytearray's own values: what a class deriving from either says of its
 length and its items is not asked.
+
+Until it is released or freed, a view holds the bytes of what it is a
+view of, as CPython's does: a bytearray may not change its size
+meanwhile. A view whose own bytes are held (a search going through it)
+may not be released.
 """
 
 import operator
 from _zlib import changed as _changed
+from _zlib import exports as _exports
+from _zlib import hold as _hold
+from _zlib import let_go as _let_go
 from _zlib import items as _items
 from _zlib import held as _held
 
@@ -62,7 +70,13 @@ class memory_iterator:
 
 
 class memoryview:
+    # Whether the view was made. A view is made once: calling __init__
+    # on it again does nothing, as in CPython, whose views have none.
+    _made = False
+
     def __init__(self, *given, **named):
+        if self._made:
+            return
         count = len(given) + len(named)
         if count > 1:
             raise TypeError('memoryview() takes at most 1 argument (%d given)' % count)
@@ -94,6 +108,8 @@ class memoryview:
             raise NotImplementedError('memoryview of an array')
         else:
             raise TypeError("memoryview: a bytes-like object is required, not '%s'" % _name(source))
+        _hold(self, self._object)
+        self._made = True
 
     def _live(self):
         if self._released:
@@ -284,7 +300,11 @@ class memoryview:
         return False
 
     def release(self):
+        held = _exports(self)
+        if held:
+            raise BufferError('memoryview has %d exported buffer%s' % (held, '' if held == 1 else 's'))
         self._released = True
+        _let_go(self)
 
     def tobytes(self, order='C'):
         return bytes(self)
