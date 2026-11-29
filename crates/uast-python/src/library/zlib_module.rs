@@ -6,7 +6,7 @@
 use crate::library::array_code::ArrayCode;
 use crate::library::buffer_state::BufferState;
 use crate::library::bytes_methods::bytes_required;
-use crate::library::helpers::{Outcome, arg, fail, integer, native, opt};
+use crate::library::helpers::{Outcome, arg, fail, integer, native, opt, text};
 use crate::library::modules::module_of;
 use std::rc::Rc;
 use stdpython::PyException;
@@ -141,10 +141,10 @@ pub(crate) fn module() -> Map {
                 native("set_code", |i, a| {
                     let buffer = arg(i, &a, 0, "buffer")?;
                     let given = arg(i, &a, 1, "code")?;
-                    let code = match &given {
-                        Value::Str(letter) => ArrayCode::from_letter(letter),
-                        _ => None,
-                    };
+                    // A `str` or an object of a class deriving from it.
+                    let code = text(i, &given)
+                        .ok()
+                        .and_then(|letter| ArrayCode::from_letter(&letter));
                     let Some(code) = code else {
                         let named = match &given {
                             Value::Str(text) => format!("{:?}", &**text),

@@ -14,6 +14,7 @@ made ('B', [], 1) TypeError array() takes at most 2 arguments (3 given)
 made () TypeError array() takes at least 1 argument (0 given)
 keywords TypeError array.array() takes no keyword arguments
 type code as bytes TypeError array() argument 1 must be a unicode character, not bytes
+type code of a str class (array('h', [1]), 'str', 2)
 subclass (A('B', [97, 98, 99]), 'A', {})
 own init (Own('B', [97, 98, 99]), 'mine', ['_items', 'typecode_note'], [97, 98, 99], b'abc', 3)
 own new (Fresh('i', [7]), [7])
@@ -118,6 +119,7 @@ slice bounds asked once (array('h', [8, 2, 9, 4]), 1)
 slice backwards (array('h', [9, 2, 8, 4, 7]), array('h', [1, 2, 6, 3]))
 swapped while extended array('h', [256, 512, 3])
 swapped by the count (array('h', [256, 256]), True, array('h', [256, 256]), array('h', [256]))
+swapped while walked (1, [512, 768])
 found (1, 2, 2, True, False, False)
 not found ValueError array.index(x): x not in array
 walked ([1, 2, 3], [3, 2, 1], False, True)

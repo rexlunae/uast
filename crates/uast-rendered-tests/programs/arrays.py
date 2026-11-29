@@ -29,6 +29,9 @@ for args in [("BB",), (1,), ("z",), ("",), (None,), ("B", "abc"), ("B", 3),
     say("made %r" % (args,), lambda: array.array(*args))
 say("keywords", lambda: array.array("B", initializer=[1]))
 say("type code as bytes", lambda: array.array(b"B"))
+class Letter(str):
+    pass
+say("type code of a str class", lambda: (lambda x: (x, type(x.typecode).__name__, x.itemsize))(array.array(Letter("h"), [1])))
 
 class A(array.array):
     pass
@@ -231,6 +234,13 @@ def swapped_by_count():
     z = array.array("h", [1])
     return x, y is x, z * Swap(z), z
 say("swapped by the count", swapped_by_count)
+def swapped_while_walked():
+    x = array.array("h", [1, 2, 3])
+    walk = iter(x)
+    first = next(walk)
+    x.byteswap()
+    return first, list(walk)
+say("swapped while walked", swapped_while_walked)
 say("found", lambda: (h().count(2), h().index(3), h().index(3, 1, 3), 2 in h(), 9 in h(), "x" in h()))
 say("not found", lambda: h().index(9))
 say("walked", lambda: (list(iter(h())), list(reversed(h())), bool(array.array("h")), bool(h())))
