@@ -1145,7 +1145,9 @@ fn the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them() {
 /// A chain of `count` records, each with two fields of the one before it,
 /// ending in an array of no owners; the top record holds the last of the
 /// chain and an owner of its own. A value of the top holds one owner,
-/// under a chain that holds none.
+/// under a chain that holds none. A function makes a top whose owner
+/// reaches 5 and writes it to a global; the top level then moves the
+/// owner out of the global and binds `result` to what it reaches.
 fn owners_over_an_empty_array(count: u32) -> Program {
     let owner = ValueType::Reference(TypeId(0));
     let array = TypeId(1);
@@ -1198,11 +1200,69 @@ fn owners_over_an_empty_array(count: u32) -> Program {
         span: Span::EMPTY,
     });
     let top = ValueType::Aggregate(TypeId(count + 2));
+    // The top is made in a function and written to a global, which keeps
+    // it once the function has returned: the owner's block lives on only
+    // if the global's block holds it, as it does if the owner's offset is
+    // found.
+    let made = e(K::Record {
+        value_type: top,
+        fields: vec![
+            ("chain".into(), e(K::Zero(last))),
+            (
+                "o".into(),
+                e(K::Own {
+                    value: Box::new(fixed(5, 32, Signedness::Signed)),
+                    value_type: owner,
+                }),
+            ),
+        ],
+    });
+    let held = function(
+        "held",
+        vec![],
+        int32(),
+        vec![
+            Statement::Assign {
+                name: "g".into(),
+                value: made,
+                span: Span::EMPTY,
+            },
+            Statement::Return {
+                value: fixed(0, 32, Signedness::Signed),
+            },
+        ],
+    );
     Program {
         types,
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: top,
+            value: e(K::Zero(top)),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![held],
         body: vec![
-            let_("v", Some(top), e(K::Zero(top))),
-            let_("result", Some(int32()), fixed(1, 32, Signedness::Signed)),
+            Statement::Evaluate {
+                value: call_("held"),
+            },
+            let_(
+                "o",
+                Some(owner),
+                e(K::Move {
+                    place: Place {
+                        root: "g".into(),
+                        path: vec![Projection::Field("o".into())],
+                    },
+                }),
+            ),
+            let_(
+                "result",
+                Some(int32()),
+                e(K::Target {
+                    reference: Box::new(name("o")),
+                }),
+            ),
         ],
         ..Program::default()
     }
@@ -1212,12 +1272,18 @@ fn owners_over_an_empty_array(count: u32) -> Program {
 /// occurs, so what a value of the top holds is found once: 30 records
 /// over an array of none are walked as few steps as 3, not once per path
 /// down the chain, of which there are over a billion. The one owner of
-/// the top is still found where it lies, and the program gives 1.
+/// the top is still found where it lies, after the chain, which takes no
+/// bytes: the only offset of an owner in a top is 0, and the global the
+/// top is written to holds the block the owner reaches once the function
+/// that made it has returned, so that the program gives 5, what the
+/// owner reaches, where a lowering that passed the owner over too left
+/// it to end with the function and the program read memory no block
+/// holds.
 #[test]
 fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
     let small = owners_over_an_empty_array(3);
     small.check().expect("checks");
-    assert!(matches!(run(small).expect("runs"), Value::Int(1)));
+    assert!(matches!(run(small).expect("runs"), Value::Int(5)));
     // Each count checked as it is walked, so that a walk which takes a
     // step per path down the chain fails at 12, before 30 could take a
     // billion of them.
@@ -1225,6 +1291,12 @@ fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
     for count in [3, 12, 20, 30] {
         let program = owners_over_an_empty_array(count);
         program.check().expect("checks");
+        let top = ValueType::Aggregate(TypeId(count + 2));
+        assert_eq!(Lowering::new(&program).owners(top), vec![0], "{count}");
+        assert!(
+            matches!(run(program.clone()).expect("runs"), Value::Int(5)),
+            "{count}"
+        );
         let before = Lowering::walked();
         let lowered = lower(program);
         assert!(!lowered.body.is_empty());

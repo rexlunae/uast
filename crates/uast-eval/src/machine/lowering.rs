@@ -776,7 +776,7 @@ impl Lowering {
     /// kept, so that
     /// what is kept of a chain of nested records is linear in them, where
     /// every owner of each record in it was.
-    fn owners(&self, ty: ValueType) -> Vec<u64> {
+    pub(super) fn owners(&self, ty: ValueType) -> Vec<u64> {
         if let Some(found) = self.owners_of.borrow().get(&ty) {
             return found.to_vec();
         }
