@@ -19,7 +19,7 @@ fn fresh() -> u64 {
 }
 
 /// What the library keeps for a buffer whose bytes can change (a
-/// bytearray), with the object and not among its attributes:
+/// bytearray, an array), with the object and not among its attributes:
 /// a class deriving from the buffer's has every name for its own, what
 /// it does when an attribute is set is not asked, and none of this is
 /// saved or copied with an object as its attributes are.
@@ -29,9 +29,12 @@ pub(crate) struct BufferState {
     /// stands the buffer holds what it held.
     stamp: Cell<u64>,
     /// The items, a list the library's class reads and changes in place:
-    /// a bytearray's values. The collector follows it as it follows the
-    /// object's attributes.
+    /// a bytearray's values, an array's numbers. The collector follows
+    /// it as it follows the object's attributes.
     items: RefCell<Value>,
+    /// What the library's class says its items are, which it alone reads:
+    /// an array's type code. `None` for a bytearray.
+    kind: RefCell<Value>,
 }
 
 impl HostState for BufferState {
@@ -62,6 +65,7 @@ impl BufferState {
                 Box::new(BufferState {
                     stamp: Cell::new(fresh()),
                     items: RefCell::new(Value::list(Vec::new())),
+                    kind: RefCell::new(Value::None),
                 }) as Box<dyn HostState>
             })
             .as_any()
@@ -102,6 +106,22 @@ impl BufferState {
         };
         state.items.replace(items);
         state.stamp.set(fresh());
+        true
+    }
+
+    /// What the items of `object` are said to be; `None` for an object
+    /// something else keeps things with.
+    pub(crate) fn kind(object: &Object) -> Option<Value> {
+        Some(Self::of(object)?.kind.borrow().clone())
+    }
+
+    /// Says what the items of `object` are. False for an object something
+    /// else keeps things with.
+    pub(crate) fn set_kind(object: &Object, kind: Value) -> bool {
+        let Some(state) = Self::of(object) else {
+            return false;
+        };
+        state.kind.replace(kind);
         true
     }
 }

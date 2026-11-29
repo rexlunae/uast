@@ -121,6 +121,32 @@ pub(crate) fn module() -> Map {
                     .ok_or_else(|| not_a_buffer(i, &buffer))
                 }),
             ),
+            // What a buffer's items are said to be (an array's type
+            // code), kept where the program does not reach.
+            (
+                "kind",
+                native("kind", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    match &buffer {
+                        Value::Object(object) => BufferState::kind(object),
+                        _ => None,
+                    }
+                    .ok_or_else(|| not_a_buffer(i, &buffer))
+                }),
+            ),
+            (
+                "set_kind",
+                native("set_kind", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    let kind = arg(i, &a, 1, "kind")?;
+                    match &buffer {
+                        Value::Object(object) if BufferState::set_kind(object, kind) => {
+                            Ok(Value::None)
+                        }
+                        _ => Err(not_a_buffer(i, &buffer)),
+                    }
+                }),
+            ),
             (
                 "set_items",
                 native("set_items", |i, a| {

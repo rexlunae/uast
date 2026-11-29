@@ -163,12 +163,11 @@ pub(crate) fn is_buffer(value: &Value) -> bool {
 }
 
 /// Which state the bytes the buffer `value` holds are in, where that is
-/// kept: the stamp of a bytearray ([`BufferState`]), and for a view that
-/// of what it is a view of. Bytes never change, and are in state 0,
-/// which no buffer that can change is in. While the stamp stands the
-/// buffer holds what it held. `None` for what has to be read to be
-/// known: an array (its items are still among its attributes, which a
-/// copy shares), a view that was released, a buffer its class never set
+/// kept: the stamp of a bytearray or an array ([`BufferState`]), and for
+/// a view that of what it is a view of. Bytes never change, and are in
+/// state 0, which no buffer that can change is in. While the stamp
+/// stands the buffer holds what it held. `None` for what has to be read
+/// to be known: a view that was released, a buffer its class never set
 /// up.
 pub(crate) fn buffer_stamp(value: &Value) -> Option<u64> {
     let Value::Object(object) = value else {
@@ -176,7 +175,7 @@ pub(crate) fn buffer_stamp(value: &Value) -> Option<u64> {
     };
     let class = buffer_class(&object.class)?;
     match &*class.name {
-        "bytearray" => BufferState::stamp(object),
+        "bytearray" | "array" => BufferState::stamp(object),
         "memoryview" => {
             let fields = object.fields.borrow();
             match (fields.get_str("_released"), fields.get_str("_object")) {
