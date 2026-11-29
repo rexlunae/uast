@@ -18,7 +18,7 @@ use crate::library::{
     argparse_module, bytes_methods, file_methods, re_module, set_methods, str_methods,
 };
 use std::rc::Rc;
-use uast_eval::{BoundMethod, Class, Cursor, ErrorKind, Value};
+use uast_eval::{Access, BoundMethod, Class, Cursor, ErrorKind, Value};
 use uast_semantic::BinaryOp;
 
 /// The member `name` of `value` that Python gives it.
@@ -1209,13 +1209,19 @@ fn accessor_member(value: &Value, accessor: &uast_eval::Accessor, name: &str) ->
         "fset" => Some(or_none(&accessor.set)),
         "fdel" => Some(or_none(&accessor.delete)),
         "__doc__" => Some(accessor.doc.clone()),
-        "__get__" | "__set__" | "__delete__" => {
-            let which = name.to_string();
+        "__get__" | "__set__" | "__delete__" | "getter" | "setter" | "deleter" => {
+            let access = match name {
+                "__get__" | "getter" => Access::Read,
+                "__set__" | "setter" => Access::Set,
+                _ => Access::Remove,
+            };
+            let copies = !name.starts_with("__");
             Some(crate::library::helpers::method(
                 name,
                 value,
                 move |i, property, a| match property.opaque::<uast_eval::Accessor>() {
-                    Some(accessor) => described(i, &which, property, accessor, a),
+                    Some(accessor) if copies => replaced(i, access, accessor, a),
+                    Some(accessor) => described(i, access, property, accessor, a),
                     None => Err(crate::library::helpers::fail(
                         i,
                         ErrorKind::Type,
@@ -1224,32 +1230,39 @@ fn accessor_member(value: &Value, accessor: &uast_eval::Accessor, name: &str) ->
                 },
             ))
         }
-        "getter" | "setter" | "deleter" => {
-            let (get, set, delete, doc) = (
-                accessor.get.clone(),
-                accessor.set.clone(),
-                accessor.delete.clone(),
-                accessor.doc.clone(),
-            );
-            let which = name.to_string();
-            Some(crate::library::helpers::native(name, move |i, a| {
-                let f = crate::library::helpers::arg(i, &a, 0, "function")?;
-                let (mut get, mut set, mut delete) = (get.clone(), set.clone(), delete.clone());
-                match which.as_str() {
-                    "getter" => get = Some(f),
-                    "setter" => set = Some(f),
-                    _ => delete = Some(f),
-                }
-                Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
-                    get,
-                    set,
-                    delete,
-                    doc: doc.clone(),
-                })))
-            }))
-        }
         _ => None,
     }
+}
+
+/// `property.getter(f)`, `setter(f)` or `deleter(f)` (`access`): a copy
+/// of the property with that function replaced. A docstring taken from
+/// the getter is taken again from the copy's, as CPython's does.
+fn replaced(
+    i: &mut uast_eval::Interpreter,
+    access: Access,
+    accessor: &uast_eval::Accessor,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let f = crate::library::helpers::arg(i, &a, 0, "function")?;
+    let f = (!matches!(f, Value::None)).then_some(f);
+    let (mut get, mut set, mut delete) = (
+        accessor.get.clone(),
+        accessor.set.clone(),
+        accessor.delete.clone(),
+    );
+    match access {
+        Access::Read => get = f,
+        Access::Set => set = f,
+        Access::Remove => delete = f,
+    }
+    let doc = if accessor.doc_of_get && get.is_some() {
+        None
+    } else {
+        Some(accessor.doc.clone())
+    };
+    Ok(crate::library::builtins::property_of(
+        i, get, set, delete, doc,
+    ))
 }
 
 /// `property.__get__(instance, owner)`, `__set__(instance, value)` or
@@ -1258,16 +1271,16 @@ fn accessor_member(value: &Value, accessor: &uast_eval::Accessor, name: &str) ->
 /// instance, the property is itself.
 fn described(
     i: &mut uast_eval::Interpreter,
-    which: &str,
+    access: Access,
     property: &Value,
     accessor: &uast_eval::Accessor,
     a: uast_eval::Arguments,
 ) -> crate::library::helpers::Outcome {
     use crate::library::helpers::fail;
-    let (least, most) = match which {
-        "__get__" => (1, 2),
-        "__set__" => (2, 2),
-        _ => (1, 1),
+    let (which, least, most) = match access {
+        Access::Read => ("__get__", 1, 2),
+        Access::Set => ("__set__", 2, 2),
+        Access::Remove => ("__delete__", 1, 1),
     };
     let given = a.positional.len();
     if !a.keywords.is_empty() {
@@ -1281,7 +1294,7 @@ fn described(
         // CPython's wrappers of `__get__` and `__set__` name no function
         // before what they say, and keep the space after where it would be.
         let message = match (least == most, given < least) {
-            (true, _) if which == "__delete__" => format!("expected 1 argument, got {given}"),
+            (true, _) if access == Access::Remove => format!("expected 1 argument, got {given}"),
             (true, _) => format!(" expected {least} argument{}, got {given}", plural(least)),
             (false, true) => format!(" expected at least {least} argument, got {given}"),
             (false, false) => format!(" expected at most {most} arguments, got {given}"),
@@ -1289,8 +1302,8 @@ fn described(
         return Err(fail(i, ErrorKind::Type, message));
     }
     let instance = a.positional[0].clone();
-    let (function, way) = match which {
-        "__get__" => {
+    let (function, way) = match access {
+        Access::Read => {
             if matches!(instance, Value::None) {
                 if matches!(a.positional.get(1), None | Some(Value::None)) {
                     let message = "__get__(None, None) is invalid";
@@ -1300,8 +1313,8 @@ fn described(
             }
             (&accessor.get, "getter")
         }
-        "__set__" => (&accessor.set, "setter"),
-        _ => (&accessor.delete, "deleter"),
+        Access::Set => (&accessor.set, "setter"),
+        Access::Remove => (&accessor.delete, "deleter"),
     };
     let Some(function) = function.clone() else {
         let kind = crate::library::sys_module::class_name(i, &instance);
@@ -1312,11 +1325,11 @@ fn described(
         return Err(fail(i, ErrorKind::Attribute, message));
     };
     let mut given = vec![instance];
-    if which == "__set__" {
+    if access == Access::Set {
         given.push(a.positional[1].clone());
     }
     let result = i.call(&function, uast_eval::Arguments::new(given))?;
-    Ok(if which == "__get__" {
+    Ok(if access == Access::Read {
         result
     } else {
         Value::None

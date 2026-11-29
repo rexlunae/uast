@@ -100,6 +100,53 @@ say("field delete through", lambda: P.x.__delete__(p))
 say("after", lambda: p)
 say("delete from int", lambda: delattr(5, "x"))
 
+# What the program gives the type: a tuple reads it as an object reads
+# its class's members, and copies and pickles ask it.
+F = namedtuple("F", "x y")
+F.total = lambda self: self.x + self.y
+F.half = property(lambda self: self.x / 2)
+F.ORIGIN = 0
+say("method", lambda: F(1, 2).total())
+say("property", lambda: F(1, 2).half)
+say("class attribute", lambda: F(1, 2).ORIGIN)
+say("of the type", lambda: (F(1, 2).__doc__, F(1, 2).__module__, F(1, 2)._field_defaults))
+F._replace = lambda self, **changes: "replaced"
+say("replace given", lambda: F(1, 2)._replace(x=3))
+A = namedtuple("A", "x")
+A.__getnewargs__ = lambda self: (42,)
+say("getnewargs given copy", lambda: copy.copy(A(1)))
+say("getnewargs given pickle 0", lambda: pickle.loads(pickle.dumps(A(1), 0)))
+say("getnewargs given pickle 2", lambda: pickle.loads(pickle.dumps(A(1), 2)))
+B = namedtuple("B", "x")
+B.__getnewargs__ = lambda self: 5
+say("getnewargs not a tuple", lambda: copy.copy(B(1)))
+C = namedtuple("C", "x")
+C.__reduce_ex__ = lambda self, protocol: (C, (protocol,))
+say("reduce_ex given copy", lambda: copy.copy(C(1)))
+say("reduce_ex given pickle", lambda: pickle.loads(pickle.dumps(C(1), 3)))
+D = namedtuple("D", "x")
+D.__reduce__ = lambda self: (D, (7,))
+say("reduce given copy", lambda: copy.copy(D(1)))
+say("reduce given reduce_ex", lambda: (lambda r: (r[0].__name__, r[1]))(D(1).__reduce_ex__(2)))
+say("reduce given pickle 0", lambda: pickle.loads(pickle.dumps(D(1), 0)))
+E = namedtuple("E", "x")
+E.__getstate__ = lambda self: {"k": 1}
+say("getstate given 2", lambda: E(1).__reduce_ex__(2)[2:])
+say("getstate given 0", lambda: E(1).__reduce_ex__(0)[2:])
+
+# A pickle names the type, which must be what loading the pickle finds.
+Point = namedtuple("Point", "x y")
+old = Point(1, 2)
+Point = namedtuple("Point", "y x")
+for proto in (0, 2, 4):
+    say("rebound %d" % proto, lambda: pickle.dumps(old, proto))
+def local():
+    L = namedtuple("L", "a")
+    return pickle.dumps(L(1))
+say("local", local)
+say("type not found", lambda: pickle.dumps(namedtuple("Gone", "a")))
+say("type itself", lambda: pickle.loads(pickle.dumps(Point)) is Point)
+
 # Class patterns: by place through `__match_args__`, and by name.
 def match(v):
     match v:
@@ -155,3 +202,20 @@ say("plain get", lambda: property().__get__(c))
 say("plain set", lambda: property().__set__(c, 1))
 say("plain delete", lambda: property().__delete__(c))
 say("doc", lambda: C.v.__doc__)
+
+# A copy with another getter takes that one's docstring when the
+# property's was its getter's; one given stays.
+class G:
+    @property
+    def v(self):
+        "v's"
+        return 1
+    def w(self):
+        "w's"
+        return 2
+    v2 = v.getter(w)
+    v3 = v.setter(w)
+    plain = property(doc="given")
+    plain2 = plain.getter(w)
+    bare = property(w).getter(None)
+say("doc copies", lambda: (G.v.__doc__, G.v2.__doc__, G.v3.__doc__, G.plain2.__doc__, G.bare.__doc__))

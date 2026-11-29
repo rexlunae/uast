@@ -11,6 +11,7 @@ use crate::library::named_tuple_arguments::Signature;
 use crate::library::named_tuple_shape::Shape;
 use crate::library::named_tuples::{make, shape_of};
 use crate::library::python_host::PythonHost;
+use crate::library::reduction::Reduction;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Native, Value};
 
@@ -23,7 +24,7 @@ type OfType = fn(&mut Interpreter, &Rc<Native>, &Rc<Shape>, Arguments) -> Outcom
 
 /// What a method read from a tuple does with the tuple's type, its
 /// fields, the tuple's values and what it was called with.
-type OfTuple = fn(&mut Interpreter, &Rc<Native>, &Rc<Shape>, &[Value], Arguments) -> Outcome;
+type OfTuple = fn(&mut Interpreter, &Rc<Native>, &Rc<Shape>, &Rc<[Value]>, Arguments) -> Outcome;
 
 /// The method `name` of the named tuple type `kind`, read from the type:
 /// `_make` is of the type, the others take the tuple first. Each holds
@@ -62,8 +63,8 @@ pub(crate) fn of_type(kind: &Value, name: &str) -> Option<Value> {
                 .swap_remove(0);
             Ok(Value::tuple(i.elements(&tuple)?))
         },
-        "__reduce_ex__" => |i, _, _, a| reduce_of_type(i, "__reduce_ex__", a),
-        "__reduce__" => |i, _, _, a| reduce_of_type(i, "__reduce__", a),
+        "__reduce_ex__" => |i, _, _, a| reduce_of_type(i, Reduction::ReduceEx, a),
+        "__reduce__" => |i, _, _, a| reduce_of_type(i, Reduction::Reduce, a),
         _ => return None,
     };
     Some(method(name, kind, move |i, kind, a| match kind {
@@ -101,14 +102,12 @@ pub(crate) fn of_tuple(tuple: &Value, kind: &Rc<Native>, name: &str) -> Option<V
             signature(shape, "__getnewargs__", 1, &[]).bind(i, a)?;
             Ok(Value::tuple(values.to_vec()))
         },
-        "__reduce_ex__" => |i, kind, _, values, a| {
-            let kind = Value::Native(kind.clone());
-            reduce(i, "__reduce_ex__", kind, values.to_vec(), a)
-        },
-        "__reduce__" => |i, kind, _, values, a| {
-            let kind = Value::Native(kind.clone());
-            reduce(i, "__reduce__", kind, values.to_vec(), a)
-        },
+        "__reduce_ex__" => {
+            |i, _, _, values, a| reduce(i, Reduction::ReduceEx, &Value::Tuple(values.clone()), a)
+        }
+        "__reduce__" => {
+            |i, _, _, values, a| reduce(i, Reduction::Reduce, &Value::Tuple(values.clone()), a)
+        }
         _ => return None,
     };
     Some(method(name, tuple, move |i, tuple, a| {
@@ -187,43 +186,39 @@ fn known(i: &mut Interpreter, unknown: Changes) -> Result<(), Exception> {
 }
 
 /// `P.__reduce_ex__(tuple, protocol)` or `P.__reduce__(tuple)`: what
-/// the tuple's own method (`name`) gives.
-fn reduce_of_type(i: &mut Interpreter, name: &str, mut a: Arguments) -> Outcome {
+/// the tuple's own method (`which`) gives.
+fn reduce_of_type(i: &mut Interpreter, which: Reduction, mut a: Arguments) -> Outcome {
     if a.positional.is_empty() {
+        let name = which.name();
         let message = format!("unbound method object.{name}() needs an argument");
         return Err(fail(i, ErrorKind::Type, message));
     }
     let tuple = a.positional.remove(0);
-    let kind = crate::library::builtins::type_of(i, &tuple);
-    let values = i.elements(&tuple)?;
-    reduce(i, name, kind, values, a)
+    reduce(i, which, &tuple, a)
 }
 
-/// `tuple.__reduce_ex__(protocol)` or `tuple.__reduce__()` (`name`) of a
-/// tuple of the type `kind` with `values`, as CPython's `object` gives
-/// them: before protocol 2, and from `__reduce__`, the tuple is made
-/// again by `copyreg._reconstructor`; from protocol 2 on, by the type's
-/// `__new__`. The protocol is one whole number, given by place.
-fn reduce(
-    i: &mut Interpreter,
-    name: &str,
-    kind: Value,
-    values: Vec<Value>,
-    a: Arguments,
-) -> Outcome {
+/// `tuple.__reduce_ex__(protocol)` or `tuple.__reduce__()` (`which`), as
+/// CPython's `object` gives them. A type with a `__reduce__` of its own
+/// is asked that. Otherwise, before protocol 2 and from `__reduce__`, the
+/// tuple is made again by `copyreg._reconstructor` of its values; from
+/// protocol 2 on, by the type's `__new__` of what the tuple's
+/// `__getnewargs__` gives. A `__getstate__` of the type's own gives the
+/// state. The protocol is one whole number, given by place.
+fn reduce(i: &mut Interpreter, which: Reduction, tuple: &Value, a: Arguments) -> Outcome {
+    let name = which.name();
     if !a.keywords.is_empty() {
         let message = format!("object.{name}() takes no keyword arguments");
         return Err(fail(i, ErrorKind::Type, message));
     }
     let given = a.positional.len();
-    let protocol = match (name, a.positional.as_slice()) {
-        ("__reduce__", []) => 0,
-        ("__reduce__", _) => {
+    let protocol = match (which, a.positional.as_slice()) {
+        (Reduction::Reduce, []) => 0,
+        (Reduction::Reduce, _) => {
             let message = format!("object.__reduce__() takes no arguments ({given} given)");
             return Err(fail(i, ErrorKind::Type, message));
         }
-        (_, [protocol]) => crate::library::sys_module::index(i, protocol)?,
-        _ => {
+        (Reduction::ReduceEx, [protocol]) => crate::library::sys_module::index(i, protocol)?,
+        (Reduction::ReduceEx, _) => {
             let message =
                 format!("object.__reduce_ex__() takes exactly one argument ({given} given)");
             return Err(fail(i, ErrorKind::Type, message));
@@ -233,44 +228,71 @@ fn reduce(
         let message = "Python int too large to convert to C int";
         return Err(fail(i, ErrorKind::Overflow, message));
     }
-    if protocol < 2 {
-        reconstructed(i, kind, values)
-    } else {
-        reduced(i, kind, values)
+    let kind = crate::library::builtins::type_of(i, tuple);
+    if which == Reduction::ReduceEx && own(&kind, "__reduce__") {
+        let reduce = i.member(tuple, "__reduce__")?;
+        return i.call(&reduce, Arguments::default());
     }
+    let state = if own(&kind, "__getstate__") {
+        let getstate = i.member(tuple, "__getstate__")?;
+        i.call(&getstate, Arguments::default())?
+    } else {
+        Value::None
+    };
+    if protocol < 2 {
+        let values = i.elements(tuple)?;
+        return reconstructed(i, kind, values, state);
+    }
+    let getnewargs = i.member(tuple, "__getnewargs__")?;
+    let arguments = i.call(&getnewargs, Arguments::default())?;
+    let Value::Tuple(arguments) = arguments else {
+        let got = crate::library::sys_module::class_name(i, &arguments);
+        let message = format!("__getnewargs__ should return a tuple, not '{got}'");
+        return Err(fail(i, ErrorKind::Type, message));
+    };
+    reduced(i, kind, arguments.to_vec(), state)
+}
+
+/// Whether the named tuple type `kind` has a member `name` of its own,
+/// one the program gave it.
+fn own(kind: &Value, name: &str) -> bool {
+    matches!(kind, Value::Native(kind) if kind.fields.borrow().has_str(name))
 }
 
 /// How a tuple of the type `kind` with `values` is made again before
 /// protocol 2, as CPython's `copyreg._reduce_ex` says of it:
 /// `copyreg._reconstructor(kind, tuple, values)`, which calls
-/// `tuple.__new__(kind, values)`, and no state.
-fn reconstructed(i: &mut Interpreter, kind: Value, values: Vec<Value>) -> Outcome {
+/// `tuple.__new__(kind, values)`, and the state when there is one.
+fn reconstructed(i: &mut Interpreter, kind: Value, values: Vec<Value>, state: Value) -> Outcome {
     let copyreg = i.import("copyreg")?;
     let make = i.member(&copyreg, "_reconstructor")?;
     let Some(tuple) = crate::library::named_tuple_types::own_tuple(i) else {
         return Err(fail(i, ErrorKind::Type, "tuples need the Python host"));
     };
     let given = Value::tuple(vec![kind, tuple, Value::tuple(values)]);
-    Ok(Value::tuple(vec![make, given]))
+    let mut parts = vec![make, given];
+    if i.truth(&state)? {
+        parts.push(state);
+    }
+    Ok(Value::tuple(parts))
 }
 
-/// How a tuple of the type `kind` with `values` is made again, as
+/// How a tuple of the type `kind` is made again from protocol 2 on, as
 /// CPython's `object.__reduce_ex__` says of a class with
-/// `__getnewargs__`: `copyreg.__newobj__(kind, *values)`, which calls the
-/// type's `__new__`, and no state.
-fn reduced(i: &mut Interpreter, kind: Value, values: Vec<Value>) -> Outcome {
+/// `__getnewargs__`: `copyreg.__newobj__(kind, *arguments)`, which calls
+/// the type's `__new__`, with `state`.
+fn reduced(i: &mut Interpreter, kind: Value, arguments: Vec<Value>, state: Value) -> Outcome {
     let copyreg = i.import("copyreg")?;
     let new = i.member(&copyreg, "__newobj__")?;
     let mut given = vec![kind];
-    given.extend(values);
-    let parts = vec![
+    given.extend(arguments);
+    Ok(Value::tuple(vec![
         new,
         Value::tuple(given),
+        state,
         Value::None,
         Value::None,
-        Value::None,
-    ];
-    Ok(Value::tuple(parts))
+    ]))
 }
 
 /// `tuple._asdict()`: its values by its fields' names, as far as both go.

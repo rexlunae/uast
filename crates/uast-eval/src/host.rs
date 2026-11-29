@@ -266,11 +266,11 @@ pub trait Host: Any {
     /// to would be taken for held from outside.
     fn forget_dead(&mut self) {}
 
-    /// Told of a host function the collector found nothing reaches and
-    /// is about to empty, so that the host lets go of what it keeps for
-    /// it and the function is freed with what was emptied.
-    fn emptied(&mut self, function: &std::rc::Rc<crate::Native>) {
-        let _ = function;
+    /// Told, all at once, of the host functions the collector found
+    /// nothing reaches and is about to empty, so that the host lets go of
+    /// what it keeps for them and they are freed with what was emptied.
+    fn emptied(&mut self, functions: &[std::rc::Rc<crate::Native>]) {
+        let _ = functions;
     }
 
     /// What the host keeps beside `tuple` for as long as the tuple lives

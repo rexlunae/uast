@@ -49,6 +49,7 @@ pub(crate) fn field(at: usize) -> Value {
         set: Some(refuse("set")),
         delete: Some(refuse("delete")),
         doc: Value::str(format!("Alias for field number {at}")),
+        doc_of_get: false,
     }))
 }
 

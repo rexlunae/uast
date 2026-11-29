@@ -612,6 +612,10 @@ impl Host for PythonHost {
         if let Value::Class(class) = value {
             return class.member("__metaclass__").map(|_| value.clone());
         }
+        // A property of a named tuple's type runs with the tuple.
+        if let Value::Tuple(tuple) = value {
+            return self.named.kind(tuple).map(|_| value.clone());
+        }
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
     }
@@ -792,8 +796,8 @@ impl Host for PythonHost {
         self.named.forget_dead();
     }
 
-    fn emptied(&mut self, function: &Rc<uast_eval::Native>) {
-        self.named.forget_type(function);
+    fn emptied(&mut self, functions: &[Rc<uast_eval::Native>]) {
+        self.named.forget_types(functions);
     }
 
     fn kept_with(&mut self, tuple: &Rc<[Value]>) -> Option<Value> {

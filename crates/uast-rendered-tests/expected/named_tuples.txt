@@ -70,6 +70,28 @@ field set through AttributeError can't set attribute
 field delete through AttributeError can't delete attribute
 after P(x=1, y=[2])
 delete from int AttributeError 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+method 3
+property 0.5
+class attribute 0
+of the type ('F(x, y)', '__main__', {})
+replace given 'replaced'
+getnewargs given copy A(x=42)
+getnewargs given pickle 0 A(x=1)
+getnewargs given pickle 2 A(x=42)
+getnewargs not a tuple TypeError __getnewargs__ should return a tuple, not 'int'
+reduce_ex given copy C(x=4)
+reduce_ex given pickle C(x=3)
+reduce given copy D(x=7)
+reduce given reduce_ex ('D', (7,))
+reduce given pickle 0 D(x=7)
+getstate given 2 ({'k': 1}, None, None)
+getstate given 0 ({'k': 1},)
+rebound 0 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
+rebound 2 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
+rebound 4 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
+local PicklingError Can't pickle <class '__main__.L'>: attribute lookup L on __main__ failed
+type not found PicklingError Can't pickle <class '__main__.Gone'>: attribute lookup Gone on __main__ failed
+type itself True
 match P ('P', 1, 2)
 match Q ('Q', 1, 2, 3)
 match tuple 'other'
@@ -91,3 +113,4 @@ plain get AttributeError property of 'C' object has no getter
 plain set AttributeError property of 'C' object has no setter
 plain delete AttributeError property of 'C' object has no deleter
 doc 'the v'
+doc copies ("v's", "w's", "v's", 'given', "w's")

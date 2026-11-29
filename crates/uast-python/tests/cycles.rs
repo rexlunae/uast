@@ -65,7 +65,7 @@ print(len(held), all(sum(1 for _ in root.walk()) == size for root, size in held)
 print(all(n.outer is c and c.outer is root for root, _ in held for c in root.inner for n in c.inner))
 "#
     ));
-    assert_eq!(out, "81 True\nTrue\n");
+    assert_eq!(out, "82 True\nTrue\n");
 }
 
 /// An iterator over matches that has no more of them lets go of what it

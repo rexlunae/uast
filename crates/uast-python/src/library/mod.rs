@@ -97,6 +97,7 @@ mod py_subparsers;
 mod python_host;
 mod re_module;
 mod real_environment;
+mod reduction;
 mod run_input;
 mod run_request;
 mod run_result;

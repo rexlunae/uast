@@ -1030,18 +1030,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 Some(v) => Some(v),
             };
             let get = given(0, "fget");
-            // Without a docstring of its own, a property has its getter's.
-            let doc = match (given(3, "doc"), &get) {
-                (Some(doc), _) => doc,
-                (None, Some(get)) => i.member(get, "__doc__").unwrap_or(Value::None),
-                (None, None) => Value::None,
-            };
-            Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
-                get,
-                set: given(1, "fset"),
-                delete: given(2, "fdel"),
-                doc,
-            })))
+            let doc = given(3, "doc");
+            Ok(property_of(i, get, given(1, "fset"), given(2, "fdel"), doc))
         }),
     );
     m.insert_str(
@@ -1617,6 +1607,29 @@ fn reversed(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         _ => Err(refused(i, &sequence)),
     }
+}
+
+/// A `property` of `get`, `set` and `delete`, described by `doc`, or
+/// without it by its getter's docstring, as CPython's is.
+pub(crate) fn property_of(
+    i: &mut Interpreter,
+    get: Option<Value>,
+    set: Option<Value>,
+    delete: Option<Value>,
+    doc: Option<Value>,
+) -> Value {
+    let (doc, doc_of_get) = match (doc, &get) {
+        (Some(doc), _) => (doc, false),
+        (None, Some(get)) => (i.member(get, "__doc__").unwrap_or(Value::None), true),
+        (None, None) => (Value::None, false),
+    };
+    Value::Opaque(Rc::new(uast_eval::Accessor {
+        get,
+        set,
+        delete,
+        doc,
+        doc_of_get,
+    }))
 }
 
 fn mutable(name: &str) -> bool {

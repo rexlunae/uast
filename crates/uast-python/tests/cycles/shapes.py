@@ -239,6 +239,15 @@ def t_namedtuple_reached(root):
     P.root = root
     root.extra = P(1, 2)
 
+def t_namedtuple_empty(root):
+    # A named tuple type of no fields that holds one of its tuples, which
+    # holds nothing of its own, and the tree.
+    import collections
+    E = collections.namedtuple("E", "")
+    E.empty = E()
+    E.root = root
+    root.extra = E
+
 def t_namedtuple_methods(root):
     # A named tuple type that holds methods of its own tuples.
     import collections

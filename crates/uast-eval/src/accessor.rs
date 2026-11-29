@@ -10,4 +10,8 @@ pub struct Accessor {
     pub delete: Option<Value>,
     /// What describes it (Python's `__doc__`).
     pub doc: Value,
+    /// Whether `doc` was taken from `get`, none being given (as Python's
+    /// `property` takes its getter's docstring): a copy with another
+    /// getter takes that one's instead.
+    pub doc_of_get: bool,
 }

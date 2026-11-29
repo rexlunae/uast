@@ -7,7 +7,7 @@ use crate::library::helpers::{Outcome, fail, text};
 use crate::library::named_tuple_arguments::Signature;
 pub(crate) use crate::library::named_tuple_shape::Shape;
 use crate::library::python_host::PythonHost;
-use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -61,15 +61,22 @@ impl NamedTuples {
         self.kept = self.tuples.len();
     }
 
-    /// Lets go of every tuple of the type `kind`, which the collector
-    /// found nothing reaches: they are as unreachable as it is, and the
-    /// references held for them are all that keeps the type.
-    pub(crate) fn forget_type(&mut self, kind: &Rc<Native>) {
-        if !is_type(kind) {
+    /// Lets go, in one pass, of every tuple of the types among `kinds`,
+    /// which the collector found nothing reaches: they are as unreachable
+    /// as their types, and the references held for them are all that
+    /// keeps the types.
+    pub(crate) fn forget_types(&mut self, kinds: &[Rc<Native>]) {
+        let gone: HashSet<usize> = kinds
+            .iter()
+            .filter(|kind| is_type(kind))
+            .map(|kind| Rc::as_ptr(kind).cast::<()>() as usize)
+            .collect();
+        if gone.is_empty() {
             return;
         }
-        self.tuples
-            .retain(|_, (_, _, of)| !matches!(of, Some(of) if Rc::ptr_eq(of, kind)));
+        self.tuples.retain(|_, (_, _, of)| {
+            !matches!(of, Some(of) if gone.contains(&(Rc::as_ptr(of).cast::<()>() as usize)))
+        });
     }
 
     /// The type of `tuple`, when it is a named tuple of a type
@@ -107,11 +114,25 @@ impl NamedTuples {
         // The library's own (a version, a stat result) have no more.
         let factory = factory?;
         let receiver = Value::Tuple(tuple.clone());
-        match name {
-            "_fields" => Some(fields(&shape)),
-            "_field_defaults" => factory.fields.borrow().get_str(name),
-            _ => crate::library::named_tuple_methods::of_tuple(&receiver, &factory, name),
+        if name == "_fields" {
+            return Some(fields(&shape));
         }
+        // What the type has under the name, its own or what the program
+        // gave it, as an object reads its class's members: a function
+        // binds to the tuple, and a property is read with it.
+        if !name.starts_with('$')
+            && name != "__mro_entries__"
+            && let Some(own) = factory.fields.borrow().get_str(name)
+        {
+            return Some(match own {
+                Value::Function(_) => Value::Method(Rc::new(uast_eval::BoundMethod {
+                    receiver,
+                    function: own,
+                })),
+                other => other,
+            });
+        }
+        crate::library::named_tuple_methods::of_tuple(&receiver, &factory, name)
     }
 }
 
