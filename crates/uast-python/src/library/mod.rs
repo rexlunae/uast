@@ -3,6 +3,7 @@
 //! [`Environment`].
 
 mod action;
+mod advancing;
 mod argparse_module;
 mod argument_spec;
 mod array_code;

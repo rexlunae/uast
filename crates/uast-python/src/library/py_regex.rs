@@ -2,6 +2,7 @@
 //! where the engine's differs, so that lookarounds and backreferences
 //! work as Python's do.
 
+use crate::library::advancing::Advancing;
 use crate::library::pattern_fault::PatternFault;
 use fancy_regex::{Regex, RegexBuilder};
 
@@ -19,9 +20,8 @@ pub(crate) struct PyRegex {
     /// whole of what is searched from there (`fullmatch`).
     at_start: std::cell::OnceCell<Regex>,
     at_start_whole: std::cell::OnceCell<Regex>,
-    /// Matching anywhere from where the search starts, but not with
-    /// nothing there (the search after an empty match).
-    advancing: std::cell::OnceCell<Regex>,
+    /// The search after an empty match.
+    advancing: std::cell::OnceCell<Advancing>,
     names: Vec<Option<String>>,
     /// Each group's innermost enclosing group, from the whole match on.
     parents: Vec<Option<usize>>,
@@ -162,17 +162,34 @@ impl PyRegex {
         haystack: &str,
         pos: usize,
     ) -> Result<Option<Spans>, String> {
-        let regex = match self.advancing.get() {
-            Some(regex) => regex,
+        let advancing = match self.advancing.get() {
+            Some(advancing) => advancing,
             None => {
-                // `\G` holds only where the search started, so a match
-                // that ends there started there and took nothing.
-                let pattern = format!("{}(?:{})(?!\\G)", self.flags_prefix, self.body);
-                let regex = engine(&pattern)?;
-                self.advancing.get_or_init(|| regex)
+                let pattern = format!("{}(?:{})", self.flags_prefix, self.body);
+                let advancing = Advancing::new(&pattern, engine)?;
+                self.advancing.get_or_init(|| advancing)
             }
         };
-        spans_from_pos(regex, haystack, pos)
+        if let Advancing::Backtracking(regex) = advancing {
+            return spans_from_pos(regex, haystack, pos);
+        }
+        // The pattern's own search, unless what it finds is empty at
+        // `pos`; then the first way it takes something there; and when
+        // there is none, its search from the next character on.
+        let first = self.spans_at(haystack, pos)?;
+        if first
+            .as_ref()
+            .is_none_or(|spans| spans[0] != Some((pos, pos)))
+        {
+            return Ok(first);
+        }
+        if let Some(spans) = advancing.taking_at(haystack, pos) {
+            return Ok(Some(spans));
+        }
+        match haystack[pos..].chars().next() {
+            Some(c) => self.spans_at(haystack, pos + c.len_utf8()),
+            None => Ok(None),
+        }
     }
 
     /// The number of groups, not counting the whole match.
@@ -435,7 +452,11 @@ fn known_escape(letter: char, class: bool) -> bool {
 /// A lone surrogate, which Python strings can hold and Rust's cannot, is
 /// left out of a class and matches nothing anywhere else.
 fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
-    let verbose = flags & VERBOSE != 0;
+    // Whether whitespace and comments are left out here: all the pattern
+    // over, or in a group that says so (`(?x:...)`, `(?-x:...)`), with
+    // what it was outside each group open now.
+    let mut verbose = flags & VERBOSE != 0;
+    let mut outside: Vec<bool> = Vec::new();
     let ascii = flags & ASCII != 0;
     let multiline = flags & MULTILINE != 0;
     let chars: Vec<char> = source.chars().collect();
@@ -647,19 +668,41 @@ fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
                 } else if let Some((on, off)) = scoped_flags(&rest) {
                     // `(?a:...)`, `(?i-s:...)`: the engine's own letters; `a`,
                     // `L` and `u` (which only say how classes read) are left
-                    // out.
-                    let on: String = on.chars().filter(|c| "imsx".contains(*c)).collect();
-                    let letters = if off.is_empty() {
-                        on.clone()
+                    // out, and so is `x`, whose whitespace and comments are
+                    // taken out here.
+                    outside.push(verbose);
+                    if on.contains('x') {
+                        verbose = true;
+                    }
+                    if off.contains('x') {
+                        verbose = false;
+                    }
+                    let engine = |letters: &str| -> String {
+                        letters.chars().filter(|c| "ims".contains(*c)).collect()
+                    };
+                    let (on_letters, off_letters) = (engine(&on), engine(&off));
+                    let letters = if off_letters.is_empty() {
+                        on_letters
                     } else {
-                        format!("{on}-{off}")
+                        format!("{on_letters}-{off_letters}")
                     };
                     out.push_str(&format!("(?{letters}:"));
                     at += 2 + on_len(&rest);
                 } else {
+                    outside.push(verbose);
                     out.push_str("(?");
                     at += 1;
                 }
+            }
+            '(' => {
+                outside.push(verbose);
+                out.push('(');
+            }
+            ')' => {
+                if let Some(was) = outside.pop() {
+                    verbose = was;
+                }
+                out.push(')');
             }
             _ => out.push(c),
         }
@@ -724,7 +767,11 @@ fn class_member(chars: &[char], at: usize, class_start: bool) -> Option<(u32, us
     match next {
         'u' | 'U' => unicode_escape(chars, at),
         'x' => {
-            let digits: String = chars.get(at + 2..at + 4)?.iter().collect();
+            let digits = chars.get(at + 2..at + 4)?;
+            if !digits.iter().all(char::is_ascii_hexdigit) {
+                return None;
+            }
+            let digits: String = digits.iter().collect();
             u32::from_str_radix(&digits, 16)
                 .ok()
                 .map(|codepoint| (codepoint, at + 4))
@@ -770,7 +817,11 @@ fn unicode_escape(chars: &[char], at: usize) -> Option<(u32, usize)> {
         _ => return None,
     };
     let end = at + 2 + width;
-    let digits: String = chars.get(at + 2..end)?.iter().collect();
+    let digits = chars.get(at + 2..end)?;
+    if !digits.iter().all(char::is_ascii_hexdigit) {
+        return None;
+    }
+    let digits: String = digits.iter().collect();
     u32::from_str_radix(&digits, 16)
         .ok()
         .map(|codepoint| (codepoint, end))
@@ -821,6 +872,31 @@ mod tests {
         assert_eq!(advancing(r"x*", "ab", 0), Some((1, 1)));
         assert_eq!(advancing(r"\b", "ab cd", 2), Some((3, 3)));
         assert_eq!(advancing(r"x*", "ab", 2), None);
+        // Groups are where the way taken put them.
+        let regex = PyRegex::compile(r"(|a)(a?)", 0, false).expect("compiles");
+        let spans = regex.spans_advancing("aa", 0).expect("runs");
+        assert_eq!(spans, Some(vec![Some((0, 1)), Some((0, 0)), Some((0, 1))]));
+    }
+
+    #[test]
+    fn a_long_match_after_an_empty_one_is_found_without_going_back_into_it() {
+        // `|.*` matches nothing first; the way that takes something runs
+        // over every character, further than the engine can go back.
+        let haystack = "a".repeat(1_000_050);
+        let regex = PyRegex::compile(r"|.*", 0, false).expect("compiles");
+        let spans = regex.spans_advancing(&haystack, 0).expect("runs");
+        assert_eq!(spans.and_then(|s| s[0]), Some((0, 1_000_050)));
+    }
+
+    #[test]
+    fn a_verbose_group_leaves_out_its_own_whitespace_and_comments() {
+        assert_eq!(first("(?x:a # \\Q [ \n b)c", 0, "abc"), Some((0, 3)));
+        assert_eq!(first("(?x)a(?-x: b)", 0, "a b"), Some((0, 3)));
+        assert_eq!(first("(?x: a | (?-x: b))", 0, " b"), Some((0, 2)));
+        // After the group, `#` is itself, and what follows it is read.
+        assert_eq!(first("(?x:a)#b", 0, "a#b"), Some((0, 3)));
+        let fault = PyRegex::compile(r"(?x:a)# \Q", 0, false).err();
+        assert_eq!(fault, Some(PatternFault::at(r"bad escape \Q".into(), 8)));
     }
 
     #[test]
@@ -833,6 +909,9 @@ mod tests {
         assert_eq!(fault(r"[\8]"), at(r"bad escape \8", 1));
         assert_eq!(fault(r"x\x{41}"), at(r"incomplete escape \x", 1));
         assert_eq!(fault(r"\u12"), at(r"incomplete escape \u12", 0));
+        // A sign is no hex digit, in a class too.
+        assert_eq!(fault(r"[\x+1-\x09]"), at(r"incomplete escape \x", 1));
+        assert_eq!(fault(r"[\u+123]"), at(r"incomplete escape \u", 1));
         for known in [r"\A\b\B\Z", r"[\b\d\D\s\S\w\W]", r"\a\f\n\r\t\v\x41\u00e9"] {
             assert_eq!(fault(known), None, "{known}");
         }
