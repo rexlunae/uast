@@ -1,6 +1,7 @@
 """io.StringIO and io.BytesIO: writing at the end and elsewhere, seeking
 past the end, truncating, what each refuses to be given, and what each
-answers once it is closed."""
+answers once it is closed. Then copies, classes deriving from each, and
+reading into buffers, with the buffered readers over a BytesIO."""
 import io
 
 def say(label, f):
@@ -392,3 +393,79 @@ class Odd(io.StringIO):
     def readline(self, *size):
         return b"bytes"
 say("StringIO lines not text", lambda: list(Odd("x")))
+
+# `readinto` counts the buffer in bytes, refuses one that cannot be
+# written to before it asks whether the stream is closed, and lets go of
+# the buffer when it is done.
+INTO = (
+    ("BytesIO", io.BytesIO),
+    ("BufferedReader", lambda d: io.BufferedReader(io.BytesIO(d))),
+    ("BufferedRandom", lambda d: io.BufferedRandom(io.BytesIO(d))),
+)
+for label, make in INTO:
+    for op in ("readinto", "readinto1"):
+        def part():
+            b = bytearray(5)
+            n = getattr(make(b"abcdefgh"), op)(memoryview(b)[1:4])
+            return n, bytes(b)
+        say("%s %s part of a view" % (label, op), part)
+        def more():
+            b = bytearray(10)
+            n = getattr(make(b"abcdefgh"), op)(b)
+            b.append(33)
+            return n, bytes(b)
+        say("%s %s more than there is" % (label, op), more)
+        say("%s %s bytes" % (label, op), lambda: getattr(make(b"ab"), op)(b"xy"))
+        say("%s %s a list" % (label, op), lambda: getattr(make(b"ab"), op)([0, 0]))
+        def closed_bytes():
+            s = make(b"ab")
+            s.close()
+            return getattr(s, op)(b"xy")
+        say("%s closed %s bytes" % (label, op), closed_bytes)
+        def closed_kept():
+            s = make(b"ab")
+            s.close()
+            b = bytearray(2)
+            say("   refused", lambda: getattr(s, op)(b))
+            b.append(1)
+            return b
+        say("%s closed %s, then resized" % (label, op), closed_kept)
+
+# A buffered reader that is closed refuses what CPython's refuses, in
+# its words, even with bytes it still holds.
+for label, make in INTO[1:]:
+    for op in ("read", "read1", "readinto", "readinto1", "peek", "readline", "seek", "tell", "readlines", "writelines", "__iter__"):
+        def call():
+            r = make(b"abcdef")
+            r.read(1)
+            r.close()
+            if op in ("readinto", "readinto1"):
+                b = bytearray(2)
+                return getattr(r, op)(b), bytes(b)
+            if op in ("read", "read1", "peek", "seek"):
+                return getattr(r, op)(0 if op == "seek" else 2)
+            if op == "writelines":
+                return r.writelines([])
+            return getattr(r, op)()
+        say("%s closed %s" % (label, op), call)
+
+# `readlines` takes its hint as each kind does.
+class Static:
+    @staticmethod
+    def __index__():
+        return 1
+class Bound:
+    @classmethod
+    def __index__(cls):
+        return 4
+class NotWhole:
+    def __index__(self):
+        return 1.5
+class Huge:
+    def __index__(self):
+        return 2**70
+for hint in (Static(), Bound(), NotWhole(), Huge(), 2**70, -2**70):
+    for make, a in ((io.StringIO, "ab\ncd\nef\n"), (io.BytesIO, b"ab\ncd\nef\n"),
+                    (lambda d: io.BufferedReader(io.BytesIO(d)), b"ab\ncd\nef\n")):
+        name = make.__name__ if isinstance(make, type) else "BufferedReader"
+        say("%s readlines %s" % (name, type(hint).__name__ if not isinstance(hint, int) else hint), lambda: make(a).readlines(hint))

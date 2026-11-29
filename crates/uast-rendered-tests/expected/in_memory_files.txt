@@ -256,3 +256,85 @@ readinto1 asks read1 (2, b'ZZ')
 StringIO readlines by __index__ ['ab\n', 'cd\n']
 BytesIO readlines by __index__ TypeError integer argument expected, got 'Index'
 StringIO lines not text OSError readline() should have returned a str object, not 'bytes'
+BytesIO readinto part of a view (3, b'\x00abc\x00')
+BytesIO readinto more than there is (8, b'abcdefgh\x00\x00!')
+BytesIO readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+BytesIO readinto a list TypeError readinto() argument must be read-write bytes-like object, not list
+BytesIO closed readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+   refused ValueError I/O operation on closed file.
+BytesIO closed readinto, then resized bytearray(b'\x00\x00\x01')
+BytesIO readinto1 part of a view (3, b'\x00abc\x00')
+BytesIO readinto1 more than there is (8, b'abcdefgh\x00\x00!')
+BytesIO readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+BytesIO readinto1 a list TypeError readinto1() argument must be read-write bytes-like object, not list
+BytesIO closed readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+   refused ValueError I/O operation on closed file.
+BytesIO closed readinto1, then resized bytearray(b'\x00\x00\x01')
+BufferedReader readinto part of a view (3, b'\x00abc\x00')
+BufferedReader readinto more than there is (8, b'abcdefgh\x00\x00!')
+BufferedReader readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+BufferedReader readinto a list TypeError readinto() argument must be read-write bytes-like object, not list
+BufferedReader closed readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedReader closed readinto, then resized bytearray(b'\x00\x00\x01')
+BufferedReader readinto1 part of a view (3, b'\x00abc\x00')
+BufferedReader readinto1 more than there is (8, b'abcdefgh\x00\x00!')
+BufferedReader readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+BufferedReader readinto1 a list TypeError readinto1() argument must be read-write bytes-like object, not list
+BufferedReader closed readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedReader closed readinto1, then resized bytearray(b'\x00\x00\x01')
+BufferedRandom readinto part of a view (3, b'\x00abc\x00')
+BufferedRandom readinto more than there is (8, b'abcdefgh\x00\x00!')
+BufferedRandom readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+BufferedRandom readinto a list TypeError readinto() argument must be read-write bytes-like object, not list
+BufferedRandom closed readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedRandom closed readinto, then resized bytearray(b'\x00\x00\x01')
+BufferedRandom readinto1 part of a view (3, b'\x00abc\x00')
+BufferedRandom readinto1 more than there is (8, b'abcdefgh\x00\x00!')
+BufferedRandom readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+BufferedRandom readinto1 a list TypeError readinto1() argument must be read-write bytes-like object, not list
+BufferedRandom closed readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedRandom closed readinto1, then resized bytearray(b'\x00\x00\x01')
+BufferedReader closed read ValueError read of closed file
+BufferedReader closed read1 ValueError read of closed file
+BufferedReader closed readinto ValueError readinto of closed file
+BufferedReader closed readinto1 ValueError readinto of closed file
+BufferedReader closed peek ValueError peek of closed file
+BufferedReader closed readline ValueError readline of closed file
+BufferedReader closed seek ValueError seek of closed file
+BufferedReader closed tell ValueError I/O operation on closed file.
+BufferedReader closed readlines ValueError I/O operation on closed file.
+BufferedReader closed writelines ValueError I/O operation on closed file.
+BufferedReader closed __iter__ ValueError I/O operation on closed file.
+BufferedRandom closed read ValueError read of closed file
+BufferedRandom closed read1 ValueError read of closed file
+BufferedRandom closed readinto ValueError readinto of closed file
+BufferedRandom closed readinto1 ValueError readinto of closed file
+BufferedRandom closed peek ValueError peek of closed file
+BufferedRandom closed readline ValueError readline of closed file
+BufferedRandom closed seek ValueError seek of closed file
+BufferedRandom closed tell ValueError I/O operation on closed file.
+BufferedRandom closed readlines ValueError I/O operation on closed file.
+BufferedRandom closed writelines ValueError I/O operation on closed file.
+BufferedRandom closed __iter__ ValueError I/O operation on closed file.
+StringIO readlines Static ['ab\n']
+BytesIO readlines Static TypeError integer argument expected, got 'Static'
+BufferedReader readlines Static [b'ab\n']
+StringIO readlines Bound ['ab\n', 'cd\n']
+BytesIO readlines Bound TypeError integer argument expected, got 'Bound'
+BufferedReader readlines Bound [b'ab\n', b'cd\n']
+StringIO readlines NotWhole TypeError __index__ returned non-int (type float)
+BytesIO readlines NotWhole TypeError integer argument expected, got 'NotWhole'
+BufferedReader readlines NotWhole TypeError __index__ returned non-int (type float)
+StringIO readlines Huge OverflowError cannot fit 'Huge' into an index-sized integer
+BytesIO readlines Huge TypeError integer argument expected, got 'Huge'
+BufferedReader readlines Huge OverflowError cannot fit 'Huge' into an index-sized integer
+StringIO readlines 1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+BytesIO readlines 1180591620717411303424 OverflowError Python int too large to convert to C ssize_t
+BufferedReader readlines 1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+StringIO readlines -1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+BytesIO readlines -1180591620717411303424 OverflowError Python int too large to convert to C ssize_t
+BufferedReader readlines -1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer

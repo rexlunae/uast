@@ -3,6 +3,7 @@ BytesIO, and the buffered and text wrappers over another stream."""
 
 import os
 import sys
+from _operator import index as _index
 from _zlib import held as _buffer_bytes
 
 SEEK_SET = 0
@@ -90,18 +91,24 @@ class IOBase:
         return b"".join(out)
 
     def readlines(self, hint=-1):
+        # The lines iterating the stream gives, until one goes past
+        # `hint`. The stream asks whether it is closed when it is
+        # iterated, after `hint` is read.
+        hint = _hint(hint)
         lines = []
-        total = 0
-        while True:
-            line = self.readline()
-            if not line:
-                return lines
+        length = 0
+        for line in self:
             lines.append(line)
-            total += len(line)
-            if hint is not None and 0 < hint <= total:
-                return lines
+            if hint > 0:
+                if len(line) > hint - length:
+                    break
+                length += len(line)
+        return lines
 
     def writelines(self, lines):
+        # Asked before any line is looked at: a closed stream refuses even
+        # no lines.
+        self._checkClosed()
         for line in lines:
             self.write(line)
 
@@ -163,16 +170,12 @@ class BufferedIOBase(IOBase):
         return self.read(size)
 
     def readinto(self, b):
-        data = self.read(len(b))
-        n = len(data)
-        b[:n] = data
-        return n
+        with _writable(b, "readinto") as view:
+            return _read_into(view, self.read)
 
     def readinto1(self, b):
-        data = self.read1(len(b))
-        n = len(data)
-        b[:n] = data
-        return n
+        with _writable(b, "readinto1") as view:
+            return _read_into(view, self.read1)
 
     def write(self, b):
         raise UnsupportedOperation("write")
@@ -217,7 +220,7 @@ class BufferedReader(BufferedIOBase):
         return data or b""
 
     def read(self, size=-1):
-        self._checkClosed()
+        _refuse_shut(self, "read")
         if size is None or size < 0:
             rest = self.raw.readall() if hasattr(self.raw, "readall") else self.raw.read()
             data = self._held + (rest or b"")
@@ -232,6 +235,7 @@ class BufferedReader(BufferedIOBase):
         return data
 
     def read1(self, size=-1):
+        _refuse_shut(self, "read")
         if not self._held:
             self._held = self._more(self.buffer_size if size is None or size < 0 else size)
         if size is None or size < 0:
@@ -239,12 +243,25 @@ class BufferedReader(BufferedIOBase):
         data, self._held = self._held[:size], self._held[size:]
         return data
 
+    # Its own, as CPython's: they read what it holds, not through `read`.
+    def readinto(self, b):
+        with _writable(b, "readinto") as view:
+            _refuse_shut(self, "readinto")
+            return _read_into(view, lambda size: BufferedReader.read(self, size))
+
+    def readinto1(self, b):
+        with _writable(b, "readinto1") as view:
+            _refuse_shut(self, "readinto")
+            return _read_into(view, lambda size: BufferedReader.read1(self, size))
+
     def peek(self, size=0):
+        _refuse_shut(self, "peek")
         if not self._held:
             self._held = self._more(self.buffer_size)
         return self._held
 
     def readline(self, size=-1):
+        _refuse_shut(self, "readline")
         while b"\n" not in self._held:
             more = self._more(self.buffer_size)
             if not more:
@@ -258,6 +275,7 @@ class BufferedReader(BufferedIOBase):
         return data
 
     def seek(self, offset, whence=0):
+        _refuse_shut(self, "seek")
         if whence == 1:
             offset -= len(self._held)
         self._held = b""
@@ -326,6 +344,8 @@ class BufferedRandom(BufferedIOBase):
     _more = BufferedReader._more
     read = BufferedReader.read
     read1 = BufferedReader.read1
+    readinto = BufferedReader.readinto
+    readinto1 = BufferedReader.readinto1
     peek = BufferedReader.peek
     readline = BufferedReader.readline
     seek = BufferedReader.seek
@@ -543,21 +563,56 @@ def _write_bytes(stream, data):
 
 
 def _hint(hint):
-    # How much `StringIO.readlines` is asked for, read as CPython reads
-    # it: None, or a whole number or what gives one by `__index__`.
+    # How much IOBase's `readlines` is asked for, read as CPython reads
+    # it: None, or what gives a whole number by `__index__`, within what
+    # a machine word holds.
     if hint is None:
         return -1
-    if not isinstance(hint, int):
-        index = getattr(type(hint), "__index__", None)
-        if index is None:
-            raise TypeError(
-                "argument should be integer or None, not '%s'"
-                % type(hint).__name__
-            )
-        hint = index(hint)
-    if not -sys.maxsize - 1 <= hint <= sys.maxsize:
-        raise OverflowError("Python int too large to convert to C ssize_t")
-    return int.__int__(hint)
+    if not isinstance(hint, int) and not hasattr(type(hint), "__index__"):
+        raise TypeError(
+            "argument should be integer or None, not '%s'" % type(hint).__name__
+        )
+    value = _index(hint)
+    if not -sys.maxsize - 1 <= value <= sys.maxsize:
+        raise OverflowError(
+            "cannot fit '%s' into an index-sized integer" % type(hint).__name__
+        )
+    return value
+
+
+def _writable(buffer, name):
+    # A view of the buffer `name` (`readinto` or `readinto1`) is to read
+    # into, refused in CPython's words when it is not one that can be
+    # written to. It is asked before whether the stream is closed, and
+    # let go of when the reading is done.
+    try:
+        view = memoryview(buffer)
+    except TypeError:
+        view = None
+    if view is None or view.readonly:
+        if view is not None:
+            view.release()
+        raise TypeError(
+            "%s() argument must be read-write bytes-like object, not %s"
+            % (name, type(buffer).__name__)
+        )
+    return view
+
+
+def _read_into(view, read):
+    # Reads into `view` what `read` gives for as many bytes as it holds,
+    # counted in bytes whatever its items are, as CPython's `readinto`
+    # does; gives how many bytes it was given.
+    with view.cast("B") as bytes_view:
+        data = read(len(bytes_view))
+        bytes_view[:len(data)] = data
+    return len(data)
+
+
+def _refuse_shut(stream, what):
+    # Refuses what a closed buffered stream is asked, in CPython's words.
+    if stream.closed:
+        raise ValueError("%s of closed file" % what)
 
 
 def _state_place(at, item, word):
@@ -872,30 +927,9 @@ class StringIO(_Memory, TextIOBase):
         if attributes is not None:
             self.__dict__.update(attributes)
 
-    # What all streams share, as IOBase's: a StringIO writes and reads
-    # its lines through its methods, so a class deriving from it is asked.
-    def writelines(self, lines):
-        # Asked before any line is looked at: a closed stream refuses even
-        # no lines, and a line that is no text.
-        if self.closed:
-            _refuse_closed(self, False)
-        for line in lines:
-            self.write(line)
-
-    def readlines(self, hint=-1):
-        # The lines iterating the stream gives, until they come to more
-        # than `hint`; the stream asks whether it is closed when it is
-        # iterated, after `hint` is read.
-        hint = _hint(hint)
-        lines = []
-        length = 0
-        for line in self:
-            lines.append(line)
-            if hint > 0:
-                if len(line) > hint - length:
-                    break
-                length += len(line)
-        return lines
+    # Its `writelines` and `readlines` are IOBase's, as CPython's are:
+    # they write and read its lines through its methods, so a class
+    # deriving from it is asked.
 
     def __next__(self):
         if self._Memory__closed:
@@ -941,11 +975,10 @@ class BytesIO(_Memory, BufferedIOBase):
         return _read(self, size)
 
     def readinto(self, buffer):
-        if self._Memory__closed:
-            _refuse_closed(self)
-        data = _read(self, len(buffer))
-        buffer[:len(data)] = data
-        return len(data)
+        with _writable(buffer, "readinto") as view:
+            if self._Memory__closed:
+                _refuse_closed(self)
+            return _read_into(view, lambda size: _read(self, size))
 
     def readlines(self, size=None):
         # The lines until they come to `size` or more. Whether it is
@@ -958,6 +991,8 @@ class BytesIO(_Memory, BufferedIOBase):
             raise TypeError(
                 "integer argument expected, got '%s'" % type(size).__name__
             )
+        elif not -sys.maxsize - 1 <= size <= sys.maxsize:
+            raise OverflowError("Python int too large to convert to C ssize_t")
         lines = []
         length = 0
         while True:
