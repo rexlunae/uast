@@ -15,7 +15,7 @@ pub(crate) fn insert(m: &mut Map) {
 
 /// The value a program's object made from a built-in type keeps, or the
 /// value itself.
-fn unwrapped(v: &Value) -> Value {
+pub(crate) fn unwrapped(v: &Value) -> Value {
     match v {
         Value::Object(o) => o
             .fields

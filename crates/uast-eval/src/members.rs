@@ -259,7 +259,7 @@ impl Interpreter {
         let Some(found) = self.host().member(value, name) else {
             return Ok(None);
         };
-        let Some(receiver) = self.host().member_receiver(value) else {
+        let Some(receiver) = self.host().member_receiver(value, name) else {
             return Ok(Some(found));
         };
         if let Some(accessor) = found.opaque::<Accessor>() {
@@ -274,13 +274,16 @@ impl Interpreter {
                 })),
             };
         }
-        if let Value::Object(object) = &receiver
-            && let Some(get) = self.descriptor_member(&found, Protocol::Get)
-        {
-            let owner = Value::Class(object.class.clone());
-            return self
-                .call(&get, Arguments::new(vec![found, receiver, owner]))
-                .map(Some);
+        if let Some(get) = self.descriptor_member(&found, Protocol::Get) {
+            let owner = match &receiver {
+                Value::Object(object) => Some(Value::Class(object.class.clone())),
+                other => self.host().receiver_type(other),
+            };
+            if let Some(owner) = owner {
+                return self
+                    .call(&get, Arguments::new(vec![found, receiver, owner]))
+                    .map(Some);
+            }
         }
         Ok(Some(found))
     }
@@ -337,9 +340,10 @@ impl Interpreter {
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
             Value::Native(native) => {
-                native.fields.borrow_mut().insert_str(name, value);
+                native.fields.borrow_mut().insert_str(name, value.clone());
                 // Watched once it holds something, for cycles through it.
                 self.track(target);
+                self.host().native_member_set(native, name, &value);
             }
             other => match self.host().set_member(other, name, &value) {
                 Some(Ok(())) => {}

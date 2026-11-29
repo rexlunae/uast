@@ -87,6 +87,12 @@ fn worded(i: &mut Interpreter, fault: &Fault) -> Option<String> {
              enclosing scope"
         ),
         Fault::Member { of, name } => no_attribute(i, of, name),
+        // A named tuple's field is a property of its type that refuses.
+        Fault::NoMembers { of, name }
+            if crate::library::named_tuple_types::is_field(i, of, name) =>
+        {
+            "can't set attribute".to_string()
+        }
         Fault::NoMembers { of, name } => format!(
             "'{}' object has no attribute '{name}' and no __dict__ for setting new attributes",
             type_name(i, of)

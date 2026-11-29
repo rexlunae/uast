@@ -15,6 +15,12 @@ impl Interpreter {
             && self.host().holds(value)
         {
             self.push_tracked(Tracked::Opaque(Rc::downgrade(o)));
+        } else if let Value::Tuple(t) = value
+            && self.host().kept_with(t).is_some()
+        {
+            // An empty tuple holds nothing of its own, but the host may
+            // keep something with it (a Python named tuple's type).
+            self.push_tracked(Tracked::Tuple(Rc::downgrade(t)));
         }
     }
 
@@ -136,6 +142,7 @@ impl Interpreter {
     /// breaks its cycles.
     pub fn collect(&mut self) -> usize {
         let looked = self.tracked.len() - self.schedule.recent.min(self.tracked.len());
+        self.host.forget_dead();
         let freed = self.collect_from(0);
         self.schedule.collected(2, freed);
         self.schedule.looked_at_recent(looked, freed);
@@ -271,6 +278,20 @@ impl Interpreter {
             stack.extend(edges.iter().copied().filter(|&t| !reached[t]));
         }
         drop((targets, starts, internal, stack));
+        // The host hears of every host function about to be emptied at
+        // once, so that what it keeps for them is let go in one pass.
+        let emptied: Vec<Rc<crate::Native>> = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(n, node)| match node {
+                Some(Live::Native(function)) if !reached[n] => Some(function.clone()),
+                _ => None,
+            })
+            .collect();
+        if !emptied.is_empty() {
+            self.host.emptied(&emptied);
+        }
+        drop(emptied);
         let mut freed = 0;
         for (n, node) in nodes.iter().enumerate() {
             if let Some(node) = node

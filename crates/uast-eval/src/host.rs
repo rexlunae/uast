@@ -109,10 +109,40 @@ pub trait Host: Any {
         None
     }
 
+    /// What is wrong with what an object's constructor returned, in the
+    /// words of an error the evaluator raises: Python's `__init__` must
+    /// return None. None when the host takes it.
+    fn constructor_returned(&mut self, returned: &Value) -> Option<String> {
+        let _ = returned;
+        None
+    }
+
+    /// Told that the program set the member `name` of the host function
+    /// `native` to `value`, once it is set, so that what the host made
+    /// from the function keeps in step with it (the class a Python named
+    /// tuple type stands for as a base).
+    fn native_member_set(
+        &mut self,
+        native: &std::rc::Rc<crate::Native>,
+        name: &str,
+        value: &Value,
+    ) {
+        let _ = (native, name, value);
+    }
+
     /// The object a host proxy reads descriptors through (Python's
-    /// `super` proxy). Without one, host members are already values.
-    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
-        let _ = value;
+    /// `super` proxy), or a host value itself when the member `name` it
+    /// gave is one its type has rather than one it holds (a Python named
+    /// tuple's). Without one, host members are already values.
+    fn member_receiver(&mut self, value: &Value, name: &str) -> Option<Value> {
+        let _ = (value, name);
+        None
+    }
+
+    /// The type a descriptor's `__get__` is told it is read through, for
+    /// a receiver that is no object (a Python named tuple's type).
+    fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
+        let _ = receiver;
         None
     }
 
@@ -256,6 +286,29 @@ pub trait Host: Any {
     /// value the collector can empty, which frees it.
     fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
         let _ = value;
+        None
+    }
+
+    /// Lets go of what the host keeps for values that are no longer
+    /// alive (a table it finds them in by address), asked before the
+    /// collector looks at every value: a reference the host keeps for a
+    /// value that is gone is one nothing accounts for, and whatever it is
+    /// to would be taken for held from outside.
+    fn forget_dead(&mut self) {}
+
+    /// Told, all at once, of the host functions the collector found
+    /// nothing reaches and is about to empty, so that the host lets go of
+    /// what it keeps for them and they are freed with what was emptied.
+    fn emptied(&mut self, functions: &[std::rc::Rc<crate::Native>]) {
+        let _ = functions;
+    }
+
+    /// What the host keeps beside `tuple` for as long as the tuple lives
+    /// (a Python named tuple's type), for the cycle collector to follow
+    /// as a reference of the tuple's own: the host holds exactly one
+    /// reference to it on the tuple's behalf.
+    fn kept_with(&mut self, tuple: &std::rc::Rc<[Value]>) -> Option<Value> {
+        let _ = tuple;
         None
     }
 

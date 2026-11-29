@@ -377,6 +377,15 @@ fn in_memory_files_write_seek_and_close_as_pythons() {
 }
 
 #[test]
+fn named_tuples_copy_pickle_and_match_as_pythons() {
+    // A named tuple is made again by its type at every protocol (by
+    // `copyreg._reconstructor` and `tuple.__new__` before protocol 2);
+    // its type has CPython's members, and its fields are properties that
+    // refuse to be set.
+    assert_eq!(prints_as_python("named_tuples.py", &[]), []);
+}
+
+#[test]
 fn text_is_searched_between_two_places() {
     // `str.find`, `count`, `startswith` and their kin with a start and
     // an end, which the interpreter finds the bytes of without walking

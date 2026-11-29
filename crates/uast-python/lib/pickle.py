@@ -58,6 +58,15 @@ def _is_builtin(obj):
     return isinstance(name, str) and getattr(builtins, name, None) is obj
 
 
+def _bound_type(obj):
+    """The type a builtin method such as `object.__new__` is bound to: as
+    CPython's pickler makes such a method again, `getattr(type, name)`."""
+    if type(obj) is not type(len):
+        return None
+    owner = getattr(obj, '__self__', None)
+    return owner if isinstance(owner, type) else None
+
+
 def _wrapped(obj, base):
     """The builtin value `obj` extends, as it is held, not as the class's
     own conversions (`__str__`, `__iter__`) would give it."""
@@ -82,6 +91,24 @@ def _own_hook(cls, obj, name):
     # Read through the object, so that a static or class method binds as
     # it should.
     return getattr(obj, name)()
+
+
+def _same_global(obj, module, name):
+    """Refuses `obj` as the global `name` of `module` unless that is what
+    loading it would find, as CPython's pickler does."""
+    try:
+        __import__(module)
+    except ImportError:
+        raise PicklingError("Can't pickle %r: import of module %r failed"
+                            % (obj, module)) from None
+    try:
+        found = _find(module, name)
+    except (ImportError, KeyError, AttributeError):
+        raise PicklingError("Can't pickle %r: attribute lookup %s on %s failed"
+                            % (obj, name, module)) from None
+    if found is not obj:
+        raise PicklingError("Can't pickle %r: it's not the same object as %s.%s"
+                            % (obj, module, name))
 
 
 def _find(module, name):
@@ -127,8 +154,13 @@ def _reduction(obj, proto):
     kind = type(obj)
     if _is_builtin(obj):
         return obj.__name__
+    owner = _bound_type(obj)
+    if owner is not None:
+        return (getattr, (owner, obj.__name__))
     if isinstance(obj, type) or hasattr(obj, '__qualname__'):
-        return _class_path(obj)[1]
+        module, name = _class_path(obj)
+        _same_global(obj, module, name)
+        return name
     if hasattr(kind, '__reduce_ex__'):
         return obj.__reduce_ex__(proto)
     if hasattr(kind, '__reduce__'):

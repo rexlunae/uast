@@ -38,8 +38,10 @@ def _registered(x, cls):
 def _new_like(x):
     """An object of x's class with x's attributes, made without __init__."""
     cls = type(x)
-    if hasattr(cls, "__reduce_ex__"):
-        rv = x.__reduce_ex__(4)
+    # A `__reduce__` of the class's own is what object's `__reduce_ex__`
+    # asks, as CPython's does.
+    if hasattr(cls, "__reduce_ex__") or hasattr(cls, "__reduce__"):
+        rv = x.__reduce_ex__(4) if hasattr(cls, "__reduce_ex__") else x.__reduce__()
         if isinstance(rv, str):
             return x
         return _reconstruct(x, None, *rv)
@@ -123,8 +125,8 @@ def deepcopy(x, memo=None, _nil=[]):
         # with nothing registered and no __deepcopy__ of its own, and a
         # frozenset.
         return x
-    elif hasattr(cls, "__reduce_ex__"):
-        rv = x.__reduce_ex__(4)
+    elif hasattr(cls, "__reduce_ex__") or hasattr(cls, "__reduce__"):
+        rv = x.__reduce_ex__(4) if hasattr(cls, "__reduce_ex__") else x.__reduce__()
         if isinstance(rv, str):
             return x
         y = _reconstruct(x, memo, *rv)

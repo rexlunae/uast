@@ -303,6 +303,35 @@ pub fn module_value_freed_after_discard(source: &str, name: &str) -> bool {
     freed()
 }
 
+/// Whether Python's builtin `name` (a class or a type) is freed once the
+/// interpreter that ran `source` is discarded.
+#[allow(dead_code)]
+pub fn builtin_freed_after_discard(source: &str, name: &str) -> bool {
+    let memory = Memory::default();
+    memory
+        .files
+        .borrow_mut()
+        .insert("/work/main.py".into(), source.as_bytes().to_vec());
+    let mut host = PythonHost::new(memory, vec!["/work/main.py".into()], vec!["/work".into()]);
+    let program = host.load("/work/main.py", "__main__", false).unwrap();
+    let mut interpreter = Interpreter::new(host);
+    let module = interpreter.run(program).unwrap();
+    let freed: Box<dyn Fn() -> bool> = match interpreter.host().global(name) {
+        Some(Value::Class(class)) => {
+            let class = Rc::downgrade(&class);
+            Box::new(move || class.upgrade().is_none())
+        }
+        Some(Value::Native(native)) => {
+            let native = Rc::downgrade(&native);
+            Box::new(move || native.upgrade().is_none())
+        }
+        _ => panic!("{name} is a class or a type"),
+    };
+    interpreter.discard();
+    drop(module);
+    freed()
+}
+
 /// What a caller that keeps `sys` past a dropped (not discarded)
 /// interpreter reads from it: `sys.version`'s presence, and whether the
 /// drop went through while the caller borrowed `sys.modules`.

@@ -224,6 +224,39 @@ def t_namedtuple_defaults(root):
     held.extend([P, P.__new__, Q])
     root.extra = held
 
+def t_namedtuple_own_tuple(root):
+    # A named tuple type that holds one of its own tuples, with the tree
+    # in it, and made others that are gone.
+    import collections
+    P = collections.namedtuple("P", "a b")
+    P(1, 2)
+    P.one = P(root, 2)
+
+def t_namedtuple_reached(root):
+    # A named tuple the tree holds, whose type holds the tree.
+    import collections
+    P = collections.namedtuple("P", "a b")
+    P.root = root
+    root.extra = P(1, 2)
+
+def t_namedtuple_empty(root):
+    # A named tuple type of no fields that holds one of its tuples, which
+    # holds nothing of its own, and the tree.
+    import collections
+    E = collections.namedtuple("E", "")
+    E.empty = E()
+    E.root = root
+    root.extra = E
+
+def t_namedtuple_methods(root):
+    # A named tuple type that holds methods of its own tuples.
+    import collections
+    P = collections.namedtuple("P", "a b")
+    P.replacer = P(root, 2)._replace
+    P.as_dict = P(root, 2)._asdict
+    P.make_of = P(root, 2)._make
+    root.extra = P
+
 def t_reduce(root):
     root.extra = functools.reduce(lambda acc, n: acc + [n], root.inner, [])
 

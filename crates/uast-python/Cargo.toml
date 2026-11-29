@@ -15,6 +15,7 @@ uast-core.workspace = true
 uast-pickle.workspace = true
 uast-semantic.workspace = true
 uast-eval.workspace = true
+rustc-hash.workspace = true
 uast-xml.workspace = true
 uast-cxx.workspace = true
 uast-preprocessor.workspace = true

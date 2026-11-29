@@ -64,6 +64,9 @@ impl Live {
                 for v in t.iter() {
                     out(host, Edge::Value(v));
                 }
+                if let Some(kept) = host.kept_with(t) {
+                    out(host, Edge::Value(&kept));
+                }
             }
             Live::Object(o) => {
                 if !out(host, Edge::Fields(&o.fields)) {

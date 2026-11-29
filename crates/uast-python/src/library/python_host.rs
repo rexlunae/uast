@@ -605,12 +605,17 @@ impl Host for PythonHost {
         crate::library::argparse_module::set_subparsers_member(subparsers, name, new)
     }
 
-    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+    fn member_receiver(&mut self, value: &Value, name: &str) -> Option<Value> {
         // What a class's metaclass defines is read from the class as a
         // class's member is from its object: a property there runs with
         // the class.
         if let Value::Class(class) = value {
             return class.member("__metaclass__").map(|_| value.clone());
+        }
+        // A property of a named tuple's type runs with the tuple; one the
+        // tuple holds as an element is only a value.
+        if let Value::Tuple(tuple) = value {
+            return self.named.of_type(tuple, name).then(|| value.clone());
         }
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
@@ -786,6 +791,58 @@ impl Host for PythonHost {
             file.contents.replace(None);
         }
         members::iterate(value)
+    }
+
+    fn forget_dead(&mut self) {
+        self.named.forget_dead();
+    }
+
+    fn emptied(&mut self, functions: &[Rc<uast_eval::Native>]) {
+        self.named.forget_types(functions);
+    }
+
+    fn constructor_returned(&mut self, returned: &Value) -> Option<String> {
+        let kind = match returned {
+            Value::None => return None,
+            Value::Object(o) => o.class.name.to_string(),
+            Value::Tuple(t) => self
+                .named
+                .kind(t)
+                .map_or_else(|| "tuple".to_string(), |kind| kind.name.to_string()),
+            Value::Bool(_) => "bool".to_string(),
+            Value::Int(_) => "int".to_string(),
+            Value::Float(_) => "float".to_string(),
+            Value::Str(_) => "str".to_string(),
+            Value::Bytes(_) => "bytes".to_string(),
+            Value::List(_) => "list".to_string(),
+            Value::Map(map) if map.borrow().is_namespace() => "module".to_string(),
+            Value::Map(_) => "dict".to_string(),
+            Value::Class(_) => "type".to_string(),
+            Value::Function(_) => Kind::Function.name().to_string(),
+            Value::Method(_) => Kind::Method.name().to_string(),
+            // One of Python's types, or a named tuple type, is a type.
+            Value::Native(native) if builtins::is_builtin_type(native) => "type".to_string(),
+            Value::Native(_) => Kind::Builtin.name().to_string(),
+            Value::Opaque(_) => returned.kind_name().to_string(),
+        };
+        Some(format!("__init__() should return None, not '{kind}'"))
+    }
+
+    fn native_member_set(&mut self, native: &Rc<uast_eval::Native>, name: &str, value: &Value) {
+        crate::library::named_tuples::changed(native, name, Some(value));
+    }
+
+    fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
+        match receiver {
+            Value::Tuple(tuple) => self.named.kind(tuple).map(Value::Native),
+            _ => None,
+        }
+    }
+
+    fn kept_with(&mut self, tuple: &Rc<[Value]>) -> Option<Value> {
+        // A named tuple's type, which the table of named tuples holds
+        // for it.
+        self.named.kind(tuple).map(Value::Native)
     }
 
     fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
