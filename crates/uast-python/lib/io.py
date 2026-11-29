@@ -120,8 +120,9 @@ class IOBase:
         return self
 
     def __exit__(self, *exc):
-        self.close()
-        return False
+        # What `close` gives, as CPython's: a true one keeps the error
+        # from going on.
+        return self.close()
 
 
 class RawIOBase(IOBase):
@@ -167,7 +168,11 @@ class BufferedIOBase(IOBase):
         b[:n] = data
         return n
 
-    readinto1 = readinto
+    def readinto1(self, b):
+        data = self.read1(len(b))
+        n = len(data)
+        b[:n] = data
+        return n
 
     def write(self, b):
         raise UnsupportedOperation("write")
@@ -439,10 +444,10 @@ def _refuse_closed(stream, own=True):
 
 
 def _shut(stream):
-    # Whether a stream is closed, as the methods all streams share ask
-    # it: a StringIO's come from IOBase, which asks the stream's
-    # `closed`, and a class deriving from it may say anew what that is.
-    # A BytesIO has its own, which ask what the stream keeps.
+    # Whether a stream is closed, as `isatty` asks it: a StringIO's comes
+    # from IOBase, which asks the stream's `closed`, and a class deriving
+    # from it may say anew what that is. A BytesIO has its own, which
+    # asks what the stream keeps.
     if isinstance(stream, StringIO):
         return stream.closed
     return stream._Memory__closed
@@ -487,6 +492,72 @@ def _put(stream, data, pad):
     stream._Memory__at = at + len(data)
     if stream._Memory__at > size:
         stream._Memory__size = stream._Memory__at
+
+
+def _read(stream, size):
+    # Reads up to `size` from where an in-memory stream is: all that is
+    # left when `size` is None or negative.
+    if size is None or size < 0:
+        end = stream._Memory__size
+    else:
+        end = min(stream._Memory__size, stream._Memory__at + size)
+    data = _whole(stream)[stream._Memory__at:end]
+    stream._Memory__at = max(stream._Memory__at, end)
+    return data
+
+
+def _readline(stream, size):
+    # Reads a line from where an in-memory stream is, of at most `size`
+    # when it is a number that is not negative. A StringIO made with
+    # `newline` "" ends a line at "\r", "\n" or "\r\n"; any other ends
+    # it at the one line end it keeps.
+    value = _whole(stream)
+    at = stream._Memory__at
+    if stream._Memory__any_end:
+        feed = value.find("\n", at)
+        back = value.find("\r", at)
+        if back >= 0 and (feed < 0 or back < feed):
+            end = back + 2 if back + 1 == feed else back + 1
+        elif feed >= 0:
+            end = feed + 1
+        else:
+            end = len(value)
+    else:
+        end = value.find(stream._Memory__newline, at)
+        end = len(value) if end < 0 else end + len(stream._Memory__newline)
+    if size is not None and size >= 0:
+        end = min(end, at + size)
+    data = value[at:end]
+    stream._Memory__at = max(at, end)
+    return data
+
+
+def _write_bytes(stream, data):
+    # Writes to a BytesIO bytes, or what a buffer of them holds now (a
+    # bytearray, a view, an array of numbers), counted by its bytes.
+    data = _buffer_bytes(data)
+    if stream._Memory__closed:
+        _refuse_closed(stream)
+    _put(stream, data, b"\0")
+    return len(data)
+
+
+def _hint(hint):
+    # How much `StringIO.readlines` is asked for, read as CPython reads
+    # it: None, or a whole number or what gives one by `__index__`.
+    if hint is None:
+        return -1
+    if not isinstance(hint, int):
+        index = getattr(type(hint), "__index__", None)
+        if index is None:
+            raise TypeError(
+                "argument should be integer or None, not '%s'"
+                % type(hint).__name__
+            )
+        hint = index(hint)
+    if not -sys.maxsize - 1 <= hint <= sys.maxsize:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    return int.__int__(hint)
 
 
 def _state_place(at, item, word):
@@ -537,6 +608,8 @@ class _Memory:
     # say anew what `closed` is, and keep it in attributes the copy has
     # not been given yet.
     _Memory__closed = False
+    # Only a StringIO made with `newline` "" ends a line at any end.
+    _Memory__any_end = False
 
     def __init__(self, initial=None):
         # What it holds is `_Memory__value` and then the pieces of
@@ -566,60 +639,21 @@ class _Memory:
             _refuse_closed(self)
         return _whole(self)
 
-    def writelines(self, lines):
-        # Asked before any line is looked at: a closed stream refuses even
-        # no lines, and a line that is not its kind of data.
-        if _shut(self):
-            _refuse_closed(self, False)
-        for line in lines:
-            self.write(line)
-
     def read(self, size=-1):
         if self._Memory__closed:
             _refuse_closed(self)
-        if size is None or size < 0:
-            end = self._Memory__size
-        else:
-            end = min(self._Memory__size, self._Memory__at + size)
-        data = _whole(self)[self._Memory__at:end]
-        self._Memory__at = max(self._Memory__at, end)
-        return data
+        return _read(self, size)
 
     def readline(self, size=-1):
         if self._Memory__closed:
             _refuse_closed(self)
-        value = _whole(self)
-        end = value.find(self._Memory__newline, self._Memory__at)
-        end = len(value) if end < 0 else end + len(self._Memory__newline)
-        if size is not None and size >= 0:
-            end = min(end, self._Memory__at + size)
-        data = value[self._Memory__at:end]
-        self._Memory__at = max(self._Memory__at, end)
-        return data
-
-    def readlines(self, hint=-1):
-        if _shut(self):
-            _refuse_closed(self, False)
-        lines = []
-        while True:
-            line = self.readline()
-            if not line:
-                return lines
-            lines.append(line)
+        return _readline(self, size)
 
     def __iter__(self):
         # A closed BytesIO is still its own iterator; a StringIO refuses.
         if isinstance(self, StringIO) and self.closed:
             _refuse_closed(self, False)
         return self
-
-    def __next__(self):
-        if self._Memory__closed:
-            _refuse_closed(self)
-        line = self.readline()
-        if not line:
-            raise StopIteration
-        return line
 
     def seek(self, offset, whence=0):
         if self._Memory__closed:
@@ -680,8 +714,9 @@ class _Memory:
         return self
 
     def __exit__(self, *exc):
-        self.close()
-        return False
+        # What `close` gives, as CPython's: a true one keeps the error
+        # from going on.
+        return self.close()
 
 
 # What `StringIO.newlines` says for each set of line ends met: "\r" is
@@ -837,26 +872,47 @@ class StringIO(_Memory, TextIOBase):
         if attributes is not None:
             self.__dict__.update(attributes)
 
-    def readline(self, size=-1):
-        if not self._Memory__any_end:
-            return _Memory.readline(self, size)
+    # What all streams share, as IOBase's: a StringIO writes and reads
+    # its lines through its methods, so a class deriving from it is asked.
+    def writelines(self, lines):
+        # Asked before any line is looked at: a closed stream refuses even
+        # no lines, and a line that is no text.
+        if self.closed:
+            _refuse_closed(self, False)
+        for line in lines:
+            self.write(line)
+
+    def readlines(self, hint=-1):
+        # The lines iterating the stream gives, until they come to more
+        # than `hint`; the stream asks whether it is closed when it is
+        # iterated, after `hint` is read.
+        hint = _hint(hint)
+        lines = []
+        length = 0
+        for line in self:
+            lines.append(line)
+            if hint > 0:
+                if len(line) > hint - length:
+                    break
+                length += len(line)
+        return lines
+
+    def __next__(self):
         if self._Memory__closed:
             _refuse_closed(self)
-        value = _whole(self)
-        at = self._Memory__at
-        feed = value.find("\n", at)
-        back = value.find("\r", at)
-        if back >= 0 and (feed < 0 or back < feed):
-            end = back + 2 if back + 1 == feed else back + 1
-        elif feed >= 0:
-            end = feed + 1
+        if type(self) is StringIO:
+            line = _readline(self, -1)
         else:
-            end = len(value)
-        if size is not None and size >= 0:
-            end = min(end, at + size)
-        data = value[at:end]
-        self._Memory__at = max(at, end)
-        return data
+            # A class deriving from StringIO is asked for its lines.
+            line = self.readline()
+            if not isinstance(line, str):
+                raise OSError(
+                    "readline() should have returned a str object, not '%s'"
+                    % type(line).__name__
+                )
+        if not line:
+            raise StopIteration
+        return line
 
 
 class BytesIO(_Memory, BufferedIOBase):
@@ -868,14 +924,58 @@ class BytesIO(_Memory, BufferedIOBase):
             initial_bytes = b""
         _Memory.__init__(self, _buffer_bytes(initial_bytes))
 
+    # A BytesIO's methods are its own, as CPython's: they write and read
+    # what it keeps, and ask nothing of a class deriving from it.
     def write(self, data):
-        # Bytes, or what a buffer of them holds now (a bytearray, a
-        # view, an array of numbers), counted by its bytes.
-        data = _buffer_bytes(data)
+        return _write_bytes(self, data)
+
+    def writelines(self, lines):
         if self._Memory__closed:
             _refuse_closed(self)
-        _put(self, data, b"\0")
+        for line in lines:
+            _write_bytes(self, line)
+
+    def read1(self, size=-1):
+        if self._Memory__closed:
+            _refuse_closed(self)
+        return _read(self, size)
+
+    def readinto(self, buffer):
+        if self._Memory__closed:
+            _refuse_closed(self)
+        data = _read(self, len(buffer))
+        buffer[:len(data)] = data
         return len(data)
+
+    def readlines(self, size=None):
+        # The lines until they come to `size` or more. Whether it is
+        # closed is asked first, and `size` is a whole number or None.
+        if self._Memory__closed:
+            _refuse_closed(self)
+        if size is None:
+            size = -1
+        elif not isinstance(size, int):
+            raise TypeError(
+                "integer argument expected, got '%s'" % type(size).__name__
+            )
+        lines = []
+        length = 0
+        while True:
+            line = _readline(self, -1)
+            if not line:
+                return lines
+            lines.append(line)
+            length += len(line)
+            if 0 < size <= length:
+                return lines
+
+    def __next__(self):
+        if self._Memory__closed:
+            _refuse_closed(self)
+        line = _readline(self, -1)
+        if not line:
+            raise StopIteration
+        return line
 
     def getbuffer(self):
         if self._Memory__closed:

@@ -329,3 +329,66 @@ for make in (io.StringIO, io.BytesIO):
     say("%s set closed" % make.__name__, lambda: setattr(plain, "closed", True))
     say("%s delete closed" % make.__name__, lambda: delattr(plain, "closed"))
     say("%s closed kept" % make.__name__, lambda: ("closed" in plain.__dict__, plain.closed))
+
+# A StringIO writes and reads its lines through its methods, as IOBase
+# does, so a class deriving from it is asked; a BytesIO's methods are its
+# own and ask nothing of one.
+for make, a in ((io.StringIO, "ab\ncd\n"), (io.BytesIO, b"ab\ncd\n")):
+    class Asked(make):
+        asked = []
+
+        def write(self, data):
+            Asked.asked.append(("write", data))
+            return super().write(data)
+
+        def readline(self, *size):
+            Asked.asked.append(("readline",) + size)
+            return super().readline(*size)
+
+        def read(self, *size):
+            Asked.asked.append(("read",) + size)
+            return super().read(*size)
+
+    s = Asked()
+    for label, f in (
+        ("writelines", lambda: s.writelines([a, a])),
+        ("seek", lambda: s.seek(0)),
+        ("next", lambda: next(s)),
+        ("readlines", lambda: s.readlines()),
+        ("seek", lambda: s.seek(0)),
+        ("lines", lambda: [line for line in s]),
+        ("seek", lambda: s.seek(0)),
+        ("read1", lambda: s.read1(3) if make is io.BytesIO else None),
+        ("readinto", lambda: (lambda b: (s.readinto(b), bytes(b)))(bytearray(2)) if make is io.BytesIO else None),
+    ):
+        Asked.asked = []
+        say("%s %s" % (make.__name__, label), f)
+        print("   asked", Asked.asked)
+    for hint in (None, 0, 1, 3, 4, 6, 7, True, 2.5):
+        say("%s readlines %r" % (make.__name__, hint), lambda: make(a + a).readlines(hint))
+
+    class Kept(make):
+        def close(self):
+            super().close()
+            return "kept"
+
+    def kept():
+        with Kept() as k:
+            raise KeyError("k")
+        return "went on", k.closed
+    say("%s exit gives what close gives" % make.__name__, kept)
+    say("%s exit" % make.__name__, lambda: make().__exit__(None, None, None))
+
+class First(io.BytesIO):
+    def read1(self, *size):
+        return b"Z" * len(bytearray(*size))
+say("readinto1 asks read1", lambda: (lambda b: (First(b"abc").readinto1(b), bytes(b)))(bytearray(2)))
+class Index:
+    def __index__(self):
+        return 4
+say("StringIO readlines by __index__", lambda: io.StringIO("ab\ncd\nef\n").readlines(Index()))
+say("BytesIO readlines by __index__", lambda: io.BytesIO(b"ab\ncd\nef\n").readlines(Index()))
+class Odd(io.StringIO):
+    def readline(self, *size):
+        return b"bytes"
+say("StringIO lines not text", lambda: list(Odd("x")))

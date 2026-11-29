@@ -194,3 +194,65 @@ BytesIO backed read ValueError I/O operation on closed file.
 BytesIO set closed AttributeError attribute 'closed' of '_io.BytesIO' objects is not writable
 BytesIO delete closed AttributeError attribute 'closed' of '_io.BytesIO' objects is not writable
 BytesIO closed kept (False, False)
+StringIO writelines None
+   asked [('write', 'ab\ncd\n'), ('write', 'ab\ncd\n')]
+StringIO seek 0
+   asked []
+StringIO next 'ab\n'
+   asked [('readline',)]
+StringIO readlines ['cd\n', 'ab\n', 'cd\n']
+   asked [('readline',), ('readline',), ('readline',), ('readline',)]
+StringIO seek 0
+   asked []
+StringIO lines ['ab\n', 'cd\n', 'ab\n', 'cd\n']
+   asked [('readline',), ('readline',), ('readline',), ('readline',), ('readline',)]
+StringIO seek 0
+   asked []
+StringIO read1 None
+   asked []
+StringIO readinto None
+   asked []
+StringIO readlines None ['ab\n', 'cd\n', 'ab\n', 'cd\n']
+StringIO readlines 0 ['ab\n', 'cd\n', 'ab\n', 'cd\n']
+StringIO readlines 1 ['ab\n']
+StringIO readlines 3 ['ab\n', 'cd\n']
+StringIO readlines 4 ['ab\n', 'cd\n']
+StringIO readlines 6 ['ab\n', 'cd\n', 'ab\n']
+StringIO readlines 7 ['ab\n', 'cd\n', 'ab\n']
+StringIO readlines True ['ab\n']
+StringIO readlines 2.5 TypeError argument should be integer or None, not 'float'
+StringIO exit gives what close gives ('went on', True)
+StringIO exit None
+BytesIO writelines None
+   asked []
+BytesIO seek 0
+   asked []
+BytesIO next b'ab\n'
+   asked []
+BytesIO readlines [b'cd\n', b'ab\n', b'cd\n']
+   asked []
+BytesIO seek 0
+   asked []
+BytesIO lines [b'ab\n', b'cd\n', b'ab\n', b'cd\n']
+   asked []
+BytesIO seek 0
+   asked []
+BytesIO read1 b'ab\n'
+   asked []
+BytesIO readinto (2, b'cd')
+   asked []
+BytesIO readlines None [b'ab\n', b'cd\n', b'ab\n', b'cd\n']
+BytesIO readlines 0 [b'ab\n', b'cd\n', b'ab\n', b'cd\n']
+BytesIO readlines 1 [b'ab\n']
+BytesIO readlines 3 [b'ab\n']
+BytesIO readlines 4 [b'ab\n', b'cd\n']
+BytesIO readlines 6 [b'ab\n', b'cd\n']
+BytesIO readlines 7 [b'ab\n', b'cd\n', b'ab\n']
+BytesIO readlines True [b'ab\n']
+BytesIO readlines 2.5 TypeError integer argument expected, got 'float'
+BytesIO exit gives what close gives ('went on', True)
+BytesIO exit None
+readinto1 asks read1 (2, b'ZZ')
+StringIO readlines by __index__ ['ab\n', 'cd\n']
+BytesIO readlines by __index__ TypeError integer argument expected, got 'Index'
+StringIO lines not text OSError readline() should have returned a str object, not 'bytes'
