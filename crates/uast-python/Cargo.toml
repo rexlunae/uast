@@ -24,6 +24,7 @@ tree-sitter-python.workspace = true
 regex.workspace = true
 serde.workspace = true
 fancy-regex.workspace = true
+regex-automata.workspace = true
 sha2.workspace = true
 sha1.workspace = true
 md-5.workspace = true

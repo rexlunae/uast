@@ -3,6 +3,7 @@
 //! [`Environment`].
 
 mod action;
+mod advancing;
 mod argparse_module;
 mod argument_spec;
 mod array_code;
@@ -45,6 +46,7 @@ mod formatted;
 mod found;
 mod frozen;
 mod generators;
+mod group_search;
 mod hashlib_module;
 pub(crate) mod helpers;
 pub(crate) mod in_place;
@@ -75,6 +77,7 @@ mod own_classes;
 mod path_map;
 mod path_module;
 mod path_time;
+mod pattern_fault;
 mod pattern_place;
 mod pickle_lowering;
 mod pickle_module;
@@ -117,6 +120,7 @@ mod struct_module;
 mod subprocess_module;
 mod super_proxy;
 mod sys_module;
+mod taking;
 mod through;
 mod traced_environment;
 mod unicodedata_module;

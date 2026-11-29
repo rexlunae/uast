@@ -3,7 +3,9 @@
 use crate::library::bytes_methods::{buffer_stamp, bytes_like, is_buffer};
 use crate::library::helpers::Outcome;
 use crate::library::py_pattern::PyPattern;
-use crate::library::re_module::{byte_of, chars_before, latin1, make, spans_at, subject_of, whole};
+use crate::library::re_module::{
+    byte_of, chars_before, latin1, make, next_spans, subject_of, whole,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use uast_eval::{Exception, Interpreter, Value};
@@ -33,6 +35,9 @@ pub(crate) struct PyScanner {
     endpos: Cell<usize>,
     /// Where the next match is looked for, in bytes of `text`.
     next: Cell<usize>,
+    /// Whether the match before was empty, so that the next may not be
+    /// empty where it is looked for.
+    after_empty: Cell<bool>,
 }
 
 impl PyScanner {
@@ -54,6 +59,7 @@ impl PyScanner {
             pos: Cell::new(pos),
             endpos: Cell::new(endpos),
             next: Cell::new(pos),
+            after_empty: Cell::new(false),
         }
     }
 
@@ -111,20 +117,14 @@ impl PyScanner {
         let text = self.read(i, &subject)?;
         let (pos, endpos, start) = (self.pos.get(), self.endpos.get(), self.next.get());
         let haystack = &text[..endpos];
-        let Some(spans) = spans_at(i, &self.pattern.regex, haystack, start)? else {
+        let after_empty = self.after_empty.get();
+        let Some(spans) = next_spans(i, &self.pattern.regex, haystack, start, after_empty)? else {
             self.spent();
             return Ok(None);
         };
         let (from, to) = whole(&spans);
-        match to > from {
-            true => self.next.set(to),
-            // Step past an empty match by one character; one at the end
-            // is the last.
-            false => match haystack[to..].chars().next() {
-                Some(c) => self.next.set(to + c.len_utf8()),
-                None => self.spent(),
-            },
-        }
+        self.next.set(to);
+        self.after_empty.set(to == from);
         let found = make(&self.pattern, &subject, &text, spans, pos, endpos);
         Ok(Some(found))
     }

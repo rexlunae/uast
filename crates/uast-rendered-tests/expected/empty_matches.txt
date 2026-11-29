@@ -1,0 +1,151 @@
+'x*' 'abxd'
+  findall  ['', '', 'x', '', '']
+  finditer [(0, 0), (1, 1), (2, 3), (3, 3), (4, 4)]
+  sub      '-a-b--d-' ('<>a<>b<x><>d<>', 5)
+  split    ['', 'a', 'b', '', 'd', '']
+'\\b' 'one two'
+  findall  ['', '', '', '']
+  finditer [(0, 0), (3, 3), (4, 4), (7, 7)]
+  sub      '-one- -two-' ('<>one<> <>two<>', 4)
+  split    ['', 'one', ' ', 'two', '']
+'\\b|a' 'ab ba'
+  findall  ['', 'a', '', '', 'a', '']
+  finditer [(0, 0), (0, 1), (2, 2), (3, 3), (4, 5), (5, 5)]
+  sub      '--b- -b--' ('<><a>b<> <>b<a><>', 6)
+  split    ['', '', 'b', ' ', 'b', '', '']
+'(?=b)|b' 'abc'
+  findall  ['', 'b']
+  finditer [(1, 1), (1, 2)]
+  sub      'a--c' ('a<><b>c', 2)
+  split    ['a', '', 'c']
+'^|\\w+' 'one two'
+  findall  ['', 'one', 'two']
+  finditer [(0, 0), (0, 3), (4, 7)]
+  sub      '-- -' ('<><one> <two>', 3)
+  split    ['', '', ' ', '']
+'|a' 'aa'
+  findall  ['', 'a', '', 'a', '']
+  finditer [(0, 0), (0, 1), (1, 1), (1, 2), (2, 2)]
+  sub      '-----' ('<><a><><a><>', 5)
+  split    ['', '', '', '', '', '']
+'a|' 'aa'
+  findall  ['a', 'a', '']
+  finditer [(0, 1), (1, 2), (2, 2)]
+  sub      '---' ('<a><a><>', 3)
+  split    ['', '', '', '']
+'a*?' 'aa'
+  findall  ['', 'a', '', 'a', '']
+  finditer [(0, 0), (0, 1), (1, 1), (1, 2), (2, 2)]
+  sub      '-----' ('<><a><><a><>', 5)
+  split    ['', '', '', '', '', '']
+'(?<=a)' 'aaa'
+  findall  ['', '', '']
+  finditer [(1, 1), (2, 2), (3, 3)]
+  sub      'a-a-a-' ('a<>a<>a<>', 3)
+  split    ['a', 'a', 'a', '']
+'$' 'ab\n'
+  findall  ['', '']
+  finditer [(2, 2), (3, 3)]
+  sub      'ab-\n-' ('ab<>\n<>', 2)
+  split    ['ab', '\n', '']
+'(?m)^' 'a\nb\n'
+  findall  ['', '', '']
+  finditer [(0, 0), (2, 2), (4, 4)]
+  sub      '-a\n-b\n-' ('<>a\n<>b\n<>', 3)
+  split    ['', 'a\n', 'b\n', '']
+'(?m)$' 'a\nb\n'
+  findall  ['', '', '']
+  finditer [(1, 1), (3, 3), (4, 4)]
+  sub      'a-\nb-\n-' ('a<>\nb<>\n<>', 3)
+  split    ['a', '\nb', '\n', '']
+'\\B' 'ab cd'
+  findall  ['', '']
+  finditer [(1, 1), (4, 4)]
+  sub      'a-b c-d' ('a<>b c<>d', 2)
+  split    ['a', 'b c', 'd']
+'(a)|b*' 'abba'
+  findall  ['a', '', 'a', '']
+  finditer [(0, 1), (1, 3), (3, 4), (4, 4)]
+  sub      '----' ('<a><bb><a><>', 4)
+  split    ['', 'a', '', None, '', 'a', '', None, '']
+'(a)(x)?|' 'ab'
+  findall  [('a', ''), ('', ''), ('', '')]
+  finditer [(0, 1), (1, 1), (2, 2)]
+  sub      '--b-' ('<a><>b<>', 3)
+  split    ['', 'a', None, '', None, None, 'b', None, None, '']
+'' ''
+  findall  ['']
+  finditer [(0, 0)]
+  sub      '-' ('<>', 1)
+  split    ['', '']
+'x*' ''
+  findall  ['']
+  finditer [(0, 0)]
+  sub      '-' ('<>', 1)
+  split    ['', '']
+'é*|(?=ü)' 'aéüb'
+  findall  ['', 'é', '', '', '']
+  finditer [(0, 0), (1, 2), (2, 2), (3, 3), (4, 4)]
+  sub      '-a--ü-b-' ('<>a<é><>ü<>b<>', 5)
+  split    ['', 'a', '', 'ü', 'b', '']
+'\\s*' 'a  b'
+  findall  ['', '  ', '', '']
+  finditer [(0, 0), (1, 3), (3, 3), (4, 4)]
+  sub      '-a--b-' ('<>a<  ><>b<>', 4)
+  split    ['', 'a', '', 'b', '']
+'(?i)A*' 'aAbA'
+  findall  ['aA', '', 'A', '']
+  finditer [(0, 2), (2, 2), (3, 4), (4, 4)]
+  sub      '--b--' ('<aA><>b<A><>', 4)
+  split    ['', '', 'b', '', '']
+'(?x) a* # a comment at the end' 'baab'
+  findall  ['', 'aa', '', '']
+  finditer [(0, 0), (1, 3), (3, 3), (4, 4)]
+  sub      '-b--b-' ('<>b<aa><>b<>', 4)
+  split    ['', 'b', '', 'b', '']
+'(a*)\\1' 'aaab'
+  findall  ['a', '', '', '']
+  finditer [(0, 2), (2, 2), (3, 3), (4, 4)]
+  sub      '--a-b-' ('<aa><>a<>b<>', 4)
+  split    ['', 'a', '', '', 'a', '', 'b', '', '']
+-a-b-d ('-a-b--d', 4)
+['', 'a', 'bxd'] ['', 'a', ' ', 'b c']
+[:0][a:0]b[:2] [:3]b[a:4][:5]
+['', '', 'a', '', ' ', '', 'b', '', ''] ['', None, 'a', 'x', '', None, 'b', None, ''] ['', 'a', '', None, '', 'a', '', None, '']
+['', '', 'a', ''] ['', '', '']
+[(2, 2), (3, 3), (4, 5), (5, 5)] [(0, 0), (0, 1), (1, 1)]
+--b- -b-- ['', '', 'b', ' ', 'b', '', '']
+[b'', b'a', b'', b'', b'a', b''] b'-a-b--d-'
+[b'', b'a', b' ', b'b', b''] [(1, 1), (1, 2)]
+(0, 0)
+[(0, 2), (2, 2)]
+(0, 2)
+[(2, 5), (5, 5)]
+[(0, 0), (1, 1), (2, 2)] spent
+'\\G' bad escape \G 0 1 1 | bad escape \G at position 0
+'a\\K' bad escape \K 1 1 2 | bad escape \K at position 1
+'\\e' bad escape \e 0 1 1 | bad escape \e at position 0
+'\\h' bad escape \h 0 1 1 | bad escape \h at position 0
+'(?x) a \\z' bad escape \z 7 1 8 | bad escape \z at position 7
+'[\\Z]' bad escape \Z 1 1 2 | bad escape \Z at position 1
+'[\\A]' bad escape \A 1 1 2 | bad escape \A at position 1
+'[\\B]' bad escape \B 1 1 2 | bad escape \B at position 1
+'[ab\\G]' bad escape \G 3 1 4 | bad escape \G at position 3
+'\\x4' incomplete escape \x4 0 1 1 | incomplete escape \x4 at position 0
+'\\x{41}' incomplete escape \x 0 1 1 | incomplete escape \x at position 0
+'[\\x4]' incomplete escape \x4 1 1 2 | incomplete escape \x4 at position 1
+'\\u12' incomplete escape \u12 0 1 1 | incomplete escape \u12 at position 0
+'(?i)ab\\U0001' incomplete escape \U0001 6 1 7 | incomplete escape \U0001 at position 6
+'[\\9]' bad escape \9 1 1 2 | bad escape \9 at position 1
+'\\Q' bad escape \Q 0 1 1 | bad escape \Q at position 0
+'a\n\\G' bad escape \G 2 2 1 | bad escape \G at position 2 (line 2, column 1)
+'(?s)(?m)\\p' bad escape \p 8 1 9 | bad escape \p at position 8
+'\\x41' True
+'\\u00e9' True
+'[\\b]' True
+'a\\Z' True
+'\\Aa' True
+'\\a\\f\\v' True
+'[\\a\\f\\n\\r\\t\\v]+' True
+'\\U0001F600' True
+'[\\d\\D]' True
