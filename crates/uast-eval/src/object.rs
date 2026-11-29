@@ -1,4 +1,4 @@
-use crate::{Class, Key, Map};
+use crate::{Class, HostState, Key, Map};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -20,4 +20,7 @@ pub struct Object {
     ///
     /// [`Interpreter::prepare_key`]: crate::Interpreter::prepare_key
     pub keyed_as: OnceCell<Key>,
+    /// What the host keeps with the object where the program does not
+    /// reach (see [`HostState`]).
+    pub host_state: OnceCell<Box<dyn HostState>>,
 }

@@ -6,6 +6,7 @@
 //! classes (whitespace, case, line breaks) are written here, for bytes
 //! know only ASCII's.
 
+use crate::library::buffer_state::BufferState;
 use crate::library::builtins::raise;
 use crate::library::bytes_case;
 use crate::library::encoding::Encoding;
@@ -161,29 +162,31 @@ pub(crate) fn is_buffer(value: &Value) -> bool {
     matches!(value, Value::Object(o) if buffer_class(&o.class).is_some())
 }
 
-/// How many times the bytes the buffer `value` holds have been changed,
-/// where that is counted: by a bytearray, and for a view by what it is
-/// a view of (bytes never change). While the count stands the buffer
-/// holds what it held. `None` for what keeps no count and has to be
-/// read to be known: an array, a view that was released.
-pub(crate) fn buffer_changes(value: &Value) -> Option<i128> {
+/// Which state the bytes the buffer `value` holds are in, where that is
+/// kept: the stamp of a bytearray ([`BufferState`]), and for a view that
+/// of what it is a view of. Bytes never change, and are in state 0,
+/// which no buffer that can change is in. While the stamp stands the
+/// buffer holds what it held. `None` for what has to be read to be
+/// known: an array (its items are still among its attributes, which a
+/// copy shares), a view that was released, a buffer its class never set
+/// up.
+pub(crate) fn buffer_stamp(value: &Value) -> Option<u64> {
     let Value::Object(object) = value else {
         return None;
     };
     let class = buffer_class(&object.class)?;
-    let fields = object.fields.borrow();
     match &*class.name {
-        "bytearray" => Some(match fields.get_str("_bytearray__changes") {
-            Some(Value::Int(changes)) => changes,
-            _ => 0,
-        }),
-        "memoryview" => match (fields.get_str("_released"), fields.get_str("_object")) {
-            (Some(Value::Bool(false)), Some(Value::Bytes(_))) => Some(0),
-            (Some(Value::Bool(false)), Some(viewed)) if is_bytearray(&viewed) => {
-                buffer_changes(&viewed)
+        "bytearray" => BufferState::stamp(object),
+        "memoryview" => {
+            let fields = object.fields.borrow();
+            match (fields.get_str("_released"), fields.get_str("_object")) {
+                (Some(Value::Bool(false)), Some(Value::Bytes(_))) => Some(0),
+                (Some(Value::Bool(false)), Some(viewed)) if is_bytearray(&viewed) => {
+                    buffer_stamp(&viewed)
+                }
+                _ => None,
             }
-            _ => None,
-        },
+        }
         _ => None,
     }
 }

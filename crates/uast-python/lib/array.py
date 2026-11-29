@@ -206,6 +206,16 @@ class array:
         except IndexError:
             raise IndexError("array assignment index out of range") from None
 
+    # A copy is an array of its own, of the items as they are now: plain
+    # whatever the class, as CPython's is. (Copied as an object is, it
+    # would share the list of items, and what is done through one would
+    # be seen in the other.)
+    def __copy__(self):
+        return array(self.typecode, self._items)
+
+    def __deepcopy__(self, memo, /):
+        return array(self.typecode, self._items)
+
     def __eq__(self, other):
         if not isinstance(other, array):
             return NotImplemented

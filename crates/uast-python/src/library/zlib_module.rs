@@ -3,6 +3,7 @@
 //! `zlib`. Its errors are raised as `ValueError`; `zlib.py` makes them
 //! `zlib.error`.
 
+use crate::library::buffer_state::BufferState;
 use crate::library::bytes_methods::bytes_required;
 use crate::library::helpers::{Outcome, arg, fail, integer, native, opt};
 use crate::library::modules::module_of;
@@ -10,6 +11,16 @@ use std::rc::Rc;
 use stdpython::PyException;
 use stdpython::stdlib::zlib;
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
+
+/// The error for what keeps no items of a buffer where `items` and
+/// `set_items` look for them.
+fn not_a_buffer(i: &mut Interpreter, value: &Value) -> uast_eval::Exception {
+    fail(
+        i,
+        ErrorKind::Type,
+        format!("a {} keeps no buffer's items", value.kind_name()),
+    )
+}
 
 /// The bytes the bytes-like argument at `at` holds.
 fn data(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<Rc<[u8]>, uast_eval::Exception> {
@@ -84,6 +95,44 @@ pub(crate) fn module() -> Map {
             (
                 "held",
                 native("held", |i, a| Ok(Value::Bytes(data(i, &a, 0)?))),
+            ),
+            // The bytes of a buffer written in Python were set or
+            // changed: said where each change is made, and kept where
+            // the program does not reach.
+            (
+                "changed",
+                native("changed", |i, a| {
+                    if let Value::Object(object) = arg(i, &a, 0, "buffer")? {
+                        BufferState::changed(&object);
+                    }
+                    Ok(Value::None)
+                }),
+            ),
+            // The list of a buffer's items, kept where the program does
+            // not reach, and a new list put in its place.
+            (
+                "items",
+                native("items", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    match &buffer {
+                        Value::Object(object) => BufferState::items(object),
+                        _ => None,
+                    }
+                    .ok_or_else(|| not_a_buffer(i, &buffer))
+                }),
+            ),
+            (
+                "set_items",
+                native("set_items", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    let items = arg(i, &a, 1, "items")?;
+                    match &buffer {
+                        Value::Object(object) if BufferState::set_items(object, items) => {
+                            Ok(Value::None)
+                        }
+                        _ => Err(not_a_buffer(i, &buffer)),
+                    }
+                }),
             ),
             ("compress", native("compress", compress)),
             ("decompress", native("decompress", decompress)),

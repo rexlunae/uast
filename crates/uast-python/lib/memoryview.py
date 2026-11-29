@@ -12,6 +12,8 @@ length and its items is not asked.
 """
 
 import operator
+from _zlib import changed as _changed
+from _zlib import items as _items
 from _zlib import held as _held
 
 _RELEASED = 'operation forbidden on released memoryview object'
@@ -102,7 +104,7 @@ class memoryview:
         # now: bytes, which never change, or a bytearray's own list.
         if self._bytes is not None:
             return self._bytes
-        return self._object._b
+        return _items(self._object)
 
     def _part(self, part):
         # The view of the items the slice `part` takes of this one.
@@ -195,7 +197,7 @@ class memoryview:
         values = self._values()
         if not isinstance(index, slice):
             values[self._at(index)] = self._byte(value)
-            self._object._bytearray__changes += 1
+            _changed(self._object)
             return
         # What a slice is set to is a buffer of items of the same kind
         # and number, read before any is written: it may be of the same
@@ -211,7 +213,7 @@ class memoryview:
             raise ValueError('memoryview assignment: lvalue and rvalue have different structures')
         for n, byte in enumerate(given):
             values[part._start + n * part._step] = byte
-        self._object._bytearray__changes += 1
+        _changed(self._object)
 
     def __delitem__(self, index):
         raise TypeError('cannot delete memory')

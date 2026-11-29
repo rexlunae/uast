@@ -428,25 +428,22 @@ class TextIOWrapper(TextIOBase):
         return self.buffer.name
 
 
-def _plain_of(kind, data):
-    # What is written, as a stream of `kind` holds it. Text is the text
-    # an object of a class deriving from `str` is: the class is asked
-    # nothing (it may say anew how it is counted, searched or added to),
-    # and neither is the stream's own class, which may have a helper of
-    # the same name.
-    if kind is str:
-        if not isinstance(data, str):
-            raise TypeError(
-                "string argument expected, got '%s'" % type(data).__name__
-            )
-        return str.__str__(data)
-    return data
+def _put(stream, data, pad):
+    # Writes `data`, of the kind an in-memory stream holds, where the
+    # stream is, over what is there; `pad` fills the way to a place past
+    # the end. What the streams do to write is here and in the functions
+    # by it, not in methods: a class deriving from one of them has the
+    # names of its methods for its own.
+    value = stream._value
+    at = stream._at
+    if at > len(value):
+        value = value + pad * (at - len(value))
+    stream._value = value[:at] + data + value[at + len(data):]
+    stream._at = at + len(data)
 
 
 class _Memory:
     _empty = ""
-    # Whether what is written is changed on its way in (`_translated`).
-    _translates = False
 
     def __init__(self, initial=None):
         self._value = self._empty if initial is None else initial
@@ -457,22 +454,6 @@ class _Memory:
         if self.closed:
             raise ValueError("I/O operation on closed file.")
         return self._value
-
-    def write(self, data):
-        if self.closed:
-            raise ValueError("I/O operation on closed file.")
-        if type(data) is not self._Memory__kind:
-            data = _plain_of(self._Memory__kind, data)
-        # What the caller is told was written is what it gave.
-        written = len(data)
-        if self._translates:
-            data = self._translated(data)
-        value = self._value
-        if self._at > len(value):
-            value = value + self._pad(self._at - len(value))
-        self._value = value[: self._at] + data + value[self._at + len(data):]
-        self._at += len(data)
-        return written
 
     def writelines(self, lines):
         # Asked before any line is looked at: a closed stream refuses even
@@ -578,10 +559,55 @@ _LINE_ENDS = (
 )
 
 
+def _text(data):
+    # The text given to a stream of text. For an object of a class
+    # deriving from `str` it is the text the object is, and the class is
+    # asked nothing: it may say anew how it is counted, searched or added
+    # to, or that it is empty.
+    if type(data) is str:
+        return data
+    if not isinstance(data, str):
+        raise TypeError(
+            "string argument expected, got '%s'" % type(data).__name__
+        )
+    return str.__str__(data)
+
+
+def _write_text(stream, data):
+    # Writes the plain text `data` to a StringIO, kept as its `newline`
+    # has it. What the caller is told was written is what it gave.
+    written = len(data)
+    if stream._translates:
+        data = _kept_text(stream, data)
+    _put(stream, data, "\0")
+    return written
+
+
+def _kept_text(stream, data):
+    # The plain text `data` as a StringIO keeps it, the line ends met in
+    # it noted where they are told apart.
+    if not (stream._universal or stream._any_end):
+        return data.replace("\n", stream._newline)
+    # Each piece written is whole: a "\r" at its end is a line end
+    # by itself, whatever the next piece starts with.
+    if "\r" in data or "\n" in data:
+        pairs = data.count("\r\n")
+        seen = stream._seen
+        if data.count("\r") > pairs:
+            seen |= 1
+        if data.count("\n") > pairs:
+            seen |= 2
+        if pairs:
+            seen |= 4
+        stream._seen = seen
+        if stream._universal:
+            return data.replace("\r\n", "\n").replace("\r", "\n")
+    return data
+
+
 class StringIO(_Memory, TextIOBase):
     _empty = ""
     _newline = "\n"
-    _Memory__kind = str
     line_buffering = False
 
     def __init__(self, initial_value="", newline="\n"):
@@ -590,7 +616,7 @@ class StringIO(_Memory, TextIOBase):
                 "newline must be str or None, not %s" % type(newline).__name__
             )
         if newline is not None:
-            newline = _plain_of(str, newline)
+            newline = _text(newline)
         if newline not in (None, "", "\n", "\r", "\r\n"):
             raise ValueError("illegal newline value: %r" % (newline,))
         if initial_value is not None and not isinstance(initial_value, str):
@@ -598,6 +624,10 @@ class StringIO(_Memory, TextIOBase):
                 "initial_value must be str or None, not %s"
                 % type(initial_value).__name__
             )
+        # The text given, before it is asked whether there is any: a
+        # class deriving from `str` may say its text is empty.
+        if initial_value is not None:
+            initial_value = _text(initial_value)
         # What is written is kept as `newline` says: with None, "\r\n"
         # and "\r" become "\n"; with "\r" or "\r\n", "\n" becomes that,
         # and a line ends there. With "", nothing is changed and a line
@@ -609,15 +639,18 @@ class StringIO(_Memory, TextIOBase):
         self._translates = newline != "\n"
         self._seen = 0
         _Memory.__init__(self, "")
-        if initial_value is not None:
+        if initial_value:
             # Written as the stream itself writes: a class deriving from
             # this one is not asked (its `write` may count, or refuse).
-            # Whether there is anything to write is said of the text the
-            # value is, not of what its class says of its truth.
-            text = _plain_of(str, initial_value)
-            if text:
-                _Memory.write(self, text)
-                self._at = 0
+            _write_text(self, initial_value)
+            self._at = 0
+
+    def write(self, data):
+        # What is no text is refused before a closed stream is.
+        data = _text(data)
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+        return _write_text(self, data)
 
     @property
     def newlines(self):
@@ -627,28 +660,6 @@ class StringIO(_Memory, TextIOBase):
         if self.closed:
             raise ValueError("I/O operation on closed file")
         return _LINE_ENDS[self._seen]
-
-    def _pad(self, count):
-        return "\0" * count
-
-    def _translated(self, data):
-        if not (self._universal or self._any_end):
-            return data.replace("\n", self._newline)
-        # Each piece written is whole: a "\r" at its end is a line end
-        # by itself, whatever the next piece starts with.
-        if "\r" in data or "\n" in data:
-            pairs = data.count("\r\n")
-            seen = self._seen
-            if data.count("\r") > pairs:
-                seen |= 1
-            if data.count("\n") > pairs:
-                seen |= 2
-            if pairs:
-                seen |= 4
-            self._seen = seen
-            if self._universal:
-                return data.replace("\r\n", "\n").replace("\r", "\n")
-        return data
 
     def readline(self, size=-1):
         if not self._any_end:
@@ -673,20 +684,20 @@ class StringIO(_Memory, TextIOBase):
 class BytesIO(_Memory, BufferedIOBase):
     _empty = b""
     _newline = b"\n"
-    _Memory__kind = bytes
 
     def __init__(self, initial_bytes=b""):
         if initial_bytes is None:
             initial_bytes = b""
         _Memory.__init__(self, _buffer_bytes(initial_bytes))
 
-    def _pad(self, count):
-        return b"\0" * count
-
     def write(self, data):
         # Bytes, or what a buffer of them holds now (a bytearray, a
         # view, an array of numbers), counted by its bytes.
-        return _Memory.write(self, _buffer_bytes(data))
+        data = _buffer_bytes(data)
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+        _put(self, data, b"\0")
+        return len(data)
 
     def getbuffer(self):
         return self._value

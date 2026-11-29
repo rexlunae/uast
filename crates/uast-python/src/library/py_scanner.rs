@@ -1,6 +1,6 @@
 //! Where `finditer` is in what it searches.
 
-use crate::library::bytes_methods::{buffer_changes, bytes_like, is_buffer};
+use crate::library::bytes_methods::{buffer_stamp, bytes_like, is_buffer};
 use crate::library::helpers::Outcome;
 use crate::library::py_pattern::PyPattern;
 use crate::library::re_module::{byte_of, chars_before, latin1, make, spans_at, subject_of, whole};
@@ -24,9 +24,9 @@ pub(crate) struct PyScanner {
     /// The subject's text as it was last read. The matches of a subject
     /// that has not changed share it.
     text: RefCell<Rc<str>>,
-    /// How many times a subject that counts its changes had been changed
-    /// when `text` was read.
-    changes: Cell<Option<i128>>,
+    /// Which state a subject that keeps a stamp of it was in when `text`
+    /// was read.
+    stamp: Cell<Option<u64>>,
     /// Where the search started and where it ends (`pos`, `endpos`), in
     /// bytes of `text`.
     pos: Cell<usize>,
@@ -48,7 +48,7 @@ impl PyScanner {
         Self {
             pattern,
             live: is_buffer(&subject),
-            changes: Cell::new(buffer_changes(&subject)),
+            stamp: Cell::new(buffer_stamp(&subject)),
             subject: RefCell::new(Some(subject)),
             text: RefCell::new(text),
             pos: Cell::new(pos),
@@ -64,9 +64,9 @@ impl PyScanner {
     }
 
     /// The text of `subject` to search now. A buffer that can change and
-    /// has been changed since it was read, or that does not count its
-    /// changes, is read again, which takes as long as the buffer is. One
-    /// that holds what it held is the text kept; where it holds
+    /// has been changed since it was read, or that keeps no stamp of the
+    /// state it is in, is read again, which takes as long as the buffer
+    /// is. One that holds what it held is the text kept; where it holds
     /// something else, the places kept are those of the same characters
     /// in what it holds now.
     fn read(&self, i: &mut Interpreter, subject: &Value) -> Result<Rc<str>, Exception> {
@@ -74,14 +74,14 @@ impl PyScanner {
         if !self.live {
             return Ok(before);
         }
-        let changes = buffer_changes(subject);
-        if changes.is_some() && changes == self.changes.get() {
+        let stamp = buffer_stamp(subject);
+        if stamp.is_some() && stamp == self.stamp.get() {
             return Ok(before);
         }
         let Some(bytes) = bytes_like(i, subject)? else {
             return subject_of(i, &self.pattern, subject);
         };
-        self.changes.set(changes);
+        self.stamp.set(stamp);
         // The text has a character for each byte, so it is as long as
         // the bytes only where each character is one byte of it.
         let same = match before.len() == bytes.len() {
