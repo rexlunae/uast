@@ -163,11 +163,25 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
     found
 }
 
+/// The function `staticmethod(f)` or `classmethod(f)` was given, when
+/// `value` is what one of them made.
+fn decorated(value: &Value) -> Option<Value> {
+    let Value::Native(n) = value else {
+        return None;
+    };
+    let made = matches!(
+        n.fields.borrow().get_str(crate::library::builtins::DESCRIPTOR),
+        Some(Value::Str(kind)) if *kind == *n.name
+    );
+    made.then(|| n.held.clone()).flatten()
+}
+
 fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
     match value {
         Value::Method(m) => match name {
             "__self__" => Some(m.receiver.clone()),
-            "__func__" => Some(m.function.clone()),
+            // A class method's function, not what wraps it.
+            "__func__" => Some(decorated(&m.function).unwrap_or_else(|| m.function.clone())),
             // What the function was given, then what every function has.
             _ => match &m.function {
                 Value::Function(c) => c.fields.borrow().get_str(name),
@@ -303,6 +317,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             },
         },
         Value::Native(n) => match (&*n.name, name) {
+            (_, "__func__" | "__wrapped__") if decorated(value).is_some() => decorated(value),
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
             ("type", "__new__") => Some(crate::library::helpers::native(
                 "__new__",

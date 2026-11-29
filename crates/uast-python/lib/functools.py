@@ -51,6 +51,30 @@ class partial:
         shown += ['%s=%r' % (k, v) for k, v in self.keywords.items()]
         return 'functools.partial(%s)' % ', '.join(shown)
 
+    # Copied and pickled as CPython's: made again from the function, then
+    # given what it was made with, and the attributes the program gave it.
+    def __reduce__(self):
+        given = {k: v for k, v in self.__dict__.items()
+                 if k not in ('func', 'args', 'keywords')}
+        return (type(self), (self.func,),
+                (self.func, self.args, self.keywords, given or None))
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple):
+            raise TypeError("argument to __setstate__ must be a tuple")
+        if len(state) != 4:
+            raise TypeError("invalid partial state")
+        func, args, keywords, given = state
+        if (not callable(func) or not isinstance(args, tuple)
+                or (keywords is not None and not isinstance(keywords, dict))):
+            raise TypeError("invalid partial state")
+        self.func = func
+        self.args = tuple(args)
+        self.keywords = {} if keywords is None else dict(keywords)
+        if given is not None:
+            for k, v in given.items():
+                setattr(self, k, v)
+
 
 class partialmethod:
 

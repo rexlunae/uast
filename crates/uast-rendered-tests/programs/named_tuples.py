@@ -203,6 +203,125 @@ order.clear()
 say("order refused", lambda: copy.copy(B2(1)))
 say("order refused asked", lambda: list(order))
 
+# Arguments by name before protocol 4, made again through functools.partial
+# as CPython's pickler makes them.
+def make_h(cls, x):
+    return tuple.__new__(cls, (x,))
+H3 = namedtuple("H3", "x")
+H3.__new__ = make_h
+H3.__getnewargs_ex__ = lambda self: ((), {"x": self.x + 1})
+for proto in range(6):
+    say("names pickle %d" % proto, lambda: pickle.loads(pickle.dumps(H3(7), proto)))
+H4 = namedtuple("H4", "x")
+H4.__getnewargs_ex__ = lambda self: ((), {"x": self.x + 1})
+def refused_new(proto):
+    try:
+        pickle.dumps(H4(7), proto)
+    except pickle.PicklingError as e:
+        return str(e).split(">: ", 1)[1]
+for proto in (2, 3):
+    say("names default new %d" % proto, lambda: refused_new(proto))
+say("new names", lambda: (H4.__new__.__module__, H4.__new__.__qualname__, H4.__new__.__name__, H4.__new__.__doc__))
+say("docs", lambda: (H4.__doc__, namedtuple("E0", "").__doc__, namedtuple("E0", "").__new__.__doc__))
+import functools
+def f(a, b=0, **k):
+    return (a, b, k)
+part = functools.partial(f, 1, b=2)
+say("partial reduce", lambda: (lambda r: (r[0] is functools.partial, r[1][0] is f, r[2][0] is f, r[2][1:]))(part.__reduce__()))
+for proto in (0, 2):
+    say("partial pickle %d" % proto, lambda: (pickle.dumps(part, proto), pickle.loads(pickle.dumps(part, proto))()))
+say("partial copy", lambda: copy.copy(part)())
+
+# Tuples and dicts of classes deriving from them, taken for what they hold.
+class Args(tuple):
+    pass
+class Names(dict):
+    pass
+class Iter(tuple):
+    def __iter__(self):
+        return iter((99,))
+S1 = namedtuple("S1", "x")
+S1.__getnewargs_ex__ = lambda self: (Args((self.x + 1,)), {})
+say("args subclass", lambda: (copy.copy(S1(1)), S1(1).__reduce_ex__(2)[1][1:]))
+S2 = namedtuple("S2", "x")
+S2.__getnewargs_ex__ = lambda self: ((), Names(x=self.x + 1))
+say("names subclass", lambda: (copy.copy(S2(1)), type(S2(1).__reduce_ex__(2)[1][2]).__name__, pickle.loads(pickle.dumps(S2(1), 4))))
+S3 = namedtuple("S3", "x")
+S3.__getnewargs_ex__ = lambda self: Args(((self.x + 1,), {}))
+say("outer subclass", lambda: copy.copy(S3(1)))
+S4 = namedtuple("S4", "x")
+S4.__getnewargs__ = lambda self: Iter((self.x + 1,))
+say("getnewargs subclass", lambda: (copy.copy(S4(1)), pickle.loads(pickle.dumps(S4(1), 2)), [type(a).__name__ for a in S4(1).__reduce_ex__(2)[1]]))
+S5 = namedtuple("S5", "x")
+S5.__getnewargs_ex__ = lambda self: (Iter((self.x + 1,)), {})
+say("args own iter", lambda: (copy.copy(S5(1)), pickle.loads(pickle.dumps(S5(1), 4))))
+
+# What every type has, which none lets go of.
+M = namedtuple("M", "x")
+for name in ("__module__", "__doc__", "__name__", "__qualname__", "__bases__", "__dict__", "__mro__"):
+    say("delete " + name, lambda: delattr(M, name))
+say("delete then pickle", lambda: pickle.loads(pickle.dumps(M(1), 4)))
+class Plain:
+    pass
+say("delete class module", lambda: delattr(Plain, "__module__"))
+
+# A type whose `__new__` the program deleted or replaced, or that it gave
+# an `__init__`: a call of it runs them as CPython's does.
+D = namedtuple("D", "x")
+del D.__new__
+say("new deleted", lambda: (D([9]), D([9]).x, type(D([9])).__name__))
+say("new deleted names", lambda: D(x=1))
+say("new deleted more", lambda: D(1, 2))
+say("new deleted copy", lambda: copy.copy(D([9])))
+say("new deleted make", lambda: (D._make([4]), D([9])._replace(x=3)))
+E = namedtuple("E", "x")
+E.__new__ = lambda cls, *a, **k: tuple.__new__(cls, (42,))
+say("new replaced", lambda: (E(1), E._make([1])))
+inits = []
+F = namedtuple("F", "x")
+F.__init__ = lambda self, *a, **k: inits.append((a, k))
+say("init", lambda: (F(3), F(x=4), inits))
+F.__init__ = lambda self, *a: 5
+say("init returns", lambda: F(3))
+F.__init__ = lambda self, *a, **k: inits.append(k)
+del F.__new__
+say("init names without new", lambda: (F([3], flag=1), inits[-1]))
+
+# Classes deriving from a named tuple type read its members as they are
+# now, whether it changed before they were made or after.
+B = namedtuple("B", "x y")
+class Sub(B):
+    pass
+del B.x
+say("derived deleted", lambda: Sub(1, 2).x)
+class Sub2(B):
+    pass
+say("derived later deleted", lambda: Sub2(1, 2).x)
+B.z = 5
+say("derived set", lambda: Sub(1, 2).z)
+B.y = property(lambda self: "y!")
+say("derived replaced", lambda: (Sub(1, 2).y, Sub(1, 2)[1]))
+L1 = namedtuple("L1", "x y")
+del L1.y
+L1.w = 3
+L1.x = property(lambda self: "x!")
+class SubL(L1):
+    pass
+say("derived after changes", lambda: (SubL(1, 2).x, SubL(1, 2).w, hasattr(SubL(1, 2), "y"), SubL(1, 2)))
+NewBase = namedtuple("NewBase", "x")
+NewBase.__new__ = lambda cls, *a: tuple.__new__(cls, (len(a),))
+class Sub3(NewBase):
+    pass
+say("derived new", lambda: Sub3(7, 8, 9))
+
+# A class method's function is the one it was given.
+def cm(cls, n):
+    return (cls.__name__, n)
+N2 = namedtuple("N2", "x")
+N2.cm = classmethod(cm)
+say("class method function", lambda: (N2(1).cm.__func__ is cm, N2.cm.__func__ is cm, N2(1).cm.__self__ is N2))
+say("decorated function", lambda: (classmethod(cm).__func__ is cm, classmethod(cm).__wrapped__ is cm, staticmethod(cm).__func__ is cm))
+
 # A pickle names the type, which must be what loading the pickle finds.
 Point = namedtuple("Point", "x y")
 old = Point(1, 2)

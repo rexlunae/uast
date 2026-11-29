@@ -4,13 +4,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use uast_core::{AttributeValue, PickleNode};
-use uast_eval::{Arguments, Exception, Interpreter, Value};
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
 use crate::library::builtins::{WRAPPED, type_of};
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
+use crate::library::helpers::{Outcome, fail};
+use crate::library::match_builtins::unwrapped;
 use crate::library::named_tuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::pickle_module::pickle_member;
@@ -374,12 +376,26 @@ impl PickleLowering {
                 self.graph.push_child(v, rest);
                 v
             }
+            // Before protocol 4 there is no NEWOBJ_EX: as CPython's pickler
+            // does, the object is made again by calling
+            // `functools.partial(cls.__new__, cls, *args, **kwargs)`.
+            Some("__newobj_ex__") if arguments.len() == 3 && self.protocol < 4 => {
+                let made = partial_new(i, arguments)?;
+                let v = self.object(identity, PickleNode::Call);
+                let callable = self.lower(i, &made)?;
+                let args = self.lower(i, &Value::tuple(Vec::new()))?;
+                self.graph.push_child(v, callable);
+                self.graph.push_child(v, args);
+                v
+            }
             Some("__newobj_ex__") if arguments.len() == 3 => {
                 let v = self.object(identity, PickleNode::New);
                 let class = self.lower(i, &arguments[0])?;
-                let positional = Value::tuple(i.elements(&arguments[1])?);
+                // What a tuple of a class deriving from tuple holds, not
+                // what its own `__iter__` gives.
+                let positional = Value::tuple(i.elements(&unwrapped(&arguments[1]))?);
                 let positional = self.lower(i, &positional)?;
-                let keywords = self.lower(i, &arguments[2])?;
+                let keywords = self.lower(i, &unwrapped(&arguments[2]))?;
                 let keywords = self.graph.holding(PickleNode::Keywords, vec![keywords]);
                 self.graph.push_child(v, class);
                 self.graph.push_child(v, positional);
@@ -470,6 +486,33 @@ fn plain_object(value: &Value) -> Option<Value> {
         return None;
     }
     Some(Value::Class(class.clone()))
+}
+
+/// `functools.partial(cls.__new__, cls, *args, **kwargs)` of the
+/// arguments `(cls, args, kwargs)` that `copyreg.__newobj_ex__` is given.
+fn partial_new(i: &mut Interpreter, arguments: &[Value]) -> Outcome {
+    let functools = i.import("functools")?;
+    let partial = i.member(&functools, "partial")?;
+    let class = arguments[0].clone();
+    let new = i.member(&class, "__new__")?;
+    let mut positional = vec![new, class];
+    positional.extend(i.elements(&unwrapped(&arguments[1]))?);
+    let mut keywords = Vec::new();
+    if let Value::Map(given) = unwrapped(&arguments[2]) {
+        for (key, value) in given.borrow().iter() {
+            let Value::Str(key) = key else {
+                return Err(fail(i, ErrorKind::Type, "keywords must be strings"));
+            };
+            keywords.push((key.clone(), value.clone()));
+        }
+    }
+    i.call(
+        &partial,
+        Arguments {
+            positional,
+            keywords,
+        },
+    )
 }
 
 /// A `pickle.PicklingError` saying `message`.

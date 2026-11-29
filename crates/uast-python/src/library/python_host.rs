@@ -801,6 +801,10 @@ impl Host for PythonHost {
         self.named.forget_types(functions);
     }
 
+    fn native_member_set(&mut self, native: &Rc<uast_eval::Native>, name: &str, value: &Value) {
+        crate::library::named_tuples::changed(native, name, Some(value));
+    }
+
     fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
         match receiver {
             Value::Tuple(tuple) => self.named.kind(tuple).map(Value::Native),

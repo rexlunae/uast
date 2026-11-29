@@ -816,10 +816,16 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     }
                 }
                 Value::Class(class) => {
+                    if let Some(refused) = kept_by_every_type(i, &class.name, &name) {
+                        return Err(refused);
+                    }
                     class.members.borrow_mut().remove(&n).ok();
                 }
                 // A named tuple type is a class of the program's.
                 Value::Native(native) if crate::library::named_tuples::is_type(native) => {
+                    if let Some(refused) = kept_by_every_type(i, &native.name, &name) {
+                        return Err(refused);
+                    }
                     if native
                         .fields
                         .borrow_mut()
@@ -832,6 +838,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                             format!("type object '{}' has no attribute '{name}'", native.name);
                         return Err(fail(i, ErrorKind::Attribute, message));
                     }
+                    crate::library::named_tuples::changed(native, &name, None);
                 }
                 Value::Map(map) => {
                     map.borrow_mut().remove(&n).ok();
@@ -1667,9 +1674,22 @@ fn new_of_type(
         Value::Native(native)
             if &**of == "tuple" && crate::library::named_tuples::shape_of(native).is_some() =>
         {
-            let items = match given.positional.first() {
-                Some(items) => i.elements(items)?,
-                None => Vec::new(),
+            // Names are refused unless the type has an `__init__` of its
+            // own to take them, as CPython's tuple refuses them.
+            if !given.keywords.is_empty() && !native.fields.borrow().has_str("__init__") {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "tuple() takes no keyword arguments",
+                ));
+            }
+            let items = match given.positional.as_slice() {
+                [] => Vec::new(),
+                [items] => i.elements(items)?,
+                more => {
+                    let message = format!("tuple expected at most 1 argument, got {}", more.len());
+                    return Err(fail(i, ErrorKind::Type, message));
+                }
             };
             return crate::library::named_tuple_types::of_class(i, &class, items);
         }
@@ -2504,7 +2524,7 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
 
 /// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
 /// so that a native function that merely has that name is neither.
-const DESCRIPTOR: &str = "$descriptor";
+pub(crate) const DESCRIPTOR: &str = "$descriptor";
 
 fn descriptor(made: Value, kind: &str) -> Value {
     if let Value::Native(n) = &made {
@@ -2513,6 +2533,22 @@ fn descriptor(made: Value, kind: &str) -> Value {
             .insert_str(DESCRIPTOR, Value::str(kind));
     }
     made
+}
+
+/// CPython's refusal to delete `name` from the type called `kind`, when
+/// `name` is one of what every type has rather than holds.
+fn kept_by_every_type(i: &mut Interpreter, kind: &str, name: &str) -> Option<Exception> {
+    match name {
+        "__module__" | "__doc__" | "__name__" | "__qualname__" | "__bases__" => {
+            let message = format!("cannot delete '{name}' attribute of immutable type '{kind}'");
+            Some(fail(i, ErrorKind::Type, message))
+        }
+        "__dict__" | "__mro__" => {
+            let message = format!("attribute '{name}' of 'type' objects is not writable");
+            Some(fail(i, ErrorKind::Attribute, message))
+        }
+        _ => None,
+    }
 }
 
 /// Raises a built-in exception by name.

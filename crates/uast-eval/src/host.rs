@@ -109,6 +109,19 @@ pub trait Host: Any {
         None
     }
 
+    /// Told that the program set the member `name` of the host function
+    /// `native` to `value`, once it is set, so that what the host made
+    /// from the function keeps in step with it (the class a Python named
+    /// tuple type stands for as a base).
+    fn native_member_set(
+        &mut self,
+        native: &std::rc::Rc<crate::Native>,
+        name: &str,
+        value: &Value,
+    ) {
+        let _ = (native, name, value);
+    }
+
     /// The object a host proxy reads descriptors through (Python's
     /// `super` proxy), or a host value itself when the member `name` it
     /// gave is one its type has rather than one it holds (a Python named

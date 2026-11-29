@@ -88,6 +88,11 @@ def _same_global(obj, module, name):
     """Refuses `obj` as the global `name` of `module` unless that is what
     loading it would find, as CPython's pickler does."""
     try:
+        __import__(module)
+    except ImportError:
+        raise PicklingError("Can't pickle %r: import of module %r failed"
+                            % (obj, module)) from None
+    try:
         found = _find(module, name)
     except (ImportError, KeyError, AttributeError):
         raise PicklingError("Can't pickle %r: attribute lookup %s on %s failed"

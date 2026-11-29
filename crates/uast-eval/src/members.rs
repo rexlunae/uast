@@ -340,9 +340,10 @@ impl Interpreter {
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
             Value::Native(native) => {
-                native.fields.borrow_mut().insert_str(name, value);
+                native.fields.borrow_mut().insert_str(name, value.clone());
                 // Watched once it holds something, for cycles through it.
                 self.track(target);
+                self.host().native_member_set(native, name, &value);
             }
             other => match self.host().set_member(other, name, &value) {
                 Some(Ok(())) => {}

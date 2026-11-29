@@ -114,6 +114,51 @@ order 0 ['state']
 order ex (O2(x=1), ['args_ex', 'state'])
 order refused TypeError __getnewargs__ should return a tuple, not 'int'
 order refused asked []
+names pickle 0 H3(x=7)
+names pickle 1 H3(x=7)
+names pickle 2 H3(x=8)
+names pickle 3 H3(x=8)
+names pickle 4 H3(x=8)
+names pickle 5 H3(x=8)
+names default new 2 "import of module 'namedtuple_H4' failed"
+names default new 3 "import of module 'namedtuple_H4' failed"
+new names ('namedtuple_H4', 'H4.__new__', '__new__', 'Create new instance of H4(x,)')
+docs ('H4(x,)', 'E0()', 'Create new instance of E0()')
+partial reduce (True, True, True, ((1,), {'b': 2}, None))
+partial pickle 0 (b'cfunctools\npartial\np0\n(c__main__\nf\np1\ntp2\nRp3\n(g1\n(I1\ntp4\n(dp5\nVb\np6\nI2\nsNtp7\nb.', (1, 2, {}))
+partial pickle 2 (b'\x80\x02cfunctools\npartial\nq\x00c__main__\nf\nq\x01\x85q\x02Rq\x03(h\x01K\x01\x85q\x04}q\x05X\x01\x00\x00\x00bq\x06K\x02sNtq\x07b.', (1, 2, {}))
+partial copy (1, 2, {})
+args subclass (S1(x=2), (2,))
+names subclass (S2(x=2), 'Names', S2(x=2))
+outer subclass S3(x=2)
+getnewargs subclass (S4(x=2), S4(x=2), ['type', 'int'])
+args own iter (S5(x=2), S5(x=2))
+delete __module__ TypeError cannot delete '__module__' attribute of immutable type 'M'
+delete __doc__ TypeError cannot delete '__doc__' attribute of immutable type 'M'
+delete __name__ TypeError cannot delete '__name__' attribute of immutable type 'M'
+delete __qualname__ TypeError cannot delete '__qualname__' attribute of immutable type 'M'
+delete __bases__ TypeError cannot delete '__bases__' attribute of immutable type 'M'
+delete __dict__ AttributeError attribute '__dict__' of 'type' objects is not writable
+delete __mro__ AttributeError attribute '__mro__' of 'type' objects is not writable
+delete then pickle M(x=1)
+delete class module TypeError cannot delete '__module__' attribute of immutable type 'Plain'
+new deleted (D(x=9), 9, 'D')
+new deleted names TypeError tuple() takes no keyword arguments
+new deleted more TypeError tuple expected at most 1 argument, got 2
+new deleted copy TypeError 'int' object is not iterable
+new deleted make (D(x=4), D(x=3))
+new replaced (E(x=42), E(x=1))
+init (F(x=3), F(x=4), [((3,), {}), ((), {'x': 4})])
+init returns TypeError __init__() should return None, not 'int'
+init names without new (F(x=3), {'flag': 1})
+derived deleted AttributeError 'Sub' object has no attribute 'x'
+derived later deleted AttributeError 'Sub2' object has no attribute 'x'
+derived set 5
+derived replaced ('y!', 2)
+derived after changes ('x!', 3, False, SubL(x=1, y=2))
+derived new Sub3(x=3)
+class method function (True, True, True)
+decorated function (True, True, True)
 rebound 0 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
 rebound 2 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
 rebound 4 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point

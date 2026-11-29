@@ -7,6 +7,7 @@
 
 use crate::library::format::py_repr;
 use crate::library::helpers::{Outcome, fail, method};
+use crate::library::match_builtins::unwrapped;
 use crate::library::named_tuple_arguments::Signature;
 use crate::library::named_tuple_shape::Shape;
 use crate::library::named_tuples::{make, shape_of};
@@ -241,26 +242,28 @@ fn reduce(i: &mut Interpreter, which: Reduction, tuple: &Value, a: Arguments) ->
         let state = state_of(i, &kind, tuple)?;
         return reconstructed(i, kind, values, state);
     }
+    // A tuple or dict of a class deriving from one is taken for what it
+    // holds, and kept as it is where CPython keeps it.
     if own(&kind, "__getnewargs_ex__") {
         let (arguments, keywords) = new_arguments_ex(i, tuple)?;
         let state = state_of(i, &kind, tuple)?;
-        if matches!(&keywords, Value::Map(m) if !m.borrow().is_empty()) {
+        if matches!(unwrapped(&keywords), Value::Map(m) if !m.borrow().is_empty()) {
             return reduced_ex(i, kind, arguments, keywords, state);
         }
-        let Value::Tuple(arguments) = arguments else {
+        let Value::Tuple(arguments) = unwrapped(&arguments) else {
             unreachable!("checked to be a tuple")
         };
         return reduced(i, kind, arguments.to_vec(), state);
     }
     let getnewargs = i.member(tuple, "__getnewargs__")?;
     let arguments = i.call(&getnewargs, Arguments::default())?;
-    let Value::Tuple(arguments) = arguments else {
+    let Value::Tuple(held) = unwrapped(&arguments) else {
         let got = crate::library::sys_module::class_name(i, &arguments);
         let message = format!("__getnewargs__ should return a tuple, not '{got}'");
         return Err(fail(i, ErrorKind::Type, message));
     };
     let state = state_of(i, &kind, tuple)?;
-    reduced(i, kind, arguments.to_vec(), state)
+    reduced(i, kind, held.to_vec(), state)
 }
 
 /// The state a reduction of `tuple` carries: what a `__getstate__` of its
@@ -279,7 +282,7 @@ fn new_arguments_ex(i: &mut Interpreter, tuple: &Value) -> Result<(Value, Value)
     let getnewargs = i.member(tuple, "__getnewargs_ex__")?;
     let given = i.call(&getnewargs, Arguments::default())?;
     let kind_of = |i: &mut Interpreter, v: &Value| crate::library::sys_module::class_name(i, v);
-    let Value::Tuple(parts) = &given else {
+    let Value::Tuple(parts) = unwrapped(&given) else {
         let got = kind_of(i, &given);
         let message = format!("__getnewargs_ex__ should return a tuple, not '{got}'");
         return Err(fail(i, ErrorKind::Type, message));
@@ -291,14 +294,14 @@ fn new_arguments_ex(i: &mut Interpreter, tuple: &Value) -> Result<(Value, Value)
         );
         return Err(fail(i, ErrorKind::Value, message));
     };
-    if !matches!(arguments, Value::Tuple(_)) {
+    if !matches!(unwrapped(arguments), Value::Tuple(_)) {
         let got = kind_of(i, arguments);
         let message = format!(
             "first item of the tuple returned by __getnewargs_ex__ must be a tuple, not '{got}'"
         );
         return Err(fail(i, ErrorKind::Type, message));
     }
-    if !matches!(keywords, Value::Map(m) if m.borrow().is_data()) {
+    if !matches!(unwrapped(keywords), Value::Map(m) if m.borrow().is_data()) {
         let got = kind_of(i, keywords);
         let message = format!(
             "second item of the tuple returned by __getnewargs_ex__ must be a dict, not '{got}'"

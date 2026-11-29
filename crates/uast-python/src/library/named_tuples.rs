@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
-use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Native, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Native, Value};
 
 /// The function that made a named tuple's kind, for `namedtuple`'s.
 type Factory = Option<Rc<Native>>;
@@ -278,17 +278,48 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
     // sees them.
     let defaults = Value::tuple(defaults);
     let shaped = shape.clone();
-    let factory = Native::holding(&typename, defaults.clone(), move |i, defaults, a| {
-        let signature = Signature {
-            of: &shape.name,
-            function: "__new__",
-            taken: 1,
-            names: &shape.fields,
-            defaults: held(defaults),
-        };
-        let items = signature.bind(i, a)?;
+    let factory = Native::holding(&typename, defaults.clone(), move |i, defaults, mut a| {
         let factory = known.borrow().as_ref().and_then(Weak::upgrade);
-        make(i, items, shape.clone(), factory)
+        // A call of the type runs its `__new__` and then its `__init__`
+        // as CPython's does: what the program gave it in place of what it
+        // was made with, or tuple's when it deleted its own.
+        let (new, init) = match &factory {
+            Some(kind) => (
+                constructor(i, kind)?,
+                kind.fields.borrow().get_str("__init__"),
+            ),
+            None => (None, None),
+        };
+        let given = init.as_ref().map(|_| a.clone());
+        let made = match (new, &factory) {
+            (Some(new), Some(kind)) => {
+                a.positional.insert(0, Value::Native(kind.clone()));
+                i.call(&new, a)?
+            }
+            _ => {
+                let signature = Signature {
+                    of: &shape.name,
+                    function: "__new__",
+                    taken: 1,
+                    names: &shape.fields,
+                    defaults: held(defaults),
+                };
+                let items = signature.bind(i, a)?;
+                make(i, items, shape.clone(), factory.clone())?
+            }
+        };
+        if let (Some(given), Some(kind)) = (given, &factory)
+            && factory_of(i, &made).is_some_and(|f| Rc::ptr_eq(&f, kind))
+        {
+            let init = i.member(&made, "__init__")?;
+            let returned = i.call(&init, given)?;
+            if !matches!(returned, Value::None) {
+                let got = crate::library::sys_module::class_name(i, &returned);
+                let message = format!("__init__() should return None, not '{got}'");
+                return Err(fail(i, ErrorKind::Type, message));
+            }
+        }
+        Ok(made)
     });
     if let Value::Native(n) = &factory {
         itself.replace(Some(Rc::downgrade(n)));
@@ -301,8 +332,10 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         members.insert_str("__match_args__", field_values.clone());
         members.insert_str("__slots__", Value::tuple(vec![]));
         let listed: Vec<&str> = shaped.fields.iter().map(|field| &**field).collect();
-        let doc = format!("{typename}({})", listed.join(", "));
-        members.insert_str("__doc__", Value::str(doc));
+        // As CPython writes the arguments: one alone is followed by a comma.
+        let comma = if listed.len() == 1 { "," } else { "" };
+        let doc = format!("{typename}({}{comma})", listed.join(", "));
+        members.insert_str("__doc__", Value::str(&doc));
         members.insert_str("__module__", module);
         let properties: Vec<Value> = (0..shaped.fields.len())
             .map(crate::library::named_tuple_types::field)
@@ -347,6 +380,9 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                         ]),
                     )?;
                     if let Some(factory) = factory {
+                        if let Value::Class(base) = &class {
+                            caught_up(&factory, base);
+                        }
                         factory.fields.borrow_mut().insert_str(BASE, class.clone());
                     }
                     Ok(Value::tuple(vec![class]))
@@ -354,13 +390,22 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             ),
         );
         // Its `__new__` needs the names and the defaults, not the type:
-        // the class it makes a tuple of is the one it is given.
-        members.insert_str(
-            "__new__",
-            Native::holding("__new__", defaults, move |i, defaults, a| {
-                crate::library::named_tuple_types::new(i, &shaped, held(defaults), a)
-            }),
-        );
+        // the class it makes a tuple of is the one it is given. It is
+        // named as CPython names it, in the module CPython makes it in.
+        let new = Native::holding("__new__", defaults, move |i, defaults, a| {
+            crate::library::named_tuple_types::new(i, &shaped, held(defaults), a)
+        });
+        if let Value::Native(new) = &new {
+            let mut names = new.fields.borrow_mut();
+            names.insert_str("__module__", Value::str(format!("namedtuple_{typename}")));
+            names.insert_str("__qualname__", Value::str(format!("{typename}.__new__")));
+            names.insert_str(
+                "__doc__",
+                Value::str(format!("Create new instance of {doc}")),
+            );
+        }
+        members.insert_str("__new__", new.clone());
+        members.insert_str(NEW, new);
     }
     Ok(factory)
 }
@@ -478,6 +523,90 @@ const MADE: &str = "$namedtuple";
 /// Where a named tuple type keeps the properties of its fields it was
 /// made with, by place.
 const FIELDS: &str = "$fields";
+
+/// Where a named tuple type keeps the `__new__` it was made with.
+const NEW: &str = "$new";
+
+/// What the named tuple type `kind` is made to run in place of the
+/// `__new__` it was made with: what the program gave it, or tuple's when
+/// it deleted its own. None while it has its own.
+fn constructor(i: &mut Interpreter, kind: &Native) -> Result<Option<Value>, Exception> {
+    let (now, made) = {
+        let fields = kind.fields.borrow();
+        (fields.get_str("__new__"), fields.get_str(NEW))
+    };
+    match (now, made) {
+        (Some(now), Some(made)) if now.same(&made) => Ok(None),
+        (Some(now), _) => Ok(Some(now)),
+        (None, _) => {
+            let Some(tuple) = crate::library::named_tuple_types::own_tuple(i) else {
+                return Err(fail(i, ErrorKind::Type, "tuple is not known"));
+            };
+            i.member(&tuple, "__new__").map(Some)
+        }
+    }
+}
+
+/// Tells the class the named tuple type `kind` stands for as a base, when
+/// it has made one, of the member `name` the program set on the type to
+/// `value`, or deleted (`None`): classes deriving from the type read its
+/// members as they are now, as CPython's do.
+pub(crate) fn changed(kind: &Native, name: &str, value: Option<&Value>) {
+    if name.starts_with('$') || name == "__mro_entries__" {
+        return;
+    }
+    let base = kind.fields.try_borrow().ok().and_then(|f| f.get_str(BASE));
+    let Some(Value::Class(base)) = base else {
+        return;
+    };
+    let mut members = base.members.borrow_mut();
+    match value {
+        Some(value) => members.insert_str(name, value.clone()),
+        None => {
+            members.remove(&Value::str(name)).ok();
+        }
+    }
+}
+
+/// Makes `base`, the class the named tuple type `kind` first stands for as
+/// a base, what the type is now: what the program deleted from the type
+/// the class does not have, and what it set on it the class has.
+fn caught_up(kind: &Native, base: &Class) {
+    let made: Vec<Rc<str>> = shape_of(kind)
+        .map(|s| s.fields.to_vec())
+        .unwrap_or_default();
+    let fields = kind.fields.borrow();
+    let mut members = base.members.borrow_mut();
+    let given = [
+        "_fields",
+        "_field_defaults",
+        "__slots__",
+        "__match_args__",
+        "__doc__",
+        "__new__",
+    ];
+    for name in made.iter().map(|f| &**f).chain(given) {
+        if !fields.has_str(name) {
+            members.remove(&Value::str(name)).ok();
+        }
+    }
+    for (key, value) in fields.iter() {
+        let Value::Str(name) = key else {
+            continue;
+        };
+        if name.starts_with('$') || &**name == "__mro_entries__" {
+            continue;
+        }
+        // The class has its own of what the type was made with.
+        let unchanged = match made.iter().position(|f| f == name) {
+            Some(at) => made_field(kind, name, at),
+            None => &**name == "__new__" && fields.get_str(NEW).is_some_and(|m| m.same(value)),
+        };
+        if !unchanged {
+            members.insert_str(name, value.clone());
+        }
+    }
+}
 
 /// The names of the tuples the named tuple type `n` makes.
 pub(crate) fn shape_of(n: &Native) -> Option<Rc<Shape>> {
