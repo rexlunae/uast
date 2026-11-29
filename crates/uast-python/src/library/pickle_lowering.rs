@@ -390,12 +390,11 @@ impl PickleLowering {
             }
             Some("__newobj_ex__") if arguments.len() == 3 => {
                 let v = self.object(identity, PickleNode::New);
+                // The arguments as they were given, of a class deriving
+                // from tuple or dict too, saved as that class saves them.
                 let class = self.lower(i, &arguments[0])?;
-                // What a tuple of a class deriving from tuple holds, not
-                // what its own `__iter__` gives.
-                let positional = Value::tuple(i.elements(&unwrapped(&arguments[1]))?);
-                let positional = self.lower(i, &positional)?;
-                let keywords = self.lower(i, &unwrapped(&arguments[2]))?;
+                let positional = self.lower(i, &arguments[1])?;
+                let keywords = self.lower(i, &arguments[2])?;
                 let keywords = self.graph.holding(PickleNode::Keywords, vec![keywords]);
                 self.graph.push_child(v, class);
                 self.graph.push_child(v, positional);

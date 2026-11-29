@@ -128,11 +128,23 @@ partial reduce (True, True, True, ((1,), {'b': 2}, None))
 partial pickle 0 (b'cfunctools\npartial\np0\n(c__main__\nf\np1\ntp2\nRp3\n(g1\n(I1\ntp4\n(dp5\nVb\np6\nI2\nsNtp7\nb.', (1, 2, {}))
 partial pickle 2 (b'\x80\x02cfunctools\npartial\nq\x00c__main__\nf\nq\x01\x85q\x02Rq\x03(h\x01K\x01\x85q\x04}q\x05X\x01\x00\x00\x00bq\x06K\x02sNtq\x07b.', (1, 2, {}))
 partial copy (1, 2, {})
+names func self 0 T2(func=1, self=2)
+names func self 1 T2(func=1, self=2)
+names func self 2 T2(func=2, self=3)
+names func self 3 T2(func=2, self=3)
+names func self 4 T2(func=2, self=3)
+names func self 5 T2(func=2, self=3)
+partial names (((), {'func': 1, 'self': 2}), ((), {'func': 1, 'self': 2}))
 args subclass (S1(x=2), (2,))
 names subclass (S2(x=2), 'Names', S2(x=2))
 outer subclass S3(x=2)
 getnewargs subclass (S4(x=2), S4(x=2), ['type', 'int'])
 args own iter (S5(x=2), S5(x=2))
+names reduced 4 S6(x=42)
+names reduced 5 S6(x=42)
+names reduced copy S6(x=2)
+args reduced TypeError S7.__new__() got multiple values for argument 'x'
+names subclass bytes b'\x80\x04\x95,\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x02S2\x94\x93\x94)h\x00\x8c\x05Names\x94\x93\x94)\x81\x94\x8c\x01x\x94K\x02s\x92\x94.'
 delete __module__ TypeError cannot delete '__module__' attribute of immutable type 'M'
 delete __doc__ TypeError cannot delete '__doc__' attribute of immutable type 'M'
 delete __name__ TypeError cannot delete '__name__' attribute of immutable type 'M'

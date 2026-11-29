@@ -9,6 +9,7 @@ use uast_pickle::Batch;
 
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::load_hooks::LoadHooks;
+use crate::library::match_builtins::unwrapped;
 use crate::library::pickle_lowering::pickle_error;
 
 /// The values a pickle tree holds, made in the order the unpickler would
@@ -229,15 +230,19 @@ impl<'t> PickleRaising<'t> {
                         .children
                         .first()
                         .ok_or_else(|| unpickling(i, "Keywords without a dict"))?;
+                    // A dict of a class deriving from dict gives what it
+                    // holds, as CPython's NEWOBJ_EX takes it.
                     let dict = self.value(i, dict)?;
-                    keywords = keyword_arguments(i, &dict)?;
+                    keywords = keyword_arguments(i, &unwrapped(&dict))?;
                     fills = &rest[1..];
                 }
                 if let Some(value) = self.made.get(&id) {
                     // Made while its arguments were.
                     return Ok(value.clone());
                 }
-                let Value::Tuple(arguments) = &args else {
+                // A tuple of a class deriving from tuple gives what it
+                // holds, as CPython's calls take it.
+                let Value::Tuple(arguments) = &unwrapped(&args) else {
                     return Err(unpickling(i, "the arguments of a call are not a tuple"));
                 };
                 let value = match kind {

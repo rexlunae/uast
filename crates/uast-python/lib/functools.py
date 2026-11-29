@@ -32,7 +32,13 @@ def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
 
 class partial:
 
-    def __init__(self, func, *args, **keywords):
+    # The partial itself and the function are taken by place only, so that
+    # any name (`func`, `self`) can be given to the function, as CPython's
+    # partial takes them.
+    def __init__(*given, **keywords):
+        if len(given) < 2:
+            raise TypeError("type 'partial' takes at least one argument")
+        self, func, args = given[0], given[1], given[2:]
         if isinstance(func, partial):
             args = func.args + args
             keywords = dict(func.keywords, **keywords)
@@ -41,7 +47,8 @@ class partial:
         self.args = args
         self.keywords = keywords
 
-    def __call__(self, *args, **keywords):
+    def __call__(*given, **keywords):
+        self, args = given[0], given[1:]
         merged = dict(self.keywords)
         merged.update(keywords)
         return self.func(*self.args, *args, **merged)
@@ -78,7 +85,10 @@ class partial:
 
 class partialmethod:
 
-    def __init__(self, func, *args, **keywords):
+    def __init__(*given, **keywords):
+        if len(given) < 2:
+            raise TypeError("partialmethod.__init__() missing 1 required positional argument: 'func'")
+        self, func, args = given[0], given[1], given[2:]
         self.func = func
         self.args = args
         self.keywords = keywords

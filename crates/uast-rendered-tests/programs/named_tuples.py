@@ -231,6 +231,17 @@ say("partial reduce", lambda: (lambda r: (r[0] is functools.partial, r[1][0] is 
 for proto in (0, 2):
     say("partial pickle %d" % proto, lambda: (pickle.dumps(part, proto), pickle.loads(pickle.dumps(part, proto))()))
 say("partial copy", lambda: copy.copy(part)())
+# Any name is the function's, `func` and `self` too.
+def made_of(cls, func=0, self=0):
+    return tuple.__new__(cls, (func, self))
+T2 = namedtuple("T2", "func self")
+T2.__new__ = made_of
+T2.__getnewargs_ex__ = lambda self: ((), {"func": self.func + 1, "self": self.self + 1})
+for proto in range(6):
+    say("names func self %d" % proto, lambda: pickle.loads(pickle.dumps(T2(1, 2), proto)))
+def given(*a, **k):
+    return (a, k)
+say("partial names", lambda: (functools.partial(given, func=1, self=2)(), functools.partial(given)(func=1, self=2)))
 
 # Tuples and dicts of classes deriving from them, taken for what they hold.
 class Args(tuple):
@@ -255,6 +266,23 @@ say("getnewargs subclass", lambda: (copy.copy(S4(1)), pickle.loads(pickle.dumps(
 S5 = namedtuple("S5", "x")
 S5.__getnewargs_ex__ = lambda self: (Iter((self.x + 1,)), {})
 say("args own iter", lambda: (copy.copy(S5(1)), pickle.loads(pickle.dumps(S5(1), 4))))
+# From protocol 4 on, the arguments are pickled as they were given, as
+# their classes pickle them.
+class Reduced(dict):
+    def __reduce__(self):
+        return (dict, ({"x": 42},))
+S6 = namedtuple("S6", "x")
+S6.__getnewargs_ex__ = lambda self: ((), Reduced(x=self.x + 1))
+for proto in (4, 5):
+    say("names reduced %d" % proto, lambda: pickle.loads(pickle.dumps(S6(1), proto)))
+say("names reduced copy", lambda: copy.copy(S6(1)))
+class ReducedArgs(tuple):
+    def __reduce__(self):
+        return (tuple, ((50,),))
+S7 = namedtuple("S7", "x")
+S7.__getnewargs_ex__ = lambda self: (ReducedArgs(()), {"x": self.x + 1})
+say("args reduced", lambda: pickle.loads(pickle.dumps(S7(1), 4)))
+say("names subclass bytes", lambda: pickle.dumps(S2(1), 4))
 
 # What every type has, which none lets go of.
 M = namedtuple("M", "x")
