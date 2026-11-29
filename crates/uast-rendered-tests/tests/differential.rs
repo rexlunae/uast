@@ -285,6 +285,17 @@ fn a_bytearray_is_made_changed_and_compared_as_cpythons_is() {
 }
 
 #[test]
+fn an_array_is_made_copied_pickled_and_combined_as_cpythons_is() {
+    // Set up by `__new__`, so a class deriving from array need not ask
+    // for it, and with its items where no attribute of such a class
+    // reaches; read-only type code and item size; copies, slices, sums
+    // and products plain arrays; pickled in machine formats and made
+    // again from them; searched while a copy changes; and the operators
+    // and what each refuses.
+    assert_eq!(prints_as_python("arrays.py", &[]), []);
+}
+
+#[test]
 fn operands_are_asked_in_pythons_order() {
     // Which of two objects an operator asks first: the right one when
     // its class derives from the left one's and says its side anew (or,

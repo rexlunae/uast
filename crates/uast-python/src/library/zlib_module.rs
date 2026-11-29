@@ -3,9 +3,10 @@
 //! `zlib`. Its errors are raised as `ValueError`; `zlib.py` makes them
 //! `zlib.error`.
 
+use crate::library::array_code::ArrayCode;
 use crate::library::buffer_state::BufferState;
 use crate::library::bytes_methods::bytes_required;
-use crate::library::helpers::{Outcome, arg, fail, integer, native, opt};
+use crate::library::helpers::{Outcome, arg, fail, integer, native, opt, text};
 use crate::library::modules::module_of;
 use std::rc::Rc;
 use stdpython::PyException;
@@ -119,6 +120,48 @@ pub(crate) fn module() -> Map {
                         _ => None,
                     }
                     .ok_or_else(|| not_a_buffer(i, &buffer))
+                }),
+            ),
+            // An array's type code, kept where the program does not
+            // reach: `None` before its class gave it one.
+            (
+                "code",
+                native("code", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    match &buffer {
+                        Value::Object(object) => BufferState::code(object),
+                        _ => None,
+                    }
+                    .map(|code| code.map_or(Value::None, |c| Value::str(c.letter())))
+                    .ok_or_else(|| not_a_buffer(i, &buffer))
+                }),
+            ),
+            (
+                "set_code",
+                native("set_code", |i, a| {
+                    let buffer = arg(i, &a, 0, "buffer")?;
+                    let given = arg(i, &a, 1, "code")?;
+                    // A `str` or an object of a class deriving from it.
+                    let code = text(i, &given)
+                        .ok()
+                        .and_then(|letter| ArrayCode::from_letter(&letter));
+                    let Some(code) = code else {
+                        let named = match &given {
+                            Value::Str(text) => format!("{:?}", &**text),
+                            other => format!("a {}", other.kind_name()),
+                        };
+                        return Err(fail(
+                            i,
+                            ErrorKind::Value,
+                            format!("{named} is no type code of an array"),
+                        ));
+                    };
+                    match &buffer {
+                        Value::Object(object) if BufferState::set_code(object, code) => {
+                            Ok(Value::None)
+                        }
+                        _ => Err(not_a_buffer(i, &buffer)),
+                    }
                 }),
             ),
             (
