@@ -11,8 +11,15 @@ use std::collections::HashMap;
 /// holds itself, through any number of others, has no layout: it is held
 /// to have none while it is laid out, so a part of it that holds it has
 /// none, and so has it, as a value of it would be endless.
+///
+/// A reader that asks for the layouts of many types of one program, or
+/// the offsets of the fields of many of its records, keeps one of these
+/// for all its questions, so that a record nested in many others is laid
+/// out once for the reader and not again for each question that reaches
+/// it. Its answers are those of that one program, as it was when first
+/// asked: a reader whose program's types change makes a new one.
 #[derive(Debug, Default)]
-pub(crate) struct Layouts {
+pub struct Layouts {
     found: HashMap<TypeId, Option<Layout>>,
 }
 
@@ -22,7 +29,7 @@ const START: Layout = Layout { size: 0, align: 1 };
 impl Layouts {
     /// Where a value of type `ty` sits in memory, as [`Program::layout`]
     /// says: a record's or an array's found once.
-    pub(crate) fn layout(&mut self, program: &Program, ty: ValueType) -> Option<Layout> {
+    pub fn layout(&mut self, program: &Program, ty: ValueType) -> Option<Layout> {
         let ValueType::Aggregate(id) = ty else {
             return program.unit_layout(ty);
         };
@@ -79,6 +86,37 @@ impl Layouts {
             }
         }
         self.found.get(&id).copied().flatten()
+    }
+
+    /// The offset in bytes of each field of record `id`, in order, and its
+    /// type, as [`Program::field_offsets`] says: each field's layout
+    /// found once, as [`layout`](Self::layout) finds it.
+    pub fn field_offsets(
+        &mut self,
+        program: &Program,
+        id: TypeId,
+    ) -> Option<Vec<(u64, ValueType)>> {
+        let TypeDefinition::Record {
+            fields,
+            overlapping,
+            ..
+        } = program.definition(id)?
+        else {
+            return None;
+        };
+        let mut offset = 0u64;
+        let mut offsets = Vec::with_capacity(fields.len());
+        for f in fields {
+            let layout = self.layout(program, f.value_type)?;
+            if *overlapping {
+                offsets.push((0, f.value_type));
+                continue;
+            }
+            offset = offset.checked_next_multiple_of(layout.align)?;
+            offsets.push((offset, f.value_type));
+            offset = offset.checked_add(layout.size)?;
+        }
+        Some(offsets)
     }
 
     /// A record's size and alignment so far, `so_far`, with its next field,

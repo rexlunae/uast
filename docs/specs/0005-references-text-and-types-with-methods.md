@@ -1859,6 +1859,14 @@ each with an owner, keeps three entries for each record, where each
 record in it kept every owner of those it holds (tested, `uast-eval`,
 `the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them`,
 119 and 479 kept for 40 and 160 records, where 821 and 12,881 were).
+It lays out each record and array once for the lowering, from the
+layouts it keeps of their parts (`Layouts`, which `uast-semantic` gives
+any reader that asks of many types), where each size it asked for and
+each record's field offsets laid out again every record nested below
+(tested, `uast-eval`,
+`a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it`, a
+chain of four times as many records of one field over an owner lowered
+in less than eight times as long, where it took seventeen).
 The inference finds the
 type of what a call gives and of what a global holds so too, by name in
 maps made once for the program (tested, `uast-semantic`,

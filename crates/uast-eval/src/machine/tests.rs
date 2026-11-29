@@ -1240,3 +1240,81 @@ fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
         assert!(steps <= 8, "{count} records were walked {steps} steps");
     }
 }
+
+/// A chain of `count` records of one field each over one nullable
+/// owner: the first holds the owner, each after it the one before. A
+/// function makes a value of the last, zero, and gives 7, which the
+/// program binds to `r`.
+fn one_field_chain(count: u32) -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let mut types = vec![TypeDefinition::Access {
+        target: int32(),
+        hold: Hold::Owned,
+        nullable: true,
+    }];
+    for i in 1..=count {
+        let field = match i {
+            1 => Field {
+                name: "o".into(),
+                value_type: owner,
+            },
+            i => Field {
+                name: "inner".into(),
+                value_type: ValueType::Aggregate(TypeId(i - 1)),
+            },
+        };
+        types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![field],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let last = ValueType::Aggregate(TypeId(count));
+    let made = function(
+        "made",
+        vec![],
+        int32(),
+        vec![
+            let_("v", Some(last), e(K::Zero(last))),
+            Statement::Return {
+                value: fixed(7, 32, Signedness::Signed),
+            },
+        ],
+    );
+    Program {
+        types,
+        functions: vec![made],
+        body: vec![let_("r", Some(int32()), call_("made"))],
+        ..Program::default()
+    }
+}
+
+/// Each record's or array's layout is found once for the lowering, from
+/// those found of its parts, and kept, where [`Program::layout`] laid
+/// out again every record a chain nests below the one asked for, once
+/// for each record's fields: so a chain of four times as many records of
+/// one field over one owner is lowered in less than eight times as long,
+/// where it took seventeen. Each size is timed as the least of five runs,
+/// the two in turn.
+#[test]
+fn a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it() {
+    let lowering = |program: &Program| {
+        let program = program.clone();
+        let started = std::time::Instant::now();
+        let lowered = lower(program);
+        let took = started.elapsed();
+        assert!(!lowered.functions.is_empty());
+        took
+    };
+    let (few, many) = (one_field_chain(1000), one_field_chain(4000));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 records took {least_many:?}, 1000 {least_few:?}"
+    );
+}

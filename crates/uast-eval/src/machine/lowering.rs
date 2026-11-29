@@ -75,6 +75,11 @@ pub(crate) struct Lowering {
     /// which is asked for, by its name, the first of a name: found in one
     /// walk of the record's fields.
     fields_of: std::cell::RefCell<HashMap<uast_semantic::TypeId, Named>>,
+    /// The layout of each record and array of the program asked for, or
+    /// reached from one asked for, found once for the lowering: a record
+    /// nested in many others is laid out once, not again for each layout
+    /// or field offset that reaches it.
+    layouts: std::cell::RefCell<uast_semantic::Layouts>,
 }
 
 /// Where the addresses of the program's functions start: far above any
@@ -117,6 +122,7 @@ impl Lowering {
             owner_parts: std::cell::RefCell::new(HashMap::new()),
             contributes: std::cell::RefCell::new(HashMap::new()),
             fields_of: std::cell::RefCell::new(HashMap::new()),
+            layouts: std::cell::RefCell::new(uast_semantic::Layouts::default()),
             shape,
             implemented: program.implementation_index(),
             returns,
@@ -351,10 +357,21 @@ impl Lowering {
         out
     }
 
+    /// The size and alignment of a value of `ty`, laid out once for the
+    /// lowering ([`Program::layout`]): a size of 0 and an alignment of 1
+    /// where memory holds none.
     fn layout(&self, ty: ValueType) -> (u64, u64) {
-        self.shape
-            .layout(ty)
+        self.layouts
+            .borrow_mut()
+            .layout(&self.shape, ty)
             .map_or((0, 1), |layout| (layout.size, layout.align.max(1)))
+    }
+
+    /// The offset of each field of the record `id`, in order, and its
+    /// type ([`Program::field_offsets`]), from the layouts kept for the
+    /// lowering.
+    fn field_offsets(&self, id: uast_semantic::TypeId) -> Option<Vec<(u64, ValueType)>> {
+        self.layouts.borrow_mut().field_offsets(&self.shape, id)
     }
 
     fn statement(&mut self, statement: Statement) -> Vec<Statement> {
@@ -735,7 +752,7 @@ impl Lowering {
                         fields: declared, ..
                     }),
                     Some(offsets),
-                ) = (self.shape.definition(id), self.shape.field_offsets(id))
+                ) = (self.shape.definition(id), self.field_offsets(id))
                 {
                     for (field, at) in declared.iter().zip(offsets) {
                         fields.entry(field.name.clone()).or_insert(at);
@@ -834,8 +851,7 @@ impl Lowering {
         let parts = match self.shape.definition(id) {
             _ if !self.owning.holds_owner(ty) => OwnerParts::None,
             Some(TypeDefinition::Record { .. }) => OwnerParts::Record(
-                self.shape
-                    .field_offsets(id)
+                self.field_offsets(id)
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|(_, part)| self.owning.holds_owner(*part))

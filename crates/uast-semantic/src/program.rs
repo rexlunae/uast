@@ -172,10 +172,12 @@ impl Program {
     /// array is its elements end to end, aligned as one element. This is the C
     /// layout of the LP64 targets, and Rust's `#[repr(C)]`. A record or an
     /// array is laid out by a walk that keeps what it is laying out on the
-    /// heap, each once ([`Layouts`](crate::layouts::Layouts)), so a record
+    /// heap, each once ([`Layouts`](crate::Layouts)), so a record
     /// nested in many others takes no more of the stack than one alone.
+    /// Each call lays out again what it reaches: a reader that asks of
+    /// many types keeps a [`Layouts`](crate::Layouts) for them instead.
     pub fn layout(&self, ty: ValueType) -> Option<Layout> {
-        crate::layouts::Layouts::default().layout(self, ty)
+        crate::Layouts::default().layout(self, ty)
     }
 
     /// The offset in bytes of `field` within record `id`, and its type.
@@ -206,29 +208,11 @@ impl Program {
 
     /// The offset in bytes of each field of record `id`, in order, and its
     /// type: [`Program::field_offset`] of each, found in one walk of the
-    /// fields.
+    /// fields, each record or array they nest laid out once for the walk
+    /// ([`Layouts::field_offsets`](crate::Layouts::field_offsets), which a
+    /// reader that asks of many records keeps instead).
     pub fn field_offsets(&self, id: TypeId) -> Option<Vec<(u64, ValueType)>> {
-        let TypeDefinition::Record {
-            fields,
-            overlapping,
-            ..
-        } = self.definition(id)?
-        else {
-            return None;
-        };
-        let mut offset = 0u64;
-        let mut offsets = Vec::with_capacity(fields.len());
-        for f in fields {
-            let layout = self.layout(f.value_type)?;
-            if *overlapping {
-                offsets.push((0, f.value_type));
-                continue;
-            }
-            offset = offset.checked_next_multiple_of(layout.align)?;
-            offsets.push((offset, f.value_type));
-            offset = offset.checked_add(layout.size)?;
-        }
-        Some(offsets)
+        crate::Layouts::default().field_offsets(self, id)
     }
 
     /// The layout of `ty` where it is no record or array, which are laid
