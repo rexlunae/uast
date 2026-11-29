@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The target has to be able to write what the hop produced: its lexicon is
     // learned from the tree the hop made, which is the route a language with
     // no hand-written lexicon takes.
-    let lexicon = Catalog::learned(&[moved.clone()], &tag("es"));
+    let lexicon = Catalog::learned(std::slice::from_ref(&moved), &tag("es"));
     let written = translator.realize(&lexicon, &words, &tag("en"), &tag("es"))?;
 
     println!("source:      {source}");
