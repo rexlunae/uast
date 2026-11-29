@@ -788,6 +788,20 @@ impl Host for PythonHost {
         members::iterate(value)
     }
 
+    fn forget_dead(&mut self) {
+        self.named.forget_dead();
+    }
+
+    fn emptied(&mut self, function: &Rc<uast_eval::Native>) {
+        self.named.forget_type(function);
+    }
+
+    fn kept_with(&mut self, tuple: &Rc<[Value]>) -> Option<Value> {
+        // A named tuple's type, which the table of named tuples holds
+        // for it.
+        self.named.kind(tuple).map(Value::Native)
+    }
+
     fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
         if let Some(memory) = value.opaque::<crate::library::ffi_memory::FfiMemory>() {
             return Some(vec![Value::List(memory.keep.clone())]);

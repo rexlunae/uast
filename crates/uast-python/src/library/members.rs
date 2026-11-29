@@ -284,7 +284,6 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         // own members (how it is made among them) it has a tuple's.
         Value::Native(n) if crate::library::named_tuples::is_type(n) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
-            "__doc__" => Some(Value::None),
             _ => match crate::library::named_tuple_types::member(value, name) {
                 Some(own) => Some(own),
                 None => {
@@ -497,7 +496,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if let Some(m) = value.opaque::<PyMatch>() {
                 re_module::match_member(value, m, name)
             } else if let Some(accessor) = value.opaque::<uast_eval::Accessor>() {
-                accessor_member(accessor, name)
+                accessor_member(value, accessor, name)
             } else if let Some(proxy) = value.opaque::<SuperProxy>() {
                 after(proxy, name, &host.builtins)
             } else if let Some(bounds) = value.opaque::<uast_eval::SliceValue>() {
@@ -1199,15 +1198,32 @@ fn int_from_bytes(
     Ok(Value::Int(i128::from_le_bytes(raw)))
 }
 
-/// The members of a `property`: its functions, and `getter`, `setter` and
-/// `deleter`, each a copy with that function replaced.
-fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> {
+/// The members of a `property` (`value`): its functions, what a
+/// descriptor has (`__get__`, `__set__` and `__delete__`, which call them)
+/// and `getter`, `setter` and `deleter`, each a copy with that function
+/// replaced.
+fn accessor_member(value: &Value, accessor: &uast_eval::Accessor, name: &str) -> Option<Value> {
     let or_none = |v: &Option<Value>| v.clone().unwrap_or(Value::None);
     match name {
         "fget" => Some(or_none(&accessor.get)),
         "fset" => Some(or_none(&accessor.set)),
         "fdel" => Some(or_none(&accessor.delete)),
         "__doc__" => Some(accessor.doc.clone()),
+        "__get__" | "__set__" | "__delete__" => {
+            let which = name.to_string();
+            Some(crate::library::helpers::method(
+                name,
+                value,
+                move |i, property, a| match property.opaque::<uast_eval::Accessor>() {
+                    Some(accessor) => described(i, &which, property, accessor, a),
+                    None => Err(crate::library::helpers::fail(
+                        i,
+                        ErrorKind::Type,
+                        "expected a property",
+                    )),
+                },
+            ))
+        }
         "getter" | "setter" | "deleter" => {
             let (get, set, delete, doc) = (
                 accessor.get.clone(),
@@ -1234,6 +1250,114 @@ fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> 
         }
         _ => None,
     }
+}
+
+/// `property.__get__(instance, owner)`, `__set__(instance, value)` or
+/// `__delete__(instance)` (`which`): the property's function for it,
+/// called with the instance, as CPython's `property` does. Read from no
+/// instance, the property is itself.
+fn described(
+    i: &mut uast_eval::Interpreter,
+    which: &str,
+    property: &Value,
+    accessor: &uast_eval::Accessor,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    use crate::library::helpers::fail;
+    let (least, most) = match which {
+        "__get__" => (1, 2),
+        "__set__" => (2, 2),
+        _ => (1, 1),
+    };
+    let given = a.positional.len();
+    if !a.keywords.is_empty() {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("{which}() takes no keyword arguments"),
+        ));
+    }
+    if given < least || given > most {
+        // CPython's wrappers of `__get__` and `__set__` name no function
+        // before what they say, and keep the space after where it would be.
+        let message = match (least == most, given < least) {
+            (true, _) if which == "__delete__" => format!("expected 1 argument, got {given}"),
+            (true, _) => format!(" expected {least} argument{}, got {given}", plural(least)),
+            (false, true) => format!(" expected at least {least} argument, got {given}"),
+            (false, false) => format!(" expected at most {most} arguments, got {given}"),
+        };
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let instance = a.positional[0].clone();
+    let (function, way) = match which {
+        "__get__" => {
+            if matches!(instance, Value::None) {
+                if matches!(a.positional.get(1), None | Some(Value::None)) {
+                    let message = "__get__(None, None) is invalid";
+                    return Err(fail(i, ErrorKind::Type, message));
+                }
+                return Ok(property.clone());
+            }
+            (&accessor.get, "getter")
+        }
+        "__set__" => (&accessor.set, "setter"),
+        _ => (&accessor.delete, "deleter"),
+    };
+    let Some(function) = function.clone() else {
+        let kind = crate::library::sys_module::class_name(i, &instance);
+        let message = match property_name(i, &instance, property, accessor) {
+            Some(name) => format!("property '{name}' of '{kind}' object has no {way}"),
+            None => format!("property of '{kind}' object has no {way}"),
+        };
+        return Err(fail(i, ErrorKind::Attribute, message));
+    };
+    let mut given = vec![instance];
+    if which == "__set__" {
+        given.push(a.positional[1].clone());
+    }
+    let result = i.call(&function, uast_eval::Arguments::new(given))?;
+    Ok(if which == "__get__" {
+        result
+    } else {
+        Value::None
+    })
+}
+
+/// The name CPython's `property` goes by: the last one it was given in
+/// the class that holds it (here the first class of `instance`'s that
+/// holds it), or else its getter's.
+fn property_name(
+    i: &mut uast_eval::Interpreter,
+    instance: &Value,
+    property: &Value,
+    accessor: &uast_eval::Accessor,
+) -> Option<String> {
+    if let Value::Object(object) = instance {
+        for class in order(&object.class) {
+            let held = class
+                .members
+                .borrow()
+                .iter()
+                .filter(|(_, member)| member.same(property))
+                .filter_map(|(name, _)| match name {
+                    Value::Str(name) => Some(name.to_string()),
+                    _ => None,
+                })
+                .last();
+            if held.is_some() {
+                return held;
+            }
+        }
+    }
+    let get = accessor.get.clone()?;
+    match i.member(&get, "__name__") {
+        Ok(Value::Str(name)) => Some(name.to_string()),
+        _ => None,
+    }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 /// `dict.fromkeys(keys, value=None)`: a dict with each of `keys` mapped to

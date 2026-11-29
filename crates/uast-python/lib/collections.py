@@ -68,6 +68,8 @@ def _namedtuple_base(typename, fields, field_defaults):
         "_fields": fields,
         "_field_defaults": dict(field_defaults),
         "__slots__": (),
+        "__match_args__": fields,
+        "__doc__": "%s(%s)" % (typename, ", ".join(fields)),
     }
     for at, field in enumerate(fields):
         members[field] = property(_item(at), doc="Alias for field number %d" % at)

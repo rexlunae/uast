@@ -56,6 +56,14 @@ pub(crate) fn of_type(kind: &Value, name: &str) -> Option<Value> {
                 .swap_remove(0);
             Ok(as_dict(shape, i.elements(&tuple)?))
         },
+        "__getnewargs__" => |i, _, shape, a| {
+            let tuple = signature(shape, "__getnewargs__", 0, &["self"])
+                .bind(i, a)?
+                .swap_remove(0);
+            Ok(Value::tuple(i.elements(&tuple)?))
+        },
+        "__reduce_ex__" => |i, _, _, a| reduce_of_type(i, "__reduce_ex__", a),
+        "__reduce__" => |i, _, _, a| reduce_of_type(i, "__reduce__", a),
         _ => return None,
     };
     Some(method(name, kind, move |i, kind, a| match kind {
@@ -85,6 +93,21 @@ pub(crate) fn of_tuple(tuple: &Value, kind: &Rc<Native>, name: &str) -> Option<V
         "_asdict" => |i, _, shape, values, a| {
             signature(shape, "_asdict", 1, &[]).bind(i, a)?;
             Ok(as_dict(shape, values.to_vec()))
+        },
+        // How a copy makes the tuple again: the type's `__new__` of its
+        // values, as CPython's `object` says of a class that has
+        // `__getnewargs__`.
+        "__getnewargs__" => |i, _, shape, values, a| {
+            signature(shape, "__getnewargs__", 1, &[]).bind(i, a)?;
+            Ok(Value::tuple(values.to_vec()))
+        },
+        "__reduce_ex__" => |i, kind, _, values, a| {
+            let kind = Value::Native(kind.clone());
+            reduce(i, "__reduce_ex__", kind, values.to_vec(), a)
+        },
+        "__reduce__" => |i, kind, _, values, a| {
+            let kind = Value::Native(kind.clone());
+            reduce(i, "__reduce__", kind, values.to_vec(), a)
         },
         _ => return None,
     };
@@ -161,6 +184,93 @@ fn known(i: &mut Interpreter, unknown: Changes) -> Result<(), Exception> {
     );
     let message = format!("Got unexpected field names: {}", py_repr(i, &names)?);
     Err(fail(i, ErrorKind::Type, message))
+}
+
+/// `P.__reduce_ex__(tuple, protocol)` or `P.__reduce__(tuple)`: what
+/// the tuple's own method (`name`) gives.
+fn reduce_of_type(i: &mut Interpreter, name: &str, mut a: Arguments) -> Outcome {
+    if a.positional.is_empty() {
+        let message = format!("unbound method object.{name}() needs an argument");
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let tuple = a.positional.remove(0);
+    let kind = crate::library::builtins::type_of(i, &tuple);
+    let values = i.elements(&tuple)?;
+    reduce(i, name, kind, values, a)
+}
+
+/// `tuple.__reduce_ex__(protocol)` or `tuple.__reduce__()` (`name`) of a
+/// tuple of the type `kind` with `values`, as CPython's `object` gives
+/// them: before protocol 2, and from `__reduce__`, the tuple is made
+/// again by `copyreg._reconstructor`; from protocol 2 on, by the type's
+/// `__new__`. The protocol is one whole number, given by place.
+fn reduce(
+    i: &mut Interpreter,
+    name: &str,
+    kind: Value,
+    values: Vec<Value>,
+    a: Arguments,
+) -> Outcome {
+    if !a.keywords.is_empty() {
+        let message = format!("object.{name}() takes no keyword arguments");
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let given = a.positional.len();
+    let protocol = match (name, a.positional.as_slice()) {
+        ("__reduce__", []) => 0,
+        ("__reduce__", _) => {
+            let message = format!("object.__reduce__() takes no arguments ({given} given)");
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+        (_, [protocol]) => crate::library::sys_module::index(i, protocol)?,
+        _ => {
+            let message =
+                format!("object.__reduce_ex__() takes exactly one argument ({given} given)");
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+    };
+    if i32::try_from(protocol).is_err() {
+        let message = "Python int too large to convert to C int";
+        return Err(fail(i, ErrorKind::Overflow, message));
+    }
+    if protocol < 2 {
+        reconstructed(i, kind, values)
+    } else {
+        reduced(i, kind, values)
+    }
+}
+
+/// How a tuple of the type `kind` with `values` is made again before
+/// protocol 2, as CPython's `copyreg._reduce_ex` says of it:
+/// `copyreg._reconstructor(kind, tuple, values)`, which calls
+/// `tuple.__new__(kind, values)`, and no state.
+fn reconstructed(i: &mut Interpreter, kind: Value, values: Vec<Value>) -> Outcome {
+    let copyreg = i.import("copyreg")?;
+    let make = i.member(&copyreg, "_reconstructor")?;
+    let Some(tuple) = crate::library::named_tuple_types::own_tuple(i) else {
+        return Err(fail(i, ErrorKind::Type, "tuples need the Python host"));
+    };
+    let given = Value::tuple(vec![kind, tuple, Value::tuple(values)]);
+    Ok(Value::tuple(vec![make, given]))
+}
+
+/// How a tuple of the type `kind` with `values` is made again, as
+/// CPython's `object.__reduce_ex__` says of a class with
+/// `__getnewargs__`: `copyreg.__newobj__(kind, *values)`, which calls the
+/// type's `__new__`, and no state.
+fn reduced(i: &mut Interpreter, kind: Value, values: Vec<Value>) -> Outcome {
+    let copyreg = i.import("copyreg")?;
+    let new = i.member(&copyreg, "__newobj__")?;
+    let mut given = vec![kind];
+    given.extend(values);
+    let parts = vec![
+        new,
+        Value::tuple(given),
+        Value::None,
+        Value::None,
+        Value::None,
+    ];
+    Ok(Value::tuple(parts))
 }
 
 /// `tuple._asdict()`: its values by its fields' names, as far as both go.

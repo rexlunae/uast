@@ -7,9 +7,9 @@ use crate::library::helpers::{Outcome, fail, text};
 use crate::library::named_tuple_arguments::Signature;
 pub(crate) use crate::library::named_tuple_shape::Shape;
 use crate::library::python_host::PythonHost;
+use rustc_hash::FxHashMap as HashMap;
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Native, Value};
 
@@ -52,6 +52,33 @@ impl NamedTuples {
         self.tuples
             .insert(address(&tuple), (Rc::downgrade(&tuple), shape, factory));
         Value::Tuple(tuple)
+    }
+
+    /// Lets go of the tuples that are no longer alive, and with each of
+    /// the reference to its type that was held for it.
+    pub(crate) fn forget_dead(&mut self) {
+        self.tuples.retain(|_, (t, _, _)| t.strong_count() > 0);
+        self.kept = self.tuples.len();
+    }
+
+    /// Lets go of every tuple of the type `kind`, which the collector
+    /// found nothing reaches: they are as unreachable as it is, and the
+    /// references held for them are all that keeps the type.
+    pub(crate) fn forget_type(&mut self, kind: &Rc<Native>) {
+        if !is_type(kind) {
+            return;
+        }
+        self.tuples
+            .retain(|_, (_, _, of)| !matches!(of, Some(of) if Rc::ptr_eq(of, kind)));
+    }
+
+    /// The type of `tuple`, when it is a named tuple of a type
+    /// `namedtuple` made: the reference this table holds for it.
+    pub(crate) fn kind(&self, tuple: &Rc<[Value]>) -> Option<Rc<Native>> {
+        let (held, _, kind) = self.tuples.get(&address(tuple))?;
+        let kind = kind.as_ref()?;
+        // The address may be another's, of a tuple since let go.
+        held.ptr_eq(&Rc::downgrade(tuple)).then(|| kind.clone())
     }
 
     /// The shape of `tuple` and the function that made its kind, when it is
@@ -155,6 +182,13 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             "got more default values than field names",
         ));
     }
+    // The module the type says it is of: `module` when it is given, else
+    // the module that made it, as CPython says, which a pickle finds the
+    // type in again.
+    let module = match a.keyword("module") {
+        Some(module) if !matches!(module, Value::None) => module.clone(),
+        _ => caller_module(i),
+    };
     let field_values = Value::tuple(fields.iter().map(|f| Value::Str(f.clone())).collect());
     // The defaults as `_field_defaults` shows them (a map a program may
     // change), and as the type's own constructor keeps them, for the class
@@ -200,6 +234,17 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         let kept: Rc<dyn Any> = shaped.clone();
         members.insert_str(MADE, Value::Opaque(kept));
         members.insert_str("_fields", field_values.clone());
+        // What a class pattern takes by place, and what CPython's class
+        // says of itself.
+        members.insert_str("__match_args__", field_values.clone());
+        members.insert_str("__slots__", Value::tuple(vec![]));
+        let listed: Vec<&str> = shaped.fields.iter().map(|field| &**field).collect();
+        let doc = format!("{typename}({})", listed.join(", "));
+        members.insert_str("__doc__", Value::str(doc));
+        members.insert_str("__module__", module);
+        for (at, field) in shaped.fields.iter().enumerate() {
+            members.insert_str(field, crate::library::named_tuple_types::field(at));
+        }
         let field_defaults = Value::map(field_defaults);
         members.insert_str("_field_defaults", field_defaults.clone());
         // As a base (`class P(namedtuple("P", "x y")):`), the type stands
@@ -320,6 +365,19 @@ fn checked_fields(
         out.push(field);
     }
     Ok(out)
+}
+
+/// The name of the module whose code is running: `__name__` in its
+/// namespace, or `__main__`.
+fn caller_module(i: &mut Interpreter) -> Value {
+    let name = match i.module_namespace() {
+        Some(Value::Map(names)) => names.borrow().get_str("__name__"),
+        _ => None,
+    };
+    match name {
+        Some(name @ Value::Str(_)) => name,
+        _ => Value::str("__main__"),
+    }
 }
 
 /// The function that made `v`, when `v` is a named tuple of a kind

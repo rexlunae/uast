@@ -11,6 +11,7 @@ use crate::library::builtins::{WRAPPED, type_of};
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
+use crate::library::named_tuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::pickle_module::pickle_member;
 use crate::library::py_set::PySet;
@@ -102,6 +103,11 @@ impl PickleLowering {
         }
         self.kept.push(value.clone());
         match value {
+            // A named tuple is made again by its type, as its
+            // `__reduce_ex__` says, not written as a plain tuple.
+            Value::Tuple(_) if named_tuples::factory_of(i, value).is_some() => {
+                self.reduced(i, identity, value)
+            }
             Value::Tuple(items) => {
                 if items.is_empty() {
                     return Ok(self.graph.holding(PickleNode::Tuple, Vec::new()));

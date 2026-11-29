@@ -21,6 +21,46 @@ pub(crate) fn member(kind: &Value, name: &str) -> Option<Value> {
     }
 }
 
+/// What a named tuple type has under the name of the field at `at`, made
+/// once with the type: a property that reads the element at the field's
+/// place from a tuple, and refuses to set or delete it in the words of
+/// CPython's `_tuplegetter`.
+pub(crate) fn field(at: usize) -> Value {
+    let get = Native::value("_tuplegetter", move |i, a| {
+        let Some(tuple) = a.positional.first() else {
+            return Err(fail(i, ErrorKind::Type, "expected 1 argument, got 0"));
+        };
+        match i.elements(tuple)?.into_iter().nth(at) {
+            Some(value) => Ok(value),
+            None => Err(fail(i, ErrorKind::Index, "tuple index out of range")),
+        }
+    });
+    let refuse = |what: &'static str| {
+        Native::value("_tuplegetter", move |i, _| {
+            Err(fail(
+                i,
+                ErrorKind::Attribute,
+                format!("can't {what} attribute"),
+            ))
+        })
+    };
+    Value::Opaque(Rc::new(uast_eval::Accessor {
+        get: Some(get),
+        set: Some(refuse("set")),
+        delete: Some(refuse("delete")),
+        doc: Value::str(format!("Alias for field number {at}")),
+    }))
+}
+
+/// Whether `name` is a field of the named tuple `value`: what CPython
+/// refuses to set or delete on it with `can't set attribute`.
+pub(crate) fn is_field(i: &mut Interpreter, value: &Value, name: &str) -> bool {
+    let Some(kind) = crate::library::named_tuples::factory_of(i, value) else {
+        return false;
+    };
+    shape_of(&kind).is_some_and(|shape| shape.fields.iter().any(|field| &**field == name))
+}
+
 /// `P.__new__(_cls, ...)` of a named tuple type whose tuples have `shape`
 /// and `defaults` for their last fields. It is what CPython writes for
 /// the type, `tuple.__new__(_cls, (fields...))`: the fields are taken as
@@ -72,7 +112,7 @@ pub(crate) fn new(
 /// `tuple.__new__(class, items)`: the tuple of `items` that is of `class`,
 /// which is `tuple`, a named tuple type (this one or another, whose names
 /// the elements then go by), or a class deriving from either.
-fn of_class(i: &mut Interpreter, class: &Value, items: Vec<Value>) -> Outcome {
+pub(crate) fn of_class(i: &mut Interpreter, class: &Value, items: Vec<Value>) -> Outcome {
     let no_subtype = match class {
         Value::Native(given) if is_tuple(i, given) => return Ok(Value::tuple(items)),
         Value::Native(given) => match shape_of(given) {
@@ -103,7 +143,7 @@ fn of_class(i: &mut Interpreter, class: &Value, items: Vec<Value>) -> Outcome {
 
 /// Python's own `tuple`, which no name tells: a named tuple type may be
 /// called `tuple` too.
-fn own_tuple(i: &mut Interpreter) -> Option<Value> {
+pub(crate) fn own_tuple(i: &mut Interpreter) -> Option<Value> {
     i.host_as::<PythonHost>()?.own_classes.tuple()
 }
 

@@ -1,0 +1,93 @@
+copy (P(x=1, y=[2]), 'P', False)
+deepcopy (P(x=1, y=[2]), 'P', False, True)
+deepcopy shared ([P(x=1, y=[2]), P(x=1, y=[2])], True, False)
+Q copy Q(a=1, b=2, c=3)
+replace copy P(x=7, y=[2])
+subclass copy (R(u=1, v=2), 'R', 3)
+subclass deepcopy (R(u=[1], v=2), 'R')
+subclass pickle (R(u=1, v=2), 'R')
+pickle 0 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 0 Q(a=1, b=2, c=3)
+pickle 1 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 1 Q(a=1, b=2, c=3)
+pickle 2 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 2 Q(a=1, b=2, c=3)
+pickle 3 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 3 Q(a=1, b=2, c=3)
+pickle 4 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 4 Q(a=1, b=2, c=3)
+pickle 5 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 5 Q(a=1, b=2, c=3)
+pickle shared (True, 'P')
+pickle in dict {'k': Q(a=1, b=2, c=5)}
+pickle in itself True
+getnewargs (1, [2])
+reduce_ex 0 ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex 1 ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex 2 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce_ex 3 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce_ex 4 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce_ex 5 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce through type ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex bool ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex none TypeError object.__reduce_ex__() takes exactly one argument (0 given)
+reduce_ex two TypeError object.__reduce_ex__() takes exactly one argument (2 given)
+reduce_ex text TypeError 'str' object cannot be interpreted as an integer
+reduce_ex huge OverflowError Python int too large to convert to C int
+reduce_ex keyword TypeError object.__reduce_ex__() takes no keyword arguments
+reduce one TypeError object.__reduce__() takes no arguments (1 given)
+reduce of nothing TypeError unbound method object.__reduce__() needs an argument
+tuple new tuple (1, 2)
+tuple new P (P(x=1, y=2), 'P', 1)
+tuple new P range P(x=0, y=1)
+tuple new int TypeError tuple.__new__(int): int is not a subtype of tuple
+tuple new five TypeError tuple.__new__(X): X is not a type object (int)
+tuple new nothing TypeError tuple.__new__(): not enough arguments
+tuple new builtin TypeError tuple.__new__(X): X is not a type object (builtin_function_or_method)
+tuple new T ((1, 2), 'T')
+reconstructor (P(x=1, y=2), 'P')
+list new list []
+int new str TypeError int.__new__(str): str is not a subtype of int
+type ("<class '__main__.P'>", "<class '__main__.Q'>", "(<class '__main__.P'>, <class 'tuple'>)")
+doc ('P(x, y)', 'Q(a, b, c)')
+rename doc 'N(a, _1)'
+slots ()
+match_args (('x', 'y'), ('a', 'b', 'c'))
+module ('__main__', 'elsewhere', '__main__')
+module repr "<class 'elsewhere.M'>"
+no dict False
+field doc ('Alias for field number 0', 'Alias for field number 1')
+field get (1, [2])
+field same (True, True)
+field on tuple 7
+field on short tuple IndexError tuple index out of range
+field set AttributeError can't set attribute
+field set other AttributeError 'P' object has no attribute 'z' and no __dict__ for setting new attributes
+field delete AttributeError can't delete attribute
+field delete other AttributeError 'P' object has no attribute 'z' and no __dict__ for setting new attributes
+field set through AttributeError can't set attribute
+field delete through AttributeError can't delete attribute
+after P(x=1, y=[2])
+delete from int AttributeError 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+match P ('P', 1, 2)
+match Q ('Q', 1, 2, 3)
+match tuple 'other'
+match by name (('x is 1', 9), ('x', 2))
+get (1, 1)
+get from none True
+get from none twice TypeError __get__(None, None) is invalid
+get none none TypeError __get__(None, None) is invalid
+get nothing TypeError  expected at least 1 argument, got 0
+get three TypeError  expected at most 2 arguments, got 3
+set (None, 5)
+set one TypeError  expected 2 arguments, got 1
+set no setter AttributeError property 'also' of 'C' object has no setter
+delete no deleter AttributeError property 'also' of 'C' object has no deleter
+set second name AttributeError property 'also' of 'C' object has no setter
+delete nothing TypeError expected 1 argument, got 0
+set by getter's name AttributeError property 'unnamed' of 'C' object has no setter
+plain get AttributeError property of 'C' object has no getter
+plain set AttributeError property of 'C' object has no setter
+plain delete AttributeError property of 'C' object has no deleter
+doc 'the v'

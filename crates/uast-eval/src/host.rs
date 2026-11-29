@@ -259,6 +259,29 @@ pub trait Host: Any {
         None
     }
 
+    /// Lets go of what the host keeps for values that are no longer
+    /// alive (a table it finds them in by address), asked before the
+    /// collector looks at every value: a reference the host keeps for a
+    /// value that is gone is one nothing accounts for, and whatever it is
+    /// to would be taken for held from outside.
+    fn forget_dead(&mut self) {}
+
+    /// Told of a host function the collector found nothing reaches and
+    /// is about to empty, so that the host lets go of what it keeps for
+    /// it and the function is freed with what was emptied.
+    fn emptied(&mut self, function: &std::rc::Rc<crate::Native>) {
+        let _ = function;
+    }
+
+    /// What the host keeps beside `tuple` for as long as the tuple lives
+    /// (a Python named tuple's type), for the cycle collector to follow
+    /// as a reference of the tuple's own: the host holds exactly one
+    /// reference to it on the tuple's behalf.
+    fn kept_with(&mut self, tuple: &std::rc::Rc<[Value]>) -> Option<Value> {
+        let _ = tuple;
+        None
+    }
+
     /// Whether [`held`](Host::held) gives `value` anything to follow,
     /// asked whenever the program stores a host value.
     fn holds(&mut self, value: &Value) -> bool {

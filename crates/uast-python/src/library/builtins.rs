@@ -822,11 +822,16 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     map.borrow_mut().remove(&n).ok();
                 }
                 other => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Attribute,
-                        format!("cannot delete from a {}", other.kind_name()),
-                    ));
+                    let message = if crate::library::named_tuple_types::is_field(i, other, &name) {
+                        "can't delete attribute".to_string()
+                    } else {
+                        let kind = crate::library::sys_module::class_name(i, other);
+                        format!(
+                            "'{kind}' object has no attribute '{name}' and no __dict__ for \
+                             setting new attributes"
+                        )
+                    };
+                    return Err(fail(i, ErrorKind::Attribute, message));
                 }
             }
             Ok(Value::None)
@@ -1019,16 +1024,23 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     m.insert_str(
         "property",
-        native("property", |_, a| {
+        native("property", |i, a| {
             let given = |at: usize, name: &str| match opt(&a, at, name) {
                 Some(Value::None) | None => None,
                 Some(v) => Some(v),
             };
+            let get = given(0, "fget");
+            // Without a docstring of its own, a property has its getter's.
+            let doc = match (given(3, "doc"), &get) {
+                (Some(doc), _) => doc,
+                (None, Some(get)) => i.member(get, "__doc__").unwrap_or(Value::None),
+                (None, None) => Value::None,
+            };
             Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
-                get: given(0, "fget"),
+                get,
                 set: given(1, "fset"),
                 delete: given(2, "fdel"),
-                doc: opt(&a, 3, "doc").unwrap_or(Value::None),
+                doc,
             })))
         }),
     );
@@ -1611,6 +1623,41 @@ fn mutable(name: &str) -> bool {
     matches!(name, "list" | "dict" | "set")
 }
 
+/// `T.__new__(class, ...)` of Python's type `builtin` (`T`) for a class
+/// that is no class of the program: `T` itself, a named tuple type when
+/// `T` is `tuple`, or what is refused in CPython's words. `given` is what
+/// follows the class.
+fn new_of_type(
+    i: &mut Interpreter,
+    builtin: &Rc<Native>,
+    class: Value,
+    given: Arguments,
+) -> Outcome {
+    let of = &builtin.name;
+    let other = match &class {
+        Value::Native(native) if Rc::ptr_eq(native, builtin) => return i.call(&class, given),
+        Value::Native(native)
+            if &**of == "tuple" && crate::library::named_tuples::shape_of(native).is_some() =>
+        {
+            let items = match given.positional.first() {
+                Some(items) => i.elements(items)?,
+                None => Vec::new(),
+            };
+            return crate::library::named_tuple_types::of_class(i, &class, items);
+        }
+        Value::Native(native) if is_builtin_type(native) => Some(native.name.clone()),
+        _ => None,
+    };
+    let message = match other {
+        Some(name) => format!("{of}.__new__({name}): {name} is not a subtype of {of}"),
+        None => {
+            let kind = crate::library::sys_module::class_name(i, &class);
+            format!("{of}.__new__(X): X is not a type object ({kind})")
+        }
+    };
+    Err(fail(i, ErrorKind::Type, message))
+}
+
 /// The class Python's type `native` is as a base: its objects keep a value
 /// of the type, made by `__new__` (or `__init__` for a type whose values
 /// change), which is what they are wherever the class does not say
@@ -1627,17 +1674,20 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
     let make = Value::Native(builtin.clone());
     let changes = mutable(&name);
     let new_make = make.clone();
+    let new_of = builtin.clone();
     members.insert_str(
         "__new__",
         native("__new__", move |i, a| {
             let mut a = a;
             if a.positional.is_empty() {
-                return Err(fail(i, ErrorKind::Type, "__new__ needs a class"));
+                let message = format!("{}.__new__(): not enough arguments", new_of.name);
+                return Err(fail(i, ErrorKind::Type, message));
             }
-            let Value::Class(class) = a.positional.remove(0) else {
-                return Err(fail(i, ErrorKind::Type, "__new__(X): X is not a type"));
-            };
+            let class = a.positional.remove(0);
             let given = if changes { Arguments::default() } else { a };
+            let Value::Class(class) = class else {
+                return new_of_type(i, &new_of, class, given);
+            };
             let value = i.call(&new_make, given)?;
             let object = i.allocate(&class);
             if let Value::Object(o) = &object {

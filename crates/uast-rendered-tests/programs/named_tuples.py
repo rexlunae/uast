@@ -1,0 +1,157 @@
+"""Named tuples as CPython's are: copies, deep copies and pickles at every
+protocol, what `__reduce_ex__` and `__reduce__` give, `tuple.__new__` of
+a named tuple type, class patterns by place and by name, the type's own
+members, and its fields as properties that refuse to be set. Then
+`__get__`, `__set__` and `__delete__` of a property of the program's."""
+import collections, copy, copyreg, pickle
+from collections import namedtuple
+
+def say(label, f):
+    try:
+        print(label, repr(f()))
+    except Exception as e:
+        print(label, type(e).__name__, e)
+
+P = namedtuple("P", "x y")
+Q = namedtuple("Q", ["a", "b", "c"], defaults=[3])
+p = P(1, [2])
+
+# Copies: a copy is the tuple itself, a deep copy copies its elements.
+say("copy", lambda: (copy.copy(p), type(copy.copy(p)).__name__, copy.copy(p) is p))
+say("deepcopy", lambda: (lambda d: (d, type(d).__name__, d.y is p.y, d.y == p.y))(copy.deepcopy(p)))
+say("deepcopy shared", lambda: (lambda d: (d, d[0] is d[1], d[0] is p))(copy.deepcopy([p, p])))
+say("Q copy", lambda: copy.copy(Q(1, 2)))
+say("replace copy", lambda: copy.copy(p._replace(x=7)))
+
+class R(namedtuple("R", "u v")):
+    def total(self):
+        return self.u + self.v
+
+say("subclass copy", lambda: (lambda c: (c, type(c).__name__, c.total()))(copy.copy(R(1, 2))))
+say("subclass deepcopy", lambda: (lambda c: (c, type(c).__name__))(copy.deepcopy(R([1], 2))))
+say("subclass pickle", lambda: (lambda c: (c, type(c).__name__))(pickle.loads(pickle.dumps(R(1, 2)))))
+
+# Pickles, made again by the type at every protocol.
+for proto in range(pickle.HIGHEST_PROTOCOL + 1):
+    say("pickle %d" % proto, lambda: (lambda r: (r, type(r).__name__, r == p, r.y is p.y))(pickle.loads(pickle.dumps(p, proto))))
+    say("Q pickle %d" % proto, lambda: pickle.loads(pickle.dumps(Q(1, 2), proto)))
+say("pickle shared", lambda: (lambda r: (r[0] is r[1], type(r[0]).__name__))(pickle.loads(pickle.dumps([p, p]))))
+say("pickle in dict", lambda: pickle.loads(pickle.dumps({"k": Q(1, 2, 5)})))
+say("pickle in itself", lambda: (lambda r: r.y[0] is r)(pickle.loads(pickle.dumps((lambda t: (t.y.append(t), t)[1])(P(1, []))))))
+
+# What a copy or a pickle asks of the tuple.
+def parts(r):
+    return (r[0].__name__,) + tuple(v.__name__ if isinstance(v, type) else v for v in r[1]) + (r[2:],)
+say("getnewargs", lambda: p.__getnewargs__())
+for proto in range(6):
+    say("reduce_ex %d" % proto, lambda: parts(p.__reduce_ex__(proto)))
+say("reduce", lambda: parts(p.__reduce__()))
+say("reduce through type", lambda: parts(P.__reduce_ex__(p, 0)))
+say("reduce_ex bool", lambda: parts(p.__reduce_ex__(True)))
+say("reduce_ex none", lambda: p.__reduce_ex__())
+say("reduce_ex two", lambda: p.__reduce_ex__(1, 2))
+say("reduce_ex text", lambda: p.__reduce_ex__("a"))
+say("reduce_ex huge", lambda: p.__reduce_ex__(2 ** 70))
+say("reduce_ex keyword", lambda: p.__reduce_ex__(protocol=1))
+say("reduce one", lambda: p.__reduce__(1))
+say("reduce of nothing", lambda: P.__reduce__())
+
+# tuple.__new__ and copyreg's reconstructor, which protocols 0 and 1 call.
+say("tuple new tuple", lambda: tuple.__new__(tuple, [1, 2]))
+say("tuple new P", lambda: (lambda t: (t, type(t).__name__, t.x))(tuple.__new__(P, [1, 2])))
+say("tuple new P range", lambda: tuple.__new__(P, range(2)))
+say("tuple new int", lambda: tuple.__new__(int, [1]))
+say("tuple new five", lambda: tuple.__new__(5, [1]))
+say("tuple new nothing", lambda: tuple.__new__())
+say("tuple new builtin", lambda: tuple.__new__(len, [1]))
+class T(tuple):
+    pass
+say("tuple new T", lambda: (lambda t: (t, type(t).__name__))(tuple.__new__(T, [1, 2])))
+say("reconstructor", lambda: (lambda t: (t, type(t).__name__))(copyreg._reconstructor(P, tuple, (1, 2))))
+say("list new list", lambda: list.__new__(list, [1, 2]))
+say("int new str", lambda: int.__new__(str, 1))
+
+# What the type says of itself.
+say("type", lambda: (repr(P), str(Q), repr((P, tuple))))
+say("doc", lambda: (P.__doc__, Q.__doc__))
+say("rename doc", lambda: namedtuple("N", "a def", rename=True).__doc__)
+say("slots", lambda: P.__slots__)
+say("match_args", lambda: (P.__match_args__, Q.__match_args__))
+say("module", lambda: (P.__module__, namedtuple("M", "a", module="elsewhere").__module__, namedtuple("M", "a", module=None).__module__))
+say("module repr", lambda: repr(namedtuple("M", "a", module="elsewhere")))
+say("no dict", lambda: hasattr(p, "__dict__"))
+
+# Fields: properties of the type that read a tuple's element by place.
+say("field doc", lambda: (P.x.__doc__, P.y.__doc__))
+say("field get", lambda: (P.x.__get__(p), P.y.__get__(p, P)))
+say("field same", lambda: (P.x is P.x, P.x.__get__(None, P) is P.x))
+say("field on tuple", lambda: P.x.__get__((7, 8)))
+say("field on short tuple", lambda: P.y.__get__((7,)))
+say("field set", lambda: setattr(p, "x", 5))
+say("field set other", lambda: setattr(p, "z", 5))
+def delete_field():
+    del p.x
+def delete_other():
+    del p.z
+say("field delete", delete_field)
+say("field delete other", delete_other)
+say("field set through", lambda: P.x.__set__(p, 5))
+say("field delete through", lambda: P.x.__delete__(p))
+say("after", lambda: p)
+say("delete from int", lambda: delattr(5, "x"))
+
+# Class patterns: by place through `__match_args__`, and by name.
+def match(v):
+    match v:
+        case P(x, y):
+            return "P", x, y
+        case Q(a, b, c=c):
+            return "Q", a, b, c
+        case _:
+            return "other"
+say("match P", lambda: match(P(1, 2)))
+say("match Q", lambda: match(Q(1, 2)))
+say("match tuple", lambda: match((1, 2)))
+def match_by_name(v):
+    match v:
+        case P(x=1, y=y):
+            return "x is 1", y
+        case P(x=x):
+            return "x", x
+say("match by name", lambda: (match_by_name(P(1, 9)), match_by_name(P(2, 9))))
+
+# A property of the program's, through what a descriptor has.
+class C:
+    def __init__(self):
+        self._v = 1
+    @property
+    def v(self):
+        "the v"
+        return self._v
+    @v.setter
+    def v(self, n):
+        self._v = n
+    w = property(lambda self: 2)
+    also = w
+
+def unnamed(self):
+    return 3
+
+c = C()
+say("get", lambda: (C.v.__get__(c), C.v.__get__(c, C)))
+say("get from none", lambda: C.v.__get__(None, C) is C.v)
+say("get from none twice", lambda: C.v.__get__(None))
+say("get none none", lambda: C.v.__get__(None, None))
+say("get nothing", lambda: C.v.__get__())
+say("get three", lambda: C.v.__get__(1, 2, 3))
+say("set", lambda: (C.v.__set__(c, 5), c.v))
+say("set one", lambda: C.v.__set__(c))
+say("set no setter", lambda: C.w.__set__(c, 5))
+say("delete no deleter", lambda: C.w.__delete__(c))
+say("set second name", lambda: C.also.__set__(c, 5))
+say("delete nothing", lambda: C.w.__delete__())
+say("set by getter's name", lambda: property(unnamed).__set__(c, 1))
+say("plain get", lambda: property().__get__(c))
+say("plain set", lambda: property().__set__(c, 1))
+say("plain delete", lambda: property().__delete__(c))
+say("doc", lambda: C.v.__doc__)

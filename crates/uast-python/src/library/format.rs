@@ -244,6 +244,15 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
             format!("{{{}}}", parts.join(", "))
         }
         Value::Function(c) => format!("<function {}>", c.name()),
+        // A named tuple type is a class of the module that made it.
+        Value::Native(n) if crate::library::named_tuples::is_type(n) => {
+            match n.fields.borrow().get_str("__module__") {
+                Some(Value::Str(module)) if &*module != "builtins" => {
+                    format!("<class '{module}.{}'>", n.name)
+                }
+                _ => format!("<class '{}'>", n.name),
+            }
+        }
         // Python's own types print as classes do.
         Value::Native(n) if crate::library::builtins::is_builtin_type(n) => {
             format!("<class '{}'>", n.name)

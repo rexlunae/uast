@@ -136,6 +136,7 @@ impl Interpreter {
     /// breaks its cycles.
     pub fn collect(&mut self) -> usize {
         let looked = self.tracked.len() - self.schedule.recent.min(self.tracked.len());
+        self.host.forget_dead();
         let freed = self.collect_from(0);
         self.schedule.collected(2, freed);
         self.schedule.looked_at_recent(looked, freed);
@@ -276,6 +277,9 @@ impl Interpreter {
             if let Some(node) = node
                 && !reached[n]
             {
+                if let Live::Native(function) = node {
+                    self.host.emptied(function);
+                }
                 node.clear();
                 freed += 1;
             }
