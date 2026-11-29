@@ -1879,6 +1879,12 @@ or of records and arrays of one in turn, is lowered and run on a thread
 of 256 KiB of stack, where a call for each ran out of it (tested,
 `uast-eval`,
 `a_deep_chain_of_records_over_one_owner_is_lowered_on_a_small_stack`).
+The owners of an array of several elements are found at each element,
+one element's size after the one before, in arrays of arrays too, and
+the block a value of them is written to holds what each reaches (tested,
+`uast-eval`, `the_owners_in_arrays_of_several_elements_are_found_at_each`:
+a grid of two rows of three owners in a record written to a global by a
+function, written through and read back once it has returned).
 The inference finds the
 type of what a call gives and of what a global holds so too, by name in
 maps made once for the program (tested, `uast-semantic`,

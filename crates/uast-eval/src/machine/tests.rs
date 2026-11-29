@@ -1438,3 +1438,200 @@ fn a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it() {
         "4000 records took {least_many:?}, 1000 {least_few:?}"
     );
 }
+
+/// An index of `i` into an array.
+fn at(i: u64) -> Projection {
+    Projection::Index(fixed(i as i64, 64, Signedness::Unsigned))
+}
+
+/// A record `top` of a number and a grid of two rows of three items,
+/// each item a number and an owner, so that the owners lie 16 bytes
+/// apart in a row and 48 apart from row to row, after the number. A
+/// global holds a top. A function makes a top whose owner `r`, `c`
+/// reaches `1 << (3r + c)` and writes it to the global; the top level
+/// then adds 64 through the owner of row 1, item 2, moves each owner
+/// out of the global and binds `result` to what they reach together.
+fn owners_in_a_grid() -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let item = ValueType::Aggregate(TypeId(1));
+    let row = ValueType::Aggregate(TypeId(2));
+    let grid = ValueType::Aggregate(TypeId(3));
+    let top = ValueType::Aggregate(TypeId(4));
+    let types = vec![
+        TypeDefinition::Access {
+            target: int32(),
+            hold: Hold::Owned,
+            nullable: true,
+        },
+        TypeDefinition::Record {
+            name: "item".into(),
+            fields: vec![
+                Field {
+                    name: "n".into(),
+                    value_type: int32(),
+                },
+                Field {
+                    name: "o".into(),
+                    value_type: owner,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+        TypeDefinition::Array {
+            element: item,
+            length: 3,
+        },
+        TypeDefinition::Array {
+            element: row,
+            length: 2,
+        },
+        TypeDefinition::Record {
+            name: "top".into(),
+            fields: vec![
+                Field {
+                    name: "x".into(),
+                    value_type: int32(),
+                },
+                Field {
+                    name: "cells".into(),
+                    value_type: grid,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+    ];
+    let made_item = |r: u64, c: u64| {
+        e(K::Record {
+            value_type: item,
+            fields: vec![
+                ("n".into(), fixed(7, 32, Signedness::Signed)),
+                (
+                    "o".into(),
+                    e(K::Own {
+                        value: Box::new(fixed(1 << (3 * r + c), 32, Signedness::Signed)),
+                        value_type: owner,
+                    }),
+                ),
+            ],
+        })
+    };
+    let made_row = |r: u64| {
+        e(K::Array {
+            value_type: row,
+            elements: (0..3).map(|c| (c, made_item(r, c))).collect(),
+        })
+    };
+    let made = e(K::Record {
+        value_type: top,
+        fields: vec![
+            ("x".into(), fixed(1, 32, Signedness::Signed)),
+            (
+                "cells".into(),
+                e(K::Array {
+                    value_type: grid,
+                    elements: (0..2).map(|r| (r, made_row(r))).collect(),
+                }),
+            ),
+        ],
+    });
+    let fill = function(
+        "fill",
+        vec![],
+        int32(),
+        vec![
+            Statement::Assign {
+                name: "g".into(),
+                value: made,
+                span: Span::EMPTY,
+            },
+            Statement::Return {
+                value: fixed(0, 32, Signedness::Signed),
+            },
+        ],
+    );
+    let owner_at = |r: u64, c: u64| {
+        vec![
+            Projection::Field("cells".into()),
+            at(r),
+            at(c),
+            Projection::Field("o".into()),
+        ]
+    };
+    let mut target = owner_at(1, 2);
+    target.push(Projection::Target);
+    let mut body = vec![
+        Statement::Evaluate {
+            value: call_("fill"),
+        },
+        Statement::Set {
+            place: Place {
+                root: "g".into(),
+                path: target,
+            },
+            value: fixed(64 + 32, 32, Signedness::Signed),
+            span: Span::EMPTY,
+        },
+    ];
+    let mut sum = fixed(0, 32, Signedness::Signed);
+    for r in 0..2 {
+        for c in 0..3 {
+            let n = format!("o{r}{c}");
+            body.push(let_(
+                &n,
+                Some(owner),
+                e(K::Move {
+                    place: Place {
+                        root: "g".into(),
+                        path: owner_at(r, c),
+                    },
+                }),
+            ));
+            sum = op(
+                BinaryOp::Add,
+                sum,
+                e(K::Target {
+                    reference: Box::new(name(&n)),
+                }),
+            );
+        }
+    }
+    body.push(let_("result", Some(int32()), sum));
+    Program {
+        types,
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: top,
+            value: e(K::Zero(top)),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![fill],
+        body,
+        ..Program::default()
+    }
+}
+
+/// The owners in arrays of several elements are found at each element,
+/// one element's apart, in arrays of arrays too: the six owners of a
+/// grid in a record written to a global are where the lowering finds
+/// them, 16, 32, 48, 64, 80 and 96 bytes after the record's number, and
+/// the global's block holds the blocks each reaches once the function
+/// that made them has returned, so that the program writes through one
+/// and reads all six back, 63 and the 64 written, 127. A lowering that
+/// dropped the offsets, or put each element's at the wrong distance
+/// from the one before, left those blocks to end with the function, and
+/// the program read memory no block holds.
+#[test]
+fn the_owners_in_arrays_of_several_elements_are_found_at_each() {
+    let program = owners_in_a_grid();
+    program.check().expect("checks");
+    let shape = Lowering::shape(&program);
+    let top = ValueType::Aggregate(TypeId(4));
+    assert_eq!(
+        Lowering::new(&program, &shape).owners(top),
+        vec![16, 32, 48, 64, 80, 96]
+    );
+    assert!(matches!(run(program).expect("runs"), Value::Int(127)));
+}
