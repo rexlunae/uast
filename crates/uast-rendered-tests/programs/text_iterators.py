@@ -442,6 +442,8 @@ def saved(protocol):
 for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
     say("own change field saved %d" % protocol, lambda: saved(protocol))
 say("own change field copied", lambda: (lambda log: (copy.copy(log)._changes, copy.deepcopy(log)._changes, log.__reduce__()[2], log.__reduce_ex__(4)[2]))(Log(b"hi")))
+# (properties and a __setattr__ that keep a name from being set: none of
+# them are names a bytearray keeps anything under)
 class Watched(bytearray):
     @property
     def _changes(self):
@@ -449,9 +451,21 @@ class Watched(bytearray):
     @_changes.setter
     def _changes(self, value):
         pass
+    @property
+    def _bytearray__changes(self):
+        return 0
+    @_bytearray__changes.setter
+    def _bytearray__changes(self, value):
+        pass
+    @property
+    def _b(self):
+        return []
+    @_b.setter
+    def _b(self, value):
+        pass
 class Kept(bytearray):
     def __setattr__(self, name, value):
-        if name != "_changes":
+        if "changes" not in name and name != "_b":
             object.__setattr__(self, name, value)
 def edited(kind, view=False):
     buf = kind(b"aa bb cc")
@@ -481,6 +495,25 @@ def many_in_array():
     found = list(PAIRS.finditer(a))
     return len(found), found[-1].span(), found[250].group()
 say("finditer unchanged array", many_in_array)
+# a copy of an array is an array of its own: what is done through one is
+# not seen in the other while either is searched
+def through_copy(how):
+    a = array.array("B", b"abab")
+    c = how(a)
+    over_a = re.finditer(b"b", a)
+    over_c = re.finditer(b"b", c)
+    first = next(over_a).span(), next(over_c).span()
+    c[3] = ord("x")
+    a[1] = ord("y")
+    return (first, [(m.span(), m.group()) for m in over_a],
+            [(m.span(), m.group()) for m in over_c], a.tobytes(), c.tobytes(),
+            type(c).__name__)
+class Mine(array.array):
+    pass
+def mine(a):
+    return copy.copy(Mine("B", a))
+for how in (copy.copy, copy.deepcopy, mine):
+    say("array changed through a copy, " + how.__name__, lambda: through_copy(how))
 
 # a class named bytearray that has a private name of its own keeps it: what
 # notes a change is no attribute, mangled or not

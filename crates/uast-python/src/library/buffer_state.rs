@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use uast_eval::{Object, Value};
+use uast_eval::{HostState, Object, Value};
 
 thread_local! {
     /// The stamp given out last.
@@ -20,7 +20,7 @@ fn fresh() -> u64 {
 }
 
 /// What the library keeps for a buffer whose bytes can change (a
-/// bytearray, an array), with the object and not among its attributes:
+/// bytearray), with the object and not among its attributes:
 /// a class deriving from the buffer's has every name for its own, what
 /// it does when an attribute is set is not asked, and none of this is
 /// saved or copied with an object as its attributes are.
@@ -30,9 +30,27 @@ pub(crate) struct BufferState {
     /// stands the buffer holds what it held.
     stamp: Cell<u64>,
     /// The items, a list the library's class reads and changes in place:
-    /// a bytearray's values. Only whole numbers are put in it, so it
-    /// holds nothing the collector has to follow.
+    /// a bytearray's values. The collector follows it as it follows the
+    /// object's attributes.
     items: RefCell<Value>,
+}
+
+impl HostState for BufferState {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn values(&self, out: &mut dyn FnMut(&Value)) {
+        if let Ok(items) = self.items.try_borrow() {
+            out(&items);
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut items) = self.items.try_borrow_mut() {
+            *items = Value::list(Vec::new());
+        }
+    }
 }
 
 impl BufferState {
@@ -40,20 +58,25 @@ impl BufferState {
     /// a state of its own.
     fn of(object: &Object) -> Option<&BufferState> {
         object
-            .kept
+            .host_state
             .get_or_init(|| {
                 Rc::new(BufferState {
                     stamp: Cell::new(fresh()),
                     items: RefCell::new(Value::list(Vec::new())),
-                }) as Rc<dyn Any>
+                }) as Rc<dyn HostState>
             })
+            .as_any()
             .downcast_ref::<BufferState>()
     }
 
     /// The state the items of `object` are in; `None` for one whose class
     /// never set it up (nothing was asked of it yet).
     pub(crate) fn stamp(object: &Object) -> Option<u64> {
-        let state = object.kept.get()?.downcast_ref::<BufferState>()?;
+        let state = object
+            .host_state
+            .get()?
+            .as_any()
+            .downcast_ref::<BufferState>()?;
         Some(state.stamp.get())
     }
 

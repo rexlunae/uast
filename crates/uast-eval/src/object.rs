@@ -1,5 +1,4 @@
-use crate::{Class, Key, Map};
-use std::any::Any;
+use crate::{Class, HostState, Key, Map};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -22,9 +21,6 @@ pub struct Object {
     /// [`Interpreter::prepare_key`]: crate::Interpreter::prepare_key
     pub keyed_as: OnceCell<Key>,
     /// What the host keeps with the object where the program does not
-    /// reach. It is no field, so it is no attribute, nothing the object's
-    /// class or a class deriving from it can name, and nothing that is
-    /// saved or copied with the object. The host sets it once and knows
-    /// what it is; it holds no value the collector has to see.
-    pub kept: OnceCell<Rc<dyn Any>>,
+    /// reach (see [`HostState`]).
+    pub host_state: OnceCell<Rc<dyn HostState>>,
 }
