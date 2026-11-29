@@ -75,6 +75,7 @@ mod own_classes;
 mod path_map;
 mod path_module;
 mod path_time;
+mod pattern_fault;
 mod pattern_place;
 mod pickle_lowering;
 mod pickle_module;

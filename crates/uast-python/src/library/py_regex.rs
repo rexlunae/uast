@@ -2,6 +2,7 @@
 //! where the engine's differs, so that lookarounds and backreferences
 //! work as Python's do.
 
+use crate::library::pattern_fault::PatternFault;
 use fancy_regex::{Regex, RegexBuilder};
 
 /// Each group's span in bytes, or `None` when it took no part.
@@ -18,6 +19,9 @@ pub(crate) struct PyRegex {
     /// whole of what is searched from there (`fullmatch`).
     at_start: std::cell::OnceCell<Regex>,
     at_start_whole: std::cell::OnceCell<Regex>,
+    /// Matching anywhere from where the search starts, but not with
+    /// nothing there (the search after an empty match).
+    advancing: std::cell::OnceCell<Regex>,
     names: Vec<Option<String>>,
     /// Each group's innermost enclosing group, from the whole match on.
     parents: Vec<Option<usize>>,
@@ -32,7 +36,7 @@ pub(crate) const ASCII: i128 = 256;
 impl PyRegex {
     /// `source` with Python's `flags`; when `whole`, matching only the
     /// whole of what it is given (for `fullmatch`).
-    pub(crate) fn compile(source: &str, flags: i128, whole: bool) -> Result<PyRegex, String> {
+    pub(crate) fn compile(source: &str, flags: i128, whole: bool) -> Result<PyRegex, PatternFault> {
         let (inline, body) = leading_flags(source);
         let mut flags = flags;
         for letter in inline.chars() {
@@ -45,7 +49,11 @@ impl PyRegex {
                 _ => 0,
             };
         }
-        let (translated, unnamed) = numbered_by_name(&translate(body, flags)?);
+        // The flags at the start were read; a fault after them is where
+        // it is in the whole pattern.
+        let before = source.chars().count() - body.chars().count();
+        let translated = translate(body, flags).map_err(|fault| fault.after(before))?;
+        let (translated, unnamed) = numbered_by_name(&translated);
         let mut letters = String::new();
         for (bit, letter) in [(IGNORECASE, 'i'), (MULTILINE, 'm'), (DOTALL, 's')] {
             if flags & bit != 0 {
@@ -83,6 +91,7 @@ impl PyRegex {
             body: translated,
             at_start: Default::default(),
             at_start_whole: Default::default(),
+            advancing: Default::default(),
             names,
             parents,
         })
@@ -110,14 +119,7 @@ impl PyRegex {
                 cell.get_or_init(|| regex)
             }
         };
-        let found = regex
-            .captures_from_pos(haystack, pos)
-            .map_err(|e| e.to_string())?;
-        Ok(found.map(|caps| {
-            (0..caps.len())
-                .map(|n| caps.get(n).map(|m| (m.start(), m.end())))
-                .collect()
-        }))
+        spans_from_pos(regex, haystack, pos)
     }
 
     /// Python's `lastindex`: the group that closed last in a match. Of
@@ -145,15 +147,32 @@ impl PyRegex {
 
     /// The first match in `haystack` starting at or after byte `pos`.
     pub(crate) fn spans_at(&self, haystack: &str, pos: usize) -> Result<Option<Spans>, String> {
-        let found = self
-            .regex
-            .captures_from_pos(haystack, pos)
-            .map_err(|e| e.to_string())?;
-        Ok(found.map(|caps| {
-            (0..caps.len())
-                .map(|n| caps.get(n).map(|m| (m.start(), m.end())))
-                .collect()
-        }))
+        spans_from_pos(&self.regex, haystack, pos)
+    }
+
+    /// The first match in `haystack` starting at or after byte `pos`
+    /// that is not an empty one at `pos`, as Python (3.7 on) searches
+    /// after an empty match: the next may start where it is, if it takes
+    /// something there. Of the ways the pattern matches at a place, the
+    /// first that is not empty at `pos` is taken, as Python's engine
+    /// takes it, by going back into the pattern when the match it finds
+    /// there is empty.
+    pub(crate) fn spans_advancing(
+        &self,
+        haystack: &str,
+        pos: usize,
+    ) -> Result<Option<Spans>, String> {
+        let regex = match self.advancing.get() {
+            Some(regex) => regex,
+            None => {
+                // `\G` holds only where the search started, so a match
+                // that ends there started there and took nothing.
+                let pattern = format!("{}(?:{})(?!\\G)", self.flags_prefix, self.body);
+                let regex = engine(&pattern)?;
+                self.advancing.get_or_init(|| regex)
+            }
+        };
+        spans_from_pos(regex, haystack, pos)
     }
 
     /// The number of groups, not counting the whole match.
@@ -165,6 +184,19 @@ impl PyRegex {
     pub(crate) fn names(&self) -> &[Option<String>] {
         &self.names
     }
+}
+
+/// Each group's span in the first match of `regex` in `haystack` that
+/// starts at or after byte `pos`.
+fn spans_from_pos(regex: &Regex, haystack: &str, pos: usize) -> Result<Option<Spans>, String> {
+    let found = regex
+        .captures_from_pos(haystack, pos)
+        .map_err(|e| e.to_string())?;
+    Ok(found.map(|caps| {
+        (0..caps.len())
+            .map(|n| caps.get(n).map(|m| (m.start(), m.end())))
+            .collect()
+    }))
 }
 
 /// The engine's regex for `pattern`, with no limit on how far it
@@ -387,13 +419,22 @@ fn ascii_set(letter: char) -> &'static str {
 const ASCII_BOUNDARY: &str =
     "(?:(?<=[0-9A-Za-z_])(?![0-9A-Za-z_])|(?<![0-9A-Za-z_])(?=[0-9A-Za-z_]))";
 
+/// Whether Python gives `\letter` a meaning: a character or a class of
+/// them anywhere, and a place outside a class (`\A`, `\b`, `\B`, `\Z`).
+/// In a class `\b` is a backspace and the other places mean nothing.
+/// Python refuses any other letter, which the engine might read as one
+/// of its own (`\G`, `\K`, `\e`, `\h`).
+fn known_escape(letter: char, class: bool) -> bool {
+    "abdfnrstvwxDSWuUN".contains(letter) || (!class && "ABZ".contains(letter))
+}
+
 /// Python's syntax as fancy-regex reads it: verbose whitespace and
 /// comments taken out, characters a Rust class treats as operators
 /// escaped, braces that are not repetitions escaped, `\Z` as `\z`, `$`
 /// as Python's (before one final newline too), and `(?P=name)` as `\k`.
 /// A lone surrogate, which Python strings can hold and Rust's cannot, is
 /// left out of a class and matches nothing anywhere else.
-fn translate(source: &str, flags: i128) -> Result<String, String> {
+fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
     let verbose = flags & VERBOSE != 0;
     let ascii = flags & ASCII != 0;
     let multiline = flags & MULTILINE != 0;
@@ -420,7 +461,7 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                 .flatten();
             if let Some((high, high_end)) = range {
                 if high < low {
-                    return Err(format!("bad character range in {source:?}"));
+                    return Err(format!("bad character range in {source:?}").into());
                 }
                 if low < 0xD800 {
                     push_range(&mut items, low, high.min(0xD7FF));
@@ -440,8 +481,30 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
         }
         if c == '\\' {
             let Some(&next) = chars.get(at + 1) else {
-                return Err(format!("bad escape (end of pattern) in {source:?}"));
+                return Err(format!("bad escape (end of pattern) in {source:?}").into());
             };
+            if (next.is_ascii_alphabetic() && !known_escape(next, class))
+                || (class && matches!(next, '8' | '9'))
+            {
+                return Err(PatternFault::at(format!("bad escape \\{next}"), at));
+            }
+            // `\x`, `\u` and `\U` take two, four and eight hex digits, no
+            // fewer (and no braces, which the engine would take).
+            let wanted = match next {
+                'x' => 2,
+                'u' => 4,
+                'U' => 8,
+                _ => 0,
+            };
+            let digits = chars[at + 2..]
+                .iter()
+                .take(wanted)
+                .take_while(|c| c.is_ascii_hexdigit())
+                .count();
+            if digits < wanted {
+                let escape: String = chars[at..at + 2 + digits].iter().collect();
+                return Err(PatternFault::at(format!("incomplete escape {escape}"), at));
+            }
             // A surrogate is no character a Rust string can hold, and so
             // is never in what is searched: anywhere outside a class it
             // matches nothing. (A class drops it above.)
@@ -460,7 +523,8 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                     let escape: String = chars[at..end].iter().collect();
                     return Err(format!(
                         "octal escape value {escape} outside of range 0-0o377 in {source:?}"
-                    ));
+                    )
+                    .into());
                 }
                 let target = if class { &mut items } else { &mut out };
                 target.push_str(&format!("\\x{{{codepoint:X}}}"));
@@ -572,7 +636,7 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                 let rest: String = chars[at + 2..].iter().collect();
                 if let Some(name) = rest.strip_prefix("P=") {
                     let Some(end) = name.find(')') else {
-                        return Err(format!("missing ) in {source:?}"));
+                        return Err(format!("missing ) in {source:?}").into());
                     };
                     out.push_str(&format!("\\k<{}>", &name[..end]));
                     at += 2 + 2 + end;
@@ -739,6 +803,39 @@ mod tests {
             .spans_at(haystack, 0)
             .expect("runs")
             .and_then(|s| s[0])
+    }
+
+    #[test]
+    fn after_an_empty_match_the_next_takes_something_or_starts_later() {
+        let advancing = |pattern: &str, haystack: &str, pos: usize| {
+            let regex = PyRegex::compile(pattern, 0, false).expect("compiles");
+            let spans = regex.spans_advancing(haystack, pos).expect("runs");
+            spans.and_then(|s| s[0])
+        };
+        // The way of matching that takes something at the place is taken
+        // over the one before it that takes nothing.
+        assert_eq!(advancing(r"(?=b)|b", "abc", 1), Some((1, 2)));
+        assert_eq!(advancing(r"a*?", "aa", 0), Some((0, 1)));
+        // Where nothing but the empty match is there, the next place's
+        // may be empty.
+        assert_eq!(advancing(r"x*", "ab", 0), Some((1, 1)));
+        assert_eq!(advancing(r"\b", "ab cd", 2), Some((3, 3)));
+        assert_eq!(advancing(r"x*", "ab", 2), None);
+    }
+
+    #[test]
+    fn escapes_python_gives_no_meaning_are_refused_where_they_are() {
+        let fault = |pattern: &str| PyRegex::compile(pattern, 0, false).err();
+        let at = |message: &str, position: usize| Some(PatternFault::at(message.into(), position));
+        assert_eq!(fault(r"\G"), at(r"bad escape \G", 0));
+        assert_eq!(fault(r"(?i)a\K"), at(r"bad escape \K", 5));
+        assert_eq!(fault(r"[a\Z]"), at(r"bad escape \Z", 2));
+        assert_eq!(fault(r"[\8]"), at(r"bad escape \8", 1));
+        assert_eq!(fault(r"x\x{41}"), at(r"incomplete escape \x", 1));
+        assert_eq!(fault(r"\u12"), at(r"incomplete escape \u12", 0));
+        for known in [r"\A\b\B\Z", r"[\b\d\D\s\S\w\W]", r"\a\f\n\r\t\v\x41\u00e9"] {
+            assert_eq!(fault(known), None, "{known}");
+        }
     }
 
     #[test]

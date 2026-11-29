@@ -350,6 +350,15 @@ fn matches_and_in_memory_lines_come_one_at_a_time() {
 }
 
 #[test]
+fn a_match_after_an_empty_one_may_start_where_it_ended() {
+    // After an empty match the next one is looked for where it ended,
+    // and may start there if it takes something, as Python has it since
+    // 3.7, in `findall`, `finditer`, `sub` and `split` alike. Escapes
+    // Python gives no meaning to are refused where they are.
+    assert_eq!(prints_as_python("empty_matches.py", &[]), []);
+}
+
+#[test]
 fn numbers_are_made_of_text_and_of_bytes() {
     // `int()` and `float()` of text, bytes, buffers of bytes and
     // objects, in CPython's words where they are refused.
