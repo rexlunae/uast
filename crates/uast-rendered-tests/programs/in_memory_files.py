@@ -469,3 +469,19 @@ for hint in (Static(), Bound(), NotWhole(), Huge(), 2**70, -2**70):
                     (lambda d: io.BufferedReader(io.BytesIO(d)), b"ab\ncd\nef\n")):
         name = make.__name__ if isinstance(make, type) else "BufferedReader"
         say("%s readlines %s" % (name, type(hint).__name__ if not isinstance(hint, int) else hint), lambda: make(a).readlines(hint))
+
+# A view in pieces is refused as one that cannot be written to, before
+# the stream is asked whether it is closed.
+for label, make in INTO:
+    for op in ("readinto", "readinto1"):
+        for shut in (False, True):
+            def strided():
+                s = make(b"abcdef")
+                if shut:
+                    s.close()
+                b = bytearray(6)
+                with memoryview(b)[::2] as v:
+                    say("   refused", lambda: getattr(s, op)(v))
+                b.append(1)
+                return bytes(b)
+            say("%s %s a view in pieces%s" % (label, op, ", closed" if shut else ""), strided)

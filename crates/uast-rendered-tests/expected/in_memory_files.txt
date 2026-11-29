@@ -338,3 +338,27 @@ BufferedReader readlines 1180591620717411303424 OverflowError cannot fit 'int' i
 StringIO readlines -1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
 BytesIO readlines -1180591620717411303424 OverflowError Python int too large to convert to C ssize_t
 BufferedReader readlines -1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto1 a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto1 a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto1 a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto1 a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto1 a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto1 a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'

@@ -583,13 +583,13 @@ def _hint(hint):
 def _writable(buffer, name):
     # A view of the buffer `name` (`readinto` or `readinto1`) is to read
     # into, refused in CPython's words when it is not one that can be
-    # written to. It is asked before whether the stream is closed, and
-    # let go of when the reading is done.
+    # written to in one piece. It is asked before whether the stream is
+    # closed, and let go of when the reading is done.
     try:
         view = memoryview(buffer)
     except TypeError:
         view = None
-    if view is None or view.readonly:
+    if view is None or view.readonly or not view.c_contiguous:
         if view is not None:
             view.release()
         raise TypeError(
