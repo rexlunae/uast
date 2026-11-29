@@ -46,6 +46,7 @@ mod formatted;
 mod found;
 mod frozen;
 mod generators;
+mod group_search;
 mod hashlib_module;
 pub(crate) mod helpers;
 pub(crate) mod in_place;

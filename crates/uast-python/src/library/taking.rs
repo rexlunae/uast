@@ -2,18 +2,13 @@
 //! to regex-automata: the first way it matches at a place that takes
 //! something there, found without going back into the pattern.
 
+use crate::library::group_search::GroupSearch;
 use crate::library::py_regex::Spans;
-use regex_automata::nfa::thompson::backtrack::BoundedBacktracker;
 use regex_automata::nfa::thompson::pikevm::{Cache, PikeVM};
 use regex_automata::nfa::thompson::{Builder, NFA, State, Transition, WhichCaptures};
-use regex_automata::util::captures::Captures;
-use regex_automata::util::primitives::{NonMaxUsize, StateID};
+use regex_automata::util::primitives::StateID;
 use regex_automata::{Anchored, Input};
-use std::cell::{OnceCell, RefCell};
-
-/// The bytes one entry of the backtracker's stack takes: a state and a
-/// place, or a group's slot and what it held.
-const FRAME: usize = 2 * size_of::<usize>();
+use std::cell::RefCell;
 
 /// A pattern's ways of matching at a place, ordered as Python orders
 /// them, kept only where they take something. The automaton is the
@@ -25,14 +20,9 @@ pub(crate) struct Taking {
     /// match ends keeping two places for each state.
     ends: PikeVM,
     cache: RefCell<Cache>,
-    /// The automaton with them, run over that match alone to find where
-    /// they are, when the pattern has any; and how many ways on its states
-    /// have between them, which bounds what the backtracker stacks at each
-    /// place.
-    groups: Option<(NFA, usize)>,
-    /// The PikeVM over that automaton and its tables, made when first
-    /// needed and kept for the searches after.
-    groups_vm: OnceCell<(PikeVM, RefCell<Cache>)>,
+    /// The search for the groups in that match, over the automaton with
+    /// them, when the pattern has any.
+    groups: Option<GroupSearch>,
 }
 
 impl Taking {
@@ -49,101 +39,32 @@ impl Taking {
         let cache = RefCell::new(ends.create_cache());
         let all = compiled(WhichCaptures::All)?;
         let groups = match all.group_info().all_group_len() > 1 {
-            true => {
-                let groups = doubled(&all)?;
-                let ways = groups
-                    .states()
-                    .iter()
-                    .map(|state| match state {
-                        State::Union { alternates } => alternates.len().max(1),
-                        State::BinaryUnion { .. } => 2,
-                        _ => 1,
-                    })
-                    .sum();
-                Some((groups, ways))
-            }
+            true => Some(GroupSearch::new(doubled(&all)?)),
             false => None,
         };
         Ok(Taking {
             ends,
             cache,
             groups,
-            groups_vm: OnceCell::new(),
         })
     }
 
     /// The first way the pattern matches at byte `pos` of `haystack`
     /// that takes something there.
     pub(crate) fn at(&self, haystack: &str, pos: usize) -> Result<Option<Spans>, String> {
-        let Taking {
-            ends,
-            cache,
-            groups,
-            groups_vm,
-        } = self;
         let input = Input::new(haystack)
             .span(pos..haystack.len())
             .anchored(Anchored::Yes);
-        let Some(found) = ends.find(&mut cache.borrow_mut(), input) else {
+        let Some(found) = self.ends.find(&mut self.cache.borrow_mut(), input) else {
             return Ok(None);
         };
-        let Some((groups, ways)) = groups else {
-            return Ok(Some(vec![Some((found.start(), found.end()))]));
-        };
         // The first way that takes something is the first of those that
-        // end where it ends: searched for in that match alone (the
-        // assertions still see all the text), groups and all.
-        let input = Input::new(haystack)
-            .span(pos..found.end())
-            .anchored(Anchored::Yes);
-        let states = groups.states().len();
-        let slots = groups.group_info().slot_len();
-        // Whichever engine needs less memory at most is used. The
-        // backtracker marks each state at each place in the match once,
-        // and stacks at most one entry for each way on from a state it
-        // marks (what it may try next, a group's place to restore). The
-        // PikeVM keeps each group's place at each state, twice, however
-        // long the match.
-        let places_in_match = found.end() - pos + 1;
-        let marks = states.div_ceil(8);
-        let backtracking =
-            places_in_match.saturating_mul(marks.saturating_add(ways.saturating_mul(FRAME)));
-        let tables = states.saturating_mul(
-            slots
-                .saturating_mul(2 * size_of::<Option<NonMaxUsize>>())
-                .saturating_add(4 * FRAME),
-        );
-        let mut caps = Captures::all(groups.group_info().clone());
-        if backtracking <= tables {
-            let marks = places_in_match
-                .checked_mul(states)
-                .map_or(usize::MAX, |bits| bits.div_ceil(8));
-            let backtracker = BoundedBacktracker::builder()
-                .configure(BoundedBacktracker::config().visited_capacity(marks))
-                .build_from_nfa(groups.clone())
-                .map_err(|e| e.to_string())?;
-            backtracker
-                .try_search(&mut backtracker.create_cache(), &input, &mut caps)
-                .map_err(|e| e.to_string())?;
-        } else {
-            let (vm, cache) = match groups_vm.get() {
-                Some(made) => made,
-                None => {
-                    let vm = PikeVM::new_from_nfa(groups.clone()).map_err(|e| e.to_string())?;
-                    let cache = RefCell::new(vm.create_cache());
-                    groups_vm.get_or_init(|| (vm, cache))
-                }
-            };
-            vm.search(&mut cache.borrow_mut(), &input, &mut caps);
+        // end where it ends: searched for in that match alone, groups and
+        // all.
+        match &self.groups {
+            Some(groups) => groups.spans(haystack, pos, found.end()).map(Some),
+            None => Ok(Some(vec![Some((found.start(), found.end()))])),
         }
-        if !caps.is_match() {
-            return Err("the match after an empty one was found without its groups".to_string());
-        }
-        Ok(Some(
-            (0..caps.group_len())
-                .map(|n| caps.get_group(n).map(|span| (span.start, span.end)))
-                .collect(),
-        ))
     }
 }
 

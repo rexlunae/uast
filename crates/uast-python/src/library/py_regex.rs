@@ -54,7 +54,6 @@ impl PyRegex {
         // it is in the whole pattern.
         let before = source.chars().count() - body.chars().count();
         let translated = translate(body, flags).map_err(|fault| fault.after(before))?;
-        let (translated, unnamed) = numbered_by_name(&translated);
         let mut letters = String::new();
         for (bit, letter) in [(IGNORECASE, 'i'), (MULTILINE, 'm'), (DOTALL, 's')] {
             if flags & bit != 0 {
@@ -72,13 +71,8 @@ impl PyRegex {
         }
         let regex =
             engine(&pattern).map_err(|e| format!("cannot compile pattern {source:?}: {e}"))?;
-        let names: Vec<Option<String>> = regex
-            .capture_names()
-            .map(|n| {
-                n.filter(|n| unnamed.as_ref().is_none_or(|u| !n.starts_with(u.as_str())))
-                    .map(String::from)
-            })
-            .collect();
+        let names: Vec<Option<String>> =
+            regex.capture_names().map(|n| n.map(String::from)).collect();
         let mut parents = nesting(&pattern);
         parents.resize(names.len(), None);
         let flags_prefix = if letters.is_empty() {
@@ -272,121 +266,6 @@ fn nesting(pattern: &str) -> Vec<Option<usize>> {
         at += 1;
     }
     parents
-}
-
-/// A pattern in the engine's syntax with named groups and backreferences
-/// by number, which Python allows and the engine does not: every group is
-/// named and each `\N` refers to its group by name. Unnamed groups are
-/// named with a prefix (given back too) that is nowhere in the pattern, so
-/// that no name of the program's starts with it. Other patterns are given
-/// back as they are.
-fn numbered_by_name(pattern: &str) -> (String, Option<String>) {
-    let chars: Vec<char> = pattern.chars().collect();
-    // Each group's name by number, from 1, and where backreferences are.
-    let mut names: Vec<Option<String>> = vec![];
-    let mut has_reference = false;
-    let mut class = false;
-    let mut at = 0;
-    while at < chars.len() {
-        match chars[at] {
-            '\\' => {
-                if !class
-                    && chars
-                        .get(at + 1)
-                        .is_some_and(|c| c.is_ascii_digit() && *c != '0')
-                {
-                    has_reference = true;
-                }
-                at += 1;
-            }
-            '[' if !class => {
-                class = true;
-                if chars.get(at + 1) == Some(&'^') {
-                    at += 1;
-                }
-                if chars.get(at + 1) == Some(&']') {
-                    at += 1;
-                }
-            }
-            ']' if class => class = false,
-            '(' if !class => {
-                let rest: String = chars[at + 1..].iter().take(3).collect();
-                let named = rest.starts_with("?P<")
-                    || (rest.starts_with("?<")
-                        && !rest.starts_with("?<=")
-                        && !rest.starts_with("?<!"));
-                if named {
-                    let from = at + 1 + if rest.starts_with("?P<") { 3 } else { 2 };
-                    let name: String = chars[from..].iter().take_while(|c| **c != '>').collect();
-                    names.push(Some(name));
-                } else if !rest.starts_with('?') {
-                    names.push(None);
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    if !has_reference || names.iter().all(Option::is_none) {
-        return (pattern.to_string(), None);
-    }
-    let mut prefix = String::from("__group");
-    while pattern.contains(&prefix) {
-        prefix.push('x');
-    }
-    let mut out = String::with_capacity(pattern.len() + 16);
-    let mut group = 0;
-    let mut class = false;
-    let mut at = 0;
-    while at < chars.len() {
-        let c = chars[at];
-        match c {
-            '\\' => {
-                let digits: String = chars[at + 1..]
-                    .iter()
-                    .take_while(|c| c.is_ascii_digit())
-                    .take(2)
-                    .collect();
-                let number: usize = digits.parse().unwrap_or(0);
-                if !class && number > 0 && number <= names.len() {
-                    let name = names[number - 1]
-                        .clone()
-                        .unwrap_or_else(|| format!("{prefix}{number}"));
-                    out.push_str(&format!("\\k<{name}>"));
-                    at += 1 + digits.len();
-                    continue;
-                }
-                out.push(c);
-                if let Some(&next) = chars.get(at + 1) {
-                    out.push(next);
-                }
-                at += 2;
-                continue;
-            }
-            '[' if !class => class = true,
-            ']' if class => class = false,
-            '(' if !class && chars.get(at + 1) != Some(&'?') => {
-                group += 1;
-                out.push_str(&format!("(?<{prefix}{group}>"));
-                at += 1;
-                continue;
-            }
-            '(' if !class => {
-                let rest: String = chars[at + 1..].iter().take(3).collect();
-                if rest.starts_with("?P<")
-                    || (rest.starts_with("?<")
-                        && !rest.starts_with("?<=")
-                        && !rest.starts_with("?<!"))
-                {
-                    group += 1;
-                }
-            }
-            _ => {}
-        }
-        out.push(c);
-        at += 1;
-    }
-    (out, Some(prefix))
 }
 
 /// The flags, as Python numbers them, a pattern sets in the flag groups
