@@ -43,10 +43,10 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
     let own: Option<Body> = match name {
         "decode" => Some(decode),
         "hex" => Some(crate::library::bytes_hex::hex),
-        "find" => Some(|i, b, a| find(i, b, a, "find")),
-        "rfind" => Some(|i, b, a| find(i, b, a, "rfind")),
-        "index" => Some(|i, b, a| find(i, b, a, "index")),
-        "rindex" => Some(|i, b, a| find(i, b, a, "rindex")),
+        "find" => Some(|i, b, a| find(i, b, a, false, false)),
+        "rfind" => Some(|i, b, a| find(i, b, a, true, false)),
+        "index" => Some(|i, b, a| find(i, b, a, false, true)),
+        "rindex" => Some(|i, b, a| find(i, b, a, true, true)),
         "count" => Some(count),
         "startswith" => Some(|i, b, a| affix(i, b, a, true)),
         "endswith" => Some(|i, b, a| affix(i, b, a, false)),
@@ -439,14 +439,21 @@ fn needle(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     }
 }
 
-/// `find`, `rfind`, `index` and `rindex` (`name`): where the first or
-/// the last of what is sought starts, counted in bytes, so the bytes are
-/// searched as they are, without being made text.
-fn find(i: &mut Interpreter, b: &[u8], a: Arguments, name: &str) -> Outcome {
+/// `find`, `rfind`, `index` and `rindex`: where the first (or, from the
+/// right, the last) of what is sought starts, counted in bytes, so the
+/// bytes are searched as they are, without being made text. What is not
+/// there is -1, or an error where the method `raises`.
+fn find(i: &mut Interpreter, b: &[u8], a: Arguments, from_right: bool, raises: bool) -> Outcome {
+    let name = match (from_right, raises) {
+        (false, false) => "find",
+        (true, false) => "rfind",
+        (false, true) => "index",
+        (true, true) => "rindex",
+    };
     let (needle, places) = sought(i, b.len(), name, &a)?;
     let found = places.and_then(|places| {
         let within = &b[places.clone()];
-        let at = if name.starts_with('r') {
+        let at = if from_right {
             memchr::memmem::rfind(within, &needle)
         } else {
             memchr::memmem::find(within, &needle)
@@ -455,7 +462,7 @@ fn find(i: &mut Interpreter, b: &[u8], a: Arguments, name: &str) -> Outcome {
     });
     match found {
         Some(at) => Ok(Value::Int(at as i128)),
-        None if name.ends_with("index") => Err(fail(i, ErrorKind::Value, "subsection not found")),
+        None if raises => Err(fail(i, ErrorKind::Value, "subsection not found")),
         None => Ok(Value::Int(-1)),
     }
 }

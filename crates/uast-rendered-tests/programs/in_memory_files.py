@@ -244,3 +244,31 @@ d = copy.deepcopy(r)
 say("own attributes deep", lambda: (d.getvalue(), d._tail, d._tail is r._tail, d.tell()))
 p = pickle.loads(pickle.dumps(Recording()))
 say("own attributes pickled", lambda: (type(p).__name__, p._value, p._size, p.getvalue()))
+
+# A state is read as CPython reads it: the place is a whole number that
+# is not negative, the attributes a dict or None, and a closed stream is
+# given none.
+STATES = [
+    ("StringIO negative place", lambda: io.StringIO().__setstate__(("ab", "\n", -1, None))),
+    ("StringIO float place", lambda: io.StringIO().__setstate__(("ab", "\n", 1.0, None))),
+    ("StringIO text place", lambda: io.StringIO().__setstate__(("ab", "\n", "1", None))),
+    ("StringIO bool place", lambda: (lambda s: (s.__setstate__(("ab", "\n", True, None)), s.tell()))(io.StringIO())),
+    ("StringIO huge place", lambda: io.StringIO().__setstate__(("ab", "\n", 2**70, None))),
+    ("StringIO place past the end", lambda: (lambda s: (s.__setstate__(("ab", "\n", 9, None)), s.tell(), s.read()))(io.StringIO())),
+    ("StringIO attributes a list", lambda: io.StringIO().__setstate__(("ab", "\n", 0, [1]))),
+    ("StringIO value bytes", lambda: io.StringIO().__setstate__((b"ab", "\n", 0, None))),
+    ("StringIO value None", lambda: (lambda s: (s.__setstate__((None, "\n", 0, None)), s.getvalue()))(io.StringIO())),
+    ("StringIO bad newline", lambda: io.StringIO().__setstate__(("ab", "x", 0, None))),
+    ("StringIO closed", lambda: (lambda s: (s.close(), s.__setstate__(("ab", "\n", 0, None))))(io.StringIO())),
+    ("BytesIO negative place", lambda: io.BytesIO().__setstate__((b"ab", -1, None))),
+    ("BytesIO float place", lambda: io.BytesIO().__setstate__((b"ab", 1.0, None))),
+    ("BytesIO bool place", lambda: (lambda b: (b.__setstate__((b"ab", True, None)), b.tell()))(io.BytesIO())),
+    ("BytesIO huge place", lambda: io.BytesIO().__setstate__((b"ab", 2**70, None))),
+    ("BytesIO attributes an int", lambda: io.BytesIO().__setstate__((b"ab", 0, 5))),
+    ("BytesIO value text", lambda: io.BytesIO().__setstate__(("ab", 0, None))),
+    ("BytesIO value bytearray", lambda: (lambda b: (b.__setstate__((bytearray(b"ab"), 1, None)), b.read()))(io.BytesIO())),
+    ("BytesIO closed", lambda: (lambda b: (b.close(), b.__setstate__((b"ab", 0, None))))(io.BytesIO())),
+    ("BytesIO place past the end", lambda: (lambda b: (b.__setstate__((b"ab", 5, None)), b.tell(), b.read()))(io.BytesIO())),
+]
+for label, f in STATES:
+    say(label, f)

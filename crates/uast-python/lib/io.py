@@ -2,6 +2,7 @@
 BytesIO, and the buffered and text wrappers over another stream."""
 
 import os
+import sys
 from _zlib import held as _buffer_bytes
 
 SEEK_SET = 0
@@ -470,6 +471,31 @@ def _put(stream, data, pad):
         stream._Memory__size = stream._Memory__at
 
 
+def _state_place(at, item, word):
+    # The place a stream's state gives, read as CPython reads it: a whole
+    # number, within what a machine word holds, and not negative.
+    if not isinstance(at, int):
+        raise TypeError(
+            "%s item of state must be an integer, %s %s"
+            % (item, word, type(at).__name__)
+        )
+    if not -sys.maxsize - 1 <= at <= sys.maxsize:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    if at < 0:
+        raise ValueError("position value cannot be negative")
+    return int.__int__(at)
+
+
+def _state_attributes(attributes, item):
+    # The attributes a stream's state gives: a dict, or None.
+    if attributes is not None and not isinstance(attributes, dict):
+        raise TypeError(
+            "%s item of state should be a dict, got a %s"
+            % (item, type(attributes).__name__)
+        )
+    return attributes
+
+
 def _attributes(stream):
     # The attributes a program gave an in-memory stream, as CPython keeps
     # them in its state (None when there are none): not what the stream
@@ -487,6 +513,9 @@ class _Memory:
     # `_Memory__`, as CPython keeps it out of a program's reach: a class
     # deriving from one may name its own attributes as it likes.
     _Memory__empty = ""
+    # Open until it is closed, even when made without `__init__`, as a
+    # copy is before its state is given it.
+    closed = False
 
     def __init__(self, initial=None):
         # What it holds is `_Memory__value` and then the pieces of
@@ -752,6 +781,8 @@ class StringIO(_Memory, TextIOBase):
         return (_whole(self), newline, self._Memory__at, _attributes(self))
 
     def __setstate__(self, state):
+        if self.closed:
+            _refuse_closed(self)
         if not isinstance(state, tuple) or len(state) < 4:
             raise TypeError(
                 "_io.StringIO.__setstate__ argument should be 4-tuple, got %s"
@@ -762,10 +793,13 @@ class StringIO(_Memory, TextIOBase):
         # it has are those met; then the text is kept as it was given,
         # for it was kept as `newline` says when it was written.
         StringIO.__init__(self, value, newline)
-        self._Memory__value = value
-        self._Memory__tail = []
-        self._Memory__size = len(value)
-        self._Memory__at = at
+        if value is not None:
+            value = _text(value)
+            self._Memory__value = value
+            self._Memory__tail = []
+            self._Memory__size = len(value)
+        self._Memory__at = _state_place(at, "third", "got")
+        attributes = _state_attributes(attributes, "fourth")
         if attributes is not None:
             self.__dict__.update(attributes)
 
@@ -822,6 +856,8 @@ class BytesIO(_Memory, BufferedIOBase):
         return (_whole(self), self._Memory__at, _attributes(self))
 
     def __setstate__(self, state):
+        if self.closed:
+            _refuse_closed(self)
         if not isinstance(state, tuple) or len(state) < 3:
             raise TypeError(
                 "_io.BytesIO.__setstate__ argument should be 3-tuple, got %s"
@@ -829,7 +865,8 @@ class BytesIO(_Memory, BufferedIOBase):
             )
         value, at, attributes = state[:3]
         _Memory.__init__(self, _buffer_bytes(value))
-        self._Memory__at = at
+        self._Memory__at = _state_place(at, "second", "not")
+        attributes = _state_attributes(attributes, "third")
         if attributes is not None:
             self.__dict__.update(attributes)
 

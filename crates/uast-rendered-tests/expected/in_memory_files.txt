@@ -112,3 +112,23 @@ own attributes ('line', ['line'], 'mine', -1, 99, 'seen', 4, None)
 own attributes copied ('line', 'lineX', True, 'mine')
 own attributes deep ('line', ['line', 'X'], False, 4)
 own attributes pickled ('Recording', 'mine', 99, '')
+StringIO negative place ValueError position value cannot be negative
+StringIO float place TypeError third item of state must be an integer, got float
+StringIO text place TypeError third item of state must be an integer, got str
+StringIO bool place (None, 1)
+StringIO huge place OverflowError Python int too large to convert to C ssize_t
+StringIO place past the end (None, 9, '')
+StringIO attributes a list TypeError fourth item of state should be a dict, got a list
+StringIO value bytes TypeError initial_value must be str or None, not bytes
+StringIO value None (None, '')
+StringIO bad newline ValueError illegal newline value: 'x'
+StringIO closed ValueError I/O operation on closed file
+BytesIO negative place ValueError position value cannot be negative
+BytesIO float place TypeError second item of state must be an integer, not float
+BytesIO bool place (None, 1)
+BytesIO huge place OverflowError Python int too large to convert to C ssize_t
+BytesIO attributes an int TypeError third item of state should be a dict, got a int
+BytesIO value text TypeError a bytes-like object is required, not 'str'
+BytesIO value bytearray (None, b'b')
+BytesIO closed ValueError I/O operation on closed file.
+BytesIO place past the end (None, 5, b'')
