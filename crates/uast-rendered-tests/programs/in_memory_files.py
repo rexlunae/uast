@@ -181,3 +181,66 @@ for make in (io.StringIO, io.BytesIO):
         s.close()
         return s.newlines if make is io.StringIO else s.getbuffer()
     say("%s closed newlines or getbuffer" % make.__name__, closed_own)
+
+# A copy or a pickle keeps the stream's state as CPython's does: the
+# value, `newline`, the place and the program's own attributes, and the
+# copy writes apart from what it was copied from.
+import copy
+import pickle
+for nl in (None, "", "\n", "\r", "\r\n"):
+    t = io.StringIO(newline=nl)
+    t.write("a\r\nb\rc\n")
+    for made in (copy.copy(t), pickle.loads(pickle.dumps(t))):
+        state = (made.newlines, made.getvalue(), made.tell(), made.readline())
+        made.seek(0)
+        made.write("\n")
+        print(repr(nl), repr(t.newlines), repr(state), repr(made.getvalue()), repr(t.getvalue()))
+say("StringIO state", lambda: (lambda s: (s.write("x"), s.seek(1), s.__getstate__()))(io.StringIO("ab\r\ncd", newline=None)))
+say("BytesIO state", lambda: (lambda b: (b.seek(2), setattr(b, "tag", 1), b.__getstate__()))(io.BytesIO(b"abc")))
+say("state past the end", lambda: (lambda s: (s.seek(10), s.__getstate__(), copy.copy(s).tell()))(io.StringIO("abc")))
+def copies_apart(make, a, b):
+    s = make()
+    s.write(a)
+    c = copy.copy(s)
+    c.write(b)
+    s.write(a)
+    return s.getvalue(), s.seek(0, 2), c.getvalue(), c.seek(0, 2)
+say("StringIO copies apart", lambda: copies_apart(io.StringIO, "abc", "X"))
+say("BytesIO copies apart", lambda: copies_apart(io.BytesIO, b"abc", b"X"))
+for make in (io.StringIO, io.BytesIO):
+    def closed_copy():
+        s = make()
+        s.close()
+        return copy.copy(s)
+    say("%s closed copy" % make.__name__, closed_copy)
+say("StringIO bad state", lambda: io.StringIO().__setstate__(1))
+say("StringIO short state", lambda: io.StringIO().__setstate__(("a", "\n")))
+say("BytesIO bad state", lambda: io.BytesIO().__setstate__([1]))
+say("BytesIO long state", lambda: (lambda b: (b.__setstate__((b"ab", 1, None, 5)), b.read()))(io.BytesIO()))
+
+
+# A class deriving from a stream names its own attributes as it likes.
+class Recording(io.StringIO):
+    def __init__(self):
+        super().__init__()
+        self._tail = []
+        self._value = "mine"
+        self._at = -1
+        self._size = 99
+        self._seen = "seen"
+
+    def write(self, data):
+        self._tail.append(data)
+        return super().write(data)
+
+
+r = Recording()
+r.write("line")
+say("own attributes", lambda: (r.getvalue(), r._tail, r._value, r._at, r._size, r._seen, r.tell(), r.newlines))
+r2 = copy.copy(r)
+r2.write("X")
+say("own attributes copied", lambda: (r.getvalue(), r2.getvalue(), r2._tail is r._tail, r2._value))
+d = copy.deepcopy(r)
+say("own attributes deep", lambda: (d.getvalue(), d._tail, d._tail is r._tail, d.tell()))
+p = pickle.loads(pickle.dumps(Recording()))
+say("own attributes pickled", lambda: (type(p).__name__, p._value, p._size, p.getvalue()))

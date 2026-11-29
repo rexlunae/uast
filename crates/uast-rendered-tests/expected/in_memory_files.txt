@@ -87,3 +87,28 @@ BytesIO closed fileno UnsupportedOperation fileno
 BytesIO closed seek ValueError I/O operation on closed file.
 BytesIO closed writelines ValueError I/O operation on closed file.
 BytesIO closed newlines or getbuffer ValueError I/O operation on closed file.
+None ('\r', '\n', '\r\n') ('\n', 'a\nb\nc\n', 6, '') '\n\nb\nc\n' 'a\nb\nc\n'
+None ('\r', '\n', '\r\n') ('\n', 'a\nb\nc\n', 6, '') '\n\nb\nc\n' 'a\nb\nc\n'
+'' ('\r', '\n', '\r\n') (('\r', '\n', '\r\n'), 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'' ('\r', '\n', '\r\n') (('\r', '\n', '\r\n'), 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'\n' None (None, 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'\n' None (None, 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'\r' None (None, 'a\r\rb\rc\r', 7, '') '\r\r\rb\rc\r' 'a\r\rb\rc\r'
+'\r' None (None, 'a\r\rb\rc\r', 7, '') '\r\r\rb\rc\r' 'a\r\rb\rc\r'
+'\r\n' None (None, 'a\r\r\nb\rc\r\n', 9, '') '\r\n\r\nb\rc\r\n' 'a\r\r\nb\rc\r\n'
+'\r\n' None (None, 'a\r\r\nb\rc\r\n', 9, '') '\r\n\r\nb\rc\r\n' 'a\r\r\nb\rc\r\n'
+StringIO state (1, 1, ('xb\ncd', None, 1, None))
+BytesIO state (2, None, (b'abc', 2, {'tag': 1}))
+state past the end (10, ('abc', '\n', 10, None), 10)
+StringIO copies apart ('abcabc', 6, 'abcX', 4)
+BytesIO copies apart (b'abcabc', 6, b'abcX', 4)
+StringIO closed copy ValueError I/O operation on closed file
+BytesIO closed copy ValueError I/O operation on closed file.
+StringIO bad state TypeError _io.StringIO.__setstate__ argument should be 4-tuple, got int
+StringIO short state TypeError _io.StringIO.__setstate__ argument should be 4-tuple, got tuple
+BytesIO bad state TypeError _io.BytesIO.__setstate__ argument should be 3-tuple, got list
+BytesIO long state (None, b'b')
+own attributes ('line', ['line'], 'mine', -1, 99, 'seen', 4, None)
+own attributes copied ('line', 'lineX', True, 'mine')
+own attributes deep ('line', ['line', 'X'], False, 4)
+own attributes pickled ('Recording', 'mine', 99, '')

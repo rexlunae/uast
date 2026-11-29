@@ -438,13 +438,14 @@ def _refuse_closed(stream, own=True):
 
 
 def _whole(stream):
-    # What an in-memory stream holds, as one value: `_value`, and then
-    # the pieces of `_tail` written at its end since it was last made one.
-    if stream._tail:
-        stream._tail.insert(0, stream._value)
-        stream._value = stream._empty.join(stream._tail)
-        stream._tail = []
-    return stream._value
+    # What an in-memory stream holds, as one value: `_Memory__value`, and
+    # then the pieces of `_Memory__tail` written at its end since it was
+    # last made one.
+    if stream._Memory__tail:
+        stream._Memory__tail.insert(0, stream._Memory__value)
+        stream._Memory__value = stream._Memory__empty.join(stream._Memory__tail)
+        stream._Memory__tail = []
+    return stream._Memory__value
 
 
 def _put(stream, data, pad):
@@ -454,32 +455,48 @@ def _put(stream, data, pad):
     # the piece and not all that is before it. What the streams do to
     # write is here and in the functions by it, not in methods: a class
     # deriving from one of them has the names of its methods for its own.
-    at = stream._at
-    size = stream._size
+    at = stream._Memory__at
+    size = stream._Memory__size
     if at == size:
         if data:
-            stream._tail.append(data)
+            stream._Memory__tail.append(data)
     else:
         value = _whole(stream)
         if at > size:
             value = value + pad * (at - size)
-        stream._value = value[:at] + data + value[at + len(data):]
-    stream._at = at + len(data)
-    if stream._at > size:
-        stream._size = stream._at
+        stream._Memory__value = value[:at] + data + value[at + len(data):]
+    stream._Memory__at = at + len(data)
+    if stream._Memory__at > size:
+        stream._Memory__size = stream._Memory__at
+
+
+def _attributes(stream):
+    # The attributes a program gave an in-memory stream, as CPython keeps
+    # them in its state (None when there are none): not what the stream
+    # keeps of its own.
+    given = {
+        name: value
+        for name, value in stream.__dict__.items()
+        if not name.startswith("_Memory__") and name != "closed"
+    }
+    return given or None
 
 
 class _Memory:
-    _empty = ""
+    # What a stream keeps of its own is under names that start with
+    # `_Memory__`, as CPython keeps it out of a program's reach: a class
+    # deriving from one may name its own attributes as it likes.
+    _Memory__empty = ""
 
     def __init__(self, initial=None):
-        # What it holds is `_value` and then the pieces of `_tail`, which
-        # were written at its end since `_value` was last made whole
-        # (`_whole`). `_size` is how long the two are together.
-        self._value = self._empty if initial is None else initial
-        self._tail = []
-        self._size = len(self._value)
-        self._at = 0
+        # What it holds is `_Memory__value` and then the pieces of
+        # `_Memory__tail`, which were written at its end since
+        # `_Memory__value` was last made whole (`_whole`). `_Memory__size`
+        # is how long the two are together.
+        self._Memory__value = self._Memory__empty if initial is None else initial
+        self._Memory__tail = []
+        self._Memory__size = len(self._Memory__value)
+        self._Memory__at = 0
         self.closed = False
 
     def getvalue(self):
@@ -499,23 +516,23 @@ class _Memory:
         if self.closed:
             _refuse_closed(self)
         if size is None or size < 0:
-            end = self._size
+            end = self._Memory__size
         else:
-            end = min(self._size, self._at + size)
-        data = _whole(self)[self._at:end]
-        self._at = max(self._at, end)
+            end = min(self._Memory__size, self._Memory__at + size)
+        data = _whole(self)[self._Memory__at:end]
+        self._Memory__at = max(self._Memory__at, end)
         return data
 
     def readline(self, size=-1):
         if self.closed:
             _refuse_closed(self)
         value = _whole(self)
-        end = value.find(self._newline, self._at)
-        end = len(value) if end < 0 else end + len(self._newline)
+        end = value.find(self._Memory__newline, self._Memory__at)
+        end = len(value) if end < 0 else end + len(self._Memory__newline)
         if size is not None and size >= 0:
-            end = min(end, self._at + size)
-        data = value[self._at:end]
-        self._at = max(self._at, end)
+            end = min(end, self._Memory__at + size)
+        data = value[self._Memory__at:end]
+        self._Memory__at = max(self._Memory__at, end)
         return data
 
     def readlines(self, hint=-1):
@@ -546,24 +563,24 @@ class _Memory:
         if self.closed:
             _refuse_closed(self)
         if whence == 1:
-            offset += self._at
+            offset += self._Memory__at
         elif whence == 2:
-            offset += self._size
-        self._at = max(0, offset)
-        return self._at
+            offset += self._Memory__size
+        self._Memory__at = max(0, offset)
+        return self._Memory__at
 
     def tell(self):
         if self.closed:
             _refuse_closed(self)
-        return self._at
+        return self._Memory__at
 
     def truncate(self, size=None):
         if self.closed:
             _refuse_closed(self)
         if size is None:
-            size = self._at
-        self._value = _whole(self)[:size]
-        self._size = len(self._value)
+            size = self._Memory__at
+        self._Memory__value = _whole(self)[:size]
+        self._Memory__size = len(self._Memory__value)
         return size
 
     def flush(self):
@@ -636,7 +653,7 @@ def _write_text(stream, data):
     # Writes the plain text `data` to a StringIO, kept as its `newline`
     # has it. What the caller is told was written is what it gave.
     written = len(data)
-    if stream._translates:
+    if stream._Memory__translates:
         data = _kept_text(stream, data)
     _put(stream, data, "\0")
     return written
@@ -645,28 +662,28 @@ def _write_text(stream, data):
 def _kept_text(stream, data):
     # The plain text `data` as a StringIO keeps it, the line ends met in
     # it noted where they are told apart.
-    if not (stream._universal or stream._any_end):
-        return data.replace("\n", stream._newline)
+    if not (stream._Memory__universal or stream._Memory__any_end):
+        return data.replace("\n", stream._Memory__newline)
     # Each piece written is whole: a "\r" at its end is a line end
     # by itself, whatever the next piece starts with.
     if "\r" in data or "\n" in data:
         pairs = data.count("\r\n")
-        seen = stream._seen
+        seen = stream._Memory__seen
         if data.count("\r") > pairs:
             seen |= 1
         if data.count("\n") > pairs:
             seen |= 2
         if pairs:
             seen |= 4
-        stream._seen = seen
-        if stream._universal:
+        stream._Memory__seen = seen
+        if stream._Memory__universal:
             return data.replace("\r\n", "\n").replace("\r", "\n")
     return data
 
 
 class StringIO(_Memory, TextIOBase):
-    _empty = ""
-    _newline = "\n"
+    _Memory__empty = ""
+    _Memory__newline = "\n"
     line_buffering = False
 
     def __init__(self, initial_value="", newline="\n"):
@@ -692,17 +709,17 @@ class StringIO(_Memory, TextIOBase):
         # and a line ends there. With "", nothing is changed and a line
         # ends at any of the three. All of it is said anew each time, so
         # a stream made again keeps nothing of how it was made before.
-        self._universal = newline is None
-        self._any_end = newline == ""
-        self._newline = newline or "\n"
-        self._translates = newline != "\n"
-        self._seen = 0
+        self._Memory__universal = newline is None
+        self._Memory__any_end = newline == ""
+        self._Memory__newline = newline or "\n"
+        self._Memory__translates = newline != "\n"
+        self._Memory__seen = 0
         _Memory.__init__(self, "")
         if initial_value:
             # Written as the stream itself writes: a class deriving from
             # this one is not asked (its `write` may count, or refuse).
             _write_text(self, initial_value)
-            self._at = 0
+            self._Memory__at = 0
 
     def write(self, data):
         # What is no text is refused before a closed stream is.
@@ -718,15 +735,47 @@ class StringIO(_Memory, TextIOBase):
         # order "\r", "\n", "\r\n".
         if self.closed:
             _refuse_closed(self)
-        return _LINE_ENDS[self._seen]
+        return _LINE_ENDS[self._Memory__seen]
+
+    def __getstate__(self):
+        # What a copy or a pickle keeps, as CPython's: the text, the
+        # `newline` it was made with, the place, and the attributes a
+        # program gave it.
+        if self.closed:
+            _refuse_closed(self)
+        if self._Memory__universal:
+            newline = None
+        elif self._Memory__any_end:
+            newline = ""
+        else:
+            newline = self._Memory__newline
+        return (_whole(self), newline, self._Memory__at, _attributes(self))
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple) or len(state) < 4:
+            raise TypeError(
+                "_io.StringIO.__setstate__ argument should be 4-tuple, got %s"
+                % type(state).__name__
+            )
+        value, newline, at, attributes = state[:4]
+        # Made again from the text, as CPython's is, so that the line ends
+        # it has are those met; then the text is kept as it was given,
+        # for it was kept as `newline` says when it was written.
+        StringIO.__init__(self, value, newline)
+        self._Memory__value = value
+        self._Memory__tail = []
+        self._Memory__size = len(value)
+        self._Memory__at = at
+        if attributes is not None:
+            self.__dict__.update(attributes)
 
     def readline(self, size=-1):
-        if not self._any_end:
+        if not self._Memory__any_end:
             return _Memory.readline(self, size)
         if self.closed:
             _refuse_closed(self)
         value = _whole(self)
-        at = self._at
+        at = self._Memory__at
         feed = value.find("\n", at)
         back = value.find("\r", at)
         if back >= 0 and (feed < 0 or back < feed):
@@ -738,13 +787,13 @@ class StringIO(_Memory, TextIOBase):
         if size is not None and size >= 0:
             end = min(end, at + size)
         data = value[at:end]
-        self._at = max(at, end)
+        self._Memory__at = max(at, end)
         return data
 
 
 class BytesIO(_Memory, BufferedIOBase):
-    _empty = b""
-    _newline = b"\n"
+    _Memory__empty = b""
+    _Memory__newline = b"\n"
 
     def __init__(self, initial_bytes=b""):
         if initial_bytes is None:
@@ -764,6 +813,25 @@ class BytesIO(_Memory, BufferedIOBase):
         if self.closed:
             _refuse_closed(self)
         return _whole(self)
+
+    def __getstate__(self):
+        # What a copy or a pickle keeps, as CPython's: the bytes, the
+        # place, and the attributes a program gave it.
+        if self.closed:
+            _refuse_closed(self)
+        return (_whole(self), self._Memory__at, _attributes(self))
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple) or len(state) < 3:
+            raise TypeError(
+                "_io.BytesIO.__setstate__ argument should be 3-tuple, got %s"
+                % type(state).__name__
+            )
+        value, at, attributes = state[:3]
+        _Memory.__init__(self, _buffer_bytes(value))
+        self._Memory__at = at
+        if attributes is not None:
+            self.__dict__.update(attributes)
 
 
 def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True):

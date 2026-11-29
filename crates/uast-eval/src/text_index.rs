@@ -55,10 +55,13 @@ impl TextIndex {
     }
 
     /// The position of the character that starts at byte `byte`: how many
-    /// characters start before it.
+    /// characters start before it; the length of the string for a byte at
+    /// or past its end.
     pub fn place(&self, byte: usize) -> usize {
         match &self.starts {
-            Some(starts) => starts.partition_point(|&start| start < byte),
+            Some(starts) => starts
+                .partition_point(|&start| start < byte)
+                .min(self.len()),
             None => byte.min(self.text.len()),
         }
     }
@@ -71,5 +74,26 @@ impl TextIndex {
     /// The characters at positions `run`.
     pub(crate) fn run(&self, run: Range<usize>) -> &str {
         &self.text[self.bytes(run)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_byte_at_or_past_the_end_is_the_place_of_the_end() {
+        for text in ["abc", "aéc", "\u{1F600}b"] {
+            let index = TextIndex::new(Rc::from(text));
+            let end = index.len();
+            assert_eq!(index.place(text.len()), end, "{text}");
+            assert_eq!(index.place(text.len() + 1), end, "{text}");
+            assert_eq!(index.place(usize::MAX), end, "{text}");
+            assert_eq!(
+                index.byte(index.place(text.len() + 5)),
+                text.len(),
+                "{text}"
+            );
+        }
     }
 }

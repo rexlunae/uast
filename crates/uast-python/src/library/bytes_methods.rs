@@ -4,7 +4,8 @@
 //! (Latin-1), whose results are turned back into bytes: what they do to
 //! characters they do to bytes. Those that treat characters by Unicode's
 //! classes (whitespace, case, line breaks) are written here, for bytes
-//! know only ASCII's.
+//! know only ASCII's, and so are the searches (`find` and its kin), which
+//! count in bytes and need no text made of them.
 
 use crate::library::buffer_state::BufferState;
 use crate::library::builtins::raise;
@@ -14,6 +15,7 @@ use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, indexes, integer, method, opt, text};
 use crate::library::str_methods;
 use crate::library::sys_module::{class_name, index};
+use std::ops::Range;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Value};
 
@@ -41,6 +43,11 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
     let own: Option<Body> = match name {
         "decode" => Some(decode),
         "hex" => Some(crate::library::bytes_hex::hex),
+        "find" => Some(|i, b, a| find(i, b, a, "find")),
+        "rfind" => Some(|i, b, a| find(i, b, a, "rfind")),
+        "index" => Some(|i, b, a| find(i, b, a, "index")),
+        "rindex" => Some(|i, b, a| find(i, b, a, "rindex")),
+        "count" => Some(count),
         "startswith" => Some(|i, b, a| affix(i, b, a, true)),
         "endswith" => Some(|i, b, a| affix(i, b, a, false)),
         "strip" => Some(|i, b, a| strip(i, b, a, true, true)),
@@ -89,9 +96,8 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
                 }
             }));
         }
-        "join" | "replace" | "find" | "rfind" | "index" | "rindex" | "count" | "partition"
-        | "rpartition" | "removeprefix" | "removesuffix" | "center" | "ljust" | "rjust"
-        | "zfill" | "expandtabs" => None,
+        "join" | "replace" | "partition" | "rpartition" | "removeprefix" | "removesuffix"
+        | "center" | "ljust" | "rjust" | "zfill" | "expandtabs" => None,
         _ => return None,
     };
     let name: Rc<str> = name.into();
@@ -396,6 +402,79 @@ fn affix(i: &mut Interpreter, b: &[u8], a: Arguments, prefix: bool) -> Outcome {
     Ok(Value::Bool(false))
 }
 
+/// What a search of bytes looks for, and which of the bytes it looks in.
+type Sought = (Rc<[u8]>, Option<Range<usize>>);
+
+/// What `find`, `count` or one of their kin (`name`) is given, as CPython
+/// takes it: the bounds first, then what to look for; and which of the
+/// bytes `length` long it looks in, none when the bounds leave none.
+fn sought(
+    i: &mut Interpreter,
+    length: usize,
+    name: &str,
+    a: &Arguments,
+) -> Result<Sought, Exception> {
+    let (wanted, bounds) = str_methods::affix_arguments(i, "bytes", name, a)?;
+    let needle = needle(i, &wanted)?;
+    Ok((needle, str_methods::affix_places(bounds, length)))
+}
+
+/// What a search of bytes looks for: a buffer's bytes, or one byte given
+/// as a whole number (an int, a bool, or what is one as an index is).
+fn needle(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+    if let Some(bytes) = bytes_like(i, v)? {
+        return Ok(bytes);
+    }
+    if !indexes(i, v) {
+        let class = class_name(i, v);
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("argument should be integer or bytes-like object, not '{class}'"),
+        ));
+    }
+    match u8::try_from(index(i, v)?) {
+        Ok(byte) => Ok(Rc::from([byte].as_slice())),
+        Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
+    }
+}
+
+/// `find`, `rfind`, `index` and `rindex` (`name`): where the first or
+/// the last of what is sought starts, counted in bytes, so the bytes are
+/// searched as they are, without being made text.
+fn find(i: &mut Interpreter, b: &[u8], a: Arguments, name: &str) -> Outcome {
+    let (needle, places) = sought(i, b.len(), name, &a)?;
+    let found = places.and_then(|places| {
+        let within = &b[places.clone()];
+        let at = if name.starts_with('r') {
+            memchr::memmem::rfind(within, &needle)
+        } else {
+            memchr::memmem::find(within, &needle)
+        };
+        at.map(|at| places.start + at)
+    });
+    match found {
+        Some(at) => Ok(Value::Int(at as i128)),
+        None if name.ends_with("index") => Err(fail(i, ErrorKind::Value, "subsection not found")),
+        None => Ok(Value::Int(-1)),
+    }
+}
+
+/// `count`: how many times what is sought is in the bytes, none of them
+/// overlapping; nothing is between each two bytes and at both ends.
+fn count(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+    let (needle, places) = sought(i, b.len(), "count", &a)?;
+    let Some(places) = places else {
+        return Ok(Value::Int(0));
+    };
+    let within = &b[places];
+    Ok(Value::Int(if needle.is_empty() {
+        within.len() as i128 + 1
+    } else {
+        memchr::memmem::find_iter(within, &needle).count() as i128
+    }))
+}
+
 /// `str`'s method `name` on the bytes as text, with bytes arguments as text
 /// and text results as bytes.
 fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
@@ -430,14 +509,8 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
             positional,
             keywords,
         },
-    );
-    let result = match result {
-        // What `index` does not find is no part of text here.
-        Err(e) if matches!(name, "index" | "rindex") && e.kind == Some(ErrorKind::Value) => {
-            return Err(fail(i, ErrorKind::Value, "subsection not found"));
-        }
-        other => to_bytes(&other?),
-    };
+    )?;
+    let result = to_bytes(&result);
     // What the bytes were parted at is given back as it was given, a
     // bytearray as the bytearray it is.
     if let ("partition" | "rpartition", Value::Tuple(parts), Some(given)) =
@@ -489,25 +562,6 @@ fn joined(i: &mut Interpreter, a: &Arguments) -> Result<Vec<Value>, Exception> {
 fn as_text(i: &mut Interpreter, name: &str, at: usize, v: &Value) -> Result<Value, Exception> {
     let text = |bytes: &[u8]| Value::str(latin1(bytes));
     match (name, at) {
-        // The searches take a buffer, or one byte as a whole number (an
-        // int, a bool, or what is one as an index is).
-        ("find" | "rfind" | "index" | "rindex" | "count", 0) => {
-            if let Some(bytes) = bytes_like(i, v)? {
-                return Ok(text(&bytes));
-            }
-            if !indexes(i, v) {
-                let class = class_name(i, v);
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("argument should be integer or bytes-like object, not '{class}'"),
-                ));
-            }
-            match u8::try_from(index(i, v)?) {
-                Ok(byte) => Ok(text(&[byte])),
-                Err(_) => Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)")),
-            }
-        }
         // What pads is one byte, of bytes or of a bytearray: no other
         // buffer is taken.
         ("center" | "ljust" | "rjust", 1) => {

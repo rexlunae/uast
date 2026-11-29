@@ -80,3 +80,36 @@ say("huge pos", lambda: (word.match("abc", 10**30), word.search("abc", -10**30).
 data = re.compile(rb"(\w+)(-)?")
 say("bytes", lambda: [(m.group(), m.span(), m.pos, m.endpos) for m in data.finditer(b"\xe9 ab cd-\xff\xfe ef", 1, 12)])
 say("bytes match", lambda: (data.match(b"\xff\xff ab-", 3).span(2), data.search(b"\xff\xff ab-", 1).start(), data.match(bytearray(b"\xff\xff ab-"), 3).end()))
+
+# Bytes are searched by byte: the bounds are read before what is sought,
+# which is a buffer or one byte as a whole number.
+DATA = (b"abcabc", b"", b"\xe9a\xe9b\xff", bytearray(b"xxaxx"), b"aaaa")
+SOUGHT = (b"a", b"bc", b"", 97, 0xe9, memoryview(b"ab"), bytearray(b"c"), b"aa")
+BYTE_BOUNDS = [(), (1,), (-1,), (-3,), (100,), (None,), (2, 5), (5, 2), (3, 3), (None, 4), (-4, -1), (4,), (5,), (6,), (7,), (Ix(), Ix())]
+for d in DATA:
+    for n in SOUGHT:
+        rows = []
+        for b in BYTE_BOUNDS:
+            row = []
+            for method in ("find", "rfind", "count", "index", "rindex"):
+                try:
+                    row.append(getattr(d, method)(n, *b))
+                except Exception as e:
+                    row.append(type(e).__name__ + ":" + str(e))
+            rows.append(row)
+        print(bytes(d[:6]), bytes(n) if isinstance(n, memoryview) else n, rows)
+say("bytes keyword", lambda: b"abc".find(b"b", start=1))
+say("bytes str sought", lambda: b"abc".find("b"))
+say("bytes str sought, bad bound", lambda: b"abc".find("b", "1"))
+say("bytes float bound", lambda: b"abc".count(b"b", 1.0))
+say("bytes byte too big", lambda: b"abc".find(256))
+say("bytes byte below", lambda: b"abc".rfind(-1))
+say("bytes no args", lambda: b"abc".find())
+say("bytes 4 args", lambda: b"abc".index(b"a", 0, 1, 2))
+say("bytes index miss", lambda: (b"abc".index(b"z")))
+say("bytes rindex miss", lambda: b"abc".rindex(b"z", 1))
+say("bytes huge", lambda: (b"abc".find(b"c", -10**30), b"abc".find(b"c", 0, 10**30), b"abc".count(b"", 10**30), b"abc".find(b"", 3), b"abc".find(b"", 4), b"abc".count(b"", 3), b"abc".count(b"", 4)))
+say("bytes bools", lambda: (b"\x01\x00".find(True), b"\x01\x00".find(False)))
+say("bytes overlapping", lambda: (b"aaaa".count(b"aa"), b"aaaaa".count(b"aa", 1)))
+large = b"x" * 100 + b"\xe9" * 100 + b"needle" + b"y" * 100
+say("bytes large", lambda: (large.find(b"needle"), large.find(b"needle", 150), large.rfind(b"needle", 0, 206), large.count(b"\xe9", 150), large.index(b"y", 250)))
