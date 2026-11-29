@@ -1,0 +1,364 @@
+append ([3, 4, 3], 10, 'ab\ncdé\nxyz', 10)
+getvalue between ['ab\n', 'ab\ncdé\n', 'ab\ncdé\nxyz']
+overwrite (3, 4, 'axyzdé\nxyz', 'dé\nxyz')
+overwrite past end ('abcdé\nxyz', 9)
+seek past and write ('ab\n', 'ab\n\x00\x00\x00cdé\n', 10)
+seek past, read ('', 'ab\n', 100, '')
+read after append ('', 'ab', 'abxyzé\n', 5)
+back to the end ('xyzcdé\nxyzab\n', 13)
+truncate [2, 10, 'ab', 'ab\x00\x00\x00\x00\x00\x00\x00\x00xyz', 13, 1, 'a', 'aab\n']
+truncate longer (10, 'ab\n', 3)
+initial value [0, 'ab\ncdé\n', 'xyzcdé\n', 3, 'xyzcdé\nxyz']
+empty writes (0, '', 3, 0, 'ab\n', 3)
+seek and tell (10, 0, 2, '\n', 3, 3)
+lines after appends ('ab\n', ['cdé\n', 'xyz'], '')
+write closed ValueError I/O operation on closed file
+getvalue closed ValueError I/O operation on closed file
+many (6000, 6000, 39, 'ab\nabcdé\nxyz')
+append ([3, 4, 3], 10, b'ab\ncd\xc3\nxyz', 10)
+getvalue between [b'ab\n', b'ab\ncd\xc3\n', b'ab\ncd\xc3\nxyz']
+overwrite (3, 4, b'axyzd\xc3\nxyz', b'd\xc3\nxyz')
+overwrite past end (b'abcd\xc3\nxyz', 9)
+seek past and write (b'ab\n', b'ab\n\x00\x00\x00cd\xc3\n', 10)
+seek past, read (b'', b'ab\n', 100, b'')
+read after append (b'', b'ab', b'abxyz\xc3\n', 5)
+back to the end (b'xyzcd\xc3\nxyzab\n', 13)
+truncate [2, 10, b'ab', b'ab\x00\x00\x00\x00\x00\x00\x00\x00xyz', 13, 1, b'a', b'aab\n']
+truncate longer (10, b'ab\n', 3)
+initial value [0, b'ab\ncd\xc3\n', b'xyzcd\xc3\n', 3, b'xyzcd\xc3\nxyz']
+empty writes (0, b'', 3, 0, b'ab\n', 3)
+seek and tell (10, 0, 2, b'\n', 3, 3)
+lines after appends (b'ab\n', [b'cd\xc3\n', b'xyz'], b'')
+write closed ValueError I/O operation on closed file.
+getvalue closed ValueError I/O operation on closed file.
+many (6000, 6000, 39, b'ab\nabcd\xc3\nxyz')
+StringIO.write bytes TypeError string argument expected, got 'bytes'
+StringIO.write int TypeError string argument expected, got 'int'
+StringIO.write NoneType TypeError string argument expected, got 'NoneType'
+StringIO.write list TypeError string argument expected, got 'list'
+StringIO.write bytearray TypeError string argument expected, got 'bytearray'
+BytesIO.write str TypeError a bytes-like object is required, not 'str'
+BytesIO.write int TypeError a bytes-like object is required, not 'int'
+BytesIO.write NoneType TypeError a bytes-like object is required, not 'NoneType'
+BytesIO.write list TypeError a bytes-like object is required, not 'list'
+BytesIO.write buffers (2, 2, b'abcd')
+writelines (None, 'a\nb')
+writelines bad TypeError string argument expected, got 'int'
+print (None, None, 'a 1\nb')
+getbuffer (3, b'abc')
+subclass (2, None, 'ABCD\n')
+len of tail type (2, 1, '', 0, 'abc')
+with ('in with', True)
+StringIO closed read ValueError I/O operation on closed file
+StringIO closed readline ValueError I/O operation on closed file
+StringIO closed readlines ValueError I/O operation on closed file.
+StringIO closed tell ValueError I/O operation on closed file
+StringIO closed truncate ValueError I/O operation on closed file
+StringIO closed getvalue ValueError I/O operation on closed file
+StringIO closed flush None
+StringIO closed readable ValueError I/O operation on closed file
+StringIO closed writable ValueError I/O operation on closed file
+StringIO closed seekable ValueError I/O operation on closed file
+StringIO closed isatty ValueError I/O operation on closed file.
+StringIO closed close None
+StringIO closed __iter__ ValueError I/O operation on closed file.
+StringIO closed __next__ ValueError I/O operation on closed file
+StringIO closed __enter__ ValueError I/O operation on closed file.
+StringIO closed fileno UnsupportedOperation fileno
+StringIO closed seek ValueError I/O operation on closed file
+StringIO closed writelines ValueError I/O operation on closed file.
+StringIO closed newlines or getbuffer ValueError I/O operation on closed file
+BytesIO closed read ValueError I/O operation on closed file.
+BytesIO closed readline ValueError I/O operation on closed file.
+BytesIO closed readlines ValueError I/O operation on closed file.
+BytesIO closed tell ValueError I/O operation on closed file.
+BytesIO closed truncate ValueError I/O operation on closed file.
+BytesIO closed getvalue ValueError I/O operation on closed file.
+BytesIO closed flush ValueError I/O operation on closed file.
+BytesIO closed readable ValueError I/O operation on closed file.
+BytesIO closed writable ValueError I/O operation on closed file.
+BytesIO closed seekable ValueError I/O operation on closed file.
+BytesIO closed isatty ValueError I/O operation on closed file.
+BytesIO closed close None
+BytesIO closed __iter__ True
+BytesIO closed __next__ ValueError I/O operation on closed file.
+BytesIO closed __enter__ ValueError I/O operation on closed file.
+BytesIO closed fileno UnsupportedOperation fileno
+BytesIO closed seek ValueError I/O operation on closed file.
+BytesIO closed writelines ValueError I/O operation on closed file.
+BytesIO closed newlines or getbuffer ValueError I/O operation on closed file.
+None ('\r', '\n', '\r\n') ('\n', 'a\nb\nc\n', 6, '') '\n\nb\nc\n' 'a\nb\nc\n'
+None ('\r', '\n', '\r\n') ('\n', 'a\nb\nc\n', 6, '') '\n\nb\nc\n' 'a\nb\nc\n'
+'' ('\r', '\n', '\r\n') (('\r', '\n', '\r\n'), 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'' ('\r', '\n', '\r\n') (('\r', '\n', '\r\n'), 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'\n' None (None, 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'\n' None (None, 'a\r\nb\rc\n', 7, '') '\n\r\nb\rc\n' 'a\r\nb\rc\n'
+'\r' None (None, 'a\r\rb\rc\r', 7, '') '\r\r\rb\rc\r' 'a\r\rb\rc\r'
+'\r' None (None, 'a\r\rb\rc\r', 7, '') '\r\r\rb\rc\r' 'a\r\rb\rc\r'
+'\r\n' None (None, 'a\r\r\nb\rc\r\n', 9, '') '\r\n\r\nb\rc\r\n' 'a\r\r\nb\rc\r\n'
+'\r\n' None (None, 'a\r\r\nb\rc\r\n', 9, '') '\r\n\r\nb\rc\r\n' 'a\r\r\nb\rc\r\n'
+StringIO state (1, 1, ('xb\ncd', None, 1, None))
+BytesIO state (2, None, (b'abc', 2, {'tag': 1}))
+state past the end (10, ('abc', '\n', 10, None), 10)
+StringIO copies apart ('abcabc', 6, 'abcX', 4)
+BytesIO copies apart (b'abcabc', 6, b'abcX', 4)
+StringIO closed copy ValueError I/O operation on closed file
+BytesIO closed copy ValueError I/O operation on closed file.
+StringIO bad state TypeError _io.StringIO.__setstate__ argument should be 4-tuple, got int
+StringIO short state TypeError _io.StringIO.__setstate__ argument should be 4-tuple, got tuple
+BytesIO bad state TypeError _io.BytesIO.__setstate__ argument should be 3-tuple, got list
+BytesIO long state (None, b'b')
+own attributes ('line', ['line'], 'mine', -1, 99, 'seen', 4, None)
+own attributes copied ('line', 'lineX', True, 'mine')
+own attributes deep ('line', ['line', 'X'], False, 4)
+own attributes pickled ('Recording', 'mine', 99, '')
+StringIO negative place ValueError position value cannot be negative
+StringIO float place TypeError third item of state must be an integer, got float
+StringIO text place TypeError third item of state must be an integer, got str
+StringIO bool place (None, 1)
+StringIO huge place OverflowError Python int too large to convert to C ssize_t
+StringIO place past the end (None, 9, '')
+StringIO attributes a list TypeError fourth item of state should be a dict, got a list
+StringIO value bytes TypeError initial_value must be str or None, not bytes
+StringIO value None (None, '')
+StringIO bad newline ValueError illegal newline value: 'x'
+StringIO closed ValueError I/O operation on closed file
+BytesIO negative place ValueError position value cannot be negative
+BytesIO float place TypeError second item of state must be an integer, not float
+BytesIO bool place (None, 1)
+BytesIO huge place OverflowError Python int too large to convert to C ssize_t
+BytesIO attributes an int TypeError third item of state should be a dict, got a int
+BytesIO value text TypeError a bytes-like object is required, not 'str'
+BytesIO value bytearray (None, b'b')
+BytesIO closed ValueError I/O operation on closed file.
+BytesIO place past the end (None, 5, b'')
+StringIO refused state ValueError position value cannot be negative
+StringIO after it (0, 'abc', 'abc')
+StringIO refused state TypeError third item of state must be an integer, got float
+StringIO after it (0, 'abc', 'abc')
+BytesIO refused state ValueError position value cannot be negative
+BytesIO after it (3, b'abc', b'')
+BytesIO refused state TypeError second item of state must be an integer, not float
+BytesIO after it (3, b'abc', b'')
+StringIO Says getvalue ''
+StringIO Says read ''
+StringIO Says tell 0
+StringIO Says flush None
+StringIO Says writelines ValueError I/O operation on closed file.
+StringIO Says readlines ValueError I/O operation on closed file.
+StringIO Says __iter__ ValueError I/O operation on closed file.
+StringIO Says isatty ValueError I/O operation on closed file.
+StringIO Says __enter__ ValueError I/O operation on closed file.
+StringIO Says __getstate__ ('', '\n', 0, None)
+StringIO Hides getvalue ValueError I/O operation on closed file
+StringIO Hides read ValueError I/O operation on closed file
+StringIO Hides tell ValueError I/O operation on closed file
+StringIO Hides flush None
+StringIO Hides writelines None
+StringIO Hides readlines ValueError I/O operation on closed file
+StringIO Hides __iter__ True
+StringIO Hides isatty False
+StringIO Hides __enter__ True
+StringIO Hides __getstate__ ValueError I/O operation on closed file
+StringIO backed copy ('ab', 'open', False, 2)
+StringIO backed pickle ('ab', 'open', False)
+StringIO backed close (None, 'open', False)
+StringIO backed read ValueError I/O operation on closed file
+StringIO set closed AttributeError attribute 'closed' of '_io.StringIO' objects is not writable
+StringIO delete closed AttributeError attribute 'closed' of '_io.StringIO' objects is not writable
+StringIO closed kept (False, False)
+BytesIO Says getvalue b''
+BytesIO Says read b''
+BytesIO Says tell 0
+BytesIO Says flush None
+BytesIO Says writelines None
+BytesIO Says readlines []
+BytesIO Says __iter__ True
+BytesIO Says isatty False
+BytesIO Says __enter__ ValueError I/O operation on closed file.
+BytesIO Says __getstate__ (b'', 0, None)
+BytesIO Hides getvalue ValueError I/O operation on closed file.
+BytesIO Hides read ValueError I/O operation on closed file.
+BytesIO Hides tell ValueError I/O operation on closed file.
+BytesIO Hides flush ValueError I/O operation on closed file.
+BytesIO Hides writelines ValueError I/O operation on closed file.
+BytesIO Hides readlines ValueError I/O operation on closed file.
+BytesIO Hides __iter__ True
+BytesIO Hides isatty ValueError I/O operation on closed file.
+BytesIO Hides __enter__ True
+BytesIO Hides __getstate__ ValueError I/O operation on closed file.
+BytesIO backed copy (b'ab', 'open', False, 2)
+BytesIO backed pickle (b'ab', 'open', False)
+BytesIO backed close (None, 'open', False)
+BytesIO backed read ValueError I/O operation on closed file.
+BytesIO set closed AttributeError attribute 'closed' of '_io.BytesIO' objects is not writable
+BytesIO delete closed AttributeError attribute 'closed' of '_io.BytesIO' objects is not writable
+BytesIO closed kept (False, False)
+StringIO writelines None
+   asked [('write', 'ab\ncd\n'), ('write', 'ab\ncd\n')]
+StringIO seek 0
+   asked []
+StringIO next 'ab\n'
+   asked [('readline',)]
+StringIO readlines ['cd\n', 'ab\n', 'cd\n']
+   asked [('readline',), ('readline',), ('readline',), ('readline',)]
+StringIO seek 0
+   asked []
+StringIO lines ['ab\n', 'cd\n', 'ab\n', 'cd\n']
+   asked [('readline',), ('readline',), ('readline',), ('readline',), ('readline',)]
+StringIO seek 0
+   asked []
+StringIO read1 None
+   asked []
+StringIO readinto None
+   asked []
+StringIO readlines None ['ab\n', 'cd\n', 'ab\n', 'cd\n']
+StringIO readlines 0 ['ab\n', 'cd\n', 'ab\n', 'cd\n']
+StringIO readlines 1 ['ab\n']
+StringIO readlines 3 ['ab\n', 'cd\n']
+StringIO readlines 4 ['ab\n', 'cd\n']
+StringIO readlines 6 ['ab\n', 'cd\n', 'ab\n']
+StringIO readlines 7 ['ab\n', 'cd\n', 'ab\n']
+StringIO readlines True ['ab\n']
+StringIO readlines 2.5 TypeError argument should be integer or None, not 'float'
+StringIO exit gives what close gives ('went on', True)
+StringIO exit None
+BytesIO writelines None
+   asked []
+BytesIO seek 0
+   asked []
+BytesIO next b'ab\n'
+   asked []
+BytesIO readlines [b'cd\n', b'ab\n', b'cd\n']
+   asked []
+BytesIO seek 0
+   asked []
+BytesIO lines [b'ab\n', b'cd\n', b'ab\n', b'cd\n']
+   asked []
+BytesIO seek 0
+   asked []
+BytesIO read1 b'ab\n'
+   asked []
+BytesIO readinto (2, b'cd')
+   asked []
+BytesIO readlines None [b'ab\n', b'cd\n', b'ab\n', b'cd\n']
+BytesIO readlines 0 [b'ab\n', b'cd\n', b'ab\n', b'cd\n']
+BytesIO readlines 1 [b'ab\n']
+BytesIO readlines 3 [b'ab\n']
+BytesIO readlines 4 [b'ab\n', b'cd\n']
+BytesIO readlines 6 [b'ab\n', b'cd\n']
+BytesIO readlines 7 [b'ab\n', b'cd\n', b'ab\n']
+BytesIO readlines True [b'ab\n']
+BytesIO readlines 2.5 TypeError integer argument expected, got 'float'
+BytesIO exit gives what close gives ('went on', True)
+BytesIO exit None
+readinto1 asks read1 (2, b'ZZ')
+StringIO readlines by __index__ ['ab\n', 'cd\n']
+BytesIO readlines by __index__ TypeError integer argument expected, got 'Index'
+StringIO lines not text OSError readline() should have returned a str object, not 'bytes'
+BytesIO readinto part of a view (3, b'\x00abc\x00')
+BytesIO readinto more than there is (8, b'abcdefgh\x00\x00!')
+BytesIO readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+BytesIO readinto a list TypeError readinto() argument must be read-write bytes-like object, not list
+BytesIO closed readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+   refused ValueError I/O operation on closed file.
+BytesIO closed readinto, then resized bytearray(b'\x00\x00\x01')
+BytesIO readinto1 part of a view (3, b'\x00abc\x00')
+BytesIO readinto1 more than there is (8, b'abcdefgh\x00\x00!')
+BytesIO readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+BytesIO readinto1 a list TypeError readinto1() argument must be read-write bytes-like object, not list
+BytesIO closed readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+   refused ValueError I/O operation on closed file.
+BytesIO closed readinto1, then resized bytearray(b'\x00\x00\x01')
+BufferedReader readinto part of a view (3, b'\x00abc\x00')
+BufferedReader readinto more than there is (8, b'abcdefgh\x00\x00!')
+BufferedReader readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+BufferedReader readinto a list TypeError readinto() argument must be read-write bytes-like object, not list
+BufferedReader closed readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedReader closed readinto, then resized bytearray(b'\x00\x00\x01')
+BufferedReader readinto1 part of a view (3, b'\x00abc\x00')
+BufferedReader readinto1 more than there is (8, b'abcdefgh\x00\x00!')
+BufferedReader readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+BufferedReader readinto1 a list TypeError readinto1() argument must be read-write bytes-like object, not list
+BufferedReader closed readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedReader closed readinto1, then resized bytearray(b'\x00\x00\x01')
+BufferedRandom readinto part of a view (3, b'\x00abc\x00')
+BufferedRandom readinto more than there is (8, b'abcdefgh\x00\x00!')
+BufferedRandom readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+BufferedRandom readinto a list TypeError readinto() argument must be read-write bytes-like object, not list
+BufferedRandom closed readinto bytes TypeError readinto() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedRandom closed readinto, then resized bytearray(b'\x00\x00\x01')
+BufferedRandom readinto1 part of a view (3, b'\x00abc\x00')
+BufferedRandom readinto1 more than there is (8, b'abcdefgh\x00\x00!')
+BufferedRandom readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+BufferedRandom readinto1 a list TypeError readinto1() argument must be read-write bytes-like object, not list
+BufferedRandom closed readinto1 bytes TypeError readinto1() argument must be read-write bytes-like object, not bytes
+   refused ValueError readinto of closed file
+BufferedRandom closed readinto1, then resized bytearray(b'\x00\x00\x01')
+BufferedReader closed read ValueError read of closed file
+BufferedReader closed read1 ValueError read of closed file
+BufferedReader closed readinto ValueError readinto of closed file
+BufferedReader closed readinto1 ValueError readinto of closed file
+BufferedReader closed peek ValueError peek of closed file
+BufferedReader closed readline ValueError readline of closed file
+BufferedReader closed seek ValueError seek of closed file
+BufferedReader closed tell ValueError I/O operation on closed file.
+BufferedReader closed readlines ValueError I/O operation on closed file.
+BufferedReader closed writelines ValueError I/O operation on closed file.
+BufferedReader closed __iter__ ValueError I/O operation on closed file.
+BufferedRandom closed read ValueError read of closed file
+BufferedRandom closed read1 ValueError read of closed file
+BufferedRandom closed readinto ValueError readinto of closed file
+BufferedRandom closed readinto1 ValueError readinto of closed file
+BufferedRandom closed peek ValueError peek of closed file
+BufferedRandom closed readline ValueError readline of closed file
+BufferedRandom closed seek ValueError seek of closed file
+BufferedRandom closed tell ValueError I/O operation on closed file.
+BufferedRandom closed readlines ValueError I/O operation on closed file.
+BufferedRandom closed writelines ValueError I/O operation on closed file.
+BufferedRandom closed __iter__ ValueError I/O operation on closed file.
+StringIO readlines Static ['ab\n']
+BytesIO readlines Static TypeError integer argument expected, got 'Static'
+BufferedReader readlines Static [b'ab\n']
+StringIO readlines Bound ['ab\n', 'cd\n']
+BytesIO readlines Bound TypeError integer argument expected, got 'Bound'
+BufferedReader readlines Bound [b'ab\n', b'cd\n']
+StringIO readlines NotWhole TypeError __index__ returned non-int (type float)
+BytesIO readlines NotWhole TypeError integer argument expected, got 'NotWhole'
+BufferedReader readlines NotWhole TypeError __index__ returned non-int (type float)
+StringIO readlines Huge OverflowError cannot fit 'Huge' into an index-sized integer
+BytesIO readlines Huge TypeError integer argument expected, got 'Huge'
+BufferedReader readlines Huge OverflowError cannot fit 'Huge' into an index-sized integer
+StringIO readlines 1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+BytesIO readlines 1180591620717411303424 OverflowError Python int too large to convert to C ssize_t
+BufferedReader readlines 1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+StringIO readlines -1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+BytesIO readlines -1180591620717411303424 OverflowError Python int too large to convert to C ssize_t
+BufferedReader readlines -1180591620717411303424 OverflowError cannot fit 'int' into an index-sized integer
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto1 a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BytesIO readinto1 a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto1 a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedReader readinto1 a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto1 a view in pieces b'\x00\x00\x00\x00\x00\x00\x01'
+   refused TypeError readinto1() argument must be read-write bytes-like object, not memoryview
+BufferedRandom readinto1 a view in pieces, closed b'\x00\x00\x00\x00\x00\x00\x01'

@@ -2294,6 +2294,7 @@ dependencies = [
  "libffi",
  "libloading",
  "md-5",
+ "memchr",
  "regex",
  "regex-automata",
  "serde",

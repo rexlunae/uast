@@ -4,12 +4,14 @@ use std::rc::Rc;
 
 /// The character indexes of the long strings indexed most recently, so that
 /// a program stepping through a string by position (a parser reading
-/// `text[pos]`) finds each character in constant time.
+/// `text[pos]`, or looking for something from `pos` on) finds each
+/// character in constant time.
 #[derive(Default)]
 pub(crate) struct TextIndexes {
+    /// The one asked for last is first. A string a program keeps coming
+    /// back to stays, however many others are indexed between two of its
+    /// uses, as long as they are fewer than are kept.
     entries: Vec<TextIndex>,
-    /// The entry replaced next.
-    next: usize,
 }
 
 impl TextIndexes {
@@ -25,19 +27,13 @@ impl TextIndexes {
         if text.len() <= Self::SHORT {
             return IndexOf::Made(TextIndex::new(text.clone()));
         }
-        if let Some(at) = self.entries.iter().position(|e| Rc::ptr_eq(&e.text, text)) {
-            return IndexOf::Kept(&self.entries[at]);
+        match self.entries.iter().position(|e| Rc::ptr_eq(&e.text, text)) {
+            Some(at) => self.entries[..=at].rotate_right(1),
+            None => {
+                self.entries.truncate(Self::KEPT - 1);
+                self.entries.insert(0, TextIndex::new(text.clone()));
+            }
         }
-        let index = TextIndex::new(text.clone());
-        let at = if self.entries.len() < Self::KEPT {
-            self.entries.push(index);
-            self.entries.len() - 1
-        } else {
-            let at = self.next;
-            self.entries[at] = index;
-            at
-        };
-        self.next = (at + 1) % Self::KEPT;
-        IndexOf::Kept(&self.entries[at])
+        IndexOf::Kept(&self.entries[0])
     }
 }
