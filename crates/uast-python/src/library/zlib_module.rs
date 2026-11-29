@@ -157,8 +157,11 @@ pub(crate) fn module() -> Map {
                             format!("a {} holds no buffer", view.kind_name()),
                         ));
                     };
-                    if let Value::Object(_) = buffer {
-                        hold.hold(buffer);
+                    // What keeps no count (bytes) is held by nothing, and
+                    // what was held before is let go of.
+                    match buffer {
+                        Value::Object(_) => hold.hold(buffer),
+                        _ => hold.let_go(),
                     }
                     Ok(Value::None)
                 }),

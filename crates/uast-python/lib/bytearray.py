@@ -296,12 +296,17 @@ class bytearray:
             return
         # A slice's bounds are read before the value is looked at.
         start, stop, step = index.indices(len(_items(self)))
-        if isinstance(value, bytearray):
+        if isinstance(value, bytearray) and value is not self:
             values = list(_items(value))
         elif isinstance(value, str) or _number(value):
             raise TypeError('can assign only bytes, buffers, or iterables of ints in range(0, 256)')
         else:
+            # Anything else is made into bytes first, which may run the
+            # program's code and change this bytearray, and then the
+            # bounds are read again for the size it has now, as CPython
+            # reads them.
             values = _made(value)
+            start, stop, step = index.indices(len(_items(self)))
         if step != 1:
             if not values:
                 # Nothing put in the places a step picks takes them out,
@@ -476,10 +481,22 @@ class bytearray:
             result = _reflected(count, '__rmul__', self)
         if result is not NotImplemented:
             return result
+        # Whether the size may change is asked before anything is
+        # repeated, as CPython asks: a count of 1 changes nothing, and one
+        # that makes more bytes than an index reaches is out of memory.
+        whole = _whole(count)
+        if whole is None:
+            raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(count))
+        if not -sys.maxsize - 1 <= whole <= sys.maxsize:
+            raise OverflowError("cannot fit '%s' into an index-sized integer" % _name(count))
+        if whole == 1:
+            return self
+        size = len(_items(self)) * max(whole, 0)
+        if size > sys.maxsize:
+            raise MemoryError()
+        _sized(self, size)
         # The same list, for what is going through it.
-        repeated = self._times(count)
-        _sized(self, len(repeated))
-        _items(self)[:] = repeated
+        _items(self)[:] = _items(self) * max(whole, 0)
         _changed(self)
         return self
 

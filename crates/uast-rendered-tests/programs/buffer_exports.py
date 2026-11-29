@@ -6,6 +6,7 @@ What holds them lets go when it is released, runs out or is freed."""
 import array
 import gc
 import re
+import struct
 
 
 def tryit(label, f):
@@ -227,3 +228,144 @@ del z[::-2]
 print(z)
 del z[3:0:-1]
 print(z, z.pop(-1), z)
+
+
+# A slice assigned from what is made into bytes first: making it may
+# change the bytearray, and its bounds are read again for its size then.
+b = bytearray(b'abc')
+views = []
+
+
+def cleared():
+    b.clear()
+    views.append(memoryview(b))
+    yield 1
+    yield 2
+    yield 3
+
+
+tryit('slice from values that take a view', lambda: b.__setitem__(slice(None), cleared()))
+print(bytes(b), len(views[0]))
+views[0].release()
+b = bytearray(b'abcdef')
+
+
+def shortened():
+    del b[3:]
+    yield 9
+
+
+tryit('stepped slice the values shorten', lambda: b.__setitem__(slice(0, None, 2), shortened()))
+print(bytes(b))
+
+
+class Bound:
+    reads = 0
+
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        Bound.reads += 1
+        return self.value
+
+
+for value in ([1, 2], bytearray(b'xy'), b'xy'):
+    b = bytearray(b'abcdef')
+    Bound.reads = 0
+    b[Bound(1):Bound(3)] = value
+    print('bounds read', type(value).__name__, Bound.reads, bytes(b))
+
+# An array's item is compared once, and the first equal one taken out.
+
+
+class Flips:
+    calls = 0
+
+    def __eq__(self, other):
+        Flips.calls += 1
+        return Flips.calls in (1, 3)
+
+
+a = array.array('b', [1, 2])
+a.remove(Flips())
+print('remove', a, Flips.calls)
+
+
+class Shortens:
+    def __eq__(self, other):
+        del a[1:]
+        return False
+
+
+a = array.array('b', [1, 2, 3])
+tryit('remove what shortens it', lambda: a.remove(Shortens()))
+print(a)
+
+# A list's own items, whatever a class deriving from list says.
+
+
+class Says(list):
+    def __len__(self):
+        return 0
+
+    def __iter__(self):
+        return iter([7, 7, 7])
+
+
+class Counts(int):
+    def __int__(self):
+        return 5
+
+    def __index__(self):
+        return 5
+
+
+a = array.array('b', [1])
+search = re.finditer(b'.', a)
+tryit('fromlist while held', lambda: a.fromlist(Says([2])))
+del search
+a.fromlist(Says([2, 3]))
+tryit('fromlist of a bad item', lambda: a.fromlist([4, 'x']))
+a.fromlist([Counts(6)])
+print('fromlist', a)
+
+# *= asks whether the size may change before it repeats anything.
+b = bytearray(b'a')
+m = memoryview(b)
+for count in (2 ** 58, 1, 0, -1, 2 ** 63):
+    tryit('*= %d while held' % count, lambda: b.__imul__(count))
+m.release()
+b = bytearray(b'ab')
+m = memoryview(b)
+tryit('*= past an index while held', lambda: b.__imul__(2 ** 62))
+m.release()
+b = bytearray()
+m = memoryview(b)
+tryit('empty *= while held', lambda: b.__imul__(2 ** 58))
+m.release()
+
+# A view is made once: making it again does nothing.
+b = bytearray(b'abc')
+m = memoryview(b)
+tryit('view made again', lambda: m.__init__(b'xyz'))
+print(bytes(m), m.obj is b)
+tryit('append after', lambda: b.append(1))
+m.release()
+b.append(1)
+print(b)
+
+# struct.iter_unpack holds the buffer until it runs out or is freed.
+b = bytearray(b'abcd')
+records = struct.iter_unpack('b', b)
+tryit('append while unpacked', lambda: b.append(1))
+print(next(records), list(records))
+b.append(1)
+print(b)
+b = bytearray(b'abcd')
+m = memoryview(b)
+records = struct.Struct('2b').iter_unpack(m)
+tryit('release while unpacked', lambda: m.release())
+del records
+m.release()
+print('released')

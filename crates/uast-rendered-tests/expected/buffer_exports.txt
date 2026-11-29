@@ -116,3 +116,32 @@ array('b', [97, 98, 5]) [(0, 1)]
 array once the search ran out ok None
 array('h', [2, 4])
 array('h') 2 array('h')
+slice from values that take a view BufferError Existing exports of data: object cannot be re-sized
+b'' 0
+stepped slice the values shorten ValueError attempt to assign bytes of size 1 to extended slice of size 2
+b'abc'
+bounds read list 4 b'a\x01\x02def'
+bounds read bytearray 2 b'axydef'
+bounds read bytes 4 b'axydef'
+remove array('b', [2]) 1
+remove what shortens it ValueError array.remove(x): x not in array
+array('b', [1])
+fromlist while held BufferError cannot resize an array that is exporting buffers
+fromlist of a bad item TypeError 'str' object cannot be interpreted as an integer
+fromlist array('b', [1, 2, 3, 6])
+*= 288230376151711744 while held BufferError Existing exports of data: object cannot be re-sized
+*= 1 while held ok bytearray(b'a')
+*= 0 while held BufferError Existing exports of data: object cannot be re-sized
+*= -1 while held BufferError Existing exports of data: object cannot be re-sized
+*= 9223372036854775808 while held OverflowError cannot fit 'int' into an index-sized integer
+*= past an index while held MemoryError 
+empty *= while held ok bytearray(b'')
+view made again ok None
+b'abc' True
+append after BufferError Existing exports of data: object cannot be re-sized
+bytearray(b'abc\x01')
+append while unpacked BufferError Existing exports of data: object cannot be re-sized
+(97,) [(98,), (99,), (100,)]
+bytearray(b'abcd\x01')
+release while unpacked BufferError memoryview has 1 exported buffer
+released

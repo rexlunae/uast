@@ -70,7 +70,13 @@ class memory_iterator:
 
 
 class memoryview:
+    # Whether the view was made. A view is made once: calling __init__
+    # on it again does nothing, as in CPython, whose views have none.
+    _made = False
+
     def __init__(self, *given, **named):
+        if self._made:
+            return
         count = len(given) + len(named)
         if count > 1:
             raise TypeError('memoryview() takes at most 1 argument (%d given)' % count)
@@ -103,6 +109,7 @@ class memoryview:
         else:
             raise TypeError("memoryview: a bytes-like object is required, not '%s'" % _name(source))
         _hold(self, self._object)
+        self._made = True
 
     def _live(self):
         if self._released:

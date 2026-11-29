@@ -54,7 +54,9 @@ def _check(typecode, value):
         raise TypeError(
             "'%s' object cannot be interpreted as an integer" % type(value).__name__
         )
-    value = int(value)
+    # The number an int is, without asking a class deriving from int what
+    # it says it is, as CPython reads it.
+    value = int.__int__(value)
     low, high = _limits(typecode)
     if low <= value <= high:
         return value
@@ -233,11 +235,32 @@ class array:
     def fromlist(self, values):
         if not isinstance(values, list):
             raise TypeError("arg must be list")
-        # Made longer first, as CPython makes it, then each item checked.
-        _sized(self, len(_items(self)) + len(values))
-        checked = [_check(_code(self), v) for v in values]
-        _items(self).extend(checked)
-        _changed(self)
+        # The list's own length and items, as CPython reads them, not
+        # what a class deriving from list says they are.
+        count = list.__len__(values)
+        if not count:
+            return
+        code = _code(self)
+        items = _items(self)
+        # Made longer first, as CPython makes it, then each item checked
+        # and put in its place, so that what holds the array from then on
+        # holds it at its new size.
+        _resizable(self)
+        before = len(items)
+        items.extend([0.0 if code in "fd" else 0] * count)
+        try:
+            for place in range(count):
+                value = _check(code, list.__getitem__(values, place))
+                items[len(items) - count + place] = value
+                if list.__len__(values) != count:
+                    raise RuntimeError("list changed size during iteration")
+        except BaseException:
+            # Back to the size it had, which what holds it now refuses.
+            _resizable(self)
+            del items[before:]
+            raise
+        finally:
+            _changed(self)
 
     def tolist(self):
         return list(_items(self))
@@ -313,11 +336,18 @@ class array:
         return value
 
     def remove(self, value):
-        if value not in _items(self):
-            raise ValueError("array.remove(x): x not in array")
-        _resizable(self)
-        _items(self).remove(value)
-        _changed(self)
+        # Each item is compared once, in order, while the array still has
+        # it, and the first equal one is taken out, without comparing again.
+        place = 0
+        while place < len(_items(self)):
+            item = _items(self)[place]
+            if item is value or item == value:
+                _resizable(self)
+                del _items(self)[place]
+                _changed(self)
+                return
+            place += 1
+        raise ValueError("array.remove(x): x not in array")
 
     def reverse(self):
         _items(self).reverse()
