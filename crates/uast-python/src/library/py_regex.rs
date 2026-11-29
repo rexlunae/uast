@@ -556,14 +556,16 @@ fn translate(source: &str, flags: i128) -> Result<String, PatternFault> {
             }
             // A group's number is one digit or two, and ends there even
             // where verbose whitespace follows (`\1 2` is group 1, then
-            // `2`): it is written so that nothing after it can join it.
+            // `2`): it is written closed, so that nothing after it can
+            // join it, and as the engine reads a group's name, which it
+            // takes beside named groups too.
             if !class && next.is_ascii_digit() {
                 let end = match chars.get(at + 2) {
                     Some(digit) if digit.is_ascii_digit() => at + 3,
                     _ => at + 2,
                 };
                 let number: String = chars[at + 1..end].iter().collect();
-                out.push_str(&format!("(?:\\{number})"));
+                out.push_str(&format!("\\k<{number}>"));
                 at = end;
                 continue;
             }
@@ -939,6 +941,21 @@ mod tests {
         assert_eq!(spans[0], Some((0, 2500)));
         assert_eq!(spans[1], Some((0, 1)));
         assert_eq!(spans[2500], Some((2499, 2500)));
+    }
+
+    #[test]
+    fn a_long_match_after_an_empty_one_keeps_its_groups_last_places() {
+        // Every record sets every group again: the groups are found over
+        // the whole match with the engine whose memory does not grow with
+        // how often they are set.
+        let pattern = format!("|(?:{}x\n)+", "([A-Z]?)".repeat(50));
+        let regex = PyRegex::compile(&pattern, 0, false).expect("compiles");
+        let haystack = "x\n".repeat(3000);
+        let spans = regex.spans_advancing(&haystack, 0).expect("runs");
+        let spans = spans.expect("matches");
+        assert_eq!(spans[0], Some((0, 6000)));
+        assert_eq!(spans[1], Some((5998, 5998)));
+        assert_eq!(spans[50], Some((5998, 5998)));
     }
 
     #[test]

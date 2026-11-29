@@ -119,6 +119,7 @@ mod struct_module;
 mod subprocess_module;
 mod super_proxy;
 mod sys_module;
+mod taking;
 mod through;
 mod traced_environment;
 mod unicodedata_module;
