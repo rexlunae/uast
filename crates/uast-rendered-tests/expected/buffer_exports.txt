@@ -162,6 +162,6 @@ append after not in BufferError Existing exports of data: object cannot be re-si
 []
 False
 append after a miss ok None
-bytearray(b'abcd\x01')
+bytearray(b'abcd\x01') []
 a buffer that keeps its records, before a collection BufferError Existing exports of data: object cannot be re-sized
 after it ok None

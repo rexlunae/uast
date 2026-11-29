@@ -399,9 +399,10 @@ tryit('append after not in', lambda: b.append(1))
 print(list(records))
 b.append(1)
 b = bytearray(b'abcd')
-print((120,) in struct.iter_unpack('b', b))
+records = struct.iter_unpack('b', b)
+print((120,) in records)
 tryit('append after a miss', lambda: b.append(1))
-print(b)
+print(b, list(records))
 
 
 # A buffer that keeps its own records is freed by a collection, and lets
