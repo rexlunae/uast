@@ -25,6 +25,7 @@ mod lowering;
 mod memory;
 mod operation;
 mod owner_parts;
+mod owner_walk;
 mod scalar;
 mod system;
 mod variable;

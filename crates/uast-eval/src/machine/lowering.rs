@@ -1,5 +1,6 @@
 use super::operation::Operation as O;
 use super::owner_parts::OwnerParts;
+use super::owner_walk::Walk;
 use super::scalar::Scalar;
 use super::variable::Variable;
 use std::collections::{HashMap, HashSet};
@@ -789,23 +790,52 @@ impl Lowering {
     }
 
     /// [`owners`](Self::owners), walked down from `ty` and kept nowhere:
-    /// an array's element walked once for all its elements, by a call of
-    /// its own.
+    /// an array's element walked once for all its elements. Each walk, of
+    /// `ty` and of the element of each array on the way, is a list of what
+    /// is left to walk and the offsets found so far, kept on the heap with
+    /// the walks it is part of, not a call for each: so an array nested in
+    /// a hundred thousand others is walked on a thread with little stack.
     fn owners_walked(&self, ty: ValueType) -> Vec<u64> {
-        let mut found = vec![];
         // A value that holds no owner is passed over: no walk down it, at
         // each place its type occurs.
         if !self.contributes(ty) {
-            return found;
+            return vec![];
         }
-        // What is left to walk, the next last: each part with where it
-        // starts in the value.
-        let mut walking = vec![(ty, 0u64)];
-        while let Some((ty, at)) = walking.pop() {
+        // The walks under way, the innermost last: what is left to walk
+        // in each, the next last, each part with where it starts in the
+        // value walked; the offsets found in it; and, for the walk of an
+        // array's element, where in the walk it is part of the array
+        // starts, how many elements it has and how far apart they are.
+        let mut walks = vec![Walk {
+            walking: vec![(ty, 0u64)],
+            found: vec![],
+            array: None,
+        }];
+        loop {
+            let Some(walk) = walks.last_mut() else {
+                return vec![];
+            };
+            let Some((ty, at)) = walk.walking.pop() else {
+                // The walk is done: an element's offsets are each
+                // element's, in the walk it is part of.
+                let Some(done) = walks.pop() else {
+                    return vec![];
+                };
+                let (Some(outer), Some((start, length, size))) = (walks.last_mut(), done.array)
+                else {
+                    return done.found;
+                };
+                for i in 0..length {
+                    outer
+                        .found
+                        .extend(done.found.iter().map(|offset| start + i * size + offset));
+                }
+                continue;
+            };
             #[cfg(test)]
             WALKED.with(|walked| walked.set(walked.get() + 1));
             if self.owns(ty) {
-                found.push(at);
+                walk.found.push(at);
                 continue;
             }
             let ValueType::Aggregate(id) = ty else {
@@ -813,7 +843,7 @@ impl Lowering {
             };
             match &*self.owner_parts(id) {
                 OwnerParts::Record(parts) => {
-                    walking.extend(
+                    walk.walking.extend(
                         parts
                             .iter()
                             .rev()
@@ -821,23 +851,24 @@ impl Lowering {
                             .map(|(offset, part)| (*part, at + offset)),
                     );
                 }
-                // What is left to walk lies after the array.
+                // What is left to walk lies after the array: its element
+                // is walked first, once, from its start.
                 OwnerParts::Array {
                     element,
                     length,
                     size,
                 } => {
-                    if *length > 0 {
-                        let each = self.owners_walked(*element);
-                        for i in 0..*length {
-                            found.extend(each.iter().map(|offset| at + i * size + offset));
-                        }
+                    if *length > 0 && self.contributes(*element) {
+                        walks.push(Walk {
+                            walking: vec![(*element, 0)],
+                            found: vec![],
+                            array: Some((at, *length, *size)),
+                        });
                     }
                 }
                 OwnerParts::None => {}
             }
         }
-        found
     }
 
     /// The parts of a value of the record or array `id` that hold owners,
@@ -883,7 +914,14 @@ impl Lowering {
     /// Whether a value of `ty` holds an owner anywhere: an owned reference
     /// itself, or a record or an array with one in it, at a length of at
     /// least one. Kept once for each record or array asked, so that what
-    /// holds none is found once, not once for each path down to it.
+    /// holds none is found once, not once for each path down to it; and
+    /// found with a list of the records and arrays it is finding, each with
+    /// the place of its next part, kept on the heap and not on the stack,
+    /// so that a record nested in a hundred thousand others is found on a
+    /// thread with little stack. A record or an array found to hold an
+    /// owner is so as soon as one part is: what is left of it is not
+    /// looked at. One that holds itself, which no value can be, is held to
+    /// hold none while it is found, so that finding it ends.
     fn contributes(&self, ty: ValueType) -> bool {
         let ValueType::Aggregate(id) = ty else {
             return self.owns(ty);
@@ -891,15 +929,43 @@ impl Lowering {
         if let Some(found) = self.contributes.borrow().get(&id) {
             return *found;
         }
-        let found = match &*self.owner_parts(id) {
-            OwnerParts::None => false,
-            OwnerParts::Record(parts) => parts.iter().any(|(_, part)| self.contributes(*part)),
-            OwnerParts::Array {
-                element, length, ..
-            } => *length > 0 && self.contributes(*element),
-        };
-        self.contributes.borrow_mut().insert(id, found);
-        found
+        self.contributes.borrow_mut().insert(id, false);
+        let mut finding = vec![(id, 0usize)];
+        while let Some(&(at, next)) = finding.last() {
+            let part = match &*self.owner_parts(at) {
+                OwnerParts::None => None,
+                OwnerParts::Record(parts) => parts.get(next).map(|(_, part)| *part),
+                OwnerParts::Array {
+                    element, length, ..
+                } => (*length > 0 && next == 0).then_some(*element),
+            };
+            // Every part is looked at, and none holds an owner.
+            let Some(part) = part else {
+                finding.pop();
+                continue;
+            };
+            let found = match part {
+                ValueType::Aggregate(inner) => {
+                    let known = self.contributes.borrow().get(&inner).copied();
+                    match known {
+                        Some(found) => found,
+                        None => {
+                            self.contributes.borrow_mut().insert(inner, false);
+                            finding.push((inner, 0));
+                            continue;
+                        }
+                    }
+                }
+                part => self.owns(part),
+            };
+            if found {
+                self.contributes.borrow_mut().insert(at, true);
+                finding.pop();
+            } else if let Some(top) = finding.last_mut() {
+                top.1 = next + 1;
+            }
+        }
+        self.contributes.borrow().get(&id).copied().unwrap_or(false)
     }
 
     /// How many offsets of owners, and parts that hold owners, the

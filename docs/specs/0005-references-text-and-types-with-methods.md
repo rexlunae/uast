@@ -1867,6 +1867,14 @@ each record's field offsets laid out again every record nested below
 `a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it`, a
 chain of four times as many records of one field over an owner lowered
 in less than eight times as long, where it took seventeen).
+Whether a value of a record or an array holds an owner, and where its
+owners lie, are found with lists of what is left to find and to walk
+kept on the heap, not by a call for each record or array nested, so
+that a chain of 100,000 records of one field over one nullable owner,
+or of records and arrays of one in turn, is lowered and run on a thread
+of 256 KiB of stack, where a call for each ran out of it (tested,
+`uast-eval`,
+`a_deep_chain_of_records_over_one_owner_is_lowered_on_a_small_stack`).
 The inference finds the
 type of what a call gives and of what a global holds so too, by name in
 maps made once for the program (tested, `uast-semantic`,

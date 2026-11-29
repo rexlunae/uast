@@ -1242,10 +1242,11 @@ fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
 }
 
 /// A chain of `count` records of one field each over one nullable
-/// owner: the first holds the owner, each after it the one before. A
-/// function makes a value of the last, zero, and gives 7, which the
-/// program binds to `r`.
-fn one_field_chain(count: u32) -> Program {
+/// owner: the first holds the owner, each after it the one before, or,
+/// where `arrays`, every second after it an array of one of the one
+/// before. A function makes a value of the last, zero, and gives 7,
+/// which the program binds to `r`.
+fn one_field_chain(count: u32, arrays: bool) -> Program {
     let owner = ValueType::Reference(TypeId(0));
     let mut types = vec![TypeDefinition::Access {
         target: int32(),
@@ -1253,14 +1254,22 @@ fn one_field_chain(count: u32) -> Program {
         nullable: true,
     }];
     for i in 1..=count {
+        let before = ValueType::Aggregate(TypeId(i - 1));
+        if arrays && i % 2 == 0 {
+            types.push(TypeDefinition::Array {
+                element: before,
+                length: 1,
+            });
+            continue;
+        }
         let field = match i {
             1 => Field {
                 name: "o".into(),
                 value_type: owner,
             },
-            i => Field {
+            _ => Field {
                 name: "inner".into(),
-                value_type: ValueType::Aggregate(TypeId(i - 1)),
+                value_type: before,
             },
         };
         types.push(TypeDefinition::Record {
@@ -1290,6 +1299,40 @@ fn one_field_chain(count: u32) -> Program {
     }
 }
 
+/// Whether a value holds an owner is found for each record of a chain
+/// with a list of what is left to find kept on the heap, not a call for
+/// each record the chain nests: so a chain of 100,000 records of one
+/// field over one nullable owner is lowered and run on a thread of
+/// 256 KiB of stack, where each record took a call and the stack ran
+/// out; so is a chain of records and arrays of one in turn, where the
+/// walk of each array's element for its owners took a call too. The
+/// function gives 7, and every block it made ends with it.
+#[test]
+fn a_deep_chain_of_records_over_one_owner_is_lowered_on_a_small_stack() {
+    for arrays in [false, true] {
+        let small = one_field_chain(3, arrays);
+        small.check().expect("checks");
+        let (none, _) = live_after(Program {
+            body: vec![],
+            ..one_field_chain(3, arrays)
+        });
+        assert_eq!(live_after(small), (none, Some(7)), "{arrays}");
+        let (none, deep) = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let (none, _) = live_after(Program {
+                    body: vec![],
+                    ..one_field_chain(100_000, arrays)
+                });
+                (none, live_after(one_field_chain(100_000, arrays)))
+            })
+            .expect("a thread")
+            .join()
+            .expect("lowered and run without running out of stack");
+        assert_eq!(deep, (none, Some(7)), "{arrays}");
+    }
+}
+
 /// Each record's or array's layout is found once for the lowering, from
 /// those found of its parts, and kept, where [`Program::layout`] laid
 /// out again every record a chain nests below the one asked for, once
@@ -1307,7 +1350,7 @@ fn a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it() {
         assert!(!lowered.functions.is_empty());
         took
     };
-    let (few, many) = (one_field_chain(1000), one_field_chain(4000));
+    let (few, many) = (one_field_chain(1000, false), one_field_chain(4000, false));
     let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
     for _ in 0..5 {
         least_few = least_few.min(lowering(&few));
