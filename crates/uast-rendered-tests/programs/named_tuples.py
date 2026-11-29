@@ -133,6 +133,75 @@ E = namedtuple("E", "x")
 E.__getstate__ = lambda self: {"k": 1}
 say("getstate given 2", lambda: E(1).__reduce_ex__(2)[2:])
 say("getstate given 0", lambda: E(1).__reduce_ex__(0)[2:])
+H = namedtuple("H", "x")
+H.__getnewargs_ex__ = lambda self: ((), {"x": self.x + 1})
+H.__getnewargs__ = lambda self: (0,)
+say("getnewargs_ex given copy", lambda: copy.copy(H(7)))
+for proto in (0, 4, 5):
+    say("getnewargs_ex given pickle %d" % proto, lambda: pickle.loads(pickle.dumps(H(7), proto)))
+say("getnewargs_ex given reduce", lambda: (lambda r: (r[0].__name__, r[1][0].__name__) + r[1][1:] + r[2:])(H(7).__reduce_ex__(2)))
+I = namedtuple("I", "x")
+I.__getnewargs_ex__ = lambda self: ((self.x * 2,), {})
+say("getnewargs_ex no names", lambda: (lambda r: (r[0].__name__, r[1][1:]))(I(3).__reduce_ex__(4)))
+say("getnewargs_ex no names copy", lambda: copy.copy(I(3)))
+for label, made in [("not a tuple", 5), ("length", ((), {}, 1)), ("first", ([], {})), ("second", ((), []))]:
+    J = namedtuple("J", "x")
+    J.__getnewargs_ex__ = (lambda made: lambda self: made)(made)
+    say("getnewargs_ex " + label, lambda: J(1).__reduce_ex__(2))
+
+# What the program replaces on the type, and what a tuple only holds.
+K = namedtuple("K", "x y")
+K.x = property(lambda self: 10)
+say("field replaced", lambda: (K(1, 2).x, K(1, 2).y, K(1, 2)[0]))
+K._fields = ("a",)
+say("fields replaced", lambda: (K(1, 2)._fields, K._fields))
+del K.y
+say("field deleted", lambda: K(1, 2).y)
+say("field deleted by place", lambda: K(1, 2)[1])
+def delete_missing():
+    del K.zz
+say("delete missing", delete_missing)
+M = namedtuple("M", "payload")
+stored = property(lambda self: 42)
+say("property held", lambda: M(stored).payload is stored)
+say("property held as dict", lambda: M(stored)._asdict()["payload"] is stored)
+class Described:
+    def __get__(self, obj, owner):
+        return ("got", type(obj).__name__, owner.__name__)
+N = namedtuple("N", "x")
+N.d = Described()
+say("descriptor", lambda: N(1).d)
+N.cm = classmethod(lambda cls, n: (cls.__name__, n))
+N.sm = staticmethod(lambda n: n * 2)
+say("class method", lambda: (N(1).cm(5), N.cm(6)))
+say("static method", lambda: N(1).sm(5))
+N.__qualname__ = "Outer.N"
+say("type's names", lambda: (hasattr(N(1), "__qualname__"), hasattr(N(1), "__name__")))
+class Outer:
+    pass
+Outer.Q = namedtuple("Q", "x")
+Outer.Q.__qualname__ = "Outer.Q"
+say("dotted pickle", lambda: (lambda r: (r, type(r).__name__))(pickle.loads(pickle.dumps(Outer.Q(1), 4))))
+
+# The state is asked after what the tuple is made of.
+order = []
+O = namedtuple("O", "x")
+O.__getnewargs__ = lambda self: (order.append("args"), (self.x,))[1]
+O.__getstate__ = lambda self: (order.append("state"), None)[1]
+say("order 2", lambda: (copy.copy(O(1)), list(order)))
+order.clear()
+say("order 0", lambda: (O(1).__reduce_ex__(0), list(order))[1])
+order.clear()
+O2 = namedtuple("O2", "x")
+O2.__getnewargs_ex__ = lambda self: (order.append("args_ex"), ((self.x,), {}))[1]
+O2.__getstate__ = lambda self: (order.append("state"), None)[1]
+say("order ex", lambda: (copy.copy(O2(1)), list(order)))
+B2 = namedtuple("B2", "x")
+B2.__getnewargs__ = lambda self: 5
+B2.__getstate__ = lambda self: (order.append("never"), None)[1]
+order.clear()
+say("order refused", lambda: copy.copy(B2(1)))
+say("order refused asked", lambda: list(order))
 
 # A pickle names the type, which must be what loading the pickle finds.
 Point = namedtuple("Point", "x y")

@@ -202,7 +202,8 @@ fn reduce_of_type(i: &mut Interpreter, which: Reduction, mut a: Arguments) -> Ou
 /// is asked that. Otherwise, before protocol 2 and from `__reduce__`, the
 /// tuple is made again by `copyreg._reconstructor` of its values; from
 /// protocol 2 on, by the type's `__new__` of what the tuple's
-/// `__getnewargs__` gives. A `__getstate__` of the type's own gives the
+/// `__getnewargs_ex__` gives when the type has one of its own, or else
+/// its `__getnewargs__`. A `__getstate__` of the type's own gives the
 /// state. The protocol is one whole number, given by place.
 fn reduce(i: &mut Interpreter, which: Reduction, tuple: &Value, a: Arguments) -> Outcome {
     let name = which.name();
@@ -233,15 +234,23 @@ fn reduce(i: &mut Interpreter, which: Reduction, tuple: &Value, a: Arguments) ->
         let reduce = i.member(tuple, "__reduce__")?;
         return i.call(&reduce, Arguments::default());
     }
-    let state = if own(&kind, "__getstate__") {
-        let getstate = i.member(tuple, "__getstate__")?;
-        i.call(&getstate, Arguments::default())?
-    } else {
-        Value::None
-    };
+    // The state is asked after what the tuple is made of, as CPython
+    // asks it.
     if protocol < 2 {
         let values = i.elements(tuple)?;
+        let state = state_of(i, &kind, tuple)?;
         return reconstructed(i, kind, values, state);
+    }
+    if own(&kind, "__getnewargs_ex__") {
+        let (arguments, keywords) = new_arguments_ex(i, tuple)?;
+        let state = state_of(i, &kind, tuple)?;
+        if matches!(&keywords, Value::Map(m) if !m.borrow().is_empty()) {
+            return reduced_ex(i, kind, arguments, keywords, state);
+        }
+        let Value::Tuple(arguments) = arguments else {
+            unreachable!("checked to be a tuple")
+        };
+        return reduced(i, kind, arguments.to_vec(), state);
     }
     let getnewargs = i.member(tuple, "__getnewargs__")?;
     let arguments = i.call(&getnewargs, Arguments::default())?;
@@ -250,7 +259,74 @@ fn reduce(i: &mut Interpreter, which: Reduction, tuple: &Value, a: Arguments) ->
         let message = format!("__getnewargs__ should return a tuple, not '{got}'");
         return Err(fail(i, ErrorKind::Type, message));
     };
+    let state = state_of(i, &kind, tuple)?;
     reduced(i, kind, arguments.to_vec(), state)
+}
+
+/// The state a reduction of `tuple` carries: what a `__getstate__` of its
+/// type `kind`'s own gives, or none.
+fn state_of(i: &mut Interpreter, kind: &Value, tuple: &Value) -> Outcome {
+    if !own(kind, "__getstate__") {
+        return Ok(Value::None);
+    }
+    let getstate = i.member(tuple, "__getstate__")?;
+    i.call(&getstate, Arguments::default())
+}
+
+/// What `tuple.__getnewargs_ex__()` gives, checked as CPython checks it:
+/// a tuple of the arguments by place (a tuple) and by name (a dict).
+fn new_arguments_ex(i: &mut Interpreter, tuple: &Value) -> Result<(Value, Value), Exception> {
+    let getnewargs = i.member(tuple, "__getnewargs_ex__")?;
+    let given = i.call(&getnewargs, Arguments::default())?;
+    let kind_of = |i: &mut Interpreter, v: &Value| crate::library::sys_module::class_name(i, v);
+    let Value::Tuple(parts) = &given else {
+        let got = kind_of(i, &given);
+        let message = format!("__getnewargs_ex__ should return a tuple, not '{got}'");
+        return Err(fail(i, ErrorKind::Type, message));
+    };
+    let [arguments, keywords] = &parts[..] else {
+        let message = format!(
+            "__getnewargs_ex__ should return a tuple of length 2, not {}",
+            parts.len()
+        );
+        return Err(fail(i, ErrorKind::Value, message));
+    };
+    if !matches!(arguments, Value::Tuple(_)) {
+        let got = kind_of(i, arguments);
+        let message = format!(
+            "first item of the tuple returned by __getnewargs_ex__ must be a tuple, not '{got}'"
+        );
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    if !matches!(keywords, Value::Map(m) if m.borrow().is_data()) {
+        let got = kind_of(i, keywords);
+        let message = format!(
+            "second item of the tuple returned by __getnewargs_ex__ must be a dict, not '{got}'"
+        );
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    Ok((arguments.clone(), keywords.clone()))
+}
+
+/// How a tuple of the type `kind` is made again from protocol 2 on when
+/// its `__getnewargs_ex__` gives arguments by name:
+/// `copyreg.__newobj_ex__(kind, arguments, keywords)`, with `state`.
+fn reduced_ex(
+    i: &mut Interpreter,
+    kind: Value,
+    arguments: Value,
+    keywords: Value,
+    state: Value,
+) -> Outcome {
+    let copyreg = i.import("copyreg")?;
+    let new = i.member(&copyreg, "__newobj_ex__")?;
+    Ok(Value::tuple(vec![
+        new,
+        Value::tuple(vec![kind, arguments, keywords]),
+        state,
+        Value::None,
+        Value::None,
+    ]))
 }
 
 /// Whether the named tuple type `kind` has a member `name` of its own,

@@ -277,7 +277,17 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             },
         },
         Value::Native(n) if n.fields.borrow().get_str(name).is_some() => {
-            n.fields.borrow().get_str(name)
+            let found = n.fields.borrow().get_str(name)?;
+            match &found {
+                // A class method a named tuple type was given binds to it.
+                Value::Native(f) if f.binds_class && crate::library::named_tuples::is_type(n) => {
+                    Some(Value::Method(Rc::new(BoundMethod {
+                        receiver: value.clone(),
+                        function: found.clone(),
+                    })))
+                }
+                _ => Some(found),
+            }
         }
         // A named tuple type has the name its program gave it, which says
         // nothing of what it is: one called `list` is no list. Beyond its

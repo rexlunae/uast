@@ -818,6 +818,21 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 Value::Class(class) => {
                     class.members.borrow_mut().remove(&n).ok();
                 }
+                // A named tuple type is a class of the program's.
+                Value::Native(native) if crate::library::named_tuples::is_type(native) => {
+                    if native
+                        .fields
+                        .borrow_mut()
+                        .remove(&n)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    {
+                        let message =
+                            format!("type object '{}' has no attribute '{name}'", native.name);
+                        return Err(fail(i, ErrorKind::Attribute, message));
+                    }
+                }
                 Value::Map(map) => {
                     map.borrow_mut().remove(&n).ok();
                 }

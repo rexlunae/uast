@@ -605,16 +605,17 @@ impl Host for PythonHost {
         crate::library::argparse_module::set_subparsers_member(subparsers, name, new)
     }
 
-    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+    fn member_receiver(&mut self, value: &Value, name: &str) -> Option<Value> {
         // What a class's metaclass defines is read from the class as a
         // class's member is from its object: a property there runs with
         // the class.
         if let Value::Class(class) = value {
             return class.member("__metaclass__").map(|_| value.clone());
         }
-        // A property of a named tuple's type runs with the tuple.
+        // A property of a named tuple's type runs with the tuple; one the
+        // tuple holds as an element is only a value.
         if let Value::Tuple(tuple) = value {
-            return self.named.kind(tuple).map(|_| value.clone());
+            return self.named.of_type(tuple, name).then(|| value.clone());
         }
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
@@ -798,6 +799,13 @@ impl Host for PythonHost {
 
     fn emptied(&mut self, functions: &[Rc<uast_eval::Native>]) {
         self.named.forget_types(functions);
+    }
+
+    fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
+        match receiver {
+            Value::Tuple(tuple) => self.named.kind(tuple).map(Value::Native),
+            _ => None,
+        }
     }
 
     fn kept_with(&mut self, tuple: &Rc<[Value]>) -> Option<Value> {

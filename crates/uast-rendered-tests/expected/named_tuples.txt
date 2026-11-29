@@ -86,6 +86,34 @@ reduce given reduce_ex ('D', (7,))
 reduce given pickle 0 D(x=7)
 getstate given 2 ({'k': 1}, None, None)
 getstate given 0 ({'k': 1},)
+getnewargs_ex given copy H(x=8)
+getnewargs_ex given pickle 0 H(x=7)
+getnewargs_ex given pickle 4 H(x=8)
+getnewargs_ex given pickle 5 H(x=8)
+getnewargs_ex given reduce ('__newobj_ex__', 'H', (), {'x': 8}, None, None, None)
+getnewargs_ex no names ('__newobj__', (6,))
+getnewargs_ex no names copy I(x=6)
+getnewargs_ex not a tuple TypeError __getnewargs_ex__ should return a tuple, not 'int'
+getnewargs_ex length ValueError __getnewargs_ex__ should return a tuple of length 2, not 3
+getnewargs_ex first TypeError first item of the tuple returned by __getnewargs_ex__ must be a tuple, not 'list'
+getnewargs_ex second TypeError second item of the tuple returned by __getnewargs_ex__ must be a dict, not 'list'
+field replaced (10, 2, 1)
+fields replaced (('a',), ('a',))
+field deleted AttributeError 'K' object has no attribute 'y'
+field deleted by place 2
+delete missing AttributeError type object 'K' has no attribute 'zz'
+property held True
+property held as dict True
+descriptor ('got', 'N', 'N')
+class method (('N', 5), ('N', 6))
+static method 10
+type's names (False, False)
+dotted pickle (Q(x=1), 'Q')
+order 2 (O(x=1), ['args', 'state'])
+order 0 ['state']
+order ex (O2(x=1), ['args_ex', 'state'])
+order refused TypeError __getnewargs__ should return a tuple, not 'int'
+order refused asked []
 rebound 0 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
 rebound 2 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
 rebound 4 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point

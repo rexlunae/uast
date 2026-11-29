@@ -110,9 +110,18 @@ pub trait Host: Any {
     }
 
     /// The object a host proxy reads descriptors through (Python's
-    /// `super` proxy). Without one, host members are already values.
-    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
-        let _ = value;
+    /// `super` proxy), or a host value itself when the member `name` it
+    /// gave is one its type has rather than one it holds (a Python named
+    /// tuple's). Without one, host members are already values.
+    fn member_receiver(&mut self, value: &Value, name: &str) -> Option<Value> {
+        let _ = (value, name);
+        None
+    }
+
+    /// The type a descriptor's `__get__` is told it is read through, for
+    /// a receiver that is no object (a Python named tuple's type).
+    fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
+        let _ = receiver;
         None
     }
 
