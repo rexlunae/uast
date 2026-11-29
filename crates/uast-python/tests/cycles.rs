@@ -1,7 +1,7 @@
 //! Cycles the collector frees, whatever kind of value they run through.
 
 mod common;
-use common::{run, watched_after};
+use common::{builtin_freed_after_discard, run, watched_after};
 
 /// A tree of objects that refer to each other, and the ways a program
 /// ties one more value into it (`t_<name>(root)`).
@@ -42,6 +42,17 @@ fn a_tree_let_go_is_freed_whatever_it_was_tied_up_with() {
         }
     }
     assert_eq!(kept, KEPT);
+}
+
+/// Python's `object` and `tuple`, whose `__new__` is bound to them, are
+/// freed with the interpreter, whether or not the program reached them.
+#[test]
+fn a_type_bound_to_its_own_new_is_freed_with_its_interpreter() {
+    for name in ["object", "tuple"] {
+        assert!(builtin_freed_after_discard("x = 1\n", name), "{name}");
+        let source = format!("x = {name}.__new__.__self__\nclass C({name}):\n    pass\n");
+        assert!(builtin_freed_after_discard(&source, name), "{name}");
+    }
 }
 
 /// A tree the program still holds is whole after collections, whatever it

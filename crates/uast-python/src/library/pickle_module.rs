@@ -41,6 +41,28 @@ pub(crate) fn module() -> Map {
                     )
                 }),
             ),
+            // An object's own attributes as its instance holds them, shared,
+            // whatever its class says `__dict__` is: what partial's
+            // `__setstate__` restores, as CPython's sets the partial's own
+            // dictionary.
+            (
+                "own_fields",
+                native("own_fields", |i, a| match arg(i, &a, 0, "obj")? {
+                    Value::Object(object) => {
+                        object.fields.borrow_mut().make_data();
+                        Ok(Value::Map(object.fields.clone()))
+                    }
+                    other => {
+                        let kind = crate::library::sys_module::class_name(i, &other);
+                        let message = format!("'{kind}' object has no instance attributes");
+                        Err(crate::library::helpers::fail(
+                            i,
+                            uast_eval::ErrorKind::Type,
+                            message,
+                        ))
+                    }
+                }),
+            ),
             (
                 "python3_global",
                 native("python3_global", |i, a| {

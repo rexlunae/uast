@@ -29,17 +29,21 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         m.insert_str(name, Value::Class(class.clone()));
     }
     let mut object_members = Map::new();
-    // `object.__new__(cls)`: an object of `cls` whose `__init__` has not run.
+    // `object.__new__(cls)`: an object of `cls` whose `__init__` has not run,
+    // bound to `object` as CPython's is.
     object_members.insert_str(
         "__new__",
-        native("__new__", |i, a| match arg(i, &a, 0, "cls")? {
-            Value::Class(class) => Ok(i.allocate(&class)),
-            other => {
-                let kind = crate::library::sys_module::class_name(i, &other);
-                let message = format!("object.__new__(X): X is not a type object ({kind})");
-                Err(fail(i, ErrorKind::Type, message))
-            }
-        }),
+        crate::library::helpers::owned_by(
+            native("__new__", |i, a| match arg(i, &a, 0, "cls")? {
+                Value::Class(class) => Ok(i.allocate(&class)),
+                other => {
+                    let kind = crate::library::sys_module::class_name(i, &other);
+                    let message = format!("object.__new__(X): X is not a type object ({kind})");
+                    Err(fail(i, ErrorKind::Type, message))
+                }
+            }),
+            "object",
+        ),
     );
     // What every object has unless its class says otherwise, for code
     // that names `object`'s own (`object.__hash__`, `object.__setattr__`).
@@ -125,20 +129,16 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "__init_subclass__",
         Native::class_method("__init_subclass__", |_, _| Ok(Value::None)),
     );
-    let object = Value::Class(Rc::new(Class {
-        name: "object".into(),
-        bases: vec![],
-        members: RefCell::new(object_members),
-        constructor: "__init__".into(),
-        resolution: Default::default(),
-    }));
-    // Its `__new__` is bound to it, as CPython's is.
-    if let Value::Class(class) = &object
-        && let Some(new) = class.member("__new__")
-    {
-        crate::library::helpers::owned_by(new, object.clone());
-    }
-    m.insert_str("object", object);
+    m.insert_str(
+        "object",
+        Value::Class(Rc::new(Class {
+            name: "object".into(),
+            bases: vec![],
+            members: RefCell::new(object_members),
+            constructor: "__init__".into(),
+            resolution: Default::default(),
+        })),
+    );
     // `type` as a class, for metaclasses to derive from.
     let mut type_members = Map::new();
     type_members.insert_str("__new__", native("__new__", type_new));
@@ -1746,7 +1746,7 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
         Ok(object)
     });
     // Bound to the type, as CPython's `tuple.__new__` is.
-    let new = crate::library::helpers::owned_by(new, make.clone());
+    let new = crate::library::helpers::owned_by(new, &builtin.name);
     members.insert_str("__new__", new);
     members.insert_str(
         "__init__",

@@ -89,9 +89,10 @@ class partial:
         elif type(keywords) is not dict:
             keywords = dict(keywords)
         # Its attributes are then the state's, and only those, put in its
-        # `__dict__` as CPython puts them: no property of its class is
-        # asked to set or delete one.
-        fields = self.__dict__
+        # own dictionary as CPython puts them: no property of its class,
+        # `__dict__` among them, is asked to read, set or delete one.
+        from _pickle import own_fields
+        fields = own_fields(self)
         fields.clear()
         if given is not None:
             fields.update(given)

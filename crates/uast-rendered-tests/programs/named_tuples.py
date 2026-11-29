@@ -285,6 +285,13 @@ cached.note = 1
 say("partial property copy", lambda: (lambda c: ("cache" in c.__dict__, c.note, c()))(copy.copy(cached)))
 for proto in (0, 2, 4):
     say("partial property pickle %d" % proto, lambda: (lambda c: ("cache" in c.__dict__, c.note, c()))(pickle.loads(pickle.dumps(cached, proto))))
+# Nor is a `__dict__` of its class's own asked where its state goes.
+class Snapshot(functools.partial):
+    @property
+    def __dict__(self):
+        return {}
+snap = Snapshot(len, "abc")
+say("partial dict property", lambda: (copy.copy(snap)(), [pickle.loads(pickle.dumps(snap, proto))() for proto in (0, 2, 4)]))
 
 # What CPython's pickler refuses of a reduction, in its words, and
 # `copyreg.__newobj__` and `__newobj_ex__` before protocol 2, where they
@@ -311,7 +318,35 @@ def reduced(reduction, protos=(0, 2, 4)):
 say("reduce kinds", lambda: (reduced(lambda c: 5), reduced(lambda c: [remade, ()]), reduced(lambda c: (remade,)), reduced(lambda c: (remade, ()) + (None,) * 5)))
 say("reduce items", lambda: (reduced(lambda c: (5, ())), reduced(lambda c: (remade, [1])), reduced(lambda c: (remade, (), None, [1])), reduced(lambda c: (remade, (), None, None, [1])), reduced(lambda c: (remade, (), None, None, None, 5))))
 say("reduce globals", lambda: (reduced(lambda c: "remade"), reduced(lambda c: "absent")))
-say("newobj refused", lambda: (reduced(lambda c: (copyreg.__newobj__, ())), reduced(lambda c: (copyreg.__newobj__, (5,))), reduced(lambda c: (copyreg.__newobj__, (Elsewhere,)), (0, 1, 2))))
+say("newobj refused", lambda: (reduced(lambda c: (copyreg.__newobj__, ()), (2, 4)), reduced(lambda c: (copyreg.__newobj__, (5,)), (2, 4)), reduced(lambda c: (copyreg.__newobj__, (Elsewhere,)), (0, 1, 2))))
+# The class an object says it has is read through `__class__`, as a proxy
+# gives another's.
+class Proxy:
+    @property
+    def __class__(self):
+        return Elsewhere
+    def __reduce__(self):
+        return (copyreg.__newobj__, (Elsewhere,))
+say("newobj proxy", lambda: [type(pickle.loads(pickle.dumps(Proxy(), proto))).__name__ for proto in (2, 4)])
+# An iterator is one by its class, whatever its `__getattribute__` says.
+class Hidden:
+    def __init__(self):
+        self.done = False
+    def __iter__(self):
+        return self
+    def __next__(self):
+        if self.done:
+            raise StopIteration
+        self.done = True
+        return 42
+    def __getattribute__(self, name):
+        if name == "__next__":
+            raise AttributeError(name)
+        return object.__getattribute__(self, name)
+class Listed(list):
+    def __reduce__(self):
+        return (Listed, (), None, Hidden())
+say("reduce hidden iterator", lambda: [pickle.loads(pickle.dumps(Listed(), proto)) for proto in (0, 2)])
 say("newobj ex refused", lambda: (reduced(lambda c: (copyreg.__newobj_ex__, (c, ())), (2, 4)), reduced(lambda c: (copyreg.__newobj_ex__, (5, (), {})), (2, 4)), reduced(lambda c: (copyreg.__newobj_ex__, (c, 123, {})), (2, 3, 4, 5)), reduced(lambda c: (copyreg.__newobj_ex__, (c, (), None)), (2, 4))))
 class Remade:
     def __reduce__(self):

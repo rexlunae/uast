@@ -531,7 +531,7 @@ fn check_reduction(i: &mut Interpreter, parts: &[Value]) -> Result<(), Exception
         let Some(items) = parts.get(n).filter(|p| !matches!(p, Value::None)) else {
             continue;
         };
-        if i.member(items, "__next__").is_err() {
+        if !is_iterator(i, items) {
             let kind = class_name(i, items);
             let message = format!(
                 "{ordinal} element of the tuple returned by __reduce__ must be an iterator, not {kind}"
@@ -592,13 +592,32 @@ fn new_arguments(i: &mut Interpreter, value: &Value, arguments: &[Value]) -> Res
             "args[0] from __newobj__ args is not a type",
         ));
     }
-    if !type_of(i, value).same(class) {
+    // The class the object says it has, as CPython reads it: through
+    // `__class__`, which a proxy may give as another's.
+    let own = i.member(value, "__class__")?;
+    if !own.same(class) {
         return Err(pickling_error(
             i,
             "args[0] from __newobj__ args has the wrong class",
         ));
     }
     Ok(())
+}
+
+/// Whether `value` is an iterator, as CPython's pickler asks it: by its
+/// type, not by reading `__next__` through the object, which its own
+/// `__getattribute__` could answer otherwise.
+fn is_iterator(i: &mut Interpreter, value: &Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            if object.class.member("__next__").is_some() {
+                return true;
+            }
+            let inner = object.fields.borrow().get_str(WRAPPED);
+            inner.is_some_and(|inner| i.member(&inner, "__next__").is_ok())
+        }
+        other => i.member(other, "__next__").is_ok(),
+    }
 }
 
 /// Whether `value` is a class: one of the program's, or one of Python's
