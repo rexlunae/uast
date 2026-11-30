@@ -120,7 +120,14 @@ def unwrap(function, stop=None):
 
 def get_annotations(obj, *, globals=None, locals=None, eval_str=False):
     if isinstance(obj, type):
-        found = obj.__dict__.get('__annotations__', None)
+        # A class's own annotations, not those it inherits. A type with
+        # no namespace to read (a built-in one here) has none, as
+        # CPython's `get_annotations` takes it.
+        namespace = getattr(obj, '__dict__', None)
+        if namespace and hasattr(namespace, 'get'):
+            found = namespace.get('__annotations__', None)
+        else:
+            found = None
     else:
         found = getattr(obj, '__annotations__', None)
     if found is None:

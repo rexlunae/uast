@@ -1069,3 +1069,21 @@ def decorator_type_checks(make):
 
 show("staticmethod as a type", lambda: decorator_type_checks(staticmethod))
 show("classmethod as a type", lambda: decorator_type_checks(classmethod))
+
+
+class AnnotatedBase:
+    x: int
+
+
+class AnnotatedChild(AnnotatedBase):
+    pass
+
+
+def annotations_of(*kinds):
+    import inspect
+
+    return [sorted(inspect.get_annotations(kind)) for kind in kinds]
+
+
+show("annotations of built-in types", lambda: annotations_of(staticmethod, classmethod, int))
+show("annotations not inherited", lambda: annotations_of(AnnotatedBase, AnnotatedChild))
