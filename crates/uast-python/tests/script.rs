@@ -712,11 +712,13 @@ fn importing_a_missing_name_is_an_import_error() {
 fn a_star_import_imports_the_submodules_all_lists() {
     // As CPython's: a package's `__all__` may list submodules not imported
     // yet, which `from package import *` imports before it reads any name,
-    // so a later submodule may set an earlier name. A listed name that is
-    // neither an attribute nor a submodule is an AttributeError, and `None`
-    // in `sys.modules` for a listed submodule halts the import.
+    // so a later submodule may set an earlier name, or add to the list. A
+    // listed name that is neither an attribute nor a submodule is an
+    // AttributeError, and `None` in `sys.modules` for a listed submodule
+    // halts the import. A module that puts `None` there itself is `None`
+    // to the import that loads it, and halts the next.
     let root = directory("star-submodules");
-    for package in ["pkg", "bad", "late", "held"] {
+    for package in ["pkg", "bad", "late", "held", "grow"] {
         std::fs::create_dir_all(root.join(package)).unwrap();
     }
     let files = [
@@ -729,6 +731,16 @@ fn a_star_import_imports_the_submodules_all_lists() {
         ),
         ("late/defaults.py", "import late\nlate.settings = 'ready'\n"),
         ("held/__init__.py", "__all__ = ['gone']\n"),
+        ("grow/__init__.py", "__all__ = ['first']\n"),
+        (
+            "grow/first.py",
+            "import grow\ngrow.__all__.append('second')\n",
+        ),
+        ("grow/second.py", "Y = 2\n"),
+        (
+            "pkg/selfnone.py",
+            "import sys\nsys.modules[__name__] = None\n",
+        ),
         (
             "main.py",
             "import sys\n\
@@ -740,7 +752,13 @@ fn a_star_import_imports_the_submodules_all_lists() {
              print(settings, defaults.__name__)\n\
              sys.modules['held.gone'] = None\n\
              try:\n    from held import *\n\
-             except ImportError as e:\n    print(type(e).__name__, e, e.name)\n",
+             except ImportError as e:\n    print(type(e).__name__, e, e.name)\n\
+             from grow import *\n\
+             print(first.__name__, second.Y)\n\
+             from pkg import selfnone\n\
+             print(selfnone)\n\
+             try:\n    __import__('pkg.selfnone')\n\
+             except ImportError as e:\n    print(type(e).__name__, e)\n",
         ),
     ];
     for (path, text) in files {
@@ -759,7 +777,10 @@ fn a_star_import_imports_the_submodules_all_lists() {
         "1\n\
          AttributeError module 'bad' has no attribute 'absent'\n\
          ready late.defaults\n\
-         ModuleNotFoundError import of held.gone halted; None in sys.modules held.gone\n"
+         ModuleNotFoundError import of held.gone halted; None in sys.modules held.gone\n\
+         grow.first 2\n\
+         None\n\
+         ModuleNotFoundError import of pkg.selfnone halted; None in sys.modules\n"
     );
 }
 

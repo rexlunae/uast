@@ -1254,13 +1254,15 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     let mut all = module_all(i, &module)?;
                     // A package's `__all__` may list submodules not
                     // imported yet. CPython's star import imports them all
-                    // first, then reads the names from the package as it
-                    // then is, `__all__` among them.
+                    // first, going through the list as it is then (a
+                    // submodule may add to it), then reads the names from
+                    // the package as it then is, `__all__` among them.
                     let package = object.fields.borrow().get_str("__path__").is_some();
                     if let Some(listed) = &all
                         && package
                     {
-                        for name in i.elements(listed)? {
+                        let mut names = i.steps(listed)?;
+                        while let Some(name) = i.step(&mut names)? {
                             let n = text(i, &name)?;
                             match i.member(&module, &n) {
                                 Ok(_) => {}
@@ -2388,11 +2390,12 @@ pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
 }
 
 /// The module `name`, imported. `None` in `sys.modules` under its name
-/// halts the import, as in CPython: a ModuleNotFoundError naming it.
+/// when the import starts halts it, as in CPython: a ModuleNotFoundError
+/// naming it. A module that puts `None` there itself as it loads is `None`
+/// to the import that loaded it.
 fn imported(i: &mut Interpreter, name: &str) -> Outcome {
-    let module = i.import(name)?;
-    if !matches!(module, Value::None) {
-        return Ok(module);
+    if !matches!(i.host().bound_module(name), Some(Some(Value::None))) {
+        return i.import(name);
     }
     let message = format!("import of {name} halted; None in sys.modules");
     let e = raise(i, "ModuleNotFoundError", vec![Value::str(message)]);
