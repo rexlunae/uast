@@ -75,8 +75,18 @@ module dict pickle 8080
 module dict deepcopy 8080
 module str subclass name ("<module 'named'>", True)
 module from spec ("<module 'withorigin' (/x/y.py)>", "<module 'fromspec'>")
+module loader "<module 'shown' (Shows())>"
+module spec loader "<module 'shown' (Shows())>"
+module empty spec "<module 'shown' (Shows())>"
+module spec without name AttributeError 'Shows' object has no attribute 'name'
+module own spec loader RecursionError maximum recursion depth exceeded
+module own spec loader in list RecursionError maximum recursion depth exceeded
+module own file RecursionError maximum recursion depth exceeded
+module own loader RecursionError maximum recursion depth exceeded
+module after recursion "<module 'fine'>"
 module subclass ("<module 'sub'>", 'hi sub', True, True)
 module subclass fields [('__name__', 'sub'), ('__doc__', None), ('__package__', None), ('__loader__', None), ('__spec__', None)]
+module subclass own spec loader RecursionError maximum recursion depth exceeded
 module subclass pickle 0 TypeError module() argument 'name' must be str, not Module
 module subclass pickle 1 TypeError module() argument 'name' must be str, not Module
 module subclass pickle 2 TypeError cannot pickle 'Module' object

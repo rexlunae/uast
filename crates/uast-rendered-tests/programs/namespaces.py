@@ -145,6 +145,33 @@ say("module str subclass name", lambda: (lambda made: (repr(made), made.__name__
 spec = importlib.machinery.ModuleSpec("withorigin", None, origin="/x/y.py")
 say("module from spec", lambda: (repr(importlib.util.module_from_spec(spec)), repr(importlib.util.module_from_spec(importlib.util.spec_from_loader("fromspec", loader=None)))))
 
+class Shows:
+    def __repr__(self):
+        return "Shows()"
+
+shown = types.ModuleType("shown")
+shown.__loader__ = Shows()
+say("module loader", lambda: repr(shown))
+shown.__spec__ = importlib.machinery.ModuleSpec("shown", Shows())
+say("module spec loader", lambda: repr(shown))
+shown.__spec__ = {}
+say("module empty spec", lambda: repr(shown))
+shown.__spec__ = Shows()
+say("module spec without name", lambda: repr(shown))
+
+# A module met again inside its own repr ends as CPython's recursion does.
+own = types.ModuleType("own")
+own.__spec__ = importlib.machinery.ModuleSpec("own", own)
+say("module own spec loader", lambda: repr(own))
+say("module own spec loader in list", lambda: repr([own]))
+filed = types.ModuleType("filed")
+filed.__file__ = filed
+say("module own file", lambda: repr(filed))
+loads = types.ModuleType("loads")
+loads.__loader__ = loads
+say("module own loader", lambda: repr(loads))
+say("module after recursion", lambda: repr(types.ModuleType("fine")))
+
 class Module(types.ModuleType):
     def hello(self):
         return "hi " + self.__name__
@@ -152,6 +179,9 @@ class Module(types.ModuleType):
 mm = Module("sub")
 say("module subclass", lambda: (repr(mm), mm.hello(), isinstance(mm, types.ModuleType), issubclass(Module, types.ModuleType)))
 say("module subclass fields", lambda: list(vars(mm).items()))
+selfish = Module("selfish")
+selfish.__spec__ = importlib.machinery.ModuleSpec("selfish", selfish)
+say("module subclass own spec loader", lambda: repr(selfish))
 for proto in range(6):
     say("module subclass pickle %d" % proto, lambda: pickle.dumps(mm, proto))
 say("module subclass copy", lambda: copy.copy(mm))

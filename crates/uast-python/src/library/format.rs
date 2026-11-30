@@ -324,11 +324,37 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
     })
 }
 
-/// A module as CPython's `repr` names it (importlib's `_module_repr`):
-/// from its spec when it has one, else from its attributes: by the file
-/// it was loaded from, alone when it has no file and no loader (as
-/// `types.ModuleType` makes it), or as built in.
+/// A module as CPython's `repr` names it (importlib's `_module_repr`).
+/// A module met again while its own repr is written (as its spec's
+/// loader, its loader or its file) is refused, as the recursion through
+/// `_module_repr` ends in CPython.
 fn module_repr(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exception> {
+    let id = std::ptr::from_ref(module) as usize;
+    if MODULE_REPRS.with(|r| r.borrow().contains(&id)) {
+        return Err(raise(
+            i,
+            "RecursionError",
+            vec![Value::str("maximum recursion depth exceeded")],
+        ));
+    }
+    MODULE_REPRS.with(|r| r.borrow_mut().push(id));
+    let result = module_repr_once(i, module);
+    MODULE_REPRS.with(|r| r.borrow_mut().retain(|&x| x != id));
+    result
+}
+
+thread_local! {
+    /// The modules whose repr is being written, by the address of their
+    /// namespace, outermost first.
+    static MODULE_REPRS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A module named from its spec when it has one that is true, else from
+/// its attributes: by the file it was loaded from, by its loader, alone
+/// when its loader is None (as `types.ModuleType` makes it), or as built
+/// in when it has no loader (as the interpreter's own modules have none,
+/// where CPython's spec names `sys` so).
+fn module_repr_once(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exception> {
     let (spec, name, file, loader) = {
         let module = module.borrow();
         (
@@ -338,7 +364,9 @@ fn module_repr(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exc
             module.get_str("__loader__"),
         )
     };
-    if let Some(spec) = spec.filter(|spec| !matches!(spec, Value::None)) {
+    if let Some(spec) = spec
+        && i.truth(&spec)?
+    {
         return spec_repr(i, &spec);
     }
     // Each as its own repr gives it, whatever it is (a string of a
@@ -350,7 +378,8 @@ fn module_repr(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exc
     Ok(match (file, loader) {
         (Some(file), _) => format!("<module {name} from {}>", py_repr(i, &file)?),
         (_, Some(Value::None)) => format!("<module {name}>"),
-        _ => format!("<module {name} (built-in)>"),
+        (_, Some(loader)) => format!("<module {name} ({})>", py_repr(i, &loader)?),
+        (_, None) => format!("<module {name} (built-in)>"),
     })
 }
 
