@@ -83,6 +83,37 @@ impl Sema {
         }
         let mut given = self.env_of(f).map(|e| (*e).clone()).unwrap_or_default();
         self.bind(&params, explicit, &mut given);
+        // A parameter the arguments do not reach takes its default, resolved
+        // against those that came before it, as a call's does. One with no
+        // default leaves the name incomplete, so it is not the one meant.
+        for p in &params {
+            if given.bindings.contains_key(p) {
+                continue;
+            }
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                return None;
+            };
+            if tp.pack {
+                given
+                    .bindings
+                    .insert(*p, Arg::Pack(Rc::from(Vec::<Arg>::new())));
+                continue;
+            }
+            let dctx = Context::new(f, Some(Rc::new(given.clone())));
+            let value = if let Some(t) = &tp.default_type {
+                Arg::Type(self.resolve_type(t, &dctx))
+            } else if let Some(v) = &tp.default_value {
+                Arg::Value(self.evaluate(v.clone(), &dctx).ok()?)
+            } else {
+                return None;
+            };
+            given.bindings.insert(*p, value);
+        }
+        // A constrained overload whose arguments do not meet its constraint
+        // is not a candidate, even though taking its address calls nothing.
+        if !self.constraint_satisfied(f, &given) {
+            return None;
+        }
         Some(Some(Rc::new(given)))
     }
 

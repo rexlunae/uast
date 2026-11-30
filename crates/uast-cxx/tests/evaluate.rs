@@ -5316,3 +5316,31 @@ int main() { int (*p)(int) = &S::f<int>; return p(0); }
 "#;
     assert_eq!(evaluated(source), Ok(1));
 }
+
+/// A constrained overload whose arguments do not meet its constraint is not
+/// the one an address names, even though taking the address calls nothing.
+#[test]
+fn an_address_skips_an_unsatisfied_constraint() {
+    let source = r#"
+struct S {
+    template <int N> requires (N == 0) static int f() { return 1; }
+    template <int N> requires (N != 0) static int f() { return 2; }
+};
+int main() { int (*p)() = &S::f<1>; return p(); }
+"#;
+    assert_eq!(evaluated(source), Ok(2));
+}
+
+/// A parameter the arguments do not reach takes its default, as a call's
+/// does, so the address names a complete specialization.
+#[test]
+fn an_address_fills_a_defaulted_parameter() {
+    let source = r#"
+struct S {
+    template <int N, int M = 7> static int f() { return M; }
+    template <class T> static int f() { return 0; }
+};
+int main() { int (*p)() = &S::f<1>; return p(); }
+"#;
+    assert_eq!(evaluated(source), Ok(7));
+}
