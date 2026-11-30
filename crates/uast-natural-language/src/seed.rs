@@ -756,12 +756,15 @@ impl Catalog {
                 entry_in(ar, UPos::Adj, "كبير", &[("كبير", &["Number=Sing"])]),
                 // The copula as the hop's features ask for it: the source is
                 // English's present *is*, and Arabic writes *يكون* for that.
+                // The past form takes the number too, as Arabic's own does:
+                // *كان* is the past singular, and a sentence it completes is
+                // one that carries `Number=Sing` from its source.
                 entry_in(
                     ar,
                     UPos::Verb,
                     "كان",
                     &[
-                        ("كان", &["Tense=Past"]),
+                        ("كان", &["Number=Sing", "Tense=Past"]),
                         ("يكون", &["Number=Sing", "Person=3", "Tense=Pres"]),
                     ],
                 ),

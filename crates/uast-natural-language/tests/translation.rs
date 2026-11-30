@@ -896,3 +896,36 @@ fn a_relative_pronoun_keeps_the_marker_its_order_needs() {
             .any(|w| w.relation.relation == UniversalRelation::Obj)
     );
 }
+
+/// A past singular copula crosses into Arabic and is still writable: the
+/// target keeps `Number=Sing` beside `Tense=Past`, and the lexicon records a
+/// form carrying both. Keeping each feature because some form names it, while
+/// no single form names the bundle, would leave a tree nothing can spell.
+#[test]
+fn a_past_singular_copula_is_written_in_arabic() {
+    use uast_core::DependencyAnalysis;
+    let ar = language("ar");
+    let en = language("en");
+    let source = DependencyAnalysis::from_conllu(
+        "1\thouse\thouse\tNOUN\t_\tNumber=Sing\t2\tnsubj\t_\t_\n\
+         2\tbe\tbe\tAUX\t_\tNumber=Sing|Tense=Past\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translator = translator(&en, &ar).with_lexicon(&ar.catalog);
+    let translation = translator
+        .translate_recorded(&source, &en.tag, &ar.tag)
+        .expect("it hops");
+    let written = uast_natural_language::Realizer::new(&ar.catalog)
+        .realize(&translation.analysis, &ar.tag, &ar.profile)
+        .unwrap_or_else(|error| {
+            panic!(
+                "ar cannot write the hop's tree: {error}\n{}",
+                translation.analysis.to_conllu()
+            )
+        });
+    assert!(
+        written.text.contains("كان"),
+        "the past copula is written: {:?}",
+        written.text
+    );
+}
