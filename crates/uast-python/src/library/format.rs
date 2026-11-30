@@ -602,8 +602,17 @@ fn percent_text(
         Value::Map(_) | Value::List(_) => true,
         _ if bytes && crate::library::bytes_methods::is_bytearray(values) => false,
         // Anything else by its own class: an object of a class deriving
-        // from `int` that has a `__getitem__` of its own is a mapping.
-        _ => matches!(values, Value::Object(o) if o.class.member("__getitem__").is_some()),
+        // from `int` that has a `__getitem__` of its own is a mapping, and
+        // a class whose metaclass has one (an enum), but not a class that
+        // only has `__class_getitem__`.
+        _ => match values {
+            Value::Object(o) => o.class.member("__getitem__").is_some(),
+            Value::Class(c) => matches!(
+                c.member(crate::library::members::METACLASS),
+                Some(Value::Class(meta)) if meta.member("__getitem__").is_some()
+            ),
+            _ => false,
+        },
     };
     // The items of a tuple, of a class deriving from `tuple` too, are the
     // values; anything else is the one value.

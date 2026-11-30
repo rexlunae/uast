@@ -814,3 +814,35 @@ show("key with parentheses", lambda: "%((a))s" % {"(a)": 1})
 show("key with inner parentheses", lambda: "%(a(b)c)s" % {"a(b)c": 2})
 show("key with an open parenthesis", lambda: "%((a)s" % {})
 show("bytes key with parentheses", lambda: b"%((a))s" % {b"(a)": b"v"})
+
+import enum
+
+
+class Hue(enum.Enum):
+    RED = 1
+
+
+class Indexing(type):
+    def __getitem__(cls, key):
+        return "meta:" + key
+
+
+class IndexedClass(metaclass=Indexing):
+    pass
+
+
+class ItemsOnly:
+    def __getitem__(self, key):
+        return "v"
+
+
+show("open key % enum class", lambda: "%(RED" % Hue)
+show("key % enum class", lambda: "%(RED)s" % Hue)
+show("literal % enum class", lambda: "literal" % Hue)
+show("bytes key % enum class", lambda: b"%(RED)s" % Hue)
+show("key % class with a subscripting metaclass", lambda: "%(a)s" % IndexedClass)
+show("literal % class with a subscripting metaclass", lambda: "literal" % IndexedClass)
+show("key % class with __getitem__", lambda: "%(a)s" % ItemsOnly)
+show("literal % class with __getitem__", lambda: "literal" % ItemsOnly)
+show("literal % list type", lambda: "literal" % list)
+show("key % enum member", lambda: "%(a)s" % Hue.RED)

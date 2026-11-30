@@ -266,3 +266,13 @@ key with parentheses '1' str
 key with inner parentheses '2' str
 key with an open parenthesis ValueError incomplete format key
 bytes key with parentheses b'v' bytes
+open key % enum class ValueError incomplete format key
+key % enum class 'Hue.RED' str
+literal % enum class 'literal' str
+bytes key % enum class KeyError b'RED'
+key % class with a subscripting metaclass 'meta:a' str
+literal % class with a subscripting metaclass 'literal' str
+key % class with __getitem__ TypeError format requires a mapping
+literal % class with __getitem__ TypeError not all arguments converted during string formatting
+literal % list type TypeError not all arguments converted during string formatting
+key % enum member TypeError format requires a mapping
