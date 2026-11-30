@@ -5377,3 +5377,18 @@ int main() { int (*p)() = &S::f<2>; return p(); }
 "#,
     );
 }
+
+/// A specialization's name is the pointer to it, written without `&`:
+/// `apply(compare<int>)` passes the one function its arguments name, where
+/// an overloaded name alone would have nothing to choose among yet.
+#[test]
+fn a_specialization_is_passed_as_the_pointer_it_names() {
+    same(
+        "bare_spec",
+        r#"
+struct S { template <class T> static int f(T x) { return x + 1; } };
+int apply(int (*g)(int)) { return g(1); }
+int main() { return apply(S::f<int>); }
+"#,
+    );
+}

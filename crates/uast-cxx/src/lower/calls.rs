@@ -19,13 +19,25 @@ impl Body<'_, '_> {
             Operand::Value(_, t) => Ok((*t, Category::PRValue)),
             Operand::Object(_, t, c) => Ok((*t, *c)),
             // A function's name: the candidates, which the parameter's
-            // type chooses among.
+            // type chooses among. A template named with its arguments as
+            // written is the one function they name, whose type is a
+            // pointer to the specialization: `apply(compare<int>)` passes
+            // it as the pointer the parameter takes, as `&compare<int>`
+            // would.
             Operand::Overload {
                 candidates,
-                explicit: None,
+                explicit,
                 object: None,
                 ..
             } => {
+                if let Some(explicit) = explicit
+                    && let [f] = candidates.as_slice()
+                    && let Some(env) = self.p.sema.bind_explicit(*f, &explicit[..])
+                    && let Some(t) = self.p.sema.function_type_of(*f, env)
+                {
+                    let pointer = self.p.sema.intern(Type::Pointer(t));
+                    return Ok((pointer, Category::PRValue));
+                }
                 let t = self
                     .p
                     .sema
