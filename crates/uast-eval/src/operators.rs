@@ -228,7 +228,7 @@ impl Interpreter {
                 if Rc::ptr_eq(a, b) {
                     return Ok(true);
                 }
-                if a.borrow().is_namespace() || b.borrow().is_namespace() {
+                if a.borrow().is_module() || b.borrow().is_module() {
                     return Ok(false);
                 }
                 self.reconcile(left, right)?;
@@ -718,7 +718,7 @@ impl Interpreter {
         }
         Ok(Some(match container {
             // The key is worked out before the map is borrowed: a module
-            // is a key by its namespace, which may be this very map.
+            // kept as its map is a key by it, which may be this very map.
             Value::Map(map) => match element.key() {
                 Some(key) => map.borrow().get_key(&key).is_some(),
                 None => {

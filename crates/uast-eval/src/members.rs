@@ -259,7 +259,7 @@ impl Interpreter {
         let Some(found) = self.host().member(value, name) else {
             return Ok(None);
         };
-        let Some(receiver) = self.host().member_receiver(value) else {
+        let Some(receiver) = self.host().member_receiver(value, name) else {
             return Ok(Some(found));
         };
         if let Some(accessor) = found.opaque::<Accessor>() {
@@ -274,13 +274,16 @@ impl Interpreter {
                 })),
             };
         }
-        if let Value::Object(object) = &receiver
-            && let Some(get) = self.descriptor_member(&found, Protocol::Get)
-        {
-            let owner = Value::Class(object.class.clone());
-            return self
-                .call(&get, Arguments::new(vec![found, receiver, owner]))
-                .map(Some);
+        if let Some(get) = self.descriptor_member(&found, Protocol::Get) {
+            let owner = match &receiver {
+                Value::Object(object) => Some(Value::Class(object.class.clone())),
+                other => self.host().receiver_type(other),
+            };
+            if let Some(owner) = owner {
+                return self
+                    .call(&get, Arguments::new(vec![found, receiver, owner]))
+                    .map(Some);
+            }
         }
         Ok(Some(found))
     }
@@ -337,9 +340,10 @@ impl Interpreter {
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
             Value::Native(native) => {
-                native.fields.borrow_mut().insert_str(name, value);
+                native.fields.borrow_mut().insert_str(name, value.clone());
                 // Watched once it holds something, for cycles through it.
                 self.track(target);
+                self.host().native_member_set(native, name, &value);
             }
             other => match self.host().set_member(other, name, &value) {
                 Some(Ok(())) => {}
@@ -689,6 +693,13 @@ impl Interpreter {
             _ => None,
         };
         let Some(member) = member else {
+            // What the object holds itself in its class's place, called
+            // with the protocol's arguments alone.
+            if let Value::Object(_) = receiver
+                && let Some(own) = self.host().own_protocol(receiver, protocol)
+            {
+                return self.call(&own, Arguments::new(arguments)).map(Some);
+            }
             return Ok(None);
         };
         let mut given = Vec::with_capacity(arguments.len() + 1);
@@ -827,8 +838,7 @@ impl Interpreter {
                 Ok(())
             }
             Value::Map(map) => {
-                // The key is worked out before the map is borrowed, for a
-                // namespace that is its own key.
+                // The key is worked out before the map is borrowed.
                 let Some(k) = index.key() else {
                     return Err(self.fault(Fault::NoKey { key: index.clone() }));
                 };

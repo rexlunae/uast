@@ -54,3 +54,41 @@ fn a_chain_of_nested_records_is_laid_out_looking_at_each_type_a_few_times_where_
         assert_eq!(Layouts::visits() - before, looked, "{count}");
     }
 }
+
+/// The layouts a reader keeps answer for the program they hold: of two
+/// programs whose type 0 differs, each gives its own, where one cache
+/// given each program on each question gave the first's for the second,
+/// a record of 4 bytes for one of 16.
+#[test]
+fn a_cache_of_layouts_answers_for_its_own_program() {
+    let small = nested(1);
+    let mut large = nested(1);
+    large.types[0] = TypeDefinition::Record {
+        name: "r0".into(),
+        fields: vec![
+            Field {
+                name: "a".into(),
+                value_type: ValueType::Fixed {
+                    bits: 64,
+                    signedness: Signedness::Signed,
+                },
+            },
+            Field {
+                name: "b".into(),
+                value_type: ValueType::Fixed {
+                    bits: 64,
+                    signedness: Signedness::Signed,
+                },
+            },
+        ],
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let record = ValueType::Aggregate(TypeId(0));
+    let mut of_small = crate::ProgramLayouts::new(&small);
+    assert_eq!(of_small.layout(record).map(|l| l.size), Some(4));
+    let mut of_large = crate::ProgramLayouts::new(&large);
+    assert_eq!(of_large.layout(record).map(|l| l.size), Some(16));
+    assert_eq!(of_small.layout(record).map(|l| l.size), Some(4));
+    assert!(std::ptr::eq(of_large.program(), &large));
+}

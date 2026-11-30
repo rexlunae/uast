@@ -49,6 +49,10 @@ impl Edge<'_> {
         match self {
             Edge::Value(v) => Tracked::of(v).or_else(|| match v {
                 Value::Opaque(o) if host.holds(v) => Some(Tracked::Opaque(Rc::downgrade(o))),
+                // An empty tuple the host keeps something with.
+                Value::Tuple(t) if host.kept_with(t).is_some() => {
+                    Some(Tracked::Tuple(Rc::downgrade(t)))
+                }
                 _ => None,
             }),
             Edge::Scope(s) | Edge::Frame(s) => Some(Tracked::Scope(Rc::downgrade(s))),

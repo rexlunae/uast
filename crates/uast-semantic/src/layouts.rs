@@ -11,6 +11,13 @@ use std::collections::HashMap;
 /// holds itself, through any number of others, has no layout: it is held
 /// to have none while it is laid out, so a part of it that holds it has
 /// none, and so has it, as a value of it would be endless.
+///
+/// Its answers are kept by the program's own numbers of its types, so
+/// each is that of the program first asked of them: it is given the
+/// program it was made for on each question, or one that has only added
+/// types to it, as a reading of the program does. Outside this crate a
+/// reader keeps a [`ProgramLayouts`](crate::ProgramLayouts) instead,
+/// which holds the program it answers for.
 #[derive(Debug, Default)]
 pub(crate) struct Layouts {
     found: HashMap<TypeId, Option<Layout>>,
@@ -79,6 +86,37 @@ impl Layouts {
             }
         }
         self.found.get(&id).copied().flatten()
+    }
+
+    /// The offset in bytes of each field of record `id`, in order, and its
+    /// type, as [`Program::field_offsets`] says: each field's layout
+    /// found once, as [`layout`](Self::layout) finds it.
+    pub fn field_offsets(
+        &mut self,
+        program: &Program,
+        id: TypeId,
+    ) -> Option<Vec<(u64, ValueType)>> {
+        let TypeDefinition::Record {
+            fields,
+            overlapping,
+            ..
+        } = program.definition(id)?
+        else {
+            return None;
+        };
+        let mut offset = 0u64;
+        let mut offsets = Vec::with_capacity(fields.len());
+        for f in fields {
+            let layout = self.layout(program, f.value_type)?;
+            if *overlapping {
+                offsets.push((0, f.value_type));
+                continue;
+            }
+            offset = offset.checked_next_multiple_of(layout.align)?;
+            offsets.push((offset, f.value_type));
+            offset = offset.checked_add(layout.size)?;
+        }
+        Some(offsets)
     }
 
     /// A record's size and alignment so far, `so_far`, with its next field,

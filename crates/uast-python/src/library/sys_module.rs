@@ -219,6 +219,11 @@ pub(crate) fn whole(
 
 pub(crate) fn class_name(i: &mut uast_eval::Interpreter, v: &Value) -> String {
     let kind = crate::library::builtins::type_of(i, v);
+    if let Value::Class(class) = &kind
+        && crate::library::type_name::is_named(class)
+    {
+        return crate::library::type_name::of_class(class);
+    }
     match i.member(&kind, "__name__") {
         Ok(Value::Str(name)) => name.to_string(),
         _ => v.kind_name().to_string(),

@@ -119,7 +119,8 @@ impl PythonHost {
             exceptions,
             builtins,
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
-            modules: Rc::new(RefCell::new(Map::new())),
+            // `sys.modules`, a dict: its keys are data, not attributes.
+            modules: Rc::new(RefCell::new(Map::data())),
             argv,
             natives: HashMap::new(),
             environ: None,
@@ -199,6 +200,7 @@ impl PythonHost {
             Value::Map(m) => m.borrow().get_str("__path__").unwrap_or(Value::None),
             _ => Value::None,
         };
+        let package = self.module_of_map(package);
         self.namespaces
             .insert(module.to_string(), (parent.to_string(), snapshot, list));
         Ok(Some(ModuleSource::Value(package)))
@@ -208,11 +210,7 @@ impl PythonHost {
     /// has one.
     fn search_path(&self, name: &str) -> Option<Vec<String>> {
         let package = self.modules.borrow().get_str(name)?;
-        let search = match &package {
-            Value::Map(m) => m.borrow().get_str("__path__"),
-            Value::Object(o) => o.fields.borrow().get_str("__path__"),
-            _ => None,
-        };
+        let search = crate::library::builtins::module_holds(&package, "__path__");
         match search {
             Some(Value::List(l)) => Some(
                 l.borrow()
@@ -243,11 +241,9 @@ impl PythonHost {
             return;
         }
         let package = self.modules.borrow().get_str(name);
-        let search = match &package {
-            Some(Value::Map(m)) => m.borrow().get_str("__path__"),
-            Some(Value::Object(o)) => o.fields.borrow().get_str("__path__"),
-            _ => None,
-        };
+        let search = package
+            .as_ref()
+            .and_then(|package| crate::library::builtins::module_holds(package, "__path__"));
         // Another list in its place: the parent's change is still to be
         // seen when the list it was given is put back.
         let Some(Value::List(current)) = search.filter(|s| s.same(&list)) else {
@@ -325,8 +321,8 @@ impl PythonHost {
     /// or tuple the program bound to the name since.
     fn finder_at(&self, at: usize) -> Option<Value> {
         let bound = match self.natives.get("sys") {
-            Some(Value::Map(sys)) => sys.borrow().get_str("meta_path")?,
-            _ => Value::List(self.meta_path.clone()),
+            Some(sys) => crate::library::builtins::module_holds(sys, "meta_path")?,
+            None => Value::List(self.meta_path.clone()),
         };
         match bound {
             Value::List(finders) => finders.borrow().get(at).cloned(),
@@ -340,12 +336,25 @@ impl PythonHost {
         self.kinds.get(&kind).cloned()
     }
 
+    /// The module whose namespace is `map`, a module the host made as a
+    /// map: an object of `types.ModuleType` over it.
+    fn module_of_map(&mut self, map: Value) -> Value {
+        match map {
+            Value::Map(map) => {
+                map.borrow_mut().make_namespace();
+                crate::library::builtins::module_object(self, map)
+            }
+            other => other,
+        }
+    }
+
     /// The native module `module`, built the first time it is asked for.
     pub(crate) fn native(&mut self, module: &str) -> Option<Value> {
         if let Some(native) = self.natives.get(module) {
             return Some(native.clone());
         }
         let native = modules::native_module(self, module)?;
+        let native = self.module_of_map(native);
         self.natives.insert(module.to_string(), native.clone());
         Some(native)
     }
@@ -478,7 +487,11 @@ impl Host for PythonHost {
     /// map borrowed elsewhere at that point is left as it is.
     fn discard(&mut self) {
         fn empty(value: &Value) {
-            if let Value::Map(map) = value
+            let map = match value {
+                Value::Map(map) => Some(map.clone()),
+                module => module.module_namespace(),
+            };
+            if let Some(map) = map
                 && let Ok(mut map) = map.try_borrow_mut()
             {
                 map.clear();
@@ -586,9 +599,10 @@ impl Host for PythonHost {
                 .map(|p| Some(ModuleSource::Program(p)));
         }
         match self.find(module) {
-            Some(Found::Namespace(folders)) => Ok(Some(ModuleSource::Value(namespace_package(
-                module, folders,
-            )))),
+            Some(Found::Namespace(folders)) => {
+                let package = namespace_package(module, folders);
+                Ok(Some(ModuleSource::Value(self.module_of_map(package))))
+            }
             Some(Found::File(path, package)) => {
                 self.module_source(&path, module, package).map(Some)
             }
@@ -605,12 +619,17 @@ impl Host for PythonHost {
         crate::library::argparse_module::set_subparsers_member(subparsers, name, new)
     }
 
-    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+    fn member_receiver(&mut self, value: &Value, name: &str) -> Option<Value> {
         // What a class's metaclass defines is read from the class as a
         // class's member is from its object: a property there runs with
         // the class.
         if let Value::Class(class) = value {
             return class.member("__metaclass__").map(|_| value.clone());
+        }
+        // A property of a named tuple's type runs with the tuple; one the
+        // tuple holds as an element is only a value.
+        if let Value::Tuple(tuple) = value {
+            return self.named.of_type(tuple, name).then(|| value.clone());
         }
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
@@ -655,12 +674,43 @@ impl Host for PythonHost {
         })
     }
 
+    /// A module's own `__getattr__`, asked for what it does not hold
+    /// (PEP 562), as CPython's `module.__getattribute__` asks it.
+    fn own_protocol(&mut self, value: &Value, protocol: Protocol) -> Option<Value> {
+        let Value::Object(object) = value else {
+            return None;
+        };
+        if protocol != Protocol::MissingMember {
+            return None;
+        }
+        let own = object.fields.borrow().get_str("__getattr__")?;
+        match crate::library::builtins::plain_class_of(self, "module") {
+            Value::Class(module) if object.class.derives(&module) => Some(own),
+            _ => None,
+        }
+    }
+
+    fn module_value(&mut self, namespace: Rc<RefCell<Map>>) -> Value {
+        crate::library::builtins::module_object(self, namespace)
+    }
+
     fn bound_module(&mut self, name: &str) -> Option<Option<Value>> {
         Some(self.modules.borrow().get_str(name))
     }
 
     fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        // `os` puts `os.path` in `sys.modules` as it loads, as CPython's
+        // `os.py` does, so that the two are one module however reached.
+        let path = match module {
+            Some(_) if name == "os" => self.native("os.path"),
+            _ => None,
+        };
         let mut modules = self.modules.borrow_mut();
+        if let Some(path) = path
+            && modules.get_str("os.path").is_none()
+        {
+            modules.insert_str("os.path", path);
+        }
         match module {
             Some(m) => modules.insert_str(name, m.clone()),
             None => {
@@ -723,12 +773,17 @@ impl Host for PythonHost {
     fn steps_itself(&mut self, value: &Value) -> bool {
         // A file on disk gives its next line when asked: what has been
         // added to it since the loop began, or that it cannot be read.
-        // The matches of `finditer` are each looked for when asked for.
+        // The matches of `finditer` are each looked for when asked for,
+        // and the records of `struct.iter_unpack` each read when asked
+        // for, so that each holds its buffer until it runs out.
         value
             .opaque::<crate::library::py_file::PyFile>()
             .is_some_and(|file| file.place.is_some())
             || value
                 .opaque::<crate::library::py_scanner::PyScanner>()
+                .is_some()
+            || value
+                .opaque::<crate::library::struct_iter::StructIter>()
                 .is_some()
     }
 
@@ -783,6 +838,57 @@ impl Host for PythonHost {
         members::iterate(value)
     }
 
+    fn forget_dead(&mut self) {
+        self.named.forget_dead();
+    }
+
+    fn emptied(&mut self, functions: &[Rc<uast_eval::Native>]) {
+        self.named.forget_types(functions);
+    }
+
+    fn constructor_returned(&mut self, returned: &Value) -> Option<String> {
+        let kind = match returned {
+            Value::None => return None,
+            Value::Object(o) => o.class.name.to_string(),
+            Value::Tuple(t) => self
+                .named
+                .kind(t)
+                .map_or_else(|| "tuple".to_string(), |kind| kind.name.to_string()),
+            Value::Bool(_) => "bool".to_string(),
+            Value::Int(_) => "int".to_string(),
+            Value::Float(_) => "float".to_string(),
+            Value::Str(_) => "str".to_string(),
+            Value::Bytes(_) => "bytes".to_string(),
+            Value::List(_) => "list".to_string(),
+            Value::Map(_) => "dict".to_string(),
+            Value::Class(_) => "type".to_string(),
+            Value::Function(_) => Kind::Function.name().to_string(),
+            Value::Method(_) => Kind::Method.name().to_string(),
+            // One of Python's types, or a named tuple type, is a type.
+            Value::Native(native) if builtins::is_builtin_type(native) => "type".to_string(),
+            Value::Native(_) => Kind::Builtin.name().to_string(),
+            Value::Opaque(_) => returned.kind_name().to_string(),
+        };
+        Some(format!("__init__() should return None, not '{kind}'"))
+    }
+
+    fn native_member_set(&mut self, native: &Rc<uast_eval::Native>, name: &str, value: &Value) {
+        crate::library::named_tuples::changed(native, name, Some(value));
+    }
+
+    fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
+        match receiver {
+            Value::Tuple(tuple) => self.named.kind(tuple).map(Value::Native),
+            _ => None,
+        }
+    }
+
+    fn kept_with(&mut self, tuple: &Rc<[Value]>) -> Option<Value> {
+        // A named tuple's type, which the table of named tuples holds
+        // for it.
+        self.named.kind(tuple).map(Value::Native)
+    }
+
     fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
         if let Some(memory) = value.opaque::<crate::library::ffi_memory::FfiMemory>() {
             return Some(vec![Value::List(memory.keep.clone())]);
@@ -800,6 +906,10 @@ impl Host for PythonHost {
         // So do the matches yet to be looked for.
         if let Some(scanner) = value.opaque::<crate::library::py_scanner::PyScanner>() {
             return Some(scanner.subject().into_iter().collect());
+        }
+        // So do the records yet to be read.
+        if let Some(records) = value.opaque::<crate::library::struct_iter::StructIter>() {
+            return Some(records.buffer().into_iter().collect());
         }
         if let Some(proxy) = value.opaque::<crate::library::super_proxy::SuperProxy>() {
             return Some(vec![
@@ -832,6 +942,9 @@ impl Host for PythonHost {
             || value
                 .opaque::<crate::library::py_scanner::PyScanner>()
                 .is_some_and(|scanner| matches!(scanner.subject(), Some(Value::Object(_))))
+            || value
+                .opaque::<crate::library::struct_iter::StructIter>()
+                .is_some_and(|records| matches!(records.buffer(), Some(Value::Object(_))))
             || value
                 .opaque::<crate::library::super_proxy::SuperProxy>()
                 .is_some()

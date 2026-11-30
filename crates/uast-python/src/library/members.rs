@@ -18,7 +18,7 @@ use crate::library::{
     argparse_module, bytes_methods, file_methods, re_module, set_methods, str_methods,
 };
 use std::rc::Rc;
-use uast_eval::{BoundMethod, Class, Cursor, ErrorKind, Value};
+use uast_eval::{Access, BoundMethod, Class, Cursor, ErrorKind, Value};
 use uast_semantic::BinaryOp;
 
 /// The member `name` of `value` that Python gives it.
@@ -57,6 +57,14 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
                 return host.kind(Kind::Generator);
             }
+            // `NotImplemented`'s, as type() gives it.
+            Value::Opaque(_)
+                if value
+                    .opaque::<crate::library::not_implemented::NotImplemented>()
+                    .is_some() =>
+            {
+                return host.kind(Kind::NotImplementedType);
+            }
             // A function's, a method's and a built-in's, as type() gives
             // them: a built-in bound to an object is a built-in.
             Value::Function(_) => return host.kind(Kind::Function),
@@ -81,12 +89,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Opaque(_) if value.opaque::<crate::library::py_file::PyFile>().is_some() => {
                 let class = crate::library::builtins::file_classes(value)[0];
                 let io = host.modules.borrow().get_str("io");
-                match io {
-                    Some(Value::Map(io)) => match io.borrow().get_str(class) {
-                        Some(class) => return Some(class),
-                        None => "object",
-                    },
-                    _ => "object",
+                match io.and_then(|io| crate::library::builtins::module_holds(&io, class)) {
+                    Some(class) => return Some(class),
+                    None => "object",
                 }
             }
             _ => "object",
@@ -106,9 +111,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         && value.opaque::<SuperProxy>().is_none()
     {
         let unhashable = match value {
-            Value::List(_) => true,
-            // A module's namespace is a key by identity.
-            Value::Map(m) => !m.borrow().is_namespace(),
+            Value::List(_) | Value::Map(_) => true,
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
             // A class defining equality and no hash leaves its objects
             // none, unless a builtin base with its hash comes first.
@@ -163,11 +166,25 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
     found
 }
 
+/// The function `staticmethod(f)` or `classmethod(f)` was given, when
+/// `value` is what one of them made.
+fn decorated(value: &Value) -> Option<Value> {
+    let Value::Native(n) = value else {
+        return None;
+    };
+    let made = matches!(
+        n.fields.borrow().get_str(crate::library::builtins::DESCRIPTOR),
+        Some(Value::Str(kind)) if *kind == *n.name
+    );
+    made.then(|| n.held.clone()).flatten()
+}
+
 fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
     match value {
         Value::Method(m) => match name {
             "__self__" => Some(m.receiver.clone()),
-            "__func__" => Some(m.function.clone()),
+            // A class method's function, not what wraps it.
+            "__func__" => Some(decorated(&m.function).unwrap_or_else(|| m.function.clone())),
             // What the function was given, then what every function has.
             _ => match &m.function {
                 Value::Function(c) => c.fields.borrow().get_str(name),
@@ -180,8 +197,6 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Bytes(b) => bytes_methods::member(b, name),
         Value::List(l) => list_member(l, name),
         Value::Tuple(t) => host.named.member(t, name).or_else(|| tuple_member(t, name)),
-        // A module's namespace is itself.
-        Value::Map(m) if name == "__dict__" && m.borrow().is_namespace() => Some(value.clone()),
         Value::Map(m) => map_member(m, name),
         Value::Int(n) => match name {
             "real" | "numerator" => Some(Value::Int(*n)),
@@ -235,17 +250,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // Python's own, such as an exception.
             "__module__" => Some(Value::str("builtins")),
             // Every class derives from `object`, whose `__new__` it has
-            // unless it defines its own.
-            "__new__" => Some(crate::library::helpers::native("__new__", |i, a| {
-                match crate::library::helpers::arg(i, &a, 0, "cls")? {
-                    Value::Class(class) => Ok(i.allocate(&class)),
-                    other => Err(crate::library::helpers::fail(
-                        i,
-                        ErrorKind::Type,
-                        format!("__new__(X): X is not a type ({})", other.kind_name()),
-                    )),
-                }
-            })),
+            // unless it defines its own: `C.__new__ is object.__new__`.
+            "__new__" => match host.builtins.get_str("object")? {
+                Value::Class(object) => object.member("__new__"),
+                _ => None,
+            },
             "__bases__" => Some(Value::tuple(
                 c.bases.iter().cloned().map(Value::Class).collect(),
             )),
@@ -277,14 +286,23 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             },
         },
         Value::Native(n) if n.fields.borrow().get_str(name).is_some() => {
-            n.fields.borrow().get_str(name)
+            let found = n.fields.borrow().get_str(name)?;
+            match &found {
+                // A class method a named tuple type was given binds to it.
+                Value::Native(f) if f.binds_class && crate::library::named_tuples::is_type(n) => {
+                    Some(Value::Method(Rc::new(BoundMethod {
+                        receiver: value.clone(),
+                        function: found.clone(),
+                    })))
+                }
+                _ => Some(found),
+            }
         }
         // A named tuple type has the name its program gave it, which says
         // nothing of what it is: one called `list` is no list. Beyond its
         // own members (how it is made among them) it has a tuple's.
         Value::Native(n) if crate::library::named_tuples::is_type(n) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
-            "__doc__" => Some(Value::None),
             _ => match crate::library::named_tuple_types::member(value, name) {
                 Some(own) => Some(own),
                 None => {
@@ -294,7 +312,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             },
         },
         Value::Native(n) => match (&*n.name, name) {
+            (_, "__func__" | "__wrapped__") if decorated(value).is_some() => decorated(value),
+            // A builtin type's method bound to the type.
+            (_, "__self__") if n.fields.borrow().has_str(crate::library::helpers::OWNER) => {
+                let owner = n.fields.borrow().get_str(crate::library::helpers::OWNER)?;
+                owner
+                    .opaque::<crate::library::builtin_owner::BuiltinOwner>()?
+                    .get()
+            }
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
+            // Python's own types are of `builtins`, as those the `types`
+            // module names are (a function's, a module's).
+            (_, "__module__") if crate::library::builtins::is_builtin_type(n) => {
+                Some(Value::str("builtins"))
+            }
             ("type", "__new__") => Some(crate::library::helpers::native(
                 "__new__",
                 crate::library::builtins::type_new,
@@ -361,6 +392,9 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Function(c) => match name {
             // The `__name__` of the globals it was made in, if they have one.
             "__module__" => c.module_binding("__name__").or(Some(Value::None)),
+            // The globals it was made in: its module's namespace, which is
+            // the module's `__dict__`.
+            "__globals__" => Some(Value::Map(c.scope().module_scope().namespace())),
             "__name__" | "__qualname__" => {
                 let path = qualified(c.name());
                 Some(Value::str(if name == "__name__" {
@@ -497,7 +531,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if let Some(m) = value.opaque::<PyMatch>() {
                 re_module::match_member(value, m, name)
             } else if let Some(accessor) = value.opaque::<uast_eval::Accessor>() {
-                accessor_member(accessor, name)
+                accessor_member(value, accessor, name)
             } else if let Some(proxy) = value.opaque::<SuperProxy>() {
                 after(proxy, name, &host.builtins)
             } else if let Some(bounds) = value.opaque::<uast_eval::SliceValue>() {
@@ -767,6 +801,7 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
         fields: Rc::new(std::cell::RefCell::new(code)),
         hash: Default::default(),
         keyed_as: Default::default(),
+        host_state: Default::default(),
     }))
 }
 
@@ -783,7 +818,9 @@ fn type_member(host: &mut PythonHost, kind: &Rc<uast_eval::Native>, name: &str) 
 
 fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
     let name = name.to_string();
-    crate::library::helpers::native(&name.clone(), move |i, a| {
+    // `int.__new__` and the like are bound to their type, as CPython's are.
+    let owner = (name == "__new__").then(|| Value::Native(kind.clone()));
+    let function = crate::library::helpers::native(&name.clone(), move |i, a| {
         if name == "__new__" {
             let class = crate::library::builtins::type_class(i, &kind);
             let new = i.member(&class, "__new__")?;
@@ -807,7 +844,11 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             None => i.member(&inner, &name)?,
         };
         i.call(&function, a)
-    })
+    });
+    match owner {
+        Some(owner) => crate::library::helpers::owned_by(function, &owner),
+        None => function,
+    }
 }
 
 /// `list.__init__(self, ...)` and the like, called by a subclass's own
@@ -830,9 +871,7 @@ fn init_builtin(
     };
     let fits = match kind_name {
         "list" => matches!(inner, Value::List(_)),
-        // A module and its `__dict__` are one namespace map here, and a
-        // script updating `vars(module)` this way is far likelier than one
-        // passing the module itself (Devin on #265).
+        // A module's `__dict__` among them; a module itself is no dict.
         "dict" => matches!(inner, Value::Map(_)),
         _ => inner
             .opaque::<PySet>()
@@ -857,8 +896,8 @@ fn init_builtin(
     if let Some(message) = refusal {
         return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
     }
-    // The builtin methods themselves, not a module attribute that happens
-    // to be named `update` in a namespace map (Devin on #265).
+    // The builtin methods themselves, not a key that happens to be named
+    // `update` (Devin on #265).
     let builtin = |i: &mut uast_eval::Interpreter, name: &str| match inner {
         Value::List(l) => list_member(l, name).ok_or(()),
         Value::Map(m) => map_member(m, name).ok_or(()),
@@ -978,10 +1017,7 @@ pub(crate) fn binary(
     }
     // `a | b` of two dicts: a new one with the entries of both, and the
     // right one's value for a key both have.
-    if let (BinaryOp::BitOr, Value::Map(a), Value::Map(b)) = (op, left, right)
-        && !a.borrow().is_namespace()
-        && !b.borrow().is_namespace()
-    {
+    if let (BinaryOp::BitOr, Value::Map(a), Value::Map(b)) = (op, left, right) {
         // By the keys the entries have in each: the evaluator has made
         // equal keys of the two the same key before asking
         // (`Interpreter::reconcile_maps`), an object's and a value's too.
@@ -1020,7 +1056,11 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
 /// The members the host keeps in classes of its own beside those Python
 /// gives them: what marks the first of the exceptions, and the built-in a
 /// class stands for.
-const KEPT: [&str; 2] = [ExceptionFamily::MARK, "$builtin"];
+const KEPT: [&str; 3] = [
+    ExceptionFamily::MARK,
+    "$builtin",
+    crate::library::type_name::TYPE_NAME,
+];
 
 /// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),
 /// without those the host keeps beside them.
@@ -1198,41 +1238,179 @@ fn int_from_bytes(
     Ok(Value::Int(i128::from_le_bytes(raw)))
 }
 
-/// The members of a `property`: its functions, and `getter`, `setter` and
-/// `deleter`, each a copy with that function replaced.
-fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> {
+/// The members of a `property` (`value`): its functions, what a
+/// descriptor has (`__get__`, `__set__` and `__delete__`, which call them)
+/// and `getter`, `setter` and `deleter`, each a copy with that function
+/// replaced.
+fn accessor_member(value: &Value, accessor: &uast_eval::Accessor, name: &str) -> Option<Value> {
     let or_none = |v: &Option<Value>| v.clone().unwrap_or(Value::None);
     match name {
         "fget" => Some(or_none(&accessor.get)),
         "fset" => Some(or_none(&accessor.set)),
         "fdel" => Some(or_none(&accessor.delete)),
         "__doc__" => Some(accessor.doc.clone()),
-        "getter" | "setter" | "deleter" => {
-            let (get, set, delete, doc) = (
-                accessor.get.clone(),
-                accessor.set.clone(),
-                accessor.delete.clone(),
-                accessor.doc.clone(),
-            );
-            let which = name.to_string();
-            Some(crate::library::helpers::native(name, move |i, a| {
-                let f = crate::library::helpers::arg(i, &a, 0, "function")?;
-                let (mut get, mut set, mut delete) = (get.clone(), set.clone(), delete.clone());
-                match which.as_str() {
-                    "getter" => get = Some(f),
-                    "setter" => set = Some(f),
-                    _ => delete = Some(f),
-                }
-                Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
-                    get,
-                    set,
-                    delete,
-                    doc: doc.clone(),
-                })))
-            }))
+        "__get__" | "__set__" | "__delete__" | "getter" | "setter" | "deleter" => {
+            let access = match name {
+                "__get__" | "getter" => Access::Read,
+                "__set__" | "setter" => Access::Set,
+                _ => Access::Remove,
+            };
+            let copies = !name.starts_with("__");
+            Some(crate::library::helpers::method(
+                name,
+                value,
+                move |i, property, a| match property.opaque::<uast_eval::Accessor>() {
+                    Some(accessor) if copies => replaced(i, access, accessor, a),
+                    Some(accessor) => described(i, access, property, accessor, a),
+                    None => Err(crate::library::helpers::fail(
+                        i,
+                        ErrorKind::Type,
+                        "expected a property",
+                    )),
+                },
+            ))
         }
         _ => None,
     }
+}
+
+/// `property.getter(f)`, `setter(f)` or `deleter(f)` (`access`): a copy
+/// of the property with that function replaced. A docstring taken from
+/// the getter is taken again from the copy's, as CPython's does.
+fn replaced(
+    i: &mut uast_eval::Interpreter,
+    access: Access,
+    accessor: &uast_eval::Accessor,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let f = crate::library::helpers::arg(i, &a, 0, "function")?;
+    let f = (!matches!(f, Value::None)).then_some(f);
+    let (mut get, mut set, mut delete) = (
+        accessor.get.clone(),
+        accessor.set.clone(),
+        accessor.delete.clone(),
+    );
+    match access {
+        Access::Read => get = f,
+        Access::Set => set = f,
+        Access::Remove => delete = f,
+    }
+    let doc = if accessor.doc_of_get && get.is_some() {
+        None
+    } else {
+        Some(accessor.doc.clone())
+    };
+    Ok(crate::library::builtins::property_of(
+        i, get, set, delete, doc,
+    ))
+}
+
+/// `property.__get__(instance, owner)`, `__set__(instance, value)` or
+/// `__delete__(instance)` (`which`): the property's function for it,
+/// called with the instance, as CPython's `property` does. Read from no
+/// instance, the property is itself.
+fn described(
+    i: &mut uast_eval::Interpreter,
+    access: Access,
+    property: &Value,
+    accessor: &uast_eval::Accessor,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    use crate::library::helpers::fail;
+    let (which, least, most) = match access {
+        Access::Read => ("__get__", 1, 2),
+        Access::Set => ("__set__", 2, 2),
+        Access::Remove => ("__delete__", 1, 1),
+    };
+    let given = a.positional.len();
+    if !a.keywords.is_empty() {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("{which}() takes no keyword arguments"),
+        ));
+    }
+    if given < least || given > most {
+        // CPython's wrappers of `__get__` and `__set__` name no function
+        // before what they say, and keep the space after where it would be.
+        let message = match (least == most, given < least) {
+            (true, _) if access == Access::Remove => format!("expected 1 argument, got {given}"),
+            (true, _) => format!(" expected {least} argument{}, got {given}", plural(least)),
+            (false, true) => format!(" expected at least {least} argument, got {given}"),
+            (false, false) => format!(" expected at most {most} arguments, got {given}"),
+        };
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let instance = a.positional[0].clone();
+    let (function, way) = match access {
+        Access::Read => {
+            if matches!(instance, Value::None) {
+                if matches!(a.positional.get(1), None | Some(Value::None)) {
+                    let message = "__get__(None, None) is invalid";
+                    return Err(fail(i, ErrorKind::Type, message));
+                }
+                return Ok(property.clone());
+            }
+            (&accessor.get, "getter")
+        }
+        Access::Set => (&accessor.set, "setter"),
+        Access::Remove => (&accessor.delete, "deleter"),
+    };
+    let Some(function) = function.clone() else {
+        let kind = crate::library::sys_module::class_name(i, &instance);
+        let message = match property_name(i, &instance, property, accessor) {
+            Some(name) => format!("property '{name}' of '{kind}' object has no {way}"),
+            None => format!("property of '{kind}' object has no {way}"),
+        };
+        return Err(fail(i, ErrorKind::Attribute, message));
+    };
+    let mut given = vec![instance];
+    if access == Access::Set {
+        given.push(a.positional[1].clone());
+    }
+    let result = i.call(&function, uast_eval::Arguments::new(given))?;
+    Ok(if access == Access::Read {
+        result
+    } else {
+        Value::None
+    })
+}
+
+/// The name CPython's `property` goes by: the last one it was given in
+/// the class that holds it (here the first class of `instance`'s that
+/// holds it), or else its getter's.
+fn property_name(
+    i: &mut uast_eval::Interpreter,
+    instance: &Value,
+    property: &Value,
+    accessor: &uast_eval::Accessor,
+) -> Option<String> {
+    if let Value::Object(object) = instance {
+        for class in order(&object.class) {
+            let held = class
+                .members
+                .borrow()
+                .iter()
+                .filter(|(_, member)| member.same(property))
+                .filter_map(|(name, _)| match name {
+                    Value::Str(name) => Some(name.to_string()),
+                    _ => None,
+                })
+                .last();
+            if held.is_some() {
+                return held;
+            }
+        }
+    }
+    let get = accessor.get.clone()?;
+    match i.member(&get, "__name__") {
+        Ok(Value::Str(name)) => Some(name.to_string()),
+        _ => None,
+    }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 /// `dict.fromkeys(keys, value=None)`: a dict with each of `keys` mapped to

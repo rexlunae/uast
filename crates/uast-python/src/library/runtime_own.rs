@@ -19,6 +19,7 @@ pub(crate) fn runtime_own(name: &str) -> bool {
             | "_os_scandir"
             | "_os_walk"
             | "_sequence_iteration"
+            | "_types"
             | "_xmlparse"
             | "_zlib"
     )

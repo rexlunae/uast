@@ -1,13 +1,37 @@
 //! The methods of `str`.
 
 use crate::library::format::str_format;
-use crate::library::helpers::{Outcome, arg, clamp, fail, integer, method, opt, slice_bound, text};
+use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, slice_bound, text};
+use std::ops::Range;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
+
+/// A method that looks between two places of the string it is given as
+/// the program holds it.
+type Placed = fn(&mut Interpreter, &Rc<str>, Arguments) -> Outcome;
 
 /// The method `name` of the string `s`, bound to it.
 pub(crate) fn member(s: &Rc<str>, name: &str) -> Option<Value> {
     let receiver = Value::Str(s.clone());
+    // Those that look between two places of the string are given the
+    // string as the program holds it, which the interpreter knows the
+    // places of.
+    let placed: Option<Placed> = match name {
+        "startswith" => Some(|i, s, a| affix(i, s, a, true)),
+        "endswith" => Some(|i, s, a| affix(i, s, a, false)),
+        "find" => Some(|i, s, a| find(i, s, a, false, false)),
+        "rfind" => Some(|i, s, a| find(i, s, a, true, false)),
+        "index" => Some(|i, s, a| find(i, s, a, false, true)),
+        "rindex" => Some(|i, s, a| find(i, s, a, true, true)),
+        "count" => Some(count),
+        _ => None,
+    };
+    if let Some(body) = placed {
+        return Some(method(name, &receiver, move |i, r, a| {
+            let Value::Str(s) = r else { unreachable!() };
+            body(i, s, a)
+        }));
+    }
     let body: fn(&mut Interpreter, &str, Arguments) -> Outcome = match name {
         "join" => join,
         "split" => |i, s, a| split(i, s, a, false),
@@ -16,8 +40,6 @@ pub(crate) fn member(s: &Rc<str>, name: &str) -> Option<Value> {
         "strip" => |i, s, a| strip(i, s, a, true, true),
         "lstrip" => |i, s, a| strip(i, s, a, true, false),
         "rstrip" => |i, s, a| strip(i, s, a, false, true),
-        "startswith" => |i, s, a| affix(i, s, a, true),
-        "endswith" => |i, s, a| affix(i, s, a, false),
         "replace" => replace,
         "lower" => |_, s, _| Ok(Value::str(s.to_lowercase())),
         "upper" => |_, s, _| Ok(Value::str(s.to_uppercase())),
@@ -46,11 +68,6 @@ pub(crate) fn member(s: &Rc<str>, name: &str) -> Option<Value> {
             }))
         },
         "title" => |_, s, _| Ok(Value::str(title(s))),
-        "find" => |i, s, a| find(i, s, a, false, false),
-        "rfind" => |i, s, a| find(i, s, a, true, false),
-        "index" => |i, s, a| find(i, s, a, false, true),
-        "rindex" => |i, s, a| find(i, s, a, true, true),
-        "count" => count,
         "format" => |i, s, a| str_format(i, s, &a),
         "format_map" => |i, s, a| {
             let mapping = arg(i, &a, 0, "mapping")?;
@@ -299,18 +316,21 @@ fn strip(i: &mut Interpreter, s: &str, a: Arguments, left: bool, right: bool) ->
     Ok(Value::str(out))
 }
 
-fn affix(i: &mut Interpreter, s: &str, a: Arguments, prefix: bool) -> Outcome {
+/// The bytes of `s` between the places `bounds` give: none when it is
+/// from after where it is to, where not even nothing is found. With no
+/// bounds it is all of it, and its characters need no counting.
+fn within(i: &mut Interpreter, s: &Rc<str>, bounds: [Option<i128>; 2]) -> Option<Range<usize>> {
+    if bounds == [None, None] {
+        return Some(0..s.len());
+    }
+    let index = i.text_index(s);
+    affix_places(bounds, index.len()).map(|places| index.byte(places.start)..index.byte(places.end))
+}
+
+fn affix(i: &mut Interpreter, s: &Rc<str>, a: Arguments, prefix: bool) -> Outcome {
     let name = if prefix { "startswith" } else { "endswith" };
     let (wanted, bounds) = affix_arguments(i, "str", name, &a)?;
-    // The text looked in. With no bounds it is all of it, and its
-    // characters need no counting.
-    let within = match bounds {
-        [None, None] => Some(s),
-        bounds => affix_places(bounds, s.chars().count()).map(|places| {
-            let byte = |n: usize| s.char_indices().nth(n).map_or(s.len(), |(b, _)| b);
-            &s[byte(places.start)..byte(places.end)]
-        }),
-    };
+    let within = within(i, s, bounds).map(|bytes| &s[bytes]);
     let candidates = match &wanted {
         Value::Tuple(t) => t.to_vec(),
         other => vec![other.clone()],
@@ -389,29 +409,6 @@ pub(crate) fn affix_places(
     (start <= end).then_some(start as usize..end as usize)
 }
 
-/// `s[start:end]`, from the arguments at `at` and `at + 1`.
-fn window<'s>(
-    i: &mut Interpreter,
-    s: &'s str,
-    a: &Arguments,
-    at: usize,
-) -> Result<&'s str, Exception> {
-    let length = s.chars().count();
-    let start = match opt(a, at, "start") {
-        Some(v) => clamp(integer(i, &v)?, length),
-        None => 0,
-    };
-    let end = match opt(a, at + 1, "end") {
-        Some(v) => clamp(integer(i, &v)?, length),
-        None => length,
-    };
-    if start >= end {
-        return Ok("");
-    }
-    let byte = |n: usize| s.char_indices().nth(n).map_or(s.len(), |(b, _)| b);
-    Ok(&s[byte(start)..byte(end)])
-}
-
 fn replace(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     let old = arg(i, &a, 0, "old")?;
     let old = text(i, &old)?;
@@ -427,35 +424,59 @@ fn replace(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     }))
 }
 
-fn find(i: &mut Interpreter, s: &str, a: Arguments, from_right: bool, raise: bool) -> Outcome {
-    let needle = arg(i, &a, 0, "sub")?;
-    let needle = text(i, &needle)?;
-    let length = s.chars().count();
-    let start = match opt(&a, 1, "start") {
-        Some(v) => clamp(integer(i, &v)?, length),
-        None => 0,
+/// What `find`, `count` or one of their kin (`name`) is given, as
+/// CPython takes it: what to look for, and the bytes of `s` to look in
+/// (see [`within`]).
+fn sought(
+    i: &mut Interpreter,
+    s: &Rc<str>,
+    name: &str,
+    a: &Arguments,
+) -> Result<(Rc<str>, Option<Range<usize>>), Exception> {
+    let (wanted, bounds) = affix_arguments(i, "str", name, a)?;
+    let Ok(needle) = text(i, &wanted) else {
+        let class = crate::library::sys_module::class_name(i, &wanted);
+        let message = format!("{name}() argument 1 must be str, not {class}");
+        return Err(fail(i, ErrorKind::Type, message));
     };
-    let within = window(i, s, &a, 1)?;
-    let found = if from_right {
-        within.rfind(&*needle)
-    } else {
-        within.find(&*needle)
+    Ok((needle, within(i, s, bounds)))
+}
+
+fn find(i: &mut Interpreter, s: &Rc<str>, a: Arguments, from_right: bool, raise: bool) -> Outcome {
+    let name = match (from_right, raise) {
+        (false, false) => "find",
+        (true, false) => "rfind",
+        (false, true) => "index",
+        (true, true) => "rindex",
     };
+    let (needle, places) = sought(i, s, name, &a)?;
+    let found = places.and_then(|places| {
+        let within = &s[places.clone()];
+        let at = if from_right {
+            within.rfind(&*needle)
+        } else {
+            within.find(&*needle)
+        };
+        at.map(|at| places.start + at)
+    });
     match found {
-        Some(byte) => Ok(Value::Int((start + within[..byte].chars().count()) as i128)),
+        Some(byte) => Ok(Value::Int(i.text_index(s).place(byte) as i128)),
         None if raise => Err(fail(i, ErrorKind::Value, "substring not found")),
         None => Ok(Value::Int(-1)),
     }
 }
 
-fn count(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
-    let needle = arg(i, &a, 0, "sub")?;
-    let needle = text(i, &needle)?;
-    let within = window(i, s, &a, 1)?;
+fn count(i: &mut Interpreter, s: &Rc<str>, a: Arguments) -> Outcome {
+    let (needle, places) = sought(i, s, "count", &a)?;
+    let Some(places) = places else {
+        return Ok(Value::Int(0));
+    };
     Ok(Value::Int(if needle.is_empty() {
-        within.chars().count() as i128 + 1
+        // Between each two characters, and at both ends.
+        let index = i.text_index(s);
+        (index.place(places.end) - index.place(places.start)) as i128 + 1
     } else {
-        within.matches(&*needle).count() as i128
+        s[places].matches(&*needle).count() as i128
     }))
 }
 

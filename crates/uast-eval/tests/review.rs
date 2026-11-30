@@ -8,6 +8,8 @@ use uast_eval::{
     Arguments, BareHost, Class, ErrorKind, Host, Interpreter, Map, ModuleSource, Native, Object,
     Scope, Value, equal,
 };
+mod held;
+use held::Held;
 use uast_semantic::{
     Argument, Expression, ExpressionKind as K, Function, Literal, Parameter, ParameterKind,
     Program, Statement, ValueType,
@@ -232,6 +234,7 @@ fn native_methods_bind_and_plain_natives_do_not() {
         fields: Rc::new(RefCell::new(Map::new())),
         hash: Default::default(),
         keyed_as: Default::default(),
+        host_state: Default::default(),
     }));
     let mut interpreter = Interpreter::default();
     let size = interpreter.member(&object, "size").unwrap();
@@ -407,6 +410,7 @@ fn an_object_holding_its_own_bound_method_is_freed() {
         fields: Rc::new(RefCell::new(Map::new())),
         hash: Default::default(),
         keyed_as: Default::default(),
+        host_state: Default::default(),
     }));
     let method = interpreter.member(&object, "f").unwrap();
     assert!(matches!(method, Value::Method(_)));
@@ -419,6 +423,76 @@ fn an_object_holding_its_own_bound_method_is_freed() {
         weak.upgrade().is_none(),
         "the object outlived its last holder"
     );
+}
+
+/// An object of a class with no members, keeping nothing yet.
+fn plain_object() -> Rc<Object> {
+    Rc::new(Object {
+        class: Rc::new(Class {
+            name: "C".into(),
+            bases: vec![],
+            members: RefCell::new(Map::new()),
+            constructor: "__init__".into(),
+            resolution: Default::default(),
+        }),
+        fields: Rc::new(RefCell::new(Map::new())),
+        hash: Default::default(),
+        keyed_as: Default::default(),
+        host_state: Default::default(),
+    })
+}
+
+/// Has `object` keep, where the program does not reach, a list of `items`.
+fn keep_list(object: &Rc<Object>, items: Vec<Value>) -> Value {
+    let list = Value::list(items);
+    assert!(
+        object
+            .host_state
+            .set(Box::new(Held(RefCell::new(list.clone()))))
+            .is_ok()
+    );
+    list
+}
+
+#[test]
+fn a_cycle_through_what_the_host_keeps_with_an_object_is_freed() {
+    let mut interpreter = Interpreter::default();
+    let object = plain_object();
+    let list = keep_list(&object, vec![Value::Object(object.clone())]);
+    drop(list);
+    interpreter.watch(&Value::Object(object.clone()));
+    let weak = Rc::downgrade(&object);
+    drop(object);
+    interpreter.collect();
+    assert!(
+        weak.upgrade().is_none(),
+        "an object held only by what it keeps outlived the collection"
+    );
+}
+
+#[test]
+fn what_the_host_keeps_with_a_reachable_object_is_kept() {
+    let mut interpreter = Interpreter::default();
+    let outer = plain_object();
+    let inner = plain_object();
+    keep_list(&outer, vec![Value::Object(inner.clone())]);
+    // inner keeps a list holding outer: a cycle the caller reaches.
+    keep_list(&inner, vec![Value::Object(outer.clone())]);
+    interpreter.watch(&Value::Object(outer.clone()));
+    interpreter.watch(&Value::Object(inner.clone()));
+    let weak = Rc::downgrade(&inner);
+    drop(inner);
+    interpreter.collect();
+    let inner = weak.upgrade().expect("a reachable object was freed");
+    let kept = inner.host_state.get().unwrap();
+    let Some(held) = kept.as_any().downcast_ref::<Held>() else {
+        panic!()
+    };
+    let Value::List(items) = &*held.0.borrow() else {
+        panic!("what it kept was emptied")
+    };
+    assert_eq!(items.borrow().len(), 1);
+    drop(outer);
 }
 
 /// A host that keeps a value the program made.
@@ -474,6 +548,7 @@ fn reading_a_member_again_does_not_watch_it_again() {
         fields: Rc::new(RefCell::new(fields)),
         hash: Default::default(),
         keyed_as: Default::default(),
+        host_state: Default::default(),
     }));
     let mut interpreter = Interpreter::default();
     let items = interpreter.member(&object, "items").unwrap();

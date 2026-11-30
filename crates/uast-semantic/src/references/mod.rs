@@ -12,6 +12,9 @@
 //! of it in the program is one a reference allows, and every pointer left
 //! as it was is reported with the evidence that was missing
 //! ([`Fallback`]).
+mod accesses;
+#[cfg(test)]
+mod accesses_tests;
 mod addressed;
 mod argument_source;
 mod call_site;
@@ -45,6 +48,7 @@ mod rewriter;
 mod scanner;
 mod slots;
 
+use accesses::Accesses;
 use addressed::Addressed;
 use argument_source::ArgumentSource;
 use call_site::CallSite;
@@ -1023,6 +1027,9 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         .collect();
 
     let mut types: Vec<Option<ValueType>> = vec![None; candidates.len()];
+    // The runs and accesses among the program's types, found by what
+    // each is as the types grow.
+    let mut made = Accesses::default();
     // What constant text is, given to each parameter that is given some.
     let mut texts: HashMap<(String, usize), ValueType> = HashMap::new();
     for (number, candidate) in candidates.iter().enumerate() {
@@ -1038,18 +1045,18 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             continue;
         };
         let target = if candidate.several {
-            run(program, target, terminated[number], utf8[number])
+            made.run(program, target, terminated[number], utf8[number])
         } else {
             target
         };
-        types[number] = Some(access(program, target, hold, candidate.nullable));
+        types[number] = Some(made.access(program, target, hold, candidate.nullable));
         if let CandidateKind::Parameter { index } = candidate.kind
             && candidate.several
             && hold == (Hold::Borrowed { mutable: false })
         {
             texts.insert(
                 (program.functions[candidate.function].name.clone(), index),
-                access(program, target, hold, false),
+                made.access(program, target, hold, false),
             );
         }
     }
@@ -1060,11 +1067,11 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             .map(|(name, target)| {
                 let nullable = nullable_givers.contains(&name);
                 let target = if gives_run(&global, &candidates, &facts, &name) {
-                    run(program, target, false, false)
+                    made.run(program, target, false, false)
                 } else {
                     target
                 };
-                (name, access(program, target, Hold::Owned, nullable))
+                (name, made.access(program, target, Hold::Owned, nullable))
             })
             .collect();
     let parameter_types: HashMap<(String, usize), ValueType> = parameters
@@ -1457,11 +1464,15 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
     loop {
         INFERRED.with(|count| count.set(count.get() + 1));
         let mut tried = program.clone();
+        let mut made = Accesses::default();
         let owning: Owning = parts
             .iter()
             .filter_map(|part| {
                 let target = *claims.fields.get(&part.0)?.get(&part.1)?;
-                Some((part.clone(), access(&mut tried, target, Hold::Owned, true)))
+                Some((
+                    part.clone(),
+                    made.access(&mut tried, target, Hold::Owned, true),
+                ))
             })
             .collect();
         let mut fallbacks = infer_with(&mut tried, claims, &owning);
@@ -2140,23 +2151,6 @@ fn refuted(
     None
 }
 
-/// The type of a run of `element`s, defined once in `program`.
-fn run(program: &mut Program, element: ValueType, terminated: bool, utf8: bool) -> ValueType {
-    let wanted = TypeDefinition::Run {
-        element,
-        terminated,
-        utf8,
-    };
-    let index = match program.types.iter().position(|t| *t == wanted) {
-        Some(index) => index,
-        None => {
-            program.types.push(wanted);
-            program.types.len() - 1
-        }
-    };
-    ValueType::Aggregate(TypeId(index as u32))
-}
-
 /// The part of an element of a run of `element`s that starts `offset`
 /// bytes into it and is exactly a `wanted`, when each step of the index
 /// moves by `scale` bytes: the size of an element.
@@ -2172,23 +2166,6 @@ fn element_part(
     (size == scale && offset < size)
         .then(|| resolve(program, offsets, element, offset, wanted))
         .flatten()
-}
-
-/// The reference type for an access, defined once in `program`.
-fn access(program: &mut Program, target: ValueType, hold: Hold, nullable: bool) -> ValueType {
-    let wanted = TypeDefinition::Access {
-        target,
-        hold,
-        nullable,
-    };
-    let index = match program.types.iter().position(|t| *t == wanted) {
-        Some(index) => index,
-        None => {
-            program.types.push(wanted);
-            program.types.len() - 1
-        }
-    };
-    ValueType::Reference(TypeId(index as u32))
 }
 
 /// The path from a value of type `from` to the part of it that starts

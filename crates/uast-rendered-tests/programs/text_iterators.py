@@ -353,3 +353,183 @@ class Counted(bytearray):
         super().__init__(*given)
         self._changes = "x"
 say("bytearray subclass with a text _changes written to", lambda: (lambda t: (t.__setitem__(0, 66), bytes(t), t._changes)[1:])(Counted(b"ab")))
+
+# a class deriving from a stream has the names of its methods for its own
+class Own(io.StringIO):
+    _kind = bytes
+    def _plain(self, data):
+        return "replacement"
+    def _translated(self, data):
+        return "translated"
+    def _text(self, data):
+        return "text"
+    def _put(self, *a):
+        raise RuntimeError("asked")
+    _pad = _write_text = _kept_text = _put
+for nl in ("\n", None, "", "\r", "\r\n"):
+    def own():
+        f = Own(Loud("p\nq"), newline=nl)
+        f.seek(0, 2)
+        n = f.write(Loud("a\nb")), f.write("c\r\nd")
+        f.seek(f.tell() + 2)
+        f.write("e")
+        return n, f.getvalue(), f.newlines, f._plain(1), f._translated(2), f._kind.__name__
+    say("own names %r" % (nl,), own)
+say("own names, newline", lambda: Own("a\nb", Loud("\r\n")).getvalue())
+class OwnBytes(io.BytesIO):
+    _kind = str
+    def _plain(self, data):
+        return b"replacement"
+    def _put(self, *a):
+        raise RuntimeError("asked")
+    _pad = _put
+def own_bytes():
+    f = OwnBytes(b"ab")
+    f.seek(3)
+    return f.write(bytearray(b"cd")), f.getvalue()
+say("own names, bytes", own_bytes)
+
+# what is no text is refused before a closed stream is
+def shut(stream, given):
+    stream.close()
+    return stream.write(given)
+say("closed, text", lambda: shut(io.StringIO(), "a"))
+say("closed, no text", lambda: shut(io.StringIO(), 1))
+say("closed, bytes", lambda: shut(io.BytesIO(), b"a"))
+say("closed, no bytes", lambda: shut(io.BytesIO(), 1))
+say("closed, lines", lambda: (lambda f: (f.close(), f.writelines(["a"])))(io.StringIO()))
+
+# an initial value that says it is empty is written all the same
+class Falsy(str):
+    def __len__(self):
+        return 0
+    def __bool__(self):
+        return False
+for nl in ("\n", None, "", "\r", "\r\n"):
+    say("falsy initial %r" % (nl,), lambda: (lambda f: (f.getvalue(), f.newlines, f.tell(), f.read()))(io.StringIO(Falsy("a\nb\r\n"), nl)))
+say("falsy newline", lambda: (lambda f: (f.write("a\n"), f.getvalue()))(io.StringIO(newline=Falsy("\r\n"))))
+say("falsy bad newline", lambda: io.StringIO(newline=Falsy("x")))
+say("falsy written", lambda: (lambda f: (f.write(Falsy("abc")), f.getvalue()))(io.StringIO()))
+def falsy_again():
+    f = io.StringIO("first")
+    f.__init__(Falsy("again"))
+    return f.getvalue()
+say("falsy made again", falsy_again)
+
+# a class deriving from bytearray has the name of what notes a change for
+# its own, and is not asked when one is noted
+import array, copy, pickle
+class Log(bytearray):
+    def __init__(self, *given):
+        super().__init__(*given)
+        self._changes = ["created"]
+def logged():
+    log = Log(b"hello world")
+    log[0] = 72
+    log += b"!"
+    log.append(33)
+    found = re.finditer(rb"[a-zA-Z]+", log)
+    first = next(found).group()
+    log[6:11] = b"THERE"
+    log._changes.append("edited")
+    return bytes(log), first, next(found).group(), log._changes
+say("own change field", logged)
+def saved(protocol):
+    log = Log(b"hello")
+    log._changes.append(protocol)
+    again = pickle.loads(pickle.dumps(log, protocol))
+    return type(again).__name__, bytes(again), again._changes
+for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+    say("own change field saved %d" % protocol, lambda: saved(protocol))
+say("own change field copied", lambda: (lambda log: (copy.copy(log)._changes, copy.deepcopy(log)._changes, log.__reduce__()[2], log.__reduce_ex__(4)[2]))(Log(b"hi")))
+# (properties and a __setattr__ that keep a name from being set: none of
+# them are names a bytearray keeps anything under)
+class Watched(bytearray):
+    @property
+    def _changes(self):
+        return 0
+    @_changes.setter
+    def _changes(self, value):
+        pass
+    @property
+    def _bytearray__changes(self):
+        return 0
+    @_bytearray__changes.setter
+    def _bytearray__changes(self, value):
+        pass
+    @property
+    def _b(self):
+        return []
+    @_b.setter
+    def _b(self, value):
+        pass
+class Kept(bytearray):
+    def __setattr__(self, name, value):
+        if "changes" not in name and name != "_b":
+            object.__setattr__(self, name, value)
+def edited(kind, view=False):
+    buf = kind(b"aa bb cc")
+    over = memoryview(buf) if view else buf
+    found = re.finditer(rb"\w+", over)
+    first = next(found).group()
+    over[3:5] = b"XY"
+    return first, [m.group() for m in found]
+for kind in (Watched, Kept):
+    say("change noted, " + kind.__name__, lambda: (edited(kind), edited(kind, view=True)))
+
+# an array is searched as it is at each step
+def over_array(change):
+    a = array.array("B", b"abacadae")
+    it = PAIRS.finditer(a)
+    first = next(it)
+    change(a)
+    rest = [m.span() for m in it]
+    return rest, rest == [m.span() for m in PAIRS.finditer(a.tobytes(), first.end())]
+def a_item(a): a[2] = 0x7a
+def a_piece(a): a[2:6] = array.array("B", b"zzzz")
+def a_turned(a): a.reverse()
+for change in (a_item, a_piece, a_turned):
+    say("array " + change.__name__, lambda: over_array(change))
+def many_in_array():
+    a = array.array("B", b"ab" * 500)
+    found = list(PAIRS.finditer(a))
+    return len(found), found[-1].span(), found[250].group()
+say("finditer unchanged array", many_in_array)
+# a copy of an array is an array of its own: what is done through one is
+# not seen in the other while either is searched
+def through_copy(how):
+    a = array.array("B", b"abab")
+    c = how(a)
+    over_a = re.finditer(b"b", a)
+    over_c = re.finditer(b"b", c)
+    first = next(over_a).span(), next(over_c).span()
+    c[3] = ord("x")
+    a[1] = ord("y")
+    return (first, [(m.span(), m.group()) for m in over_a],
+            [(m.span(), m.group()) for m in over_c], a.tobytes(), c.tobytes(),
+            type(c).__name__)
+class Mine(array.array):
+    pass
+def mine(a):
+    return copy.copy(Mine("B", a))
+for how in (copy.copy, copy.deepcopy, mine):
+    say("array changed through a copy, " + how.__name__, lambda: through_copy(how))
+
+# a class named bytearray that has a private name of its own keeps it: what
+# notes a change is no attribute, mangled or not
+class bytearray(bytearray):
+    def keep(self, value):
+        self.__changes = value
+    def kept(self):
+        return self.__changes
+def same_name():
+    b = bytearray(b"ab")
+    b.keep(42)
+    b.append(0x63)
+    found = re.finditer(b".", b)
+    first = next(found).group()
+    b[1] = 0x7a
+    back = pickle.loads(pickle.dumps(b))
+    return b.kept(), first, [m.group() for m in found], type(back).__name__, bytes(back), back.kept(), sorted(vars(back))
+say("same-named subclass, private name", same_name)
+del bytearray
