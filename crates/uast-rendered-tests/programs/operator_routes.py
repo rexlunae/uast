@@ -655,3 +655,91 @@ show("int __add__ number", lambda: int.__add__(1, AliasedNumber(2)))
 show("list.__iter__ of int", lambda: list.__iter__(5))
 show("str.lower of int", lambda: str.lower(5))
 show("dict.get of list", lambda: dict.get([], 1))
+
+
+print("-- what the types have from object")
+
+
+class Shown(int):
+    def __repr__(self):
+        return "Shown!"
+
+
+class Pair(tuple):
+    def __init__(self, items):
+        tuple.__init__(self)
+        self.n = len(items)
+
+
+show("tuple __init__ of object", lambda: tuple.__init__(object()))
+show("int __init__ with more", lambda: int.__init__(5, 1, 2))
+show("list __str__ of int", lambda: list.__str__(42))
+show("dict __str__ of list", lambda: dict.__str__([1]))
+show("int __str__ of str", lambda: int.__str__("x"))
+show("int __str__ of a subclass", lambda: int.__str__(Shown(1)))
+show("int __str__ is object's", lambda: int.__str__ is object.__str__)
+show("tuple __init__ is object's", lambda: tuple.__init__ is object.__init__)
+show("str __str__ is object's", lambda: str.__str__ is object.__str__)
+show("list __init__ is object's", lambda: list.__init__ is object.__init__)
+show("str __str__ of int", lambda: str.__str__(5))
+show("tuple subclass init", lambda: Pair((1, 2)).n)
+
+print("-- bytes take buffers after them")
+
+import array
+
+released = memoryview(b"x")
+released.release()
+
+
+class Blob(bytes):
+    pass
+
+
+show("bytes __add__ bytearray", lambda: b"a".__add__(bytearray(b"b")))
+show("bytes __add__ view", lambda: b"a".__add__(memoryview(b"b")))
+show("bytes __add__ array", lambda: b"a".__add__(array.array("b", [1, 2])))
+show("bytes __add__ through the type", lambda: bytes.__add__(Blob(b"x"), memoryview(b"y")))
+show("subclass __add__ bytearray", lambda: Blob(b"x").__add__(bytearray(b"y")))
+show("bytes __add__ str", lambda: b"a".__add__("x"))
+show("bytes __add__ stepping view", lambda: b"a".__add__(memoryview(b"abcd")[::2]))
+show("bytes + stepping view", lambda: b"a" + memoryview(b"abcd")[::2])
+show("bytes __add__ released view", lambda: b"a".__add__(released))
+show("bytes + released view", lambda: b"a" + released)
+
+print("-- a reflected % formats the receiver itself")
+
+
+class Label(str):
+    def __str__(self):
+        return "display"
+
+    def __repr__(self):
+        return "Label(shown)"
+
+
+class RawBlob(bytes):
+    def __repr__(self):
+        return "RawBlob(shown)"
+
+
+class SuperMod(str):
+    def __str__(self):
+        return "through super"
+
+    def __rmod__(self, other):
+        return super().__rmod__(other)
+
+
+show("str __rmod__ %s", lambda: str.__rmod__(Label("raw"), "%s"))
+show("str __rmod__ %r", lambda: str.__rmod__(Label("raw"), "%r"))
+show("subclass __rmod__ %s", lambda: Label("raw").__rmod__("%s"))
+show("str __mod__ subclass", lambda: str.__mod__("%s", Label("raw")))
+show("subclass __mod__", lambda: Label("<%s>").__mod__("v"))
+show("bytes __rmod__ %r", lambda: bytes.__rmod__(RawBlob(b"v"), b"%r"))
+show("bytes __rmod__ %b", lambda: bytes.__rmod__(RawBlob(b"v"), b"%b"))
+show("bytes __rmod__ %s", lambda: bytes.__rmod__(RawBlob(b"v"), b"%s"))
+show("subclass bytes __rmod__ %a", lambda: RawBlob(b"v").__rmod__(b"[%a]"))
+show("super __rmod__", lambda: "%s" % SuperMod("raw"))
+show("int subclass __add__ float", lambda: Shown(2).__add__(2.5))
+show("int subclass __radd__", lambda: Shown(2).__radd__(3))

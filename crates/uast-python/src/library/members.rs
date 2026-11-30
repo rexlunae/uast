@@ -240,7 +240,14 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     .fields
                     .borrow()
                     .get_str(crate::library::builtins::WRAPPED)?;
-                member(host, &inner, name).or_else(|| value_dunder(&inner, name))
+                // An operator of the value's type, bound to the object
+                // itself, which a reflected `%` formats as itself.
+                if operator_of(name).is_some_and(|(op, _)| op != BinaryOp::In)
+                    && let Some(operator) = value_dunder_of(value, &inner, name)
+                {
+                    return Some(operator);
+                }
+                member(host, &inner, name).or_else(|| value_dunder_of(value, &inner, name))
             }
         },
         Value::Class(c) => match name {
@@ -363,6 +370,13 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // `default.__class__.__hash__` to refuse them as defaults).
             ("list" | "dict" | "set" | "bytearray", "__hash__") => Some(Value::None),
             (_, "__hash__") => host.builtins.get_str("hash"),
+            // What the type has from `object` rather than its own:
+            // `object`'s, which takes any value (`list.__str__(42)` is
+            // `'42'`), as CPython's descriptor is the one `object` defines.
+            (kind, _) if from_object(kind, name) => match host.builtins.get_str("object") {
+                Some(Value::Class(object)) => object.member(name),
+                _ => None,
+            },
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
                 // Only what values of the type have: `hasattr(dict,
                 // "__deepcopy__")` is false.
@@ -625,7 +639,7 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
                     _ => found,
                 });
             };
-            value_dunder(&inner, name).or_else(|| match &inner {
+            value_dunder_of(&proxy.object, &inner, name).or_else(|| match &inner {
                 // The hash of the value, which `super().__hash__()` in a
                 // class deriving from `str` or `int` is.
                 _ if name == "__hash__" && inner.key().is_some() => {
@@ -831,11 +845,14 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             };
             return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
         }
-        let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
+        let inner = i
+            .host()
+            .unwrap(&receiver)
+            .unwrap_or_else(|| receiver.clone());
         if name == "__init__" {
             return init_builtin(i, &kind, &inner, a);
         }
-        let function = match value_dunder(&inner, &name) {
+        let function = match value_dunder_of(&receiver, &inner, &name) {
             Some(function) => function,
             None => i.member(&inner, &name)?,
         };
@@ -846,6 +863,22 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             crate::library::helpers::owned_by(crate::library::helpers::native(&label, body), &owner)
         }
         None => uast_eval::Native::method(&label, body),
+    }
+}
+
+/// Whether Python's own type `kind` has its member `name` from `object`
+/// rather than defining its own, as CPython's types do: the immutable
+/// ones `__init__`, and all but `str` and `bytes` their `__str__`.
+fn from_object(kind: &str, name: &str) -> bool {
+    match name {
+        "__init__" => matches!(
+            kind,
+            "str" | "bytes" | "int" | "float" | "tuple" | "frozenset"
+        ),
+        "__str__" => {
+            crate::library::builtins::TYPES.contains(&kind) && !matches!(kind, "str" | "bytes")
+        }
+        _ => false,
     }
 }
 
@@ -946,11 +979,11 @@ fn init_builtin(
     Ok(Value::None)
 }
 
-/// The operator member `name` of a value of one of Python's own types,
-/// which have them as operators rather than as members.
-fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
+/// The operator a member named `name` of one of Python's own types is,
+/// and whether it is the reflected side of it.
+fn operator_of(name: &str) -> Option<(BinaryOp, bool)> {
     use BinaryOp as B;
-    let (op, reflected) = match name {
+    Some(match name {
         "__add__" => (B::Add, false),
         "__radd__" => (B::Add, true),
         "__mul__" => (B::Multiply, false),
@@ -964,89 +997,128 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
         "__gt__" => (B::Greater, false),
         "__ge__" => (B::GreaterEqual, false),
         "__contains__" => (B::In, true),
-        "__repr__" => {
-            return Some(method(name, inner, |i, r, _| {
-                Ok(Value::str(crate::library::format::py_repr(i, r)?))
-            }));
-        }
-        "__str__" => {
-            return Some(method(name, inner, |i, r, _| {
-                Ok(Value::str(crate::library::format::py_str(i, r)?))
-            }));
-        }
-        "__len__" => {
-            return Some(method(name, inner, |i, r, _| {
-                Ok(Value::Int(i.length(r)? as i128))
-            }));
-        }
-        "__getitem__" => {
-            return Some(method(name, inner, |i, r, a| {
-                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
-                i.index(r, &at)
-            }));
-        }
-        // Only containers whose elements change have these.
-        "__setitem__" | "__delitem__" if !matches!(inner, Value::List(_) | Value::Map(_)) => {
-            return None;
-        }
-        "__setitem__" => {
-            return Some(method(name, inner, |i, r, a| {
-                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
-                let value = crate::library::helpers::arg(i, &a, 1, "value")?;
-                i.set_index(r, &at, value)?;
-                Ok(Value::None)
-            }));
-        }
-        "__delitem__" => {
-            return Some(method(name, inner, |i, r, a| {
-                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
-                i.remove(r, &at)?;
-                Ok(Value::None)
-            }));
-        }
-        "__iter__" => {
-            return Some(method(name, inner, |i, r, _| {
-                crate::library::generators::iterator_of(i, r)
-            }));
-        }
-        // The int a whole number is, whatever a class deriving from `int`
-        // makes of `int(x)`.
-        "__index__" | "__int__" => {
-            let whole = match inner {
-                Value::Int(n) => *n,
-                Value::Bool(b) => i128::from(*b),
-                _ => return None,
-            };
-            return Some(method(name, inner, move |_, _, _| Ok(Value::Int(whole))));
-        }
         _ => return None,
+    })
+}
+
+/// The operator member `name` of a value of one of Python's own types,
+/// which have them as operators rather than as members.
+fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
+    value_dunder_of(inner, inner, name)
+}
+
+/// The member `name` of the value `inner`, for `receiver`, which is that
+/// value or an object of a class deriving from its type. An operator
+/// is bound to the receiver itself: a reflected `%` formats it as
+/// itself, so that its class's own `__str__` and `__repr__` count.
+fn value_dunder_of(receiver: &Value, inner: &Value, name: &str) -> Option<Value> {
+    use BinaryOp as B;
+    let (op, reflected) = match operator_of(name) {
+        Some(operator) => operator,
+        None => match name {
+            "__repr__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    Ok(Value::str(crate::library::format::py_repr(i, r)?))
+                }));
+            }
+            "__str__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    Ok(Value::str(crate::library::format::py_str(i, r)?))
+                }));
+            }
+            "__len__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    Ok(Value::Int(i.length(r)? as i128))
+                }));
+            }
+            "__getitem__" => {
+                return Some(method(name, inner, |i, r, a| {
+                    let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                    i.index(r, &at)
+                }));
+            }
+            // Only containers whose elements change have these.
+            "__setitem__" | "__delitem__" if !matches!(inner, Value::List(_) | Value::Map(_)) => {
+                return None;
+            }
+            "__setitem__" => {
+                return Some(method(name, inner, |i, r, a| {
+                    let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                    let value = crate::library::helpers::arg(i, &a, 1, "value")?;
+                    i.set_index(r, &at, value)?;
+                    Ok(Value::None)
+                }));
+            }
+            "__delitem__" => {
+                return Some(method(name, inner, |i, r, a| {
+                    let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                    i.remove(r, &at)?;
+                    Ok(Value::None)
+                }));
+            }
+            "__iter__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    crate::library::generators::iterator_of(i, r)
+                }));
+            }
+            // The int a whole number is, whatever a class deriving from `int`
+            // makes of `int(x)`.
+            "__index__" | "__int__" => {
+                let whole = match inner {
+                    Value::Int(n) => *n,
+                    Value::Bool(b) => i128::from(*b),
+                    _ => return None,
+                };
+                return Some(method(name, inner, move |_, _, _| Ok(Value::Int(whole))));
+            }
+            _ => return None,
+        },
     };
     // The type's own side of the operator, as CPython's slot wrapper is:
     // `NotImplemented` for what it does not take (`(1).__add__(2.5)`), and
     // the other operand's class not asked (`int.__add__` given to an int
     // subclass whose `__radd__` would answer otherwise).
-    Some(method(name, inner, move |i, r, a| {
+    Some(method(name, receiver, move |i, receiver, a| {
         let other = crate::library::helpers::arg(i, &a, 0, "other")?;
+        let own = i
+            .host()
+            .unwrap(receiver)
+            .unwrap_or_else(|| receiver.clone());
         if op != B::In {
             let value = i.host().unwrap(&other).unwrap_or_else(|| other.clone());
-            let takes = crate::library::inherited_operators::inherited(op, r, &value, reflected);
+            let takes = crate::library::inherited_operators::inherited(op, &own, &value, reflected);
             if takes == uast_eval::Inherited::Declines {
                 return Ok(i.host().global("NotImplemented").unwrap_or(Value::None));
             }
-            // A string or bytes formats with `%`.
+            // A string or bytes formats with `%`: the values as they are,
+            // the receiver itself when it is what is formatted.
             if op == B::Modulo {
-                let (template, values) = if reflected { (&value, r) } else { (r, &other) };
+                let (template, values) = if reflected {
+                    (&value, receiver)
+                } else {
+                    (&own, &other)
+                };
                 match template {
                     Value::Str(t) => return crate::library::format::percent(i, t, values),
                     Value::Bytes(t) => return crate::library::format::percent_bytes(i, t, values),
                     _ => {}
                 }
             }
+            // Bytes take any buffer of one run of bytes after them, as
+            // CPython's concatenation does (`b'a'.__add__(bytearray(b'b'))`).
+            // What gives none, a view that steps over bytes or one that is
+            // released among them, is refused by its type's name, as
+            // CPython refuses it.
+            if let (B::Add, false, Value::Bytes(left)) = (op, reflected, &own)
+                && let Ok(Some(right)) = crate::library::bytes_methods::bytes_like(i, &other)
+            {
+                return Ok(Value::bytes([&left[..], &right[..]].concat()));
+            }
         }
         if reflected {
-            i.binary_of_values(op, &other, r)
+            i.binary_of_values(op, &other, &own)
         } else {
-            i.binary_of_values(op, r, &other)
+            i.binary_of_values(op, &own, &other)
         }
     }))
 }

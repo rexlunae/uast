@@ -190,3 +190,40 @@ int __add__ number 3 int
 list.__iter__ of int TypeError descriptor '__iter__' requires a 'list' object but received a 'int'
 str.lower of int TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'int' object
 dict.get of list TypeError descriptor 'get' for 'dict' objects doesn't apply to a 'list' object
+-- what the types have from object
+tuple __init__ of object None NoneType
+int __init__ with more None NoneType
+list __str__ of int '42' str
+dict __str__ of list '[1]' str
+int __str__ of str "'x'" str
+int __str__ of a subclass 'Shown!' str
+int __str__ is object's True bool
+tuple __init__ is object's True bool
+str __str__ is object's False bool
+list __init__ is object's False bool
+str __str__ of int TypeError descriptor '__str__' requires a 'str' object but received a 'int'
+tuple subclass init 2 int
+-- bytes take buffers after them
+bytes __add__ bytearray b'ab' bytes
+bytes __add__ view b'ab' bytes
+bytes __add__ array b'a\x01\x02' bytes
+bytes __add__ through the type b'xy' bytes
+subclass __add__ bytearray b'xy' bytes
+bytes __add__ str TypeError can't concat str to bytes
+bytes __add__ stepping view TypeError can't concat memoryview to bytes
+bytes + stepping view TypeError can't concat memoryview to bytes
+bytes __add__ released view TypeError can't concat memoryview to bytes
+bytes + released view TypeError can't concat memoryview to bytes
+-- a reflected % formats the receiver itself
+str __rmod__ %s 'display' str
+str __rmod__ %r 'Label(shown)' str
+subclass __rmod__ %s 'display' str
+str __mod__ subclass 'display' str
+subclass __mod__ '<v>' str
+bytes __rmod__ %r b'RawBlob(shown)' bytes
+bytes __rmod__ %b b'v' bytes
+bytes __rmod__ %s b'v' bytes
+subclass bytes __rmod__ %a b'[RawBlob(shown)]' bytes
+super __rmod__ 'through super' str
+int subclass __add__ float NotImplemented NotImplementedType
+int subclass __radd__ 5 int
