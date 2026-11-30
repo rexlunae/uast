@@ -24,6 +24,7 @@ missing delete AttributeError 'module' object has no attribute 'nope'
 missing unnamed AttributeError module has no attribute 'nope'
 dir (['__doc__', '__loader__', '__name__', '__package__', '__spec__'], True)
 dir parsed True
+dir modules (True, False)
 exec into (2, 2)
 own getattr ('made lazily', 'made lazily', False, 'default')
 own getattr refuses AttributeError module 'lazy' has no attribute 'other'

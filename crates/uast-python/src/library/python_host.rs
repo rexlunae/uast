@@ -119,7 +119,8 @@ impl PythonHost {
             exceptions,
             builtins,
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
-            modules: Rc::new(RefCell::new(Map::new())),
+            // `sys.modules`, a dict: its keys are data, not attributes.
+            modules: Rc::new(RefCell::new(Map::data())),
             argv,
             natives: HashMap::new(),
             environ: None,

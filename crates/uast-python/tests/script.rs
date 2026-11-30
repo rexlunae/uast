@@ -709,6 +709,36 @@ fn importing_a_missing_name_is_an_import_error() {
 }
 
 #[test]
+fn a_star_import_imports_the_submodules_all_lists() {
+    // As CPython's: a package's `__all__` may list a submodule not imported
+    // yet, which `from package import *` imports; a listed name that is
+    // neither an attribute nor a submodule is an AttributeError.
+    let root = directory("star-submodules");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    std::fs::create_dir_all(root.join("bad")).unwrap();
+    std::fs::write(root.join("pkg/__init__.py"), "__all__ = ['tools']\n").unwrap();
+    std::fs::write(root.join("pkg/tools.py"), "X = 1\n").unwrap();
+    std::fs::write(root.join("bad/__init__.py"), "__all__ = ['absent']\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        "from pkg import *\nprint(tools.X)\ntry:\n    from bad import *\nexcept AttributeError as e:\n    print(type(e).__name__, e)\n",
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "1\nAttributeError module 'bad' has no attribute 'absent'\n"
+    );
+}
+
+#[test]
 fn unittest_runs_a_test_case_as_cpython_does() {
     // grit's tool modules import unittest; CPython's own runs here. The
     // expected output is CPython's.

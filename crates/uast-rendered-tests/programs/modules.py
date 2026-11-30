@@ -57,6 +57,7 @@ say("dir", lambda: (dir(types.ModuleType("d")), "path" in dir(sys)))
 parser = argparse.ArgumentParser()
 parser.add_argument("--output")
 say("dir parsed", lambda: "output" in dir(parser.parse_args(["--output", "o"])))
+say("dir modules", lambda: ("keys" in dir(sys.modules), "sys" in dir(sys.modules)))
 exec("y = 2\ndef g():\n    return y\n", m.__dict__)
 say("exec into", lambda: (m.y, m.g()))
 

@@ -1265,7 +1265,19 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 for name in i.elements(&all)? {
                     let n = text(i, &name)?;
                     let value = match &module {
-                        Value::Object(_) => i.member(&module, &n)?,
+                        Value::Object(_) => match i.member(&module, &n) {
+                            Ok(v) => v,
+                            // A package's `__all__` may list a submodule
+                            // not imported yet, which a star import
+                            // imports, as CPython's does.
+                            Err(e) if is_attribute_error(i, &e) => {
+                                match package_child(i, &map, &n)? {
+                                    Some(child) => child,
+                                    None => return Err(e),
+                                }
+                            }
+                            Err(e) => return Err(e),
+                        },
                         _ => match map.borrow().get_str(&n) {
                             Some(v) => v,
                             None => continue,
@@ -1380,6 +1392,32 @@ fn no_module(failed: &Exception, name: &str) -> bool {
     };
     failed.kind == Some(ErrorKind::Import)
         && matches!(object.fields.borrow().get_str("name"), Some(Value::Str(n)) if &*n == name)
+}
+
+/// The submodule `child` of the package whose namespace is `namespace`,
+/// imported now: `None` when it is no package, or has no such submodule.
+/// An error the submodule's own code raises is the error.
+fn package_child(
+    i: &mut Interpreter,
+    namespace: &Rc<RefCell<Map>>,
+    child: &str,
+) -> Result<Option<Value>, Exception> {
+    let package = {
+        let namespace = namespace.borrow();
+        if namespace.get_str("__path__").is_none() {
+            return Ok(None);
+        }
+        match namespace.get_str("__name__") {
+            Some(Value::Str(name)) => name,
+            _ => return Ok(None),
+        }
+    };
+    let dotted = format!("{package}.{child}");
+    match import_dotted(i, &dotted) {
+        Ok(module) => Ok(Some(module)),
+        Err(failed) if no_module(&failed, &dotted) => Ok(None),
+        Err(failed) => Err(failed),
+    }
 }
 
 /// The ImportError `from name import member` raises when `module` has no
