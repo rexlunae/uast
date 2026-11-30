@@ -135,6 +135,9 @@ class timezone(tzinfo):
     def __eq__(self, other):
         return isinstance(other, timezone) and self._offset == other._offset
 
+    def __hash__(self):
+        return hash(self._offset)
+
     def __repr__(self):
         if not self._offset:
             return "datetime.timezone.utc"
@@ -418,6 +421,11 @@ class datetime(date):
 
     def __eq__(self, other):
         return isinstance(other, datetime) and self._key() == other._key()
+
+    # A class defining `__eq__` has no hash of its own unless it defines
+    # one too, as in CPython.
+    def __hash__(self):
+        return hash(self._key())
 
     def __repr__(self):
         parts = [self.year, self.month, self.day, self.hour, self.minute]

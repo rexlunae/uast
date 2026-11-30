@@ -306,6 +306,17 @@ fn operands_are_asked_in_pythons_order() {
 }
 
 #[test]
+fn a_built_in_answers_an_operator_its_subclass_says_nothing_of() {
+    // Once the operands' own methods decline, the operator of the built-in
+    // type an operand is, or extends without saying that side itself,
+    // answers as far as it takes the other operand, as CPython's type
+    // slots do; `!=` asks `__eq__` only of a side with no `__ne__`; a class
+    // defining `__eq__` without `__hash__` has no hash; and unary operators
+    // of int and float subclasses and through `__pos__`.
+    assert_eq!(prints_as_python("operator_routes.py", &[]), []);
+}
+
+#[test]
 fn a_list_is_gone_through_as_it_is_at_each_step() {
     // A loop over a list meets what its body adds, takes out or changes;
     // an iterator goes on from where a loop, a search or `next` left it,

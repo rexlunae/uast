@@ -1,0 +1,350 @@
+-- a declined method gives up its base's operator
+str add TypeError unsupported operand type(s) for +: 'DeclinedStr' and 'str'
+str mul TypeError unsupported operand type(s) for *: 'DeclinedStr' and 'int'
+str rmul 'aa' str
+list add TypeError unsupported operand type(s) for +: 'DeclinedList' and 'list'
+tuple add TypeError unsupported operand type(s) for +: 'DeclinedTuple' and 'tuple'
+tuple radd (2, 1) tuple
+int add 3 int
+int radd 3 int
+int add same TypeError unsupported operand type(s) for +: 'DeclinedInt' and 'DeclinedInt'
+int add float 3.5 float
+float mul int TypeError unsupported operand type(s) for *: 'DeclinedFloat' and 'int'
+dict or {'a': 1, 'b': 2} dict
+str radd 'ab' str
+-- a built-in on the left answers before an unrelated right class
+int sub left 3 int
+int left 'right' str
+bool left 3 int
+float left 4.5 float
+subclass right 'sub right' str
+float lt 'ordered' str
+int lt 'ordered' str
+-- built-in subclasses that say nothing
+ident eq True bool
+ident ne True bool
+ident lt True bool
+ident add 'ab' str
+str add ident 'ba' str
+ident key 1 int
+ident mod 'x!' str
+ident rmul 'abab' str
+ident add int TypeError can only concatenate str (not "int") to str
+number eq real True bool
+number lt real True bool
+number eq str False bool
+number lt str TypeError '<' not supported between instances of 'Number' and 'str'
+number add none TypeError unsupported operand type(s) for +: 'Number' and 'NoneType'
+number div 3.5 float
+real add number 3.5 float
+pairs or {'a': 1, 'b': 2} dict
+dict or pairs {'b': 2, 'a': 1} dict
+group or [1, 2] list
+group lt True bool
+items add [1, 2] list
+items mul [1, 1] list
+items eq tuple False bool
+number add radd 'radd' str
+items add radd 'radd' str
+list add radd 'radd' str
+str mul rmul 'rmul' str
+ident add radd 'radd' str
+-- augmented assignment
+items changed [1, 2, 1, 2] Items
+ident formatted 'x?' str
+declined int changed 2 int
+declined list changed [1, 2, 1, 2] DeclinedItems
+-- != and __eq__
+ne declined same False bool
+ne declined other True bool
+eq declined same True bool
+eq declined other False bool
+ne from declined eq False bool
+str subclass ne True bool
+str ne subclass True bool
+int subclass eq True bool
+int subclass ne False bool
+int subclasses eq False bool
+int subclasses ne False bool
+-- __eq__ without __hash__
+class hash None NoneType
+hash TypeError unhashable type: 'Equal'
+child hash TypeError unhashable type: 'EqualChild'
+restored hash 7 int
+later hash 'int' str
+made hash TypeError unhashable type: 'Made'
+in set TypeError unhashable type: 'EqualChild'
+as key TypeError unhashable type: 'EqualChild'
+str subclass hash TypeError unhashable type: 'StrEq'
+own dict True bool
+items hash TypeError unhashable type: 'Items'
+items key TypeError unhashable type: 'Items'
+pairs hash attribute None NoneType
+tuple subclass hash TypeError unhashable type: 'EqualTuple'
+ident hash method True bool
+super hash True bool
+str before equal 1 int
+equal before str TypeError unhashable type: 'MixedLater'
+hashable False bool
+timezone key 1 int
+datetime key 1 int
+-- unary operators
+neg number -2 int
+pos number 2 int
+inv number -3 int
+neg real -2.5 float
+pos real 2.5 float
+pos bool 1 int
+pos 'pos' str
+neg 'neg' str
+inv 'inv' str
+pos str TypeError bad operand type for unary +: 'str'
+neg str TypeError bad operand type for unary -: 'str'
+inv float TypeError bad operand type for unary ~: 'float'
+neg ident TypeError bad operand type for unary -: 'Ident'
+pos none TypeError bad operand type for unary +: 'NoneType'
+pos list TypeError bad operand type for unary +: 'list'
+pos plain TypeError bad operand type for unary +: 'Plain'
+neg plain TypeError bad operand type for unary -: 'Plain'
+operator pos 3 int
+operator neg -3 int
+operator pos plain TypeError bad operand type for unary +: 'Plain'
+-- float bitwise, keys views, metaclasses, keyed membership, bound unary methods, %
+float and ('rand', 2.5) tuple
+float xor ('rxor', 2.5) tuple
+float lshift ('rlshift', 2.5) tuple
+int and ('rand', 6) tuple
+float and int TypeError unsupported operand type(s) for &: 'float' and 'int'
+view and ['x'] list
+view or ['x', 'y', 'z'] list
+view sub ['y'] list
+view xor ['y', 'z'] list
+view on the right and ['x'] list
+view on the right sub ['z'] list
+view and list ['y'] list
+namespace has __hash__ False
+namespace has __hash__ True
+metaclass popped __eq__ 'int' str
+metaclass popped __hash__ False bool
+metaclass kept __hash__ TypeError unhashable type: 'Kept'
+metaclass left __eq__ TypeError unhashable type: 'Watched'
+metaclass left __hash__ None NoneType
+eq int in set TypeError unhashable type: 'EqInt'
+eq int in dict TypeError unhashable type: 'EqInt'
+eq int not in frozenset TypeError unhashable type: 'EqInt'
+eq int in keys TypeError unhashable type: 'EqInt'
+eq int in list True bool
+eq int get TypeError unhashable type: 'EqInt'
+eq int item TypeError unhashable type: 'EqInt'
+eq int set TypeError unhashable type: 'EqInt'
+list subclass in set TypeError unhashable type: 'HashlessList'
+list subclass in dict TypeError unhashable type: 'HashlessList'
+static pos 'static pos' str
+class pos ('class pos', 'ClassPos') tuple
+static neg 'static neg' str
+class invert ('class invert', 'Bound') tuple
+str % subclass ('rmod', '%s!') tuple
+bytes % str subclass TypeError %b requires a bytes-like object, or an object that implements __bytes__, not 'RightMod'
+str % declining subclass 'x!' str
+subclass % its subclass ('template rmod', '%s!') tuple
+subclass % other subclass 'x!' str
+%= declined ('x!', 'str') tuple
+%= subclass on the right ('rmod', '%s!') tuple
+set subclass in set True bool
+set subclass in frozenset True bool
+set subclass not in set True bool
+set subclass in dict TypeError unhashable type: 'Tags'
+set subclass in keys TypeError unhashable type: 'Tags'
+frozenset subclass with __eq__ in set TypeError unhashable type: 'FrozenEq'
+static __rmod__ '%s reflected' str
+class __rmod__ ('ClassRight', '%s') tuple
+static __add__ ('static add', 1) tuple
+class __radd__ ('class radd', 'StaticAdd', 1) tuple
+static __add__ for += ('static add', 2) tuple
+body __metaclass__ (True, 'type') tuple
+body __metaclass__ with a base 'type' str
+view and own iteration ['y'] list
+own iteration and view ['y'] list
+own iteration minus view [] list
+view or own iteration ['x', 'y'] list
+list __add__ as a member [1, 2] list
+list __iter__ as a member with a view ['x'] list
+list __add__ read from an object [1, 3] list
+list __add__ read from the type [1, 4] list
+str join as a member 'a,b' str
+str join read from the type 'a-b' str
+foreign __iter__ TypeError descriptor '__iter__' requires a 'list' object but received a 'ForeignIter'
+foreign clear TypeError descriptor 'clear' for 'list' objects doesn't apply to a 'Wiped' object
+number + number 3 int
+int + number 99 int
+own __iter__ [1, 2] list
+int __add__ float NotImplemented NotImplementedType
+int __eq__ float NotImplemented NotImplementedType
+float __eq__ int True bool
+list __eq__ int NotImplemented NotImplementedType
+str __mod__ 'x!' str
+str __rmod__ 'x!' str
+list __contains__ True bool
+list __add__ int TypeError can only concatenate list (not "int") to list
+int __add__ number 3 int
+list.__iter__ of int TypeError descriptor '__iter__' requires a 'list' object but received a 'int'
+str.lower of int TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'int' object
+dict.get of list TypeError descriptor 'get' for 'dict' objects doesn't apply to a 'list' object
+-- what the types have from object
+tuple __init__ of object None NoneType
+int __init__ with more None NoneType
+list __str__ of int '42' str
+dict __str__ of list '[1]' str
+int __str__ of str "'x'" str
+int __str__ of a subclass 'Shown!' str
+int __str__ is object's True bool
+tuple __init__ is object's True bool
+str __str__ is object's False bool
+list __init__ is object's False bool
+str __str__ of int TypeError descriptor '__str__' requires a 'str' object but received a 'int'
+tuple subclass init 2 int
+-- bytes take buffers after them
+bytes __add__ bytearray b'ab' bytes
+bytes __add__ view b'ab' bytes
+bytes __add__ array b'a\x01\x02' bytes
+bytes __add__ through the type b'xy' bytes
+subclass __add__ bytearray b'xy' bytes
+bytes __add__ str TypeError can't concat str to bytes
+bytes __add__ stepping view TypeError can't concat memoryview to bytes
+bytes + stepping view TypeError can't concat memoryview to bytes
+bytes __add__ released view TypeError can't concat memoryview to bytes
+bytes + released view TypeError can't concat memoryview to bytes
+-- a reflected % formats the receiver itself
+str __rmod__ %s 'display' str
+str __rmod__ %r 'Label(shown)' str
+subclass __rmod__ %s 'display' str
+str __mod__ subclass 'display' str
+subclass __mod__ '<v>' str
+bytes __rmod__ %r b'RawBlob(shown)' bytes
+bytes __rmod__ %b b'v' bytes
+bytes __rmod__ %s b'v' bytes
+subclass bytes __rmod__ %a b'[RawBlob(shown)]' bytes
+super __rmod__ 'through super' str
+int subclass __add__ float NotImplemented NotImplementedType
+int subclass __radd__ 5 int
+-- what % takes as a mapping, and bytes as themselves
+literal % str with __getitem__ TypeError not all arguments converted during string formatting
+str with __getitem__ __rmod__ TypeError not all arguments converted during string formatting
+%s % str with __getitem__ '<x>' str
+literal % list 'literal' str
+literal % list subclass 'literal' str
+literal % bytes 'literal' str
+literal % int TypeError not all arguments converted during string formatting
+key % list TypeError list indices must be integers or slices, not str
+key % bytes TypeError byte indices must be integers or slices, not str
+key % dict subclass '1' str
+two % tuple subclass '1 2' str
+literal % empty tuple subclass 'literal' str
+bytes literal % bytes subclass TypeError not all arguments converted during bytes formatting
+bytes literal % bytearray TypeError not all arguments converted during bytes formatting
+bytes literal % list b'literal' bytes
+bytes literal % view b'literal' bytes
+bytes key % dict subclass b'v' bytes
+%b of bytes with __bytes__ b'raw' bytes
+%s of bytes with __bytes__ b'raw' bytes
+bytes __rmod__ %b with __bytes__ b'raw' bytes
+subclass __rmod__ %s with __bytes__ b'raw' bytes
+%r of bytes with __bytes__ b"b'raw'" bytes
+key % int subclass with __getitem__ 'widgets' str
+literal % int subclass with __getitem__ 'literal' str
+%s % int subclass with __getitem__ '3' str
+key % int subclass TypeError format requires a mapping
+key % int TypeError format requires a mapping
+key % tuple TypeError format requires a mapping
+key % str TypeError format requires a mapping
+bytes key % bytearray TypeError format requires a mapping
+bytes key % bytes TypeError format requires a mapping
+bytes key % int TypeError format requires a mapping
+open key % int TypeError format requires a mapping
+open key % dict ValueError incomplete format key
+key with parentheses '1' str
+key with inner parentheses '2' str
+key with an open parenthesis ValueError incomplete format key
+bytes key with parentheses b'v' bytes
+open key % enum class ValueError incomplete format key
+key % enum class 'Hue.RED' str
+literal % enum class 'literal' str
+bytes key % enum class KeyError b'RED'
+key % class with a subscripting metaclass 'meta:a' str
+literal % class with a subscripting metaclass 'literal' str
+key % class with __getitem__ TypeError format requires a mapping
+literal % class with __getitem__ TypeError not all arguments converted during string formatting
+literal % list type TypeError not all arguments converted during string formatting
+key % enum member TypeError format requires a mapping
+key % class with both hooks 'meta:a' str
+class with both hooks indexed 'meta:a' str
+key % class method metaclass 'ClassIndexing:a' str
+class method metaclass indexed 'ClassIndexing:a' str
+key % static method metaclass 'static:a' str
+static method metaclass indexed 'static:a' str
+generic class indexed 'generic:a' str
+generic object indexed 'instance' str
+enum class indexed <Hue.RED: 1> Hue
+-- each conversion in CPython's order
+missing key, no conversion KeyError 'MISSING'
+missing key in a dict, no conversion KeyError 'MISSING'
+key, no conversion ValueError incomplete format
+missing key, unknown conversion KeyError 'b'
+key, unknown conversion ValueError unsupported format character 'z' (0x7a) at index 4
+key, percent ValueError unsupported format character '%' (0x25) at index 4
+missing key, percent KeyError 'b'
+missing key, width KeyError 'b'
+bytes missing key KeyError b'b'
+key with a star width TypeError not enough arguments for format string
+star width of a dict TypeError * wants int
+second missing key KeyError 'b'
+key % defaultdict '0' str
+bytes key % str keys KeyError b'a'
+width then percent TypeError not enough arguments for format string
+width then percent with a value ValueError unsupported format character '%' (0x25) at index 2
+bytes width then percent ValueError unsupported format character '%' (0x25) at index 2
+unknown conversion, no value TypeError not enough arguments for format string
+unknown conversion ValueError unsupported format character 'z' (0x7a) at index 3
+bytes unknown conversion ValueError unsupported format character 'z' (0x7a) at index 1
+b in text ValueError unsupported format character 'b' (0x62) at index 1
+lengths '5 6 1.500000' str
+flag after width ValueError unsupported format character '-' (0x2d) at index 2
+left and zero '5    ' str
+negative star width '1    ' str
+negative star precision '2' str
+two stars, one value TypeError not enough arguments for format string
+star of str TypeError * wants int
+star of bool '1' str
+unprintable conversion ValueError unsupported format character '?' (0x1) at index 2
+non-ASCII conversion ValueError unsupported format character '?' (0xe9) at index 1
+bytes non-ASCII conversion OverflowError character argument not in range(0x110000)
+lone percent ValueError incomplete format
+trailing percent after a key ValueError incomplete format
+dot, no conversion ValueError incomplete format
+dot, no precision '1' str
+property metaclass indexed 'ID' str
+key % property metaclass 'ID' str
+two lengths ValueError unsupported format character 'l' (0x6c) at index 2
+bytes two lengths ValueError unsupported format character 'l' (0x6c) at index 2
+length then s 'x' str
+bytes missing key argument b'k' bytes
+text missing key argument 'k' str
+descriptor metaclass indexed ('DescriptorIndexed', 'DescriptorIndexing', 3) tuple
+descriptor metaclass indexed subclass ('DescriptorChild', 'DescriptorIndexing', 'k') tuple
+descriptor metaclass member ('DescriptorChild', 'DescriptorIndexing') tuple
+key % descriptor metaclass "('DescriptorIndexed', 'DescriptorIndexing', 'a')" str
+descriptor of a base metaclass indexed ('DerivedIndexed', 'DerivedIndexing', 4) tuple
+descriptor of a base metaclass member ('DerivedIndexed', 'DerivedIndexing') tuple
+class method __get__ indexed TypeError 'classmethod' object is not callable
+key % class method __get__ TypeError 'classmethod' object is not callable
+class method __get__ on an object TypeError 'classmethod' object is not callable
+class method __get__ on a class TypeError 'classmethod' object is not callable
+static method __get__ indexed ('static', 3) tuple
+static method __get__ on an object ('static', 1) tuple
+getters that ran ['static method', 'static method'] list
+decorated types ('classmethod', 'staticmethod') tuple
+decorated type is the type True bool
+staticmethod as a type (True, True, True, True, True, True, "<class 'staticmethod'>") tuple
+classmethod as a type (True, True, True, True, True, True, "<class 'classmethod'>") tuple
+annotations of built-in types [[], [], []] list
+annotations not inherited [['x'], []] list

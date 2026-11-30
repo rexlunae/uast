@@ -8,6 +8,7 @@ use crate::library::format::{format_value, interpolate, is_exception, py_ascii, 
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::kind::Kind;
 use crate::library::line_endings::LineEndings;
+use crate::library::members::METACLASS;
 use crate::library::modules::os_error;
 use crate::library::own_classes::OwnClasses;
 use crate::library::py_file::PyFile;
@@ -926,7 +927,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // A class whose metaclass has a `__dir__` lists what that
             // gives for the class, sorted.
             if let Value::Class(class) = &o
-                && let Some(Value::Class(meta)) = class.member("__metaclass__")
+                && let Some(Value::Class(meta)) = class.member(METACLASS)
                 && let Some(method) = i.special_member_of(&o, &meta, "__dir__")?
             {
                 let listed = i.call(&method, Arguments::default())?;
@@ -1061,25 +1062,27 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::Opaque(Rc::new(SuperProxy { class, object })))
         }),
     );
+    // `staticmethod` and `classmethod` are types, what they make their
+    // objects (`decorator_made`).
     m.insert_str(
         "staticmethod",
-        native("staticmethod", |i, a| {
+        as_type(native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::holding("staticmethod", f, |i, f, a| i.call(f, a)),
                 "staticmethod",
             ))
-        }),
+        })),
     );
     m.insert_str(
         "classmethod",
-        native("classmethod", |i, a| {
+        as_type(native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::class_method_holding("classmethod", f, |i, f, a| i.call(f, a)),
                 "classmethod",
             ))
-        }),
+        })),
     );
     m.insert_str(
         "property",
@@ -1220,12 +1223,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("$mod", |i, a| {
             let left = arg(i, &a, 0, "left")?;
             let right = arg(i, &a, 1, "right")?;
-            match &left {
-                Value::Str(template) => crate::library::format::percent(i, template, &right),
-                Value::Bytes(template) => {
-                    crate::library::format::percent_bytes(i, template, &right)
-                }
-                _ => i.binary(BinaryOp::Modulo, &left, &right),
+            match percent(i, &left, &right) {
+                Some(formatted) => formatted,
+                None => i.binary(BinaryOp::Modulo, &left, &right),
             }
         }),
     );
@@ -1234,10 +1234,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$positive",
         native("$positive", |i, a| {
             let v = arg(i, &a, 0, "x")?;
-            Ok(match v {
-                Value::Bool(b) => Value::Int(i128::from(b)),
-                v => v,
-            })
+            positive(i, v)
         }),
     );
     m.insert_str(
@@ -1898,6 +1895,20 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
             Ok(Value::None)
         }),
     );
+    // The type's own hash, found where the type is in a class's order, so
+    // that a base after it defining `__eq__` (and so no hash) does not
+    // take it away. A type whose values change has none. The hash is
+    // named `hash`, as what a value of the type hashes by is, so that an
+    // object of the class is a key as its value is.
+    let hash = if changes {
+        Value::None
+    } else {
+        Native::method("hash", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            python_hash(i, &this)
+        })
+    };
+    members.insert_str("__hash__", hash);
     let class = Value::Class(Rc::new(Class {
         name: name.as_str().into(),
         bases: vec![],
@@ -2018,7 +2029,7 @@ pub(crate) fn class_check(
         return Ok(true);
     }
     if let Value::Class(c) = class
-        && let Some(Value::Class(meta)) = c.member("__metaclass__")
+        && let Some(Value::Class(meta)) = c.member(METACLASS)
         && let Some(hook @ Value::Function(_)) = meta.member(check)
     {
         let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
@@ -2231,7 +2242,10 @@ pub(crate) fn module_object(host: &mut PythonHost, namespace: Rc<RefCell<Map>>) 
 }
 
 /// The class a class definition makes: `class` as its body defined it,
-/// or what its metaclass (given, or its bases') makes of it.
+/// or what its metaclass (given, or its bases') makes of it. What CPython's
+/// `type.__new__` adds to a class ([`class_members`]) is added here, or by
+/// `type.__new__` when a metaclass's `__new__` calls it with the namespace
+/// as the body left it (and as the metaclass changed it).
 fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     let class = arg(i, &a, 0, "class")?;
     let Value::Class(made) = &class else {
@@ -2258,12 +2272,15 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
             }
         }
     }
+    // The metaclass given, or else its bases': a `__metaclass__` the body
+    // itself defines is an attribute like any other, as in Python 3.
     let metaclass = match a.positional.get(1) {
         Some(Value::Native(n)) if &*n.name == "type" => None,
         Some(given) => Some(given.clone()),
-        None => made.member("__metaclass__"),
+        None => made.bases.iter().find_map(|base| base.member(METACLASS)),
     };
     let Some(Value::Class(meta)) = metaclass else {
+        class_members(&mut made.members.borrow_mut());
         init_subclass(i, &class, &a.keywords)?;
         return Ok(class);
     };
@@ -2283,7 +2300,7 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         // metaclass make (or `type` itself) is left as it was made, as
         // CPython leaves it.
         let of_meta = match &result {
-            Value::Class(c) => match c.member("__metaclass__") {
+            Value::Class(c) => match c.member(METACLASS) {
                 Some(Value::Class(own)) => Rc::ptr_eq(&own, &meta) || own.derives(&meta),
                 _ => false,
             },
@@ -2294,23 +2311,22 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         result
     } else {
-        let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
+        let mut members = made.members.borrow().clone();
+        class_members(&mut members);
+        let result = class_of(&made.name, &made.bases, members);
         init_subclass(i, &result, &a.keywords)?;
         result
     };
     if let Value::Class(c) = &result {
         // A class of a metaclass deriving from this one keeps its own.
-        if !matches!(
-            c.members.borrow().get_str("__metaclass__"),
-            Some(Value::Class(_))
-        ) {
+        if !matches!(c.members.borrow().get_str(METACLASS), Some(Value::Class(_))) {
             c.members
                 .borrow_mut()
-                .insert_str("__metaclass__", Value::Class(meta.clone()));
+                .insert_str(METACLASS, Value::Class(meta.clone()));
         }
         // Its own metaclass's `__init__`, which is this one's or one
         // deriving from it.
-        let own = match c.members.borrow().get_str("__metaclass__") {
+        let own = match c.members.borrow().get_str(METACLASS) {
             Some(Value::Class(own)) => own,
             _ => meta.clone(),
         };
@@ -2321,6 +2337,16 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     Ok(result)
+}
+
+/// What CPython's `type.__new__` adds to the namespace a class is made
+/// with: a class defining `__eq__` and not `__hash__` has a `__hash__` of
+/// None, so that its objects cannot be keys, even when a base hashes its
+/// own. Setting `__eq__` on a class once it is made changes nothing.
+pub(crate) fn class_members(members: &mut Map) {
+    if members.get_str("__eq__").is_some() && members.get_str("__hash__").is_none() {
+        members.insert_str("__hash__", Value::None);
+    }
 }
 
 fn class_of(name: &str, bases: &[Rc<Class>], members: Map) -> Value {
@@ -2352,8 +2378,9 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let mut members = namespace.borrow().clone();
     if skip == 1 {
-        members.insert_str("__metaclass__", a.positional[0].clone());
+        members.insert_str(METACLASS, a.positional[0].clone());
     }
+    class_members(&mut members);
     let class = class_of(&name, &classes, members);
     init_subclass(i, &class, &a.keywords)?;
     Ok(class)
@@ -2593,7 +2620,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
         Value::None => return value_type(i, Kind::NoneType),
-        Value::Class(c) => match c.member("__metaclass__") {
+        Value::Class(c) => match c.member(METACLASS) {
             Some(meta) => return meta,
             None => "type",
         },
@@ -2605,6 +2632,8 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
             return value_type(i, Kind::Builtin);
         }
         Value::Method(_) => return value_type(i, Kind::Method),
+        // What `staticmethod(f)` or `classmethod(f)` made is of that type.
+        Value::Native(n) if decorator_made(n) => &n.name,
         Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, Kind::Builtin),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
@@ -2663,7 +2692,7 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
         Value::Class(c) if own.is_object(c) => true,
         Value::Class(c) => match v {
             Value::Object(o) => o.class.derives(c),
-            Value::Class(k) => match k.member("__metaclass__") {
+            Value::Class(k) => match k.member(METACLASS) {
                 Some(Value::Class(meta)) => meta.derives(c),
                 _ => own.is_type(c),
             },
@@ -2760,6 +2789,12 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
 /// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
 /// so that a native function that merely has that name is neither.
 pub(crate) const DESCRIPTOR: &str = "$descriptor";
+
+/// Whether `n` is what `staticmethod(f)` or `classmethod(f)` made,
+/// which [`descriptor`] marks with the name of its kind.
+pub(crate) fn decorator_made(n: &uast_eval::Native) -> bool {
+    matches!(n.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+}
 
 fn descriptor(made: Value, kind: &str) -> Value {
     if let Value::Native(n) = &made {
@@ -2990,6 +3025,88 @@ fn modular_power(i: &mut Interpreter, base: &Value, exponent: &Value, modulus: &
     let message =
         format!("unsupported operand type(s) for ** or pow(): '{base}', '{exponent}', '{modulus}'");
     Err(fail(i, ErrorKind::Type, message))
+}
+
+/// `left % right` when `left` is a template that formats: a string or
+/// bytes, or an object extending one whose class says nothing itself of
+/// `%` (Blink's web_idl `Identifier`, a `str` subclass). The template
+/// formats whatever the right side's class would answer, unless that class
+/// derives from the left's type and has its own `__rmod__`, which CPython
+/// asks first (`'%s' % R('x')` of a `str` subclass `R`); when that
+/// declines, the template formats.
+pub(crate) fn percent(i: &mut Interpreter, left: &Value, right: &Value) -> Option<Outcome> {
+    let extended = match left {
+        Value::Object(object) if object.class.member("__mod__").is_none() => i.host().unwrap(left),
+        _ => None,
+    };
+    let template = extended.as_ref().unwrap_or(left);
+    if !matches!(template, Value::Str(_) | Value::Bytes(_)) {
+        return None;
+    }
+    if derived_answers_first(i, left, template, right) {
+        match i.overloaded(BinaryOp::Modulo, left, right) {
+            Ok(Some(answer)) => return Some(Ok(answer)),
+            Ok(None) => {}
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    match template {
+        Value::Str(template) => Some(crate::library::format::percent(i, template, right)),
+        Value::Bytes(template) => Some(crate::library::format::percent_bytes(i, template, right)),
+        _ => None,
+    }
+}
+
+/// Whether `right` is an object whose class derives from the type of
+/// `left` (whose template, as a string or bytes, is `template`) and says
+/// `%` anew from the right, so that Python asks it before `left`.
+fn derived_answers_first(
+    i: &mut Interpreter,
+    left: &Value,
+    template: &Value,
+    right: &Value,
+) -> bool {
+    let Value::Object(theirs) = right else {
+        return false;
+    };
+    let Some(reflected) = theirs.class.member("__rmod__") else {
+        return false;
+    };
+    match left {
+        Value::Object(ours) => {
+            !Rc::ptr_eq(&ours.class, &theirs.class)
+                && theirs.class.derives(&ours.class)
+                && ours
+                    .class
+                    .member("__rmod__")
+                    .is_none_or(|own| !own.same(&reflected))
+        }
+        _ => i.host().unwrap(right).is_some_and(|value| {
+            std::mem::discriminant(&value) == std::mem::discriminant(template)
+        }),
+    }
+}
+
+/// `+v`: what an object's `__pos__` gives, and otherwise the number `v`
+/// is or extends, as a plain number (`+True` is 1, and `+I(2)` of an int
+/// subclass the int 2). Anything else is refused, named as it is.
+fn positive(i: &mut Interpreter, v: Value) -> Outcome {
+    if let Some(pos) = i.special_member(&v, "__pos__")? {
+        return i.call(&pos, Arguments::new(vec![]));
+    }
+    let number = match &v {
+        Value::Object(_) => i.host().unwrap(&v),
+        _ => None,
+    };
+    match number.as_ref().unwrap_or(&v) {
+        Value::Bool(b) => Ok(Value::Int(i128::from(*b))),
+        number @ (Value::Int(_) | Value::Float(_)) => Ok(number.clone()),
+        _ => {
+            let class = crate::library::sys_module::class_name(i, &v);
+            let message = format!("bad operand type for unary +: '{class}'");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+    }
 }
 
 /// The `TypeError` for a `with` item that is no context manager, with
@@ -3283,10 +3400,14 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
 /// self.element_type)`), the tuple's in order and the set's in none; and
 /// otherwise the hash a key by value is found under in a map.
 pub(crate) fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
-    if let Value::Object(o) = v
-        && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
-    {
-        return i.call(&f, Arguments::new(vec![v.clone()]));
+    if let Value::Object(o) = v {
+        match o.class.member("__hash__") {
+            Some(f @ Value::Function(_)) => return i.call(&f, Arguments::new(vec![v.clone()])),
+            // A class saying it has no hash, as one defining `__eq__` and
+            // not `__hash__` does, though it extends a value that hashes.
+            Some(Value::None) => return Err(i.fault(Fault::NoKey { key: v.clone() })),
+            _ => {}
+        }
     }
     let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
     // Calls each object's `__hash__` once, however deep it is held, and

@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Protocol, SearchStep, Value};
+use crate::{ErrorKind, Inherited, ModuleSource, Protocol, SearchStep, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -149,7 +149,8 @@ pub trait Host: Any {
     }
 
     /// The type a descriptor's `__get__` is told it is read through, for
-    /// a receiver that is no object (a Python named tuple's type).
+    /// a receiver that is no object (a Python named tuple's type, or a
+    /// Python class's metaclass).
     fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
         let _ = receiver;
         None
@@ -178,6 +179,24 @@ pub trait Host: Any {
     fn operator_method(&mut self, op: BinaryOp, reflected: bool) -> Option<&'static str> {
         let _ = (op, reflected);
         None
+    }
+
+    /// How the host value `own` answers its side of `op` through its own
+    /// type's operator, `other` being the other operand (the host value it
+    /// extends, when it is an object extending one) and `right` saying
+    /// that `own` is the right operand. `own` is an operand itself, or the
+    /// value an object extends whose class says nothing itself of that
+    /// side. By default it takes anything, once the operands' classes have
+    /// declined.
+    fn inherited_operator(
+        &mut self,
+        op: BinaryOp,
+        own: &Value,
+        other: &Value,
+        right: bool,
+    ) -> Inherited {
+        let _ = (op, own, other, right);
+        Inherited::Last
     }
 
     /// The member an object's class defines `left op= right` with, when
@@ -287,6 +306,17 @@ pub trait Host: Any {
     fn key_map(&mut self, value: &Value) -> Option<std::rc::Rc<std::cell::RefCell<crate::Map>>> {
         let _ = value;
         None
+    }
+
+    /// Whether `element`, a host value that an object extends whose class
+    /// says it has no hash, is looked for in the host container
+    /// `container` as that value, which the container's own membership
+    /// then answers, rather than refused as no key: Python's set and
+    /// frozenset look a set up as the frozenset it equals, an object of a
+    /// set subclass included. No, by default.
+    fn looked_up_as_value(&mut self, container: &Value, element: &Value) -> bool {
+        let _ = (container, element);
+        false
     }
 
     /// Whether `op` with the host value on one side takes any iterable on

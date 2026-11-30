@@ -139,6 +139,10 @@ class EntryPoints:
             return self._points == other._points
         return self._points == other
 
+    # CPython's EntryPoints is a tuple, and hashes as one.
+    def __hash__(self):
+        return hash(self._points)
+
     def __repr__(self):
         return "EntryPoints(%r)" % (self._points,)
 

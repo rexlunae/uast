@@ -72,6 +72,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 return host.kind(Kind::Builtin);
             }
             Value::Method(_) => return host.kind(Kind::Method),
+            // What `staticmethod(f)` or `classmethod(f)` made, as type()
+            // gives it.
+            Value::Native(n) if crate::library::builtins::decorator_made(n) => &n.name,
             Value::Native(n) if crate::library::builtins::is_builtin_type(n) => "type",
             Value::Native(_) => return host.kind(Kind::Builtin),
             // What `property(...)` made, as type() gives it.
@@ -80,7 +83,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 // The same type as type() gives: types.NoneType.
                 return host.kind(Kind::NoneType);
             }
-            Value::Class(c) => match c.member("__metaclass__") {
+            Value::Class(c) => match c.member(METACLASS) {
                 Some(meta) => return Some(meta),
                 None => "type",
             },
@@ -113,9 +116,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         let unhashable = match value {
             Value::List(_) | Value::Map(_) => true,
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
-            // A class defining equality and no hash leaves its objects
-            // none, unless a builtin base with its hash comes first.
-            Value::Object(o) if equality_without_hash(&o.class, host) => true,
+            // A class defining equality and no hash was given a `__hash__`
+            // of None when it was made, found before the host is asked.
             Value::Object(o) => {
                 let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
                 if let Some(inner) = inner {
@@ -241,7 +243,14 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     .fields
                     .borrow()
                     .get_str(crate::library::builtins::WRAPPED)?;
-                member(host, &inner, name).or_else(|| value_dunder(&inner, name))
+                // An operator of the value's type, bound to the object
+                // itself, which a reflected `%` formats as itself.
+                if operator_of(name).is_some_and(|(op, _)| op != BinaryOp::In)
+                    && let Some(operator) = value_dunder_of(value, &inner, name)
+                {
+                    return Some(operator);
+                }
+                member(host, &inner, name).or_else(|| value_dunder_of(value, &inner, name))
             }
         },
         Value::Class(c) => match name {
@@ -271,17 +280,26 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else {
                 host.builtins.get_str("hash")?
             }),
-            // What the class's metaclass defines, bound to the class.
-            _ => match c.member("__metaclass__") {
-                Some(Value::Class(meta)) => match meta.member(name) {
-                    Some(function @ Value::Function(_)) => {
-                        Some(Value::Method(Rc::new(BoundMethod {
-                            receiver: value.clone(),
-                            function,
-                        })))
-                    }
-                    other => other,
-                },
+            // What the class's metaclass defines, bound to the class as
+            // reading it from an object of the metaclass binds it: a class
+            // method to the metaclass, a static method to nothing.
+            _ => match c.member(METACLASS) {
+                Some(Value::Class(meta)) => {
+                    let found = meta.member(name)?;
+                    let receiver = match &found {
+                        Value::Function(_) => Some(value.clone()),
+                        Value::Native(n) if n.binds_class => Some(Value::Class(meta.clone())),
+                        Value::Native(n) if n.binds => Some(value.clone()),
+                        _ => None,
+                    };
+                    Some(match receiver {
+                        Some(receiver) => Value::Method(Rc::new(BoundMethod {
+                            receiver,
+                            function: found,
+                        })),
+                        None => found,
+                    })
+                }
                 _ => None,
             },
         },
@@ -364,6 +382,13 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // `default.__class__.__hash__` to refuse them as defaults).
             ("list" | "dict" | "set" | "bytearray", "__hash__") => Some(Value::None),
             (_, "__hash__") => host.builtins.get_str("hash"),
+            // What the type has from `object` rather than its own:
+            // `object`'s, which takes any value (`list.__str__(42)` is
+            // `'42'`), as CPython's descriptor is the one `object` defines.
+            (kind, _) if from_object(kind, name) => match host.builtins.get_str("object") {
+                Some(Value::Class(object)) => object.member(name),
+                _ => None,
+            },
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
                 // Only what values of the type have: `hasattr(dict,
                 // "__deepcopy__")` is false.
@@ -551,36 +576,6 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
     }
 }
 
-/// Whether `class` sets `__eq__` itself, or takes it from a program class
-/// before one that sets `__hash__`, which in Python leaves its objects
-/// without a hash, whatever `__eq__` is (a function, a static method,
-/// `object.__eq__`, None). Python's own types and the root class are not
-/// asked: their hash is the value's.
-fn equality_without_hash(class: &Rc<Class>, host: &PythonHost) -> bool {
-    let root = match host.builtins.get_str("object") {
-        Some(Value::Class(root)) => Some(root),
-        _ => None,
-    };
-    for c in order(class) {
-        if root.as_ref().is_some_and(|root| Rc::ptr_eq(root, &c)) {
-            continue;
-        }
-        let members = c.members.borrow();
-        // A builtin base (str, int, tuple...) hashes by its value, and
-        // its hash is found here before any later base's `__eq__`.
-        if members.get_str("$builtin").is_some() {
-            return false;
-        }
-        if members.get_str("__hash__").is_some() {
-            return false;
-        }
-        if members.get_str("__eq__").is_some() {
-            return true;
-        }
-    }
-    false
-}
-
 /// A class and its bases, in the order Python looks members up (its
 /// method resolution order).
 fn order(class: &Rc<Class>) -> Vec<Rc<Class>> {
@@ -656,7 +651,14 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
                     _ => found,
                 });
             };
-            value_dunder(&inner, name).or_else(|| match &inner {
+            value_dunder_of(&proxy.object, &inner, name).or_else(|| match &inner {
+                // The hash of the value, which `super().__hash__()` in a
+                // class deriving from `str` or `int` is.
+                _ if name == "__hash__" && inner.key().is_some() => {
+                    Some(method(name, &inner, |i, v, _| {
+                        crate::library::builtins::python_hash(i, v)
+                    }))
+                }
                 Value::Str(s) => str_methods::member(s, name),
                 Value::Bytes(b) => bytes_methods::member(b, name),
                 Value::List(l) => list_member(l, name),
@@ -691,7 +693,7 @@ fn after_in_metaclass(proxy: &SuperProxy, class: &Rc<Class>, name: &str) -> Opti
     if !matches!(proxy.object, Value::Class(_)) {
         return None;
     }
-    let Some(Value::Class(meta)) = class.member("__metaclass__") else {
+    let Some(Value::Class(meta)) = class.member(METACLASS) else {
         return None;
     };
     let order = order(&meta);
@@ -820,7 +822,12 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
     let name = name.to_string();
     // `int.__new__` and the like are bound to their type, as CPython's are.
     let owner = (name == "__new__").then(|| Value::Native(kind.clone()));
-    let function = crate::library::helpers::native(&name.clone(), move |i, a| {
+    // Any other is a method descriptor, as CPython's are: read through an
+    // object of a class that holds it (`__add__ = list.__add__`), it is
+    // bound to that object; read through the type, it is given the value
+    // first.
+    let label = name.clone();
+    let body = move |i: &mut uast_eval::Interpreter, a: uast_eval::Arguments| {
         if name == "__new__" {
             let class = crate::library::builtins::type_class(i, &kind);
             let new = i.member(&class, "__new__")?;
@@ -835,19 +842,82 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             ));
         }
         let receiver = a.positional.remove(0);
-        let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
+        if !applies(&kind, &receiver) {
+            let class = crate::library::sys_module::class_name(i, &receiver);
+            let message = if name.starts_with("__") && name.ends_with("__") {
+                format!(
+                    "descriptor '{name}' requires a '{}' object but received a '{class}'",
+                    kind.name
+                )
+            } else {
+                format!(
+                    "descriptor '{name}' for '{}' objects doesn't apply to a '{class}' object",
+                    kind.name
+                )
+            };
+            return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
+        }
+        let inner = i
+            .host()
+            .unwrap(&receiver)
+            .unwrap_or_else(|| receiver.clone());
         if name == "__init__" {
             return init_builtin(i, &kind, &inner, a);
         }
-        let function = match value_dunder(&inner, &name) {
+        let function = match value_dunder_of(&receiver, &inner, &name) {
             Some(function) => function,
             None => i.member(&inner, &name)?,
         };
         i.call(&function, a)
-    });
+    };
     match owner {
-        Some(owner) => crate::library::helpers::owned_by(function, &owner),
-        None => function,
+        Some(owner) => {
+            crate::library::helpers::owned_by(crate::library::helpers::native(&label, body), &owner)
+        }
+        None => uast_eval::Native::method(&label, body),
+    }
+}
+
+/// Whether Python's own type `kind` has its member `name` from `object`
+/// rather than defining its own, as CPython's types do: the immutable
+/// ones `__init__`, and all but `str` and `bytes` their `__str__`.
+fn from_object(kind: &str, name: &str) -> bool {
+    match name {
+        "__init__" => matches!(
+            kind,
+            "str" | "bytes" | "int" | "float" | "tuple" | "frozenset"
+        ),
+        "__str__" => {
+            crate::library::builtins::TYPES.contains(&kind) && !matches!(kind, "str" | "bytes")
+        }
+        _ => false,
+    }
+}
+
+/// Whether a method of Python's own type `kind`, read through the type,
+/// takes `receiver` as its value: a value of the type, or an object of a
+/// class deriving from it. A type that is no container or number of
+/// Python's own (`types.MappingProxyType`) is not asked.
+fn applies(kind: &uast_eval::Native, receiver: &Value) -> bool {
+    let kind = &*kind.name;
+    if !crate::library::builtins::TYPES.contains(&kind) {
+        return true;
+    }
+    match receiver {
+        Value::Object(object) => matches!(
+            object.class.member("$builtin"),
+            Some(Value::Native(own)) if *own.name == *kind
+        ),
+        Value::Str(_) => kind == "str",
+        Value::Bytes(_) => kind == "bytes",
+        Value::Int(_) | Value::Bool(_) => kind == "int",
+        Value::Float(_) => kind == "float",
+        Value::Tuple(_) => kind == "tuple",
+        Value::List(_) => kind == "list",
+        Value::Map(_) => kind == "dict",
+        other => other
+            .opaque::<PySet>()
+            .is_some_and(|set| !set.view && kind == if set.frozen { "frozenset" } else { "set" }),
     }
 }
 
@@ -921,11 +991,11 @@ fn init_builtin(
     Ok(Value::None)
 }
 
-/// The operator member `name` of a value of one of Python's own types,
-/// which have them as operators rather than as members.
-fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
+/// The operator a member named `name` of one of Python's own types is,
+/// and whether it is the reflected side of it.
+fn operator_of(name: &str) -> Option<(BinaryOp, bool)> {
     use BinaryOp as B;
-    let (op, reflected) = match name {
+    Some(match name {
         "__add__" => (B::Add, false),
         "__radd__" => (B::Add, true),
         "__mul__" => (B::Multiply, false),
@@ -939,69 +1009,130 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
         "__gt__" => (B::Greater, false),
         "__ge__" => (B::GreaterEqual, false),
         "__contains__" => (B::In, true),
-        "__repr__" => {
-            return Some(method(name, inner, |i, r, _| {
-                Ok(Value::str(crate::library::format::py_repr(i, r)?))
-            }));
-        }
-        "__str__" => {
-            return Some(method(name, inner, |i, r, _| {
-                Ok(Value::str(crate::library::format::py_str(i, r)?))
-            }));
-        }
-        "__len__" => {
-            return Some(method(name, inner, |i, r, _| {
-                Ok(Value::Int(i.length(r)? as i128))
-            }));
-        }
-        "__getitem__" => {
-            return Some(method(name, inner, |i, r, a| {
-                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
-                i.index(r, &at)
-            }));
-        }
-        // Only containers whose elements change have these.
-        "__setitem__" | "__delitem__" if !matches!(inner, Value::List(_) | Value::Map(_)) => {
-            return None;
-        }
-        "__setitem__" => {
-            return Some(method(name, inner, |i, r, a| {
-                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
-                let value = crate::library::helpers::arg(i, &a, 1, "value")?;
-                i.set_index(r, &at, value)?;
-                Ok(Value::None)
-            }));
-        }
-        "__delitem__" => {
-            return Some(method(name, inner, |i, r, a| {
-                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
-                i.remove(r, &at)?;
-                Ok(Value::None)
-            }));
-        }
-        "__iter__" => {
-            return Some(method(name, inner, |i, r, _| {
-                crate::library::generators::iterator_of(i, r)
-            }));
-        }
-        // The int a whole number is, whatever a class deriving from `int`
-        // makes of `int(x)`.
-        "__index__" | "__int__" => {
-            let whole = match inner {
-                Value::Int(n) => *n,
-                Value::Bool(b) => i128::from(*b),
-                _ => return None,
-            };
-            return Some(method(name, inner, move |_, _, _| Ok(Value::Int(whole))));
-        }
         _ => return None,
+    })
+}
+
+/// The operator member `name` of a value of one of Python's own types,
+/// which have them as operators rather than as members.
+fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
+    value_dunder_of(inner, inner, name)
+}
+
+/// The member `name` of the value `inner`, for `receiver`, which is that
+/// value or an object of a class deriving from its type. An operator
+/// is bound to the receiver itself: a reflected `%` formats it as
+/// itself, so that its class's own `__str__` and `__repr__` count.
+fn value_dunder_of(receiver: &Value, inner: &Value, name: &str) -> Option<Value> {
+    use BinaryOp as B;
+    let (op, reflected) = match operator_of(name) {
+        Some(operator) => operator,
+        None => match name {
+            "__repr__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    Ok(Value::str(crate::library::format::py_repr(i, r)?))
+                }));
+            }
+            "__str__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    Ok(Value::str(crate::library::format::py_str(i, r)?))
+                }));
+            }
+            "__len__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    Ok(Value::Int(i.length(r)? as i128))
+                }));
+            }
+            "__getitem__" => {
+                return Some(method(name, inner, |i, r, a| {
+                    let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                    i.index(r, &at)
+                }));
+            }
+            // Only containers whose elements change have these.
+            "__setitem__" | "__delitem__" if !matches!(inner, Value::List(_) | Value::Map(_)) => {
+                return None;
+            }
+            "__setitem__" => {
+                return Some(method(name, inner, |i, r, a| {
+                    let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                    let value = crate::library::helpers::arg(i, &a, 1, "value")?;
+                    i.set_index(r, &at, value)?;
+                    Ok(Value::None)
+                }));
+            }
+            "__delitem__" => {
+                return Some(method(name, inner, |i, r, a| {
+                    let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                    i.remove(r, &at)?;
+                    Ok(Value::None)
+                }));
+            }
+            "__iter__" => {
+                return Some(method(name, inner, |i, r, _| {
+                    crate::library::generators::iterator_of(i, r)
+                }));
+            }
+            // The int a whole number is, whatever a class deriving from `int`
+            // makes of `int(x)`.
+            "__index__" | "__int__" => {
+                let whole = match inner {
+                    Value::Int(n) => *n,
+                    Value::Bool(b) => i128::from(*b),
+                    _ => return None,
+                };
+                return Some(method(name, inner, move |_, _, _| Ok(Value::Int(whole))));
+            }
+            _ => return None,
+        },
     };
-    Some(method(name, inner, move |i, r, a| {
+    // The type's own side of the operator, as CPython's slot wrapper is:
+    // `NotImplemented` for what it does not take (`(1).__add__(2.5)`), and
+    // the other operand's class not asked (`int.__add__` given to an int
+    // subclass whose `__radd__` would answer otherwise).
+    Some(method(name, receiver, move |i, receiver, a| {
         let other = crate::library::helpers::arg(i, &a, 0, "other")?;
+        let own = i
+            .host()
+            .unwrap(receiver)
+            .unwrap_or_else(|| receiver.clone());
+        if op != B::In {
+            let value = i.host().unwrap(&other).unwrap_or_else(|| other.clone());
+            let takes = crate::library::inherited_operators::inherited(op, &own, &value, reflected);
+            if takes == uast_eval::Inherited::Declines {
+                return Ok(i.host().global("NotImplemented").unwrap_or(Value::None));
+            }
+            // A string or bytes formats with `%`: the values as they are,
+            // the receiver itself when it is what is formatted.
+            if op == B::Modulo {
+                let (template, values) = if reflected {
+                    (&value, receiver)
+                } else {
+                    (&own, &other)
+                };
+                match template {
+                    Value::Str(t) => return crate::library::format::percent(i, t, values),
+                    Value::Bytes(t) => return crate::library::format::percent_bytes(i, t, values),
+                    _ => {}
+                }
+            }
+            // Bytes take any buffer of one run of bytes after them, as
+            // CPython's concatenation does (`b'a'.__add__(bytearray(b'b'))`).
+            // What gives none, a view that steps over bytes or one that is
+            // released among them, is refused by its type's name, as
+            // CPython refuses it.
+            if let (B::Add, false, Value::Bytes(left)) = (op, reflected, &own)
+                && let Ok(Some(right)) = crate::library::bytes_methods::bytes_like(i, &other)
+            {
+                return Ok(Value::Bytes(
+                    left.iter().chain(right.iter()).copied().collect(),
+                ));
+            }
+        }
         if reflected {
-            i.binary(op, &other, r)
+            i.binary_of_values(op, &other, &own)
         } else {
-            i.binary(op, r, &other)
+            i.binary_of_values(op, &own, &other)
         }
     }))
 }
@@ -1053,13 +1184,19 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     None
 }
 
+/// The member a class keeps its metaclass in, when it has one other than
+/// `type`: one a program cannot name, so that a `__metaclass__` a class
+/// body defines is an attribute like any other, as in Python 3.
+pub(crate) const METACLASS: &str = "$metaclass";
+
 /// The members the host keeps in classes of its own beside those Python
-/// gives them: what marks the first of the exceptions, and the built-in a
-/// class stands for.
-const KEPT: [&str; 3] = [
+/// gives them: what marks the first of the exceptions, the built-in a
+/// class stands for, and its metaclass.
+const KEPT: [&str; 4] = [
     ExceptionFamily::MARK,
     "$builtin",
     crate::library::type_name::TYPE_NAME,
+    METACLASS,
 ];
 
 /// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),

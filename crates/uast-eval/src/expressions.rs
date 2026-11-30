@@ -582,15 +582,27 @@ impl Interpreter {
 
     /// `op` of `operand`.
     pub fn unary(&mut self, op: UnaryOp, operand: &Value) -> Result<Value, Exception> {
-        if let Value::Object(object) = operand
-            && op != UnaryOp::Not
-            && let Some(name) = self.host().unary_method(op)
-            && let Some(member) = object.class.member(name)
-        {
-            return self.call(&member, crate::Arguments::new(vec![operand.clone()]));
+        if op == UnaryOp::Not {
+            return Ok(Value::Bool(!self.truth(operand)?));
         }
-        Ok(match (op, operand) {
-            (UnaryOp::Not, v) => Value::Bool(!self.truth(v)?),
+        // The member of the object's class, bound as reading it from the
+        // object binds it (a static method is given nothing, a class
+        // method the class).
+        if let Some(name) = self.host().unary_method(op)
+            && let Some(member) = self.special_member(operand, name)?
+        {
+            return self.call(&member, crate::Arguments::new(vec![]));
+        }
+        // An object extending a number with no member of its own for `op`
+        // is that number to it, as the result is (`-I(2)` of an int
+        // subclass is the int -2). What the number it extends refuses, it
+        // refuses as itself.
+        let number = match operand {
+            Value::Object(_) => self.host().unwrap(operand),
+            _ => None,
+        };
+        let value = number.as_ref().unwrap_or(operand);
+        Ok(match (op, value) {
             (UnaryOp::Negate, Value::Int(i)) => match i.checked_neg() {
                 Some(i) => Value::Int(i),
                 None => return Err(self.error(ErrorKind::Overflow, "negation")),
@@ -599,10 +611,10 @@ impl Interpreter {
             (UnaryOp::Negate, Value::Float(f)) => Value::Float(-f),
             (UnaryOp::BitNot, Value::Int(i)) => Value::Int(!i),
             (UnaryOp::BitNot, Value::Bool(b)) => Value::Int(!i128::from(*b)),
-            (op, v) => {
+            (op, _) => {
                 return Err(self.fault(Fault::Unary {
                     op,
-                    operand: v.clone(),
+                    operand: operand.clone(),
                 }));
             }
         })

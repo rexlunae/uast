@@ -1432,7 +1432,13 @@ impl<'a> Lowering<'a> {
         let private = assigned
             .iter()
             .any(|n| n.starts_with("__") && !n.ends_with("__"));
-        let made = !bases.is_empty() || metaclass.is_some() || private || !keywords.is_empty();
+        // A class defining `__eq__` is made there too, which gives it the
+        // `__hash__` of None CPython's `type.__new__` gives one defining no
+        // `__hash__`, once a metaclass has had the namespace as the body
+        // left it.
+        let equality = assigned.iter().any(|n| n == "__eq__");
+        let made =
+            !bases.is_empty() || metaclass.is_some() || private || !keywords.is_empty() || equality;
         let mut members = assigned
             .iter()
             .flat_map(|n| declare(n, span))

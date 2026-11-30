@@ -547,6 +547,11 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
             )),
         };
     }
+    // Bytes are themselves, whatever a class deriving from `bytes` says
+    // its `__bytes__` are, as CPython reads them.
+    if let Some(Value::Bytes(b)) = i.host().unwrap(value) {
+        return Ok(latin(&b));
+    }
     // A buffer (bytearray, memoryview, array) is read, whatever a class
     // deriving from it says its `__bytes__` are, and however its bytes
     // lie; anything else is asked.
@@ -584,22 +589,38 @@ fn percent_text(
     values: &Value,
     bytes: bool,
 ) -> Result<String, Exception> {
-    // A dict, or any object that can be subscripted, is where `%(key)`
-    // looks its keys up (CPython takes any mapping that is not a tuple or
-    // text).
-    let mapping = match values {
-        Value::Map(_) => true,
-        Value::Object(o) => o.class.member("__getitem__").is_some(),
-        _ => false,
+    // What `%(key)` looks its keys up in, as CPython decides it: anything
+    // that can be subscripted (a dict, a list, bytes, an object whose
+    // class has `__getitem__`) but a tuple or a string, and in bytes
+    // formatting bytes or a bytearray, of a class deriving from them or
+    // not. A string that only has a `__getitem__` of its own is formatted.
+    let own = i.host().unwrap(values);
+    let kind = own.as_ref().unwrap_or(values);
+    let mapping = match kind {
+        Value::Tuple(_) | Value::Str(_) => false,
+        Value::Bytes(_) => !bytes,
+        Value::Map(_) | Value::List(_) => true,
+        _ if bytes && crate::library::bytes_methods::is_bytearray(values) => false,
+        // Anything else by its own class: an object of a class deriving
+        // from `int` that has a `__getitem__` of its own is a mapping, and
+        // a class whose metaclass has one (an enum), but not a class that
+        // only has `__class_getitem__`.
+        _ => match values {
+            Value::Object(o) => o.class.member("__getitem__").is_some(),
+            Value::Class(c) => matches!(
+                c.member(crate::library::members::METACLASS),
+                Some(Value::Class(meta)) if meta.member("__getitem__").is_some()
+            ),
+            _ => false,
+        },
     };
-    let mut positional: Vec<Value> = match values {
+    // The items of a tuple, of a class deriving from `tuple` too, are the
+    // values; anything else is the one value.
+    let mut positional: Vec<Value> = match kind {
         Value::Tuple(t) => t.to_vec(),
-        other => vec![other.clone()],
+        _ => vec![values.clone()],
     };
     positional.reverse();
-    // Once a key is looked up, the values are the mapping's alone: a
-    // conversion without a key then has nothing to take, as in CPython.
-    let mut keyed = false;
     let mut out = String::with_capacity(format.len());
     let chars: Vec<char> = format.chars().collect();
     let mut at = 0;
@@ -610,119 +631,119 @@ fn percent_text(
             out.push(c);
             continue;
         }
-        let mut key = None;
+        // `%%` is a `%`, right after the first only.
+        if chars.get(at) == Some(&'%') {
+            out.push('%');
+            at += 1;
+            continue;
+        }
         if chars.get(at) == Some(&'(') {
-            let end = chars[at..].iter().position(|&c| c == ')').map(|p| p + at);
-            let Some(end) = end else {
+            // Only a mapping has keys to look up.
+            if !mapping {
+                return Err(fail(i, ErrorKind::Type, "format requires a mapping"));
+            }
+            // The key runs to the parenthesis that balances the first, so
+            // that it may hold parentheses of its own (`%((a))s`).
+            let mut depth = 0usize;
+            let end = chars[at..].iter().position(|&c| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            let Some(end) = end.map(|p| p + at) else {
                 return Err(fail(i, ErrorKind::Value, "incomplete format key"));
             };
-            key = Some(chars[at + 1..end].iter().collect::<String>());
+            let key: String = chars[at + 1..end].iter().collect();
             at = end + 1;
+            // Looked up at once, before the rest of the conversion is
+            // read, as CPython does. What the key names is then the one
+            // value left, for a `*` width as for the conversion: one
+            // without a key after it has nothing to take.
+            positional = vec![keyed(i, values, &key, bytes)?];
         }
+        // Flags, then a width and a precision, each digits or `*` for the
+        // next value, then one length (`h`, `l` or `L`), which changes
+        // nothing: a second is the conversion, and unknown.
         let mut spec = String::new();
-        while at < chars.len() && "-+ #0123456789.*".contains(chars[at]) {
-            spec.push(chars[at]);
+        while let Some(&flag) = chars.get(at)
+            && "-+ #0".contains(flag)
+        {
+            spec.push(flag);
+            at += 1;
+        }
+        if chars.get(at) == Some(&'*') {
+            at += 1;
+            // A negative width aligns left.
+            let n = star(i, &mut positional)?;
+            if n < 0 {
+                spec.insert(0, '-');
+            }
+            spec.push_str(&n.unsigned_abs().to_string());
+        } else {
+            while let Some(&digit) = chars.get(at)
+                && digit.is_ascii_digit()
+            {
+                spec.push(digit);
+                at += 1;
+            }
+        }
+        if chars.get(at) == Some(&'.') {
+            spec.push('.');
+            at += 1;
+            if chars.get(at) == Some(&'*') {
+                at += 1;
+                let n = star(i, &mut positional)?;
+                spec.push_str(&n.max(0).to_string());
+            } else {
+                while let Some(&digit) = chars.get(at)
+                    && digit.is_ascii_digit()
+                {
+                    spec.push(digit);
+                    at += 1;
+                }
+            }
+        }
+        if matches!(chars.get(at), Some('h' | 'l' | 'L')) {
             at += 1;
         }
         let Some(&conversion) = chars.get(at) else {
             return Err(fail(i, ErrorKind::Value, "incomplete format"));
         };
+        let place = at;
         at += 1;
-        if conversion == '%' {
-            out.push('%');
-            continue;
-        }
-        // A `*` width or precision is the next argument: an integer, a
-        // negative width aligning left.
-        if spec.contains('*') {
-            let mut filled = String::new();
-            let mut precision = false;
-            for c in spec.chars() {
-                if c == '.' {
-                    precision = true;
-                }
-                if c != '*' {
-                    filled.push(c);
-                    continue;
-                }
-                // An object of a class deriving from int is the int it keeps.
-                let given = positional.pop().map(|v| match &v {
-                    Value::Object(o)
-                        if matches!(
-                            o.class.member("$builtin"),
-                            Some(Value::Native(b)) if &*b.name == "int"
-                        ) =>
-                    {
-                        o.fields
-                            .borrow()
-                            .get_str(crate::library::builtins::WRAPPED)
-                            .unwrap_or_else(|| v.clone())
-                    }
-                    _ => v,
-                });
-                let n = match given {
-                    Some(Value::Int(n)) if !mapping => n,
-                    Some(Value::Bool(b)) if !mapping => i128::from(b),
-                    Some(_) => return Err(fail(i, ErrorKind::Type, "* wants int")),
-                    None => {
-                        return Err(fail(
-                            i,
-                            ErrorKind::Type,
-                            "not enough arguments for format string",
-                        ));
-                    }
-                };
-                if precision {
-                    filled.push_str(&n.max(0).to_string());
-                } else {
-                    if n < 0 {
-                        filled.insert(0, '-');
-                    }
-                    filled.push_str(&n.unsigned_abs().to_string());
-                }
-            }
-            spec = filled;
-        }
-        keyed |= key.is_some() && mapping;
-        let value = match (&key, values) {
-            // Bytes formatting looks its keys up as bytes.
-            (Some(k), Value::Map(m)) if bytes => {
-                let key: Vec<u8> = k.chars().map(|c| c as u32 as u8).collect();
-                let key = Value::Bytes(key.into());
-                let found = m.borrow().get(&key);
-                match found {
-                    Ok(Some(v)) => v,
-                    _ => {
-                        let shown = py_repr(i, &key)?;
-                        return Err(fail(i, ErrorKind::Key, shown));
-                    }
-                }
-            }
-            (Some(k), Value::Map(m)) => match m.borrow().get_str(k) {
-                Some(v) => v,
-                None => return Err(fail(i, ErrorKind::Key, k)),
-            },
-            // Any other mapping is subscripted, with bytes keys for bytes
-            // formatting; what it raises goes through.
-            (Some(k), Value::Object(_)) if mapping => {
-                let key = if bytes {
-                    Value::Bytes(k.chars().map(|c| c as u32 as u8).collect::<Vec<_>>().into())
-                } else {
-                    Value::str(k)
-                };
-                i.index(values, &key)?
-            }
-            _ => match positional.pop().filter(|_| !keyed) {
-                Some(v) => v,
-                None => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        "not enough arguments for format string",
-                    ));
-                }
-            },
+        // The value is taken before the conversion is known, as CPython
+        // takes it: `'%z' % ()` has too few values.
+        let Some(value) = positional.pop() else {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                "not enough arguments for format string",
+            ));
         };
+        let known = matches!(
+            conversion,
+            's' | 'r'
+                | 'a'
+                | 'c'
+                | 'd'
+                | 'i'
+                | 'u'
+                | 'o'
+                | 'x'
+                | 'X'
+                | 'e'
+                | 'E'
+                | 'f'
+                | 'F'
+                | 'g'
+                | 'G'
+        ) || (bytes && conversion == 'b');
+        if !known {
+            return Err(unsupported(i, conversion, place, bytes));
+        }
         let (flags, width, precision) = percent_spec(&spec);
         // %c gives one character, whatever precision is asked for.
         let precision = if conversion == 'c' { None } else { precision };
@@ -780,6 +801,78 @@ fn percent_text(
         ));
     }
     Ok(out)
+}
+
+/// What the key `key` of a `%(key)` conversion names in the mapping
+/// `values`, subscripted as Python subscripts it: bytes formatting looks
+/// its keys up as bytes. What the mapping raises goes through
+/// (`'%(a)s' % [1]`, a missing key's `KeyError`).
+fn keyed(i: &mut Interpreter, values: &Value, key: &str, bytes: bool) -> Result<Value, Exception> {
+    let key = if bytes {
+        Value::Bytes(
+            key.chars()
+                .map(|c| c as u32 as u8)
+                .collect::<Vec<_>>()
+                .into(),
+        )
+    } else {
+        Value::str(key)
+    };
+    i.index(values, &key)
+}
+
+/// The `*` of a width or a precision: the next value, which is an
+/// integer, or an object of a class deriving from `int`.
+fn star(i: &mut Interpreter, positional: &mut Vec<Value>) -> Result<i128, Exception> {
+    let Some(given) = positional.pop() else {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            "not enough arguments for format string",
+        ));
+    };
+    // Only what a class deriving from `int` keeps: a field of the same
+    // name that a program set on its own object is no int.
+    let given = match &given {
+        Value::Object(o)
+            if matches!(
+                o.class.member("$builtin"),
+                Some(Value::Native(b)) if &*b.name == "int"
+            ) =>
+        {
+            i.host().unwrap(&given).unwrap_or(given)
+        }
+        _ => given,
+    };
+    match given {
+        Value::Int(n) => Ok(n),
+        Value::Bool(b) => Ok(i128::from(b)),
+        _ => Err(fail(i, ErrorKind::Type, "* wants int")),
+    }
+}
+
+/// CPython's refusal of the conversion `conversion` at `place` in the
+/// format, which it knows nothing of. Bytes formatting shows the byte
+/// itself, and above 0x7f fails to (a signed `char` in CPython).
+fn unsupported(i: &mut Interpreter, conversion: char, place: usize, bytes: bool) -> Exception {
+    let code = conversion as u32;
+    if bytes && code > 0x7f {
+        return fail(
+            i,
+            ErrorKind::Overflow,
+            "character argument not in range(0x110000)",
+        );
+    }
+    let shown = if bytes || (31..=126).contains(&code) {
+        conversion
+    } else {
+        '?'
+    };
+    fail(
+        i,
+        ErrorKind::Value,
+        format!("unsupported format character '{shown}' ({code:#x}) at index {place}"),
+    )
 }
 
 fn percent_spec(spec: &str) -> (String, usize, Option<usize>) {
