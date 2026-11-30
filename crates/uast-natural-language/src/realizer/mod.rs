@@ -143,20 +143,13 @@ impl<'a> Realizer<'a> {
     /// The form of the word at `at`: its lemma's paradigm, selected by the
     /// word's features and the head's that the language agrees with.
     ///
-    /// # A known limit: agreement no inflection of the entry expresses
-    ///
     /// The request is the word's features plus the ones agreement copies. It
     /// is answered by the lexicon's paradigm, then by the language's suffix
-    /// rules, then, when a case is all that is missing, by the same request
-    /// without its case -- a paradigm may syncretise a case. What is *not* yet
-    /// done is dropping one other agreed feature while keeping the rest: a
-    /// German adjective whose entry records no gender but whose suffix rule
-    /// writes the plural answers with its citation form (`Rot Häuser`) where
-    /// the language writes `Rote Häuser`. Every attempt to add that step either
-    /// changed a form that was already right for German, Spanish and English or
-    /// left this one wrong, so it is left undone and stated here. The words
-    /// that do work -- a paradigm carrying the feature, or a suffix rule writing
-    /// the whole request -- are the ones the tests cover.
+    /// rules for exactly those features, then by a rule that writes a part of
+    /// them -- a German adjective whose entry records no gender, with a plural
+    /// rule naming only `Number=Plur`, writes `Rote Häuser` for a request that
+    /// also carries `Gender=Neut`. A form the request cannot be written for is
+    /// then asked for without its case, since a paradigm may syncretise one.
     fn form(
         &self,
         analysis: &DependencyAnalysis,
@@ -370,11 +363,53 @@ impl<'a> Realizer<'a> {
         features: &[uast_core::Feature],
         profile: &LanguageProfile,
     ) -> Option<String> {
-        if let Some(form) = lexeme.form(features) {
-            return Some(form.to_string());
-        }
-        uast_core::inflect(lemma, features, &profile.suffixes).map(|(form, _rule)| form)
+        select_form(lexeme, lemma, features, profile)
     }
+}
+
+/// The form `lexeme` (or, failing that, `lemma`'s suffix rules) writes for
+/// `features`, and the features that form actually carries the word's
+/// meaning for. `None` where neither the lexicon nor a rule writes one.
+///
+/// This is the one place a form is chosen, so a translator asking whether a
+/// word can be written with a feature reads the same answer the realizer
+/// writes. A rule is asked for the features it can write, since a productive
+/// rule states only the features that matter to it: German's plural rule is
+/// `Number=Plur` alone, and a subject also carries `Case=Nom`.
+pub(crate) fn select_form(
+    lexeme: &uast_core::Lexeme,
+    lemma: &str,
+    features: &[uast_core::Feature],
+    profile: &LanguageProfile,
+) -> Option<String> {
+    if let Some(form) = lexeme.form(features) {
+        return Some(form.to_string());
+    }
+    if let Some((form, _rule)) = uast_core::inflect(lemma, features, &profile.suffixes) {
+        return Some(form);
+    }
+    // No rule names exactly this bundle, but one may name a part of it: a
+    // plural-only rule asked for `Number=Plur|Case=Nom`, where the case is
+    // not what the rule writes but is still true of the word. A rule matches
+    // only when every feature it writes is carried with the same *values* --
+    // a rule for `Number=Plur` does not answer a request for `Number=Sing` --
+    // and its endings match the lemma, as `applies` requires.
+    for rule in &profile.suffixes {
+        let features_match = !rule.features.is_empty()
+            && rule
+                .features
+                .iter()
+                .all(|required| features.iter().any(|has| has == required));
+        let endings_match = rule.endings.is_empty()
+            || rule
+                .endings
+                .iter()
+                .any(|ending| lemma.ends_with(ending.as_str()));
+        if features_match && endings_match {
+            return Some(rule.form(lemma));
+        }
+    }
+    None
 }
 
 /// Gives each word the case its relation asks for, unless it already has one.

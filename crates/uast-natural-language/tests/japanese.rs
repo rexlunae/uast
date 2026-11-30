@@ -793,13 +793,12 @@ fn every_regional_tag_a_lexicon_uses_is_one_of_its_dialects() {
 }
 
 #[test]
-fn an_agreed_feature_the_paradigm_cannot_express_is_a_known_limit() {
+fn an_agreed_feature_a_rule_does_not_name_is_still_written() {
     // A German adjective whose entry records no gender, with a suffix rule that
-    // writes the plural: the language writes `Rote Häuser` and the realizer
-    // writes the citation form, because the request carries an agreed gender no
-    // inflection expresses and dropping it would also drop the plural.
-    // `Realizer::form` documents the limit; this test states the behaviour so
-    // that fixing it is a deliberate change to this assertion.
+    // writes the plural: the language writes `Rote Häuser`. The request carries
+    // an agreed gender no inflection expresses, and the plural rule names only
+    // `Number=Plur` -- it is asked for the part it writes rather than refused
+    // for the bundle it does not name, which is what the realizer did before.
     let adjective = uast_core::Lexeme {
         headword: "rot".to_string(),
         language: tag("de"),
@@ -833,7 +832,7 @@ fn an_agreed_feature_the_paradigm_cannot_express_is_a_known_limit() {
     let written = Realizer::new(&catalog)
         .realize(&analysis, &tag("de"), &LanguageProfile::german())
         .expect("it writes");
-    assert_eq!(written.text, "Rot Häuser");
+    assert_eq!(written.text, "Rote Häuser");
 }
 
 #[test]

@@ -398,18 +398,16 @@ impl<'a> Says<'a> {
         if declared(&feature.name) {
             // The profile says this category exists in the language. If we
             // have no lexicon entry for this word, we cannot prove it cannot
-            // be expressed -- allow crossing. If there is an entry, ask it:
-            // the entry's paradigm (via `Lexeme::form`) covers explicit forms,
-            // and the profile's suffix rules cover productive morphology. A
-            // feature crosses when the target can write a form that carries it
-            // beside all the others.
+            // be expressed -- allow crossing. If there is an entry, ask the
+            // realizer's own form selection: a feature crosses when the
+            // target can write a form that carries it beside all the others,
+            // which is the form the realizer will write it with.
             let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
                 return true;
             };
             let mut bundle = others.clone();
             bundle.push(feature.clone());
-            entry.form(&bundle).is_some()
-                || uast_core::inflect(self.lemma, &bundle, &self.profile.suffixes).is_some()
+            crate::realizer::select_form(entry, self.lemma, &bundle, self.profile).is_some()
         } else {
             // The profile does not declare this category: only the lexicon can
             // confirm it. A feature the first entry explicitly records --
