@@ -5220,3 +5220,71 @@ fn an_array_defined_without_its_bound_takes_the_bound_declared_before() {
         .collect();
     assert_eq!(arrays.len(), 1, "{:?}", lowered.program.globals);
 }
+
+/// A static member function template's address, named with its arguments
+/// as written, in a table of function pointers: protobuf's
+/// `TcParser::kMiniParseTable` holds `&MpVarint<false>` and
+/// `&MpVarint<true>`, and `&Error` beside them. Each is the address of
+/// that specialization, so the table's items are distinct functions.
+#[test]
+fn a_static_member_template_specialization_takes_its_own_address() {
+    let source = r#"
+struct Msg { int n; };
+typedef const char* (*Fn)(Msg*);
+struct P {
+    template <bool split>
+    static const char* Mp(Msg* m) { return split ? "split" : "whole"; }
+    static const char* Err(Msg* m) { return "error"; }
+    static const Fn kTable[];
+};
+const Fn P::kTable[] = { &P::Err, &P::Mp<false>, &P::Mp<true> };
+int main() {
+    Msg m{0};
+    if (P::kTable[0](&m) != P::Err(&m)) return 1;
+    if (P::kTable[1](&m) != P::Mp<false>(&m)) return 2;
+    if (P::kTable[2](&m) != P::Mp<true>(&m)) return 3;
+    if (P::kTable[1](&m) == P::kTable[2](&m)) return 4;
+    return 0;
+}
+"#;
+    assert_eq!(evaluated(source), Ok(0));
+}
+
+/// The shape protobuf's `TcParser::kMiniParseTable` has: a `constexpr`
+/// static member array defined out of line, each item the address of a
+/// static member function template's specialization named with its
+/// arguments as written, mixed with plain static member functions.
+#[test]
+fn a_constexpr_static_member_table_of_template_specializations() {
+    let source = r#"
+struct Msg { int n; };
+typedef const char* (*TailCallParseFunc)(Msg*);
+struct TcParser {
+    template <bool split>
+    static const char* MpVarint(Msg* m) { return split ? "split" : "whole"; }
+    template <bool split>
+    static const char* MpFixed(Msg* m) { return split ? "sfixed" : "fixed"; }
+    static const char* MpFallback(Msg* m) { return "fallback"; }
+    static const char* Error(Msg* m) { return "error"; }
+    static constexpr TailCallParseFunc kMiniParseTable[] = {
+        &MpFallback,
+        &MpVarint<false>,
+        &MpFixed<false>,
+        &MpVarint<true>,
+        &MpFixed<true>,
+        &Error,
+    };
+};
+int main() {
+    Msg m{0};
+    if (TcParser::kMiniParseTable[0](&m) != TcParser::MpFallback(&m)) return 1;
+    if (TcParser::kMiniParseTable[1](&m) != TcParser::MpVarint<false>(&m)) return 2;
+    if (TcParser::kMiniParseTable[2](&m) != TcParser::MpFixed<false>(&m)) return 3;
+    if (TcParser::kMiniParseTable[3](&m) != TcParser::MpVarint<true>(&m)) return 4;
+    if (TcParser::kMiniParseTable[4](&m) != TcParser::MpFixed<true>(&m)) return 5;
+    if (TcParser::kMiniParseTable[5](&m) != TcParser::Error(&m)) return 6;
+    return 0;
+}
+"#;
+    assert_eq!(evaluated(source), Ok(0));
+}
