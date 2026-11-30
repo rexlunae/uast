@@ -285,10 +285,18 @@ impl<'a> Realizer<'a> {
                     .any(|(_, feature)| &feature.name == name)
                 || profile.inflects.contains(name)
         };
+        // A feature the language inflects for is never dropped as
+        // unexpressible: `VerbForm` is one English requires, and a participle
+        // the lexicon does not list is a missing form, not a licence to write
+        // the past tense instead (*has ran* for *has run*). What may be
+        // dropped is a feature the profile says nothing about -- a case this
+        // word's paradigm syncretises, or a category another language carried
+        // in.
         let scriptable: Vec<uast_core::Feature> = features
             .iter()
             .filter(|wanted| {
                 !grammatical(&wanted.name)
+                    || profile.inflects.contains(&wanted.name)
                     || lexeme.inflections.iter().any(|inflection| {
                         inflection
                             .features

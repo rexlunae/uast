@@ -834,3 +834,65 @@ fn two_undeclared_features_on_incompatible_forms_are_both_lost_regardless_of_inp
         );
     }
 }
+
+/// A relative pronoun's marker survives a hop even though no language inflects
+/// for it: the target's order table reads `PronType=Rel` to put the pronoun
+/// before the verb it heads, so dropping it would put `which` after `bought`.
+#[test]
+fn a_relative_pronoun_keeps_the_marker_its_order_needs() {
+    use uast_core::{DependencyAnalysis, UniversalRelation};
+    let en = language("en");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tque\twhich\tPRON\t_\tPronType=Rel|Case=Nom\t3\tobj\t_\t_\n\
+         2\thouses\thouse\tNOUN\t_\tNumber=Plur\t1\tnsubj\t_\t_\n\
+         3\tbought\tbuy\tVERB\t_\tTense=Past\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let es: LanguageTag = "es".parse().unwrap();
+    let translator = translator(&language("es"), &en).with_lexicon(&en.catalog);
+    let translation = translator
+        .translate_recorded(&source, &es, &en.tag)
+        .expect("it hops");
+    let pronoun = translation
+        .analysis
+        .words
+        .iter()
+        .find(|word| word.lemma.as_deref() == Some("which"))
+        .expect("the pronoun");
+    assert!(
+        pronoun
+            .features
+            .iter()
+            .any(|f| f.name.as_str() == "PronType" && f.values.iter().any(|v| v.as_str() == "Rel")),
+        "PronType=Rel was dropped: {:?}",
+        pronoun.features
+    );
+    // And the order it serves holds: the pronoun comes before the verb.
+    let at = translation
+        .analysis
+        .words
+        .iter()
+        .position(|word| word.lemma.as_deref() == Some("which"))
+        .expect("the pronoun");
+    let verb = translation
+        .analysis
+        .words
+        .iter()
+        .position(|word| word.lemma.as_deref() == Some("buy"))
+        .expect("the verb");
+    let written = uast_natural_language::Realizer::new(&en.catalog)
+        .realize(&translation.analysis, &en.tag, &en.profile)
+        .expect("it writes");
+    let text = written.text.to_lowercase();
+    assert!(
+        text.find("which") < text.find("bought"),
+        "the pronoun stands before its verb in {text:?} ({at} vs {verb})"
+    );
+    assert!(
+        translation
+            .analysis
+            .words
+            .iter()
+            .any(|w| w.relation.relation == UniversalRelation::Obj)
+    );
+}

@@ -879,3 +879,30 @@ fn a_clause_shape_is_stated_and_not_inferred_from_particles() {
         ClauseOrder::SubjectFirst
     );
 }
+
+/// A participle the lexicon does not list is a missing form, not the past
+/// tense it happens to share a tense with. English requires `VerbForm`, so
+/// `has run` with no participle must be reported rather than written `has ran`.
+#[test]
+fn a_missing_participle_is_reported_not_written_as_the_past() {
+    let catalog = Catalog::seed_english();
+    let profile = LanguageProfile::english();
+    // `run` lists `ran` for the past and no participle at all.
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tdog\tdog\tNOUN\t_\tNumber=Sing\t2\tnsubj\t_\t_\n\
+         2\trun\trun\tVERB\t_\tTense=Past|VerbForm=Part\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written = Realizer::new(&catalog).realize(&analysis, &tag("en"), &profile);
+    match written {
+        Ok(realized) => assert!(
+            !realized.text.to_lowercase().contains("ran"),
+            "the participle was written as the past tense: {:?}",
+            realized.text
+        ),
+        Err(error) => assert!(
+            error.to_string().contains("no form"),
+            "a missing form is named: {error}"
+        ),
+    }
+}

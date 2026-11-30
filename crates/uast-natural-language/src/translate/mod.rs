@@ -257,7 +257,11 @@ impl Translator {
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
             for feature in &carried {
-                if says.feature(feature) {
+                // A feature the target's order table reads is kept even where
+                // no inflection writes it: `PronType=Rel` picks where a
+                // relative pronoun stands, and dropping it puts `which` after
+                // the verb it heads. It is structure, not spelling.
+                if says.feature(feature) || order_uses(target, feature) {
                     kept.push(feature.clone());
                 } else {
                     lost.push(feature.name.clone());
@@ -416,6 +420,20 @@ impl<'a> Says<'a> {
             lexicon_records(self.lexicon, self.language, self.lemma, feature, &others)
         }
     }
+}
+
+/// Whether one of `profile`'s order rules is conditioned on this very
+/// `feature`, name and value. Such a feature decides where the word stands,
+/// so a hop keeps it whether or not any inflection writes it: `PronType=Rel`
+/// is how English puts `which` before the verb it heads, and no English
+/// paradigm inflects for it. `PronType=Dem` on a determiner matches no rule
+/// and is not kept by this.
+fn order_uses(profile: &LanguageProfile, feature: &uast_core::Feature) -> bool {
+    profile
+        .order
+        .rules
+        .iter()
+        .any(|rule| rule.when.contains(feature))
 }
 
 /// The first entry `language`'s lexicon has for `lemma`, if any.
