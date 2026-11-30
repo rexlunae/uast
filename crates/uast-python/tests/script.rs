@@ -704,7 +704,7 @@ fn importing_a_missing_name_is_an_import_error() {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "ImportError cannot import name 'NoSuchThing' from 'json'\n"
+        "ImportError cannot import name 'NoSuchThing' from 'json' (<frozen json>)\n"
     );
 }
 

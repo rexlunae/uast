@@ -958,7 +958,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 Value::Class(class) => add_class(class, &mut add),
                 // A dictionary's keys are data, not attributes: what it
                 // answers to are its methods. A module's dict is one too.
-                Value::Map(_) => names.extend(
+                Value::Map(map) if map.borrow().is_data() => names.extend(
                     [
                         "clear",
                         "copy",
@@ -973,6 +973,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     ]
                     .map(String::from),
                 ),
+                // A map whose keys are its attributes (argparse's namespace).
+                Value::Map(map) => add(&map.borrow()),
                 _ => {}
             }
             names.sort();
@@ -1243,21 +1245,36 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("$public", |i, a| {
             let module = arg(i, &a, 0, "module")?;
             // A module's names are its namespace's, which are its fields.
-            let map = match &module {
-                Value::Map(map) => map.clone(),
-                Value::Object(object) => object.fields.clone(),
+            // What its `__all__` names are its attributes, as CPython reads
+            // them: its own `__getattr__` may give one it does not hold
+            // (PEP 562), and one it cannot give is an error.
+            let (map, all) = match &module {
+                Value::Map(map) => (map.clone(), map.borrow().get_str("__all__")),
+                Value::Object(object) => {
+                    let all = match i.member(&module, "__all__") {
+                        Ok(all) => Some(all),
+                        Err(e) if is_attribute_error(i, &e) => None,
+                        Err(e) => return Err(e),
+                    };
+                    (object.fields.clone(), all)
+                }
                 _ => return Ok(module),
             };
-            let map = map.borrow();
             let mut out = Map::new();
-            if let Some(all) = map.get_str("__all__") {
+            if let Some(all) = all {
                 for name in i.elements(&all)? {
                     let n = text(i, &name)?;
-                    if let Some(v) = map.get_str(&n) {
-                        out.insert_str(&n, v);
-                    }
+                    let value = match &module {
+                        Value::Object(_) => i.member(&module, &n)?,
+                        _ => match map.borrow().get_str(&n) {
+                            Some(v) => v,
+                            None => continue,
+                        },
+                    };
+                    out.insert_str(&n, value);
                 }
             } else {
+                let map = map.borrow();
                 for (k, v) in map.iter() {
                     if let Value::Str(k) = k
                         && !k.starts_with('_')
@@ -1328,7 +1345,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let member = text(i, &member)?;
             match i.member(&module, &member) {
                 Ok(v) => Ok(v),
-                Err(e) => {
+                // Only a missing attribute is looked for as a submodule:
+                // anything else the lookup raised (a module's own
+                // `__getattr__` may raise anything) is the error.
+                Err(e) if !is_attribute_error(i, &e) => Err(e),
+                Err(_) => {
                     let name = text(i, &name)?;
                     // A submodule not yet imported. When there is no such
                     // submodule the member is what is missing; when there is
@@ -1337,20 +1358,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     match import_dotted(i, &dotted) {
                         Ok(v) => Ok(v),
                         // Neither a member nor a submodule: an ImportError,
-                        // as Python raises it.
-                        Err(failed)
-                            if no_module(&failed, &dotted)
-                                && e.kind == Some(ErrorKind::Attribute) =>
-                        {
-                            Err(raise(
-                                i,
-                                "ImportError",
-                                vec![Value::str(format!(
-                                    "cannot import name '{member}' from '{name}'"
-                                ))],
-                            ))
+                        // as Python raises it, naming the module's file.
+                        Err(failed) if no_module(&failed, &dotted) => {
+                            Err(cannot_import(i, &module, &name, &member))
                         }
-                        Err(failed) if no_module(&failed, &dotted) => Err(e),
                         Err(failed) => Err(failed),
                     }
                 }
@@ -1369,6 +1380,30 @@ fn no_module(failed: &Exception, name: &str) -> bool {
     };
     failed.kind == Some(ErrorKind::Import)
         && matches!(object.fields.borrow().get_str("name"), Some(Value::Str(n)) if &*n == name)
+}
+
+/// The ImportError `from name import member` raises when `module` has no
+/// such member and there is no such submodule, in CPython's words: they
+/// name the module's file, or say its location is unknown. The error's
+/// `name` and `path` are the module's name and file, as CPython's are.
+fn cannot_import(i: &mut Interpreter, module: &Value, name: &str, member: &str) -> Exception {
+    let file = match module {
+        Value::Object(object) => object.fields.borrow().get_str("__file__"),
+        Value::Map(map) => map.borrow().get_str("__file__"),
+        _ => None,
+    };
+    let (place, path) = match file {
+        Some(Value::Str(file)) => (file.to_string(), Value::Str(file)),
+        _ => ("unknown location".to_string(), Value::None),
+    };
+    let message = format!("cannot import name '{member}' from '{name}' ({place})");
+    let e = raise(i, "ImportError", vec![Value::str(message)]);
+    if let Value::Object(object) = &e.value {
+        let mut fields = object.fields.borrow_mut();
+        fields.insert_str("name", Value::str(name));
+        fields.insert_str("path", path);
+    }
+    e
 }
 
 /// What `locals()` gives for a name the body has not bound yet.
@@ -2059,7 +2094,6 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
             // `types.ModuleType`, the class modules are objects of: one it
             // makes, or a class deriving from it makes, knows its name.
             if name == "module" {
-                members.insert_str("__module__", Value::str("builtins"));
                 members.insert_str(
                     "__init__",
                     Native::method("__init__", |i, a| {

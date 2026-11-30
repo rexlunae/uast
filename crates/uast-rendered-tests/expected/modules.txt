@@ -1,6 +1,8 @@
+os.path registered True
 type (<class 'module'>, True, True, 'module')
 isinstance (True, False, False)
 class (True, 'module', 'builtins', "<class 'module'>")
+no __module__ (None, False)
 repr ("<module 'sys' (built-in)>", "<module 'made'>", "<module 'fmt'>")
 same module (True, True, True)
 identity (True, True, True, 2)
@@ -21,11 +23,18 @@ missing made AttributeError module 'made' has no attribute 'nope'
 missing delete AttributeError 'module' object has no attribute 'nope'
 missing unnamed AttributeError module has no attribute 'nope'
 dir (['__doc__', '__loader__', '__name__', '__package__', '__spec__'], True)
+dir parsed True
 exec into (2, 2)
 own getattr ('made lazily', 'made lazily', False, 'default')
 own getattr refuses AttributeError module 'lazy' has no attribute 'other'
 own dir ['a', 'b', 'made']
 from import 'made lazily'
+from import refuses ImportError cannot import name 'other' from 'lazy' (unknown location)
+from import names file ImportError cannot import name 'other' from 'filed' (/nowhere/filed.py)
+from import error ('lazy', None)
+from import raises RuntimeError boom
+star import 42
+star import missing AttributeError module 'listed' has no attribute 'absent'
 pickle 0 TypeError cannot pickle 'module' object
 pickle 1 TypeError cannot pickle 'module' object
 pickle 2 TypeError cannot pickle 'module' object

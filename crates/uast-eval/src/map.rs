@@ -25,7 +25,8 @@ pub struct Map {
     /// object hashed alike may equal.
     plain: usize,
     /// Whether it is a module's namespace, the map its code runs in (see
-    /// [`Value::module_namespace`](crate::Value::module_namespace)).
+    /// [`Value::module_namespace`](crate::Value::module_namespace)): the
+    /// module itself unless its keys are data ([`Map::is_module`]).
     namespace: bool,
     /// The scope a module's code runs in, when it is that module's: what
     /// is set here the module's functions see as variables.
@@ -90,6 +91,16 @@ impl Map {
     /// Whether it stands for a namespace.
     pub fn is_namespace(&self) -> bool {
         self.namespace
+    }
+
+    /// Whether it is itself a module: a namespace that is no dictionary,
+    /// as a module is where the host keeps it as its map
+    /// ([`Host::module_value`](crate::Host::module_value)'s default). Such
+    /// a module is a key by identity, equal only to itself: it can change,
+    /// but it stays the same module. A namespace whose keys are data is a
+    /// module's dictionary instead (Python's), keyed and compared as any.
+    pub fn is_module(&self) -> bool {
+        self.namespace && !self.data
     }
 
     /// A copy of its entries as a plain map: one whose attributes are a

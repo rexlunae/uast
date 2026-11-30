@@ -2,7 +2,7 @@
 `types.ModuleType` whose `__dict__` is its namespace, which is a dict
 (`globals()` among them). Its type, attributes, repr, `dir()`, messages,
 module-level `__getattr__`, and what copies and pickles make of it."""
-import copy, os, os.path, pickle, sys, types
+import argparse, copy, os, pickle, sys, types
 
 def say(label, f):
     try:
@@ -12,10 +12,15 @@ def say(label, f):
 
 me = sys.modules[__name__]
 
+# `os` puts `os.path` in `sys.modules` as it loads.
+say("os.path registered", lambda: sys.modules["os.path"] is os.path)
+import os.path
+
 # What a module is.
 say("type", lambda: (type(sys), type(sys) is types.ModuleType, type(me) is types.ModuleType, type(os.path).__name__))
 say("isinstance", lambda: (isinstance(sys, types.ModuleType), isinstance(sys, dict), isinstance(vars(sys), types.ModuleType)))
 say("class", lambda: (sys.__class__ is types.ModuleType, types.ModuleType.__name__, types.ModuleType.__module__, repr(types.ModuleType)))
+say("no __module__", lambda: (getattr(sys, "__module__", None), hasattr(types.ModuleType("n"), "__module__")))
 say("repr", lambda: (repr(sys), str(types.ModuleType("made")), "%s" % types.ModuleType("fmt")))
 say("same module", lambda: (os.path is sys.modules["os.path"], me is sys.modules["__main__"], __import__("os") is os))
 say("identity", lambda: (sys == sys, sys != os, hash(sys) == hash(sys), len({sys, sys, os})))
@@ -49,6 +54,9 @@ say("missing delete", lambda: delattr(m, "nope"))
 m.__name__ = 3
 say("missing unnamed", lambda: m.nope)
 say("dir", lambda: (dir(types.ModuleType("d")), "path" in dir(sys)))
+parser = argparse.ArgumentParser()
+parser.add_argument("--output")
+say("dir parsed", lambda: "output" in dir(parser.parse_args(["--output", "o"])))
 exec("y = 2\ndef g():\n    return y\n", m.__dict__)
 say("exec into", lambda: (m.y, m.g()))
 
@@ -69,6 +77,33 @@ say("own dir", lambda: dir(lazy))
 sys.modules["lazy"] = lazy
 from lazy import made
 say("from import", lambda: made)
+say("from import refuses", lambda: exec("from lazy import other", {}))
+filed = types.ModuleType("filed")
+filed.__file__ = "/nowhere/filed.py"
+sys.modules["filed"] = filed
+say("from import names file", lambda: exec("from filed import other", {}))
+try:
+    from lazy import other
+except ImportError as e:
+    say("from import error", lambda: (e.name, e.path))
+raising = types.ModuleType("raising")
+exec('''
+__all__ = ["answer"]
+def __getattr__(name):
+    if name == "answer":
+        return 42
+    if name == "boom":
+        raise RuntimeError("boom")
+    raise AttributeError(name)
+''', raising.__dict__)
+sys.modules["raising"] = raising
+say("from import raises", lambda: exec("from raising import boom", {}))
+from raising import *
+say("star import", lambda: answer)
+listed = types.ModuleType("listed")
+listed.__all__ = ["absent"]
+sys.modules["listed"] = listed
+say("star import missing", lambda: exec("from listed import *", {}))
 
 # What a module refuses.
 for proto in range(6):

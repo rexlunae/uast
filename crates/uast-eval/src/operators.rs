@@ -228,6 +228,9 @@ impl Interpreter {
                 if Rc::ptr_eq(a, b) {
                     return Ok(true);
                 }
+                if a.borrow().is_module() || b.borrow().is_module() {
+                    return Ok(false);
+                }
                 self.reconcile(left, right)?;
                 let pairs: Vec<(Value, Option<Value>)> = {
                     let (a, b) = (a.borrow(), b.borrow());
@@ -714,7 +717,8 @@ impl Interpreter {
             return Ok(Some(false));
         }
         Ok(Some(match container {
-            // The key is worked out before the map is borrowed.
+            // The key is worked out before the map is borrowed: a module
+            // kept as its map is a key by it, which may be this very map.
             Value::Map(map) => match element.key() {
                 Some(key) => map.borrow().get_key(&key).is_some(),
                 None => {

@@ -698,7 +698,18 @@ impl Host for PythonHost {
     }
 
     fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        // `os` puts `os.path` in `sys.modules` as it loads, as CPython's
+        // `os.py` does, so that the two are one module however reached.
+        let path = match module {
+            Some(_) if name == "os" => self.native("os.path"),
+            _ => None,
+        };
         let mut modules = self.modules.borrow_mut();
+        if let Some(path) = path
+            && modules.get_str("os.path").is_none()
+        {
+            modules.insert_str("os.path", path);
+        }
         match module {
             Some(m) => modules.insert_str(name, m.clone()),
             None => {
