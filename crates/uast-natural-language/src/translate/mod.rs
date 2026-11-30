@@ -1,4 +1,4 @@
-use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, UPos};
+use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, Loss, Translation, UPos};
 
 mod phrase;
 
@@ -23,21 +23,14 @@ use phrase::Phrase;
 ///
 /// A hop is [`translate`](Self::translate); a chain is two hops, and the
 /// second reads what the first wrote.
-/// The features a word carries in its own right, which no hop may drop even
-/// when the target's agreement does not assign them.
-///
-/// A feature name alone cannot say whether it is the word's or its language's
-/// agreement: Spanish marks `Gender` and `Number` alike, yet the gender is what
-/// `casa`'s determiner and adjective copy from it -- Spanish's, and unwritable
-/// in English -- while the number is what the word itself says. So the two are
-/// told apart here: a number crosses every hop, a gender crosses only to a
-/// language that assigns one.
-const INHERENT: &[&str] = &["Number"];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translator {
     phrases: Vec<(LanguageTag, LanguageTag, Phrase)>,
     profiles: Vec<(LanguageTag, LanguageProfile)>,
+    /// The lexicon the target can draw on, when a caller gave one. It says
+    /// which forms exist, as the profile says which forms can be made: a
+    /// language with no productive rule for a plural may still list one.
+    lexicon: Vec<uast_core::Lexeme>,
 }
 
 impl Translator {
@@ -46,7 +39,20 @@ impl Translator {
         Self {
             phrases: Vec::new(),
             profiles: Vec::new(),
+            lexicon: Vec::new(),
         }
+    }
+
+    /// The lexicon the translations can draw on.
+    ///
+    /// A profile says which forms a language can *make*; a lexicon says which
+    /// forms it *has*. Swahili has no productive noun-class rule and can still
+    /// list a plural, so a hop that only asked the profile would lose a plural
+    /// the target could have written. With the lexicon given, a feature the
+    /// target's own entry records crosses and is not reported lost.
+    pub fn with_lexicon(mut self, catalog: &crate::Catalog) -> Self {
+        self.lexicon = catalog.lexicon.clone();
+        self
     }
 
     /// The phrase table says `from` is `to` when crossing from `source` into
@@ -117,18 +123,22 @@ impl Translator {
     /// the lemma it had, because a word whose meaning the table does not know
     /// is not a word to invent a meaning for. A number changes its spelling and
     /// not its value: `3775.56` is `3775,56` in Spanish, and the same value
-    /// again in English. Every word stays in the tree, so nothing is lost
-    /// between hops; the only thing a hop removes is a feature the source's
-    /// agreement put on a word and the target's agreement does not know, and
-    /// that rule is stated here and in the code that applies it.
+    /// again in English. Every word stays in the tree.
+    ///
+    /// **A feature the target does not grammaticalise is lost**, and that is the
+    /// right answer rather than a failure: Japanese marks no gender and no
+    /// number on any word, so a chain Spanish into Japanese into French cannot
+    /// carry them, and the middle hop spends them. This method returns the tree
+    /// alone; [`translate_recorded`](Self::translate_recorded) also returns what
+    /// was lost, so a caller can report it and a later hop does not believe the
+    /// feature survived.
     ///
     /// Fails when the source is not a tree, and when no profile was given for
-    /// `from` or for `to`. The target's profile says where a word stands and
-    /// how it is written; the source's says how its numbers were spelled and
-    /// which of a word's features were its own, so without it the hop could
-    /// read Spanish `12,50` as `1250` or drop a plural a later hop needs. Both
-    /// languages must be named, even when the text holds no number, because a
-    /// hop that guesses is not a hop that keeps the value. A hop between
+    /// `from` or for `to`. The target's profile says where a word stands, how it
+    /// is written and what it grammaticalises; the source's says how its numbers
+    /// were spelled, so without it the hop could read Spanish `12,50` as `1250`.
+    /// Both languages must be named, even when the text holds no number, because
+    /// a hop that guesses is not a hop that keeps the value. A hop between
     /// compatible tags -- `es` into `es-ES` -- returns the source unchanged and
     /// needs no profile at all.
     pub fn translate(
@@ -137,12 +147,37 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        self.hop(source, from, to).map(|(analysis, _)| analysis)
+    }
+
+    /// The hop itself: the tree, and what the target could not say.
+    fn hop(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+    ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
+        self.hop_with(source, from, to, &self.lexicon)
+    }
+
+    /// The same, reading `lexicon` instead of the one this translator holds.
+    ///
+    /// [`realize`](Self::realize) has a catalog in hand and needs no second copy
+    /// of it: the lexicon a caller built from a whole treebank is read where it
+    /// stands, and one lookup per word is all a hop asks of it.
+    fn hop_with(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+        lexicon: &[uast_core::Lexeme],
+    ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
         // A hop between compatible tags -- `es` into `es-ES` -- changes
         // nothing, so it needs neither profile. It is still a hop, so what it
         // returns must still be a tree.
         if from.is_compatible_with(to) {
             source.check()?;
-            return Ok(source.clone());
+            return Ok((source.clone(), Vec::new()));
         }
         let target = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
@@ -162,58 +197,98 @@ impl Translator {
         let source_numbers = source_profile.numbers;
 
         let mut out = source.clone();
-        // The features a language assigns by agreement -- the ones a dependent
-        // copies from its head -- as opposed to the ones a word carries in its
-        // own right.
-        let influenced = |profile: &LanguageProfile| -> Vec<uast_core::FeatureName> {
-            profile.agreement.marked.clone()
-        };
-        let source_influenced = influenced(source_profile);
-        let target_influenced = influenced(target);
-        for word in out.words.iter_mut() {
-            let lemma = word.lemma.clone().unwrap_or_else(|| word.form.clone());
+        // What a chain through this language cannot carry out of it. A caller
+        // asks for it when it wants the loss, and a later hop would otherwise
+        // believe the feature survived.
+        let mut losses: Vec<uast_core::Loss> = Vec::new();
+        for at in 0..out.words.len() {
+            let lemma = out.words[at]
+                .lemma
+                .clone()
+                .unwrap_or_else(|| out.words[at].form.clone());
             let entry = self.phrases.iter().find(|(s, t, phrase)| {
                 s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
             });
             if let Some((_, _, phrase)) = entry {
                 if let Some(upos) = phrase.upos {
-                    word.upos = upos;
+                    out.words[at].upos = upos;
                 }
-                for feature in &phrase.features {
-                    if !word.features.contains(feature) {
-                        word.features.push(feature.clone());
+                for feature in phrase.features.clone() {
+                    if !out.words[at].features.contains(&feature) {
+                        out.words[at].features.push(feature);
                     }
                 }
-                word.lemma = Some(phrase.to.clone());
+                out.words[at].lemma = Some(phrase.to.clone());
             }
-            // A feature that is agreement's rather than the word's -- the
-            // gender a Spanish noun carries, which a determiner and an
-            // adjective copy from it -- crosses only to a target that assigns
-            // that feature itself and so gives the word its own value. A
-            // feature the target's agreement never supplies stays with the
-            // word, and so does one the source's agreement never touched:
-            // Spanish's plurals must still be plural after passing through
-            // Japanese, whose agreement is empty.
-            // What a hop may leave behind: a feature the source's agreement
-            // introduced and the target's agreement does not know. Gender is
-            // such a feature -- Spanish's noun is feminine because its
-            // determiner says so, and English has no such category to write --
-            // while number is what the word itself says, so Spanish's plurals
-            // stay plural through Japanese and English writes them plural
-            // afterwards.
-            word.features.retain(|feature| {
-                let source_only = source_influenced.contains(&feature.name)
-                    && !target_influenced.contains(&feature.name);
-                !source_only || INHERENT.contains(&feature.name.as_str())
-            });
+            // A feature the target grammaticalises crosses; one it does not is
+            // lost, and the loss is recorded. Japanese marks no `Number` and no
+            // `Gender` on any word, so a chain Spanish into Japanese into French
+            // cannot carry them: the middle language has no form that differs by
+            // them, and a later hop that found them still on the word would be
+            // believing in information the chain had already spent.
+            //
+            // What a profile declares is what it can *generate*; a lexicon also
+            // says what it *has*. A form a lexicon records must not be dropped
+            // because the profile has no rule to make another one: Swahili has
+            // no productive noun-class rule and can still list a plural.
+            //
+            // Which features the target can say. The profile decides which
+            // categories the language has at all; the lexicon and suffix rules
+            // decide which *forms* exist. A feature is only crossable when the
+            // target can write a form carrying it beside the others. Both
+            // questions are asked of the whole bundle, not of one feature name
+            // at a time: an entry with a past form and a present form has no
+            // singular past, and an entry that lists only the present cannot
+            // write the past at all. Each feature is evaluated against the full
+            // original bundle, not against an accumulating subset, so the
+            // answer does not change with input order.
+            let target_lemma = out.words[at]
+                .lemma
+                .clone()
+                .unwrap_or_else(|| out.words[at].form.clone());
+            let carried = out.words[at].features.clone();
+            let says = Says {
+                lexicon,
+                profile: target,
+                language: to,
+                lemma: &target_lemma,
+                carried: &carried,
+            };
+            let mut kept: Vec<uast_core::Feature> = Vec::new();
+            let mut lost: Vec<uast_core::FeatureName> = Vec::new();
+            for feature in &carried {
+                // A feature the target's order table reads is kept even where
+                // no inflection writes it: `PronType=Rel` picks where a
+                // relative pronoun stands, and dropping it puts `which` after
+                // the verb it heads. It is structure, not spelling.
+                if says.feature(feature) || order_uses(target, feature) {
+                    kept.push(feature.clone());
+                } else {
+                    lost.push(feature.name.clone());
+                }
+            }
+            let names: Vec<uast_core::FeatureName> =
+                kept.iter().map(|feature| feature.name.clone()).collect();
+            out.words[at]
+                .features
+                .retain(|feature| names.contains(&feature.name));
+            // One loss per feature per hop, counting the words that carried it.
+            lost.sort();
+            lost.dedup();
+            for name in lost {
+                match losses.iter_mut().find(|loss| loss.feature == name) {
+                    Some(loss) => loss.words += 1,
+                    None => losses.push(Loss::new(name, 1, to)),
+                }
+            }
             // The target's realizer decides whether it can spell what stays:
             // a paradigm with no plural form writes the word without it, and
             // one that has a plural writes it with.
             // A number's value crosses and its spelling does not; its lemma is
             // the value, and a target that writes numbers itself needs none.
-            if let Ok(number) = Number::parse(&word.form, &source_numbers) {
-                word.form = number.write(&target.numbers);
-                word.lemma = None;
+            if let Ok(number) = Number::parse(&out.words[at].form, &source_numbers) {
+                out.words[at].form = number.write(&target.numbers);
+                out.words[at].lemma = None;
             }
         }
 
@@ -236,7 +311,29 @@ impl Translator {
             }
         }
         out.check()?;
-        Ok(out)
+        // The losses belong to the caller that asked for the hop: `translate`
+        // returns the tree alone, and `translate_recorded` hands back the tree
+        // and what it could not carry, so a chain can report what it spent.
+        Ok((out, losses))
+    }
+
+    /// `source` translated into `to`, with what the target could not say.
+    ///
+    /// This is [`translate`](Self::translate) with the loss made explicit: a
+    /// chain through a language that has no gender or no number loses them, and
+    /// the translation says so rather than letting the next hop believe they
+    /// survived.
+    pub fn translate_recorded(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+    ) -> Result<Translation, LanguageError> {
+        let (analysis, losses) = self.hop(source, from, to)?;
+        let origins: Vec<Option<usize>> = (0..analysis.words.len())
+            .map(|at| (at < source.words.len()).then_some(at))
+            .collect();
+        Translation::with_losses(source, from, to, analysis, origins, losses)
     }
 
     /// `analysis` moved into `to` and then written there.
@@ -247,12 +344,149 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<crate::Realized, LanguageError> {
-        let translated = self.translate(analysis, from, to)?;
+        // The catalog is the lexicon the target can write from, so the hop may
+        // use it: a form the target lists crosses even where its profile has no
+        // rule to make another.
+        let (translated, _) = self.hop_with(analysis, from, to, &catalog.lexicon)?;
         let profile = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
                 "no profile was given for {to}, so it cannot be written"
             ))
         })?;
+
         Realizer::new(catalog).realize(&translated, to, profile)
     }
+}
+
+/// Whether the target language can say a given feature for a given word.
+///
+/// Two sources tell a hop whether a feature crosses. The profile says which
+/// categories the language has at all -- German has Number and Case, Japanese
+/// has neither -- and the lexicon and suffix rules say which *forms* exist.
+/// A feature is crossable only when both agree: the category must be in the
+/// grammar, and the target must have a form that carries it beside the other
+/// features the word holds.
+///
+/// Each feature is evaluated against the full original bundle carried by the
+/// word, not against an accumulating subset, so the answer does not depend on
+/// input order. Two features that are supported separately but not together are
+/// both lost, not one kept by virtue of arriving first.
+struct Says<'a> {
+    lexicon: &'a [uast_core::Lexeme],
+    profile: &'a LanguageProfile,
+    language: &'a LanguageTag,
+    /// The target lemma for this word, after phrase-table substitution.
+    lemma: &'a str,
+    /// The full original feature set the word carries into the hop.
+    carried: &'a [uast_core::Feature],
+}
+
+impl<'a> Says<'a> {
+    /// Whether the target can say `feature` for this word alongside the rest
+    /// of the bundle.
+    fn feature(&self, feature: &uast_core::Feature) -> bool {
+        let declared = |name: &uast_core::FeatureName| {
+            self.profile.agreement.marked.contains(name)
+                || self.profile.case.iter().any(|(_, f)| &f.name == name)
+                || self.profile.inflects.contains(name)
+        };
+        // The other features this word carries: the bundle this feature must
+        // coexist with. Evaluated against the full original carried set so
+        // that the result does not depend on the order features are examined.
+        let others: Vec<uast_core::Feature> = self
+            .carried
+            .iter()
+            .filter(|f| f.name != feature.name)
+            .cloned()
+            .collect();
+        if declared(&feature.name) {
+            // The profile says this category exists in the language. If we
+            // have no lexicon entry for this word, we cannot prove it cannot
+            // be expressed -- allow crossing. If there is an entry, ask the
+            // realizer's own form selection: a feature crosses when the
+            // target can write a form that carries it beside all the others,
+            // which is the form the realizer will write it with.
+            let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
+                return true;
+            };
+            let mut bundle = others.clone();
+            bundle.push(feature.clone());
+            crate::realizer::select_form(entry, self.lemma, &bundle, self.profile).is_some()
+        } else {
+            // The profile does not declare this category: only the lexicon can
+            // confirm it. A feature the first entry explicitly records --
+            // coexisting with the rest of the bundle in one inflection -- is
+            // the one form the writer will select from.
+            lexicon_records(self.lexicon, self.language, self.lemma, feature, &others)
+        }
+    }
+}
+
+/// Whether one of `profile`'s order rules is conditioned on this very
+/// `feature`, name and value. Such a feature decides where the word stands,
+/// so a hop keeps it whether or not any inflection writes it: `PronType=Rel`
+/// is how English puts `which` before the verb it heads, and no English
+/// paradigm inflects for it. `PronType=Dem` on a determiner matches no rule
+/// and is not kept by this.
+fn order_uses(profile: &LanguageProfile, feature: &uast_core::Feature) -> bool {
+    profile
+        .order
+        .rules
+        .iter()
+        .any(|rule| rule.when.contains(feature))
+}
+
+/// The first entry `language`'s lexicon has for `lemma`, if any.
+///
+/// The first, because that is the entry the realizer selects from: an entry
+/// later in the lexicon is shadowed and takes no part in what the word can be
+/// written as.
+pub(crate) fn lexicon_entry<'a>(
+    lexicon: &'a [uast_core::Lexeme],
+    language: &LanguageTag,
+    lemma: &str,
+) -> Option<&'a uast_core::Lexeme> {
+    lexicon
+        .iter()
+        .find(|entry| &entry.language == language && entry.headword == lemma)
+}
+
+/// Whether `lemma`'s first entry in `lexicon` writes a form carrying `feature`
+/// beside every feature in `bundle`.
+///
+/// A profile says which forms a language can *make*; a lexicon says which it
+/// *has*, and which it has **together**. A feature crosses only where the target
+/// can write a form carrying it beside everything else the word carries: an
+/// entry that lists a past form and a singular form but no singular past has no
+/// form to write, and keeping the tense alone would hand the realizer a bundle
+/// nothing can spell.
+///
+/// The question is asked of the *first* entry for the headword, because that is
+/// the entry the realizer uses. A form listed in a later entry cannot be
+/// written and credits nothing.
+pub(crate) fn lexicon_records(
+    lexicon: &[uast_core::Lexeme],
+    language: &LanguageTag,
+    lemma: &str,
+    feature: &uast_core::Feature,
+    bundle: &[uast_core::Feature],
+) -> bool {
+    let Some(entry) = lexicon_entry(lexicon, language, lemma) else {
+        return false;
+    };
+    written_by(entry, feature, bundle)
+}
+
+fn written_by(
+    entry: &uast_core::Lexeme,
+    feature: &uast_core::Feature,
+    bundle: &[uast_core::Feature],
+) -> bool {
+    entry.inflections.iter().any(|inflection| {
+        inflection.features.contains(feature)
+            && bundle
+                .iter()
+                .filter(|wanted| wanted.name != feature.name)
+                .all(|wanted| inflection.features.contains(wanted))
+    })
 }

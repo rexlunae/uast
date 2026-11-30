@@ -16,6 +16,11 @@ pub enum ClauseOrder {
     /// Every phrase before the verb, which is last; roles come from the
     /// particles that follow each phrase: Japanese.
     VerbLast,
+    /// The verb first, then what it asks for, with no phrase before it: a
+    /// verbal sentence in Arabic and in the other Semitic languages that put
+    /// the verb at the head of the clause. The phrase that follows the verb
+    /// is its subject, the next its object.
+    VerbInitial,
 }
 
 impl ClauseOrder {
@@ -32,10 +37,6 @@ impl ClauseOrder {
     /// about how a reader should find the verb, so the shape is stated where
     /// the language is stated.
     pub fn of(profile: &LanguageProfile) -> Self {
-        if profile.case_marking.marks() {
-            Self::VerbLast
-        } else {
-            Self::SubjectFirst
-        }
+        profile.clause_order
     }
 }

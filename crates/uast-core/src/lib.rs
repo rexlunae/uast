@@ -48,11 +48,11 @@ pub use language::{
     ComponentRole, DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName,
     FeatureValue, Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory,
     HypothesisRationale, Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis,
-    LanguagePath, LanguageTag, Lexeme, LexemeMatch, Linearization, Morpheme, MorphemeKind,
+    LanguagePath, LanguageTag, Lexeme, LexemeMatch, Linearization, Loss, Morpheme, MorphemeKind,
     MultiwordToken, NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision,
     ProtocolStatus, RelationSubtype, Rule, Script, ScriptCode, ScriptKind, Side, SourceLanguage,
-    Spelling, SuffixRule, SyntacticWord, UPos, UniversalRelation, Valency, WireEncoding,
-    WordOccurrence, WritingSystem, inflect,
+    Spelling, SuffixRule, SyntacticWord, Translation, UPos, UniversalRelation, Valency,
+    WireEncoding, WordOccurrence, WritingSystem, inflect,
 };
 pub use line::Line;
 pub use machine::{

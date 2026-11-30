@@ -1,6 +1,6 @@
 use uast_core::{Agreement, Feature, Linearization, Rule, Side, SuffixRule, UniversalRelation};
 
-use crate::{CaseMarking, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
+use crate::{CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
 
 /// What realizing a language needs beyond its lexicon: where its words stand
 /// beside their heads, what agrees with what, how an unlisted word is written,
@@ -29,6 +29,14 @@ pub struct LanguageProfile {
     pub case: Vec<(UniversalRelation, Feature)>,
     /// When a clause may stand without its subject.
     pub null_subject: NullSubject,
+    /// The shape a clause has, which decides how a reader finds its roles.
+    ///
+    /// It is stated rather than inferred. A language is verb-final *and*
+    /// particle-marked in Japanese, but the two are separate facts: Chinese is
+    /// SVO with no markers at all, and a language can mark its phrases with
+    /// particles and still order them subject-first. Deriving one from the other
+    /// would read the coincidence as a rule.
+    pub clause_order: ClauseOrder,
     /// What the clause's words stand on: particles after their phrase, or
     /// nothing at all.
     pub case_marking: CaseMarking,
@@ -134,12 +142,15 @@ impl LanguageProfile {
                 (UniversalRelation::Obj, feature("Case=Acc")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: inflects(&[
-                "Number", "Case", "Gender", "Tense", "Mood", "Person", "VerbForm",
-            ]),
+            // English inflects for number, case (in pronouns), tense, mood,
+            // person and verb form. It has no grammatical gender: *he* and
+            // *she* differ in what they refer to, not by a feature its nouns
+            // and adjectives agree in.
+            inflects: inflects(&["Number", "Case", "Tense", "Mood", "Person", "VerbForm"]),
         }
     }
 
@@ -203,6 +214,7 @@ impl LanguageProfile {
                 (UniversalRelation::Iobj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
@@ -239,6 +251,7 @@ impl LanguageProfile {
                 (UniversalRelation::Iobj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
@@ -316,6 +329,7 @@ impl LanguageProfile {
             relatives: Vec::new(),
             case: Vec::new(),
             null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
             case_marking: CaseMarking::particles(),
             orthography: Orthography {
                 spacing: Spacing::None,
@@ -323,6 +337,487 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+        }
+    }
+
+    /// Mandarin Chinese: a subject, then a verb, then its object; no articles;
+    /// every modifier before the noun it modifies, a relative clause along with
+    /// the rest; adverbs before the verb they qualify; nothing agreeing with
+    /// anything; no case at all, written or marked; a subject a clause may
+    /// always leave out; written without spaces, in a script that has no case.
+    ///
+    /// Chinese is close to Japanese in what it writes and far from it in how a
+    /// clause is shaped. It has no spaces and no case, and it marks no role
+    /// with a particle the way Japanese marks は and が -- a phrase's place
+    /// alone says what it does, which is why the clause reads as English's
+    /// does: subject, then the verb, then what the verb asks for. What it
+    /// shares with Japanese is what it leaves out: its verbs do not inflect,
+    /// so nothing agrees and nothing narrows on tense or number, and its
+    /// subjects are dropped whenever the context already says them, so no
+    /// clause needs one.
+    ///
+    /// Three facts have nowhere in an order table to be stated, and each of
+    /// them is stated by leaving a field empty:
+    ///
+    /// - **no relative pronoun.** Chinese introduces a relative clause with
+    ///   的, the same word that turns a phrase into a modifier (*他写的书*, the
+    ///   book he wrote). 的 is a nominaliser, not a pronoun: it names the
+    ///   relativized phrase's role by nothing at all, and a reader that took it
+    ///   for a marker would have to invent the role. So `relatives` is empty
+    ///   and a relative clause is read the way Japanese reads one -- as a
+    ///   modifier the clause reader does not cut into;
+    /// - **no case.** Chinese has no case on its words and no particle that
+    ///   marks one, so `case` is empty and `case_marking` is `None`; a reader
+    ///   gets the roles from place alone;
+    /// - **no inflection.** Not a verb's tense, not a noun's number, not an
+    ///   adjective's degree: `inflects` is empty and every entry in the lexicon
+    ///   is written as it stands. 猫 is *cat* or *cats*, and only the context
+    ///   says which.
+    ///
+    /// Numbers are the one place Chinese takes on a Western convention: the
+    /// text is written in Western digits, a point before the fraction and no
+    /// grouping between digits, so `NumberFormat::ungrouped`, and a value read
+    /// from another language crosses into Chinese unchanged.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::LanguageProfile;
+    ///
+    /// let chinese = LanguageProfile::chinese();
+    /// assert!(chinese.relatives.is_empty());
+    /// assert!(chinese.case.is_empty());
+    /// assert!(!chinese.orthography.separates());
+    /// ```
+    pub fn chinese() -> Self {
+        // The same table English has, with the three places a noun's modifiers
+        // stand changed to the order Chinese writes them in: everything that
+        // modifies a noun comes before it, and an adverb comes before the verb
+        // it qualifies rather than after. A dependent the table does not name
+        // stands after its head, as it does in English -- which is why the
+        // modifiers are named here: the default would put a whole clause after
+        // the noun it narrows, and Chinese writes it before.
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Nmod, 5),
+            Rule::before(UniversalRelation::Compound, 5),
+            Rule::before(UniversalRelation::Nummod, 2),
+            Rule::before(UniversalRelation::Advmod, 3),
+            Rule::before(UniversalRelation::Acl, 4),
+            Rule::before(UniversalRelation::Nsubj, 4),
+            Rule::after(UniversalRelation::Obj, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            // A dependent the table does not name takes the side a dependent
+            // takes in a language whose clause runs subject, verb, object: the
+            // verb is not last, and what follows it is what it asks for.
+            order: Linearization::new(rules, Side::After),
+            // Nothing agrees with anything, because nothing inflects.
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // 的 is a nominaliser, not a relative pronoun: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::None,
+                cased: false,
+            },
+            numbers: NumberFormat::ungrouped(),
+            inflects: Vec::new(),
+        }
+    }
+
+    /// Indonesian: a clause read subject first, as an English one is, with
+    /// adjectives after their noun and nothing inflected at all -- no tense, no
+    /// case, no gender, no number on the verb and no plural on the noun; no
+    /// article and no copula in an adjectival predicate; written with spaces, in
+    /// a script with letter case.
+    ///
+    /// Indonesian is the least the crate is asked to state. Its clause is the
+    /// same shape as English's -- the phrase before the verb is the subject, the
+    /// phrase after it the object -- and no word carries anything that says
+    /// otherwise, so the English reader and the English table serve it without a
+    /// second mechanism. What it shares with Chinese and Korean is what it does
+    /// not write, and each of those facts is a field left empty:
+    ///
+    /// - **no inflection.** A verb does not agree with its subject (*saya tidur*
+    ///   I sleep, *dia tidur* he sleeps), a noun does not mark its plural, an
+    ///   adjective does not agree with its noun, and no word has case. So
+    ///   `agreement`, `suffixes`, `case` and `inflects` are all empty and a word
+    ///   is written as its headword. Plurality is reduplication -- *buku* a book,
+    ///   *buku-buku* books -- which is not a suffix: it repeats the whole word
+    ///   rather than adding letters to it, and a `SuffixRule` can neither write
+    ///   the hyphen nor know where the base ends. That belongs in the morphology
+    ///   layer, and until it is there a plural noun is a second entry;
+    /// - **no article and no copula.** Indonesian writes neither *the* nor *is*
+    ///   for a predicate that is an adjective or a noun: *Rumah itu besar*, that
+    ///   house is big, has two words where English has four. So there is nothing
+    ///   to list as a determiner and no entry of the relation `cop` to place;
+    ///   the demonstrative *itu* is a determiner in a UD tree and stands after
+    ///   its noun, which the crate's reader does not look for -- it reads what
+    ///   precedes a noun and then stops at the noun -- so a clause that opens
+    ///   *kucing itu* is not read yet, and the seed writes *kucing* alone;
+    /// - **no relative pronoun.** A relative clause is introduced by *yang*,
+    ///   which is the same word the dictionary gives for *that* -- but it is not
+    ///   a pronoun the way English's *that* is, and a reader that took it for
+    ///   one would have to invent the role it stands for. `relatives` is
+    ///   therefore empty, as it is in Chinese.
+    ///
+    /// A subject is stated. Indonesian drops one in conversation -- *sudah makan*
+    /// is *has eaten* with nothing before it -- but it marks nothing on the verb
+    /// the dropped subject could be recovered from, so nothing in the text tells
+    /// a reader that the clause was meant to have one. `null_subject` is
+    /// `Never`, which is what the crate's reader needs: a clause it cannot find a
+    /// subject for is refused and named, rather than read as a clause that meant
+    /// to have none.
+    ///
+    /// Numbers are written the way Indonesian writes them and the way Spanish and
+    /// German write them: a comma before the fraction, a point between groups of
+    /// three (*1.000,50* for one thousand and a half).
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile, NullSubject};
+    ///
+    /// let indonesian = LanguageProfile::indonesian();
+    /// assert_eq!(indonesian.clause_order, ClauseOrder::SubjectFirst);
+    /// assert!(indonesian.inflects.is_empty());
+    /// assert_eq!(indonesian.null_subject, NullSubject::Never);
+    /// ```
+    pub fn indonesian() -> Self {
+        // English's table, except for the adjective, which Indonesian writes
+        // after its noun as Spanish does -- *rumah besar*, a big house -- and
+        // the determiner, which it also writes after: *kucing itu*, that cat.
+        // A determiner here is a demonstrative, not an article, because
+        // Indonesian has no articles.
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::after(UniversalRelation::Det, 2),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            // Nothing agrees with anything, because nothing inflects.
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // *yang* is not a relative pronoun: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
+            inflects: Vec::new(),
+        }
+    }
+
+    /// Korean: every dependent before its head, so the verb lands last; no
+    /// agreement and no articles; a clause's roles marked by particles after
+    /// the phrase rather than by the phrase's place; a subject a clause may
+    /// always leave out; written with spaces between words, in a script that
+    /// has no letter case.
+    ///
+    /// Korean stands between Japanese and Chinese in what it shares. With
+    /// Japanese it shares the particle -- 이/가 the subject, 을/를 the object, 에
+    /// the dative, the phrase before the verb it belongs to -- and the shape of
+    /// its clause, so `clause_order` is `VerbLast` and the table is Japanese's:
+    /// what a reader needs is where each phrase ends, and both languages say so
+    /// with a word after the phrase. With Chinese it shares what it does not
+    /// write: no articles, no agreement, no case on a noun or a verb, and a
+    /// subject no clause needs. It is not Japanese in what the text looks like:
+    /// Korean writes a space between words, so a piece of Korean text is a
+    /// word where a piece of Japanese text is not.
+    ///
+    /// Three facts have nowhere in an order table to be stated, and each of
+    /// them is stated by leaving a field empty:
+    ///
+    /// - **no relative pronoun.** Korean's relative clauses come before the
+    ///   noun they narrow and carry no word that introduces them: 아이가 읽는
+    ///   책, *the book the child reads*, is a clause the reader takes as the
+    ///   noun's modifier whole. There is no counterpart of *that* or *which*, so
+    ///   `relatives` is empty;
+    /// - **no case on a word.** Korean's nouns take no case ending; the case
+    ///   is the particle, which Korean writes as a word of its own after the
+    ///   noun. So `case` is empty -- the realizer asks a noun for no case it
+    ///   cannot write -- and `case_marking` holds the particles that say it;
+    /// - **no inflection, here.** Korean verbs inflect, but the seed's entries
+    ///   are written in the one form its sentence uses, and a verb's endings
+    ///   -- 읽는다, 읽어요, 읽었다 -- are formed across a stem and a word-final
+    ///   ending with the stem's shape deciding the ending's. That is not a
+    ///   suffix rule this crate can apply to an arbitrary headword, and a wrong
+    ///   rule would write a wrong word, so `inflects` is empty and every entry
+    ///   is written as its lexicon lists it. A language whose verb paradigms are
+    ///   written out inflects, and this profile still says so: a feature absent
+    ///   from `inflects` writes the headword, and a paradigm entry writes the
+    ///   form it lists.
+    ///
+    /// Numbers are written as they are in English and in Japanese: a point
+    /// before the fraction, a comma between groups of three. Korean writes
+    /// neither when it writes a number in a maths text, and this record follows
+    /// the shape the crate already has for a script it shares, as Japanese's
+    /// does.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile};
+    ///
+    /// let korean = LanguageProfile::korean();
+    /// assert_eq!(korean.clause_order, ClauseOrder::VerbLast);
+    /// assert!(korean.relatives.is_empty());
+    /// assert!(korean.orthography.separates());
+    /// ```
+    pub fn korean() -> Self {
+        // Japanese's table, because the clause is read the same way: the last
+        // verb or copula is the predicate, and each phrase before it is
+        // followed by the particle that says what it is. A dependent the table
+        // does not name stands after its head here, as a particle stands after
+        // the phrase it marks -- the table is read top to bottom and names the
+        // phrases that go before the predicate.
+        let rules = vec![
+            Rule::after(UniversalRelation::Punct, 1),
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Nummod, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Iobj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Nmod, 5).only(&["Case=Dat"]),
+            Rule::before(UniversalRelation::Nmod, 6),
+            Rule::before(UniversalRelation::Advmod, 7),
+            Rule::before(UniversalRelation::Obl, 7),
+            Rule::before(UniversalRelation::Advcl, 8),
+            Rule::before(UniversalRelation::Aux, 9),
+            Rule::before(UniversalRelation::Compound, 8),
+            Rule::before(UniversalRelation::Cop, 8),
+            // The particle a phrase is marked with stands after it.
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Conj, 0),
+            // A coordinator's particle -- 와, 과 -- follows the noun it joins
+            // rather than preceding it, which is where a word the table does
+            // not name would stand here and the opposite of where Japanese's
+            // coordinating と stands.
+            Rule::after(UniversalRelation::Cc, 0),
+        ];
+        Self {
+            // A word the table does not name stands after its head, as the
+            // particle that marks it does.
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // No relative pronoun: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::korean(),
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+        }
+    }
+
+    /// Swahili: a clause read subject first, as an English one is, with
+    /// adjectives after their noun and a verb that is one word carrying what
+    /// agrees with it; no case, no particles, no relative pronoun; written with
+    /// spaces, in a script with letter case.
+    ///
+    /// Swahili is the case where the crate's two shapes of morphology both fall
+    /// short, and the profile says so rather than pretending one of them fits.
+    /// A Swahili verb carries its subject as a prefix and its object, when it
+    /// names one, as a second: *ni-na-soma kitabu* is *I read a book*, *a-na-soma
+    /// kitabu* is *he reads a book*, and *a-li-ki-soma* is *he read it*. The
+    /// agreement runs across a prefix, the tense, and the stem, and which prefix
+    /// a noun takes is decided by the noun class it belongs to -- ki- for
+    /// *kitabu*, vi- for *vitabu*, wa- for people. So:
+    ///
+    /// - **no agreement is stated.** `Agreement` copies a feature from a word to
+    ///   a head and a `SuffixRule` adds letters at the end; neither can write a
+    ///   prefix, and neither can look up a noun class. `agreement`, `suffixes`
+    ///   and `inflects` are empty, and a verb is written as its headword -- the
+    ///   one form the sentence needs, which is what the seed lists. A language
+    ///   whose paradigms are written out is still written correctly by a
+    ///   lexicon: a feature absent from `inflects` writes the headword, and an
+    ///   inflection entry writes the form it lists. Prefix agreement and noun
+    ///   classes have no place in this record yet, and this is the profile that
+    ///   needs one;
+    /// - **no subject is required.** Because the verb carries the subject, a
+    ///   clause can write it or leave it out: *ni-na-soma kitabu* and
+    ///   *mi-mi ni-na-soma kitabu* say the same thing. Only the second can be
+    ///   read, since this crate takes a prefix off no verb and so cannot know
+    ///   which subject a bare verb names; `null_subject` is `Always`, which is
+    ///   what the reader uses to accept a clause whose first word is its verb.
+    ///   The agreement itself is inside the verb's one word, where the ledger of
+    ///   words does not see it;
+    /// - **no relative pronoun.** A relative clause is built with *amba-* and a
+    ///   relative marker that agrees with the noun -- *kitabu amba-cho ni-ki-soma*,
+    ///   the book that I read -- which is a prefix on a word, with the marker's
+    ///   shape decided by the noun's class. There is no word to list in
+    ///   `relatives`;
+    /// - **no case and no particle.** Swahili marks no case on a noun and uses
+    ///   no postposition of the kind Japanese and Korean write; the object's
+    ///   place after the verb and the object prefix on it say what it is. So
+    ///   `case` is empty and `case_marking` is `None`.
+    ///
+    /// Numbers are written as they are in English: a point before the fraction,
+    /// a comma between groups of three.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile, NullSubject};
+    ///
+    /// let swahili = LanguageProfile::swahili();
+    /// assert_eq!(swahili.clause_order, ClauseOrder::SubjectFirst);
+    /// assert_eq!(swahili.null_subject, NullSubject::Always);
+    /// assert!(swahili.agreement.marked.is_empty());
+    /// ```
+    pub fn swahili() -> Self {
+        // English's table, except for the adjective, which Swahili writes after
+        // its noun: *kitabu kizuri*, a good book.
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            // Noun-class and subject-prefix agreement: see the doc comment.
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            // *amba-* plus a relative marker: see the doc comment.
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+        }
+    }
+
+    /// Modern Standard Arabic: a verbal clause opens with its verb, so the
+    /// subject follows it and the object follows that; a verb agrees with its
+    /// subject in gender and number, and an adjective follows its noun and
+    /// agrees with it; the definite article is a prefix on the noun rather than
+    /// a word of its own; a subject a clause may leave out; written with spaces
+    /// between words, right to left, in a script that has no letter case.
+    ///
+    /// **The clause's shape has no name in this crate.** `ClauseOrder` holds two
+    /// variants, `SubjectFirst` and `VerbLast`, and Arabic's verbal clause is
+    /// neither: it is verb-initial, *يقرأ الطفل الكتاب*, *reads the child the
+    /// book*. A third shape is a genuine missing capability, and until it exists
+    /// this profile states `SubjectFirst`, which is the choice that *reads*.
+    /// With `VerbLast` the reader looks for a particle after each phrase and a
+    /// predicate after all of them, and an Arabic clause has no particles and
+    /// its verb first, so it would be refused. With `SubjectFirst` the reader
+    /// goes into its clause with no subject found -- which `null_subject`
+    /// permits, Arabic's verb agreeing with a subject it may drop -- reads the
+    /// first noun phrase after the verb as its object, and stops. So this
+    /// profile reads a verb-initial clause of a verb and *one* phrase, as
+    /// *يقرأ الكتاب*, and of a verb and two it cannot yet read the third word.
+    /// Neither the shape nor the reader's one-object limit can be fixed from a
+    /// profile, and both are recorded here rather than worked around.
+    ///
+    /// **Writing direction is not modelled anywhere.** No type in
+    /// `uast-natural-language` or `uast-core` holds a direction, and none is
+    /// invented here: `Orthography` says that Arabic sets its words apart and
+    /// has no case, and says nothing of which way the text runs. A sentence is
+    /// therefore held and written in logical order -- the order it is read and
+    /// spoken in, which is the convention for every script -- and a display
+    /// layer that meets a right-to-left script lays it out. Reversing the
+    /// characters here would be wrong: Arabic has no distinct right-to-left
+    /// character forms to reverse, its letters join into shaped contextual
+    /// forms, and its digits run left to right inside a right-to-left line.
+    ///
+    /// Four facts an order table cannot state are stated by leaving a field
+    /// empty or unlisted:
+    ///
+    /// - **no determiner.** ال is written against its noun -- الكتاب, *the book*
+    ///   -- so *the book* is one word and the lexicon lists it as one. A `det`
+    ///   entry would be a word Arabic does not write, and the reader would look
+    ///   for a separate word that is not there;
+    /// - **no case written or marked.** Arabic's case endings are short vowels
+    ///   written as harakat, and modern written Arabic leaves them out of
+    ///   nearly all prose; nothing else marks a phrase's role. So `case` is
+    ///   empty and `case_marking` is `None`;
+    /// - **no suffix rule.** Arabic's plural and its verb paradigms are written
+    ///   by interleaving vowels between a root's consonants: كتاب *kitāb*, كتب
+    ///   *kutub*; يكتب *yaktub*, كتب *kataba*. Neither is letters appended to
+    ///   the word, and a `SuffixRule` that wrote one would write a word Arabic
+    ///   does not have. `suffixes` is empty, and an entry lists the one form
+    ///   the sentence needs;
+    /// - **agreement stated, as far as the mechanism reaches.** A verb agrees with
+    ///   its subject and an adjective with its noun, in gender and number.
+    ///   `agreement` names them for `amod` and `det`, and `taking_from` names
+    ///   `nsubj` with `UPos::Verb`, so a verb takes them from its subject. What
+    ///   that cannot do is write the verb: `of_dependents` reads a dependent's
+    ///   *own* marked features, and the lexicon's entries carry none, so a
+    ///   subject's gender reaches its verb only when the subject's entry lists
+    ///   it. An Arabic verb's own person, number and gender are carried by its
+    ///   entry, and this profile says so rather than deriving a wrong form.
+    ///   `inflects` names `Gender` and `Number`: the language inflects for them,
+    ///   and a paradigm entry writes the form it lists.
+    ///
+    /// Arabic's relative pronoun الذي *alladhī* is a word of its own, and
+    /// `relatives` holds it: the masculine singular, which a plural or
+    /// non-human antecedent takes whatever its own gender. A relative clause it
+    /// opens is read as one when the clause reads at all; a verb-initial
+    /// relative clause meets the same gap as the clause above.
+    ///
+    /// Its digits are the Western ones, a point before the fraction and no
+    /// group between digits, so `NumberFormat::ungrouped`. Arabic also writes
+    /// the Arabic-Indic digits (٠١٢٣) and groups nothing; this record writes the
+    /// one set the crate's numbers are read in.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{ClauseOrder, LanguageProfile, NullSubject, Spacing};
+    ///
+    /// let arabic = LanguageProfile::arabic();
+    /// assert_eq!(arabic.clause_order, ClauseOrder::SubjectFirst);
+    /// assert_eq!(arabic.null_subject, NullSubject::Always);
+    /// assert!(arabic.case.is_empty());
+    /// assert_eq!(arabic.orthography.spacing, Spacing::Space);
+    /// assert!(!arabic.orthography.cased);
+    /// ```
+    pub fn arabic() -> Self {
+        // A verb's dependents follow it: the subject at rank 0 and the object
+        // at rank 1, so the object comes after the subject -- Arabic's VSO as
+        // far as a table of relations can place it. The adjective follows its
+        // noun. A relation the table does not name goes before its head, which
+        // is where a word that is not a verb's complement stands.
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Nsubj, 0),
+            Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(
+                &["Gender", "Number"],
+                &[UniversalRelation::Amod, UniversalRelation::Det],
+            )
+            .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Verb)]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec!["الذي".to_string()],
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbInitial,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+            },
+            numbers: NumberFormat::ungrouped(),
+            inflects: inflects(&["Gender", "Number"]),
         }
     }
 }
@@ -465,5 +960,71 @@ mod tests {
         // table was written with -- after its head, which is where a particle
         // stands.
         assert_eq!(japanese.order.otherwise, Side::After);
+    }
+
+    #[test]
+    fn a_language_with_nothing_marking_a_role_reads_its_clauses_subject_first() {
+        // Chinese marks no role and inflects nothing, so its clause is read the
+        // way English's is: the subject first, then the verb. It is the one
+        // shape a profile can be read for, and it is what decides which reader
+        // runs.
+        let chinese = LanguageProfile::chinese();
+        assert_eq!(
+            crate::ClauseOrder::of(&chinese),
+            crate::ClauseOrder::SubjectFirst
+        );
+        assert!(!chinese.case_marking.marks());
+        // And it differs from Japanese in that alone, which is why the two
+        // profiles are not one.
+        assert_eq!(
+            crate::ClauseOrder::of(&LanguageProfile::japanese()),
+            crate::ClauseOrder::VerbLast
+        );
+    }
+
+    #[test]
+    fn a_chinese_modifier_stands_before_what_it_modifies() {
+        let chinese = LanguageProfile::chinese();
+        // Everything that modifies a noun precedes it, a clause included: the
+        // noun phrase 我喜欢的猫 is *the cat I like*.
+        for relation in ["amod", "nmod", "compound", "acl"] {
+            assert_eq!(
+                chinese.order.key(&word(relation, &[]), None).0,
+                Side::Before,
+                "{relation}"
+            );
+        }
+        // An adverb precedes the verb it qualifies -- 喜欢 is preceded by 很 --
+        // where English puts it after.
+        assert_eq!(
+            chinese.order.key(&word("advmod", &[]), None).0,
+            Side::Before
+        );
+        assert_eq!(
+            LanguageProfile::english()
+                .order
+                .key(&word("advmod", &[]), None)
+                .0,
+            Side::After
+        );
+        // The clause's own parts stand where a verb that is not last leaves
+        // them: the subject before it, the object after.
+        assert_eq!(chinese.order.key(&word("nsubj", &[]), None).0, Side::Before);
+        assert_eq!(chinese.order.key(&word("obj", &[]), None).0, Side::After);
+        // No case is written, no case is marked, and nothing is inflected, so
+        // nothing agrees and no word has a form to agree in.
+        assert!(chinese.case.is_empty());
+        assert!(chinese.inflects.is_empty());
+        assert!(chinese.agreement.marked.is_empty());
+        assert!(chinese.agreement.relations.is_empty());
+        assert_eq!(chinese.null_subject, crate::NullSubject::Always);
+        // 的 is a nominaliser, not a relative pronoun, so the list is empty.
+        assert!(chinese.relatives.is_empty());
+        // Written together, in a script with no capital; numbers with a point
+        // and no grouping.
+        assert!(!chinese.orthography.separates());
+        assert!(!chinese.orthography.cased);
+        assert!(!chinese.numbers.groups());
+        assert_eq!(chinese.numbers.decimal_separator, '.');
     }
 }

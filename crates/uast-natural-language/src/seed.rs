@@ -121,6 +121,15 @@ impl Catalog {
                 transitive(entry(UPos::Verb, "know", &[("know", &["Tense=Pres"])])),
                 transitive(entry(UPos::Verb, "buy", &[("bought", &["Tense=Past"])])),
                 transitive(entry(UPos::Verb, "see", &[("saw", &["Tense=Past"])])),
+                transitive(entry(UPos::Verb, "read", &[("read", &["Tense=Pres"])])),
+                // Words a hop into English needs for the sentences these tests
+                // translate, so that a translation has somewhere to be written.
+                entry(UPos::Noun, "dog", &[("dog", &["Number=Sing"])]),
+                entry(UPos::Noun, "man", &[("man", &["Number=Sing"])]),
+                entry(UPos::Noun, "book", &[("book", &["Number=Sing"])]),
+                entry(UPos::Noun, "child", &[("child", &["Number=Sing"])]),
+                entry(UPos::Propn, "Fuji", &[("Fuji", &[])]),
+                entry(UPos::Noun, "volcano", &[("volcano", &["Number=Sing"])]),
             ],
         }
     }
@@ -190,6 +199,19 @@ impl Catalog {
                 entry_in(ja, UPos::Adp, "の", &[("の", &["Case=Gen"])]),
                 entry_in(ja, UPos::Cconj, "と", &[("と", &["Case=Com"])]),
                 entry_in(ja, UPos::Adp, "へ", &[("へ", &["Case=All"])]),
+                // The words a hop into Japanese needs for the sentence these
+                // tests translate, so that a translation has somewhere to be
+                // written: *house*, *big* and the topic は already above.
+                entry_in(ja, UPos::Noun, "家", &[("家", &[])]),
+                entry_in(ja, UPos::Adj, "大きい", &[("大きい", &[])]),
+                // The words a hop from Chinese into Japanese needs.
+                entry_in(ja, UPos::Pron, "私", &[("私", &[])]),
+                entry_in(ja, UPos::Verb, "好き", &[("好き", &[])]),
+                entry_in(ja, UPos::Noun, "猫", &[("猫", &[])]),
+                // The words a hop from Korean into Japanese needs.
+                entry_in(ja, UPos::Noun, "子供", &[("子供", &[])]),
+                entry_in(ja, UPos::Noun, "本", &[("本", &[])]),
+                entry_in(ja, UPos::Verb, "読む", &[("読む", &["Tense=Pres"])]),
             ],
         }
     }
@@ -355,6 +377,19 @@ impl Catalog {
                 entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "yo", &[("yo", &[])]),
+                // The words a hop from Indonesian into Spanish needs.
+                entry_in(
+                    es,
+                    UPos::Noun,
+                    "gato",
+                    &[("gato", &["Gender=Masc", "Number=Sing"])],
+                ),
+                intransitive(entry_in(
+                    es,
+                    UPos::Verb,
+                    "dormir",
+                    &[("duerme", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )),
                 entry_in(
                     es,
                     UPos::Pron,
@@ -362,6 +397,386 @@ impl Catalog {
                     &[("que", &[]), ("que", &["PronType=Rel"])],
                 ),
                 entry_in(es, UPos::Cconj, "y", &[("y", &[])]),
+            ],
+        }
+    }
+
+    /// The Chinese seed, for one sentence: 我喜欢猫, *I like cats*.
+    ///
+    /// Three words and nothing between them. Chinese has no article to stand
+    /// before 猫, no particle to mark 我 as the subject or 猫 as the object, and
+    /// no ending on 喜欢 to say who likes or when -- so the lexicon is the
+    /// pronoun, the verb and the noun, each written once and as it stands. The
+    /// full stop is written 。, the ideographic full stop, and is punctuation
+    /// rather than a word: it is not in the lexicon.
+    ///
+    /// The words carry no features, and that is the point of the entry rather
+    /// than an omission: nothing in the language inflects what they are, so 猫
+    /// is *cat* or *cats* and only the context says which.
+    ///
+    /// ```
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let chinese = Catalog::seed_chinese();
+    /// assert!(chinese.lexicon.iter().any(|entry| entry.headword == "猫"));
+    /// ```
+    pub fn seed_chinese() -> Self {
+        let zh = "zh";
+        Self {
+            languages: vec![language_record(zh).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(zh, UPos::Pron, "我", &[("我", &[])]),
+                transitive(entry_in(zh, UPos::Verb, "喜欢", &[("喜欢", &[])])),
+                entry_in(zh, UPos::Noun, "猫", &[("猫", &[])]),
+                // The words a hop into Chinese needs for the sentence these
+                // tests translate: *house*, *big*, the copula 是, and the
+                // demonstrative 这, which Chinese writes before its noun.
+                entry_in(zh, UPos::Noun, "房子", &[("房子", &[])]),
+                entry_in(zh, UPos::Adj, "大", &[("大", &[])]),
+                entry_in(zh, UPos::Verb, "是", &[("是", &[])]),
+                entry_in(zh, UPos::Det, "这", &[("这", &["PronType=Dem"])]),
+            ],
+        }
+    }
+
+    /// The Indonesian seed, for one sentence: Kucing tidur, *the cat sleeps*.
+    ///
+    /// Every word of it is a word Indonesian writes by itself, and every one is
+    /// in the lexicon the reader asks: *kucing* a cat, and *tidur* to sleep, the
+    /// same form whichever subject it is said of, since Indonesian inflects no
+    /// verb. Nothing is glued: *rumah-rumah* would be, as reduplication is, and
+    /// so would a verb with its *me-* or *ber-* prefix; neither belongs in a
+    /// sentence this seed has to split.
+    ///
+    /// Two words a learner would expect are missing on purpose.
+    ///
+    /// *itu*, the demonstrative *that*, stands after its noun in Indonesian --
+    /// *kucing itu*, that cat -- and the crate's reader reads a noun phrase as
+    /// the things before its noun, a det included, and never looks past the noun
+    /// for one. A clause that opened with *kucing itu* is refused, naming *itu*
+    /// where a verb belongs; so the seed is a clause without a determiner, and
+    /// the demonstrative waits for a reader that can read one after its noun.
+    ///
+    /// *yang*, the relative marker, is not a relative pronoun: see
+    /// `LanguageProfile::indonesian`.
+    ///
+    /// The full stop is written ., as Indonesian writes it, and is punctuation
+    /// rather than a word.
+    ///
+    /// ```text
+    /// Kucing tidur.   The cat sleeps.
+    /// ```
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let indonesian = Catalog::seed_indonesian();
+    /// assert!(indonesian.lexicon.iter().any(|entry| entry.headword == "kucing"));
+    /// ```
+    pub fn seed_indonesian() -> Self {
+        let id = "id";
+        Self {
+            languages: vec![language_record(id).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(id, UPos::Noun, "kucing", &[("kucing", &[])]),
+                // *itu* is the demonstrative determiner, and it follows its
+                // noun: *kucing itu*, that cat. Indonesian has no articles, so
+                // a determiner here is this word and no other.
+                entry_in(id, UPos::Det, "itu", &[("itu", &["PronType=Dem"])]),
+                // *tidur* is one word for every subject and every tense, which
+                // is what an entry with no features says: the form is the
+                // headword.
+                intransitive(entry_in(id, UPos::Verb, "tidur", &[("tidur", &[])])),
+                // The words a hop into Indonesian needs for the sentence these
+                // tests translate: *house*, *big* and the copula *adalah*.
+                entry_in(id, UPos::Noun, "rumah", &[("rumah", &[])]),
+                entry_in(id, UPos::Adj, "besar", &[("besar", &[])]),
+                entry_in(id, UPos::Verb, "adalah", &[("adalah", &[])]),
+            ],
+        }
+    }
+
+    /// The Swahili seed, for one sentence: Mimi ninasoma kitabu, *I read a
+    /// book*.
+    ///
+    /// It is written the way Swahili writes it, with no morpheme taken off and
+    /// none added. *Mimi* is the free pronoun *I*, written where a clause may
+    /// also leave it out; *ninasoma* is one word holding the subject prefix ni-
+    /// (*I*), the present tense -na- and the stem -soma (*read*); *kitabu* is
+    /// *book*, of noun class 7. The reader asks the lexicon for each word as the
+    /// text writes it, and the verb is one word, so it is one entry -- the
+    /// prefix inside it is not something the reader has to split, and this
+    /// crate could not split it: nothing here takes a prefix off a word.
+    ///
+    /// The form is listed with `Tense=Pres` because *ninasoma* is the present,
+    /// as *nilisoma* is the past and *nitasoma* the future; the feature says
+    /// which of a paradigm the one form here belongs to, and `inflects` being
+    /// empty for Swahili means the realizer writes the headword whatever is
+    /// asked of it. It is one form because the prefix is part of it: a paradigm
+    /// of *soma* with *ninasoma* and *anasoma* would be written by no rule this
+    /// crate has.
+    ///
+    /// ```text
+    /// Mimi ninasoma kitabu.   I read a book.
+    /// ```
+    ///
+    /// The full stop is written ., as Swahili writes it, and is punctuation
+    /// rather than a word.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let swahili = Catalog::seed_swahili();
+    /// assert!(swahili.lexicon.iter().any(|entry| entry.headword == "kitabu"));
+    /// ```
+    pub fn seed_swahili() -> Self {
+        let sw = "sw";
+        Self {
+            languages: vec![language_record(sw).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(sw, UPos::Pron, "Mimi", &[("Mimi", &[])]),
+                transitive(entry_in(
+                    sw,
+                    UPos::Verb,
+                    "ninasoma",
+                    &[("ninasoma", &["Tense=Pres"])],
+                )),
+                entry_in(sw, UPos::Noun, "kitabu", &[("kitabu", &[])]),
+                // The words a hop into Swahili needs for the sentence these
+                // tests translate: *house*, *big* and the demonstrative *huyu*.
+                // The copula is not among them: Swahili writes *ni*, which is
+                // also the 1st-person prefix, and the seed keeps that prefix
+                // inside the verb rather than as a word of its own.
+                entry_in(sw, UPos::Noun, "nyumba", &[("nyumba", &[])]),
+                entry_in(sw, UPos::Adj, "kubwa", &[("kubwa", &[])]),
+                entry_in(sw, UPos::Det, "huyu", &[("huyu", &["PronType=Dem"])]),
+                // The copula, as a word of its own. It is spelled like the
+                // first person prefix, and the two are different things: the
+                // prefix is bound inside a verb (*ninasoma*), and this is the
+                // free word *ni* that joins a subject to what it is.
+                entry_in(sw, UPos::Verb, "ni", &[("ni", &["Tense=Pres"])]),
+            ],
+        }
+    }
+
+    /// The German seed, for one sentence: Der Hund sieht den Mann, *the dog
+    /// sees the man*.
+    ///
+    /// German is the language this crate has the most to say about -- three
+    /// genders, four cases, the verb second, a separable particle last -- so a
+    /// seed for it needs a case a reader can see: `den` is the accusative
+    /// masculine article and `der` the nominative, which is how the object is
+    /// told from the subject without the verb moving.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let german = Catalog::seed_german();
+    /// assert!(german.lexicon.iter().any(|entry| entry.headword == "Hund"));
+    /// ```
+    pub fn seed_german() -> Self {
+        let de = "de";
+        let masculine = &["Gender=Masc", "Number=Sing"];
+        Self {
+            languages: vec![language_record(de).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(
+                    de,
+                    UPos::Det,
+                    "der",
+                    &[
+                        ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                    ],
+                ),
+                entry_in(de, UPos::Noun, "Hund", &[("Hund", masculine)]),
+                entry_in(de, UPos::Noun, "Mann", &[("Mann", masculine)]),
+                transitive(entry_in(
+                    de,
+                    UPos::Verb,
+                    "sehen",
+                    &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )),
+                // The words a hop into German needs for the sentence these
+                // tests translate, so that a translation has somewhere to be
+                // written: *Haus*, *groß* and the copula *sein*.
+                entry_in(
+                    de,
+                    UPos::Noun,
+                    "Haus",
+                    &[("Haus", &["Gender=Neut", "Number=Sing"])],
+                ),
+                entry_in(de, UPos::Adj, "groß", &[("groß", &["Number=Sing"])]),
+                entry_in(
+                    de,
+                    UPos::Aux,
+                    "sein",
+                    &[("ist", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                ),
+            ],
+        }
+    }
+
+    /// The Korean seed, for one sentence: 아이가 책을 읽는다, *the child reads
+    /// the book*, as the reader and the realizer meet it before the josa is
+    /// joined back to its noun.
+    ///
+    /// Korean writes the particle a noun takes against the noun -- 아이 + 가 is
+    /// 아이가, 책 + 을 is 책을 -- but the space that separates Korean words
+    /// separates phrases, not morphemes, and nothing in the text tells a reader
+    /// that ends a noun from the particle that follows it: 가 is a particle in
+    /// 아이가 and a syllable in 가방 (*bag*), and 아가방 is not what 가방 is.
+    /// This crate reads a token as one word, splits no morpheme off a spaced
+    /// token, and its one morphological layer is Japanese's, whose lattice
+    /// joins an unspaced run and does not split one. So the seed writes the
+    /// sentence with each josa a word after its noun, which is where Korean
+    /// writes it and the one place this crate's reader looks for it: 아이 가 책
+    /// 을 읽는다. A reader that wrote the sentence as Korean spells it would
+    /// need a Korean layer that split the josa off, and there is none here.
+    ///
+    /// Each particle is in the shape its noun takes, which the noun's last
+    /// syllable decides: 아이 ends in 아, an open syllable with no final
+    /// consonant, and takes 가; 책 ends in a closed syllable, with the final
+    /// consonant ㄱ, and takes 을.
+    ///
+    /// ```text
+    /// 아이 가 책 을 읽는다.   The child reads the book.
+    /// ```
+    ///
+    /// The verb is 읽는다, *reads*: the stem 읽- and -는다, the ending a verb
+    /// opens its plain present with in a written declarative, listed as a form
+    /// of the headword 읽다. The full stop is written ., as Korean writes it,
+    /// and is punctuation rather than a word.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let korean = Catalog::seed_korean();
+    /// assert!(korean.lexicon.iter().any(|entry| entry.headword == "읽다"));
+    /// ```
+    pub fn seed_korean() -> Self {
+        let ko = "ko";
+        Self {
+            languages: vec![language_record(ko).expect("a recorded language")],
+            lexicon: vec![
+                // The clause as the reader and the realizer meet it: a noun and
+                // its josa are two words with the josa after its noun, which is
+                // where Korean writes it. The two are set apart by a space so
+                // that the spaced reader sees them; see the doc comment.
+                entry_in(ko, UPos::Noun, "아이", &[("아이", &[])]),
+                entry_in(ko, UPos::Noun, "책", &[("책", &[])]),
+                entry_in(ko, UPos::Adp, "가", &[("가", &[])]),
+                entry_in(ko, UPos::Adp, "을", &[("을", &[])]),
+                // 읽는다 is the plain present, so the form says what it is: a
+                // form with no features would be the citation form, and the
+                // realizer would write 읽다 for a sentence that says 읽는다.
+                transitive(entry_in(
+                    ko,
+                    UPos::Verb,
+                    "읽다",
+                    &[("읽는다", &["Tense=Pres"])],
+                )),
+                // The words a hop into Korean needs for the sentence these
+                // tests translate: *house*, *big*, the copula 이다 and the
+                // demonstrative 그, which Korean writes before its noun.
+                entry_in(ko, UPos::Noun, "집", &[("집", &[])]),
+                entry_in(ko, UPos::Adj, "크다", &[("크다", &[])]),
+                entry_in(ko, UPos::Verb, "이다", &[("이다", &[])]),
+                entry_in(ko, UPos::Det, "그", &[("그", &["PronType=Dem"])]),
+            ],
+        }
+    }
+
+    /// The Arabic seed, for one sentence: يقرأ الكتاب, *he reads the book*, as
+    /// modern written Arabic writes it.
+    ///
+    /// Two words and a full stop. Arabic's verbal clause opens with its verb, so
+    /// the verb comes first: يقرأ *yaqraʼu*, *reads*, third person masculine
+    /// singular, agreeing with a subject it may leave unspoken, as it does here.
+    /// الكتاب *al-kitāb* is *the book*: the definite article ال is written
+    /// against its noun, not before it as a word, so it is one entry and there
+    /// is no entry for *the*.
+    ///
+    /// **What the seed cannot yet say.** The full verbal clause is يقرأ الطفل
+    /// الكتاب, *the child reads the book*, and this crate's reader refuses it:
+    /// it reads a verb and the one noun phrase after it, and stops at the
+    /// second. See `LanguageProfile::arabic` for both gaps. The seed lists all
+    /// three words, so that the refusal is the clause's and not the lexicon's;
+    /// what reads and writes is the verb and its object, *يقرأ الكتاب*, and a
+    /// verb with nothing after it, *يقرأ*, the subject dropped.
+    ///
+    /// Nothing is marked. The case endings that would say the book is the object
+    /// -- ـَ for the accusative, ـُ for the nominative of a subject -- are
+    /// harakat, the short vowels modern written Arabic leaves out, so the text
+    /// as written says the phrase is an object on no letter at all. That is why
+    /// the reader's guess of `obj` happens, for this sentence, to be right:
+    /// position alone is what tells a reader of unvocalized Arabic, and it is
+    /// what the lexicon's valency records instead of a case.
+    ///
+    /// ```text
+    /// يقرأ الكتاب.   He reads the book.
+    /// ```
+    ///
+    /// Each word is the form the sentence uses, listed as a form of its own
+    /// headword, with no features, because nothing in the text selects a form:
+    /// يقرأ is listed under itself rather than under a stem, and الكتاب is
+    /// listed with the article it takes. The full stop is written ., as Arabic
+    /// writes it, and is punctuation rather than a word.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let arabic = Catalog::seed_arabic();
+    /// assert!(
+    ///     arabic
+    ///         .lexicon
+    ///         .iter()
+    ///         .any(|entry| entry.headword == "الكتاب")
+    /// );
+    /// ```
+    pub fn seed_arabic() -> Self {
+        let ar = "ar";
+        Self {
+            languages: vec![language_record(ar).expect("a recorded language")],
+            lexicon: vec![
+                // The verb first, as the clause opens with it, and transitive
+                // because الكتاب is what it reads.
+                transitive(entry_in(ar, UPos::Verb, "يقرأ", &[("يقرأ", &[])])),
+                // The subject of the full clause, يقرأ الطفل الكتاب, which the
+                // verb-initial reader reads as the subject and the object after
+                // it. ال is part of the noun.
+                entry_in(ar, UPos::Noun, "الطفل", &[("الطفل", &[])]),
+                // *The book*, one word, with its article.
+                entry_in(ar, UPos::Noun, "الكتاب", &[("الكتاب", &[])]),
+                // The words a hop into Arabic needs for the sentence these
+                // tests translate: *house*, *big* and the copula *كان*. The
+                // article is written against the noun, so the house is البيته
+                // only when the table asks for it as one word.
+                entry_in(ar, UPos::Noun, "بيت", &[("بيت", &["Number=Sing"])]),
+                entry_in(ar, UPos::Adj, "كبير", &[("كبير", &["Number=Sing"])]),
+                // The copula as the hop's features ask for it: the source is
+                // English's present *is*, and Arabic writes *يكون* for that.
+                // The past form takes the number too, as Arabic's own does:
+                // *كان* is the past singular, and a sentence it completes is
+                // one that carries `Number=Sing` from its source.
+                entry_in(
+                    ar,
+                    UPos::Verb,
+                    "كان",
+                    &[
+                        ("كان", &["Number=Sing", "Tense=Past"]),
+                        ("يكون", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                    ],
+                ),
+                // The article as a word of its own, which Arabic's prose writes
+                // against its noun: it is listed so that a hop that carries the
+                // source's article word for word has somewhere to put it.
+                entry_in(
+                    ar,
+                    UPos::Det,
+                    "ال",
+                    &[("ال", &["Definite=Def", "Number=Sing"])],
+                ),
             ],
         }
     }

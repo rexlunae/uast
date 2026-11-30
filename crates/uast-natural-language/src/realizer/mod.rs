@@ -1,4 +1,6 @@
-use uast_core::{DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span};
+use uast_core::{
+    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span, UniversalRelation,
+};
 
 mod edge;
 
@@ -141,20 +143,13 @@ impl<'a> Realizer<'a> {
     /// The form of the word at `at`: its lemma's paradigm, selected by the
     /// word's features and the head's that the language agrees with.
     ///
-    /// # A known limit: agreement no inflection of the entry expresses
-    ///
     /// The request is the word's features plus the ones agreement copies. It
     /// is answered by the lexicon's paradigm, then by the language's suffix
-    /// rules, then, when a case is all that is missing, by the same request
-    /// without its case -- a paradigm may syncretise a case. What is *not* yet
-    /// done is dropping one other agreed feature while keeping the rest: a
-    /// German adjective whose entry records no gender but whose suffix rule
-    /// writes the plural answers with its citation form (`Rot Häuser`) where
-    /// the language writes `Rote Häuser`. Every attempt to add that step either
-    /// changed a form that was already right for German, Spanish and English or
-    /// left this one wrong, so it is left undone and stated here. The words
-    /// that do work -- a paradigm carrying the feature, or a suffix rule writing
-    /// the whole request -- are the ones the tests cover.
+    /// rules for exactly those features, then by a rule that writes a part of
+    /// them -- a German adjective whose entry records no gender, with a plural
+    /// rule naming only `Number=Plur`, writes `Rote Häuser` for a request that
+    /// also carries `Gender=Neut`. A form the request cannot be written for is
+    /// then asked for without its case, since a paradigm may syncretise one.
     fn form(
         &self,
         analysis: &DependencyAnalysis,
@@ -163,8 +158,14 @@ impl<'a> Realizer<'a> {
         at: usize,
     ) -> Result<String, LanguageError> {
         let word = &analysis.words[at];
+        // A word that carries its own form needs no paradigm: punctuation is
+        // written as it stands in every language -- a full stop is its own form
+        // whether the tree gave it a lemma or not -- and so is anything else
+        // with no lemma.
+        if word.relation.relation == UniversalRelation::Punct || word.lemma.is_none() {
+            return Ok(word.form.clone());
+        }
         let Some(lemma) = &word.lemma else {
-            // Punctuation and other uninflected words carry their own form.
             return Ok(word.form.clone());
         };
 
@@ -184,18 +185,63 @@ impl<'a> Realizer<'a> {
             .head
             .filter(|_| profile.agreement.agrees(&word.relation))
         {
-            for feature in profile.agreement.of(&analysis.words[head].features) {
+            // The head's features are what the head *is*, which the tree does
+            // not always say: a noun the analysis gave no gender still has one
+            // in its paradigm, and a determiner agreeing with it needs that,
+            // not nothing. The tree's own word comes first, the lexicon's after.
+            let mut head_features = analysis.words[head].features.clone();
+            if let Some(head_lemma) = &analysis.words[head].lemma
+                && let Some(head_lexeme) = self
+                    .catalog
+                    .lexicon
+                    .iter()
+                    .find(|entry| entry.language == *language && &entry.headword == head_lemma)
+            {
+                for name in &profile.agreement.marked {
+                    if head_features.iter().any(|own| &own.name == name) {
+                        continue;
+                    }
+                    if let Some(feature) = head_lexeme
+                        .inflections
+                        .iter()
+                        .flat_map(|inflection| inflection.features.iter())
+                        .find(|feature| &feature.name == name)
+                    {
+                        head_features.push(feature.clone());
+                    }
+                }
+            }
+            for feature in profile.agreement.of(&head_features) {
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
                 }
             }
         }
-
         // Agreement that runs against the tree: a predicate takes the features
         // of its subject, which hangs from it and not the other way round.
         for feature in profile.agreement.of_dependents(at, analysis) {
             if !features.iter().any(|own| own.name == feature.name) {
                 features.push(feature);
+            }
+        }
+
+        // A feature the language assigns by agreement, which neither the word
+        // nor its head nor a dependent supplies, is the lexicon's fact about the
+        // word: Spanish's *casa* is feminine whether or not the analysis said
+        // so, and a determiner that agrees with it needs the gender its entry
+        // records. It is asked last, so every value the tree gave -- from the
+        // head, or from a dependent a predicate agrees with -- is kept.
+        for name in &profile.agreement.marked {
+            if features.iter().any(|own| &own.name == name) {
+                continue;
+            }
+            if let Some(feature) = lexeme
+                .inflections
+                .iter()
+                .flat_map(|inflection| inflection.features.iter())
+                .find(|feature| &feature.name == name)
+            {
+                features.push(feature.clone());
             }
         }
 
@@ -222,6 +268,54 @@ impl<'a> Realizer<'a> {
         if let Some(form) = self.write(lexeme, lemma, &features, profile) {
             return Ok(form);
         }
+        // A feature no inflection of this entry expresses, and that is not one
+        // the language's grammar of forms covers, is one this word cannot
+        // spell: Spanish's `el` records a gender and a number, and a
+        // `PronType` the analysis carries in from another language is not a
+        // grammatical category it has. The grammar of forms is the profile's:
+        // what its agreement marks, what its case assigns, and what it
+        // inflects for. An English gerund the lexicon lacks is still required
+        // -- `VerbForm` is among those -- so a missing form is reported rather
+        // than papered over with the citation form.
+        let grammatical = |name: &uast_core::FeatureName| {
+            profile.agreement.marked.contains(name)
+                || profile
+                    .case
+                    .iter()
+                    .any(|(_, feature)| &feature.name == name)
+                || profile.inflects.contains(name)
+        };
+        // A feature the language inflects for is never dropped as
+        // unexpressible: `VerbForm` is one English requires, and a participle
+        // the lexicon does not list is a missing form, not a licence to write
+        // the past tense instead (*has ran* for *has run*). What may be
+        // dropped is a feature the profile says nothing about -- a case this
+        // word's paradigm syncretises, or a category another language carried
+        // in.
+        let scriptable: Vec<uast_core::Feature> = features
+            .iter()
+            .filter(|wanted| {
+                !grammatical(&wanted.name)
+                    || profile.inflects.contains(&wanted.name)
+                    || lexeme.inflections.iter().any(|inflection| {
+                        inflection
+                            .features
+                            .iter()
+                            .any(|own| own.name == wanted.name)
+                    })
+            })
+            .cloned()
+            .collect();
+        // `run`'s paradigm records a tense and a mood and no `VerbForm`, so an
+        // unexpressed *grammatical* feature is a missing form; an entry with no
+        // forms at all whose one feature is not grammatical has nothing to
+        // express and is written as its headword, which is what the lexicon
+        // lists. Asking with no features at all is not a form of the word.
+        let unexpressed = scriptable.len() != features.len()
+            && (!scriptable.is_empty() || lexeme.inflections.is_empty());
+        if unexpressed && let Some(form) = self.write(lexeme, lemma, &scriptable, profile) {
+            return Ok(form);
+        }
         // A paradigm may syncretise a case -- German *Mann* is the same in the
         // nominative and the accusative -- so the case is a request the lexicon
         // may decline, not a demand.
@@ -238,8 +332,10 @@ impl<'a> Realizer<'a> {
         // A paradigm that cannot express a feature the sentence agreed on is
         // written without it: English *the* carries no number, and a sentence
         // still needs its article. The word's own features are the fallback,
-        // never a different word's.
+        // never a different word's -- and never the very bundle that failed,
+        // which would write the citation form for a form the language has.
         if features.len() != word.features.len()
+            && features != word.features
             && let Some(form) = self.write(lexeme, lemma, &word.features, profile)
         {
             return Ok(form);
@@ -275,11 +371,53 @@ impl<'a> Realizer<'a> {
         features: &[uast_core::Feature],
         profile: &LanguageProfile,
     ) -> Option<String> {
-        if let Some(form) = lexeme.form(features) {
-            return Some(form.to_string());
-        }
-        uast_core::inflect(lemma, features, &profile.suffixes).map(|(form, _rule)| form)
+        select_form(lexeme, lemma, features, profile)
     }
+}
+
+/// The form `lexeme` (or, failing that, `lemma`'s suffix rules) writes for
+/// `features`, and the features that form actually carries the word's
+/// meaning for. `None` where neither the lexicon nor a rule writes one.
+///
+/// This is the one place a form is chosen, so a translator asking whether a
+/// word can be written with a feature reads the same answer the realizer
+/// writes. A rule is asked for the features it can write, since a productive
+/// rule states only the features that matter to it: German's plural rule is
+/// `Number=Plur` alone, and a subject also carries `Case=Nom`.
+pub(crate) fn select_form(
+    lexeme: &uast_core::Lexeme,
+    lemma: &str,
+    features: &[uast_core::Feature],
+    profile: &LanguageProfile,
+) -> Option<String> {
+    if let Some(form) = lexeme.form(features) {
+        return Some(form.to_string());
+    }
+    if let Some((form, _rule)) = uast_core::inflect(lemma, features, &profile.suffixes) {
+        return Some(form);
+    }
+    // No rule names exactly this bundle, but one may name a part of it: a
+    // plural-only rule asked for `Number=Plur|Case=Nom`, where the case is
+    // not what the rule writes but is still true of the word. A rule matches
+    // only when every feature it writes is carried with the same *values* --
+    // a rule for `Number=Plur` does not answer a request for `Number=Sing` --
+    // and its endings match the lemma, as `applies` requires.
+    for rule in &profile.suffixes {
+        let features_match = !rule.features.is_empty()
+            && rule
+                .features
+                .iter()
+                .all(|required| features.iter().any(|has| has == required));
+        let endings_match = rule.endings.is_empty()
+            || rule
+                .endings
+                .iter()
+                .any(|ending| lemma.ends_with(ending.as_str()));
+        if features_match && endings_match {
+            return Some(rule.form(lemma));
+        }
+    }
+    None
 }
 
 /// Gives each word the case its relation asks for, unless it already has one.
