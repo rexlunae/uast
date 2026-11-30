@@ -274,7 +274,7 @@ fn listed(names: &[String]) -> String {
 /// The name of the type of `value`, as an error names it.
 fn type_name(i: &mut Interpreter, value: &Value) -> String {
     match value {
-        Value::Object(object) => object.class.name.to_string(),
+        Value::Object(object) => crate::library::type_name::of_class(&object.class),
         Value::Map(map) if map.borrow().is_namespace() => "module".to_string(),
         other => crate::library::sys_module::class_name(i, other),
     }

@@ -9,7 +9,7 @@ use crate::library::py_set::PySet;
 use crate::library::side::Side;
 use crate::library::spec::Spec;
 use crate::library::sys_module::class_name;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 /// `str(value)`.
 pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
@@ -220,17 +220,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 format!("({})", reprs(i, t)?)
             }
         }
-        Value::Map(m) if m.borrow().is_namespace() => {
-            let m = m.borrow();
-            let name = match m.get_str("__name__") {
-                Some(Value::Str(n)) => n.to_string(),
-                _ => "?".into(),
-            };
-            match m.get_str("__file__") {
-                Some(Value::Str(f)) => format!("<module {} from {}>", quote(&name), quote(&f)),
-                _ => format!("<module {} (built-in)>", quote(&name)),
-            }
-        }
+        Value::Map(m) if m.borrow().is_namespace() => module_repr(&m.borrow()),
         Value::Map(m) => {
             let entries: Vec<_> = m
                 .borrow()
@@ -259,7 +249,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
         }
         Value::Native(n) => format!("<built-in function {}>", n.name),
         Value::Method(_) => "<bound method>".into(),
-        Value::Class(c) => format!("<class '{}'>", c.name),
+        Value::Class(c) => format!("<class '{}'>", crate::library::type_name::of_class(c)),
         Value::Object(o) => {
             if let Some(f @ Value::Function(_)) = o.class.member("__repr__") {
                 let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
@@ -267,6 +257,12 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
             }
             if let Some(inner) = i.host().unwrap(v) {
                 return py_repr(i, &inner);
+            }
+            // An object of a class deriving from ModuleType is a module.
+            if let Value::Class(module) = crate::library::builtins::plain_class(i, "module")
+                && o.class.derives(&module)
+            {
+                return Ok(module_repr(&o.fields.borrow()));
             }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
@@ -319,9 +315,29 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                     v.identity()
                 ));
             }
+            if v.opaque::<crate::library::not_implemented::NotImplemented>()
+                .is_some()
+            {
+                return Ok("NotImplemented".into());
+            }
             "<object>".into()
         }
     })
+}
+
+/// A module as CPython's `repr` names it, from its attributes: by the
+/// file it was loaded from, alone when it has no file and no loader (as
+/// `types.ModuleType` makes it), or as built in.
+fn module_repr(module: &Map) -> String {
+    let name = match module.get_str("__name__") {
+        Some(Value::Str(n)) => n.to_string(),
+        _ => "?".into(),
+    };
+    match (module.get_str("__file__"), module.get_str("__loader__")) {
+        (Some(Value::Str(f)), _) => format!("<module {} from {}>", quote(&name), quote(&f)),
+        (_, Some(Value::None)) => format!("<module {}>", quote(&name)),
+        _ => format!("<module {} (built-in)>", quote(&name)),
+    }
 }
 
 fn reprs(i: &mut Interpreter, items: &[Value]) -> Result<String, Exception> {

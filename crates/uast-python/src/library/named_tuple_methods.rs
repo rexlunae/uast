@@ -31,6 +31,7 @@ type OfTuple = fn(&mut Interpreter, &Rc<Native>, &Rc<Shape>, &Rc<[Value]>, Argum
 /// `_make` is of the type, the others take the tuple first. Each holds
 /// the type where the collector sees it.
 pub(crate) fn of_type(kind: &Value, name: &str) -> Option<Value> {
+    let name = own_name(name);
     let body: OfType = match name {
         "_make" => |i, kind, shape, a| {
             let source = signature(shape, "_make", 1, &["iterable"])
@@ -82,6 +83,7 @@ pub(crate) fn of_type(kind: &Value, name: &str) -> Option<Value> {
 /// it is called: a method that kept the type itself would keep it out of
 /// the collector's sight.
 pub(crate) fn of_tuple(tuple: &Value, kind: &Rc<Native>, name: &str) -> Option<Value> {
+    let name = own_name(name);
     let body: OfTuple = match name {
         "_make" => return of_type(&Value::Native(kind.clone()), name),
         "_replace" => |i, kind, shape, values, mut a| {
@@ -124,6 +126,16 @@ pub(crate) fn of_tuple(tuple: &Value, kind: &Rc<Native>, name: &str) -> Option<V
             _ => Err(fail(i, ErrorKind::Type, "not a named tuple")),
         }
     }))
+}
+
+/// The name of the method a member `name` is: `__replace__`, what
+/// `copy.replace` asks for, is `_replace` itself, as CPython's
+/// `namedtuple` makes it.
+fn own_name(name: &str) -> &str {
+    match name {
+        "__replace__" => "_replace",
+        other => other,
+    }
 }
 
 fn signature<'a>(

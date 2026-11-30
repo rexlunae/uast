@@ -93,6 +93,7 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "_os_walk" => include_str!("../../lib/os_walk.py"),
         "uuid" => include_str!("../../lib/uuid.py"),
         "string" => include_str!("../../lib/string.py"),
+        "types" => include_str!("../../lib/types.py"),
         "codecs" => include_str!("../../lib/codecs.py"),
         "binascii" => include_str!("../../lib/binascii.py"),
         "shlex" => include_str!("../../lib/cpython/shlex.py"),

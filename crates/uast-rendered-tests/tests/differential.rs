@@ -386,6 +386,14 @@ fn named_tuples_copy_pickle_and_match_as_pythons() {
 }
 
 #[test]
+fn namespaces_and_modules_are_types_of_their_own_as_in_python() {
+    // `types.SimpleNamespace` is a class of its own, with CPython's repr,
+    // equality, copies and pickles; `types.ModuleType` makes modules with
+    // CPython's attributes, and a class deriving from it makes modules.
+    assert_eq!(prints_as_python("namespaces.py", &[]), []);
+}
+
+#[test]
 fn text_is_searched_between_two_places() {
     // `str.find`, `count`, `startswith` and their kin with a start and
     // an end, which the interpreter finds the bytes of without walking

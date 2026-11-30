@@ -136,6 +136,10 @@ impl PickleLowering {
                 }
                 Ok(v)
             }
+            // A module is no dict, and CPython pickles none.
+            Value::Map(map) if map.borrow().is_namespace() => {
+                Err(fail(i, ErrorKind::Type, "cannot pickle 'module' object"))
+            }
             Value::Map(map) => {
                 let v = self.object(identity, PickleNode::Dict);
                 let entries: Vec<(Value, Value)> = map
