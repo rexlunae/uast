@@ -1145,7 +1145,9 @@ fn the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them() {
 /// A chain of `count` records, each with two fields of the one before it,
 /// ending in an array of no owners; the top record holds the last of the
 /// chain and an owner of its own. A value of the top holds one owner,
-/// under a chain that holds none.
+/// under a chain that holds none. A function makes a top whose owner
+/// reaches 5 and writes it to a global; the top level then moves the
+/// owner out of the global and binds `result` to what it reaches.
 fn owners_over_an_empty_array(count: u32) -> Program {
     let owner = ValueType::Reference(TypeId(0));
     let array = TypeId(1);
@@ -1198,11 +1200,69 @@ fn owners_over_an_empty_array(count: u32) -> Program {
         span: Span::EMPTY,
     });
     let top = ValueType::Aggregate(TypeId(count + 2));
+    // The top is made in a function and written to a global, which keeps
+    // it once the function has returned: the owner's block lives on only
+    // if the global's block holds it, as it does if the owner's offset is
+    // found.
+    let made = e(K::Record {
+        value_type: top,
+        fields: vec![
+            ("chain".into(), e(K::Zero(last))),
+            (
+                "o".into(),
+                e(K::Own {
+                    value: Box::new(fixed(5, 32, Signedness::Signed)),
+                    value_type: owner,
+                }),
+            ),
+        ],
+    });
+    let held = function(
+        "held",
+        vec![],
+        int32(),
+        vec![
+            Statement::Assign {
+                name: "g".into(),
+                value: made,
+                span: Span::EMPTY,
+            },
+            Statement::Return {
+                value: fixed(0, 32, Signedness::Signed),
+            },
+        ],
+    );
     Program {
         types,
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: top,
+            value: e(K::Zero(top)),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![held],
         body: vec![
-            let_("v", Some(top), e(K::Zero(top))),
-            let_("result", Some(int32()), fixed(1, 32, Signedness::Signed)),
+            Statement::Evaluate {
+                value: call_("held"),
+            },
+            let_(
+                "o",
+                Some(owner),
+                e(K::Move {
+                    place: Place {
+                        root: "g".into(),
+                        path: vec![Projection::Field("o".into())],
+                    },
+                }),
+            ),
+            let_(
+                "result",
+                Some(int32()),
+                e(K::Target {
+                    reference: Box::new(name("o")),
+                }),
+            ),
         ],
         ..Program::default()
     }
@@ -1212,12 +1272,18 @@ fn owners_over_an_empty_array(count: u32) -> Program {
 /// occurs, so what a value of the top holds is found once: 30 records
 /// over an array of none are walked as few steps as 3, not once per path
 /// down the chain, of which there are over a billion. The one owner of
-/// the top is still found where it lies, and the program gives 1.
+/// the top is still found where it lies, after the chain, which takes no
+/// bytes: the only offset of an owner in a top is 0, and the global the
+/// top is written to holds the block the owner reaches once the function
+/// that made it has returned, so that the program gives 5, what the
+/// owner reaches, where a lowering that passed the owner over too left
+/// it to end with the function and the program read memory no block
+/// holds.
 #[test]
 fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
     let small = owners_over_an_empty_array(3);
     small.check().expect("checks");
-    assert!(matches!(run(small).expect("runs"), Value::Int(1)));
+    assert!(matches!(run(small).expect("runs"), Value::Int(5)));
     // Each count checked as it is walked, so that a walk which takes a
     // step per path down the chain fails at 12, before 30 could take a
     // billion of them.
@@ -1225,6 +1291,17 @@ fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
     for count in [3, 12, 20, 30] {
         let program = owners_over_an_empty_array(count);
         program.check().expect("checks");
+        let top = ValueType::Aggregate(TypeId(count + 2));
+        let shape = Lowering::shape(&program);
+        assert_eq!(
+            Lowering::new(&program, &shape).owners(top),
+            vec![0],
+            "{count}"
+        );
+        assert!(
+            matches!(run(program.clone()).expect("runs"), Value::Int(5)),
+            "{count}"
+        );
         let before = Lowering::walked();
         let lowered = lower(program);
         assert!(!lowered.body.is_empty());
@@ -1239,4 +1316,322 @@ fn the_owners_over_an_empty_array_are_walked_once_not_per_path() {
         );
         assert!(steps <= 8, "{count} records were walked {steps} steps");
     }
+}
+
+/// A chain of `count` records of one field each over one nullable
+/// owner: the first holds the owner, each after it the one before, or,
+/// where `arrays`, every second after it an array of one of the one
+/// before. A function makes a value of the last, zero, and gives 7,
+/// which the program binds to `r`.
+fn one_field_chain(count: u32, arrays: bool) -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let mut types = vec![TypeDefinition::Access {
+        target: int32(),
+        hold: Hold::Owned,
+        nullable: true,
+    }];
+    for i in 1..=count {
+        let before = ValueType::Aggregate(TypeId(i - 1));
+        if arrays && i % 2 == 0 {
+            types.push(TypeDefinition::Array {
+                element: before,
+                length: 1,
+            });
+            continue;
+        }
+        let field = match i {
+            1 => Field {
+                name: "o".into(),
+                value_type: owner,
+            },
+            _ => Field {
+                name: "inner".into(),
+                value_type: before,
+            },
+        };
+        types.push(TypeDefinition::Record {
+            name: format!("r{i}"),
+            fields: vec![field],
+            overlapping: false,
+            span: Span::EMPTY,
+        });
+    }
+    let last = ValueType::Aggregate(TypeId(count));
+    let made = function(
+        "made",
+        vec![],
+        int32(),
+        vec![
+            let_("v", Some(last), e(K::Zero(last))),
+            Statement::Return {
+                value: fixed(7, 32, Signedness::Signed),
+            },
+        ],
+    );
+    Program {
+        types,
+        functions: vec![made],
+        body: vec![let_("r", Some(int32()), call_("made"))],
+        ..Program::default()
+    }
+}
+
+/// Whether a value holds an owner is found for each record of a chain
+/// with a list of what is left to find kept on the heap, not a call for
+/// each record the chain nests: so a chain of 100,000 records of one
+/// field over one nullable owner is lowered and run on a thread of
+/// 256 KiB of stack, where each record took a call and the stack ran
+/// out; so is a chain of records and arrays of one in turn, where the
+/// walk of each array's element for its owners took a call too. The
+/// function gives 7, and every block it made ends with it.
+#[test]
+fn a_deep_chain_of_records_over_one_owner_is_lowered_on_a_small_stack() {
+    for arrays in [false, true] {
+        let small = one_field_chain(3, arrays);
+        small.check().expect("checks");
+        let (none, _) = live_after(Program {
+            body: vec![],
+            ..one_field_chain(3, arrays)
+        });
+        assert_eq!(live_after(small), (none, Some(7)), "{arrays}");
+        let (none, deep) = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let (none, _) = live_after(Program {
+                    body: vec![],
+                    ..one_field_chain(100_000, arrays)
+                });
+                (none, live_after(one_field_chain(100_000, arrays)))
+            })
+            .expect("a thread")
+            .join()
+            .expect("lowered and run without running out of stack");
+        assert_eq!(deep, (none, Some(7)), "{arrays}");
+    }
+}
+
+/// Each record's or array's layout is found once for the lowering, from
+/// those found of its parts, and kept, where [`Program::layout`] laid
+/// out again every record a chain nests below the one asked for, once
+/// for each record's fields: so a chain of four times as many records of
+/// one field over one owner is lowered in less than eight times as long,
+/// where it took seventeen. Each size is timed as the least of five runs,
+/// the two in turn.
+#[test]
+fn a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it() {
+    let lowering = |program: &Program| {
+        let program = program.clone();
+        let started = std::time::Instant::now();
+        let lowered = lower(program);
+        let took = started.elapsed();
+        assert!(!lowered.functions.is_empty());
+        took
+    };
+    let (few, many) = (one_field_chain(1000, false), one_field_chain(4000, false));
+    let (mut least_few, mut least_many) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..5 {
+        least_few = least_few.min(lowering(&few));
+        least_many = least_many.min(lowering(&many));
+    }
+    assert!(
+        least_many < least_few * 8,
+        "4000 records took {least_many:?}, 1000 {least_few:?}"
+    );
+}
+
+/// An index of `i` into an array.
+fn at(i: u64) -> Projection {
+    Projection::Index(fixed(i as i64, 64, Signedness::Unsigned))
+}
+
+/// A record `top` of a number and a grid of two rows of three items,
+/// each item a number and an owner, so that the owners lie 16 bytes
+/// apart in a row and 48 apart from row to row, after the number. A
+/// global holds a top. A function makes a top whose owner `r`, `c`
+/// reaches `1 << (3r + c)` and writes it to the global; the top level
+/// then adds 64 through the owner of row 1, item 2, moves each owner
+/// out of the global and binds `result` to what they reach together.
+fn owners_in_a_grid() -> Program {
+    let owner = ValueType::Reference(TypeId(0));
+    let item = ValueType::Aggregate(TypeId(1));
+    let row = ValueType::Aggregate(TypeId(2));
+    let grid = ValueType::Aggregate(TypeId(3));
+    let top = ValueType::Aggregate(TypeId(4));
+    let types = vec![
+        TypeDefinition::Access {
+            target: int32(),
+            hold: Hold::Owned,
+            nullable: true,
+        },
+        TypeDefinition::Record {
+            name: "item".into(),
+            fields: vec![
+                Field {
+                    name: "n".into(),
+                    value_type: int32(),
+                },
+                Field {
+                    name: "o".into(),
+                    value_type: owner,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+        TypeDefinition::Array {
+            element: item,
+            length: 3,
+        },
+        TypeDefinition::Array {
+            element: row,
+            length: 2,
+        },
+        TypeDefinition::Record {
+            name: "top".into(),
+            fields: vec![
+                Field {
+                    name: "x".into(),
+                    value_type: int32(),
+                },
+                Field {
+                    name: "cells".into(),
+                    value_type: grid,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        },
+    ];
+    let made_item = |r: u64, c: u64| {
+        e(K::Record {
+            value_type: item,
+            fields: vec![
+                ("n".into(), fixed(7, 32, Signedness::Signed)),
+                (
+                    "o".into(),
+                    e(K::Own {
+                        value: Box::new(fixed(1 << (3 * r + c), 32, Signedness::Signed)),
+                        value_type: owner,
+                    }),
+                ),
+            ],
+        })
+    };
+    let made_row = |r: u64| {
+        e(K::Array {
+            value_type: row,
+            elements: (0..3).map(|c| (c, made_item(r, c))).collect(),
+        })
+    };
+    let made = e(K::Record {
+        value_type: top,
+        fields: vec![
+            ("x".into(), fixed(1, 32, Signedness::Signed)),
+            (
+                "cells".into(),
+                e(K::Array {
+                    value_type: grid,
+                    elements: (0..2).map(|r| (r, made_row(r))).collect(),
+                }),
+            ),
+        ],
+    });
+    let fill = function(
+        "fill",
+        vec![],
+        int32(),
+        vec![
+            Statement::Assign {
+                name: "g".into(),
+                value: made,
+                span: Span::EMPTY,
+            },
+            Statement::Return {
+                value: fixed(0, 32, Signedness::Signed),
+            },
+        ],
+    );
+    let owner_at = |r: u64, c: u64| {
+        vec![
+            Projection::Field("cells".into()),
+            at(r),
+            at(c),
+            Projection::Field("o".into()),
+        ]
+    };
+    let mut target = owner_at(1, 2);
+    target.push(Projection::Target);
+    let mut body = vec![
+        Statement::Evaluate {
+            value: call_("fill"),
+        },
+        Statement::Set {
+            place: Place {
+                root: "g".into(),
+                path: target,
+            },
+            value: fixed(64 + 32, 32, Signedness::Signed),
+            span: Span::EMPTY,
+        },
+    ];
+    let mut sum = fixed(0, 32, Signedness::Signed);
+    for r in 0..2 {
+        for c in 0..3 {
+            let n = format!("o{r}{c}");
+            body.push(let_(
+                &n,
+                Some(owner),
+                e(K::Move {
+                    place: Place {
+                        root: "g".into(),
+                        path: owner_at(r, c),
+                    },
+                }),
+            ));
+            sum = op(
+                BinaryOp::Add,
+                sum,
+                e(K::Target {
+                    reference: Box::new(name(&n)),
+                }),
+            );
+        }
+    }
+    body.push(let_("result", Some(int32()), sum));
+    Program {
+        types,
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: top,
+            value: e(K::Zero(top)),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![fill],
+        body,
+        ..Program::default()
+    }
+}
+
+/// The owners in arrays of several elements are found at each element,
+/// one element's apart, in arrays of arrays too: the six owners of a
+/// grid in a record written to a global are where the lowering finds
+/// them, 16, 32, 48, 64, 80 and 96 bytes after the record's number, and
+/// the global's block holds the blocks each reaches once the function
+/// that made them has returned, so that the program writes through one
+/// and reads all six back, 63 and the 64 written, 127. A lowering that
+/// dropped the offsets, or put each element's at the wrong distance
+/// from the one before, left those blocks to end with the function, and
+/// the program read memory no block holds.
+#[test]
+fn the_owners_in_arrays_of_several_elements_are_found_at_each() {
+    let program = owners_in_a_grid();
+    program.check().expect("checks");
+    let shape = Lowering::shape(&program);
+    let top = ValueType::Aggregate(TypeId(4));
+    assert_eq!(
+        Lowering::new(&program, &shape).owners(top),
+        vec![16, 32, 48, 64, 80, 96]
+    );
+    assert!(matches!(run(program).expect("runs"), Value::Int(127)));
 }

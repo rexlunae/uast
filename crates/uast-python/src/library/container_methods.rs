@@ -275,8 +275,10 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
                 }
                 Some(pairs) => {
                     let mut steps = i.steps(pairs)?;
+                    let mut at = 0;
                     while let Some(pair) = i.step(&mut steps)? {
-                        let (k, v) = crate::library::builtins::pair(i, &pair)?;
+                        let (k, v) = crate::library::builtins::pair(i, &pair, at)?;
+                        at += 1;
                         let k = i.key_in(&k, m)?;
                         match k.key() {
                             Some(key) => m.borrow_mut().insert_keyed(key, k, v),

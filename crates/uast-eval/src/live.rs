@@ -64,6 +64,9 @@ impl Live {
                 for v in t.iter() {
                     out(host, Edge::Value(v));
                 }
+                if let Some(kept) = host.kept_with(t) {
+                    out(host, Edge::Value(&kept));
+                }
             }
             Live::Object(o) => {
                 if !out(host, Edge::Fields(&o.fields)) {
@@ -71,6 +74,11 @@ impl Live {
                         out(host, Edge::Value(k));
                         out(host, Edge::Value(v));
                     }
+                }
+                if let Some(state) = o.host_state.get() {
+                    state.values(&mut |v| {
+                        out(host, Edge::Value(v));
+                    });
                 }
                 out(host, Edge::Class(&o.class));
             }
@@ -160,11 +168,16 @@ impl Live {
         match self {
             Live::List(l) => drop(l.try_borrow_mut().map(|mut l| std::mem::take(&mut *l))),
             Live::Map(m) => drop(m.try_borrow_mut().map(|mut m| std::mem::take(&mut *m))),
-            Live::Object(o) => drop(
-                o.fields
-                    .try_borrow_mut()
-                    .map(|mut f| std::mem::take(&mut *f)),
-            ),
+            Live::Object(o) => {
+                drop(
+                    o.fields
+                        .try_borrow_mut()
+                        .map(|mut f| std::mem::take(&mut *f)),
+                );
+                if let Some(state) = o.host_state.get() {
+                    state.clear();
+                }
+            }
             Live::Class(c) => drop(
                 c.members
                     .try_borrow_mut()

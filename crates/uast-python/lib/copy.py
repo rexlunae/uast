@@ -1,6 +1,7 @@
 """Shallow and deep copies, after Python's copy."""
 
 import copyreg
+from _types import ModuleType as _ModuleType
 
 
 class Error(Exception):
@@ -35,14 +36,24 @@ def _registered(x, cls):
     return reductor(x)
 
 
+def _refuse_module(x):
+    """Refuses a module, which `object.__reduce_ex__` cannot reduce, once
+    no hook of its own was found."""
+    if isinstance(x, _ModuleType):
+        raise TypeError("cannot pickle %r object" % type(x).__name__)
+
+
 def _new_like(x):
     """An object of x's class with x's attributes, made without __init__."""
     cls = type(x)
-    if hasattr(cls, "__reduce_ex__"):
-        rv = x.__reduce_ex__(4)
+    # A `__reduce__` of the class's own is what object's `__reduce_ex__`
+    # asks, as CPython's does.
+    if hasattr(cls, "__reduce_ex__") or hasattr(cls, "__reduce__"):
+        rv = x.__reduce_ex__(4) if hasattr(cls, "__reduce_ex__") else x.__reduce__()
         if isinstance(rv, str):
             return x
         return _reconstruct(x, None, *rv)
+    _refuse_module(x)
     y = object.__new__(cls)
     state = x.__getstate__() if hasattr(cls, "__getstate__") else getattr(x, "__dict__", None)
     if state:
@@ -123,12 +134,13 @@ def deepcopy(x, memo=None, _nil=[]):
         # with nothing registered and no __deepcopy__ of its own, and a
         # frozenset.
         return x
-    elif hasattr(cls, "__reduce_ex__"):
-        rv = x.__reduce_ex__(4)
+    elif hasattr(cls, "__reduce_ex__") or hasattr(cls, "__reduce__"):
+        rv = x.__reduce_ex__(4) if hasattr(cls, "__reduce_ex__") else x.__reduce__()
         if isinstance(rv, str):
             return x
         y = _reconstruct(x, memo, *rv)
     else:
+        _refuse_module(x)
         y = object.__new__(cls)
         memo[d] = y
         state = x.__getstate__() if hasattr(cls, "__getstate__") else getattr(x, "__dict__", None)
@@ -181,3 +193,25 @@ def _reconstruct(x, memo, func, args, state=None, listiter=None, dictiter=None):
                 value = deepcopy(value, memo)
             y[key] = value
     return y
+
+
+# Taken by place only, as `(obj, /, **changes)`: `obj` is a name a
+# change may have.
+def replace(*given, **changes):
+    """Return a new object replacing specified fields with new values.
+
+    This is especially useful for immutable objects, like named tuples or
+    frozen dataclasses.
+    """
+    if not given:
+        raise TypeError(
+            "replace() missing 1 required positional argument: 'obj'")
+    if len(given) > 1:
+        raise TypeError("replace() takes 1 positional argument but %d were "
+                        "given" % len(given))
+    obj = given[0]
+    cls = obj.__class__
+    func = getattr(cls, '__replace__', None)
+    if func is None:
+        raise TypeError(f"replace() does not support {cls.__name__} objects")
+    return func(obj, **changes)

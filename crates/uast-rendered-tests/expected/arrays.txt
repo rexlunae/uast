@@ -1,0 +1,125 @@
+made ('BB',) TypeError array() argument 1 must be a unicode character, not str
+made (1,) TypeError array() argument 1 must be a unicode character, not int
+made ('z',) ValueError bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f or d)
+made ('',) TypeError array() argument 1 must be a unicode character, not str
+made (None,) TypeError array() argument 1 must be a unicode character, not None
+made ('B', 'abc') TypeError cannot use a str to initialize an array with typecode 'B'
+made ('B', 3) TypeError 'int' object is not iterable
+made ('B', None) TypeError 'NoneType' object is not iterable
+made ('d', [1, 2.5]) array('d', [1.0, 2.5])
+made ('b', [300]) OverflowError signed char is greater than maximum
+made ('B', b'ab') array('B', [97, 98])
+made ('H', array('H', [1, 2])) array('H', [1, 2])
+made ('B', [], 1) TypeError array() takes at most 2 arguments (3 given)
+made () TypeError array() takes at least 1 argument (0 given)
+keywords TypeError array.array() takes no keyword arguments
+type code as bytes TypeError array() argument 1 must be a unicode character, not bytes
+type code of a str class (array('h', [1]), 'str', 2)
+subclass (A('B', [97, 98, 99]), 'A', {})
+own init (Own('B', [97, 98, 99]), 'mine', ['_items', 'typecode_note'], [97, 98, 99], b'abc', 3)
+own new (Fresh('i', [7]), [7])
+made again array('B', [1])
+new of a subclass (A('B', [97, 98]), 'A')
+new of no array TypeError array.array.__new__(int): int is not a subtype of array.array
+typecode read only AttributeError attribute 'typecode' of 'array.array' objects is not writable
+itemsize read only AttributeError attribute 'itemsize' of 'array.array' objects is not writable
+typecode not deleted AttributeError attribute 'typecode' of 'array.array' objects is not writable
+read ('B', 1, 8, 2)
+in dir ['typecode', 'itemsize']
+machine formats {'b': 1, 'B': 0, 'h': 4, 'H': 2, 'i': 8, 'I': 6, 'l': 12, 'L': 10, 'q': 12, 'Q': 10, 'f': 14, 'd': 16}
+reduce 0 ('array', ('B', [97, 98]), None)
+reduce 2 ('array', ('d', [1.5]), None)
+reduce 4 ('_array_reconstructor', ('array', 'h', 4, b'\x01\x00\xfe\xff'), None)
+reduce empty ('_array_reconstructor', ('array', 'B', 0, b''), None)
+reduce subclass ('_array_reconstructor', ('A', 'B', 0, b'abc'), {})
+reduce subclass 2 ('Own', ('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled 0 ('Own', Own('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled 1 ('Own', Own('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled 2 ('Own', Own('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled 3 ('Own', Own('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled 4 ('Own', Own('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled 5 ('Own', Own('B', [97, 98, 99]), {'_items': 'mine', 'typecode_note': 1})
+pickled plain b (True, True, array('b', [-1, 2]))
+pickled plain B (True, True, array('B', [1, 2]))
+pickled plain h (True, True, array('h', [-1, 2]))
+pickled plain H (True, True, array('H', [1, 2]))
+pickled plain i (True, True, array('i', [-1, 2]))
+pickled plain I (True, True, array('I', [1, 2]))
+pickled plain l (True, True, array('l', [-1, 2]))
+pickled plain L (True, True, array('L', [1, 2]))
+pickled plain q (True, True, array('q', [-1, 2]))
+pickled plain Q (True, True, array('Q', [1, 2]))
+pickled plain f (True, True, array('f', [1.5, -2.25]))
+pickled plain d (True, True, array('d', [1.5, -2.25]))
+copy ('array', array('B', [97, 98, 99]))
+deepcopy ('array', array('B', [97, 98, 99]))
+copy methods (array('B', [97, 98, 99]), array('B', [97, 98, 99]), 'array', 'array')
+deepcopy no memo TypeError array.__deepcopy__() takes exactly one argument (0 given)
+slice of subclass 'array'
+sum of subclass 'array'
+product of subclass 'array'
+rebuild array('h', [1, -2])
+rebuild sub ('A', A('B', [97, 98]))
+rebuild float array('d', [1.9375, 0.0])
+rebuild bad type TypeError first argument must be a type object, not int
+rebuild not array TypeError int is not a subtype of array.array
+rebuild bad code ValueError second argument must be a valid type code
+rebuild bad format ValueError third argument must be a valid machine format code.
+rebuild no bytes TypeError fourth argument should be bytes, not str
+rebuild odd length ValueError bytes length not a multiple of item size
+rebuild narrow array('i', [1])
+rebuild overflow array('i', [256])
+rebuild unsigned into signed array('Q', [18446744073709551615])
+rebuild named ('array', '_array_reconstructor')
+searched (b'a', [b'b', b'c'])
+searched while a copy changes (((1, 2), (1, 2)), [(3, 4)], [], b'ayab', b'abax', 'array')
+searched while a copy changes (((1, 2), (1, 2)), [(3, 4)], [], b'ayab', b'abax', 'array')
+searched while a copy changes (((1, 2), (1, 2)), [(3, 4)], [], b'ayab', b'abax', 'array')
+searched while a copy changes (((1, 2), (1, 2)), [(3, 4)], [], b'ayab', b'abax', 'array')
+mul (array('h', [1, 2, 3, 1, 2, 3]), array('h', [1, 2, 3, 1, 2, 3]), array('h', [1, 2, 3, 1, 2, 3]), array('h'))
+mul float TypeError can't multiply sequence by non-int of type 'float'
+rmul float TypeError can't multiply sequence by non-int of type 'float'
+imul ((array('h', [1, 2, 3, 1, 2, 3]), True), (array('h'), True))
+imul float TypeError can't multiply sequence by non-int of type 'float'
+iadd (array('h', [1, 2, 3, 9]), True)
+iadd kind TypeError can only extend with array of same kind
+iadd list TypeError can only extend array with array (not "list")
+add list TypeError can only append array (not "list") to array
+add kind TypeError bad argument type for built-in operation
+del 0 array('h', [2, 3])
+del -1 array('h', [1, 2])
+del 5 IndexError array assignment index out of range
+del 0:2 array('h', [3])
+del ::2 array('h', [2])
+del str TypeError array indices must be integers
+del index array('h', [1, 2])
+ordered (True, True, True, False)
+ordered kinds True
+ordered other (True, False)
+ordered list 'TypeError'
+equal kinds (True, False)
+equal list (False, True, True)
+get index (3, 3)
+get str TypeError array indices must be integers
+get out IndexError array index out of range
+set index array('h', [1, 2, 7])
+set kind TypeError bad argument type for built-in operation
+set list TypeError can only assign array (not "list") to array slice
+set step array('h', [8, 2, 9])
+set step size ValueError attempt to assign array of size 1 to extended slice of size 2
+set self array('h', [1, 1, 2, 3, 3])
+set out IndexError array assignment index out of range
+buffer_info length 3
+index not whole, get ('TypeError', '__index__ returned non-int (type slice)', array('h', [1, 2, 3]))
+index not whole, set ('TypeError', '__index__ returned non-int (type slice)', array('h', [1, 2, 3]))
+index not whole, del ('TypeError', '__index__ returned non-int (type slice)', array('h', [1, 2, 3]))
+index not whole, mul ('TypeError', '__index__ returned non-int (type slice)', array('h', [1, 2, 3]))
+index not whole, imul ('TypeError', '__index__ returned non-int (type slice)', array('h', [1, 2, 3]))
+slice bounds asked once (array('h', [8, 2, 9, 4]), 1)
+slice backwards (array('h', [9, 2, 8, 4, 7]), array('h', [1, 2, 6, 3]))
+swapped while extended array('h', [256, 512, 3])
+swapped by the count (array('h', [256, 256]), True, array('h', [256, 256]), array('h', [256]))
+swapped while walked (1, [512, 768])
+found (1, 2, 2, True, False, False)
+not found ValueError array.index(x): x not in array
+walked ([1, 2, 3], [3, 2, 1], False, True)

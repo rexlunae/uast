@@ -1,7 +1,7 @@
 use crate::text_index::TextIndex;
 
 /// A string's index, either remembered or made for one use.
-pub(crate) enum IndexOf<'a> {
+pub enum IndexOf<'a> {
     Kept(&'a TextIndex),
     Made(TextIndex),
 }

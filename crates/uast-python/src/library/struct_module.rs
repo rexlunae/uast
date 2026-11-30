@@ -74,9 +74,9 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 "iter_unpack",
                 native("iter_unpack", move |i, a| {
                     let format = format_arg(i, &a, &e5)?;
-                    let data = arg(i, &a, 1, "buffer")?;
-                    let data = bytes_required(i, &data)?;
-                    iter_unpack(format, data, &e5)
+                    let buffer = arg(i, &a, 1, "buffer")?;
+                    let data = bytes_required(i, &buffer)?;
+                    iter_unpack(format, data, buffer, &e5)
                 }),
             ),
             // A format read once, for `Struct` to keep: every function
@@ -335,8 +335,14 @@ fn unpack_from(format: &StructFormat, data: &[u8], offset: i128, error: &Rc<Clas
 }
 
 /// `iter_unpack`: the buffer read as a run of `format`s, one tuple each,
-/// as an iterator that reads each when it is asked for.
-fn iter_unpack(format: Rc<StructFormat>, data: Rc<[u8]>, error: &Rc<Class>) -> Outcome {
+/// as an iterator that reads each when it is asked for. It holds the
+/// buffer's bytes, `data` now, until it runs out or is freed.
+fn iter_unpack(
+    format: Rc<StructFormat>,
+    data: Rc<[u8]>,
+    buffer: Value,
+    error: &Rc<Class>,
+) -> Outcome {
     let size = format.size;
     if size == 0 {
         return Err(raise(
@@ -350,12 +356,12 @@ fn iter_unpack(format: Rc<StructFormat>, data: Rc<[u8]>, error: &Rc<Class>) -> O
             format!("iterative unpacking requires a buffer of a multiple of {size} bytes"),
         ));
     }
-    Ok(Value::Opaque(Rc::new(StructIter {
+    Ok(Value::Opaque(Rc::new(StructIter::new(
         format,
         data,
-        at: std::cell::Cell::new(0),
-        error: error.clone(),
-    })))
+        buffer,
+        error.clone(),
+    ))))
 }
 
 pub(crate) fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {

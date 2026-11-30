@@ -21,8 +21,6 @@ pub(crate) struct DumpHooks {
     pub(crate) kind: Value,
     /// The built-in `bytearray`.
     pub(crate) bytearray: Value,
-    /// The built-in `iter`.
-    pub(crate) iter: Value,
     /// `pickle._batch(iterator)`: its next items, as many as one batch of
     /// `APPENDS` or `SETITEMS` holds.
     pub(crate) batch: Value,

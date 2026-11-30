@@ -9,9 +9,28 @@ may also be an iterable of whole numbers.
 
 import operator
 import sys
+from _zlib import changed as _changed
+from _zlib import exports as _exports
+from _zlib import items as _items
+from _zlib import set_items as _set_items
 from _zlib import held as _held
 
 _UNSET = object()
+_HELD = 'Existing exports of data: object cannot be re-sized'
+
+
+def _resizable(buffer):
+    # A bytearray may not change its size while anything holds its bytes
+    # (a view, a search going through them): CPython's would move them.
+    if _exports(buffer):
+        raise BufferError(_HELD)
+
+
+def _sized(buffer, size):
+    # The bytearray is to hold `size` bytes, which may be as many as it
+    # holds: that it may do while its bytes are held.
+    if size != len(_items(buffer)):
+        _resizable(buffer)
 
 
 def _name(value):
@@ -67,7 +86,7 @@ def _made(source):
     # The values bytearray(source) holds: as many zeros as a whole
     # number says, the bytes of a buffer, or the values of an iterable.
     if isinstance(source, bytearray):
-        return list(source._b)
+        return list(_items(source))
     if isinstance(source, memoryview):
         return list(bytes(source))
     try:
@@ -93,7 +112,7 @@ def _made(source):
 def _of(values):
     # A bytearray of values known to be bytes' values.
     made = bytearray()
-    made._b = values
+    _set_items(made, values)
     return made
 
 
@@ -145,7 +164,7 @@ def _reflected(other, name, value):
         # asked first, and what it derives from repeats it by the number
         # `value` is; any other is a count or a buffer like the rest.
         if name == '__rmul__' and kind.__mul__ is not bytearray.__mul__:
-            return _of(other._b * _index(value))
+            return _of(_items(other) * _index(value))
         return NotImplemented
     return method(other, value)
 
@@ -184,17 +203,15 @@ def _number(value):
         hasattr(type(value), name) for name in ('__index__', '__int__', '__float__'))
 
 
-# What a bytearray keeps for itself among its attributes: its bytes and
-# how many times they were changed. They are no part of what it is saved
-# and made again with.
-_OWN = ('_b', '_bytearray__changes')
-
-
 class bytearray:
-    # How many times its bytes have been changed, counted where each
-    # change is made: what goes through them a piece at a time
-    # (`re.finditer`) reads them again only when this has moved on.
-    _bytearray__changes = 0
+    # Its bytes are a list of their values (`_items`, `_set_items`), and
+    # each place that changes them in place says so (`_changed`): what
+    # goes through them a piece at a time (`re.finditer`) reads them
+    # again only then. Neither is an attribute of the bytearray, so a
+    # class deriving from this one has every name for its own, and is
+    # not asked when its bytes are read or changed. While anything holds
+    # its bytes (`_exports`: a view, a search going through them), it
+    # may not change its size.
 
     def __init__(self, *given, **named):
         count = len(given) + len(named)
@@ -211,32 +228,35 @@ class bytearray:
         source = named.get('source', source)
         encoding = named.get('encoding', encoding)
         errors = named.get('errors', errors)
+        # Made again, it is emptied first of all.
+        _sized(self, 0)
         if isinstance(source, str):
             if encoding is _UNSET:
                 raise TypeError('string argument without an encoding')
-            self._b = list(source.encode(encoding, 'strict' if errors is _UNSET else errors))
+            values = list(source.encode(encoding, 'strict' if errors is _UNSET else errors))
         elif encoding is not _UNSET:
             raise TypeError('encoding without a string argument')
         elif errors is not _UNSET:
             raise TypeError('errors without a string argument')
         elif source is _UNSET:
-            self._b = []
+            values = []
         else:
-            self._b = _made(source)
-        self._bytearray__changes += 1
+            values = _made(source)
+        _sized(self, len(values))
+        _set_items(self, values)
 
     @classmethod
     def fromhex(cls, text):
         return cls(bytes.fromhex(text))
 
     def __bytes__(self):
-        return bytes(self._b)
+        return bytes(_items(self))
 
     def __len__(self):
-        return len(self._b)
+        return len(_items(self))
 
     def __iter__(self):
-        return iter(self._b)
+        return iter(_items(self))
 
     def __contains__(self, item):
         # A whole number is looked for as one byte; what cannot say which
@@ -246,22 +266,22 @@ class bytearray:
         except Exception:
             whole = None
         if whole is not None:
-            return _byte(whole) in self._b
-        return _held(item) in bytes(self._b)
+            return _byte(whole) in _items(self)
+        return _held(item) in bytes(_items(self))
 
     def _place(self, index):
         # Where in the values the item at `index` is.
         place = _whole(index)
         if place is None:
             raise TypeError('bytearray indices must be integers or slices, not %s' % _name(index))
-        if not -len(self._b) <= place < len(self._b):
+        if not -len(_items(self)) <= place < len(_items(self)):
             raise IndexError('bytearray index out of range')
         return place
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            return _of(self._b[_plain(*index.indices(len(self._b)))])
-        return self._b[self._place(index)]
+            return _of(_items(self)[_plain(*index.indices(len(_items(self))))])
+        return _items(self)[self._place(index)]
 
     def __setitem__(self, index, value):
         if not isinstance(index, slice):
@@ -271,47 +291,64 @@ class bytearray:
             if place is None:
                 raise TypeError('bytearray indices must be integers or slices, not %s' % _name(index))
             byte = _byte(value)
-            self._b[self._place(place)] = byte
-            self._bytearray__changes += 1
+            _items(self)[self._place(place)] = byte
+            _changed(self)
             return
         # A slice's bounds are read before the value is looked at.
-        start, stop, step = index.indices(len(self._b))
-        if isinstance(value, bytearray):
-            values = list(value._b)
+        start, stop, step = index.indices(len(_items(self)))
+        if isinstance(value, bytearray) and value is not self:
+            values = list(_items(value))
         elif isinstance(value, str) or _number(value):
             raise TypeError('can assign only bytes, buffers, or iterables of ints in range(0, 256)')
         else:
+            # Anything else is made into bytes first, which may run the
+            # program's code and change this bytearray, and then the
+            # bounds are read again for the size it has now, as CPython
+            # reads them.
             values = _made(value)
+            start, stop, step = index.indices(len(_items(self)))
         if step != 1:
             if not values:
-                # Nothing put in the places a step picks takes them out.
-                del self._b[_plain(start, stop, step)]
-                self._bytearray__changes += 1
+                # Nothing put in the places a step picks takes them out,
+                # which may not be done while the bytes are held, even of
+                # no places.
+                _resizable(self)
+                del _items(self)[_plain(start, stop, step)]
+                _changed(self)
                 return
             count = len(range(start, stop, step))
             if count != len(values):
                 raise ValueError('attempt to assign bytes of size %d to extended slice of size %d'
                                  % (len(values), count))
-        self._b[_plain(start, stop, step)] = values
-        self._bytearray__changes += 1
+        else:
+            _sized(self, len(_items(self)) - max(0, stop - start) + len(values))
+        _items(self)[_plain(start, stop, step)] = values
+        _changed(self)
 
     def __delitem__(self, index):
         if isinstance(index, slice):
-            del self._b[_plain(*index.indices(len(self._b)))]
+            start, stop, step = index.indices(len(_items(self)))
+            if step == 1:
+                _sized(self, len(_items(self)) - max(0, stop - start))
+            else:
+                _resizable(self)
+            del _items(self)[_plain(start, stop, step)]
         else:
-            del self._b[self._place(index)]
-        self._bytearray__changes += 1
+            place = self._place(index)
+            _resizable(self)
+            del _items(self)[place]
+        _changed(self)
 
     def __eq__(self, other):
         if isinstance(other, bytearray):
-            return self._b == other._b
+            return _items(self) == _items(other)
         # A view compares itself, however its bytes lie.
         if isinstance(other, memoryview):
             return NotImplemented
         held = _buffer(other)
         if held is None:
             return NotImplemented
-        return bytes(self._b) == held
+        return bytes(_items(self)) == held
 
     def __ne__(self, other):
         result = self.__eq__(other)
@@ -323,7 +360,7 @@ class bytearray:
         held = _buffer(other)
         if held is None:
             return NotImplemented
-        return order(bytes(self._b), held)
+        return order(bytes(_items(self)), held)
 
     def __lt__(self, other):
         return self._ordered(other, lambda a, b: a < b)
@@ -356,39 +393,41 @@ class bytearray:
             result = _reflected(other, '__radd__', self)
             if result is not NotImplemented:
                 return result
-        return _of(self._b + self._after(other))
+        return _of(_items(self) + self._after(other))
 
     def __radd__(self, other):
         # Bytes take a bytearray after them, and stay bytes.
         if isinstance(other, bytes):
-            return bytes(other) + bytes(self._b)
+            return bytes(other) + bytes(_items(self))
         return NotImplemented
 
     def __iadd__(self, other):
-        if other is self and self._b:
+        if other is self and _items(self):
             # It is read as a buffer while it is made longer.
-            raise BufferError('Existing exports of data: object cannot be re-sized')
+            raise BufferError(_HELD)
         if type(self) is bytearray:
             # Only a bytearray itself asks what is added first; an object
             # of a class deriving from it is made longer at once.
             result = _reflected(other, '__radd__', self)
             if result is not NotImplemented:
                 return result
-        self._b.extend(self._after(other))
-        self._bytearray__changes += 1
+        after = self._after(other)
+        _sized(self, len(_items(self)) + len(after))
+        _items(self).extend(after)
+        _changed(self)
         return self
 
     def _times(self, count):
         whole = _whole(count)
         if whole is None:
             raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(count))
-        return self._b * whole
+        return _items(self) * whole
 
     def __mul__(self, count):
         if _own(type(self), '__mul__', '__rmul__'):
             # This is what the class's own `*` comes to, and takes only
             # a count.
-            return _of(self._b * _index(count))
+            return _of(_items(self) * _index(count))
         # What is multiplied by says first what the product is, if its
         # class says: even a count. What is of a class deriving from this
         # one's that says its side anew was asked before this.
@@ -404,7 +443,7 @@ class bytearray:
             # A class that says what it is multiplied by is asked from
             # this side before what stands in front, and what it derives
             # from takes only a count there.
-            return _of(self._b * _index(count))
+            return _of(_items(self) * _index(count))
         if isinstance(count, (str, bytes, list, tuple)) and not _says(kind, '__mul__'):
             # A sequence in front was asked first: it is repeated by the
             # number this is, and cannot be multiplied by what is none.
@@ -421,7 +460,7 @@ class bytearray:
         whole = _whole(count)
         if whole is None:
             raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(count))
-        return _of(self._b * whole)
+        return _of(_items(self) * whole)
 
     def __imul__(self, count):
         kind = type(self)
@@ -442,83 +481,109 @@ class bytearray:
             result = _reflected(count, '__rmul__', self)
         if result is not NotImplemented:
             return result
+        # Whether the size may change is asked before anything is
+        # repeated, as CPython asks: a count of 1 changes nothing, and one
+        # that makes more bytes than an index reaches is out of memory.
+        whole = _whole(count)
+        if whole is None:
+            raise TypeError("can't multiply sequence by non-int of type '%s'" % _name(count))
+        if not -sys.maxsize - 1 <= whole <= sys.maxsize:
+            raise OverflowError("cannot fit '%s' into an index-sized integer" % _name(count))
+        if whole == 1:
+            return self
+        size = len(_items(self)) * max(whole, 0)
+        if size > sys.maxsize:
+            raise MemoryError()
+        _sized(self, size)
         # The same list, for what is going through it.
-        self._b[:] = self._times(count)
-        self._bytearray__changes += 1
+        _items(self)[:] = _items(self) * max(whole, 0)
+        _changed(self)
         return self
 
     def __mod__(self, values):
-        return _of(list(bytes(self._b) % values))
+        return _of(list(bytes(_items(self)) % values))
 
     def __repr__(self):
-        return '%s(%r)' % (_name(self), bytes(self._b))
+        return '%s(%r)' % (_name(self), bytes(_items(self)))
 
     __str__ = __repr__
 
     def append(self, value):
-        self._b.append(_byte(value))
-        self._bytearray__changes += 1
+        byte = _byte(value)
+        _resizable(self)
+        _items(self).append(byte)
+        _changed(self)
 
     def extend(self, values):
         if isinstance(values, (bytes, bytearray, memoryview)):
             held = _buffer(values)
             if held is None:
                 raise TypeError("can't set bytearray slice from %s" % _name(values))
-            self._b.extend(held)
-            self._bytearray__changes += 1
+            _sized(self, len(_items(self)) + len(held))
+            _items(self).extend(held)
+            _changed(self)
             return
         if isinstance(values, str):
             raise TypeError("expected iterable of integers; got: 'str'")
         held = _buffer(values)
         if held is not None:
-            self._b.extend(held)
-            self._bytearray__changes += 1
+            _sized(self, len(_items(self)) + len(held))
+            _items(self).extend(held)
+            _changed(self)
             return
         try:
             values = iter(values)
         except TypeError:
             raise TypeError("can't extend bytearray with %s" % _name(values)) from None
-        self._b.extend([_byte(value) for value in values])
-        self._bytearray__changes += 1
+        # Every value is taken before the bytearray is made longer.
+        taken = [_byte(value) for value in values]
+        _sized(self, len(_items(self)) + len(taken))
+        _items(self).extend(taken)
+        _changed(self)
 
     def insert(self, index, value):
         index = _index(index)
-        self._b.insert(index, _byte(value))
-        self._bytearray__changes += 1
+        byte = _byte(value)
+        _resizable(self)
+        _items(self).insert(index, byte)
+        _changed(self)
 
     def pop(self, index=-1):
         index = _index(index)
-        if not self._b:
+        if not _items(self):
             raise IndexError('pop from empty bytearray')
-        if not -len(self._b) <= index < len(self._b):
+        if not -len(_items(self)) <= index < len(_items(self)):
             raise IndexError('pop index out of range')
-        value = self._b.pop(index)
-        self._bytearray__changes += 1
+        _resizable(self)
+        value = _items(self).pop(index)
+        _changed(self)
         return value
 
     def remove(self, value):
         value = _byte(value)
-        if value not in self._b:
+        if value not in _items(self):
             raise ValueError('value not found in bytearray')
-        self._b.remove(value)
-        self._bytearray__changes += 1
+        _resizable(self)
+        _items(self).remove(value)
+        _changed(self)
 
     def clear(self):
-        self._b.clear()
-        self._bytearray__changes += 1
+        _sized(self, 0)
+        _items(self).clear()
+        _changed(self)
 
     def reverse(self):
-        self._b.reverse()
-        self._bytearray__changes += 1
+        _items(self).reverse()
+        _changed(self)
 
     def copy(self):
-        return _of(list(self._b))
+        return _of(list(_items(self)))
 
     def decode(self, encoding='utf-8', errors='strict'):
-        return bytes(self._b).decode(encoding, errors)
+        return bytes(_items(self)).decode(encoding, errors)
 
     def hex(self, *args, **named):
-        return bytes(self._b).hex(*args, **named)
+        return bytes(_items(self)).hex(*args, **named)
 
     @staticmethod
     def maketrans(frm, to):
@@ -535,12 +600,12 @@ class bytearray:
         # and where by position only.
         if named:
             raise TypeError('bytearray.%s() takes no keyword arguments' % name)
-        return getattr(bytes(self._b), name)(*given)
+        return getattr(bytes(_items(self)), name)(*given)
 
     def __getstate__(self):
         # What an object of a class deriving from this keeps besides its
         # bytes.
-        kept = {name: value for name, value in vars(self).items() if name not in _OWN}
+        kept = dict(vars(self))
         return kept or None
 
     def __reduce_ex__(self, protocol):
@@ -548,7 +613,7 @@ class bytearray:
         # a byte for the protocols that keep no bytes, and the state its
         # class says it has.
         state = self.__getstate__()
-        held = bytes(self._b)
+        held = bytes(_items(self))
         if not held:
             return type(self), (), state
         if protocol < 3:
@@ -566,7 +631,7 @@ class bytearray:
         if name.startswith('_'):
             raise AttributeError("'%s' object has no attribute '%s'" % (_name(self), name))
         try:
-            found = getattr(bytes(self._b), name)
+            found = getattr(bytes(_items(self)), name)
         except AttributeError:
             raise AttributeError("'%s' object has no attribute '%s'" % (_name(self), name)) from None
         if not callable(found):

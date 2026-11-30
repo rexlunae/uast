@@ -285,6 +285,17 @@ fn a_bytearray_is_made_changed_and_compared_as_cpythons_is() {
 }
 
 #[test]
+fn an_array_is_made_copied_pickled_and_combined_as_cpythons_is() {
+    // Set up by `__new__`, so a class deriving from array need not ask
+    // for it, and with its items where no attribute of such a class
+    // reaches; read-only type code and item size; copies, slices, sums
+    // and products plain arrays; pickled in machine formats and made
+    // again from them; searched while a copy changes; and the operators
+    // and what each refuses.
+    assert_eq!(prints_as_python("arrays.py", &[]), []);
+}
+
+#[test]
 fn operands_are_asked_in_pythons_order() {
     // Which of two objects an operator asks first: the right one when
     // its class derives from the left one's and says its side anew (or,
@@ -292,6 +303,17 @@ fn operands_are_asked_in_pythons_order() {
     // two objects of one class from the left only, but both ways for a
     // comparison. With the calls each case makes.
     assert_eq!(prints_as_python("operator_order.py", &[]), []);
+}
+
+#[test]
+fn a_built_in_answers_an_operator_its_subclass_says_nothing_of() {
+    // Once the operands' own methods decline, the operator of the built-in
+    // type an operand is, or extends without saying that side itself,
+    // answers as far as it takes the other operand, as CPython's type
+    // slots do; `!=` asks `__eq__` only of a side with no `__ne__`; a class
+    // defining `__eq__` without `__hash__` has no hash; and unary operators
+    // of int and float subclasses and through `__pos__`.
+    assert_eq!(prints_as_python("operator_routes.py", &[]), []);
 }
 
 #[test]
@@ -336,6 +358,67 @@ fn matches_and_in_memory_lines_come_one_at_a_time() {
     // is its own iterator and reads a line at each step; `io.StringIO`
     // keeps newlines as its `newline` says.
     assert_eq!(prints_as_python("text_iterators.py", &[]), []);
+}
+
+#[test]
+fn a_match_after_an_empty_one_may_start_where_it_ended() {
+    // After an empty match the next one is looked for where it ended,
+    // and may start there if it takes something, as Python has it since
+    // 3.7, in `findall`, `finditer`, `sub` and `split` alike. Escapes
+    // Python gives no meaning to are refused where they are.
+    assert_eq!(prints_as_python("empty_matches.py", &[]), []);
+}
+
+#[test]
+fn a_buffer_keeps_its_size_while_its_bytes_are_held() {
+    // While a view or a search holds the bytes of a bytearray or an
+    // array, it may not change its size, and a view whose bytes a search
+    // holds may not be released; what holds them lets go when it is
+    // released, runs out or is freed.
+    assert_eq!(prints_as_python("buffer_exports.py", &[]), []);
+}
+
+#[test]
+fn in_memory_files_write_seek_and_close_as_pythons() {
+    // `io.StringIO` and `io.BytesIO`: what is written at the end is kept
+    // as pieces until it is read, so a file built of many small writes
+    // costs what is written; written elsewhere, past the end or after a
+    // truncation, it is what CPython's holds.
+    assert_eq!(prints_as_python("in_memory_files.py", &[]), []);
+}
+
+#[test]
+fn named_tuples_copy_pickle_and_match_as_pythons() {
+    // A named tuple is made again by its type at every protocol (by
+    // `copyreg._reconstructor` and `tuple.__new__` before protocol 2);
+    // its type has CPython's members, and its fields are properties that
+    // refuse to be set.
+    assert_eq!(prints_as_python("named_tuples.py", &[]), []);
+}
+
+#[test]
+fn namespaces_and_modules_are_types_of_their_own_as_in_python() {
+    // `types.SimpleNamespace` is a class of its own, with CPython's repr,
+    // equality, copies and pickles; `types.ModuleType` makes modules with
+    // CPython's attributes, and a class deriving from it makes modules.
+    assert_eq!(prints_as_python("namespaces.py", &[]), []);
+}
+
+#[test]
+fn a_module_is_a_value_of_its_own_apart_from_its_dict() {
+    // A module is an object of `types.ModuleType` whose `__dict__` is its
+    // namespace, a dict, which `globals()` and a function's `__globals__`
+    // are; its own `__getattr__` and `__dir__` are asked, and copies and
+    // pickles refuse it, as in CPython.
+    assert_eq!(prints_as_python("modules.py", &[]), []);
+}
+
+#[test]
+fn text_is_searched_between_two_places() {
+    // `str.find`, `count`, `startswith` and their kin with a start and
+    // an end, which the interpreter finds the bytes of without walking
+    // the string each time.
+    assert_eq!(prints_as_python("text_places.py", &[]), []);
 }
 
 #[test]

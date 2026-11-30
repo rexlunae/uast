@@ -167,10 +167,8 @@ fn run_exit_functions(i: &mut Interpreter) {
         return;
     };
     let module = host.modules.borrow().get_str("atexit");
-    let Some(Value::Map(module)) = module else {
-        return;
-    };
-    let run = module.borrow().get_str("_run_exitfuncs");
+    let run =
+        module.and_then(|module| crate::library::builtins::module_holds(&module, "_run_exitfuncs"));
     if let Some(run) = run {
         // What a function raised was reported by the module already.
         let _ = i.call(&run, uast_eval::Arguments::default());

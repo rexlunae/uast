@@ -32,16 +32,28 @@ def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
 
 class partial:
 
-    def __init__(self, func, *args, **keywords):
+    # Made by `__new__`, as CPython's is, so that a class deriving from it
+    # has its own `__init__` to itself. The class and the function are
+    # taken by place only, so that any name (`func`, `self`) can be given
+    # to the function.
+    def __new__(*given, **keywords):
+        if len(given) < 2:
+            raise TypeError("type 'partial' takes at least one argument")
+        cls, func, args = given[0], given[1], given[2:]
+        if not callable(func):
+            raise TypeError("the first argument must be callable")
         if isinstance(func, partial):
             args = func.args + args
             keywords = dict(func.keywords, **keywords)
             func = func.func
+        self = object.__new__(cls)
         self.func = func
         self.args = args
         self.keywords = keywords
+        return self
 
-    def __call__(self, *args, **keywords):
+    def __call__(*given, **keywords):
+        self, args = given[0], given[1:]
         merged = dict(self.keywords)
         merged.update(keywords)
         return self.func(*self.args, *args, **merged)
@@ -51,10 +63,53 @@ class partial:
         shown += ['%s=%r' % (k, v) for k, v in self.keywords.items()]
         return 'functools.partial(%s)' % ', '.join(shown)
 
+    # Copied and pickled as CPython's: made again from the function, then
+    # given what it was made with, and the attributes the program gave it.
+    def __reduce__(self):
+        # Its own attributes, whatever its class says `__dict__` is, as
+        # CPython's partial reads its own dictionary.
+        from _pickle import own_fields
+        given = {k: v for k, v in own_fields(self).items()
+                 if k not in ('func', 'args', 'keywords')}
+        return (type(self), (self.func,),
+                (self.func, self.args, self.keywords, given or None))
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple):
+            raise TypeError("argument to __setstate__ must be a tuple")
+        if len(state) != 4:
+            raise TypeError("invalid partial state")
+        func, args, keywords, given = state
+        if (not callable(func) or not isinstance(args, tuple)
+                or (keywords is not None and not isinstance(keywords, dict))):
+            raise TypeError("invalid partial state")
+        # A tuple and a dict are kept as they are, shared with whatever
+        # else holds them; one of a class deriving from them is made plain.
+        if type(args) is not tuple:
+            args = tuple(args)
+        if keywords is None:
+            keywords = {}
+        elif type(keywords) is not dict:
+            keywords = dict(keywords)
+        # Its attributes are then the state's, and only those, put in its
+        # own dictionary as CPython puts them: no property of its class,
+        # `__dict__` among them, is asked to read, set or delete one.
+        from _pickle import own_fields
+        fields = own_fields(self)
+        fields.clear()
+        if given is not None:
+            fields.update(given)
+        fields['func'] = func
+        fields['args'] = args
+        fields['keywords'] = keywords
+
 
 class partialmethod:
 
-    def __init__(self, func, *args, **keywords):
+    def __init__(*given, **keywords):
+        if len(given) < 2:
+            raise TypeError("partialmethod.__init__() missing 1 required positional argument: 'func'")
+        self, func, args = given[0], given[1], given[2:]
         self.func = func
         self.args = args
         self.keywords = keywords

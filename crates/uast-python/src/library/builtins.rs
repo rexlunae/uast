@@ -8,6 +8,7 @@ use crate::library::format::{format_value, interpolate, is_exception, py_ascii, 
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::kind::Kind;
 use crate::library::line_endings::LineEndings;
+use crate::library::members::METACLASS;
 use crate::library::modules::os_error;
 use crate::library::own_classes::OwnClasses;
 use crate::library::py_file::PyFile;
@@ -30,17 +31,15 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     }
     let mut object_members = Map::new();
     // `object.__new__(cls)`: an object of `cls` whose `__init__` has not run.
-    object_members.insert_str(
-        "__new__",
-        native("__new__", |i, a| match arg(i, &a, 0, "cls")? {
-            Value::Class(class) => Ok(i.allocate(&class)),
-            other => Err(fail(
-                i,
-                ErrorKind::Type,
-                format!("object.__new__(X): X is not a type ({})", other.kind_name()),
-            )),
-        }),
-    );
+    let object_new = native("__new__", |i, a| match arg(i, &a, 0, "cls")? {
+        Value::Class(class) => Ok(i.allocate(&class)),
+        other => {
+            let kind = crate::library::sys_module::class_name(i, &other);
+            let message = format!("object.__new__(X): X is not a type object ({kind})");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+    });
+    object_members.insert_str("__new__", object_new.clone());
     // What every object has unless its class says otherwise, for code
     // that names `object`'s own (`object.__hash__`, `object.__setattr__`).
     object_members.insert_str(
@@ -125,16 +124,16 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "__init_subclass__",
         Native::class_method("__init_subclass__", |_, _| Ok(Value::None)),
     );
-    m.insert_str(
-        "object",
-        Value::Class(Rc::new(Class {
-            name: "object".into(),
-            bases: vec![],
-            members: RefCell::new(object_members),
-            constructor: "__init__".into(),
-            resolution: Default::default(),
-        })),
-    );
+    let object = Value::Class(Rc::new(Class {
+        name: "object".into(),
+        bases: vec![],
+        members: RefCell::new(object_members),
+        constructor: "__init__".into(),
+        resolution: Default::default(),
+    }));
+    // Its `__new__` is bound to it, as CPython's is.
+    crate::library::helpers::owned_by(object_new, &object);
+    m.insert_str("object", object);
     // `type` as a class, for metaclasses to derive from.
     let mut type_members = Map::new();
     type_members.insert_str("__new__", native("__new__", type_new));
@@ -340,6 +339,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             {
                 let said = i.call(&f, Arguments::new(vec![v.clone()]))?;
                 return Ok(Value::Int(said_length(i, &said)?));
+            }
+            // An object of the program's has a length only when its class
+            // gives it one, or the value it extends has one: being
+            // iterable gives none.
+            if let Value::Object(o) = &v
+                && o.class.member("__len__").is_none()
+                && i.host().unwrap(&v).is_none()
+            {
+                let class = crate::library::sys_module::class_name(i, &v);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("object of type '{class}' has no len()"),
+                ));
             }
             // An iterator has no length: counting would use it up.
             if v.opaque::<Lazy>().is_some()
@@ -808,25 +821,53 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                         .flatten()
                         .is_none()
                     {
+                        let kind = crate::library::type_name::of_class(&object.class);
                         return Err(fail(
                             i,
                             ErrorKind::Attribute,
-                            format!("'{}' object has no attribute '{name}'", object.class.name),
+                            format!("'{kind}' object has no attribute '{name}'"),
                         ));
                     }
                 }
                 Value::Class(class) => {
+                    if let Some(refused) = kept_by_every_type(i, &class.name, &name) {
+                        return Err(refused);
+                    }
                     class.members.borrow_mut().remove(&n).ok();
+                }
+                // A named tuple type is a class of the program's.
+                Value::Native(native) if crate::library::named_tuples::is_type(native) => {
+                    if let Some(refused) = kept_by_every_type(i, &native.name, &name) {
+                        return Err(refused);
+                    }
+                    if native
+                        .fields
+                        .borrow_mut()
+                        .remove(&n)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    {
+                        let message =
+                            format!("type object '{}' has no attribute '{name}'", native.name);
+                        return Err(fail(i, ErrorKind::Attribute, message));
+                    }
+                    crate::library::named_tuples::changed(native, &name, None);
                 }
                 Value::Map(map) => {
                     map.borrow_mut().remove(&n).ok();
                 }
                 other => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Attribute,
-                        format!("cannot delete from a {}", other.kind_name()),
-                    ));
+                    let message = if crate::library::named_tuple_types::is_field(i, other, &name) {
+                        "can't delete attribute".to_string()
+                    } else {
+                        let kind = crate::library::sys_module::class_name(i, other);
+                        format!(
+                            "'{kind}' object has no attribute '{name}' and no __dict__ for \
+                             setting new attributes"
+                        )
+                    };
+                    return Err(fail(i, ErrorKind::Attribute, message));
                 }
             }
             Ok(Value::None)
@@ -861,10 +902,32 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let listed = sort(i, listed, None, false)?;
                 return Ok(Value::list(listed));
             }
+            // A module lists the names it holds, or what a `__dir__` it
+            // holds gives, sorted (CPython's `module.__dir__`).
+            if let Value::Object(object) = &o
+                && is_module_object(i, &o)
+            {
+                let own = object.fields.borrow().get_str("__dir__");
+                let listed = match own {
+                    Some(method) => {
+                        let listed = i.call(&method, Arguments::default())?;
+                        i.elements(&listed)?
+                    }
+                    None => object
+                        .fields
+                        .borrow()
+                        .keys()
+                        .into_iter()
+                        .filter(|key| !matches!(key, Value::Str(k) if k.starts_with('$')))
+                        .collect(),
+                };
+                let listed = sort(i, listed, None, false)?;
+                return Ok(Value::list(listed));
+            }
             // A class whose metaclass has a `__dir__` lists what that
             // gives for the class, sorted.
             if let Value::Class(class) = &o
-                && let Some(Value::Class(meta)) = class.member("__metaclass__")
+                && let Some(Value::Class(meta)) = class.member(METACLASS)
                 && let Some(method) = i.special_member_of(&o, &meta, "__dir__")?
             {
                 let listed = i.call(&method, Arguments::default())?;
@@ -895,7 +958,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 }
                 Value::Class(class) => add_class(class, &mut add),
                 // A dictionary's keys are data, not attributes: what it
-                // answers to are its methods.
+                // answers to are its methods. A module's dict is one too.
                 Value::Map(map) if map.borrow().is_data() => names.extend(
                     [
                         "clear",
@@ -911,6 +974,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     ]
                     .map(String::from),
                 ),
+                // A map whose keys are its attributes (argparse's namespace).
                 Value::Map(map) => add(&map.borrow()),
                 _ => {}
             }
@@ -975,6 +1039,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     Value::Map(object.fields.clone())
                 }
                 Value::Class(class) => crate::library::members::class_dict(class),
+                // What argparse's `parse_args` gives, which is a map here.
                 Value::Map(_) => o.clone(),
                 other => {
                     return Err(fail(
@@ -997,39 +1062,38 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::Opaque(Rc::new(SuperProxy { class, object })))
         }),
     );
+    // `staticmethod` and `classmethod` are types, what they make their
+    // objects (`decorator_made`).
     m.insert_str(
         "staticmethod",
-        native("staticmethod", |i, a| {
+        as_type(native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::holding("staticmethod", f, |i, f, a| i.call(f, a)),
                 "staticmethod",
             ))
-        }),
+        })),
     );
     m.insert_str(
         "classmethod",
-        native("classmethod", |i, a| {
+        as_type(native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::class_method_holding("classmethod", f, |i, f, a| i.call(f, a)),
                 "classmethod",
             ))
-        }),
+        })),
     );
     m.insert_str(
         "property",
-        native("property", |_, a| {
+        native("property", |i, a| {
             let given = |at: usize, name: &str| match opt(&a, at, name) {
                 Some(Value::None) | None => None,
                 Some(v) => Some(v),
             };
-            Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
-                get: given(0, "fget"),
-                set: given(1, "fset"),
-                delete: given(2, "fdel"),
-                doc: opt(&a, 3, "doc").unwrap_or(Value::None),
-            })))
+            let get = given(0, "fget");
+            let doc = given(3, "doc");
+            Ok(property_of(i, get, given(1, "fset"), given(2, "fdel"), doc))
         }),
     );
     m.insert_str(
@@ -1159,12 +1223,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("$mod", |i, a| {
             let left = arg(i, &a, 0, "left")?;
             let right = arg(i, &a, 1, "right")?;
-            match &left {
-                Value::Str(template) => crate::library::format::percent(i, template, &right),
-                Value::Bytes(template) => {
-                    crate::library::format::percent_bytes(i, template, &right)
-                }
-                _ => i.binary(BinaryOp::Modulo, &left, &right),
+            match percent(i, &left, &right) {
+                Some(formatted) => formatted,
+                None => i.binary(BinaryOp::Modulo, &left, &right),
             }
         }),
     );
@@ -1173,29 +1234,75 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$positive",
         native("$positive", |i, a| {
             let v = arg(i, &a, 0, "x")?;
-            Ok(match v {
-                Value::Bool(b) => Value::Int(i128::from(b)),
-                v => v,
-            })
+            positive(i, v)
         }),
     );
     m.insert_str(
         "$public",
         native("$public", |i, a| {
             let module = arg(i, &a, 0, "module")?;
-            let Value::Map(map) = &module else {
-                return Ok(module);
-            };
-            let map = map.borrow();
-            let mut out = Map::new();
-            if let Some(all) = map.get_str("__all__") {
-                for name in i.elements(&all)? {
-                    let n = text(i, &name)?;
-                    if let Some(v) = map.get_str(&n) {
-                        out.insert_str(&n, v);
+            // A module's names are its namespace's, which are its fields.
+            // What its `__all__` names are its attributes, as CPython reads
+            // them: its own `__getattr__` may give one it does not hold
+            // (PEP 562), and one it cannot give is an error.
+            let (map, all) = match &module {
+                Value::Map(map) => (map.clone(), map.borrow().get_str("__all__")),
+                Value::Object(object) => {
+                    let mut all = module_all(i, &module)?;
+                    // A package's `__all__` may list submodules not
+                    // imported yet. CPython's star import imports them all
+                    // first, going through the list as it is then (a
+                    // submodule may add to it), then reads the names from
+                    // the package as it then is, `__all__` among them.
+                    let package = object.fields.borrow().get_str("__path__").is_some();
+                    if let Some(listed) = &all
+                        && package
+                    {
+                        let mut names = i.steps(listed)?;
+                        while let Some(name) = i.step(&mut names)? {
+                            let n = text(i, &name)?;
+                            match i.member(&module, &n) {
+                                Ok(_) => {}
+                                Err(e) if is_attribute_error(i, &e) => {
+                                    package_child(i, &object.fields, &n)?;
+                                }
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        all = module_all(i, &module)?;
                     }
+                    (object.fields.clone(), all)
+                }
+                // What is neither (a module that put `None` in its own
+                // place as it loaded) has no names to give.
+                _ => {
+                    return Err(raise(
+                        i,
+                        "ImportError",
+                        vec![Value::str(
+                            "from-import-* object has no __dict__ and no __all__",
+                        )],
+                    ));
+                }
+            };
+            let mut out = Map::new();
+            if let Some(all) = all {
+                // Through the list as it is while its names are read: a
+                // module's own `__getattr__` may add to it.
+                let mut names = i.steps(&all)?;
+                while let Some(name) = i.step(&mut names)? {
+                    let n = text(i, &name)?;
+                    let value = match &module {
+                        Value::Object(_) => i.member(&module, &n)?,
+                        _ => match map.borrow().get_str(&n) {
+                            Some(v) => v,
+                            None => continue,
+                        },
+                    };
+                    out.insert_str(&n, value);
                 }
             } else {
+                let map = map.borrow();
                 for (k, v) in map.iter() {
                     if let Value::Str(k) = k
                         && !k.starts_with('_')
@@ -1266,7 +1373,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let member = text(i, &member)?;
             match i.member(&module, &member) {
                 Ok(v) => Ok(v),
-                Err(e) => {
+                // Only a missing attribute is looked for as a submodule:
+                // anything else the lookup raised (a module's own
+                // `__getattr__` may raise anything) is the error.
+                Err(e) if !is_attribute_error(i, &e) => Err(e),
+                Err(_) => {
                     let name = text(i, &name)?;
                     // A submodule not yet imported. When there is no such
                     // submodule the member is what is missing; when there is
@@ -1275,20 +1386,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     match import_dotted(i, &dotted) {
                         Ok(v) => Ok(v),
                         // Neither a member nor a submodule: an ImportError,
-                        // as Python raises it.
-                        Err(failed)
-                            if no_module(&failed, &dotted)
-                                && e.kind == Some(ErrorKind::Attribute) =>
-                        {
-                            Err(raise(
-                                i,
-                                "ImportError",
-                                vec![Value::str(format!(
-                                    "cannot import name '{member}' from '{name}'"
-                                ))],
-                            ))
+                        // as Python raises it, naming the module's file.
+                        Err(failed) if no_module(&failed, &dotted) => {
+                            Err(cannot_import(i, &module, &name, &member))
                         }
-                        Err(failed) if no_module(&failed, &dotted) => Err(e),
                         Err(failed) => Err(failed),
                     }
                 }
@@ -1307,6 +1408,66 @@ fn no_module(failed: &Exception, name: &str) -> bool {
     };
     failed.kind == Some(ErrorKind::Import)
         && matches!(object.fields.borrow().get_str("name"), Some(Value::Str(n)) if &*n == name)
+}
+
+/// The `__all__` attribute of the module `module`, read as an attribute
+/// (its own `__getattr__` may give it): `None` when it has none.
+fn module_all(i: &mut Interpreter, module: &Value) -> Result<Option<Value>, Exception> {
+    match i.member(module, "__all__") {
+        Ok(all) => Ok(Some(all)),
+        Err(e) if is_attribute_error(i, &e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The submodule `child` of the package whose namespace is `namespace`,
+/// imported now: `None` when it is no package, or has no such submodule.
+/// An error the submodule's own code raises is the error.
+fn package_child(
+    i: &mut Interpreter,
+    namespace: &Rc<RefCell<Map>>,
+    child: &str,
+) -> Result<Option<Value>, Exception> {
+    let package = {
+        let namespace = namespace.borrow();
+        if namespace.get_str("__path__").is_none() {
+            return Ok(None);
+        }
+        match namespace.get_str("__name__") {
+            Some(Value::Str(name)) => name,
+            _ => return Ok(None),
+        }
+    };
+    let dotted = format!("{package}.{child}");
+    match import_dotted(i, &dotted) {
+        Ok(module) => Ok(Some(module)),
+        Err(failed) if no_module(&failed, &dotted) => Ok(None),
+        Err(failed) => Err(failed),
+    }
+}
+
+/// The ImportError `from name import member` raises when `module` has no
+/// such member and there is no such submodule, in CPython's words: they
+/// name the module's file, or say its location is unknown. The error's
+/// `name` and `path` are the module's name and file, as CPython's are.
+fn cannot_import(i: &mut Interpreter, module: &Value, name: &str, member: &str) -> Exception {
+    let file = match module {
+        Value::Object(object) => object.fields.borrow().get_str("__file__"),
+        Value::Map(map) => map.borrow().get_str("__file__"),
+        _ => None,
+    };
+    let (place, path) = match file {
+        Some(Value::Str(file)) => (file.to_string(), Value::Str(file)),
+        _ => ("unknown location".to_string(), Value::None),
+    };
+    let message = format!("cannot import name '{member}' from '{name}' ({place})");
+    let e = raise(i, "ImportError", vec![Value::str(message)]);
+    if let Value::Object(object) = &e.value {
+        let mut fields = object.fields.borrow_mut();
+        fields.insert_str("name", Value::str(name));
+        fields.insert_str("path", path);
+    }
+    e
 }
 
 /// What `locals()` gives for a name the body has not bound yet.
@@ -1607,8 +1768,79 @@ fn reversed(i: &mut Interpreter, a: Arguments) -> Outcome {
     }
 }
 
+/// A `property` of `get`, `set` and `delete`, described by `doc`, or
+/// without it by its getter's docstring, as CPython's is.
+pub(crate) fn property_of(
+    i: &mut Interpreter,
+    get: Option<Value>,
+    set: Option<Value>,
+    delete: Option<Value>,
+    doc: Option<Value>,
+) -> Value {
+    let (doc, doc_of_get) = match (doc, &get) {
+        (Some(doc), _) => (doc, false),
+        (None, Some(get)) => (i.member(get, "__doc__").unwrap_or(Value::None), true),
+        (None, None) => (Value::None, false),
+    };
+    Value::Opaque(Rc::new(uast_eval::Accessor {
+        get,
+        set,
+        delete,
+        doc,
+        doc_of_get,
+    }))
+}
+
 fn mutable(name: &str) -> bool {
     matches!(name, "list" | "dict" | "set")
+}
+
+/// `T.__new__(class, ...)` of Python's type `builtin` (`T`) for a class
+/// that is no class of the program: `T` itself, a named tuple type when
+/// `T` is `tuple`, or what is refused in CPython's words. `given` is what
+/// follows the class.
+fn new_of_type(
+    i: &mut Interpreter,
+    builtin: &Rc<Native>,
+    class: Value,
+    given: Arguments,
+) -> Outcome {
+    let of = &builtin.name;
+    let other = match &class {
+        Value::Native(native) if Rc::ptr_eq(native, builtin) => return i.call(&class, given),
+        Value::Native(native)
+            if &**of == "tuple" && crate::library::named_tuples::shape_of(native).is_some() =>
+        {
+            // Names are refused unless the type has an `__init__` of its
+            // own to take them, as CPython's tuple refuses them.
+            if !given.keywords.is_empty() && !native.fields.borrow().has_str("__init__") {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "tuple() takes no keyword arguments",
+                ));
+            }
+            let items = match given.positional.as_slice() {
+                [] => Vec::new(),
+                [items] => i.elements(items)?,
+                more => {
+                    let message = format!("tuple expected at most 1 argument, got {}", more.len());
+                    return Err(fail(i, ErrorKind::Type, message));
+                }
+            };
+            return crate::library::named_tuple_types::of_class(i, &class, items);
+        }
+        Value::Native(native) if is_builtin_type(native) => Some(native.name.clone()),
+        _ => None,
+    };
+    let message = match other {
+        Some(name) => format!("{of}.__new__({name}): {name} is not a subtype of {of}"),
+        None => {
+            let kind = crate::library::sys_module::class_name(i, &class);
+            format!("{of}.__new__(X): X is not a type object ({kind})")
+        }
+    };
+    Err(fail(i, ErrorKind::Type, message))
 }
 
 /// The class Python's type `native` is as a base: its objects keep a value
@@ -1627,25 +1859,28 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
     let make = Value::Native(builtin.clone());
     let changes = mutable(&name);
     let new_make = make.clone();
-    members.insert_str(
-        "__new__",
-        native("__new__", move |i, a| {
-            let mut a = a;
-            if a.positional.is_empty() {
-                return Err(fail(i, ErrorKind::Type, "__new__ needs a class"));
-            }
-            let Value::Class(class) = a.positional.remove(0) else {
-                return Err(fail(i, ErrorKind::Type, "__new__(X): X is not a type"));
-            };
-            let given = if changes { Arguments::default() } else { a };
-            let value = i.call(&new_make, given)?;
-            let object = i.allocate(&class);
-            if let Value::Object(o) = &object {
-                o.fields.borrow_mut().insert_str(WRAPPED, value);
-            }
-            Ok(object)
-        }),
-    );
+    let new_of = builtin.clone();
+    let new = native("__new__", move |i, a| {
+        let mut a = a;
+        if a.positional.is_empty() {
+            let message = format!("{}.__new__(): not enough arguments", new_of.name);
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+        let class = a.positional.remove(0);
+        let given = if changes { Arguments::default() } else { a };
+        let Value::Class(class) = class else {
+            return new_of_type(i, &new_of, class, given);
+        };
+        let value = i.call(&new_make, given)?;
+        let object = i.allocate(&class);
+        if let Value::Object(o) = &object {
+            o.fields.borrow_mut().insert_str(WRAPPED, value);
+        }
+        Ok(object)
+    });
+    // Bound to the type, as CPython's `tuple.__new__` is.
+    let new = crate::library::helpers::owned_by(new, &make);
+    members.insert_str("__new__", new);
     members.insert_str(
         "__init__",
         Native::method("__init__", move |i, a| {
@@ -1660,6 +1895,20 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
             Ok(Value::None)
         }),
     );
+    // The type's own hash, found where the type is in a class's order, so
+    // that a base after it defining `__eq__` (and so no hash) does not
+    // take it away. A type whose values change has none. The hash is
+    // named `hash`, as what a value of the type hashes by is, so that an
+    // object of the class is a key as its value is.
+    let hash = if changes {
+        Value::None
+    } else {
+        Native::method("hash", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            python_hash(i, &this)
+        })
+    };
+    members.insert_str("__hash__", hash);
     let class = Value::Class(Rc::new(Class {
         name: name.as_str().into(),
         bases: vec![],
@@ -1698,19 +1947,19 @@ fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
 }
 
 /// Whether `value` is plainly data, which no class test takes as a class:
-/// a number, text, bytes, `None`, a list, or a dict that is no namespace.
+/// a number, text, bytes, `None`, a list, or a dict (a module's too).
 fn data(value: &Value) -> bool {
-    match value {
+    matches!(
+        value,
         Value::None
-        | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Float(_)
-        | Value::Str(_)
-        | Value::Bytes(_)
-        | Value::List(_) => true,
-        Value::Map(map) => !map.borrow().is_namespace(),
-        _ => false,
-    }
+            | Value::Bool(_)
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Str(_)
+            | Value::Bytes(_)
+            | Value::List(_)
+            | Value::Map(_)
+    )
 }
 
 /// `isinstance(value, class)` (`check` `__instancecheck__`) or
@@ -1780,7 +2029,7 @@ pub(crate) fn class_check(
         return Ok(true);
     }
     if let Value::Class(c) = class
-        && let Some(Value::Class(meta)) = c.member("__metaclass__")
+        && let Some(Value::Class(meta)) = c.member(METACLASS)
         && let Some(hook @ Value::Function(_)) = meta.member(check)
     {
         let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
@@ -1828,9 +2077,6 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(i.host().global("$type").unwrap_or(Value::None))
         }
         Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
-        // A module's type as a base: objects of the class keep their
-        // attributes as a module's are kept.
-        Value::Native(n) if &*n.name == "module" => Ok(plain_class(i, "module")),
         // The built-in argparse parser, as a class that holds one.
         Value::Native(n) if &*n.name == "ArgumentParser" => {
             let module = i.import("_argparse_class")?;
@@ -1896,6 +2142,18 @@ pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     }
 }
 
+/// Whether `value` is a module: an object of `types.ModuleType`, the
+/// host's class modules are objects of, or of a class deriving from it.
+pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
+    let Value::Object(object) = value else {
+        return false;
+    };
+    match plain_class(i, "module") {
+        Value::Class(module) => object.class.derives(&module),
+        _ => false,
+    }
+}
+
 /// A class of the host's own with no members, made once, standing for one
 /// of Python's types that is not a class here.
 pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {
@@ -1911,17 +2169,17 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
         .entry(format!("${name}"))
         .or_insert_with(|| {
             let mut members = Map::new();
-            // A module made by a class deriving from ModuleType knows its
-            // name.
+            // `types.ModuleType`, the class modules are objects of: one it
+            // makes, or a class deriving from it makes, knows its name.
             if name == "module" {
                 members.insert_str(
                     "__init__",
                     Native::method("__init__", |i, a| {
                         let this = arg(i, &a, 0, "self")?;
-                        let name = arg(i, &a, 1, "name")?;
-                        let doc = opt(&a, 2, "doc").unwrap_or(Value::None);
-                        i.set_member(&this, "__name__", name)?;
-                        i.set_member(&this, "__doc__", doc)?;
+                        for (name, value) in crate::library::small_modules::module_fields(i, &a, 1)?
+                        {
+                            i.set_member(&this, name, value)?;
+                        }
                         Ok(Value::None)
                     }),
                 );
@@ -1953,8 +2211,41 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
         .clone()
 }
 
+/// What the module `module` holds under `name`, read from its namespace
+/// without running anything: a module is an object whose fields are its
+/// namespace (or, as another language's host may give it, the map).
+pub(crate) fn module_holds(module: &Value, name: &str) -> Option<Value> {
+    match module {
+        Value::Object(object) => object.fields.borrow().get_str(name),
+        Value::Map(map) => map.borrow().get_str(name),
+        _ => None,
+    }
+}
+
+/// A module as the program has it: an object of `types.ModuleType` whose
+/// fields are `namespace`, so that its `__dict__` is that map and what
+/// its code binds is set on it.
+pub(crate) fn module_object(host: &mut PythonHost, namespace: Rc<RefCell<Map>>) -> Value {
+    let Value::Class(class) = plain_class_of(host, "module") else {
+        return Value::Map(namespace);
+    };
+    // Its keys are data to the program, which reads the module's
+    // attributes through the module, never through its dict.
+    namespace.borrow_mut().make_data();
+    Value::Object(Rc::new(uast_eval::Object {
+        class,
+        fields: namespace,
+        hash: std::cell::Cell::new(None),
+        keyed_as: std::cell::OnceCell::new(),
+        host_state: std::cell::OnceCell::new(),
+    }))
+}
+
 /// The class a class definition makes: `class` as its body defined it,
-/// or what its metaclass (given, or its bases') makes of it.
+/// or what its metaclass (given, or its bases') makes of it. What CPython's
+/// `type.__new__` adds to a class ([`class_members`]) is added here, or by
+/// `type.__new__` when a metaclass's `__new__` calls it with the namespace
+/// as the body left it (and as the metaclass changed it).
 fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     let class = arg(i, &a, 0, "class")?;
     let Value::Class(made) = &class else {
@@ -1981,12 +2272,15 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
             }
         }
     }
+    // The metaclass given, or else its bases': a `__metaclass__` the body
+    // itself defines is an attribute like any other, as in Python 3.
     let metaclass = match a.positional.get(1) {
         Some(Value::Native(n)) if &*n.name == "type" => None,
         Some(given) => Some(given.clone()),
-        None => made.member("__metaclass__"),
+        None => made.bases.iter().find_map(|base| base.member(METACLASS)),
     };
     let Some(Value::Class(meta)) = metaclass else {
+        class_members(&mut made.members.borrow_mut());
         init_subclass(i, &class, &a.keywords)?;
         return Ok(class);
     };
@@ -2006,7 +2300,7 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         // metaclass make (or `type` itself) is left as it was made, as
         // CPython leaves it.
         let of_meta = match &result {
-            Value::Class(c) => match c.member("__metaclass__") {
+            Value::Class(c) => match c.member(METACLASS) {
                 Some(Value::Class(own)) => Rc::ptr_eq(&own, &meta) || own.derives(&meta),
                 _ => false,
             },
@@ -2017,23 +2311,22 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         result
     } else {
-        let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
+        let mut members = made.members.borrow().clone();
+        class_members(&mut members);
+        let result = class_of(&made.name, &made.bases, members);
         init_subclass(i, &result, &a.keywords)?;
         result
     };
     if let Value::Class(c) = &result {
         // A class of a metaclass deriving from this one keeps its own.
-        if !matches!(
-            c.members.borrow().get_str("__metaclass__"),
-            Some(Value::Class(_))
-        ) {
+        if !matches!(c.members.borrow().get_str(METACLASS), Some(Value::Class(_))) {
             c.members
                 .borrow_mut()
-                .insert_str("__metaclass__", Value::Class(meta.clone()));
+                .insert_str(METACLASS, Value::Class(meta.clone()));
         }
         // Its own metaclass's `__init__`, which is this one's or one
         // deriving from it.
-        let own = match c.members.borrow().get_str("__metaclass__") {
+        let own = match c.members.borrow().get_str(METACLASS) {
             Some(Value::Class(own)) => own,
             _ => meta.clone(),
         };
@@ -2044,6 +2337,16 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     Ok(result)
+}
+
+/// What CPython's `type.__new__` adds to the namespace a class is made
+/// with: a class defining `__eq__` and not `__hash__` has a `__hash__` of
+/// None, so that its objects cannot be keys, even when a base hashes its
+/// own. Setting `__eq__` on a class once it is made changes nothing.
+pub(crate) fn class_members(members: &mut Map) {
+    if members.get_str("__eq__").is_some() && members.get_str("__hash__").is_none() {
+        members.insert_str("__hash__", Value::None);
+    }
 }
 
 fn class_of(name: &str, bases: &[Rc<Class>], members: Map) -> Value {
@@ -2075,8 +2378,9 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let mut members = namespace.borrow().clone();
     if skip == 1 {
-        members.insert_str("__metaclass__", a.positional[0].clone());
+        members.insert_str(METACLASS, a.positional[0].clone());
     }
+    class_members(&mut members);
     let class = class_of(&name, &classes, members);
     init_subclass(i, &class, &a.keywords)?;
     Ok(class)
@@ -2116,13 +2420,45 @@ fn init_subclass(
 /// member of the package it is in, as Python does; gives the module.
 pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     let parts: Vec<&str> = dotted.split('.').collect();
-    let mut module = i.import(parts[0])?;
+    let mut module = imported(i, parts[0])?;
     for at in 1..parts.len() {
-        let child = i.import(&parts[..=at].join("."))?;
+        let name = parts[..=at].join(".");
+        // A package that put `None` in its own place as it loaded has no
+        // submodules: CPython refuses one before looking for it.
+        if matches!(module, Value::None) {
+            let parent = parts[..at].join(".");
+            let message = format!("No module named '{name}'; '{parent}' is not a package");
+            return Err(module_not_found(i, message, &name));
+        }
+        let child = imported(i, &name)?;
         i.set_member(&module, parts[at], child.clone())?;
         module = child;
     }
     Ok(module)
+}
+
+/// The module `name`, imported. `None` in `sys.modules` under its name
+/// when the import starts halts it, as in CPython: a ModuleNotFoundError
+/// naming it. A module that puts `None` there itself as it loads is `None`
+/// to the import that loaded it.
+fn imported(i: &mut Interpreter, name: &str) -> Outcome {
+    if !matches!(i.host().bound_module(name), Some(Some(Value::None))) {
+        return i.import(name);
+    }
+    let message = format!("import of {name} halted; None in sys.modules");
+    Err(module_not_found(i, message, name))
+}
+
+/// A ModuleNotFoundError saying `message`, for the module `name`.
+fn module_not_found(i: &mut Interpreter, message: String, name: &str) -> Exception {
+    let e = raise(i, "ModuleNotFoundError", vec![Value::str(message)]);
+    if let Value::Object(object) = &e.value {
+        object
+            .fields
+            .borrow_mut()
+            .insert_str("name", Value::str(name));
+    }
+    e
 }
 
 /// `$unpack(value, count, starred)`: the elements of `value` as a list, for
@@ -2208,8 +2544,10 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
         }
         other => {
             let mut steps = i.steps(other)?;
+            let mut at = 0;
             while let Some(given) = i.step(&mut steps)? {
-                let (key, value) = pair(i, &given)?;
+                let (key, value) = pair(i, &given, at)?;
+                at += 1;
                 let key = i.key_for(&key, out)?;
                 if out.insert(key.clone(), value).is_err() {
                     return Err(i.fault(Fault::NoKey { key }));
@@ -2220,15 +2558,32 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
     Ok(())
 }
 
-/// The key and the value an element of a sequence of pairs gives.
-pub(crate) fn pair(i: &mut Interpreter, given: &Value) -> Result<(Value, Value), Exception> {
-    let mut parts = i.elements(given)?;
+/// The key and the value the element at `at` of a sequence of pairs
+/// gives, refused in CPython's words: one that is not iterable, or that
+/// holds other than two.
+pub(crate) fn pair(
+    i: &mut Interpreter,
+    given: &Value,
+    at: usize,
+) -> Result<(Value, Value), Exception> {
+    let mut parts = match i.elements(given) {
+        Ok(parts) => parts,
+        Err(e) if crate::library::helpers::is_type_error(i, &e) => {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("cannot convert dictionary update sequence element #{at} to a sequence"),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    let length = parts.len();
     match (parts.pop(), parts.pop(), parts.is_empty()) {
         (Some(value), Some(key), true) => Ok((key, value)),
         _ => Err(fail(
             i,
             ErrorKind::Value,
-            "dictionary update sequence element has the wrong length",
+            format!("dictionary update sequence element #{at} has length {length}; 2 is required"),
         )),
     }
 }
@@ -2265,7 +2620,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
         Value::None => return value_type(i, Kind::NoneType),
-        Value::Class(c) => match c.member("__metaclass__") {
+        Value::Class(c) => match c.member(METACLASS) {
             Some(meta) => return meta,
             None => "type",
         },
@@ -2277,6 +2632,8 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
             return value_type(i, Kind::Builtin);
         }
         Value::Method(_) => return value_type(i, Kind::Method),
+        // What `staticmethod(f)` or `classmethod(f)` made is of that type.
+        Value::Native(n) if decorator_made(n) => &n.name,
         Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, Kind::Builtin),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
@@ -2290,6 +2647,12 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         }
         Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
             return value_type(i, Kind::Generator);
+        }
+        Value::Opaque(_)
+            if v.opaque::<crate::library::not_implemented::NotImplemented>()
+                .is_some() =>
+        {
+            return value_type(i, Kind::NotImplementedType);
         }
         Value::Opaque(_) => v.opaque::<Lazy>().and_then(lazy_type).unwrap_or("object"),
     };
@@ -2329,7 +2692,7 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
         Value::Class(c) if own.is_object(c) => true,
         Value::Class(c) => match v {
             Value::Object(o) => o.class.derives(c),
-            Value::Class(k) => match k.member("__metaclass__") {
+            Value::Class(k) => match k.member(METACLASS) {
                 Some(Value::Class(meta)) => meta.derives(c),
                 _ => own.is_type(c),
             },
@@ -2369,6 +2732,9 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
                 matches!(m.function, Value::Native(_))
             }
             ("NoneType", Value::None) => true,
+            ("NotImplementedType", Value::Opaque(_)) => v
+                .opaque::<crate::library::not_implemented::NotImplemented>()
+                .is_some(),
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
             ("generator", Value::Opaque(_)) => v.opaque::<uast_eval::Generator>().is_some(),
@@ -2378,10 +2744,6 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
             // What `staticmethod(f)` and `classmethod(f)` made.
             ("staticmethod" | "classmethod", Value::Native(made)) => {
                 matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
-            }
-            // A module is a map that knows its name.
-            ("module", Value::Map(m)) => {
-                matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))
             }
             _ => false,
         },
@@ -2426,7 +2788,13 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
 
 /// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
 /// so that a native function that merely has that name is neither.
-const DESCRIPTOR: &str = "$descriptor";
+pub(crate) const DESCRIPTOR: &str = "$descriptor";
+
+/// Whether `n` is what `staticmethod(f)` or `classmethod(f)` made,
+/// which [`descriptor`] marks with the name of its kind.
+pub(crate) fn decorator_made(n: &uast_eval::Native) -> bool {
+    matches!(n.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+}
 
 fn descriptor(made: Value, kind: &str) -> Value {
     if let Value::Native(n) = &made {
@@ -2435,6 +2803,22 @@ fn descriptor(made: Value, kind: &str) -> Value {
             .insert_str(DESCRIPTOR, Value::str(kind));
     }
     made
+}
+
+/// CPython's refusal to delete `name` from the type called `kind`, when
+/// `name` is one of what every type has rather than holds.
+fn kept_by_every_type(i: &mut Interpreter, kind: &str, name: &str) -> Option<Exception> {
+    match name {
+        "__module__" | "__doc__" | "__name__" | "__qualname__" | "__bases__" => {
+            let message = format!("cannot delete '{name}' attribute of immutable type '{kind}'");
+            Some(fail(i, ErrorKind::Type, message))
+        }
+        "__dict__" | "__mro__" => {
+            let message = format!("attribute '{name}' of 'type' objects is not writable");
+            Some(fail(i, ErrorKind::Attribute, message))
+        }
+        _ => None,
+    }
 }
 
 /// Raises a built-in exception by name.
@@ -2506,10 +2890,7 @@ pub(crate) fn write_standard(
     let stream = i
         .host_as::<PythonHost>()
         .and_then(|h| h.modules.borrow().get_str("sys"))
-        .and_then(|sys| match sys {
-            Value::Map(sys) => sys.borrow().get_str(name),
-            _ => None,
-        });
+        .and_then(|sys| module_holds(&sys, name));
     let direct = stream.as_ref().is_none_or(|out| {
         out.opaque::<PyFile>().is_some_and(|f| {
             f.stream == Some(number)
@@ -2644,6 +3025,88 @@ fn modular_power(i: &mut Interpreter, base: &Value, exponent: &Value, modulus: &
     let message =
         format!("unsupported operand type(s) for ** or pow(): '{base}', '{exponent}', '{modulus}'");
     Err(fail(i, ErrorKind::Type, message))
+}
+
+/// `left % right` when `left` is a template that formats: a string or
+/// bytes, or an object extending one whose class says nothing itself of
+/// `%` (Blink's web_idl `Identifier`, a `str` subclass). The template
+/// formats whatever the right side's class would answer, unless that class
+/// derives from the left's type and has its own `__rmod__`, which CPython
+/// asks first (`'%s' % R('x')` of a `str` subclass `R`); when that
+/// declines, the template formats.
+pub(crate) fn percent(i: &mut Interpreter, left: &Value, right: &Value) -> Option<Outcome> {
+    let extended = match left {
+        Value::Object(object) if object.class.member("__mod__").is_none() => i.host().unwrap(left),
+        _ => None,
+    };
+    let template = extended.as_ref().unwrap_or(left);
+    if !matches!(template, Value::Str(_) | Value::Bytes(_)) {
+        return None;
+    }
+    if derived_answers_first(i, left, template, right) {
+        match i.overloaded(BinaryOp::Modulo, left, right) {
+            Ok(Some(answer)) => return Some(Ok(answer)),
+            Ok(None) => {}
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    match template {
+        Value::Str(template) => Some(crate::library::format::percent(i, template, right)),
+        Value::Bytes(template) => Some(crate::library::format::percent_bytes(i, template, right)),
+        _ => None,
+    }
+}
+
+/// Whether `right` is an object whose class derives from the type of
+/// `left` (whose template, as a string or bytes, is `template`) and says
+/// `%` anew from the right, so that Python asks it before `left`.
+fn derived_answers_first(
+    i: &mut Interpreter,
+    left: &Value,
+    template: &Value,
+    right: &Value,
+) -> bool {
+    let Value::Object(theirs) = right else {
+        return false;
+    };
+    let Some(reflected) = theirs.class.member("__rmod__") else {
+        return false;
+    };
+    match left {
+        Value::Object(ours) => {
+            !Rc::ptr_eq(&ours.class, &theirs.class)
+                && theirs.class.derives(&ours.class)
+                && ours
+                    .class
+                    .member("__rmod__")
+                    .is_none_or(|own| !own.same(&reflected))
+        }
+        _ => i.host().unwrap(right).is_some_and(|value| {
+            std::mem::discriminant(&value) == std::mem::discriminant(template)
+        }),
+    }
+}
+
+/// `+v`: what an object's `__pos__` gives, and otherwise the number `v`
+/// is or extends, as a plain number (`+True` is 1, and `+I(2)` of an int
+/// subclass the int 2). Anything else is refused, named as it is.
+fn positive(i: &mut Interpreter, v: Value) -> Outcome {
+    if let Some(pos) = i.special_member(&v, "__pos__")? {
+        return i.call(&pos, Arguments::new(vec![]));
+    }
+    let number = match &v {
+        Value::Object(_) => i.host().unwrap(&v),
+        _ => None,
+    };
+    match number.as_ref().unwrap_or(&v) {
+        Value::Bool(b) => Ok(Value::Int(i128::from(*b))),
+        number @ (Value::Int(_) | Value::Float(_)) => Ok(number.clone()),
+        _ => {
+            let class = crate::library::sys_module::class_name(i, &v);
+            let message = format!("bad operand type for unary +: '{class}'");
+            Err(fail(i, ErrorKind::Type, message))
+        }
+    }
 }
 
 /// The `TypeError` for a `with` item that is no context manager, with
@@ -2937,10 +3400,14 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
 /// self.element_type)`), the tuple's in order and the set's in none; and
 /// otherwise the hash a key by value is found under in a map.
 pub(crate) fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
-    if let Value::Object(o) = v
-        && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
-    {
-        return i.call(&f, Arguments::new(vec![v.clone()]));
+    if let Value::Object(o) = v {
+        match o.class.member("__hash__") {
+            Some(f @ Value::Function(_)) => return i.call(&f, Arguments::new(vec![v.clone()])),
+            // A class saying it has no hash, as one defining `__eq__` and
+            // not `__hash__` does, though it extends a value that hashes.
+            Some(Value::None) => return Err(i.fault(Fault::NoKey { key: v.clone() })),
+            _ => {}
+        }
     }
     let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
     // Calls each object's `__hash__` once, however deep it is held, and

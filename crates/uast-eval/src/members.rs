@@ -122,7 +122,7 @@ impl Interpreter {
             && let Some(get) = self.descriptor_member(&member, Protocol::Get)
         {
             let arguments = vec![member, value.clone(), Value::Class(class.clone())];
-            return self.call(&get, Arguments::new(arguments)).map(Some);
+            return self.call_get(&get, arguments).map(Some);
         }
         let receiver = match &member {
             Value::Function(_) => Some(value.clone()),
@@ -256,10 +256,18 @@ impl Interpreter {
             self.track(&found);
             return Ok(Some(found));
         }
+        self.host_member(value, name)
+    }
+
+    /// The member `name` the host gives `value`, read as reading it from
+    /// `value` reads it: what a Python class's metaclass defines runs as
+    /// an accessor or descriptor would with the class. `None` when the
+    /// host gives none.
+    fn host_member(&mut self, value: &Value, name: &str) -> Result<Option<Value>, Exception> {
         let Some(found) = self.host().member(value, name) else {
             return Ok(None);
         };
-        let Some(receiver) = self.host().member_receiver(value) else {
+        let Some(receiver) = self.host().member_receiver(value, name) else {
             return Ok(Some(found));
         };
         if let Some(accessor) = found.opaque::<Accessor>() {
@@ -274,13 +282,14 @@ impl Interpreter {
                 })),
             };
         }
-        if let Value::Object(object) = &receiver
-            && let Some(get) = self.descriptor_member(&found, Protocol::Get)
-        {
-            let owner = Value::Class(object.class.clone());
-            return self
-                .call(&get, Arguments::new(vec![found, receiver, owner]))
-                .map(Some);
+        if let Some(get) = self.descriptor_member(&found, Protocol::Get) {
+            let owner = match &receiver {
+                Value::Object(object) => Some(Value::Class(object.class.clone())),
+                other => self.host().receiver_type(other),
+            };
+            if let Some(owner) = owner {
+                return self.call_get(&get, vec![found, receiver, owner]).map(Some);
+            }
         }
         Ok(Some(found))
     }
@@ -337,9 +346,10 @@ impl Interpreter {
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
             Value::Native(native) => {
-                native.fields.borrow_mut().insert_str(name, value);
+                native.fields.borrow_mut().insert_str(name, value.clone());
                 // Watched once it holds something, for cycles through it.
                 self.track(target);
+                self.host().native_member_set(native, name, &value);
             }
             other => match self.host().set_member(other, name, &value) {
                 Some(Ok(())) => {}
@@ -662,15 +672,19 @@ impl Interpreter {
         };
         let member = match (receiver, protocol) {
             (Value::Object(object), p) if p != Protocol::ClassIndex => object.class.member(name),
-            (Value::Class(class), Protocol::ClassIndex) => match class.member(name) {
-                Some(member) => Some(member),
-                // Indexing a class the host gives members of its own, as
-                // Python's metaclasses do.
-                None => {
-                    let index = self.host().protocol_method(Protocol::Index);
-                    return self.through_host(receiver, index, arguments);
+            // Indexing a class the host gives members of its own, as
+            // Python's metaclasses do, answers first, as the type's slot
+            // does in Python; the class's own member (`__class_getitem__`)
+            // after it.
+            (Value::Class(class), Protocol::ClassIndex) => {
+                let index = self.host().protocol_method(Protocol::Index);
+                if let Some(index) = index
+                    && let Some(member) = self.host_member(receiver, index)?
+                {
+                    return self.call(&member, Arguments::new(arguments)).map(Some);
                 }
-            },
+                class.member(name)
+            }
             (Value::Class(_), _) => return self.through_host(receiver, Some(name), arguments),
             // A host function that stands for a type (Python's `list`) is
             // indexed as that type is, through what the host gives it for
@@ -689,6 +703,13 @@ impl Interpreter {
             _ => None,
         };
         let Some(member) = member else {
+            // What the object holds itself in its class's place, called
+            // with the protocol's arguments alone.
+            if let Value::Object(_) = receiver
+                && let Some(own) = self.host().own_protocol(receiver, protocol)
+            {
+                return self.call(&own, Arguments::new(arguments)).map(Some);
+            }
             return Ok(None);
         };
         let mut given = Vec::with_capacity(arguments.len() + 1);
@@ -745,7 +766,23 @@ impl Interpreter {
             return Ok(None);
         }
         let arguments = vec![descriptor, instance, Value::Class(class)];
-        self.call(&get, Arguments::new(arguments)).map(Some)
+        self.call_get(&get, arguments).map(Some)
+    }
+
+    /// Calls `get`, the `__get__` a descriptor's class has, with the
+    /// descriptor, what it is read through and that one's type, as
+    /// Python's type slot calls it: as it is found, unbound. A host
+    /// function made to bind to a class (a class method) is only called
+    /// bound, so found as it is here it is nothing to call.
+    fn call_get(&mut self, get: &Value, arguments: Vec<Value>) -> Result<Value, Exception> {
+        if let Value::Native(native) = get
+            && native.binds_class
+        {
+            return Err(self.fault(Fault::Call {
+                callee: get.clone(),
+            }));
+        }
+        self.call(get, Arguments::new(arguments))
     }
 
     /// Calls the member `name` the host gives `receiver`, already bound to
@@ -827,8 +864,7 @@ impl Interpreter {
                 Ok(())
             }
             Value::Map(map) => {
-                // The key is worked out before the map is borrowed, for a
-                // namespace that is its own key.
+                // The key is worked out before the map is borrowed.
                 let Some(k) = index.key() else {
                     return Err(self.fault(Fault::NoKey { key: index.clone() }));
                 };

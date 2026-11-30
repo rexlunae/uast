@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use super::{Category, Context, EntityId, EntityKind, Env, Sema, Type, TypeId};
+use super::{Arg, Category, Context, EntityId, EntityKind, Env, ParameterKind, Sema, Type, TypeId};
 
 impl Sema {
     /// The function type a pointer or reference of type `target`, or
@@ -49,13 +49,101 @@ impl Sema {
         x.is_some() && x == y
     }
 
-    /// The type of function `f`.
-    pub(crate) fn function_type(&mut self, f: EntityId) -> Option<TypeId> {
-        self.function_type_of(f, None)
+    /// Template arguments as written for `f`, bound to its parameters:
+    /// `None` when the name gives more than the parameters consume, as a
+    /// specialization's arguments must all be used.
+    ///
+    /// A call's viability is not applied: taking a function's address does
+    /// not call it, so its parameters need no arguments here.
+    pub(crate) fn bind_explicit(
+        &mut self,
+        f: EntityId,
+        explicit: &[Arg],
+    ) -> Option<Option<Rc<Env>>> {
+        let params: Vec<EntityId> = self.parameters_of(f)?.to_vec();
+        if params.is_empty() {
+            return None;
+        }
+        // A pack the arguments do not reach takes the rest; a template's
+        // parameters without a pack each take one argument.
+        let mut consumed = 0usize;
+        let mut has_pack = false;
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = &self.entity(*p).kind else {
+                continue;
+            };
+            if tp.pack {
+                has_pack = true;
+                break;
+            }
+            consumed += 1;
+        }
+        if !has_pack && explicit.len() > consumed {
+            return None;
+        }
+        let mut given = self.env_of(f).map(|e| (*e).clone()).unwrap_or_default();
+        self.bind(&params, explicit, &mut given);
+        // A parameter the arguments do not reach takes its default, resolved
+        // against those that came before it, as a call's does. One with no
+        // default leaves the name incomplete, so it is not the one meant.
+        for p in &params {
+            if given.bindings.contains_key(p) {
+                continue;
+            }
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                return None;
+            };
+            if tp.pack {
+                given
+                    .bindings
+                    .insert(*p, Arg::Pack(Rc::from(Vec::<Arg>::new())));
+                continue;
+            }
+            let dctx = Context::new(f, Some(Rc::new(given.clone())));
+            let value = if let Some(t) = &tp.default_type {
+                Arg::Type(self.resolve_type(t, &dctx))
+            } else if let Some(v) = &tp.default_value {
+                Arg::Value(self.evaluate(v.clone(), &dctx).ok()?)
+            } else {
+                return None;
+            };
+            given.bindings.insert(*p, value);
+        }
+        // A default that does not substitute is no specialization at all:
+        // `template <class T, class = typename T::type> f(U = int)` gives no
+        // `f` for an `T` without a `type`, though every parameter the
+        // signature names is bound. The check is the one a call makes,
+        // before its constraint and without the call's argument counts.
+        let ctx = Context::new(f, Some(Rc::new(given.clone())));
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                continue;
+            };
+            let failed = match (&tp.ty, &tp.default_type) {
+                (Some(t), _) if tp.kind == ParameterKind::Value => {
+                    let t = self.resolve_type(t, &ctx);
+                    self.type_failed(t)
+                }
+                (_, Some(_)) => match ctx.env.as_ref().and_then(|e| e.get(*p)).cloned() {
+                    Some(a) => self.arg_failed(&a),
+                    None => false,
+                },
+                _ => false,
+            };
+            if failed {
+                return None;
+            }
+        }
+        // A constrained overload whose arguments do not meet its constraint
+        // is not a candidate, even though taking its address calls nothing.
+        if !self.constraint_satisfied(f, &given) {
+            return None;
+        }
+        Some(Some(Rc::new(given)))
     }
 
     /// The type of function `f` with template arguments `env`.
-    fn function_type_of(&mut self, f: EntityId, env: Option<Rc<Env>>) -> Option<TypeId> {
+    pub(crate) fn function_type_of(&mut self, f: EntityId, env: Option<Rc<Env>>) -> Option<TypeId> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
         };
@@ -67,9 +155,14 @@ impl Sema {
     /// `target` takes when initialized from their name, with its template
     /// arguments: one of the type the target points or refers to, a
     /// function that is not a template before one that is.
+    ///
+    /// A specialization named with its arguments as written, as
+    /// `&T::MpVarint<false>` is, takes those rather than deducing them
+    /// from the target's parameter types: the name already says which one.
     pub(crate) fn resolve_overloaded(
         &mut self,
         candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
         target: TypeId,
     ) -> Option<(EntityId, Option<Rc<Env>>)> {
         let want = self.function_target(target)?;
@@ -87,6 +180,27 @@ impl Sema {
             {
                 return Some((f, env));
             }
+        }
+        // A template's arguments as written, rather than deduced. Taking a
+        // function's address does not call it, so a candidate is not put
+        // through a call's viability: its parameters need no arguments
+        // here. Its arguments must all be consumed, though, so a name with
+        // more arguments than it has parameters is not the one meant.
+        if let Some(explicit) = explicit {
+            for &f in candidates {
+                if !template(self, f) {
+                    continue;
+                }
+                let Some(env) = self.bind_explicit(f, explicit) else {
+                    continue;
+                };
+                if let Some(t) = self.function_type_of(f, env.clone())
+                    && self.same_function_type(t, want)
+                {
+                    return Some((f, env));
+                }
+            }
+            return None;
         }
         // A template's arguments deduced as from a call with arguments of
         // the target's parameter types.

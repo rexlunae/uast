@@ -1,0 +1,240 @@
+copy (P(x=1, y=[2]), 'P', False)
+deepcopy (P(x=1, y=[2]), 'P', False, True)
+deepcopy shared ([P(x=1, y=[2]), P(x=1, y=[2])], True, False)
+Q copy Q(a=1, b=2, c=3)
+replace copy P(x=7, y=[2])
+subclass copy (R(u=1, v=2), 'R', 3)
+subclass deepcopy (R(u=[1], v=2), 'R')
+subclass pickle (R(u=1, v=2), 'R')
+pickle 0 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 0 Q(a=1, b=2, c=3)
+pickle 1 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 1 Q(a=1, b=2, c=3)
+pickle 2 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 2 Q(a=1, b=2, c=3)
+pickle 3 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 3 Q(a=1, b=2, c=3)
+pickle 4 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 4 Q(a=1, b=2, c=3)
+pickle 5 (P(x=1, y=[2]), 'P', True, False)
+Q pickle 5 Q(a=1, b=2, c=3)
+pickle shared (True, 'P')
+pickle in dict {'k': Q(a=1, b=2, c=5)}
+pickle in itself True
+getnewargs (1, [2])
+reduce_ex 0 ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex 1 ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex 2 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce_ex 3 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce_ex 4 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce_ex 5 ('__newobj__', 'P', 1, [2], (None, None, None))
+reduce ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce through type ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex bool ('_reconstructor', 'P', 'tuple', (1, [2]), ())
+reduce_ex none TypeError object.__reduce_ex__() takes exactly one argument (0 given)
+reduce_ex two TypeError object.__reduce_ex__() takes exactly one argument (2 given)
+reduce_ex text TypeError 'str' object cannot be interpreted as an integer
+reduce_ex huge OverflowError Python int too large to convert to C int
+reduce_ex keyword TypeError object.__reduce_ex__() takes no keyword arguments
+reduce one TypeError object.__reduce__() takes no arguments (1 given)
+reduce of nothing TypeError unbound method object.__reduce__() needs an argument
+tuple new tuple (1, 2)
+tuple new P (P(x=1, y=2), 'P', 1)
+tuple new P range P(x=0, y=1)
+tuple new int TypeError tuple.__new__(int): int is not a subtype of tuple
+tuple new five TypeError tuple.__new__(X): X is not a type object (int)
+tuple new nothing TypeError tuple.__new__(): not enough arguments
+tuple new builtin TypeError tuple.__new__(X): X is not a type object (builtin_function_or_method)
+tuple new T ((1, 2), 'T')
+reconstructor (P(x=1, y=2), 'P')
+list new list []
+int new str TypeError int.__new__(str): str is not a subtype of int
+type ("<class '__main__.P'>", "<class '__main__.Q'>", "(<class '__main__.P'>, <class 'tuple'>)")
+doc ('P(x, y)', 'Q(a, b, c)')
+rename doc 'N(a, _1)'
+slots ()
+match_args (('x', 'y'), ('a', 'b', 'c'))
+module ('__main__', 'elsewhere', '__main__')
+module repr "<class 'elsewhere.M'>"
+no dict False
+field doc ('Alias for field number 0', 'Alias for field number 1')
+field get (1, [2])
+field same (True, True)
+field on tuple 7
+field on short tuple IndexError tuple index out of range
+field set AttributeError can't set attribute
+field set other AttributeError 'P' object has no attribute 'z' and no __dict__ for setting new attributes
+field delete AttributeError can't delete attribute
+field delete other AttributeError 'P' object has no attribute 'z' and no __dict__ for setting new attributes
+field set through AttributeError can't set attribute
+field delete through AttributeError can't delete attribute
+after P(x=1, y=[2])
+delete from int AttributeError 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+method 3
+property 0.5
+class attribute 0
+of the type ('F(x, y)', '__main__', {})
+replace given 'replaced'
+getnewargs given copy A(x=42)
+getnewargs given pickle 0 A(x=1)
+getnewargs given pickle 2 A(x=42)
+getnewargs not a tuple TypeError __getnewargs__ should return a tuple, not 'int'
+reduce_ex given copy C(x=4)
+reduce_ex given pickle C(x=3)
+reduce given copy D(x=7)
+reduce given reduce_ex ('D', (7,))
+reduce given pickle 0 D(x=7)
+getstate given 2 ({'k': 1}, None, None)
+getstate given 0 ({'k': 1},)
+getnewargs_ex given copy H(x=8)
+getnewargs_ex given pickle 0 H(x=7)
+getnewargs_ex given pickle 4 H(x=8)
+getnewargs_ex given pickle 5 H(x=8)
+getnewargs_ex given reduce ('__newobj_ex__', 'H', (), {'x': 8}, None, None, None)
+getnewargs_ex no names ('__newobj__', (6,))
+getnewargs_ex no names copy I(x=6)
+getnewargs_ex not a tuple TypeError __getnewargs_ex__ should return a tuple, not 'int'
+getnewargs_ex length ValueError __getnewargs_ex__ should return a tuple of length 2, not 3
+getnewargs_ex first TypeError first item of the tuple returned by __getnewargs_ex__ must be a tuple, not 'list'
+getnewargs_ex second TypeError second item of the tuple returned by __getnewargs_ex__ must be a dict, not 'list'
+field replaced (10, 2, 1)
+fields replaced (('a',), ('a',))
+field deleted AttributeError 'K' object has no attribute 'y'
+field deleted by place 2
+delete missing AttributeError type object 'K' has no attribute 'zz'
+property held True
+property held as dict True
+descriptor ('got', 'N', 'N')
+class method (('N', 5), ('N', 6))
+static method 10
+type's names (False, False)
+dotted pickle (Q(x=1), 'Q')
+order 2 (O(x=1), ['args', 'state'])
+order 0 ['state']
+order ex (O2(x=1), ['args_ex', 'state'])
+order refused TypeError __getnewargs__ should return a tuple, not 'int'
+order refused asked []
+names pickle 0 H3(x=7)
+names pickle 1 H3(x=7)
+names pickle 2 H3(x=8)
+names pickle 3 H3(x=8)
+names pickle 4 H3(x=8)
+names pickle 5 H3(x=8)
+names default new 2 "import of module 'namedtuple_H4' failed"
+names default new 3 "import of module 'namedtuple_H4' failed"
+new names ('namedtuple_H4', 'H4.__new__', '__new__', 'Create new instance of H4(x,)')
+docs ('H4(x,)', 'E0()', 'Create new instance of E0()')
+partial reduce (True, True, True, ((1,), {'b': 2}, None))
+partial pickle 0 (b'cfunctools\npartial\np0\n(c__main__\nf\np1\ntp2\nRp3\n(g1\n(I1\ntp4\n(dp5\nVb\np6\nI2\nsNtp7\nb.', (1, 2, {}))
+partial pickle 2 (b'\x80\x02cfunctools\npartial\nq\x00c__main__\nf\nq\x01\x85q\x02Rq\x03(h\x01K\x01\x85q\x04}q\x05X\x01\x00\x00\x00bq\x06K\x02sNtq\x07b.', (1, 2, {}))
+partial copy (1, 2, {})
+names func self 0 T2(func=1, self=2)
+names func self 1 T2(func=1, self=2)
+names func self 2 T2(func=2, self=3)
+names func self 3 T2(func=2, self=3)
+names func self 4 T2(func=2, self=3)
+names func self 5 T2(func=2, self=3)
+partial names (((), {'func': 1, 'self': 2}), ((), {'func': 1, 'self': 2}))
+partial shared 0 {'count': 2}
+partial shared 2 {'count': 2}
+partial shared 4 {'count': 2}
+partial copy shared (True, True)
+partial deleted attribute (False, False, 'Partial', 2)
+partial kept attribute (5, 5)
+partial property copy (False, ('set', 1), 3)
+partial property pickle 0 (False, ('set', 1), 3)
+partial property pickle 2 (False, ('set', 1), 3)
+partial property pickle 4 (False, ('set', 1), 3)
+partial dict property ((3, 5), [(3, 5), (3, 5), (3, 5)])
+reduce kinds (['__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple'], ['__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple', '__reduce__ must return a string or tuple'], ['tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements'], ['tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements', 'tuple returned by __reduce__ must contain 2 through 6 elements'])
+reduce items (['first item of the tuple returned by __reduce__ must be callable', 'first item of the tuple returned by __reduce__ must be callable', 'first item of the tuple returned by __reduce__ must be callable'], ['second item of the tuple returned by __reduce__ must be a tuple', 'second item of the tuple returned by __reduce__ must be a tuple', 'second item of the tuple returned by __reduce__ must be a tuple'], ['fourth element of the tuple returned by __reduce__ must be an iterator, not list', 'fourth element of the tuple returned by __reduce__ must be an iterator, not list', 'fourth element of the tuple returned by __reduce__ must be an iterator, not list'], ['fifth element of the tuple returned by __reduce__ must be an iterator, not list', 'fifth element of the tuple returned by __reduce__ must be an iterator, not list', 'fifth element of the tuple returned by __reduce__ must be an iterator, not list'], ['sixth element of the tuple returned by __reduce__ must be a function, not int', 'sixth element of the tuple returned by __reduce__ must be a function, not int', 'sixth element of the tuple returned by __reduce__ must be a function, not int'])
+reduce globals (["Can't pickle Reduced(): it's not the same object as __main__.remade", "Can't pickle Reduced(): it's not the same object as __main__.remade", "Can't pickle Reduced(): it's not the same object as __main__.remade"], ["Can't pickle Reduced(): attribute lookup absent on __main__ failed", "Can't pickle Reduced(): attribute lookup absent on __main__ failed", "Can't pickle Reduced(): attribute lookup absent on __main__ failed"])
+newobj refused (['__newobj__ arglist is empty', '__newobj__ arglist is empty'], ['args[0] from __newobj__ args is not a type', 'args[0] from __newobj__ args is not a type'], ['Elsewhere', 'Elsewhere', 'args[0] from __newobj__ args has the wrong class'])
+newobj proxy ['Elsewhere', 'Elsewhere']
+reduce hidden iterator [[42], [42], [42], [42]]
+newobj ex refused (['length of the NEWOBJ_EX argument tuple must be exactly 3, not 2', 'length of the NEWOBJ_EX argument tuple must be exactly 3, not 2'], ['first item from NEWOBJ_EX argument tuple must be a class, not int', 'first item from NEWOBJ_EX argument tuple must be a class, not int'], ['second item from NEWOBJ_EX argument tuple must be a tuple, not int', 'second item from NEWOBJ_EX argument tuple must be a tuple, not int', 'second item from NEWOBJ_EX argument tuple must be a tuple, not int', 'second item from NEWOBJ_EX argument tuple must be a tuple, not int'], ['third item from NEWOBJ_EX argument tuple must be a dict, not NoneType', 'third item from NEWOBJ_EX argument tuple must be a dict, not NoneType'])
+newobj ex 0 (b'ccopy_reg\n__newobj_ex__\np0\n(c__main__\nRemade\np1\n(t(dp2\ntp3\nRp4\n.', 'Remade')
+newobj ex 1 (b'ccopy_reg\n__newobj_ex__\nq\x00(c__main__\nRemade\nq\x01)}q\x02tq\x03Rq\x04.', 'Remade')
+newobj ex 2 (b'\x80\x02cfunctools\npartial\nq\x00c__builtin__\ngetattr\nq\x01c__builtin__\nobject\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nRemade\nq\x08\x85q\t}q\nNtq\x0bb)Rq\x0c.', 'Remade')
+newobj ex 3 (b'\x80\x03cfunctools\npartial\nq\x00cbuiltins\ngetattr\nq\x01cbuiltins\nobject\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nRemade\nq\x08\x85q\t}q\nNtq\x0bb)Rq\x0c.', 'Remade')
+newobj ex 4 (b'\x80\x04\x95\x1c\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x06Remade\x94\x93\x94)}\x94\x92\x94.', 'Remade')
+newobj ex 5 (b'\x80\x05\x95\x1c\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x06Remade\x94\x93\x94)}\x94\x92\x94.', 'Remade')
+builtin new (True, <class 'object'>, <class 'tuple'>)
+builtin new pickle 0 [(b'c__builtin__\ngetattr\np0\n(c__builtin__\nobject\np1\nV__new__\np2\ntp3\nRp4\n.', True), (b'c__builtin__\ngetattr\np0\n(c__builtin__\ntuple\np1\nV__new__\np2\ntp3\nRp4\n.', True)]
+builtin new pickle 2 [(b'\x80\x02c__builtin__\ngetattr\nq\x00c__builtin__\nobject\nq\x01X\x07\x00\x00\x00__new__q\x02\x86q\x03Rq\x04.', True), (b'\x80\x02c__builtin__\ngetattr\nq\x00c__builtin__\ntuple\nq\x01X\x07\x00\x00\x00__new__q\x02\x86q\x03Rq\x04.', True)]
+builtin new pickle 4 [True, True]
+deleted new names 2 b'\x80\x02cfunctools\npartial\nq\x00c__builtin__\ngetattr\nq\x01c__builtin__\ntuple\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nBare\nq\x08\x85q\t}q\nX\x01\x00\x00\x00aq\x0bK\x01sNtq\x0cb)Rq\r.'
+deleted new names loaded 2 TypeError tuple() takes no keyword arguments
+deleted new names 3 b'\x80\x03cfunctools\npartial\nq\x00cbuiltins\ngetattr\nq\x01cbuiltins\ntuple\nq\x02X\x07\x00\x00\x00__new__q\x03\x86q\x04Rq\x05\x85q\x06Rq\x07(h\x05c__main__\nBare\nq\x08\x85q\t}q\nX\x01\x00\x00\x00aq\x0bK\x01sNtq\x0cb)Rq\r.'
+deleted new names loaded 3 TypeError tuple() takes no keyword arguments
+args subclass (S1(x=2), (2,))
+names subclass (S2(x=2), 'Names', S2(x=2))
+outer subclass S3(x=2)
+getnewargs subclass (S4(x=2), S4(x=2), ['type', 'int'])
+args own iter (S5(x=2), S5(x=2))
+names reduced 4 S6(x=42)
+names reduced 5 S6(x=42)
+names reduced copy S6(x=2)
+args reduced TypeError S7.__new__() got multiple values for argument 'x'
+names subclass bytes b'\x80\x04\x95,\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x02S2\x94\x93\x94)h\x00\x8c\x05Names\x94\x93\x94)\x81\x94\x8c\x01x\x94K\x02s\x92\x94.'
+delete __module__ TypeError cannot delete '__module__' attribute of immutable type 'M'
+delete __doc__ TypeError cannot delete '__doc__' attribute of immutable type 'M'
+delete __name__ TypeError cannot delete '__name__' attribute of immutable type 'M'
+delete __qualname__ TypeError cannot delete '__qualname__' attribute of immutable type 'M'
+delete __bases__ TypeError cannot delete '__bases__' attribute of immutable type 'M'
+delete __dict__ AttributeError attribute '__dict__' of 'type' objects is not writable
+delete __mro__ AttributeError attribute '__mro__' of 'type' objects is not writable
+delete then pickle M(x=1)
+delete class module TypeError cannot delete '__module__' attribute of immutable type 'Plain'
+new deleted (D(x=9), 9, 'D')
+new deleted names TypeError tuple() takes no keyword arguments
+new deleted more TypeError tuple expected at most 1 argument, got 2
+new deleted copy TypeError 'int' object is not iterable
+new deleted make (D(x=4), D(x=3))
+new replaced (E(x=42), E(x=1))
+init (F(x=3), F(x=4), [((3,), {}), ((), {'x': 4})])
+init returns TypeError __init__() should return None, not 'int'
+init names without new (F(x=3), {'flag': 1})
+new class method (3, 'N3')
+new static method N4(x=6)
+new makes derived (Child(x=1), (1,), 'Child')
+new makes other (7, {'flag': 1})
+derived init returns TypeError __init__() should return None, not 'int'
+plain init returns TypeError __init__() should return None, not 'Plain'
+init returns kinds ["__init__() should return None, not 'type'", "__init__() should return None, not 'type'", "__init__() should return None, not 'module'", "__init__() should return None, not 'builtin_function_or_method'", "__init__() should return None, not 'dict'", "__init__() should return None, not 'object'"]
+derived deleted AttributeError 'Sub' object has no attribute 'x'
+derived later deleted AttributeError 'Sub2' object has no attribute 'x'
+derived set 5
+derived replaced ('y!', 2)
+derived after changes ('x!', 3, False, SubL(x=1, y=2))
+derived new Sub3(x=3)
+class method function (True, True, True)
+decorated function (True, True, True)
+rebound 0 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
+rebound 2 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
+rebound 4 PicklingError Can't pickle <class '__main__.Point'>: it's not the same object as __main__.Point
+local PicklingError Can't pickle <class '__main__.L'>: attribute lookup L on __main__ failed
+type not found PicklingError Can't pickle <class '__main__.Gone'>: attribute lookup Gone on __main__ failed
+type itself True
+match P ('P', 1, 2)
+match Q ('Q', 1, 2, 3)
+match tuple 'other'
+match by name (('x is 1', 9), ('x', 2))
+get (1, 1)
+get from none True
+get from none twice TypeError __get__(None, None) is invalid
+get none none TypeError __get__(None, None) is invalid
+get nothing TypeError  expected at least 1 argument, got 0
+get three TypeError  expected at most 2 arguments, got 3
+set (None, 5)
+set one TypeError  expected 2 arguments, got 1
+set no setter AttributeError property 'also' of 'C' object has no setter
+delete no deleter AttributeError property 'also' of 'C' object has no deleter
+set second name AttributeError property 'also' of 'C' object has no setter
+delete nothing TypeError expected 1 argument, got 0
+set by getter's name AttributeError property 'unnamed' of 'C' object has no setter
+plain get AttributeError property of 'C' object has no getter
+plain set AttributeError property of 'C' object has no setter
+plain delete AttributeError property of 'C' object has no deleter
+doc 'the v'
+doc copies ("v's", "w's", "v's", 'given', "w's")

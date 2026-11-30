@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Protocol, SearchStep, Value};
+use crate::{ErrorKind, Inherited, ModuleSource, Protocol, SearchStep, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -74,6 +74,15 @@ pub trait Host: Any {
         (at == 0).then_some(SearchStep::Host)
     }
 
+    /// The value the module whose namespace is `namespace` is to the
+    /// program: by default the map itself, or a value of the language's
+    /// own that keeps its members in that map (Python's module, whose
+    /// `__dict__` is the map). The interpreter keeps and binds this value
+    /// as the module, and runs the module's code in the map.
+    fn module_value(&mut self, namespace: std::rc::Rc<std::cell::RefCell<crate::Map>>) -> Value {
+        Value::Map(namespace)
+    }
+
     /// What the language's own table of modules (Python's `sys.modules`)
     /// has under `name` now: `Some(None)` when the program took it out,
     /// so that the module is looked for anew, and `Some` of a value when
@@ -109,10 +118,41 @@ pub trait Host: Any {
         None
     }
 
+    /// What is wrong with what an object's constructor returned, in the
+    /// words of an error the evaluator raises: Python's `__init__` must
+    /// return None. None when the host takes it.
+    fn constructor_returned(&mut self, returned: &Value) -> Option<String> {
+        let _ = returned;
+        None
+    }
+
+    /// Told that the program set the member `name` of the host function
+    /// `native` to `value`, once it is set, so that what the host made
+    /// from the function keeps in step with it (the class a Python named
+    /// tuple type stands for as a base).
+    fn native_member_set(
+        &mut self,
+        native: &std::rc::Rc<crate::Native>,
+        name: &str,
+        value: &Value,
+    ) {
+        let _ = (native, name, value);
+    }
+
     /// The object a host proxy reads descriptors through (Python's
-    /// `super` proxy). Without one, host members are already values.
-    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
-        let _ = value;
+    /// `super` proxy), or a host value itself when the member `name` it
+    /// gave is one its type has rather than one it holds (a Python named
+    /// tuple's). Without one, host members are already values.
+    fn member_receiver(&mut self, value: &Value, name: &str) -> Option<Value> {
+        let _ = (value, name);
+        None
+    }
+
+    /// The type a descriptor's `__get__` is told it is read through, for
+    /// a receiver that is no object (a Python named tuple's type, or a
+    /// Python class's metaclass).
+    fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
+        let _ = receiver;
         None
     }
 
@@ -141,11 +181,38 @@ pub trait Host: Any {
         None
     }
 
+    /// How the host value `own` answers its side of `op` through its own
+    /// type's operator, `other` being the other operand (the host value it
+    /// extends, when it is an object extending one) and `right` saying
+    /// that `own` is the right operand. `own` is an operand itself, or the
+    /// value an object extends whose class says nothing itself of that
+    /// side. By default it takes anything, once the operands' classes have
+    /// declined.
+    fn inherited_operator(
+        &mut self,
+        op: BinaryOp,
+        own: &Value,
+        other: &Value,
+        right: bool,
+    ) -> Inherited {
+        let _ = (op, own, other, right);
+        Inherited::Last
+    }
+
     /// The member an object's class defines `left op= right` with, when
     /// the language lets a class say how its objects change where they are
     /// (Python's `__iadd__`): what it gives is what the target is then.
     fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
         let _ = op;
+        None
+    }
+
+    /// A function the object `value` holds itself that stands for
+    /// `protocol` when its class defines none, called with the protocol's
+    /// arguments alone: Python's module-level `__getattr__`, which a
+    /// module's namespace holds. `None`, the default, for none.
+    fn own_protocol(&mut self, value: &Value, protocol: Protocol) -> Option<Value> {
+        let _ = (value, protocol);
         None
     }
 
@@ -241,6 +308,17 @@ pub trait Host: Any {
         None
     }
 
+    /// Whether `element`, a host value that an object extends whose class
+    /// says it has no hash, is looked for in the host container
+    /// `container` as that value, which the container's own membership
+    /// then answers, rather than refused as no key: Python's set and
+    /// frozenset look a set up as the frozenset it equals, an object of a
+    /// set subclass included. No, by default.
+    fn looked_up_as_value(&mut self, container: &Value, element: &Value) -> bool {
+        let _ = (container, element);
+        false
+    }
+
     /// Whether `op` with the host value on one side takes any iterable on
     /// the other (a Python dict's keys view does): `Some(true)` when the
     /// right operand should be given as a list of its elements,
@@ -256,6 +334,29 @@ pub trait Host: Any {
     /// value the collector can empty, which frees it.
     fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
         let _ = value;
+        None
+    }
+
+    /// Lets go of what the host keeps for values that are no longer
+    /// alive (a table it finds them in by address), asked before the
+    /// collector looks at every value: a reference the host keeps for a
+    /// value that is gone is one nothing accounts for, and whatever it is
+    /// to would be taken for held from outside.
+    fn forget_dead(&mut self) {}
+
+    /// Told, all at once, of the host functions the collector found
+    /// nothing reaches and is about to empty, so that the host lets go of
+    /// what it keeps for them and they are freed with what was emptied.
+    fn emptied(&mut self, functions: &[std::rc::Rc<crate::Native>]) {
+        let _ = functions;
+    }
+
+    /// What the host keeps beside `tuple` for as long as the tuple lives
+    /// (a Python named tuple's type), for the cycle collector to follow
+    /// as a reference of the tuple's own: the host holds exactly one
+    /// reference to it on the tuple's behalf.
+    fn kept_with(&mut self, tuple: &std::rc::Rc<[Value]>) -> Option<Value> {
+        let _ = tuple;
         None
     }
 

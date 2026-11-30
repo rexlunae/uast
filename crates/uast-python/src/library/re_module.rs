@@ -244,13 +244,16 @@ fn build(
     flags: i128,
     whole: bool,
 ) -> Result<PyRegex, Exception> {
-    PyRegex::compile(source, flags, whole).map_err(|message| {
+    PyRegex::compile(source, flags, whole).map_err(|fault| {
         let class = i.import("re").and_then(|re| i.member(&re, PATTERN_ERROR));
-        // The compiler says where it stopped reading its own form of the
-        // pattern, which is not where CPython says the pattern is wrong:
-        // the error has no position, as CPython's have when they have none.
+        // A fault has the position CPython gives it where it is one we
+        // find reading the pattern. The engine says where it stopped
+        // reading its own form of the pattern, which is not where CPython
+        // says the pattern is wrong, so those have none, as CPython's have
+        // when they have none.
         let made = class.and_then(|class| {
-            let given = vec![Value::str(&message), Value::str(source)];
+            let mut given = vec![Value::str(&fault.message), Value::str(source)];
+            given.extend(fault.position.map(|at| Value::Int(at as i128)));
             i.call(&class, Arguments::new(given))
         });
         match made {
@@ -369,6 +372,25 @@ pub(crate) fn spans_at(
         .map_err(|e| fail(i, ErrorKind::Runtime, e))
 }
 
+/// The next match of `regex` in `haystack` from byte `pos`, where the
+/// match before ended. After an empty match (`after_empty`) it is not an
+/// empty one at `pos`, but may take something there, as Python (3.7 on)
+/// goes on from an empty match in `findall`, `finditer`, `sub` and
+/// `split`.
+pub(crate) fn next_spans(
+    i: &mut Interpreter,
+    regex: &PyRegex,
+    haystack: &str,
+    pos: usize,
+    after_empty: bool,
+) -> Result<Option<Spans>, Exception> {
+    let found = match after_empty {
+        true => regex.spans_advancing(haystack, pos),
+        false => regex.spans_at(haystack, pos),
+    };
+    found.map_err(|e| fail(i, ErrorKind::Runtime, e))
+}
+
 /// The methods and attributes of a compiled pattern.
 pub(crate) fn pattern_member(value: &Value, p: &PyPattern, name: &str) -> Option<Value> {
     let operation: Operation = match name {
@@ -431,17 +453,63 @@ fn subject(
     // CPython takes its arguments: what makes one (`__index__`) may
     // change the subject, and what is no bound is refused first.
     let mut bound = |at: usize, name: &str| match opt(a, at, name) {
-        Some(v) => index(i, &v).map(Some),
+        Some(v) => place_given(i, &v).map(Some),
         None => Ok(None),
     };
-    let (pos, endpos) = (bound(at + 1, "pos")?, bound(at + 2, "endpos")?);
+    let bounds = [bound(at + 1, "pos")?, bound(at + 2, "endpos")?];
     let s = subject_of(i, p, &given)?;
-    let length = s.chars().count();
-    let place = |n: i128| n.clamp(0, length as i128) as usize;
-    let pos = pos.map_or(0, place);
-    let endpos = endpos.map_or(length, place).max(pos);
-    let (pos, endpos) = (byte_of(&s, pos), byte_of(&s, endpos));
+    let (pos, endpos) = window(i, p.bytes, &s, bounds);
     Ok((given, s, pos, endpos))
+}
+
+/// A place a program gives a pattern to start or stop at: anything that
+/// can be an index, and no more than the machine counts places with.
+fn place_given(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
+    let n = index(i, v)?;
+    if i64::try_from(n).is_err() {
+        let message = "Python int too large to convert to C ssize_t";
+        return Err(raise(i, "OverflowError", vec![Value::str(message)]));
+    }
+    Ok(n)
+}
+
+/// The bytes of `s` that lie between the places `pos` and `endpos`, which
+/// a program counts in characters and may give past either end. Text a
+/// program holds is found in the interpreter's index of it, so a loop
+/// that matches on from where the last match ended does not count the
+/// text again each time; the text made of a run of bytes is new on every
+/// call and is counted here.
+fn window(
+    i: &mut Interpreter,
+    bytes: bool,
+    s: &Rc<str>,
+    bounds: [Option<i128>; 2],
+) -> (usize, usize) {
+    let [pos, endpos] = bounds;
+    if pos.is_none() && endpos.is_none() {
+        return (0, s.len());
+    }
+    let within = |length: usize| {
+        let place = |n: i128| n.clamp(0, length as i128) as usize;
+        let pos = pos.map_or(0, place);
+        (pos, endpos.map_or(length, place).max(pos))
+    };
+    if bytes {
+        let (pos, endpos) = within(s.chars().count());
+        return (byte_of(s, pos), byte_of(s, endpos));
+    }
+    let index = i.text_index(s);
+    let (pos, endpos) = within(index.len());
+    (index.byte(pos), index.byte(endpos))
+}
+
+/// The place of byte `byte` of the text `m` was found in, as a program
+/// counts places.
+fn place(i: &mut Interpreter, m: &PyMatch, byte: usize) -> usize {
+    if m.bytes {
+        return chars_before(&m.string, byte);
+    }
+    i.text_index(&m.string).place(byte)
 }
 
 /// The match of `p` at `spans` of `s`, the text of the subject `given`.
@@ -492,10 +560,8 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outc
     let haystack = &s[..endpos];
     let mut out = vec![];
     let mut start = pos;
-    while start <= haystack.len() {
-        let Some(spans) = spans_at(i, &p.regex, haystack, start)? else {
-            break;
-        };
+    let mut after_empty = false;
+    while let Some(spans) = next_spans(i, &p.regex, haystack, start, after_empty)? {
         let (from, to) = whole(&spans);
         let group = |n: usize| piece(p.bytes, spans[n].map_or("", |(a, b)| &haystack[a..b]));
         out.push(match spans.len() {
@@ -503,12 +569,8 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outc
             2 => group(1),
             n => Value::tuple((1..n).map(group).collect()),
         });
-        start = if to == from {
-            // Step past an empty match by one character.
-            to + haystack[to..].chars().next().map_or(1, char::len_utf8)
-        } else {
-            to
-        };
+        after_empty = to == from;
+        start = to;
     }
     Ok(Value::list(out))
 }
@@ -599,6 +661,7 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
     let mut last = 0;
     let mut made = 0i128;
     let mut start = 0;
+    let mut after_empty = false;
     // The pieces the result is joined from, counted as CPython counts
     // them (what lies between matches, and what is put in place of each),
     // and the first that is of the wrong kind: text for a bytes pattern
@@ -607,8 +670,8 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
     let mut pieces = 0usize;
     let mut end = 0;
     let mut refused: Option<(usize, String)> = None;
-    while start <= s.len() && (limit == 0 || made < limit) {
-        let Some(spans) = spans_at(i, &p.regex, &s, start)? else {
+    while limit == 0 || made < limit {
+        let Some(spans) = next_spans(i, &p.regex, &s, start, after_empty)? else {
             break;
         };
         let (from, to) = whole(&spans);
@@ -656,14 +719,8 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
         }
         last = to;
         made += 1;
-        if to == from {
-            let next = s[to..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&s[to..(to + next).min(s.len())]);
-            last = (to + next).min(s.len());
-            start = to + next;
-        } else {
-            start = to;
-        }
+        after_empty = to == from;
+        start = to;
     }
     if let Some((at, class)) = refused {
         let wanted = match p.bytes {
@@ -695,25 +752,20 @@ fn split(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcom
     let mut last = 0;
     let mut made = 0i128;
     let mut start = 0;
-    while start <= s.len() && (limit == 0 || made < limit) {
-        let Some(spans) = spans_at(i, &p.regex, &s, start)? else {
+    let mut after_empty = false;
+    while limit == 0 || made < limit {
+        let Some(spans) = next_spans(i, &p.regex, &s, start, after_empty)? else {
             break;
         };
         let (from, to) = whole(&spans);
-        if from == to && from == s.len() {
-            break;
-        }
         out.push(piece(p.bytes, &s[last..from]));
         for span in &spans[1..] {
             out.push(span.map_or(Value::None, |(a, b)| piece(p.bytes, &s[a..b])));
         }
         last = to;
         made += 1;
-        start = if to == from {
-            to + s[to..].chars().next().map_or(1, char::len_utf8)
-        } else {
-            to
-        };
+        after_empty = to == from;
+        start = to;
     }
     out.push(piece(p.bytes, &s[last..]));
     Ok(Value::list(out))
@@ -898,10 +950,7 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
                 None => 0,
             };
             let (start, end) = match m.groups[n] {
-                Some((a, b)) => (
-                    chars_before(&m.string, a) as i128,
-                    chars_before(&m.string, b) as i128,
-                ),
+                Some((a, b)) => (place(i, m, a) as i128, place(i, m, b) as i128),
                 None => (-1, -1),
             };
             return Ok(match which.as_str() {

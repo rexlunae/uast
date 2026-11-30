@@ -1859,6 +1859,32 @@ each with an owner, keeps three entries for each record, where each
 record in it kept every owner of those it holds (tested, `uast-eval`,
 `the_owners_of_a_chain_of_nested_records_are_kept_in_memory_linear_in_them`,
 119 and 479 kept for 40 and 160 records, where 821 and 12,881 were).
+It lays out each record and array once for the lowering, from the
+layouts it keeps of their parts (`ProgramLayouts`, which `uast-semantic`
+gives any reader that asks of many types, and which holds the program
+it answers for, borrowed while it is kept, so that no other program
+can be asked of it: one cache given a program on each question gave
+another program the layouts of the first, tested,
+`a_cache_of_layouts_answers_for_its_own_program`), where each size it asked for and
+each record's field offsets laid out again every record nested below
+(tested, `uast-eval`,
+`a_chain_of_nested_records_is_laid_out_in_time_near_linear_in_it`, a
+chain of four times as many records of one field over an owner lowered
+in less than eight times as long, where it took seventeen).
+Whether a value of a record or an array holds an owner, and where its
+owners lie, are found with lists of what is left to find and to walk
+kept on the heap, not by a call for each record or array nested, so
+that a chain of 100,000 records of one field over one nullable owner,
+or of records and arrays of one in turn, is lowered and run on a thread
+of 256 KiB of stack, where a call for each ran out of it (tested,
+`uast-eval`,
+`a_deep_chain_of_records_over_one_owner_is_lowered_on_a_small_stack`).
+The owners of an array of several elements are found at each element,
+one element's size after the one before, in arrays of arrays too, and
+the block a value of them is written to holds what each reaches (tested,
+`uast-eval`, `the_owners_in_arrays_of_several_elements_are_found_at_each`:
+a grid of two rows of three owners in a record written to a global by a
+function, written through and read back once it has returned).
 The inference finds the
 type of what a call gives and of what a global holds so too, by name in
 maps made once for the program (tested, `uast-semantic`,
@@ -1866,7 +1892,14 @@ maps made once for the program (tested, `uast-semantic`,
 `values_stored_through_pointers_are_typed_in_time_near_linear_in_the_functions`,
 four times as many functions in less than eight times as long, where a
 scan of the functions, declarations and globals for each took more than
-ten), and the type of a field of a record by its name in an index of
+ten); each run and access it gives a variable or a field is found
+among the program's types by what it is, in an index that reads the
+types in as they grow, each once, where each scanned every type (tested,
+`references::accesses_tests`,
+`the_accesses_of_many_records_are_made_looking_at_each_type_once`, 500
+and 2,000 types read in for 250 and 1,000 records each reached through
+a parameter of its own, where 93,625 and 1,499,500 were looked at); and
+the type of a field of a record by its name in an index of
 the record's fields made once (tested,
 `fields_stored_through_a_pointer_are_typed_in_time_near_linear_in_them`,
 four times as many fields stored in less than eight times as long,

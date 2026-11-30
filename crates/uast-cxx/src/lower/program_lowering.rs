@@ -63,6 +63,9 @@ pub(crate) struct ProgramLowering<'s> {
     initializers: Vec<(bool, usize, usize, String)>,
     /// Every name given to a function or global.
     names: HashSet<String>,
+    /// For each base a function or global was named from, the number
+    /// put after it in the last name given so (1 for the base alone).
+    name_numbers: HashMap<String, usize>,
     /// What each tag an object holds says of its part, by tag less one.
     pub(crate) tags: Vec<super::tag::Tag>,
     /// The number of the tag each part of a complete object holds where
@@ -181,6 +184,7 @@ impl<'s> ProgramLowering<'s> {
             specialization_patterns: HashMap::new(),
             initializers: vec![],
             names: HashSet::new(),
+            name_numbers: HashMap::new(),
             tags: vec![],
             whole_tags: HashMap::new(),
             contexts: HashMap::new(),
@@ -552,12 +556,22 @@ impl<'s> ProgramLowering<'s> {
             }
         }
         let base = base.trim_matches('_').to_string();
-        let mut name = base.clone();
-        let mut n = 1;
-        while !self.names.insert(name.clone()) {
+        // The number last put after each base is kept, so that each of
+        // many functions of one spelling is named from the next number,
+        // where each tried every number given before it: no name is
+        // ever let go, so those are all still taken.
+        let mut n = self.name_numbers.get(&base).copied().unwrap_or(0);
+        let name = loop {
             n += 1;
-            name = format!("{base}_{n}");
-        }
+            let name = match n {
+                1 => base.clone(),
+                _ => format!("{base}_{n}"),
+            };
+            if self.names.insert(name.clone()) {
+                break name;
+            }
+        };
+        self.name_numbers.insert(base, n);
         name
     }
 

@@ -1,0 +1,110 @@
+type (True, 'SimpleNamespace', True, False)
+type names ('SimpleNamespace', 'SimpleNamespace', 'types', "<class 'types.SimpleNamespace'>")
+repr ('namespace(a=1, b=[2])', 'namespace(a=1, b=[2])')
+attributes (1, [2], False, False)
+set and deleted (namespace(b=[2], c=3), {'b': [2], 'c': 3}, True)
+missing AttributeError 'types.SimpleNamespace' object has no attribute 'zz'
+missing delete AttributeError 'types.SimpleNamespace' object has no attribute 'zz'
+subscript TypeError 'types.SimpleNamespace' object is not subscriptable
+length TypeError object of type 'types.SimpleNamespace' has no len()
+iterate TypeError 'types.SimpleNamespace' object is not iterable
+hash TypeError unhashable type: 'types.SimpleNamespace'
+dir ['b', 'c']
+from dict namespace(x=1, y=2)
+from pairs namespace(x=1, y=2)
+from dict subclass namespace(z=1)
+keyword wins namespace(x=2)
+self keyword namespace(self=1, mapping_or_iterable=2)
+dict not shared (namespace(a=1), False)
+two given TypeError SimpleNamespace expected at most 1 argument, got 2
+int given TypeError 'int' object is not iterable
+number keys TypeError keywords must be strings
+short pair ValueError dictionary update sequence element #0 has length 1; 2 is required
+not a pair TypeError cannot convert dictionary update sequence element #0 to a sequence
+subclass two given TypeError Named expected at most 1 argument, got 2
+odd keys namespace(k='v')
+recursive namespace(me=namespace(...), list=[namespace(...)])
+nested namespace(inner=namespace(x=1), other=Named(y=[namespace()]))
+subclass repr (Named(q=1), Needs(x=5, y=2), Shown!)
+equal (True, True, True, True)
+not equal to others (False, False, True)
+eq method (NotImplemented, False)
+ordered TypeError '<' not supported between instances of 'dict' and 'dict'
+ordered other TypeError '<' not supported between instances of 'types.SimpleNamespace' and 'int'
+copy (namespace(b=[2], c=3), False, True, True)
+deepcopy (namespace(b=[2], c=3), False, True)
+reduce (True, (), {'b': [2], 'c': 3}, True)
+pickle 0 (namespace(b=[2], c=3), True, True)
+pickle 1 (namespace(b=[2], c=3), True, True)
+pickle 2 (namespace(b=[2], c=3), True, True)
+pickle 3 (namespace(b=[2], c=3), True, True)
+pickle 4 (namespace(b=[2], c=3), True, True)
+pickle 5 (namespace(b=[2], c=3), True, True)
+bytes 0 b'ctypes\nSimpleNamespace\np0\n(tRp1\n(dp2\nVa\np3\nI1\nsb.'
+bytes 2 b'\x80\x02ctypes\nSimpleNamespace\nq\x00)Rq\x01}q\x02X\x01\x00\x00\x00aq\x03K\x01sb.'
+bytes 4 b'\x80\x04\x95*\x00\x00\x00\x00\x00\x00\x00\x8c\x05types\x94\x8c\x0fSimpleNamespace\x94\x93\x94)R\x94}\x94\x8c\x01a\x94K\x01sb.'
+subclass pickle (Named(q=[1]), True)
+subclass deepcopy (Named(q=[1]), True)
+needs copy TypeError Needs.__init__() missing 1 required positional argument: 'x'
+needs pickle TypeError Needs.__init__() missing 1 required positional argument: 'x'
+shared True
+self holding True
+replace (namespace(a=1, b=5), namespace(a=1, c=3))
+replace keeps (Named(a=1), Named(a=0), True)
+replace positional TypeError __replace__() takes no positional arguments
+named tuple replace (P(x=1, y=5), P(x=0, y=2))
+derived named tuple replace (DerivedP(x=1, y=5), 'DerivedP', DerivedP(x=3, y=2))
+named tuple replace refused TypeError Got unexpected field names: ['z']
+replace unsupported TypeError replace() does not support int objects
+replace nothing TypeError replace() missing 1 required positional argument: 'obj'
+replace two TypeError replace() takes 1 positional argument but 2 were given
+replace obj name namespace(obj=2)
+module ("<module 'mod'>", 'mod', 'doc here', True)
+module fields [('__name__', 'mod'), ('__doc__', 'doc here'), ('__package__', None), ('__loader__', None), ('__spec__', None)]
+module set (1, 1, True)
+module deleted False
+module missing AttributeError module 'mod' has no attribute 'nope'
+module missing delete AttributeError 'module' object has no attribute 'f'
+module kw ("<module 'n'>", [('__name__', 'n'), ('__doc__', 3), ('__package__', None), ('__loader__', None), ('__spec__', None)])
+module no name TypeError module() missing required argument 'name' (pos 1)
+module int name TypeError module() argument 'name' must be str, not int
+module three TypeError module() takes at most 2 arguments (3 given)
+module unknown TypeError module() got an unexpected keyword argument 'x'
+module twice TypeError argument for module() given by name ('name') and position (1)
+module dict pickle 8080
+module dict deepcopy 8080
+module str subclass name ("<module 'named'>", True)
+module from spec ("<module 'withorigin' (/x/y.py)>", "<module 'fromspec'>")
+module loader "<module 'shown' (Shows())>"
+module spec loader "<module 'shown' (Shows())>"
+module empty spec "<module 'shown' (Shows())>"
+module spec without name AttributeError 'Shows' object has no attribute 'name'
+module own spec loader RecursionError maximum recursion depth exceeded
+module own spec loader in list RecursionError maximum recursion depth exceeded
+module own file RecursionError maximum recursion depth exceeded
+module own loader RecursionError maximum recursion depth exceeded
+module after recursion "<module 'fine'>"
+module subclass ("<module 'sub'>", 'hi sub', True, True)
+module subclass fields [('__name__', 'sub'), ('__doc__', None), ('__package__', None), ('__loader__', None), ('__spec__', None)]
+module subclass own spec loader RecursionError maximum recursion depth exceeded
+module subclass pickle 0 TypeError module() argument 'name' must be str, not Module
+module subclass pickle 1 TypeError module() argument 'name' must be str, not Module
+module subclass pickle 2 TypeError cannot pickle 'Module' object
+module subclass pickle 3 TypeError cannot pickle 'Module' object
+module subclass pickle 4 TypeError cannot pickle 'Module' object
+module subclass pickle 5 TypeError cannot pickle 'Module' object
+module subclass copy TypeError cannot pickle 'Module' object
+module subclass deepcopy TypeError cannot pickle 'Module' object
+module subclass hooks ('copied', 'deep', "<module 'again'>")
+module kinds (True, True, False, False)
+builtin modules ('builtins', 'builtins', 'builtins', 'builtins', 'module', "<class 'module'>")
+len iterable TypeError object of type 'Iterable' has no len()
+len sized 7
+dict int pair TypeError cannot convert dictionary update sequence element #0 to a sequence
+dict long pair ValueError dictionary update sequence element #0 has length 3; 2 is required
+dict string pairs ValueError dictionary update sequence element #1 has length 1; 2 is required
+dict short pair ValueError dictionary update sequence element #0 has length 1; 2 is required
+update int pair TypeError cannot convert dictionary update sequence element #1 to a sequence
+update long pair ValueError dictionary update sequence element #1 has length 1; 2 is required
+not implemented (NotImplemented, 'NotImplemented', [NotImplemented])
+not implemented type ('NotImplementedType', True, True, True)

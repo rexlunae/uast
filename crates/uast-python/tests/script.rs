@@ -704,7 +704,116 @@ fn importing_a_missing_name_is_an_import_error() {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "ImportError cannot import name 'NoSuchThing' from 'json'\n"
+        "ImportError cannot import name 'NoSuchThing' from 'json' (<frozen json>)\n"
+    );
+}
+
+#[test]
+fn a_star_import_imports_the_submodules_all_lists() {
+    // As CPython's: a package's `__all__` may list submodules not imported
+    // yet, which `from package import *` imports before it reads any name,
+    // so a later submodule may set an earlier name, or add to the list. A
+    // listed name that is neither an attribute nor a submodule is an
+    // AttributeError, and `None` in `sys.modules` for a listed submodule
+    // halts the import. A module that puts `None` there itself is `None`
+    // to the import that loads it, and halts the next; a star import of it
+    // is an ImportError, and a package that does so has no submodules. A
+    // module's own `__getattr__` may add to `__all__` as names are read
+    // (`dyn` is no package, so only the reading of names sees it grow).
+    let root = directory("star-submodules");
+    for package in ["pkg", "bad", "late", "held", "grow", "pkg/disabled"] {
+        std::fs::create_dir_all(root.join(package)).unwrap();
+    }
+    let files = [
+        ("pkg/__init__.py", "__all__ = ['tools']\n"),
+        ("pkg/tools.py", "X = 1\n"),
+        ("bad/__init__.py", "__all__ = ['absent']\n"),
+        (
+            "late/__init__.py",
+            "__all__ = ['settings', 'defaults']\nsettings = 'before'\n",
+        ),
+        ("late/defaults.py", "import late\nlate.settings = 'ready'\n"),
+        ("held/__init__.py", "__all__ = ['gone']\n"),
+        ("grow/__init__.py", "__all__ = ['first']\n"),
+        (
+            "grow/first.py",
+            "import grow\ngrow.__all__.append('second')\n",
+        ),
+        ("grow/second.py", "Y = 2\n"),
+        (
+            "pkg/selfnone.py",
+            "import sys\nsys.modules[__name__] = None\n",
+        ),
+        (
+            "pkg/selfstar.py",
+            "import sys\nsys.modules[__name__] = None\n",
+        ),
+        (
+            "pkg/disabled/__init__.py",
+            "import sys\nsys.modules[__name__] = None\n",
+        ),
+        ("pkg/disabled/child.py", "print('child ran')\n"),
+        (
+            "dyn.py",
+            "__all__ = ['a', 'b']\n\
+             a = 1\n\
+             def __getattr__(name):\n\
+             \x20   if name == 'b':\n\
+             \x20       __all__.append('c')\n\
+             \x20       return 2\n\
+             \x20   if name == 'c':\n\
+             \x20       return 3\n\
+             \x20   raise AttributeError(name)\n",
+        ),
+        (
+            "main.py",
+            "import sys\n\
+             from pkg import *\n\
+             print(tools.X)\n\
+             try:\n    from bad import *\n\
+             except AttributeError as e:\n    print(type(e).__name__, e)\n\
+             from late import *\n\
+             print(settings, defaults.__name__)\n\
+             sys.modules['held.gone'] = None\n\
+             try:\n    from held import *\n\
+             except ImportError as e:\n    print(type(e).__name__, e, e.name)\n\
+             from grow import *\n\
+             print(first.__name__, second.Y)\n\
+             from pkg import selfnone\n\
+             print(selfnone)\n\
+             try:\n    __import__('pkg.selfnone')\n\
+             except ImportError as e:\n    print(type(e).__name__, e)\n\
+             try:\n    from pkg.selfstar import *\n\
+             except ImportError as e:\n    print(type(e).__name__, e)\n\
+             try:\n    import pkg.disabled.child\n\
+             except ImportError as e:\n    print(type(e).__name__, e, e.name)\n\
+             from dyn import *\n\
+             print(a, b, c)\n",
+        ),
+    ];
+    for (path, text) in files {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "1\n\
+         AttributeError module 'bad' has no attribute 'absent'\n\
+         ready late.defaults\n\
+         ModuleNotFoundError import of held.gone halted; None in sys.modules held.gone\n\
+         grow.first 2\n\
+         None\n\
+         ModuleNotFoundError import of pkg.selfnone halted; None in sys.modules\n\
+         ImportError from-import-* object has no __dict__ and no __all__\n\
+         ModuleNotFoundError No module named 'pkg.disabled.child'; 'pkg.disabled' is not a package pkg.disabled.child\n\
+         1 2 3\n"
     );
 }
 

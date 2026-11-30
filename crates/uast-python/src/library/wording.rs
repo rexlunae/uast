@@ -87,6 +87,12 @@ fn worded(i: &mut Interpreter, fault: &Fault) -> Option<String> {
              enclosing scope"
         ),
         Fault::Member { of, name } => no_attribute(i, of, name),
+        // A named tuple's field is a property of its type that refuses.
+        Fault::NoMembers { of, name }
+            if crate::library::named_tuple_types::is_field(i, of, name) =>
+        {
+            "can't set attribute".to_string()
+        }
         Fault::NoMembers { of, name } => format!(
             "'{}' object has no attribute '{name}' and no __dict__ for setting new attributes",
             type_name(i, of)
@@ -268,32 +274,34 @@ fn listed(names: &[String]) -> String {
 /// The name of the type of `value`, as an error names it.
 fn type_name(i: &mut Interpreter, value: &Value) -> String {
     match value {
-        Value::Object(object) => object.class.name.to_string(),
-        Value::Map(map) if map.borrow().is_namespace() => "module".to_string(),
+        Value::Object(object) => crate::library::type_name::of_class(&object.class),
         other => crate::library::sys_module::class_name(i, other),
     }
 }
 
 /// What CPython says of a value with no attribute `name`: a class and a
-/// module are named themselves, and anything else by its type.
+/// module are named themselves (a module by its `__name__` when that is a
+/// string), and anything else by its type.
 fn no_attribute(i: &mut Interpreter, of: &Value, name: &str) -> String {
-    let module = match of {
-        Value::Map(map) if map.borrow().is_namespace() => map.borrow().get_str("__name__"),
-        _ => None,
-    };
-    match (of, module) {
-        (Value::Class(class), _) => {
+    if let Value::Object(object) = of
+        && crate::library::builtins::is_module_object(i, of)
+    {
+        let named = object.fields.borrow().get_str("__name__");
+        return match named.map(|named| i.host().unwrap(&named).unwrap_or(named)) {
+            Some(Value::Str(module)) => format!("module '{module}' has no attribute '{name}'"),
+            _ => format!("module has no attribute '{name}'"),
+        };
+    }
+    match of {
+        Value::Class(class) => {
             format!("type object '{}' has no attribute '{name}'", class.name)
         }
-        (Value::Native(native), _) if is_builtin_type(native) => {
+        Value::Native(native) if is_builtin_type(native) => {
             format!("type object '{}' has no attribute '{name}'", native.name)
         }
         // A method has what its function has.
-        (Value::Method(method), _) => no_attribute(i, &method.function, name),
-        (_, Some(Value::Str(module))) => {
-            format!("module '{module}' has no attribute '{name}'")
-        }
-        (other, _) => format!("'{}' object has no attribute '{name}'", type_name(i, other)),
+        Value::Method(method) => no_attribute(i, &method.function, name),
+        other => format!("'{}' object has no attribute '{name}'", type_name(i, other)),
     }
 }
 

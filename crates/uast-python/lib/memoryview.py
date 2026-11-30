@@ -9,9 +9,19 @@ which is all `bytes` and `bytearray` hold.
 The bytes are read from what holds them, the bytes themselves or a
 bytearray's own values: what a class deriving from either says of its
 length and its items is not asked.
+
+Until it is released or freed, a view holds the bytes of what it is a
+view of, as CPython's does: a bytearray may not change its size
+meanwhile. A view whose own bytes are held (a search going through it)
+may not be released.
 """
 
 import operator
+from _zlib import changed as _changed
+from _zlib import exports as _exports
+from _zlib import hold as _hold
+from _zlib import let_go as _let_go
+from _zlib import items as _items
 from _zlib import held as _held
 
 _RELEASED = 'operation forbidden on released memoryview object'
@@ -60,7 +70,13 @@ class memory_iterator:
 
 
 class memoryview:
+    # Whether the view was made. A view is made once: calling __init__
+    # on it again does nothing, as in CPython, whose views have none.
+    _made = False
+
     def __init__(self, *given, **named):
+        if self._made:
+            return
         count = len(given) + len(named)
         if count > 1:
             raise TypeError('memoryview() takes at most 1 argument (%d given)' % count)
@@ -92,6 +108,8 @@ class memoryview:
             raise NotImplementedError('memoryview of an array')
         else:
             raise TypeError("memoryview: a bytes-like object is required, not '%s'" % _name(source))
+        _hold(self, self._object)
+        self._made = True
 
     def _live(self):
         if self._released:
@@ -102,7 +120,7 @@ class memoryview:
         # now: bytes, which never change, or a bytearray's own list.
         if self._bytes is not None:
             return self._bytes
-        return self._object._b
+        return _items(self._object)
 
     def _part(self, part):
         # The view of the items the slice `part` takes of this one.
@@ -195,7 +213,7 @@ class memoryview:
         values = self._values()
         if not isinstance(index, slice):
             values[self._at(index)] = self._byte(value)
-            self._object._bytearray__changes += 1
+            _changed(self._object)
             return
         # What a slice is set to is a buffer of items of the same kind
         # and number, read before any is written: it may be of the same
@@ -211,7 +229,7 @@ class memoryview:
             raise ValueError('memoryview assignment: lvalue and rvalue have different structures')
         for n, byte in enumerate(given):
             values[part._start + n * part._step] = byte
-        self._object._bytearray__changes += 1
+        _changed(self._object)
 
     def __delitem__(self, index):
         raise TypeError('cannot delete memory')
@@ -282,7 +300,11 @@ class memoryview:
         return False
 
     def release(self):
+        held = _exports(self)
+        if held:
+            raise BufferError('memoryview has %d exported buffer%s' % (held, '' if held == 1 else 's'))
         self._released = True
+        _let_go(self)
 
     def tobytes(self, order='C'):
         return bytes(self)
