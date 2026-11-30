@@ -57,6 +57,14 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
                 return host.kind(Kind::Generator);
             }
+            // `NotImplemented`'s, as type() gives it.
+            Value::Opaque(_)
+                if value
+                    .opaque::<crate::library::not_implemented::NotImplemented>()
+                    .is_some() =>
+            {
+                return host.kind(Kind::NotImplementedType);
+            }
             // A function's, a method's and a built-in's, as type() gives
             // them: a built-in bound to an object is a built-in.
             Value::Function(_) => return host.kind(Kind::Function),
@@ -320,6 +328,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     .get()
             }
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
+            // Python's own types are of `builtins`, as those the `types`
+            // module names are (a function's, a module's).
+            (_, "__module__") if crate::library::builtins::is_builtin_type(n) => {
+                Some(Value::str("builtins"))
+            }
             ("type", "__new__") => Some(crate::library::helpers::native(
                 "__new__",
                 crate::library::builtins::type_new,
@@ -1052,7 +1065,11 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
 /// The members the host keeps in classes of its own beside those Python
 /// gives them: what marks the first of the exceptions, and the built-in a
 /// class stands for.
-const KEPT: [&str; 2] = [ExceptionFamily::MARK, "$builtin"];
+const KEPT: [&str; 3] = [
+    ExceptionFamily::MARK,
+    "$builtin",
+    crate::library::type_name::TYPE_NAME,
+];
 
 /// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),
 /// without those the host keeps beside them.

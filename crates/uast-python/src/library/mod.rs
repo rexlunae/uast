@@ -126,6 +126,7 @@ mod sys_module;
 mod taking;
 mod through;
 mod traced_environment;
+mod type_name;
 mod unicodedata_module;
 mod unread;
 mod view_hold;

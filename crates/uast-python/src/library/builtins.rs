@@ -339,6 +339,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let said = i.call(&f, Arguments::new(vec![v.clone()]))?;
                 return Ok(Value::Int(said_length(i, &said)?));
             }
+            // An object of the program's has a length only when its class
+            // gives it one, or the value it extends has one: being
+            // iterable gives none.
+            if let Value::Object(o) = &v
+                && o.class.member("__len__").is_none()
+                && i.host().unwrap(&v).is_none()
+            {
+                let class = crate::library::sys_module::class_name(i, &v);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("object of type '{class}' has no len()"),
+                ));
+            }
             // An iterator has no length: counting would use it up.
             if v.opaque::<Lazy>().is_some()
                 || v.opaque::<Cursor>().is_some()
@@ -806,10 +820,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                         .flatten()
                         .is_none()
                     {
+                        let kind = crate::library::type_name::of_class(&object.class);
                         return Err(fail(
                             i,
                             ErrorKind::Attribute,
-                            format!("'{}' object has no attribute '{name}'", object.class.name),
+                            format!("'{kind}' object has no attribute '{name}'"),
                         ));
                     }
                 }
@@ -837,6 +852,17 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                         return Err(fail(i, ErrorKind::Attribute, message));
                     }
                     crate::library::named_tuples::changed(native, &name, None);
+                }
+                // A module has only the attributes it holds.
+                Value::Map(map) if map.borrow().is_namespace() => {
+                    let removed = map.borrow_mut().remove(&n).ok().flatten();
+                    if removed.is_none() {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Attribute,
+                            format!("'module' object has no attribute '{name}'"),
+                        ));
+                    }
                 }
                 Value::Map(map) => {
                     map.borrow_mut().remove(&n).ok();
@@ -1866,6 +1892,22 @@ pub(crate) fn class_check(
             subclass(value, &derived, &own)
         });
     }
+    // A class deriving from ModuleType derives from the class the host
+    // gives in its place (see `base`), and its objects are modules.
+    if let Value::Native(n) = class
+        && &*n.name == "module"
+        && is_builtin_type(n)
+        && let Value::Class(module) = plain_class(i, "module")
+    {
+        let derived = match value {
+            Value::Object(o) if instance => o.class.derives(&module),
+            Value::Class(c) if !instance => c.derives(&module),
+            _ => false,
+        };
+        if derived {
+            return Ok(true);
+        }
+    }
     let plain = if instance {
         is_instance(value, class, &own)
             || crate::library::named_tuples::instance_of(i, value, class)
@@ -1992,6 +2034,19 @@ pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     }
 }
 
+/// Whether `value` is an object of a class deriving from ModuleType,
+/// which derives from the class the host gives in its place (see
+/// `base`): a module, as CPython has it.
+pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
+    let Value::Object(object) = value else {
+        return false;
+    };
+    match plain_class(i, "module") {
+        Value::Class(module) => object.class.derives(&module),
+        _ => false,
+    }
+}
+
 /// A class of the host's own with no members, made once, standing for one
 /// of Python's types that is not a class here.
 pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {
@@ -2014,10 +2069,10 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
                     "__init__",
                     Native::method("__init__", |i, a| {
                         let this = arg(i, &a, 0, "self")?;
-                        let name = arg(i, &a, 1, "name")?;
-                        let doc = opt(&a, 2, "doc").unwrap_or(Value::None);
-                        i.set_member(&this, "__name__", name)?;
-                        i.set_member(&this, "__doc__", doc)?;
+                        for (name, value) in crate::library::small_modules::module_fields(i, &a, 1)?
+                        {
+                            i.set_member(&this, name, value)?;
+                        }
                         Ok(Value::None)
                     }),
                 );
@@ -2304,8 +2359,10 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
         }
         other => {
             let mut steps = i.steps(other)?;
+            let mut at = 0;
             while let Some(given) = i.step(&mut steps)? {
-                let (key, value) = pair(i, &given)?;
+                let (key, value) = pair(i, &given, at)?;
+                at += 1;
                 let key = i.key_for(&key, out)?;
                 if out.insert(key.clone(), value).is_err() {
                     return Err(i.fault(Fault::NoKey { key }));
@@ -2316,15 +2373,32 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
     Ok(())
 }
 
-/// The key and the value an element of a sequence of pairs gives.
-pub(crate) fn pair(i: &mut Interpreter, given: &Value) -> Result<(Value, Value), Exception> {
-    let mut parts = i.elements(given)?;
+/// The key and the value the element at `at` of a sequence of pairs
+/// gives, refused in CPython's words: one that is not iterable, or that
+/// holds other than two.
+pub(crate) fn pair(
+    i: &mut Interpreter,
+    given: &Value,
+    at: usize,
+) -> Result<(Value, Value), Exception> {
+    let mut parts = match i.elements(given) {
+        Ok(parts) => parts,
+        Err(e) if crate::library::helpers::is_type_error(i, &e) => {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("cannot convert dictionary update sequence element #{at} to a sequence"),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    let length = parts.len();
     match (parts.pop(), parts.pop(), parts.is_empty()) {
         (Some(value), Some(key), true) => Ok((key, value)),
         _ => Err(fail(
             i,
             ErrorKind::Value,
-            "dictionary update sequence element has the wrong length",
+            format!("dictionary update sequence element #{at} has length {length}; 2 is required"),
         )),
     }
 }
@@ -2386,6 +2460,12 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         }
         Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
             return value_type(i, Kind::Generator);
+        }
+        Value::Opaque(_)
+            if v.opaque::<crate::library::not_implemented::NotImplemented>()
+                .is_some() =>
+        {
+            return value_type(i, Kind::NotImplementedType);
         }
         Value::Opaque(_) => v.opaque::<Lazy>().and_then(lazy_type).unwrap_or("object"),
     };
@@ -2465,6 +2545,9 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
                 matches!(m.function, Value::Native(_))
             }
             ("NoneType", Value::None) => true,
+            ("NotImplementedType", Value::Opaque(_)) => v
+                .opaque::<crate::library::not_implemented::NotImplemented>()
+                .is_some(),
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
             ("generator", Value::Opaque(_)) => v.opaque::<uast_eval::Generator>().is_some(),
@@ -2475,10 +2558,9 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
             ("staticmethod" | "classmethod", Value::Native(made)) => {
                 matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
             }
-            // A module is a map that knows its name.
-            ("module", Value::Map(m)) => {
-                matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))
-            }
+            // A module is a map standing for a namespace; a dict that
+            // holds a name is none.
+            ("module", Value::Map(m)) => m.borrow().is_namespace(),
             _ => false,
         },
         _ => false,

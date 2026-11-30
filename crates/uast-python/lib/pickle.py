@@ -14,6 +14,7 @@ import sys
 import _pickle
 import copyreg
 from copyreg import __newobj__, __newobj_ex__, _reconstructor
+from _types import ModuleType as _ModuleType
 
 HIGHEST_PROTOCOL = 5
 DEFAULT_PROTOCOL = 4
@@ -165,6 +166,14 @@ def _reduction(obj, proto):
         return obj.__reduce_ex__(proto)
     if hasattr(kind, '__reduce__'):
         return obj.__reduce__()
+    # An object of a class deriving from ModuleType, which CPython's
+    # copyreg tries to make a module of before protocol 2, and its
+    # `object.__reduce_ex__` refuses from then on.
+    if isinstance(obj, _ModuleType):
+        if proto < 2:
+            raise TypeError("module() argument 'name' must be str, not %s"
+                            % kind.__name__)
+        raise TypeError("cannot pickle %r object" % kind.__name__)
     if proto < 2 and (isinstance(obj, _PLAIN_TYPES) or hasattr(obj, '__dict__')):
         return _reduce_before_2(obj, kind)
     if isinstance(obj, _PLAIN_TYPES):

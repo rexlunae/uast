@@ -515,11 +515,11 @@ pub(crate) fn kinds() -> HashMap<Kind, Value> {
         .collect()
 }
 
-/// Python's types: `kinds`, the types of functions, methods and the like,
-/// under each of their names, and `ModuleType` and `SimpleNamespace` to
-/// make values of.
+/// `_types`, what lib/types.py takes the native side of `types` from:
+/// `kinds`, the types of functions, methods and the like, under each of
+/// their names, and `ModuleType` to make modules with.
 pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
-    let mut types = module_of("types", vec![]);
+    let mut types = module_of("_types", vec![]);
     for kind in Kind::ALL {
         for name in kind.exports() {
             if let Some(made) = kinds.get(&kind) {
@@ -587,34 +587,100 @@ pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
         (
             "ModuleType",
             crate::library::builtins::as_type(native("module", |i, a| {
-                let name = arg(i, &a, 0, "name")?;
                 let mut module = Map::namespace();
-                module.insert_str("__name__", name);
-                module.insert_str("__doc__", opt(&a, 1, "doc").unwrap_or(Value::None));
+                for (name, value) in module_fields(i, &a, 0)? {
+                    module.insert_str(name, value);
+                }
                 Ok(Value::map(module))
             })),
         ),
+        // Names `class` as CPython names the C type it stands for, in
+        // messages and in its repr: `types.SimpleNamespace`.
         (
-            "SimpleNamespace",
-            crate::library::builtins::as_type(native("SimpleNamespace", |_, a| {
-                // A namespace's keys are its attributes, so the
-                // dictionary given is copied into a fresh map rather
-                // than cloned, which would keep its keys data only.
-                let mut namespace = Map::new();
-                if let Some(Value::Map(given)) = a.positional.first() {
-                    namespace.extend_keyed(&given.borrow());
-                }
-                for (k, v) in a.keywords {
-                    namespace.insert_str(&k, v);
-                }
-                Ok(Value::map(namespace))
-            })),
+            "_type_named",
+            native("_type_named", |i, a| {
+                let class = arg(i, &a, 0, "class")?;
+                let name = arg(i, &a, 1, "name")?;
+                let name = text(i, &name)?;
+                let Value::Class(made) = &class else {
+                    return Err(fail(i, ErrorKind::Type, "_type_named() needs a class"));
+                };
+                made.members
+                    .borrow_mut()
+                    .insert_str(crate::library::type_name::TYPE_NAME, Value::str(name));
+                Ok(class)
+            }),
         ),
     ];
     for (name, value) in rest {
         types.insert_str(name, value);
     }
     types
+}
+
+/// What `module(name, doc=None)` sets on the module it makes, in the
+/// order CPython sets it, from what it was given from place `from` on
+/// (after the module itself, for `__init__`), refused in CPython's words.
+pub(crate) fn module_fields(
+    i: &mut uast_eval::Interpreter,
+    a: &uast_eval::Arguments,
+    from: usize,
+) -> Result<[(&'static str, Value); 5], uast_eval::Exception> {
+    let given = a.positional.get(from..).unwrap_or_default();
+    let refuse =
+        |i: &mut uast_eval::Interpreter, message: String| Err(fail(i, ErrorKind::Type, message));
+    if given.len() + a.keywords.len() > 2 {
+        let count = given.len() + a.keywords.len();
+        return refuse(
+            i,
+            format!("module() takes at most 2 arguments ({count} given)"),
+        );
+    }
+    let mut taken: [Option<Value>; 2] = [given.first().cloned(), given.get(1).cloned()];
+    for (key, value) in &a.keywords {
+        let Some(at) = ["name", "doc"].iter().position(|name| **name == **key) else {
+            return refuse(
+                i,
+                format!("module() got an unexpected keyword argument '{key}'"),
+            );
+        };
+        if taken[at].is_some() {
+            return refuse(
+                i,
+                format!(
+                    "argument for module() given by name ('{key}') and position ({})",
+                    at + 1
+                ),
+            );
+        }
+        taken[at] = Some(value.clone());
+    }
+    let [name, doc] = taken;
+    // A string of a class deriving from `str` is kept as it was given.
+    let name = match name {
+        Some(name @ Value::Str(_)) => name,
+        Some(name) if matches!(i.host().unwrap(&name), Some(Value::Str(_))) => name,
+        Some(other) => {
+            let kind = crate::library::sys_module::class_name(i, &other);
+            return refuse(
+                i,
+                format!("module() argument 'name' must be str, not {kind}"),
+            );
+        }
+        None => {
+            return refuse(
+                i,
+                "module() missing required argument 'name' (pos 1)".into(),
+            );
+        }
+    };
+    Ok([
+        ("__name__", name),
+        ("__doc__", doc.unwrap_or(Value::None)),
+        ("__package__", Value::None),
+        ("__loader__", Value::None),
+        ("__spec__", Value::None),
+    ])
 }
 
 /// `_gc`: the interpreter's cycle collector, under lib/gc.py.

@@ -9,7 +9,8 @@ use crate::library::py_set::PySet;
 use crate::library::side::Side;
 use crate::library::spec::Spec;
 use crate::library::sys_module::class_name;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
+use std::cell::RefCell;
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 /// `str(value)`.
 pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
@@ -220,17 +221,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 format!("({})", reprs(i, t)?)
             }
         }
-        Value::Map(m) if m.borrow().is_namespace() => {
-            let m = m.borrow();
-            let name = match m.get_str("__name__") {
-                Some(Value::Str(n)) => n.to_string(),
-                _ => "?".into(),
-            };
-            match m.get_str("__file__") {
-                Some(Value::Str(f)) => format!("<module {} from {}>", quote(&name), quote(&f)),
-                _ => format!("<module {} (built-in)>", quote(&name)),
-            }
-        }
+        Value::Map(m) if m.borrow().is_namespace() => module_repr(i, m)?,
         Value::Map(m) => {
             let entries: Vec<_> = m
                 .borrow()
@@ -259,7 +250,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
         }
         Value::Native(n) => format!("<built-in function {}>", n.name),
         Value::Method(_) => "<bound method>".into(),
-        Value::Class(c) => format!("<class '{}'>", c.name),
+        Value::Class(c) => format!("<class '{}'>", crate::library::type_name::of_class(c)),
         Value::Object(o) => {
             if let Some(f @ Value::Function(_)) = o.class.member("__repr__") {
                 let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
@@ -267,6 +258,10 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
             }
             if let Some(inner) = i.host().unwrap(v) {
                 return py_repr(i, &inner);
+            }
+            // An object of a class deriving from ModuleType is a module.
+            if crate::library::builtins::is_module_object(i, v) {
+                return module_repr(i, &o.fields);
             }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
@@ -319,9 +314,99 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                     v.identity()
                 ));
             }
+            if v.opaque::<crate::library::not_implemented::NotImplemented>()
+                .is_some()
+            {
+                return Ok("NotImplemented".into());
+            }
             "<object>".into()
         }
     })
+}
+
+/// A module as CPython's `repr` names it (importlib's `_module_repr`).
+/// A module met again while its own repr is written (as its spec's
+/// loader, its loader or its file) is refused, as the recursion through
+/// `_module_repr` ends in CPython.
+fn module_repr(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exception> {
+    let id = std::ptr::from_ref(module) as usize;
+    if MODULE_REPRS.with(|r| r.borrow().contains(&id)) {
+        return Err(raise(
+            i,
+            "RecursionError",
+            vec![Value::str("maximum recursion depth exceeded")],
+        ));
+    }
+    MODULE_REPRS.with(|r| r.borrow_mut().push(id));
+    let result = module_repr_once(i, module);
+    MODULE_REPRS.with(|r| r.borrow_mut().retain(|&x| x != id));
+    result
+}
+
+thread_local! {
+    /// The modules whose repr is being written, by the address of their
+    /// namespace, outermost first.
+    static MODULE_REPRS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A module named from its spec when it has one that is true, else from
+/// its attributes: by the file it was loaded from, by its loader, alone
+/// when its loader is None (as `types.ModuleType` makes it), or as built
+/// in when it has no loader (as the interpreter's own modules have none,
+/// where CPython's spec names `sys` so).
+fn module_repr_once(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exception> {
+    let (spec, name, file, loader) = {
+        let module = module.borrow();
+        (
+            module.get_str("__spec__"),
+            module.get_str("__name__"),
+            module.get_str("__file__"),
+            module.get_str("__loader__"),
+        )
+    };
+    if let Some(spec) = spec
+        && i.truth(&spec)?
+    {
+        return spec_repr(i, &spec);
+    }
+    // Each as its own repr gives it, whatever it is (a string of a
+    // class deriving from `str` among them).
+    let name = match name {
+        Some(name) => py_repr(i, &name)?,
+        None => quote("?"),
+    };
+    Ok(match (file, loader) {
+        (Some(file), _) => format!("<module {name} from {}>", py_repr(i, &file)?),
+        (_, Some(Value::None)) => format!("<module {name}>"),
+        (_, Some(loader)) => format!("<module {name} ({})>", py_repr(i, &loader)?),
+        (_, None) => format!("<module {name} (built-in)>"),
+    })
+}
+
+/// A module as CPython names it from its spec (importlib's
+/// `_module_repr_from_spec`): by its name, and where it was found or
+/// what loaded it.
+fn spec_repr(i: &mut Interpreter, spec: &Value) -> Result<String, Exception> {
+    let given = i.member(spec, "name")?;
+    let name = match &given {
+        Value::None => quote("?"),
+        named => py_repr(i, named)?,
+    };
+    let origin = i.member(spec, "origin")?;
+    if matches!(origin, Value::None) {
+        let loader = i.member(spec, "loader")?;
+        return Ok(match loader {
+            Value::None => format!("<module {name}>"),
+            loader => format!("<module {name} ({})>", py_repr(i, &loader)?),
+        });
+    }
+    let located = i.member(spec, "has_location")?;
+    if i.truth(&located)? {
+        Ok(format!("<module {name} from {}>", py_repr(i, &origin)?))
+    } else {
+        let named = py_repr(i, &given)?;
+        Ok(format!("<module {named} ({})>", py_str(i, &origin)?))
+    }
 }
 
 fn reprs(i: &mut Interpreter, items: &[Value]) -> Result<String, Exception> {
