@@ -49,6 +49,43 @@ impl Sema {
         x.is_some() && x == y
     }
 
+    /// Template arguments as written for `f`, bound to its parameters:
+    /// `None` when the name gives more than the parameters consume, as a
+    /// specialization's arguments must all be used.
+    ///
+    /// A call's viability is not applied: taking a function's address does
+    /// not call it, so its parameters need no arguments here.
+    pub(crate) fn bind_explicit(
+        &mut self,
+        f: EntityId,
+        explicit: &[Arg],
+    ) -> Option<Option<Rc<Env>>> {
+        let params: Vec<EntityId> = self.parameters_of(f)?.to_vec();
+        if params.is_empty() {
+            return None;
+        }
+        // A pack the arguments do not reach takes the rest; a template's
+        // parameters without a pack each take one argument.
+        let mut consumed = 0usize;
+        let mut has_pack = false;
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = &self.entity(*p).kind else {
+                continue;
+            };
+            if tp.pack {
+                has_pack = true;
+                break;
+            }
+            consumed += 1;
+        }
+        if !has_pack && explicit.len() > consumed {
+            return None;
+        }
+        let mut given = self.env_of(f).map(|e| (*e).clone()).unwrap_or_default();
+        self.bind(&params, explicit, &mut given);
+        Some(Some(Rc::new(given)))
+    }
+
     /// The type of function `f` with template arguments `env`.
     pub(crate) fn function_type_of(&mut self, f: EntityId, env: Option<Rc<Env>>) -> Option<TypeId> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
@@ -88,13 +125,17 @@ impl Sema {
                 return Some((f, env));
             }
         }
-        // A template's arguments as written, rather than deduced.
+        // A template's arguments as written, rather than deduced. Taking a
+        // function's address does not call it, so a candidate is not put
+        // through a call's viability: its parameters need no arguments
+        // here. Its arguments must all be consumed, though, so a name with
+        // more arguments than it has parameters is not the one meant.
         if let Some(explicit) = explicit {
             for &f in candidates {
                 if !template(self, f) {
                     continue;
                 }
-                let Some((_, _, env)) = self.viable(f, Some(explicit), &[]) else {
+                let Some(env) = self.bind_explicit(f, explicit) else {
                     continue;
                 };
                 if let Some(t) = self.function_type_of(f, env.clone())

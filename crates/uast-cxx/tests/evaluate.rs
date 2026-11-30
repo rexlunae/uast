@@ -5288,3 +5288,31 @@ int main() {
 "#;
     assert_eq!(evaluated(source), Ok(0));
 }
+
+/// A specialization's arguments are all consumed: two arguments name the
+/// two-parameter overload, not the one-parameter one with one left over.
+#[test]
+fn an_address_consumes_every_argument_of_its_specialization() {
+    let source = r#"
+struct S {
+    template <int N> static int f() { return 1; }
+    template <int N, int M> static int f() { return 2; }
+};
+int main() { int (*p)() = &S::f<1, 2>; return p(); }
+"#;
+    assert_eq!(evaluated(source), Ok(2));
+}
+
+/// Taking a function's address does not call it, so a parameter that a
+/// call would need an argument for is no reason to refuse its address.
+#[test]
+fn an_address_needs_no_argument_for_a_parameter() {
+    let source = r#"
+struct S {
+    template <class T> static int f(T) { return 1; }
+    template <class T> static int f(T, T) { return 2; }
+};
+int main() { int (*p)(int) = &S::f<int>; return p(0); }
+"#;
+    assert_eq!(evaluated(source), Ok(1));
+}
