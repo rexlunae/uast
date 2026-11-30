@@ -97,19 +97,19 @@ impl Body<'_, '_> {
         // a plain function's are its own. The arguments are bound as the
         // declaration's parameters name them, without a call's argument
         // types to deduce the rest from: the name already says which one.
+        // A parameter they do not reach still takes its default, and a
+        // default that does not substitute still leaves no specialization,
+        // as when the name is one of several and the target chooses.
         let env = match explicit {
-            Some(explicit) => {
-                let params: Vec<EntityId> =
-                    self.p.sema.parameters_of(f).unwrap_or_default().to_vec();
-                let mut env = self
-                    .p
-                    .sema
-                    .env_of(f)
-                    .map(|e| (*e).clone())
-                    .unwrap_or_default();
-                self.p.sema.bind(&params, explicit, &mut env);
-                Some(Rc::new(env))
-            }
+            Some(explicit) => match self.p.sema.bind_explicit(f, explicit) {
+                Some(env) => env,
+                None => {
+                    return Err(LowerError::at(
+                        at,
+                        "the arguments written do not name a specialization of this function",
+                    ));
+                }
+            },
             None => self.p.sema.env_of(f),
         };
         let t = self

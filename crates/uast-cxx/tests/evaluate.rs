@@ -5363,3 +5363,17 @@ int main() { int (*p)(int) = &S::f<Empty>; return p(0); }
 "#,
     );
 }
+
+/// The same default is filled when the name picks out one function, which
+/// is not the overload path: `&S::f<2>` names the only `f`, and `M` still
+/// takes its default of 7 for the body to read.
+#[test]
+fn an_address_fills_a_default_when_the_name_is_no_overload() {
+    same(
+        "sole_default",
+        r#"
+struct S { template <int N, int M = 7> static int f() { return M * N; } };
+int main() { int (*p)() = &S::f<2>; return p(); }
+"#,
+    );
+}
