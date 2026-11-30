@@ -277,17 +277,26 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else {
                 host.builtins.get_str("hash")?
             }),
-            // What the class's metaclass defines, bound to the class.
+            // What the class's metaclass defines, bound to the class as
+            // reading it from an object of the metaclass binds it: a class
+            // method to the metaclass, a static method to nothing.
             _ => match c.member(METACLASS) {
-                Some(Value::Class(meta)) => match meta.member(name) {
-                    Some(function @ Value::Function(_)) => {
-                        Some(Value::Method(Rc::new(BoundMethod {
-                            receiver: value.clone(),
-                            function,
-                        })))
-                    }
-                    other => other,
-                },
+                Some(Value::Class(meta)) => {
+                    let found = meta.member(name)?;
+                    let receiver = match &found {
+                        Value::Function(_) => Some(value.clone()),
+                        Value::Native(n) if n.binds_class => Some(Value::Class(meta.clone())),
+                        Value::Native(n) if n.binds => Some(value.clone()),
+                        _ => None,
+                    };
+                    Some(match receiver {
+                        Some(receiver) => Value::Method(Rc::new(BoundMethod {
+                            receiver,
+                            function: found,
+                        })),
+                        None => found,
+                    })
+                }
                 _ => None,
             },
         },

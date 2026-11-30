@@ -846,3 +846,88 @@ show("key % class with __getitem__", lambda: "%(a)s" % ItemsOnly)
 show("literal % class with __getitem__", lambda: "literal" % ItemsOnly)
 show("literal % list type", lambda: "literal" % list)
 show("key % enum member", lambda: "%(a)s" % Hue.RED)
+
+
+class BothHooks(metaclass=Indexing):
+    def __class_getitem__(cls, key):
+        return "generic:" + key
+
+
+class ClassIndexing(type):
+    @classmethod
+    def __getitem__(meta, key):
+        return meta.__name__ + ":" + key
+
+
+class ByClassMethod(metaclass=ClassIndexing):
+    pass
+
+
+class StaticIndexing(type):
+    @staticmethod
+    def __getitem__(key):
+        return "static:" + key
+
+
+class ByStatic(metaclass=StaticIndexing):
+    pass
+
+
+class GenericOnly:
+    def __getitem__(self, key):
+        return "instance"
+
+    def __class_getitem__(cls, key):
+        return "generic:" + key
+
+
+show("key % class with both hooks", lambda: "%(a)s" % BothHooks)
+show("class with both hooks indexed", lambda: BothHooks["a"])
+show("key % class method metaclass", lambda: "%(a)s" % ByClassMethod)
+show("class method metaclass indexed", lambda: ByClassMethod["a"])
+show("key % static method metaclass", lambda: "%(a)s" % ByStatic)
+show("static method metaclass indexed", lambda: ByStatic["a"])
+show("generic class indexed", lambda: GenericOnly["a"])
+show("generic object indexed", lambda: GenericOnly()["a"])
+show("enum class indexed", lambda: Hue["RED"])
+
+print("-- each conversion in CPython's order")
+
+import collections
+
+show("missing key, no conversion", lambda: "%(MISSING)" % Hue)
+show("missing key in a dict, no conversion", lambda: "%(MISSING)" % {})
+show("key, no conversion", lambda: "%(a)" % {"a": 1})
+show("missing key, unknown conversion", lambda: "%(b)z" % {"a": 1})
+show("key, unknown conversion", lambda: "%(a)z" % {"a": 1})
+show("key, percent", lambda: "%(a)%" % {"a": 1})
+show("missing key, percent", lambda: "%(b)%" % {"a": 1})
+show("missing key, width", lambda: "%(b)5" % {"a": 1})
+show("bytes missing key", lambda: b"%(b)" % {b"a": 1})
+show("key with a star width", lambda: "%(a)*d" % {"a": 5})
+show("star width of a dict", lambda: "%*d" % {"a": 1})
+show("second missing key", lambda: "%(a)s %(b)s" % {"a": 1})
+show("key % defaultdict", lambda: "%(a)s" % collections.defaultdict(int))
+show("bytes key % str keys", lambda: b"%(a)s" % {"a": 1})
+show("width then percent", lambda: "%5%" % ())
+show("width then percent with a value", lambda: "%5%" % 1)
+show("bytes width then percent", lambda: b"%5%" % 1)
+show("unknown conversion, no value", lambda: "%z" % ())
+show("unknown conversion", lambda: "ab%z" % 1)
+show("bytes unknown conversion", lambda: b"%z" % 1)
+show("b in text", lambda: "%b" % b"x")
+show("lengths", lambda: "%ld %hd %Lf" % (5, 6, 1.5))
+show("flag after width", lambda: "%5-d" % 5)
+show("left and zero", lambda: "%-05d" % 5)
+show("negative star width", lambda: "%*d" % (-5, 1))
+show("negative star precision", lambda: "%.*f" % (-2, 1.5))
+show("two stars, one value", lambda: "%*.*d" % (5,))
+show("star of str", lambda: "%*d" % ("x", 1))
+show("star of bool", lambda: "%*d" % (True, 1))
+show("unprintable conversion", lambda: "é%\x01" % 1)
+show("non-ASCII conversion", lambda: "%é" % 1)
+show("bytes non-ASCII conversion", lambda: b"%\xe9" % 1)
+show("lone percent", lambda: "%" % ())
+show("trailing percent after a key", lambda: "%(a)s%" % {"a": 1})
+show("dot, no conversion", lambda: "%." % 1)
+show("dot, no precision", lambda: "%.d" % 1)

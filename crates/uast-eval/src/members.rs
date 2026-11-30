@@ -666,15 +666,19 @@ impl Interpreter {
         };
         let member = match (receiver, protocol) {
             (Value::Object(object), p) if p != Protocol::ClassIndex => object.class.member(name),
-            (Value::Class(class), Protocol::ClassIndex) => match class.member(name) {
-                Some(member) => Some(member),
-                // Indexing a class the host gives members of its own, as
-                // Python's metaclasses do.
-                None => {
-                    let index = self.host().protocol_method(Protocol::Index);
-                    return self.through_host(receiver, index, arguments);
+            // Indexing a class the host gives members of its own, as
+            // Python's metaclasses do, answers first, as the type's slot
+            // does in Python; the class's own member (`__class_getitem__`)
+            // after it.
+            (Value::Class(class), Protocol::ClassIndex) => {
+                let index = self.host().protocol_method(Protocol::Index);
+                if let Some(index) = index
+                    && let Some(member) = self.host().member(receiver, index)
+                {
+                    return self.call(&member, Arguments::new(arguments)).map(Some);
                 }
-            },
+                class.member(name)
+            }
             (Value::Class(_), _) => return self.through_host(receiver, Some(name), arguments),
             // A host function that stands for a type (Python's `list`) is
             // indexed as that type is, through what the host gives it for

@@ -276,3 +276,49 @@ key % class with __getitem__ TypeError format requires a mapping
 literal % class with __getitem__ TypeError not all arguments converted during string formatting
 literal % list type TypeError not all arguments converted during string formatting
 key % enum member TypeError format requires a mapping
+key % class with both hooks 'meta:a' str
+class with both hooks indexed 'meta:a' str
+key % class method metaclass 'ClassIndexing:a' str
+class method metaclass indexed 'ClassIndexing:a' str
+key % static method metaclass 'static:a' str
+static method metaclass indexed 'static:a' str
+generic class indexed 'generic:a' str
+generic object indexed 'instance' str
+enum class indexed <Hue.RED: 1> Hue
+-- each conversion in CPython's order
+missing key, no conversion KeyError 'MISSING'
+missing key in a dict, no conversion KeyError 'MISSING'
+key, no conversion ValueError incomplete format
+missing key, unknown conversion KeyError 'b'
+key, unknown conversion ValueError unsupported format character 'z' (0x7a) at index 4
+key, percent ValueError unsupported format character '%' (0x25) at index 4
+missing key, percent KeyError 'b'
+missing key, width KeyError 'b'
+bytes missing key KeyError b'b'
+key with a star width TypeError not enough arguments for format string
+star width of a dict TypeError * wants int
+second missing key KeyError 'b'
+key % defaultdict '0' str
+bytes key % str keys KeyError b'a'
+width then percent TypeError not enough arguments for format string
+width then percent with a value ValueError unsupported format character '%' (0x25) at index 2
+bytes width then percent ValueError unsupported format character '%' (0x25) at index 2
+unknown conversion, no value TypeError not enough arguments for format string
+unknown conversion ValueError unsupported format character 'z' (0x7a) at index 3
+bytes unknown conversion ValueError unsupported format character 'z' (0x7a) at index 1
+b in text ValueError unsupported format character 'b' (0x62) at index 1
+lengths '5 6 1.500000' str
+flag after width ValueError unsupported format character '-' (0x2d) at index 2
+left and zero '5    ' str
+negative star width '1    ' str
+negative star precision '2' str
+two stars, one value TypeError not enough arguments for format string
+star of str TypeError * wants int
+star of bool '1' str
+unprintable conversion ValueError unsupported format character '?' (0x1) at index 2
+non-ASCII conversion ValueError unsupported format character '?' (0xe9) at index 1
+bytes non-ASCII conversion OverflowError character argument not in range(0x110000)
+lone percent ValueError incomplete format
+trailing percent after a key ValueError incomplete format
+dot, no conversion ValueError incomplete format
+dot, no precision '1' str
