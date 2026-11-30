@@ -1252,7 +1252,7 @@ impl Sema {
         // A function's name, for a pointer or reference to a function of
         // its type: an exact match.
         if let Type::Overloaded(candidates) = self.ty(a.0).clone() {
-            return self.resolve_overloaded(&candidates, p).map(|_| 0);
+            return self.resolve_overloaded(&candidates, None, p).map(|_| 0);
         }
         if let Type::InitList(items) = self.ty(a.0).clone() {
             let r = self.list_rank(p, &items)?;

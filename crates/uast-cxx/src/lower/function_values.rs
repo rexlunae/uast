@@ -10,7 +10,7 @@ use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 use super::body::Result;
 use super::conversions::{address_of_binding, name};
 use super::{Body, LowerError, Lvalue, Operand};
-use crate::sema::{Category, EntityId, Env, Type, TypeId};
+use crate::sema::{Arg, Category, EntityId, Env, Type, TypeId};
 
 impl Body<'_, '_> {
     /// The address of function `f` for template arguments `env`: the
@@ -49,13 +49,14 @@ impl Body<'_, '_> {
     pub(crate) fn overload_for(
         &mut self,
         candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
         target: TypeId,
         at: usize,
     ) -> Result<Option<(Expression, TypeId)>> {
         let Some(want) = self.p.sema.function_target(target) else {
             return Ok(None);
         };
-        let Some((f, env)) = self.p.sema.resolve_overloaded(candidates, target) else {
+        let Some((f, env)) = self.p.sema.resolve_overloaded(candidates, explicit, target) else {
             return Err(LowerError::at(
                 at,
                 "no function of this name has the type of the pointer or reference it initializes",
@@ -68,9 +69,14 @@ impl Body<'_, '_> {
 
     /// The address of the one function an operand names, with no target
     /// to choose among several: `&f`, or `f` as a value.
+    ///
+    /// A template named with its arguments as written, as
+    /// `&T::MpVarint<false>` is, is that specialization: its arguments
+    /// are not left to be deduced, so its address is taken as it stands.
     pub(crate) fn sole_function(
         &mut self,
         candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
         at: usize,
     ) -> Result<(Expression, TypeId)> {
         let [f] = candidates else {
@@ -79,18 +85,37 @@ impl Body<'_, '_> {
                 "the address of an overloaded function without a type to choose by",
             ));
         };
-        if self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty()) {
+        let is_template = self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty());
+        if is_template && explicit.is_none() {
             return Err(self.unsupported(
                 at,
                 "the address of a function template without a type to deduce it by",
             ));
         }
         let f = *f;
-        let env = self.p.sema.env_of(f);
+        // A specialization's arguments as written build its environment;
+        // a plain function's are its own. The arguments are bound as the
+        // declaration's parameters name them, without a call's argument
+        // types to deduce the rest from: the name already says which one.
+        // A parameter they do not reach still takes its default, and a
+        // default that does not substitute still leaves no specialization,
+        // as when the name is one of several and the target chooses.
+        let env = match explicit {
+            Some(explicit) => match self.p.sema.bind_explicit(f, explicit) {
+                Some(env) => env,
+                None => {
+                    return Err(LowerError::at(
+                        at,
+                        "the arguments written do not name a specialization of this function",
+                    ));
+                }
+            },
+            None => self.p.sema.env_of(f),
+        };
         let t = self
             .p
             .sema
-            .function_type(f)
+            .function_type_of(f, env.clone())
             .ok_or_else(|| LowerError::at(at, "a function without a function type"))?;
         let address = self.function_address(f, env, at)?;
         let pointer = self.p.sema.intern(Type::Pointer(t));
