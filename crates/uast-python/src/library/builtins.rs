@@ -1251,11 +1251,27 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let (map, all) = match &module {
                 Value::Map(map) => (map.clone(), map.borrow().get_str("__all__")),
                 Value::Object(object) => {
-                    let all = match i.member(&module, "__all__") {
-                        Ok(all) => Some(all),
-                        Err(e) if is_attribute_error(i, &e) => None,
-                        Err(e) => return Err(e),
-                    };
+                    let mut all = module_all(i, &module)?;
+                    // A package's `__all__` may list submodules not
+                    // imported yet. CPython's star import imports them all
+                    // first, then reads the names from the package as it
+                    // then is, `__all__` among them.
+                    let package = object.fields.borrow().get_str("__path__").is_some();
+                    if let Some(listed) = &all
+                        && package
+                    {
+                        for name in i.elements(listed)? {
+                            let n = text(i, &name)?;
+                            match i.member(&module, &n) {
+                                Ok(_) => {}
+                                Err(e) if is_attribute_error(i, &e) => {
+                                    package_child(i, &object.fields, &n)?;
+                                }
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        all = module_all(i, &module)?;
+                    }
                     (object.fields.clone(), all)
                 }
                 _ => return Ok(module),
@@ -1265,19 +1281,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 for name in i.elements(&all)? {
                     let n = text(i, &name)?;
                     let value = match &module {
-                        Value::Object(_) => match i.member(&module, &n) {
-                            Ok(v) => v,
-                            // A package's `__all__` may list a submodule
-                            // not imported yet, which a star import
-                            // imports, as CPython's does.
-                            Err(e) if is_attribute_error(i, &e) => {
-                                match package_child(i, &map, &n)? {
-                                    Some(child) => child,
-                                    None => return Err(e),
-                                }
-                            }
-                            Err(e) => return Err(e),
-                        },
+                        Value::Object(_) => i.member(&module, &n)?,
                         _ => match map.borrow().get_str(&n) {
                             Some(v) => v,
                             None => continue,
@@ -1392,6 +1396,16 @@ fn no_module(failed: &Exception, name: &str) -> bool {
     };
     failed.kind == Some(ErrorKind::Import)
         && matches!(object.fields.borrow().get_str("name"), Some(Value::Str(n)) if &*n == name)
+}
+
+/// The `__all__` attribute of the module `module`, read as an attribute
+/// (its own `__getattr__` may give it): `None` when it has none.
+fn module_all(i: &mut Interpreter, module: &Value) -> Result<Option<Value>, Exception> {
+    match i.member(module, "__all__") {
+        Ok(all) => Ok(Some(all)),
+        Err(e) if is_attribute_error(i, &e) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The submodule `child` of the package whose namespace is `namespace`,
@@ -2364,13 +2378,31 @@ fn init_subclass(
 /// member of the package it is in, as Python does; gives the module.
 pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     let parts: Vec<&str> = dotted.split('.').collect();
-    let mut module = i.import(parts[0])?;
+    let mut module = imported(i, parts[0])?;
     for at in 1..parts.len() {
-        let child = i.import(&parts[..=at].join("."))?;
+        let child = imported(i, &parts[..=at].join("."))?;
         i.set_member(&module, parts[at], child.clone())?;
         module = child;
     }
     Ok(module)
+}
+
+/// The module `name`, imported. `None` in `sys.modules` under its name
+/// halts the import, as in CPython: a ModuleNotFoundError naming it.
+fn imported(i: &mut Interpreter, name: &str) -> Outcome {
+    let module = i.import(name)?;
+    if !matches!(module, Value::None) {
+        return Ok(module);
+    }
+    let message = format!("import of {name} halted; None in sys.modules");
+    let e = raise(i, "ModuleNotFoundError", vec![Value::str(message)]);
+    if let Value::Object(object) = &e.value {
+        object
+            .fields
+            .borrow_mut()
+            .insert_str("name", Value::str(name));
+    }
+    Err(e)
 }
 
 /// `$unpack(value, count, starred)`: the elements of `value` as a list, for

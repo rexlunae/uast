@@ -710,20 +710,42 @@ fn importing_a_missing_name_is_an_import_error() {
 
 #[test]
 fn a_star_import_imports_the_submodules_all_lists() {
-    // As CPython's: a package's `__all__` may list a submodule not imported
-    // yet, which `from package import *` imports; a listed name that is
-    // neither an attribute nor a submodule is an AttributeError.
+    // As CPython's: a package's `__all__` may list submodules not imported
+    // yet, which `from package import *` imports before it reads any name,
+    // so a later submodule may set an earlier name. A listed name that is
+    // neither an attribute nor a submodule is an AttributeError, and `None`
+    // in `sys.modules` for a listed submodule halts the import.
     let root = directory("star-submodules");
-    std::fs::create_dir_all(root.join("pkg")).unwrap();
-    std::fs::create_dir_all(root.join("bad")).unwrap();
-    std::fs::write(root.join("pkg/__init__.py"), "__all__ = ['tools']\n").unwrap();
-    std::fs::write(root.join("pkg/tools.py"), "X = 1\n").unwrap();
-    std::fs::write(root.join("bad/__init__.py"), "__all__ = ['absent']\n").unwrap();
-    std::fs::write(
-        root.join("main.py"),
-        "from pkg import *\nprint(tools.X)\ntry:\n    from bad import *\nexcept AttributeError as e:\n    print(type(e).__name__, e)\n",
-    )
-    .unwrap();
+    for package in ["pkg", "bad", "late", "held"] {
+        std::fs::create_dir_all(root.join(package)).unwrap();
+    }
+    let files = [
+        ("pkg/__init__.py", "__all__ = ['tools']\n"),
+        ("pkg/tools.py", "X = 1\n"),
+        ("bad/__init__.py", "__all__ = ['absent']\n"),
+        (
+            "late/__init__.py",
+            "__all__ = ['settings', 'defaults']\nsettings = 'before'\n",
+        ),
+        ("late/defaults.py", "import late\nlate.settings = 'ready'\n"),
+        ("held/__init__.py", "__all__ = ['gone']\n"),
+        (
+            "main.py",
+            "import sys\n\
+             from pkg import *\n\
+             print(tools.X)\n\
+             try:\n    from bad import *\n\
+             except AttributeError as e:\n    print(type(e).__name__, e)\n\
+             from late import *\n\
+             print(settings, defaults.__name__)\n\
+             sys.modules['held.gone'] = None\n\
+             try:\n    from held import *\n\
+             except ImportError as e:\n    print(type(e).__name__, e, e.name)\n",
+        ),
+    ];
+    for (path, text) in files {
+        std::fs::write(root.join(path), text).unwrap();
+    }
     let run = ScriptRun::of(
         &root.join("main.py").to_string_lossy(),
         &[],
@@ -734,7 +756,10 @@ fn a_star_import_imports_the_submodules_all_lists() {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "1\nAttributeError module 'bad' has no attribute 'absent'\n"
+        "1\n\
+         AttributeError module 'bad' has no attribute 'absent'\n\
+         ready late.defaults\n\
+         ModuleNotFoundError import of held.gone halted; None in sys.modules held.gone\n"
     );
 }
 
