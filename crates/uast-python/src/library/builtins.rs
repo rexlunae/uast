@@ -2630,6 +2630,8 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
             return value_type(i, Kind::Builtin);
         }
         Value::Method(_) => return value_type(i, Kind::Method),
+        // What `staticmethod(f)` or `classmethod(f)` made is of that type.
+        Value::Native(n) if decorator_made(n) => &n.name,
         Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, Kind::Builtin),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
@@ -2785,6 +2787,12 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
 /// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
 /// so that a native function that merely has that name is neither.
 pub(crate) const DESCRIPTOR: &str = "$descriptor";
+
+/// Whether `n` is what `staticmethod(f)` or `classmethod(f)` made,
+/// which [`descriptor`] marks with the name of its kind.
+fn decorator_made(n: &uast_eval::Native) -> bool {
+    matches!(n.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+}
 
 fn descriptor(made: Value, kind: &str) -> Value {
     if let Value::Native(n) = &made {

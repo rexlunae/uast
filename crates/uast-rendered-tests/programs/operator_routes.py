@@ -992,3 +992,63 @@ show("descriptor metaclass indexed", lambda: DescriptorIndexed[3])
 show("descriptor metaclass indexed subclass", lambda: DescriptorChild["k"])
 show("descriptor metaclass member", lambda: DescriptorChild.label)
 show("key % descriptor metaclass", lambda: "%(a)s" % DescriptorIndexed)
+
+
+class DerivedIndexing(DescriptorIndexing):
+    pass
+
+
+class DerivedIndexed(metaclass=DerivedIndexing):
+    pass
+
+
+show("descriptor of a base metaclass indexed", lambda: DerivedIndexed[4])
+show("descriptor of a base metaclass member", lambda: DerivedIndexed.label)
+
+getters_run = []
+
+
+class ClassMethodGetter:
+    @classmethod
+    def __get__(cls, instance, owner):
+        getters_run.append("class method")
+        return lambda key: key
+
+
+class StaticGetter:
+    @staticmethod
+    def __get__(descriptor, instance, owner):
+        getters_run.append("static method")
+        return lambda key: ("static", key)
+
+
+class ClassMethodIndexing(type):
+    __getitem__ = ClassMethodGetter()
+
+
+class StaticIndexing2(type):
+    __getitem__ = StaticGetter()
+
+
+class ByClassMethodGetter(metaclass=ClassMethodIndexing):
+    pass
+
+
+class ByStaticGetter(metaclass=StaticIndexing2):
+    pass
+
+
+class HoldsGetters:
+    by_class_method = ClassMethodGetter()
+    by_static = StaticGetter()
+
+
+show("class method __get__ indexed", lambda: ByClassMethodGetter[3])
+show("key % class method __get__", lambda: "%(a)s" % ByClassMethodGetter)
+show("class method __get__ on an object", lambda: HoldsGetters().by_class_method)
+show("class method __get__ on a class", lambda: HoldsGetters.by_class_method)
+show("static method __get__ indexed", lambda: ByStaticGetter[3])
+show("static method __get__ on an object", lambda: HoldsGetters().by_static(1))
+show("getters that ran", lambda: getters_run)
+show("decorated types", lambda: (type(classmethod(len)).__name__, type(staticmethod(len)).__name__))
+show("decorated type is the type", lambda: type(classmethod(len)) is classmethod)

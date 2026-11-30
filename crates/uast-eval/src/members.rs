@@ -122,7 +122,7 @@ impl Interpreter {
             && let Some(get) = self.descriptor_member(&member, Protocol::Get)
         {
             let arguments = vec![member, value.clone(), Value::Class(class.clone())];
-            return self.call(&get, Arguments::new(arguments)).map(Some);
+            return self.call_get(&get, arguments).map(Some);
         }
         let receiver = match &member {
             Value::Function(_) => Some(value.clone()),
@@ -288,9 +288,7 @@ impl Interpreter {
                 other => self.host().receiver_type(other),
             };
             if let Some(owner) = owner {
-                return self
-                    .call(&get, Arguments::new(vec![found, receiver, owner]))
-                    .map(Some);
+                return self.call_get(&get, vec![found, receiver, owner]).map(Some);
             }
         }
         Ok(Some(found))
@@ -768,7 +766,23 @@ impl Interpreter {
             return Ok(None);
         }
         let arguments = vec![descriptor, instance, Value::Class(class)];
-        self.call(&get, Arguments::new(arguments)).map(Some)
+        self.call_get(&get, arguments).map(Some)
+    }
+
+    /// Calls `get`, the `__get__` a descriptor's class has, with the
+    /// descriptor, what it is read through and that one's type, as
+    /// Python's type slot calls it: as it is found, unbound. A host
+    /// function made to bind to a class (a class method) is only called
+    /// bound, so found as it is here it is nothing to call.
+    fn call_get(&mut self, get: &Value, arguments: Vec<Value>) -> Result<Value, Exception> {
+        if let Value::Native(native) = get
+            && native.binds_class
+        {
+            return Err(self.fault(Fault::Call {
+                callee: get.clone(),
+            }));
+        }
+        self.call(get, Arguments::new(arguments))
     }
 
     /// Calls the member `name` the host gives `receiver`, already bound to

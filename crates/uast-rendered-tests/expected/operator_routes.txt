@@ -333,3 +333,14 @@ descriptor metaclass indexed ('DescriptorIndexed', 'DescriptorIndexing', 3) tupl
 descriptor metaclass indexed subclass ('DescriptorChild', 'DescriptorIndexing', 'k') tuple
 descriptor metaclass member ('DescriptorChild', 'DescriptorIndexing') tuple
 key % descriptor metaclass "('DescriptorIndexed', 'DescriptorIndexing', 'a')" str
+descriptor of a base metaclass indexed ('DerivedIndexed', 'DerivedIndexing', 4) tuple
+descriptor of a base metaclass member ('DerivedIndexed', 'DerivedIndexing') tuple
+class method __get__ indexed TypeError 'classmethod' object is not callable
+key % class method __get__ TypeError 'classmethod' object is not callable
+class method __get__ on an object TypeError 'classmethod' object is not callable
+class method __get__ on a class TypeError 'classmethod' object is not callable
+static method __get__ indexed ('static', 3) tuple
+static method __get__ on an object ('static', 1) tuple
+getters that ran ['static method', 'static method'] list
+decorated types ('classmethod', 'staticmethod') tuple
+decorated type is the type True bool
