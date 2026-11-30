@@ -718,9 +718,10 @@ fn a_star_import_imports_the_submodules_all_lists() {
     // halts the import. A module that puts `None` there itself is `None`
     // to the import that loads it, and halts the next; a star import of it
     // is an ImportError, and a package that does so has no submodules. A
-    // module's own `__getattr__` may add to `__all__` as names are read.
+    // module's own `__getattr__` may add to `__all__` as names are read
+    // (`dyn` is no package, so only the reading of names sees it grow).
     let root = directory("star-submodules");
-    for package in ["pkg", "bad", "late", "held", "grow", "pkg/disabled", "dyn"] {
+    for package in ["pkg", "bad", "late", "held", "grow", "pkg/disabled"] {
         std::fs::create_dir_all(root.join(package)).unwrap();
     }
     let files = [
@@ -753,7 +754,7 @@ fn a_star_import_imports_the_submodules_all_lists() {
         ),
         ("pkg/disabled/child.py", "print('child ran')\n"),
         (
-            "dyn/__init__.py",
+            "dyn.py",
             "__all__ = ['a', 'b']\n\
              a = 1\n\
              def __getattr__(name):\n\
