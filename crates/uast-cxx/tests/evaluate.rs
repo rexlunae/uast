@@ -5344,3 +5344,22 @@ int main() { int (*p)() = &S::f<1>; return p(); }
 "#;
     assert_eq!(evaluated(source), Ok(7));
 }
+
+/// A default that does not substitute is not a specialization: no `f` is
+/// formed for a `T` without the `type` its default needs, though every
+/// parameter the signature names is bound. The name is the other overload's,
+/// as the compiler takes it.
+#[test]
+fn an_address_skips_a_default_that_does_not_substitute() {
+    same(
+        "failing_default",
+        r#"
+struct Empty {};
+struct S {
+    template <class T, class U = int, class = typename T::type> static int f(U) { return 1; }
+    template <class T> static int f(int) { return 2; }
+};
+int main() { int (*p)(int) = &S::f<Empty>; return p(0); }
+"#,
+    );
+}

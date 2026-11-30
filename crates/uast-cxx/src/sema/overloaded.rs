@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use super::{Arg, Category, Context, EntityId, EntityKind, Env, Sema, Type, TypeId};
+use super::{Arg, Category, Context, EntityId, EntityKind, Env, ParameterKind, Sema, Type, TypeId};
 
 impl Sema {
     /// The function type a pointer or reference of type `target`, or
@@ -108,6 +108,31 @@ impl Sema {
                 return None;
             };
             given.bindings.insert(*p, value);
+        }
+        // A default that does not substitute is no specialization at all:
+        // `template <class T, class = typename T::type> f(U = int)` gives no
+        // `f` for an `T` without a `type`, though every parameter the
+        // signature names is bound. The check is the one a call makes,
+        // before its constraint and without the call's argument counts.
+        let ctx = Context::new(f, Some(Rc::new(given.clone())));
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                continue;
+            };
+            let failed = match (&tp.ty, &tp.default_type) {
+                (Some(t), _) if tp.kind == ParameterKind::Value => {
+                    let t = self.resolve_type(t, &ctx);
+                    self.type_failed(t)
+                }
+                (_, Some(_)) => match ctx.env.as_ref().and_then(|e| e.get(*p)).cloned() {
+                    Some(a) => self.arg_failed(&a),
+                    None => false,
+                },
+                _ => false,
+            };
+            if failed {
+                return None;
+            }
         }
         // A constrained overload whose arguments do not meet its constraint
         // is not a candidate, even though taking its address calls nothing.
