@@ -322,3 +322,10 @@ lone percent ValueError incomplete format
 trailing percent after a key ValueError incomplete format
 dot, no conversion ValueError incomplete format
 dot, no precision '1' str
+property metaclass indexed 'ID' str
+key % property metaclass 'ID' str
+two lengths ValueError unsupported format character 'l' (0x6c) at index 2
+bytes two lengths ValueError unsupported format character 'l' (0x6c) at index 2
+length then s 'x' str
+bytes missing key argument b'k' bytes
+text missing key argument 'k' str

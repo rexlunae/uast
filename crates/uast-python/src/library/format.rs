@@ -665,8 +665,8 @@ fn percent_text(
             positional = vec![keyed(i, values, &key, bytes)?];
         }
         // Flags, then a width and a precision, each digits or `*` for the
-        // next value, then a length (`h`, `l` or `L`), which changes
-        // nothing.
+        // next value, then one length (`h`, `l` or `L`), which changes
+        // nothing: a second is the conversion, and unknown.
         let mut spec = String::new();
         while let Some(&flag) = chars.get(at)
             && "-+ #0".contains(flag)
@@ -706,7 +706,7 @@ fn percent_text(
                 }
             }
         }
-        while matches!(chars.get(at), Some('h' | 'l' | 'L')) {
+        if matches!(chars.get(at), Some('h' | 'l' | 'L')) {
             at += 1;
         }
         let Some(&conversion) = chars.get(at) else {

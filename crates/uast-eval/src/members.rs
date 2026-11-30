@@ -256,6 +256,14 @@ impl Interpreter {
             self.track(&found);
             return Ok(Some(found));
         }
+        self.host_member(value, name)
+    }
+
+    /// The member `name` the host gives `value`, read as reading it from
+    /// `value` reads it: what a Python class's metaclass defines runs as
+    /// an accessor or descriptor would with the class. `None` when the
+    /// host gives none.
+    fn host_member(&mut self, value: &Value, name: &str) -> Result<Option<Value>, Exception> {
         let Some(found) = self.host().member(value, name) else {
             return Ok(None);
         };
@@ -673,7 +681,7 @@ impl Interpreter {
             (Value::Class(class), Protocol::ClassIndex) => {
                 let index = self.host().protocol_method(Protocol::Index);
                 if let Some(index) = index
-                    && let Some(member) = self.host().member(receiver, index)
+                    && let Some(member) = self.host_member(receiver, index)?
                 {
                     return self.call(&member, Arguments::new(arguments)).map(Some);
                 }

@@ -931,3 +931,32 @@ show("lone percent", lambda: "%" % ())
 show("trailing percent after a key", lambda: "%(a)s%" % {"a": 1})
 show("dot, no conversion", lambda: "%." % 1)
 show("dot, no precision", lambda: "%.d" % 1)
+
+
+class PropertyIndexing(type):
+    @property
+    def __getitem__(cls):
+        return lambda key: key.upper()
+
+
+class PropertyBoth(metaclass=PropertyIndexing):
+    def __class_getitem__(cls, key):
+        return "fallback"
+
+
+show("property metaclass indexed", lambda: PropertyBoth["id"])
+show("key % property metaclass", lambda: "%(id)s" % PropertyBoth)
+show("two lengths", lambda: "%lld" % 5)
+show("bytes two lengths", lambda: b"%lld" % 5)
+show("length then s", lambda: "%ls" % "x")
+
+
+def missing_key_argument(template):
+    try:
+        template % {}
+    except KeyError as e:
+        return e.args[0]
+
+
+show("bytes missing key argument", lambda: missing_key_argument(b"%(k)s"))
+show("text missing key argument", lambda: missing_key_argument("%(k)s"))
