@@ -250,3 +250,19 @@ bytes key % dict subclass b'v' bytes
 bytes __rmod__ %b with __bytes__ b'raw' bytes
 subclass __rmod__ %s with __bytes__ b'raw' bytes
 %r of bytes with __bytes__ b"b'raw'" bytes
+key % int subclass with __getitem__ 'widgets' str
+literal % int subclass with __getitem__ 'literal' str
+%s % int subclass with __getitem__ '3' str
+key % int subclass TypeError format requires a mapping
+key % int TypeError format requires a mapping
+key % tuple TypeError format requires a mapping
+key % str TypeError format requires a mapping
+bytes key % bytearray TypeError format requires a mapping
+bytes key % bytes TypeError format requires a mapping
+bytes key % int TypeError format requires a mapping
+open key % int TypeError format requires a mapping
+open key % dict ValueError incomplete format key
+key with parentheses '1' str
+key with inner parentheses '2' str
+key with an open parenthesis ValueError incomplete format key
+bytes key with parentheses b'v' bytes

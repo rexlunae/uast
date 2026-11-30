@@ -791,3 +791,26 @@ show("%s of bytes with __bytes__", lambda: b"%s" % OwnBytes(b"raw"))
 show("bytes __rmod__ %b with __bytes__", lambda: bytes.__rmod__(OwnBytes(b"raw"), b"%b"))
 show("subclass __rmod__ %s with __bytes__", lambda: OwnBytes(b"raw").__rmod__(b"%s"))
 show("%r of bytes with __bytes__", lambda: b"%r" % OwnBytes(b"raw"))
+
+
+class Count(int):
+    def __getitem__(self, key):
+        return "widgets"
+
+
+show("key % int subclass with __getitem__", lambda: "%(label)s" % Count(3))
+show("literal % int subclass with __getitem__", lambda: "literal" % Count(3))
+show("%s % int subclass with __getitem__", lambda: "%s" % Count(3))
+show("key % int subclass", lambda: "%(x)s" % Shown(3))
+show("key % int", lambda: "%(a)s" % 5)
+show("key % tuple", lambda: "%(a)s" % (1,))
+show("key % str", lambda: "%(a)s" % "x")
+show("bytes key % bytearray", lambda: b"%(name)b" % bytearray(b"raw"))
+show("bytes key % bytes", lambda: b"%(name)b" % b"raw")
+show("bytes key % int", lambda: b"%(a)s" % 5)
+show("open key % int", lambda: "%(a" % 5)
+show("open key % dict", lambda: "%(a" % {})
+show("key with parentheses", lambda: "%((a))s" % {"(a)": 1})
+show("key with inner parentheses", lambda: "%(a(b)c)s" % {"a(b)c": 2})
+show("key with an open parenthesis", lambda: "%((a)s" % {})
+show("bytes key with parentheses", lambda: b"%((a))s" % {b"(a)": b"v"})

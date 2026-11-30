@@ -601,8 +601,9 @@ fn percent_text(
         Value::Bytes(_) => !bytes,
         Value::Map(_) | Value::List(_) => true,
         _ if bytes && crate::library::bytes_methods::is_bytearray(values) => false,
-        Value::Object(o) => o.class.member("__getitem__").is_some(),
-        _ => false,
+        // Anything else by its own class: an object of a class deriving
+        // from `int` that has a `__getitem__` of its own is a mapping.
+        _ => matches!(values, Value::Object(o) if o.class.member("__getitem__").is_some()),
     };
     // The items of a tuple, of a class deriving from `tuple` too, are the
     // values; anything else is the one value.
@@ -626,8 +627,22 @@ fn percent_text(
         }
         let mut key = None;
         if chars.get(at) == Some(&'(') {
-            let end = chars[at..].iter().position(|&c| c == ')').map(|p| p + at);
-            let Some(end) = end else {
+            // Only a mapping has keys to look up.
+            if !mapping {
+                return Err(fail(i, ErrorKind::Type, "format requires a mapping"));
+            }
+            // The key runs to the parenthesis that balances the first, so
+            // that it may hold parentheses of its own (`%((a))s`).
+            let mut depth = 0usize;
+            let end = chars[at..].iter().position(|&c| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            let Some(end) = end.map(|p| p + at) else {
                 return Err(fail(i, ErrorKind::Value, "incomplete format key"));
             };
             key = Some(chars[at + 1..end].iter().collect::<String>());
