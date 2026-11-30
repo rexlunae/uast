@@ -77,15 +77,15 @@ pub(crate) fn insert(m: &mut Map) {
 /// A container that is changed is changed where it is, so that every other
 /// name for it sees the change, and the target stays the object it was.
 fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> Outcome {
-    // A string formats, whatever the right side's class would answer.
+    if let Some(result) = i.in_place(op, left, right)? {
+        return Ok(result);
+    }
+    // A string formats, as `left % right` does (a `str` subclass whose
+    // `__imod__` declined included).
     if op == BinaryOp::Modulo
-        && !defines(left, op)
         && let Some(formatted) = crate::library::builtins::percent(i, left, right)
     {
         return formatted;
-    }
-    if let Some(result) = i.in_place(op, left, right)? {
-        return Ok(result);
     }
     // A class that has the member and declined has said that its object
     // is not changed: what is left is `left op right`.

@@ -206,14 +206,6 @@ pub trait Host: Any {
         None
     }
 
-    /// Completes the members a class of the program is made with, before
-    /// it is made: what the language gives a class for what its body
-    /// defines (Python's `__hash__ = None` for a class defining `__eq__`
-    /// and not `__hash__`). Nothing, by default.
-    fn class_members(&mut self, members: &mut crate::Map) {
-        let _ = members;
-    }
-
     /// A function the object `value` holds itself that stands for
     /// `protocol` when its class defines none, called with the protocol's
     /// arguments alone: Python's module-level `__getattr__`, which a

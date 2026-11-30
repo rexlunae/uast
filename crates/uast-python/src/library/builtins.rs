@@ -2239,7 +2239,10 @@ pub(crate) fn module_object(host: &mut PythonHost, namespace: Rc<RefCell<Map>>) 
 }
 
 /// The class a class definition makes: `class` as its body defined it,
-/// or what its metaclass (given, or its bases') makes of it.
+/// or what its metaclass (given, or its bases') makes of it. What CPython's
+/// `type.__new__` adds to a class ([`class_members`]) is added here, or by
+/// `type.__new__` when a metaclass's `__new__` calls it with the namespace
+/// as the body left it (and as the metaclass changed it).
 fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     let class = arg(i, &a, 0, "class")?;
     let Value::Class(made) = &class else {
@@ -2272,6 +2275,7 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         None => made.member("__metaclass__"),
     };
     let Some(Value::Class(meta)) = metaclass else {
+        class_members(&mut made.members.borrow_mut());
         init_subclass(i, &class, &a.keywords)?;
         return Ok(class);
     };
@@ -2302,7 +2306,9 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         result
     } else {
-        let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
+        let mut members = made.members.borrow().clone();
+        class_members(&mut members);
+        let result = class_of(&made.name, &made.bases, members);
         init_subclass(i, &result, &a.keywords)?;
         result
     };
@@ -3014,16 +3020,60 @@ fn modular_power(i: &mut Interpreter, base: &Value, exponent: &Value, modulus: &
 /// `left % right` when `left` is a template that formats: a string or
 /// bytes, or an object extending one whose class says nothing itself of
 /// `%` (Blink's web_idl `Identifier`, a `str` subclass). The template
-/// formats whatever the right side's class would answer.
+/// formats whatever the right side's class would answer, unless that class
+/// derives from the left's type and has its own `__rmod__`, which CPython
+/// asks first (`'%s' % R('x')` of a `str` subclass `R`); when that
+/// declines, the template formats.
 pub(crate) fn percent(i: &mut Interpreter, left: &Value, right: &Value) -> Option<Outcome> {
     let extended = match left {
         Value::Object(object) if object.class.member("__mod__").is_none() => i.host().unwrap(left),
         _ => None,
     };
-    match extended.as_ref().unwrap_or(left) {
+    let template = extended.as_ref().unwrap_or(left);
+    if !matches!(template, Value::Str(_) | Value::Bytes(_)) {
+        return None;
+    }
+    if derived_answers_first(i, left, template, right) {
+        match i.overloaded(BinaryOp::Modulo, left, right) {
+            Ok(Some(answer)) => return Some(Ok(answer)),
+            Ok(None) => {}
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    match template {
         Value::Str(template) => Some(crate::library::format::percent(i, template, right)),
         Value::Bytes(template) => Some(crate::library::format::percent_bytes(i, template, right)),
         _ => None,
+    }
+}
+
+/// Whether `right` is an object whose class derives from the type of
+/// `left` (whose template, as a string or bytes, is `template`) and says
+/// `%` anew from the right, so that Python asks it before `left`.
+fn derived_answers_first(
+    i: &mut Interpreter,
+    left: &Value,
+    template: &Value,
+    right: &Value,
+) -> bool {
+    let Value::Object(theirs) = right else {
+        return false;
+    };
+    let Some(reflected) = theirs.class.member("__rmod__") else {
+        return false;
+    };
+    match left {
+        Value::Object(ours) => {
+            !Rc::ptr_eq(&ours.class, &theirs.class)
+                && theirs.class.derives(&ours.class)
+                && ours
+                    .class
+                    .member("__rmod__")
+                    .is_none_or(|own| !own.same(&reflected))
+        }
+        _ => i.host().unwrap(right).is_some_and(|value| {
+            std::mem::discriminant(&value) == std::mem::discriminant(template)
+        }),
     }
 }
 
@@ -3031,10 +3081,8 @@ pub(crate) fn percent(i: &mut Interpreter, left: &Value, right: &Value) -> Optio
 /// is or extends, as a plain number (`+True` is 1, and `+I(2)` of an int
 /// subclass the int 2). Anything else is refused, named as it is.
 fn positive(i: &mut Interpreter, v: Value) -> Outcome {
-    if let Value::Object(object) = &v
-        && let Some(pos) = object.class.member("__pos__")
-    {
-        return i.call(&pos, Arguments::new(vec![v.clone()]));
+    if let Some(pos) = i.special_member(&v, "__pos__")? {
+        return i.call(&pos, Arguments::new(vec![]));
     }
     let number = match &v {
         Value::Object(_) => i.host().unwrap(&v),

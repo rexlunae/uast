@@ -676,10 +676,6 @@ impl Host for PythonHost {
 
     /// A module's own `__getattr__`, asked for what it does not hold
     /// (PEP 562), as CPython's `module.__getattribute__` asks it.
-    fn class_members(&mut self, members: &mut uast_eval::Map) {
-        crate::library::builtins::class_members(members);
-    }
-
     fn own_protocol(&mut self, value: &Value, protocol: Protocol) -> Option<Value> {
         let Value::Object(object) = value else {
             return None;

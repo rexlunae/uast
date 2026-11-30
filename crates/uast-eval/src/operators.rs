@@ -139,15 +139,18 @@ impl Interpreter {
         self.inherited_side(op, left, own_left.as_ref(), &own_right, false) == Inherited::Takes
     }
 
-    /// Whether `value` is an object whose class gives its hash.
-    fn hashed_by_class(&mut self, value: &Value) -> bool {
+    /// Whether `value` is an object whose class gives its hash, or says it
+    /// has none (Python's `__hash__ = None`, which an int subclass defining
+    /// `__eq__` has), so that a keyed container looks it up as itself:
+    /// by its own hash, or refusing it as no key.
+    fn keyed_by_class(&mut self, value: &Value) -> bool {
         let Value::Object(object) = value else {
             return false;
         };
         self.host()
             .protocol_method(crate::Protocol::Hash)
             .and_then(|protocol| object.class.member(protocol))
-            .is_some_and(|hash| matches!(hash, Value::Function(_)))
+            .is_some_and(|hash| matches!(hash, Value::Function(_) | Value::None))
     }
 
     /// `left op right` without asking the operands' classes, for a caller
@@ -163,18 +166,19 @@ impl Interpreter {
         if !matches!(op, B::Is | B::IsNot) {
             // An element is kept as the object it is for membership in a
             // sequence (where it is itself first, then what it equals) and,
-            // when its class hashes it, in a keyed container, a subclass's
-            // included (a list subclass with a `__hash__`, as a key). In a
-            // string or bytes it is the value it extends.
+            // when its class hashes it or says it has no hash, in a keyed
+            // container, a subclass's included (a list subclass with a
+            // `__hash__`, as a key; an int subclass with `__eq__` alone, as
+            // no key). In a string or bytes it is the value it extends.
             let inner_left = if matches!(op, B::In | B::NotIn) {
                 let container = self.host().unwrap(right).unwrap_or_else(|| right.clone());
                 let keep = match &container {
                     Value::List(_) | Value::Tuple(_) => true,
-                    Value::Map(_) => self.hashed_by_class(left),
+                    Value::Map(_) => self.keyed_by_class(left),
                     // A set, but not an iterator or other host value
                     // without keys.
                     Value::Opaque(_) => {
-                        self.host().key_map(&container).is_some() && self.hashed_by_class(left)
+                        self.host().key_map(&container).is_some() && self.keyed_by_class(left)
                     }
                     _ => false,
                 };

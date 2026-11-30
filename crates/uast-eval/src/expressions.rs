@@ -336,7 +336,7 @@ impl Interpreter {
         members: &Value,
         constructor: &str,
     ) -> Result<Value, Exception> {
-        let mut members = match members {
+        let members = match members {
             Value::Map(map) => map.borrow().clone(),
             other => {
                 return Err(self.error(
@@ -345,7 +345,6 @@ impl Interpreter {
                 ));
             }
         };
-        self.host().class_members(&mut members);
         let class = Class {
             name: Rc::from(name),
             bases,
@@ -586,11 +585,13 @@ impl Interpreter {
         if op == UnaryOp::Not {
             return Ok(Value::Bool(!self.truth(operand)?));
         }
-        if let Value::Object(object) = operand
-            && let Some(name) = self.host().unary_method(op)
-            && let Some(member) = object.class.member(name)
+        // The member of the object's class, bound as reading it from the
+        // object binds it (a static method is given nothing, a class
+        // method the class).
+        if let Some(name) = self.host().unary_method(op)
+            && let Some(member) = self.special_member(operand, name)?
         {
-            return self.call(&member, crate::Arguments::new(vec![operand.clone()]));
+            return self.call(&member, crate::Arguments::new(vec![]));
         }
         // An object extending a number with no member of its own for `op`
         // is that number to it, as the result is (`-I(2)` of an int

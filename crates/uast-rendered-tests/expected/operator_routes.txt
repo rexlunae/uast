@@ -109,3 +109,44 @@ neg plain TypeError bad operand type for unary -: 'Plain'
 operator pos 3 int
 operator neg -3 int
 operator pos plain TypeError bad operand type for unary +: 'Plain'
+-- float bitwise, keys views, metaclasses, keyed membership, bound unary methods, %
+float and ('rand', 2.5) tuple
+float xor ('rxor', 2.5) tuple
+float lshift ('rlshift', 2.5) tuple
+int and ('rand', 6) tuple
+float and int TypeError unsupported operand type(s) for &: 'float' and 'int'
+view and ['x'] list
+view or ['x', 'y', 'z'] list
+view sub ['y'] list
+view xor ['y', 'z'] list
+view on the right and ['x'] list
+view on the right sub ['z'] list
+view and list ['y'] list
+namespace has __hash__ False
+namespace has __hash__ True
+metaclass popped __eq__ 'int' str
+metaclass popped __hash__ False bool
+metaclass kept __hash__ TypeError unhashable type: 'Kept'
+metaclass left __eq__ TypeError unhashable type: 'Watched'
+metaclass left __hash__ None NoneType
+eq int in set TypeError unhashable type: 'EqInt'
+eq int in dict TypeError unhashable type: 'EqInt'
+eq int not in frozenset TypeError unhashable type: 'EqInt'
+eq int in keys TypeError unhashable type: 'EqInt'
+eq int in list True bool
+eq int get TypeError unhashable type: 'EqInt'
+eq int item TypeError unhashable type: 'EqInt'
+eq int set TypeError unhashable type: 'EqInt'
+list subclass in set TypeError unhashable type: 'HashlessList'
+list subclass in dict TypeError unhashable type: 'HashlessList'
+static pos 'static pos' str
+class pos ('class pos', 'ClassPos') tuple
+static neg 'static neg' str
+class invert ('class invert', 'Bound') tuple
+str % subclass ('rmod', '%s!') tuple
+bytes % str subclass TypeError %b requires a bytes-like object, or an object that implements __bytes__, not 'RightMod'
+str % declining subclass 'x!' str
+subclass % its subclass ('template rmod', '%s!') tuple
+subclass % other subclass 'x!' str
+%= declined ('x!', 'str') tuple
+%= subclass on the right ('rmod', '%s!') tuple

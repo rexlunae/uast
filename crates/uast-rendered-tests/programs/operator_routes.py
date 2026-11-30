@@ -4,8 +4,10 @@
 # that declines `__add__` has given up its base's `+`; an int's operators
 # take no float, and a float's take an int; a sequence concatenates from
 # the left only. Also `!=` asking `__eq__` only of a side with no `__ne__`,
-# a class defining `__eq__` without `__hash__` having no hash, and unary
-# operators of int and float subclasses and through `__pos__`.
+# a class defining `__eq__` without `__hash__` having no hash (as a key,
+# and once a metaclass has had its namespace), unary operators of int and
+# float subclasses and through `__pos__`, and `%` asking a `str` subclass
+# on the right first.
 
 
 def show(label, f):
@@ -348,3 +350,170 @@ import operator
 show("operator pos", lambda: operator.pos(Number(3)))
 show("operator neg", lambda: operator.neg(Number(3)))
 show("operator pos plain", lambda: operator.pos(Plain()))
+
+
+print("-- float bitwise, keys views, metaclasses, keyed membership, bound unary methods, %")
+
+
+class Bits(int):
+    def __rand__(self, other):
+        return ("rand", other)
+
+    def __rlshift__(self, other):
+        return ("rlshift", other)
+
+    def __rxor__(self, other):
+        return ("rxor", other)
+
+
+show("float and", lambda: 2.5 & Bits(2))
+show("float xor", lambda: 2.5 ^ Bits(2))
+show("float lshift", lambda: 2.5 << Bits(2))
+show("int and", lambda: 6 & Bits(2))
+show("float and int", lambda: 2.5 & 2)
+
+
+class Keys(list):
+    pass
+
+
+view = {"x": 1, "y": 2}
+show("view and", lambda: sorted(view.keys() & Keys(["x"])))
+show("view or", lambda: sorted(view.keys() | Keys(["z"])))
+show("view sub", lambda: sorted(view.keys() - Keys(["x"])))
+show("view xor", lambda: sorted(view.keys() ^ Keys(["x", "z"])))
+show("view on the right and", lambda: sorted(Keys(["x"]) & view.keys()))
+show("view on the right sub", lambda: sorted(Keys(["x", "z"]) - view.keys()))
+show("view and list", lambda: sorted(view.keys() & ["y"]))
+
+
+class PopEq(type):
+    def __new__(mcls, name, bases, ns):
+        print("namespace has __hash__", "__hash__" in ns)
+        ns.pop("__eq__", None)
+        return super().__new__(mcls, name, bases, ns)
+
+
+class Popped(metaclass=PopEq):
+    def __eq__(self, other):
+        return True
+
+
+class Kept(metaclass=PopEq):
+    def __eq__(self, other):
+        return True
+
+    __hash__ = None
+
+
+class Unchanged(type):
+    def __new__(mcls, name, bases, ns):
+        return super().__new__(mcls, name, bases, ns)
+
+
+class Watched(metaclass=Unchanged):
+    def __eq__(self, other):
+        return True
+
+
+show("metaclass popped __eq__", lambda: type(hash(Popped())).__name__)
+show("metaclass popped __hash__", lambda: Popped.__hash__ is None)
+show("metaclass kept __hash__", lambda: hash(Kept()))
+show("metaclass left __eq__", lambda: hash(Watched()))
+show("metaclass left __hash__", lambda: Watched.__hash__)
+
+
+class EqInt(int):
+    def __eq__(self, other):
+        return int(self) == other
+
+
+class HashlessList(list):
+    pass
+
+
+show("eq int in set", lambda: EqInt(1) in {1})
+show("eq int in dict", lambda: EqInt(1) in {1: "a"})
+show("eq int not in frozenset", lambda: EqInt(1) not in frozenset({1}))
+show("eq int in keys", lambda: EqInt(1) in {1: 2}.keys())
+show("eq int in list", lambda: EqInt(1) in [1])
+show("eq int get", lambda: {1: "a"}.get(EqInt(1)))
+show("eq int item", lambda: {1: "a"}[EqInt(1)])
+show("eq int set", lambda: {EqInt(1)})
+show("list subclass in set", lambda: HashlessList([1]) in {1})
+show("list subclass in dict", lambda: HashlessList([1]) in {1: 2})
+
+
+class StaticPos:
+    @staticmethod
+    def __pos__():
+        return "static pos"
+
+
+class ClassPos:
+    @classmethod
+    def __pos__(cls):
+        return ("class pos", cls.__name__)
+
+
+class Bound:
+    @staticmethod
+    def __neg__():
+        return "static neg"
+
+    @classmethod
+    def __invert__(cls):
+        return ("class invert", cls.__name__)
+
+
+show("static pos", lambda: +StaticPos())
+show("class pos", lambda: +ClassPos())
+show("static neg", lambda: -Bound())
+show("class invert", lambda: ~Bound())
+
+
+class RightMod(str):
+    def __rmod__(self, other):
+        return ("rmod", other)
+
+
+class DeclinesMod(str):
+    def __rmod__(self, other):
+        return NotImplemented
+
+
+class ImodDeclines(str):
+    def __imod__(self, other):
+        return NotImplemented
+
+
+class Template(str):
+    pass
+
+
+class RightTemplate(Template):
+    def __rmod__(self, other):
+        return ("template rmod", str(other))
+
+
+show("str % subclass", lambda: "%s!" % RightMod("x"))
+show("bytes % str subclass", lambda: b"%s!" % RightMod("x"))
+show("str % declining subclass", lambda: "%s!" % DeclinesMod("x"))
+show("subclass % its subclass", lambda: Template("%s!") % RightTemplate("x"))
+show("subclass % other subclass", lambda: Template("%s!") % RightMod("x"))
+
+
+def imod_declines():
+    s = ImodDeclines("%s!")
+    s %= "x"
+    return s, type(s).__name__
+
+
+def imod_right():
+    s = "%s!"
+    s %= RightMod("x")
+    return s
+
+
+show("%= declined", imod_declines)
+show("%= subclass on the right", imod_right)
