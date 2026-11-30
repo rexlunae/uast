@@ -2034,6 +2034,19 @@ pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     }
 }
 
+/// Whether `value` is an object of a class deriving from ModuleType,
+/// which derives from the class the host gives in its place (see
+/// `base`): a module, as CPython has it.
+pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
+    let Value::Object(object) = value else {
+        return false;
+    };
+    match plain_class(i, "module") {
+        Value::Class(module) => object.class.derives(&module),
+        _ => false,
+    }
+}
+
 /// A class of the host's own with no members, made once, standing for one
 /// of Python's types that is not a class here.
 pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {

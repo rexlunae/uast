@@ -136,10 +136,6 @@ impl PickleLowering {
                 }
                 Ok(v)
             }
-            // A module is no dict, and CPython pickles none.
-            Value::Map(map) if map.borrow().is_namespace() => {
-                Err(fail(i, ErrorKind::Type, "cannot pickle 'module' object"))
-            }
             Value::Map(map) => {
                 let v = self.object(identity, PickleNode::Dict);
                 let entries: Vec<(Value, Value)> = map
@@ -211,6 +207,18 @@ impl PickleLowering {
         if self.protocol >= 2
             && let Some(class) = plain_object(value)
         {
+            // An object of a class deriving from ModuleType, with no
+            // reduction of its own, `object.__reduce_ex__` refuses.
+            if let Value::Object(object) = value
+                && crate::library::builtins::is_module_object(i, value)
+            {
+                let kind = crate::library::type_name::of_class(&object.class);
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("cannot pickle '{kind}' object"),
+                ));
+            }
             return self.plain(i, identity, value, class);
         }
         let reduction = self.hooks.reduction.clone();

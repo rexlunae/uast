@@ -656,8 +656,10 @@ pub(crate) fn module_fields(
         taken[at] = Some(value.clone());
     }
     let [name, doc] = taken;
+    // A string of a class deriving from `str` is kept as it was given.
     let name = match name {
         Some(name @ Value::Str(_)) => name,
+        Some(name) if matches!(i.host().unwrap(&name), Some(Value::Str(_))) => name,
         Some(other) => {
             let kind = crate::library::sys_module::class_name(i, &other);
             return refuse(

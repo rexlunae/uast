@@ -53,6 +53,7 @@ replace (namespace(a=1, b=5), namespace(a=1, c=3))
 replace keeps (Named(a=1), Named(a=0), True)
 replace positional TypeError __replace__() takes no positional arguments
 named tuple replace (P(x=1, y=5), P(x=0, y=2))
+derived named tuple replace (DerivedP(x=1, y=5), 'DerivedP', DerivedP(x=3, y=2))
 named tuple replace refused TypeError Got unexpected field names: ['z']
 replace unsupported TypeError replace() does not support int objects
 replace nothing TypeError replace() missing 1 required positional argument: 'obj'
@@ -70,12 +71,21 @@ module int name TypeError module() argument 'name' must be str, not int
 module three TypeError module() takes at most 2 arguments (3 given)
 module unknown TypeError module() got an unexpected keyword argument 'x'
 module twice TypeError argument for module() given by name ('name') and position (1)
-module pickle TypeError cannot pickle 'module' object
-sys pickle TypeError cannot pickle 'module' object
-module copy TypeError cannot pickle 'module' object
-module deepcopy TypeError cannot pickle 'module' object
+module dict pickle 8080
+module dict deepcopy 8080
+module str subclass name ("<module 'named'>", True)
+module from spec ("<module 'withorigin' (/x/y.py)>", "<module 'fromspec'>")
 module subclass ("<module 'sub'>", 'hi sub', True, True)
 module subclass fields [('__name__', 'sub'), ('__doc__', None), ('__package__', None), ('__loader__', None), ('__spec__', None)]
+module subclass pickle 0 TypeError module() argument 'name' must be str, not Module
+module subclass pickle 1 TypeError module() argument 'name' must be str, not Module
+module subclass pickle 2 TypeError cannot pickle 'Module' object
+module subclass pickle 3 TypeError cannot pickle 'Module' object
+module subclass pickle 4 TypeError cannot pickle 'Module' object
+module subclass pickle 5 TypeError cannot pickle 'Module' object
+module subclass copy TypeError cannot pickle 'Module' object
+module subclass deepcopy TypeError cannot pickle 'Module' object
+module subclass hooks ('copied', 'deep', "<module 'again'>")
 module kinds (True, True, False, False)
 builtin modules ('builtins', 'builtins', 'builtins', 'builtins', 'module', "<class 'module'>")
 len iterable TypeError object of type 'Iterable' has no len()
@@ -87,4 +97,4 @@ dict short pair ValueError dictionary update sequence element #0 has length 1; 2
 update int pair TypeError cannot convert dictionary update sequence element #1 to a sequence
 update long pair ValueError dictionary update sequence element #1 has length 1; 2 is required
 not implemented (NotImplemented, 'NotImplemented', [NotImplemented])
-not implemented type ('NotImplementedType', True, True)
+not implemented type ('NotImplementedType', True, True, True)

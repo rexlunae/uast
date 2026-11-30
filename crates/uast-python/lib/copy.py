@@ -36,6 +36,15 @@ def _registered(x, cls):
     return reductor(x)
 
 
+def _refuse_module(x):
+    """Refuses an object of a class deriving from ModuleType, which
+    `object.__reduce_ex__` cannot reduce, once no hook of its own was
+    found. A module itself is its dict here (its `__dict__` and
+    `globals()` are the same map), and is copied as one."""
+    if type(x) is not dict and isinstance(x, _ModuleType):
+        raise TypeError("cannot pickle %r object" % type(x).__name__)
+
+
 def _new_like(x):
     """An object of x's class with x's attributes, made without __init__."""
     cls = type(x)
@@ -46,6 +55,7 @@ def _new_like(x):
         if isinstance(rv, str):
             return x
         return _reconstruct(x, None, *rv)
+    _refuse_module(x)
     y = object.__new__(cls)
     state = x.__getstate__() if hasattr(cls, "__getstate__") else getattr(x, "__dict__", None)
     if state:
@@ -61,9 +71,6 @@ def copy(x):
     # A class is itself, whatever its metaclass.
     if cls in _immutable or isinstance(x, type):
         return x
-    # A module reduces as `object` reduces what it cannot pickle.
-    if isinstance(x, _ModuleType):
-        raise TypeError("cannot pickle 'module' object")
     if cls is list:
         return list(x)
     if cls is dict:
@@ -98,8 +105,6 @@ def deepcopy(x, memo=None, _nil=[]):
     cls = type(x)
     if cls in _deep_atomic or isinstance(x, type):
         return x
-    if isinstance(x, _ModuleType):
-        raise TypeError("cannot pickle 'module' object")
     if hasattr(cls, "__deepcopy__"):
         y = x.__deepcopy__(memo)
     elif cls is list:
@@ -137,6 +142,7 @@ def deepcopy(x, memo=None, _nil=[]):
             return x
         y = _reconstruct(x, memo, *rv)
     else:
+        _refuse_module(x)
         y = object.__new__(cls)
         memo[d] = y
         state = x.__getstate__() if hasattr(cls, "__getstate__") else getattr(x, "__dict__", None)

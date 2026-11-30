@@ -62,6 +62,7 @@ def _namedtuple_base(typename, fields, field_defaults):
         "__new__": __new__,
         "_make": classmethod(_make),
         "_replace": _replace,
+        "__replace__": _replace,
         "__repr__": __repr__,
         "_asdict": _asdict,
         "__getnewargs__": __getnewargs__,

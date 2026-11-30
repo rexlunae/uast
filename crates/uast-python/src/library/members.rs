@@ -57,6 +57,14 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
                 return host.kind(Kind::Generator);
             }
+            // `NotImplemented`'s, as type() gives it.
+            Value::Opaque(_)
+                if value
+                    .opaque::<crate::library::not_implemented::NotImplemented>()
+                    .is_some() =>
+            {
+                return host.kind(Kind::NotImplementedType);
+            }
             // A function's, a method's and a built-in's, as type() gives
             // them: a built-in bound to an object is a built-in.
             Value::Function(_) => return host.kind(Kind::Function),

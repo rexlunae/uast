@@ -4,7 +4,7 @@ that `types.ModuleType` makes and classes deriving from it, and what the
 comparison with CPython found beside them: `len()` of an object with no
 `__len__`, the refusals of `dict()` given pairs, `NotImplemented`, and
 `copy.replace`."""
-import collections, copy, pickle, sys, types
+import collections, copy, importlib.machinery, importlib.util, pickle, sys, types
 
 def say(label, f):
     try:
@@ -104,7 +104,12 @@ say("replace", lambda: (SN(a=1, b=2).__replace__(b=5), copy.replace(SN(a=1), c=3
 say("replace keeps", lambda: (lambda o, r: (o, r, type(r) is Named))(*(lambda o: (o, copy.replace(o, a=0)))(Named(a=1))))
 say("replace positional", lambda: SN().__replace__(1))
 P = collections.namedtuple("P", "x y")
+
+class DerivedP(P):
+    pass
+
 say("named tuple replace", lambda: (copy.replace(P(1, 2), y=5), P(1, 2).__replace__(x=0)))
+say("derived named tuple replace", lambda: (lambda r: (r, type(r).__name__, DerivedP(1, 2).__replace__(x=3)))(copy.replace(DerivedP(1, 2), y=5)))
 say("named tuple replace refused", lambda: copy.replace(P(1, 2), z=1))
 say("replace unsupported", lambda: copy.replace(1))
 say("replace nothing", lambda: copy.replace())
@@ -127,10 +132,18 @@ say("module int name", lambda: types.ModuleType(1))
 say("module three", lambda: types.ModuleType("a", "b", "c"))
 say("module unknown", lambda: types.ModuleType("a", x=1))
 say("module twice", lambda: types.ModuleType("a", name="b"))
-say("module pickle", lambda: pickle.dumps(m))
-say("sys pickle", lambda: pickle.dumps(sys))
-say("module copy", lambda: copy.copy(m))
-say("module deepcopy", lambda: copy.deepcopy([m]))
+m.port = 8080
+say("module dict pickle", lambda: pickle.loads(pickle.dumps(vars(m)))["port"])
+say("module dict deepcopy", lambda: copy.deepcopy(m.__dict__)["port"])
+del m.port
+
+class Name(str):
+    pass
+
+name = Name("named")
+say("module str subclass name", lambda: (lambda made: (repr(made), made.__name__ is name))(types.ModuleType(name)))
+spec = importlib.machinery.ModuleSpec("withorigin", None, origin="/x/y.py")
+say("module from spec", lambda: (repr(importlib.util.module_from_spec(spec)), repr(importlib.util.module_from_spec(importlib.util.spec_from_loader("fromspec", loader=None)))))
 
 class Module(types.ModuleType):
     def hello(self):
@@ -139,6 +152,22 @@ class Module(types.ModuleType):
 mm = Module("sub")
 say("module subclass", lambda: (repr(mm), mm.hello(), isinstance(mm, types.ModuleType), issubclass(Module, types.ModuleType)))
 say("module subclass fields", lambda: list(vars(mm).items()))
+for proto in range(6):
+    say("module subclass pickle %d" % proto, lambda: pickle.dumps(mm, proto))
+say("module subclass copy", lambda: copy.copy(mm))
+say("module subclass deepcopy", lambda: copy.deepcopy(mm))
+
+class Hooked(types.ModuleType):
+    def __copy__(self):
+        return "copied"
+
+    def __deepcopy__(self, memo):
+        return "deep"
+
+    def __reduce__(self):
+        return (Hooked, ("again",))
+
+say("module subclass hooks", lambda: (copy.copy(Hooked("h")), copy.deepcopy(Hooked("h")), repr(pickle.loads(pickle.dumps(Hooked("h"), 2)))))
 say("module kinds", lambda: (isinstance(sys, types.ModuleType), isinstance(types, types.ModuleType), isinstance({"__name__": "x"}, types.ModuleType), isinstance(SN(__name__="x"), types.ModuleType)))
 say("builtin modules", lambda: (int.__module__, dict.__module__, types.FunctionType.__module__, types.ModuleType.__module__, types.ModuleType.__name__, repr(types.ModuleType)))
 
@@ -160,4 +189,4 @@ say("dict short pair", lambda: dict([[1]]))
 say("update int pair", lambda: {}.update([(1, 2), 3]))
 say("update long pair", lambda: {}.update([(1, 2), (3,)]))
 say("not implemented", lambda: (NotImplemented, str(NotImplemented), [NotImplemented]))
-say("not implemented type", lambda: (type(NotImplemented).__name__, type(NotImplemented) is types.NotImplementedType, isinstance(NotImplemented, types.NotImplementedType)))
+say("not implemented type", lambda: (type(NotImplemented).__name__, type(NotImplemented) is types.NotImplementedType, isinstance(NotImplemented, types.NotImplementedType), NotImplemented.__class__ is types.NotImplementedType))

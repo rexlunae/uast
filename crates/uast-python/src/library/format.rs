@@ -9,6 +9,7 @@ use crate::library::py_set::PySet;
 use crate::library::side::Side;
 use crate::library::spec::Spec;
 use crate::library::sys_module::class_name;
+use std::cell::RefCell;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 /// `str(value)`.
@@ -220,7 +221,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 format!("({})", reprs(i, t)?)
             }
         }
-        Value::Map(m) if m.borrow().is_namespace() => module_repr(&m.borrow()),
+        Value::Map(m) if m.borrow().is_namespace() => module_repr(i, m)?,
         Value::Map(m) => {
             let entries: Vec<_> = m
                 .borrow()
@@ -259,10 +260,8 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 return py_repr(i, &inner);
             }
             // An object of a class deriving from ModuleType is a module.
-            if let Value::Class(module) = crate::library::builtins::plain_class(i, "module")
-                && o.class.derives(&module)
-            {
-                return Ok(module_repr(&o.fields.borrow()));
+            if crate::library::builtins::is_module_object(i, v) {
+                return module_repr(i, &o.fields);
             }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
@@ -325,18 +324,59 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
     })
 }
 
-/// A module as CPython's `repr` names it, from its attributes: by the
-/// file it was loaded from, alone when it has no file and no loader (as
+/// A module as CPython's `repr` names it (importlib's `_module_repr`):
+/// from its spec when it has one, else from its attributes: by the file
+/// it was loaded from, alone when it has no file and no loader (as
 /// `types.ModuleType` makes it), or as built in.
-fn module_repr(module: &Map) -> String {
-    let name = match module.get_str("__name__") {
-        Some(Value::Str(n)) => n.to_string(),
-        _ => "?".into(),
+fn module_repr(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exception> {
+    let (spec, name, file, loader) = {
+        let module = module.borrow();
+        (
+            module.get_str("__spec__"),
+            module.get_str("__name__"),
+            module.get_str("__file__"),
+            module.get_str("__loader__"),
+        )
     };
-    match (module.get_str("__file__"), module.get_str("__loader__")) {
-        (Some(Value::Str(f)), _) => format!("<module {} from {}>", quote(&name), quote(&f)),
-        (_, Some(Value::None)) => format!("<module {}>", quote(&name)),
-        _ => format!("<module {} (built-in)>", quote(&name)),
+    if let Some(spec) = spec.filter(|spec| !matches!(spec, Value::None)) {
+        return spec_repr(i, &spec);
+    }
+    // Each as its own repr gives it, whatever it is (a string of a
+    // class deriving from `str` among them).
+    let name = match name {
+        Some(name) => py_repr(i, &name)?,
+        None => quote("?"),
+    };
+    Ok(match (file, loader) {
+        (Some(file), _) => format!("<module {name} from {}>", py_repr(i, &file)?),
+        (_, Some(Value::None)) => format!("<module {name}>"),
+        _ => format!("<module {name} (built-in)>"),
+    })
+}
+
+/// A module as CPython names it from its spec (importlib's
+/// `_module_repr_from_spec`): by its name, and where it was found or
+/// what loaded it.
+fn spec_repr(i: &mut Interpreter, spec: &Value) -> Result<String, Exception> {
+    let given = i.member(spec, "name")?;
+    let name = match &given {
+        Value::None => quote("?"),
+        named => py_repr(i, named)?,
+    };
+    let origin = i.member(spec, "origin")?;
+    if matches!(origin, Value::None) {
+        let loader = i.member(spec, "loader")?;
+        return Ok(match loader {
+            Value::None => format!("<module {name}>"),
+            loader => format!("<module {name} ({})>", py_repr(i, &loader)?),
+        });
+    }
+    let located = i.member(spec, "has_location")?;
+    if i.truth(&located)? {
+        Ok(format!("<module {name} from {}>", py_repr(i, &origin)?))
+    } else {
+        let named = py_repr(i, &given)?;
+        Ok(format!("<module {named} ({})>", py_str(i, &origin)?))
     }
 }
 
