@@ -80,7 +80,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 // The same type as type() gives: types.NoneType.
                 return host.kind(Kind::NoneType);
             }
-            Value::Class(c) => match c.member("__metaclass__") {
+            Value::Class(c) => match c.member(METACLASS) {
                 Some(meta) => return Some(meta),
                 None => "type",
             },
@@ -271,7 +271,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 host.builtins.get_str("hash")?
             }),
             // What the class's metaclass defines, bound to the class.
-            _ => match c.member("__metaclass__") {
+            _ => match c.member(METACLASS) {
                 Some(Value::Class(meta)) => match meta.member(name) {
                     Some(function @ Value::Function(_)) => {
                         Some(Value::Method(Rc::new(BoundMethod {
@@ -667,7 +667,7 @@ fn after_in_metaclass(proxy: &SuperProxy, class: &Rc<Class>, name: &str) -> Opti
     if !matches!(proxy.object, Value::Class(_)) {
         return None;
     }
-    let Some(Value::Class(meta)) = class.member("__metaclass__") else {
+    let Some(Value::Class(meta)) = class.member(METACLASS) else {
         return None;
     };
     let order = order(&meta);
@@ -1029,13 +1029,19 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     None
 }
 
+/// The member a class keeps its metaclass in, when it has one other than
+/// `type`: one a program cannot name, so that a `__metaclass__` a class
+/// body defines is an attribute like any other, as in Python 3.
+pub(crate) const METACLASS: &str = "$metaclass";
+
 /// The members the host keeps in classes of its own beside those Python
-/// gives them: what marks the first of the exceptions, and the built-in a
-/// class stands for.
-const KEPT: [&str; 3] = [
+/// gives them: what marks the first of the exceptions, the built-in a
+/// class stands for, and its metaclass.
+const KEPT: [&str; 4] = [
     ExceptionFamily::MARK,
     "$builtin",
     crate::library::type_name::TYPE_NAME,
+    METACLASS,
 ];
 
 /// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),

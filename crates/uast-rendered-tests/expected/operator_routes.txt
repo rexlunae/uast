@@ -150,3 +150,20 @@ subclass % its subclass ('template rmod', '%s!') tuple
 subclass % other subclass 'x!' str
 %= declined ('x!', 'str') tuple
 %= subclass on the right ('rmod', '%s!') tuple
+set subclass in set True bool
+set subclass in frozenset True bool
+set subclass not in set True bool
+set subclass in dict TypeError unhashable type: 'Tags'
+set subclass in keys TypeError unhashable type: 'Tags'
+frozenset subclass with __eq__ in set TypeError unhashable type: 'FrozenEq'
+static __rmod__ '%s reflected' str
+class __rmod__ ('ClassRight', '%s') tuple
+static __add__ ('static add', 1) tuple
+class __radd__ ('class radd', 'StaticAdd', 1) tuple
+static __add__ for += ('static add', 2) tuple
+body __metaclass__ (True, 'type') tuple
+body __metaclass__ with a base 'type' str
+view and own iteration ['y'] list
+own iteration and view ['y'] list
+own iteration minus view [] list
+view or own iteration ['x', 'y'] list

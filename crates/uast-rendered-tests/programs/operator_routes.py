@@ -517,3 +517,86 @@ def imod_right():
 
 show("%= declined", imod_declines)
 show("%= subclass on the right", imod_right)
+
+
+class Tags(set):
+    pass
+
+
+class FrozenEq(frozenset):
+    def __eq__(self, other):
+        return frozenset(self) == other
+
+
+show("set subclass in set", lambda: Tags({1}) in {frozenset({1})})
+show("set subclass in frozenset", lambda: Tags({1}) in frozenset({frozenset({1})}))
+show("set subclass not in set", lambda: Tags({2}) not in {frozenset({1})})
+show("set subclass in dict", lambda: Tags({1}) in {frozenset({1}): 2})
+show("set subclass in keys", lambda: Tags({1}) in {frozenset({1}): 2}.keys())
+show("frozenset subclass with __eq__ in set", lambda: FrozenEq({1}) in {frozenset({1})})
+
+
+class StaticRight(str):
+    @staticmethod
+    def __rmod__(left):
+        return left + " reflected"
+
+
+class ClassRight(str):
+    @classmethod
+    def __rmod__(cls, left):
+        return (cls.__name__, left)
+
+
+class StaticAdd:
+    @staticmethod
+    def __add__(other):
+        return ("static add", other)
+
+    @classmethod
+    def __radd__(cls, other):
+        return ("class radd", cls.__name__, other)
+
+
+def static_iadd():
+    s = StaticAdd()
+    s += 2
+    return s
+
+
+show("static __rmod__", lambda: "%s" % StaticRight("x"))
+show("class __rmod__", lambda: "%s" % ClassRight("x"))
+show("static __add__", lambda: StaticAdd() + 1)
+show("class __radd__", lambda: 1 + StaticAdd())
+show("static __add__ for +=", static_iadd)
+
+
+class Refuses(type):
+    def __new__(mcls, name, bases, ns):
+        raise RuntimeError("not this metaclass")
+
+
+class Record:
+    __metaclass__ = Refuses
+
+    def __eq__(self, other):
+        return True
+
+
+class Based(Hashed):
+    __metaclass__ = Refuses
+
+
+show("body __metaclass__", lambda: (Record.__hash__ is None, type(Record).__name__))
+show("body __metaclass__ with a base", lambda: type(Based).__name__)
+
+
+class Odd(list):
+    def __iter__(self):
+        return iter(["y"])
+
+
+show("view and own iteration", lambda: sorted(view.keys() & Odd(["x"])))
+show("own iteration and view", lambda: sorted(Odd(["x"]) & view.keys()))
+show("own iteration minus view", lambda: sorted(Odd(["x"]) - view.keys()))
+show("view or own iteration", lambda: sorted(view.keys() | Odd(["z"])))

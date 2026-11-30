@@ -307,6 +307,17 @@ pub trait Host: Any {
         None
     }
 
+    /// Whether `element`, a host value that an object extends whose class
+    /// says it has no hash, is looked for in the host container
+    /// `container` as that value, which the container's own membership
+    /// then answers, rather than refused as no key: Python's set and
+    /// frozenset look a set up as the frozenset it equals, an object of a
+    /// set subclass included. No, by default.
+    fn looked_up_as_value(&mut self, container: &Value, element: &Value) -> bool {
+        let _ = (container, element);
+        false
+    }
+
     /// Whether `op` with the host value on one side takes any iterable on
     /// the other (a Python dict's keys view does): `Some(true)` when the
     /// right operand should be given as a list of its elements,

@@ -8,6 +8,7 @@ use crate::library::format::{format_value, interpolate, is_exception, py_ascii, 
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::kind::Kind;
 use crate::library::line_endings::LineEndings;
+use crate::library::members::METACLASS;
 use crate::library::modules::os_error;
 use crate::library::own_classes::OwnClasses;
 use crate::library::py_file::PyFile;
@@ -926,7 +927,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // A class whose metaclass has a `__dir__` lists what that
             // gives for the class, sorted.
             if let Value::Class(class) = &o
-                && let Some(Value::Class(meta)) = class.member("__metaclass__")
+                && let Some(Value::Class(meta)) = class.member(METACLASS)
                 && let Some(method) = i.special_member_of(&o, &meta, "__dir__")?
             {
                 let listed = i.call(&method, Arguments::default())?;
@@ -2026,7 +2027,7 @@ pub(crate) fn class_check(
         return Ok(true);
     }
     if let Value::Class(c) = class
-        && let Some(Value::Class(meta)) = c.member("__metaclass__")
+        && let Some(Value::Class(meta)) = c.member(METACLASS)
         && let Some(hook @ Value::Function(_)) = meta.member(check)
     {
         let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
@@ -2269,10 +2270,12 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
             }
         }
     }
+    // The metaclass given, or else its bases': a `__metaclass__` the body
+    // itself defines is an attribute like any other, as in Python 3.
     let metaclass = match a.positional.get(1) {
         Some(Value::Native(n)) if &*n.name == "type" => None,
         Some(given) => Some(given.clone()),
-        None => made.member("__metaclass__"),
+        None => made.bases.iter().find_map(|base| base.member(METACLASS)),
     };
     let Some(Value::Class(meta)) = metaclass else {
         class_members(&mut made.members.borrow_mut());
@@ -2295,7 +2298,7 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         // metaclass make (or `type` itself) is left as it was made, as
         // CPython leaves it.
         let of_meta = match &result {
-            Value::Class(c) => match c.member("__metaclass__") {
+            Value::Class(c) => match c.member(METACLASS) {
                 Some(Value::Class(own)) => Rc::ptr_eq(&own, &meta) || own.derives(&meta),
                 _ => false,
             },
@@ -2314,17 +2317,14 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     if let Value::Class(c) = &result {
         // A class of a metaclass deriving from this one keeps its own.
-        if !matches!(
-            c.members.borrow().get_str("__metaclass__"),
-            Some(Value::Class(_))
-        ) {
+        if !matches!(c.members.borrow().get_str(METACLASS), Some(Value::Class(_))) {
             c.members
                 .borrow_mut()
-                .insert_str("__metaclass__", Value::Class(meta.clone()));
+                .insert_str(METACLASS, Value::Class(meta.clone()));
         }
         // Its own metaclass's `__init__`, which is this one's or one
         // deriving from it.
-        let own = match c.members.borrow().get_str("__metaclass__") {
+        let own = match c.members.borrow().get_str(METACLASS) {
             Some(Value::Class(own)) => own,
             _ => meta.clone(),
         };
@@ -2376,7 +2376,7 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let mut members = namespace.borrow().clone();
     if skip == 1 {
-        members.insert_str("__metaclass__", a.positional[0].clone());
+        members.insert_str(METACLASS, a.positional[0].clone());
     }
     class_members(&mut members);
     let class = class_of(&name, &classes, members);
@@ -2618,7 +2618,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
         Value::None => return value_type(i, Kind::NoneType),
-        Value::Class(c) => match c.member("__metaclass__") {
+        Value::Class(c) => match c.member(METACLASS) {
             Some(meta) => return meta,
             None => "type",
         },
@@ -2688,7 +2688,7 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
         Value::Class(c) if own.is_object(c) => true,
         Value::Class(c) => match v {
             Value::Object(o) => o.class.derives(c),
-            Value::Class(k) => match k.member("__metaclass__") {
+            Value::Class(k) => match k.member(METACLASS) {
                 Some(Value::Class(meta)) => meta.derives(c),
                 _ => own.is_type(c),
             },

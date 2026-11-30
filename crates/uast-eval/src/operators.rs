@@ -153,6 +153,29 @@ impl Interpreter {
             .is_some_and(|hash| matches!(hash, Value::Function(_) | Value::None))
     }
 
+    /// Whether `element`, an object whose class says it has no hash, is
+    /// looked for in the host container `container` as the host value it
+    /// extends ([`Host::looked_up_as_value`]).
+    ///
+    /// [`Host::looked_up_as_value`]: crate::Host::looked_up_as_value
+    fn looked_up_as_value(&mut self, container: &Value, element: &Value) -> bool {
+        let Value::Object(object) = element else {
+            return false;
+        };
+        let hashless = self
+            .host()
+            .protocol_method(crate::Protocol::Hash)
+            .and_then(|protocol| object.class.member(protocol))
+            .is_some_and(|hash| matches!(hash, Value::None));
+        if !hashless {
+            return false;
+        }
+        match self.host().unwrap(element) {
+            Some(value) => self.host().looked_up_as_value(container, &value),
+            None => false,
+        }
+    }
+
     /// `left op right` without asking the operands' classes, for a caller
     /// that has asked them already ([`in_place`](Self::in_place)).
     pub fn binary_of_values(
@@ -176,9 +199,12 @@ impl Interpreter {
                     Value::List(_) | Value::Tuple(_) => true,
                     Value::Map(_) => self.keyed_by_class(left),
                     // A set, but not an iterator or other host value
-                    // without keys.
+                    // without keys. A set subclass's object with no hash
+                    // is looked for in a set as its set is.
                     Value::Opaque(_) => {
-                        self.host().key_map(&container).is_some() && self.keyed_by_class(left)
+                        self.host().key_map(&container).is_some()
+                            && self.keyed_by_class(left)
+                            && !self.looked_up_as_value(&container, left)
                     }
                     _ => false,
                 };
@@ -188,9 +214,17 @@ impl Interpreter {
             };
             let inner_right = self.host().unwrap(right);
             if inner_left.is_some() || inner_right.is_some() {
-                let left = inner_left.unwrap_or_else(|| left.clone());
-                let right = inner_right.unwrap_or_else(|| right.clone());
-                return self.binary(op, &left, &right);
+                let left_value = inner_left.unwrap_or_else(|| left.clone());
+                let right_value = inner_right.unwrap_or_else(|| right.clone());
+                // A host value taking any iterable goes through the object
+                // as its class iterates it (a list subclass's `__iter__`).
+                if let Some(right_side) =
+                    self.host().iterable_operand(op, &left_value, &right_value)
+                    && let Some(result) = self.with_iterable(op, left, right, right_side)?
+                {
+                    return Ok(result);
+                }
+                return self.binary(op, &left_value, &right_value);
             }
         }
         match op {
@@ -292,32 +326,10 @@ impl Interpreter {
         // Two containers keyed by their elements: equal elements are the
         // same key in both.
         self.reconcile(left, right)?;
-        // A host value whose operator takes any iterable, with that
-        // iterable's elements as a list, each the key of an equal one in
-        // the host value.
-        if let Some(right_side) = self.host().iterable_operand(op, left, right) {
-            let (other, keyed) = if right_side {
-                (right, left)
-            } else {
-                (left, right)
-            };
-            let mut elements = self.elements(other)?;
-            let target = self.key_map(keyed);
-            for element in &mut elements {
-                match &target {
-                    Some(map) => *element = self.key_in(element, map)?,
-                    None => self.prepare_key(element)?,
-                }
-            }
-            let listed = Value::list(elements);
-            let (left, right) = if right_side {
-                (left, &listed)
-            } else {
-                (&listed, right)
-            };
-            if let Some(result) = self.host().binary(op, left, right) {
-                return result.map_err(|(kind, message)| self.error(kind, &message));
-            }
+        if let Some(right_side) = self.host().iterable_operand(op, left, right)
+            && let Some(result) = self.with_iterable(op, left, right, right_side)?
+        {
+            return Ok(result);
         }
         match self.host().binary(op, left, right) {
             Some(Ok(value)) => Ok(value),
@@ -327,6 +339,46 @@ impl Interpreter {
                 left: left.clone(),
                 right: right.clone(),
             })),
+        }
+    }
+
+    /// `left op right` of a host value whose operator takes any iterable
+    /// ([`Host::iterable_operand`]), with the other operand's elements as
+    /// a list, each the key of an equal one in the host value; `None` when
+    /// the host does not answer.
+    ///
+    /// [`Host::iterable_operand`]: crate::Host::iterable_operand
+    fn with_iterable(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+        right_side: bool,
+    ) -> Result<Option<Value>, Exception> {
+        let (other, keyed) = if right_side {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let mut elements = self.elements(other)?;
+        let target = self.key_map(keyed);
+        for element in &mut elements {
+            match &target {
+                Some(map) => *element = self.key_in(element, map)?,
+                None => self.prepare_key(element)?,
+            }
+        }
+        let listed = Value::list(elements);
+        let (left, right) = if right_side {
+            (left, &listed)
+        } else {
+            (&listed, right)
+        };
+        match self.host().binary(op, left, right) {
+            Some(result) => result
+                .map(Some)
+                .map_err(|(kind, message)| self.error(kind, &message)),
+            None => Ok(None),
         }
     }
 
@@ -636,7 +688,9 @@ impl Interpreter {
     }
 
     /// Calls the operator member `name` of `receiver`'s class with
-    /// `argument`; `None` when there is none or it declines.
+    /// `argument`, bound to `receiver` as reading it from the object binds
+    /// it (a static method is given `argument` alone, a class method the
+    /// class first); `None` when there is none or it declines.
     fn operate(
         &mut self,
         receiver: &Value,
@@ -650,14 +704,10 @@ impl Interpreter {
             let result = self.call(&method, crate::Arguments::new(vec![argument.clone()]))?;
             return Ok((!self.host().declined(&result)).then_some(result));
         }
-        let Value::Object(object) = receiver else {
+        let Some(member) = self.special_member(receiver, name)? else {
             return Ok(None);
         };
-        let Some(member) = object.class.member(name) else {
-            return Ok(None);
-        };
-        let arguments = crate::Arguments::new(vec![receiver.clone(), argument.clone()]);
-        let result = self.call(&member, arguments)?;
+        let result = self.call(&member, crate::Arguments::new(vec![argument.clone()]))?;
         if self.host().declined(&result) {
             return Ok(None);
         }
