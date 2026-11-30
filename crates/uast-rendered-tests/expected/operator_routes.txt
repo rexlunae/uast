@@ -344,3 +344,5 @@ static method __get__ on an object ('static', 1) tuple
 getters that ran ['static method', 'static method'] list
 decorated types ('classmethod', 'staticmethod') tuple
 decorated type is the type True bool
+staticmethod as a type (True, True, True, True, True, True, "<class 'staticmethod'>") tuple
+classmethod as a type (True, True, True, True, True, True, "<class 'classmethod'>") tuple

@@ -1062,25 +1062,27 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::Opaque(Rc::new(SuperProxy { class, object })))
         }),
     );
+    // `staticmethod` and `classmethod` are types, what they make their
+    // objects (`decorator_made`).
     m.insert_str(
         "staticmethod",
-        native("staticmethod", |i, a| {
+        as_type(native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::holding("staticmethod", f, |i, f, a| i.call(f, a)),
                 "staticmethod",
             ))
-        }),
+        })),
     );
     m.insert_str(
         "classmethod",
-        native("classmethod", |i, a| {
+        as_type(native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::class_method_holding("classmethod", f, |i, f, a| i.call(f, a)),
                 "classmethod",
             ))
-        }),
+        })),
     );
     m.insert_str(
         "property",
@@ -2790,7 +2792,7 @@ pub(crate) const DESCRIPTOR: &str = "$descriptor";
 
 /// Whether `n` is what `staticmethod(f)` or `classmethod(f)` made,
 /// which [`descriptor`] marks with the name of its kind.
-fn decorator_made(n: &uast_eval::Native) -> bool {
+pub(crate) fn decorator_made(n: &uast_eval::Native) -> bool {
     matches!(n.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
 }
 

@@ -1052,3 +1052,20 @@ show("static method __get__ on an object", lambda: HoldsGetters().by_static(1))
 show("getters that ran", lambda: getters_run)
 show("decorated types", lambda: (type(classmethod(len)).__name__, type(staticmethod(len)).__name__))
 show("decorated type is the type", lambda: type(classmethod(len)) is classmethod)
+
+
+def decorator_type_checks(make):
+    made = make(len)
+    return (
+        type(made) is make,
+        made.__class__ is make,
+        type(type(made)) is type,
+        isinstance(type(made), type),
+        isinstance(make, type),
+        isinstance(made, make),
+        repr(make),
+    )
+
+
+show("staticmethod as a type", lambda: decorator_type_checks(staticmethod))
+show("classmethod as a type", lambda: decorator_type_checks(classmethod))

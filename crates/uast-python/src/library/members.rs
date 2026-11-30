@@ -72,6 +72,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 return host.kind(Kind::Builtin);
             }
             Value::Method(_) => return host.kind(Kind::Method),
+            // What `staticmethod(f)` or `classmethod(f)` made, as type()
+            // gives it.
+            Value::Native(n) if crate::library::builtins::decorator_made(n) => &n.name,
             Value::Native(n) if crate::library::builtins::is_builtin_type(n) => "type",
             Value::Native(_) => return host.kind(Kind::Builtin),
             // What `property(...)` made, as type() gives it.
