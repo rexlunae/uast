@@ -796,7 +796,12 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
     let name = name.to_string();
     // `int.__new__` and the like are bound to their type, as CPython's are.
     let owner = (name == "__new__").then(|| Value::Native(kind.clone()));
-    let function = crate::library::helpers::native(&name.clone(), move |i, a| {
+    // Any other is a method descriptor, as CPython's are: read through an
+    // object of a class that holds it (`__add__ = list.__add__`), it is
+    // bound to that object; read through the type, it is given the value
+    // first.
+    let label = name.clone();
+    let body = move |i: &mut uast_eval::Interpreter, a: uast_eval::Arguments| {
         if name == "__new__" {
             let class = crate::library::builtins::type_class(i, &kind);
             let new = i.member(&class, "__new__")?;
@@ -820,10 +825,12 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             None => i.member(&inner, &name)?,
         };
         i.call(&function, a)
-    });
+    };
     match owner {
-        Some(owner) => crate::library::helpers::owned_by(function, &owner),
-        None => function,
+        Some(owner) => {
+            crate::library::helpers::owned_by(crate::library::helpers::native(&label, body), &owner)
+        }
+        None => uast_eval::Native::method(&label, body),
     }
 }
 

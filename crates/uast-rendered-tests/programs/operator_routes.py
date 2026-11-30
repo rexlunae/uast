@@ -600,3 +600,20 @@ show("view and own iteration", lambda: sorted(view.keys() & Odd(["x"])))
 show("own iteration and view", lambda: sorted(Odd(["x"]) & view.keys()))
 show("own iteration minus view", lambda: sorted(Odd(["x"]) - view.keys()))
 show("view or own iteration", lambda: sorted(view.keys() | Odd(["z"])))
+
+
+class Parts(list):
+    __add__ = list.__add__
+    __iter__ = list.__iter__
+
+
+class Joiner(str):
+    glue = str.join
+
+
+show("list __add__ as a member", lambda: Parts([1]) + [2])
+show("list __iter__ as a member with a view", lambda: sorted(view.keys() & Parts(["x"])))
+show("list __add__ read from an object", lambda: Parts([1]).__add__([3]))
+show("list __add__ read from the type", lambda: list.__add__([1], [4]))
+show("str join as a member", lambda: Joiner(",").glue(["a", "b"]))
+show("str join read from the type", lambda: str.join("-", ["a", "b"]))

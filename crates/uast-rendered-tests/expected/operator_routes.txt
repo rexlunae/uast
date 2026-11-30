@@ -167,3 +167,9 @@ view and own iteration ['y'] list
 own iteration and view ['y'] list
 own iteration minus view [] list
 view or own iteration ['x', 'y'] list
+list __add__ as a member [1, 2] list
+list __iter__ as a member with a view ['x'] list
+list __add__ read from an object [1, 3] list
+list __add__ read from the type [1, 4] list
+str join as a member 'a,b' str
+str join read from the type 'a-b' str
