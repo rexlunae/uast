@@ -617,3 +617,41 @@ show("list __add__ read from an object", lambda: Parts([1]).__add__([3]))
 show("list __add__ read from the type", lambda: list.__add__([1], [4]))
 show("str join as a member", lambda: Joiner(",").glue(["a", "b"]))
 show("str join read from the type", lambda: str.join("-", ["a", "b"]))
+
+
+class ForeignIter:
+    __iter__ = list.__iter__
+
+
+class Wiped(dict):
+    clear = list.clear
+
+
+class AliasedNumber(int):
+    __add__ = int.__add__
+
+    def __radd__(self, other):
+        return 99
+
+
+class OwnIter(list):
+    __iter__ = list.__iter__
+
+
+show("foreign __iter__", lambda: iter(ForeignIter()))
+show("foreign clear", lambda: Wiped(a=1).clear())
+show("number + number", lambda: AliasedNumber(1) + AliasedNumber(2))
+show("int + number", lambda: 1 + AliasedNumber(2))
+show("own __iter__", lambda: list(OwnIter([1, 2])))
+show("int __add__ float", lambda: int.__add__(1, 2.5))
+show("int __eq__ float", lambda: int.__eq__(1, 1.0))
+show("float __eq__ int", lambda: float.__eq__(1.0, 1))
+show("list __eq__ int", lambda: [1].__eq__(5))
+show("str __mod__", lambda: '%s!'.__mod__('x'))
+show("str __rmod__", lambda: 'x'.__rmod__('%s!'))
+show("list __contains__", lambda: [1, 2].__contains__(2))
+show("list __add__ int", lambda: [1].__add__(5))
+show("int __add__ number", lambda: int.__add__(1, AliasedNumber(2)))
+show("list.__iter__ of int", lambda: list.__iter__(5))
+show("str.lower of int", lambda: str.lower(5))
+show("dict.get of list", lambda: dict.get([], 1))

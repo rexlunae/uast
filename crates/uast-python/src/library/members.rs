@@ -816,6 +816,21 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             ));
         }
         let receiver = a.positional.remove(0);
+        if !applies(&kind, &receiver) {
+            let class = crate::library::sys_module::class_name(i, &receiver);
+            let message = if name.starts_with("__") && name.ends_with("__") {
+                format!(
+                    "descriptor '{name}' requires a '{}' object but received a '{class}'",
+                    kind.name
+                )
+            } else {
+                format!(
+                    "descriptor '{name}' for '{}' objects doesn't apply to a '{class}' object",
+                    kind.name
+                )
+            };
+            return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
+        }
         let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
         if name == "__init__" {
             return init_builtin(i, &kind, &inner, a);
@@ -831,6 +846,33 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
             crate::library::helpers::owned_by(crate::library::helpers::native(&label, body), &owner)
         }
         None => uast_eval::Native::method(&label, body),
+    }
+}
+
+/// Whether a method of Python's own type `kind`, read through the type,
+/// takes `receiver` as its value: a value of the type, or an object of a
+/// class deriving from it. A type that is no container or number of
+/// Python's own (`types.MappingProxyType`) is not asked.
+fn applies(kind: &uast_eval::Native, receiver: &Value) -> bool {
+    let kind = &*kind.name;
+    if !crate::library::builtins::TYPES.contains(&kind) {
+        return true;
+    }
+    match receiver {
+        Value::Object(object) => matches!(
+            object.class.member("$builtin"),
+            Some(Value::Native(own)) if *own.name == *kind
+        ),
+        Value::Str(_) => kind == "str",
+        Value::Bytes(_) => kind == "bytes",
+        Value::Int(_) | Value::Bool(_) => kind == "int",
+        Value::Float(_) => kind == "float",
+        Value::Tuple(_) => kind == "tuple",
+        Value::List(_) => kind == "list",
+        Value::Map(_) => kind == "dict",
+        other => other
+            .opaque::<PySet>()
+            .is_some_and(|set| !set.view && kind == if set.frozen { "frozenset" } else { "set" }),
     }
 }
 
@@ -979,12 +1021,32 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
         }
         _ => return None,
     };
+    // The type's own side of the operator, as CPython's slot wrapper is:
+    // `NotImplemented` for what it does not take (`(1).__add__(2.5)`), and
+    // the other operand's class not asked (`int.__add__` given to an int
+    // subclass whose `__radd__` would answer otherwise).
     Some(method(name, inner, move |i, r, a| {
         let other = crate::library::helpers::arg(i, &a, 0, "other")?;
+        if op != B::In {
+            let value = i.host().unwrap(&other).unwrap_or_else(|| other.clone());
+            let takes = crate::library::inherited_operators::inherited(op, r, &value, reflected);
+            if takes == uast_eval::Inherited::Declines {
+                return Ok(i.host().global("NotImplemented").unwrap_or(Value::None));
+            }
+            // A string or bytes formats with `%`.
+            if op == B::Modulo {
+                let (template, values) = if reflected { (&value, r) } else { (r, &other) };
+                match template {
+                    Value::Str(t) => return crate::library::format::percent(i, t, values),
+                    Value::Bytes(t) => return crate::library::format::percent_bytes(i, t, values),
+                    _ => {}
+                }
+            }
+        }
         if reflected {
-            i.binary(op, &other, r)
+            i.binary_of_values(op, &other, r)
         } else {
-            i.binary(op, r, &other)
+            i.binary_of_values(op, r, &other)
         }
     }))
 }
