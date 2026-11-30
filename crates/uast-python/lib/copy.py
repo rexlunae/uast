@@ -37,11 +37,9 @@ def _registered(x, cls):
 
 
 def _refuse_module(x):
-    """Refuses an object of a class deriving from ModuleType, which
-    `object.__reduce_ex__` cannot reduce, once no hook of its own was
-    found. A module itself is its dict here (its `__dict__` and
-    `globals()` are the same map), and is copied as one."""
-    if type(x) is not dict and isinstance(x, _ModuleType):
+    """Refuses a module, which `object.__reduce_ex__` cannot reduce, once
+    no hook of its own was found."""
+    if isinstance(x, _ModuleType):
         raise TypeError("cannot pickle %r object" % type(x).__name__)
 
 

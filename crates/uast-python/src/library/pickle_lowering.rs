@@ -570,7 +570,7 @@ fn new_ex_arguments(i: &mut Interpreter, arguments: &[Value]) -> Result<(), Exce
         Some(("first", "a class", class))
     } else if !matches!(unwrapped(positional), Value::Tuple(_)) {
         Some(("second", "a tuple", positional))
-    } else if !matches!(unwrapped(keywords), Value::Map(map) if !map.borrow().is_namespace()) {
+    } else if !matches!(unwrapped(keywords), Value::Map(_)) {
         Some(("third", "a dict", keywords))
     } else {
         None

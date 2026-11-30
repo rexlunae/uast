@@ -693,6 +693,13 @@ impl Interpreter {
             _ => None,
         };
         let Some(member) = member else {
+            // What the object holds itself in its class's place, called
+            // with the protocol's arguments alone.
+            if let Value::Object(_) = receiver
+                && let Some(own) = self.host().own_protocol(receiver, protocol)
+            {
+                return self.call(&own, Arguments::new(arguments)).map(Some);
+            }
             return Ok(None);
         };
         let mut given = Vec::with_capacity(arguments.len() + 1);
@@ -831,8 +838,7 @@ impl Interpreter {
                 Ok(())
             }
             Value::Map(map) => {
-                // The key is worked out before the map is borrowed, for a
-                // namespace that is its own key.
+                // The key is worked out before the map is borrowed.
                 let Some(k) = index.key() else {
                     return Err(self.fault(Fault::NoKey { key: index.clone() }));
                 };

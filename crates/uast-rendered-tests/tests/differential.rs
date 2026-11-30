@@ -394,6 +394,15 @@ fn namespaces_and_modules_are_types_of_their_own_as_in_python() {
 }
 
 #[test]
+fn a_module_is_a_value_of_its_own_apart_from_its_dict() {
+    // A module is an object of `types.ModuleType` whose `__dict__` is its
+    // namespace, a dict, which `globals()` and a function's `__globals__`
+    // are; its own `__getattr__` and `__dir__` are asked, and copies and
+    // pickles refuse it, as in CPython.
+    assert_eq!(prints_as_python("modules.py", &[]), []);
+}
+
+#[test]
 fn text_is_searched_between_two_places() {
     // `str.find`, `count`, `startswith` and their kin with a start and
     // an end, which the interpreter finds the bytes of without walking

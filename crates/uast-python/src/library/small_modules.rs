@@ -518,7 +518,10 @@ pub(crate) fn kinds() -> HashMap<Kind, Value> {
 /// `_types`, what lib/types.py takes the native side of `types` from:
 /// `kinds`, the types of functions, methods and the like, under each of
 /// their names, and `ModuleType` to make modules with.
-pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
+/// The native part of `types`: the types of values with no class of
+/// their own (`kinds`), and `module_type`, the class modules are objects
+/// of.
+pub(crate) fn types(kinds: &HashMap<Kind, Value>, module_type: Value) -> Map {
     let mut types = module_of("_types", vec![]);
     for kind in Kind::ALL {
         for name in kind.exports() {
@@ -584,16 +587,7 @@ pub(crate) fn types(kinds: &HashMap<Kind, Value>) -> Map {
                 })
             }),
         ),
-        (
-            "ModuleType",
-            crate::library::builtins::as_type(native("module", |i, a| {
-                let mut module = Map::namespace();
-                for (name, value) in module_fields(i, &a, 0)? {
-                    module.insert_str(name, value);
-                }
-                Ok(Value::map(module))
-            })),
-        ),
+        ("ModuleType", module_type),
         // Names `class` as CPython names the C type it stands for, in
         // messages and in its repr: `types.SimpleNamespace`.
         (

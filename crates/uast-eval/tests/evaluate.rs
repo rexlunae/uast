@@ -668,3 +668,23 @@ fn statements_nest_as_deeply_as_the_program_does() {
     let module = run(program(vec![], body));
     assert_eq!(int_of(&module, "depth"), 3001);
 }
+
+#[test]
+fn a_module_kept_as_its_map_is_itself_and_a_dict_is_not() {
+    // A host that keeps a module as its map (the default `module_value`):
+    // the module is a key by identity and equal only to itself.
+    let module = Value::map(Map::namespace());
+    let other = Value::map(Map::namespace());
+    assert!(uast_eval::equal(&module, &module));
+    assert!(!uast_eval::equal(&module, &other));
+    assert!(module.key().is_some());
+    // A namespace whose keys are data is a module's dictionary (Python's):
+    // keyed and compared as any map.
+    let dict = || {
+        let mut map = Map::namespace();
+        map.make_data();
+        Value::map(map)
+    };
+    assert!(uast_eval::equal(&dict(), &dict()));
+    assert!(dict().key().is_none());
+}

@@ -54,10 +54,7 @@ fn sequence(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 /// Whether `value` is a mapping a mapping pattern can match.
 fn is_mapping(value: &Value) -> bool {
-    match unwrapped(value) {
-        Value::Map(m) => !m.borrow().is_namespace(),
-        _ => false,
-    }
+    matches!(unwrapped(value), Value::Map(_))
 }
 
 /// `$match_mapping(value, keys)`: the values of `keys` in `value` when it is

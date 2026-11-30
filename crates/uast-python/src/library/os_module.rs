@@ -16,7 +16,10 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
     }
     let environ = Value::map(environ);
     host.environ = Some(environ.clone());
-    let path = Value::map(path_module::module());
+    // The module `os.path` is, as `sys.modules` has it.
+    let path = host
+        .native("os.path")
+        .unwrap_or_else(|| Value::map(path_module::module()));
     // The class of objects that stand for a path through `__fspath__`.
     let path_like = crate::library::builtins::plain_class_of(host, "PathLike");
     module_of(

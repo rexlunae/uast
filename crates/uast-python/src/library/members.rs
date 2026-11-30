@@ -89,12 +89,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Opaque(_) if value.opaque::<crate::library::py_file::PyFile>().is_some() => {
                 let class = crate::library::builtins::file_classes(value)[0];
                 let io = host.modules.borrow().get_str("io");
-                match io {
-                    Some(Value::Map(io)) => match io.borrow().get_str(class) {
-                        Some(class) => return Some(class),
-                        None => "object",
-                    },
-                    _ => "object",
+                match io.and_then(|io| crate::library::builtins::module_holds(&io, class)) {
+                    Some(class) => return Some(class),
+                    None => "object",
                 }
             }
             _ => "object",
@@ -114,9 +111,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         && value.opaque::<SuperProxy>().is_none()
     {
         let unhashable = match value {
-            Value::List(_) => true,
-            // A module's namespace is a key by identity.
-            Value::Map(m) => !m.borrow().is_namespace(),
+            Value::List(_) | Value::Map(_) => true,
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
             // A class defining equality and no hash leaves its objects
             // none, unless a builtin base with its hash comes first.
@@ -202,8 +197,6 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Bytes(b) => bytes_methods::member(b, name),
         Value::List(l) => list_member(l, name),
         Value::Tuple(t) => host.named.member(t, name).or_else(|| tuple_member(t, name)),
-        // A module's namespace is itself.
-        Value::Map(m) if name == "__dict__" && m.borrow().is_namespace() => Some(value.clone()),
         Value::Map(m) => map_member(m, name),
         Value::Int(n) => match name {
             "real" | "numerator" => Some(Value::Int(*n)),
@@ -399,6 +392,9 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Function(c) => match name {
             // The `__name__` of the globals it was made in, if they have one.
             "__module__" => c.module_binding("__name__").or(Some(Value::None)),
+            // The globals it was made in: its module's namespace, which is
+            // the module's `__dict__`.
+            "__globals__" => Some(Value::Map(c.scope().module_scope().namespace())),
             "__name__" | "__qualname__" => {
                 let path = qualified(c.name());
                 Some(Value::str(if name == "__name__" {
@@ -875,9 +871,7 @@ fn init_builtin(
     };
     let fits = match kind_name {
         "list" => matches!(inner, Value::List(_)),
-        // A module and its `__dict__` are one namespace map here, and a
-        // script updating `vars(module)` this way is far likelier than one
-        // passing the module itself (Devin on #265).
+        // A module's `__dict__` among them; a module itself is no dict.
         "dict" => matches!(inner, Value::Map(_)),
         _ => inner
             .opaque::<PySet>()
@@ -902,8 +896,8 @@ fn init_builtin(
     if let Some(message) = refusal {
         return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
     }
-    // The builtin methods themselves, not a module attribute that happens
-    // to be named `update` in a namespace map (Devin on #265).
+    // The builtin methods themselves, not a key that happens to be named
+    // `update` (Devin on #265).
     let builtin = |i: &mut uast_eval::Interpreter, name: &str| match inner {
         Value::List(l) => list_member(l, name).ok_or(()),
         Value::Map(m) => map_member(m, name).ok_or(()),
@@ -1023,10 +1017,7 @@ pub(crate) fn binary(
     }
     // `a | b` of two dicts: a new one with the entries of both, and the
     // right one's value for a key both have.
-    if let (BinaryOp::BitOr, Value::Map(a), Value::Map(b)) = (op, left, right)
-        && !a.borrow().is_namespace()
-        && !b.borrow().is_namespace()
-    {
+    if let (BinaryOp::BitOr, Value::Map(a), Value::Map(b)) = (op, left, right) {
         // By the keys the entries have in each: the evaluator has made
         // equal keys of the two the same key before asking
         // (`Interpreter::reconcile_maps`), an object's and a value's too.

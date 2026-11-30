@@ -119,7 +119,8 @@ impl PythonHost {
             exceptions,
             builtins,
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
-            modules: Rc::new(RefCell::new(Map::new())),
+            // `sys.modules`, a dict: its keys are data, not attributes.
+            modules: Rc::new(RefCell::new(Map::data())),
             argv,
             natives: HashMap::new(),
             environ: None,
@@ -199,6 +200,7 @@ impl PythonHost {
             Value::Map(m) => m.borrow().get_str("__path__").unwrap_or(Value::None),
             _ => Value::None,
         };
+        let package = self.module_of_map(package);
         self.namespaces
             .insert(module.to_string(), (parent.to_string(), snapshot, list));
         Ok(Some(ModuleSource::Value(package)))
@@ -208,11 +210,7 @@ impl PythonHost {
     /// has one.
     fn search_path(&self, name: &str) -> Option<Vec<String>> {
         let package = self.modules.borrow().get_str(name)?;
-        let search = match &package {
-            Value::Map(m) => m.borrow().get_str("__path__"),
-            Value::Object(o) => o.fields.borrow().get_str("__path__"),
-            _ => None,
-        };
+        let search = crate::library::builtins::module_holds(&package, "__path__");
         match search {
             Some(Value::List(l)) => Some(
                 l.borrow()
@@ -243,11 +241,9 @@ impl PythonHost {
             return;
         }
         let package = self.modules.borrow().get_str(name);
-        let search = match &package {
-            Some(Value::Map(m)) => m.borrow().get_str("__path__"),
-            Some(Value::Object(o)) => o.fields.borrow().get_str("__path__"),
-            _ => None,
-        };
+        let search = package
+            .as_ref()
+            .and_then(|package| crate::library::builtins::module_holds(package, "__path__"));
         // Another list in its place: the parent's change is still to be
         // seen when the list it was given is put back.
         let Some(Value::List(current)) = search.filter(|s| s.same(&list)) else {
@@ -325,8 +321,8 @@ impl PythonHost {
     /// or tuple the program bound to the name since.
     fn finder_at(&self, at: usize) -> Option<Value> {
         let bound = match self.natives.get("sys") {
-            Some(Value::Map(sys)) => sys.borrow().get_str("meta_path")?,
-            _ => Value::List(self.meta_path.clone()),
+            Some(sys) => crate::library::builtins::module_holds(sys, "meta_path")?,
+            None => Value::List(self.meta_path.clone()),
         };
         match bound {
             Value::List(finders) => finders.borrow().get(at).cloned(),
@@ -340,12 +336,25 @@ impl PythonHost {
         self.kinds.get(&kind).cloned()
     }
 
+    /// The module whose namespace is `map`, a module the host made as a
+    /// map: an object of `types.ModuleType` over it.
+    fn module_of_map(&mut self, map: Value) -> Value {
+        match map {
+            Value::Map(map) => {
+                map.borrow_mut().make_namespace();
+                crate::library::builtins::module_object(self, map)
+            }
+            other => other,
+        }
+    }
+
     /// The native module `module`, built the first time it is asked for.
     pub(crate) fn native(&mut self, module: &str) -> Option<Value> {
         if let Some(native) = self.natives.get(module) {
             return Some(native.clone());
         }
         let native = modules::native_module(self, module)?;
+        let native = self.module_of_map(native);
         self.natives.insert(module.to_string(), native.clone());
         Some(native)
     }
@@ -478,7 +487,11 @@ impl Host for PythonHost {
     /// map borrowed elsewhere at that point is left as it is.
     fn discard(&mut self) {
         fn empty(value: &Value) {
-            if let Value::Map(map) = value
+            let map = match value {
+                Value::Map(map) => Some(map.clone()),
+                module => module.module_namespace(),
+            };
+            if let Some(map) = map
                 && let Ok(mut map) = map.try_borrow_mut()
             {
                 map.clear();
@@ -586,9 +599,10 @@ impl Host for PythonHost {
                 .map(|p| Some(ModuleSource::Program(p)));
         }
         match self.find(module) {
-            Some(Found::Namespace(folders)) => Ok(Some(ModuleSource::Value(namespace_package(
-                module, folders,
-            )))),
+            Some(Found::Namespace(folders)) => {
+                let package = namespace_package(module, folders);
+                Ok(Some(ModuleSource::Value(self.module_of_map(package))))
+            }
             Some(Found::File(path, package)) => {
                 self.module_source(&path, module, package).map(Some)
             }
@@ -660,12 +674,43 @@ impl Host for PythonHost {
         })
     }
 
+    /// A module's own `__getattr__`, asked for what it does not hold
+    /// (PEP 562), as CPython's `module.__getattribute__` asks it.
+    fn own_protocol(&mut self, value: &Value, protocol: Protocol) -> Option<Value> {
+        let Value::Object(object) = value else {
+            return None;
+        };
+        if protocol != Protocol::MissingMember {
+            return None;
+        }
+        let own = object.fields.borrow().get_str("__getattr__")?;
+        match crate::library::builtins::plain_class_of(self, "module") {
+            Value::Class(module) if object.class.derives(&module) => Some(own),
+            _ => None,
+        }
+    }
+
+    fn module_value(&mut self, namespace: Rc<RefCell<Map>>) -> Value {
+        crate::library::builtins::module_object(self, namespace)
+    }
+
     fn bound_module(&mut self, name: &str) -> Option<Option<Value>> {
         Some(self.modules.borrow().get_str(name))
     }
 
     fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        // `os` puts `os.path` in `sys.modules` as it loads, as CPython's
+        // `os.py` does, so that the two are one module however reached.
+        let path = match module {
+            Some(_) if name == "os" => self.native("os.path"),
+            _ => None,
+        };
         let mut modules = self.modules.borrow_mut();
+        if let Some(path) = path
+            && modules.get_str("os.path").is_none()
+        {
+            modules.insert_str("os.path", path);
+        }
         match module {
             Some(m) => modules.insert_str(name, m.clone()),
             None => {
@@ -815,7 +860,6 @@ impl Host for PythonHost {
             Value::Str(_) => "str".to_string(),
             Value::Bytes(_) => "bytes".to_string(),
             Value::List(_) => "list".to_string(),
-            Value::Map(map) if map.borrow().is_namespace() => "module".to_string(),
             Value::Map(_) => "dict".to_string(),
             Value::Class(_) => "type".to_string(),
             Value::Function(_) => Kind::Function.name().to_string(),

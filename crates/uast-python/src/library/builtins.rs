@@ -853,17 +853,6 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     }
                     crate::library::named_tuples::changed(native, &name, None);
                 }
-                // A module has only the attributes it holds.
-                Value::Map(map) if map.borrow().is_namespace() => {
-                    let removed = map.borrow_mut().remove(&n).ok().flatten();
-                    if removed.is_none() {
-                        return Err(fail(
-                            i,
-                            ErrorKind::Attribute,
-                            format!("'module' object has no attribute '{name}'"),
-                        ));
-                    }
-                }
                 Value::Map(map) => {
                     map.borrow_mut().remove(&n).ok();
                 }
@@ -912,6 +901,28 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let listed = sort(i, listed, None, false)?;
                 return Ok(Value::list(listed));
             }
+            // A module lists the names it holds, or what a `__dir__` it
+            // holds gives, sorted (CPython's `module.__dir__`).
+            if let Value::Object(object) = &o
+                && is_module_object(i, &o)
+            {
+                let own = object.fields.borrow().get_str("__dir__");
+                let listed = match own {
+                    Some(method) => {
+                        let listed = i.call(&method, Arguments::default())?;
+                        i.elements(&listed)?
+                    }
+                    None => object
+                        .fields
+                        .borrow()
+                        .keys()
+                        .into_iter()
+                        .filter(|key| !matches!(key, Value::Str(k) if k.starts_with('$')))
+                        .collect(),
+                };
+                let listed = sort(i, listed, None, false)?;
+                return Ok(Value::list(listed));
+            }
             // A class whose metaclass has a `__dir__` lists what that
             // gives for the class, sorted.
             if let Value::Class(class) = &o
@@ -946,7 +957,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 }
                 Value::Class(class) => add_class(class, &mut add),
                 // A dictionary's keys are data, not attributes: what it
-                // answers to are its methods.
+                // answers to are its methods. A module's dict is one too.
                 Value::Map(map) if map.borrow().is_data() => names.extend(
                     [
                         "clear",
@@ -962,6 +973,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     ]
                     .map(String::from),
                 ),
+                // A map whose keys are its attributes (argparse's namespace).
                 Value::Map(map) => add(&map.borrow()),
                 _ => {}
             }
@@ -1026,6 +1038,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     Value::Map(object.fields.clone())
                 }
                 Value::Class(class) => crate::library::members::class_dict(class),
+                // What argparse's `parse_args` gives, which is a map here.
                 Value::Map(_) => o.clone(),
                 other => {
                     return Err(fail(
@@ -1231,19 +1244,68 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$public",
         native("$public", |i, a| {
             let module = arg(i, &a, 0, "module")?;
-            let Value::Map(map) = &module else {
-                return Ok(module);
-            };
-            let map = map.borrow();
-            let mut out = Map::new();
-            if let Some(all) = map.get_str("__all__") {
-                for name in i.elements(&all)? {
-                    let n = text(i, &name)?;
-                    if let Some(v) = map.get_str(&n) {
-                        out.insert_str(&n, v);
+            // A module's names are its namespace's, which are its fields.
+            // What its `__all__` names are its attributes, as CPython reads
+            // them: its own `__getattr__` may give one it does not hold
+            // (PEP 562), and one it cannot give is an error.
+            let (map, all) = match &module {
+                Value::Map(map) => (map.clone(), map.borrow().get_str("__all__")),
+                Value::Object(object) => {
+                    let mut all = module_all(i, &module)?;
+                    // A package's `__all__` may list submodules not
+                    // imported yet. CPython's star import imports them all
+                    // first, going through the list as it is then (a
+                    // submodule may add to it), then reads the names from
+                    // the package as it then is, `__all__` among them.
+                    let package = object.fields.borrow().get_str("__path__").is_some();
+                    if let Some(listed) = &all
+                        && package
+                    {
+                        let mut names = i.steps(listed)?;
+                        while let Some(name) = i.step(&mut names)? {
+                            let n = text(i, &name)?;
+                            match i.member(&module, &n) {
+                                Ok(_) => {}
+                                Err(e) if is_attribute_error(i, &e) => {
+                                    package_child(i, &object.fields, &n)?;
+                                }
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        all = module_all(i, &module)?;
                     }
+                    (object.fields.clone(), all)
+                }
+                // What is neither (a module that put `None` in its own
+                // place as it loaded) has no names to give.
+                _ => {
+                    return Err(raise(
+                        i,
+                        "ImportError",
+                        vec![Value::str(
+                            "from-import-* object has no __dict__ and no __all__",
+                        )],
+                    ));
+                }
+            };
+            let mut out = Map::new();
+            if let Some(all) = all {
+                // Through the list as it is while its names are read: a
+                // module's own `__getattr__` may add to it.
+                let mut names = i.steps(&all)?;
+                while let Some(name) = i.step(&mut names)? {
+                    let n = text(i, &name)?;
+                    let value = match &module {
+                        Value::Object(_) => i.member(&module, &n)?,
+                        _ => match map.borrow().get_str(&n) {
+                            Some(v) => v,
+                            None => continue,
+                        },
+                    };
+                    out.insert_str(&n, value);
                 }
             } else {
+                let map = map.borrow();
                 for (k, v) in map.iter() {
                     if let Value::Str(k) = k
                         && !k.starts_with('_')
@@ -1314,7 +1376,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let member = text(i, &member)?;
             match i.member(&module, &member) {
                 Ok(v) => Ok(v),
-                Err(e) => {
+                // Only a missing attribute is looked for as a submodule:
+                // anything else the lookup raised (a module's own
+                // `__getattr__` may raise anything) is the error.
+                Err(e) if !is_attribute_error(i, &e) => Err(e),
+                Err(_) => {
                     let name = text(i, &name)?;
                     // A submodule not yet imported. When there is no such
                     // submodule the member is what is missing; when there is
@@ -1323,20 +1389,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     match import_dotted(i, &dotted) {
                         Ok(v) => Ok(v),
                         // Neither a member nor a submodule: an ImportError,
-                        // as Python raises it.
-                        Err(failed)
-                            if no_module(&failed, &dotted)
-                                && e.kind == Some(ErrorKind::Attribute) =>
-                        {
-                            Err(raise(
-                                i,
-                                "ImportError",
-                                vec![Value::str(format!(
-                                    "cannot import name '{member}' from '{name}'"
-                                ))],
-                            ))
+                        // as Python raises it, naming the module's file.
+                        Err(failed) if no_module(&failed, &dotted) => {
+                            Err(cannot_import(i, &module, &name, &member))
                         }
-                        Err(failed) if no_module(&failed, &dotted) => Err(e),
                         Err(failed) => Err(failed),
                     }
                 }
@@ -1355,6 +1411,66 @@ fn no_module(failed: &Exception, name: &str) -> bool {
     };
     failed.kind == Some(ErrorKind::Import)
         && matches!(object.fields.borrow().get_str("name"), Some(Value::Str(n)) if &*n == name)
+}
+
+/// The `__all__` attribute of the module `module`, read as an attribute
+/// (its own `__getattr__` may give it): `None` when it has none.
+fn module_all(i: &mut Interpreter, module: &Value) -> Result<Option<Value>, Exception> {
+    match i.member(module, "__all__") {
+        Ok(all) => Ok(Some(all)),
+        Err(e) if is_attribute_error(i, &e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The submodule `child` of the package whose namespace is `namespace`,
+/// imported now: `None` when it is no package, or has no such submodule.
+/// An error the submodule's own code raises is the error.
+fn package_child(
+    i: &mut Interpreter,
+    namespace: &Rc<RefCell<Map>>,
+    child: &str,
+) -> Result<Option<Value>, Exception> {
+    let package = {
+        let namespace = namespace.borrow();
+        if namespace.get_str("__path__").is_none() {
+            return Ok(None);
+        }
+        match namespace.get_str("__name__") {
+            Some(Value::Str(name)) => name,
+            _ => return Ok(None),
+        }
+    };
+    let dotted = format!("{package}.{child}");
+    match import_dotted(i, &dotted) {
+        Ok(module) => Ok(Some(module)),
+        Err(failed) if no_module(&failed, &dotted) => Ok(None),
+        Err(failed) => Err(failed),
+    }
+}
+
+/// The ImportError `from name import member` raises when `module` has no
+/// such member and there is no such submodule, in CPython's words: they
+/// name the module's file, or say its location is unknown. The error's
+/// `name` and `path` are the module's name and file, as CPython's are.
+fn cannot_import(i: &mut Interpreter, module: &Value, name: &str, member: &str) -> Exception {
+    let file = match module {
+        Value::Object(object) => object.fields.borrow().get_str("__file__"),
+        Value::Map(map) => map.borrow().get_str("__file__"),
+        _ => None,
+    };
+    let (place, path) = match file {
+        Some(Value::Str(file)) => (file.to_string(), Value::Str(file)),
+        _ => ("unknown location".to_string(), Value::None),
+    };
+    let message = format!("cannot import name '{member}' from '{name}' ({place})");
+    let e = raise(i, "ImportError", vec![Value::str(message)]);
+    if let Value::Object(object) = &e.value {
+        let mut fields = object.fields.borrow_mut();
+        fields.insert_str("name", Value::str(name));
+        fields.insert_str("path", path);
+    }
+    e
 }
 
 /// What `locals()` gives for a name the body has not bound yet.
@@ -1820,19 +1936,19 @@ fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
 }
 
 /// Whether `value` is plainly data, which no class test takes as a class:
-/// a number, text, bytes, `None`, a list, or a dict that is no namespace.
+/// a number, text, bytes, `None`, a list, or a dict (a module's too).
 fn data(value: &Value) -> bool {
-    match value {
+    matches!(
+        value,
         Value::None
-        | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Float(_)
-        | Value::Str(_)
-        | Value::Bytes(_)
-        | Value::List(_) => true,
-        Value::Map(map) => !map.borrow().is_namespace(),
-        _ => false,
-    }
+            | Value::Bool(_)
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Str(_)
+            | Value::Bytes(_)
+            | Value::List(_)
+            | Value::Map(_)
+    )
 }
 
 /// `isinstance(value, class)` (`check` `__instancecheck__`) or
@@ -1892,22 +2008,6 @@ pub(crate) fn class_check(
             subclass(value, &derived, &own)
         });
     }
-    // A class deriving from ModuleType derives from the class the host
-    // gives in its place (see `base`), and its objects are modules.
-    if let Value::Native(n) = class
-        && &*n.name == "module"
-        && is_builtin_type(n)
-        && let Value::Class(module) = plain_class(i, "module")
-    {
-        let derived = match value {
-            Value::Object(o) if instance => o.class.derives(&module),
-            Value::Class(c) if !instance => c.derives(&module),
-            _ => false,
-        };
-        if derived {
-            return Ok(true);
-        }
-    }
     let plain = if instance {
         is_instance(value, class, &own)
             || crate::library::named_tuples::instance_of(i, value, class)
@@ -1966,9 +2066,6 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(i.host().global("$type").unwrap_or(Value::None))
         }
         Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
-        // A module's type as a base: objects of the class keep their
-        // attributes as a module's are kept.
-        Value::Native(n) if &*n.name == "module" => Ok(plain_class(i, "module")),
         // The built-in argparse parser, as a class that holds one.
         Value::Native(n) if &*n.name == "ArgumentParser" => {
             let module = i.import("_argparse_class")?;
@@ -2034,9 +2131,8 @@ pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     }
 }
 
-/// Whether `value` is an object of a class deriving from ModuleType,
-/// which derives from the class the host gives in its place (see
-/// `base`): a module, as CPython has it.
+/// Whether `value` is a module: an object of `types.ModuleType`, the
+/// host's class modules are objects of, or of a class deriving from it.
 pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
     let Value::Object(object) = value else {
         return false;
@@ -2062,8 +2158,8 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
         .entry(format!("${name}"))
         .or_insert_with(|| {
             let mut members = Map::new();
-            // A module made by a class deriving from ModuleType knows its
-            // name.
+            // `types.ModuleType`, the class modules are objects of: one it
+            // makes, or a class deriving from it makes, knows its name.
             if name == "module" {
                 members.insert_str(
                     "__init__",
@@ -2102,6 +2198,36 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
             }))
         })
         .clone()
+}
+
+/// What the module `module` holds under `name`, read from its namespace
+/// without running anything: a module is an object whose fields are its
+/// namespace (or, as another language's host may give it, the map).
+pub(crate) fn module_holds(module: &Value, name: &str) -> Option<Value> {
+    match module {
+        Value::Object(object) => object.fields.borrow().get_str(name),
+        Value::Map(map) => map.borrow().get_str(name),
+        _ => None,
+    }
+}
+
+/// A module as the program has it: an object of `types.ModuleType` whose
+/// fields are `namespace`, so that its `__dict__` is that map and what
+/// its code binds is set on it.
+pub(crate) fn module_object(host: &mut PythonHost, namespace: Rc<RefCell<Map>>) -> Value {
+    let Value::Class(class) = plain_class_of(host, "module") else {
+        return Value::Map(namespace);
+    };
+    // Its keys are data to the program, which reads the module's
+    // attributes through the module, never through its dict.
+    namespace.borrow_mut().make_data();
+    Value::Object(Rc::new(uast_eval::Object {
+        class,
+        fields: namespace,
+        hash: std::cell::Cell::new(None),
+        keyed_as: std::cell::OnceCell::new(),
+        host_state: std::cell::OnceCell::new(),
+    }))
 }
 
 /// The class a class definition makes: `class` as its body defined it,
@@ -2267,13 +2393,45 @@ fn init_subclass(
 /// member of the package it is in, as Python does; gives the module.
 pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     let parts: Vec<&str> = dotted.split('.').collect();
-    let mut module = i.import(parts[0])?;
+    let mut module = imported(i, parts[0])?;
     for at in 1..parts.len() {
-        let child = i.import(&parts[..=at].join("."))?;
+        let name = parts[..=at].join(".");
+        // A package that put `None` in its own place as it loaded has no
+        // submodules: CPython refuses one before looking for it.
+        if matches!(module, Value::None) {
+            let parent = parts[..at].join(".");
+            let message = format!("No module named '{name}'; '{parent}' is not a package");
+            return Err(module_not_found(i, message, &name));
+        }
+        let child = imported(i, &name)?;
         i.set_member(&module, parts[at], child.clone())?;
         module = child;
     }
     Ok(module)
+}
+
+/// The module `name`, imported. `None` in `sys.modules` under its name
+/// when the import starts halts it, as in CPython: a ModuleNotFoundError
+/// naming it. A module that puts `None` there itself as it loads is `None`
+/// to the import that loaded it.
+fn imported(i: &mut Interpreter, name: &str) -> Outcome {
+    if !matches!(i.host().bound_module(name), Some(Some(Value::None))) {
+        return i.import(name);
+    }
+    let message = format!("import of {name} halted; None in sys.modules");
+    Err(module_not_found(i, message, name))
+}
+
+/// A ModuleNotFoundError saying `message`, for the module `name`.
+fn module_not_found(i: &mut Interpreter, message: String, name: &str) -> Exception {
+    let e = raise(i, "ModuleNotFoundError", vec![Value::str(message)]);
+    if let Value::Object(object) = &e.value {
+        object
+            .fields
+            .borrow_mut()
+            .insert_str("name", Value::str(name));
+    }
+    e
 }
 
 /// `$unpack(value, count, starred)`: the elements of `value` as a list, for
@@ -2558,9 +2716,6 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
             ("staticmethod" | "classmethod", Value::Native(made)) => {
                 matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
             }
-            // A module is a map standing for a namespace; a dict that
-            // holds a name is none.
-            ("module", Value::Map(m)) => m.borrow().is_namespace(),
             _ => false,
         },
         _ => false,
@@ -2700,10 +2855,7 @@ pub(crate) fn write_standard(
     let stream = i
         .host_as::<PythonHost>()
         .and_then(|h| h.modules.borrow().get_str("sys"))
-        .and_then(|sys| match sys {
-            Value::Map(sys) => sys.borrow().get_str(name),
-            _ => None,
-        });
+        .and_then(|sys| module_holds(&sys, name));
     let direct = stream.as_ref().is_none_or(|out| {
         out.opaque::<PyFile>().is_some_and(|f| {
             f.stream == Some(number)

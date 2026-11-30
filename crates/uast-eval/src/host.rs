@@ -74,6 +74,15 @@ pub trait Host: Any {
         (at == 0).then_some(SearchStep::Host)
     }
 
+    /// The value the module whose namespace is `namespace` is to the
+    /// program: by default the map itself, or a value of the language's
+    /// own that keeps its members in that map (Python's module, whose
+    /// `__dict__` is the map). The interpreter keeps and binds this value
+    /// as the module, and runs the module's code in the map.
+    fn module_value(&mut self, namespace: std::rc::Rc<std::cell::RefCell<crate::Map>>) -> Value {
+        Value::Map(namespace)
+    }
+
     /// What the language's own table of modules (Python's `sys.modules`)
     /// has under `name` now: `Some(None)` when the program took it out,
     /// so that the module is looked for anew, and `Some` of a value when
@@ -176,6 +185,15 @@ pub trait Host: Any {
     /// (Python's `__iadd__`): what it gives is what the target is then.
     fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
         let _ = op;
+        None
+    }
+
+    /// A function the object `value` holds itself that stands for
+    /// `protocol` when its class defines none, called with the protocol's
+    /// arguments alone: Python's module-level `__getattr__`, which a
+    /// module's namespace holds. `None`, the default, for none.
+    fn own_protocol(&mut self, value: &Value, protocol: Protocol) -> Option<Value> {
+        let _ = (value, protocol);
         None
     }
 

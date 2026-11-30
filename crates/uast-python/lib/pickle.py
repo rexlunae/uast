@@ -166,11 +166,11 @@ def _reduction(obj, proto):
         return obj.__reduce_ex__(proto)
     if hasattr(kind, '__reduce__'):
         return obj.__reduce__()
-    # An object of a class deriving from ModuleType, which CPython's
-    # copyreg tries to make a module of before protocol 2, and its
-    # `object.__reduce_ex__` refuses from then on.
+    # A module, which CPython's `object.__reduce_ex__` refuses. Before
+    # protocol 2 copyreg refuses a module itself, and tries to make a
+    # module of an object of a class deriving from ModuleType.
     if isinstance(obj, _ModuleType):
-        if proto < 2:
+        if proto < 2 and kind is not _ModuleType:
             raise TypeError("module() argument 'name' must be str, not %s"
                             % kind.__name__)
         raise TypeError("cannot pickle %r object" % kind.__name__)
