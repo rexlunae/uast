@@ -317,6 +317,15 @@ fn a_built_in_answers_an_operator_its_subclass_says_nothing_of() {
 }
 
 #[test]
+fn what_stands_for_a_whole_number_is_taken_as_one() {
+    // An object of a class deriving from int, or with an `__index__`, as
+    // a subscript, a slice bound, a repetition count and an integer
+    // argument, and what is refused in CPython's words; the members of
+    // IntEnum, IntFlag and StrEnum as the ints and strings they are.
+    assert_eq!(prints_as_python("index_protocol.py", &[]), []);
+}
+
+#[test]
 fn a_list_is_gone_through_as_it_is_at_each_step() {
     // A loop over a list meets what its body adds, takes out or changes;
     // an iterator goes on from where a loop, a search or `next` left it,

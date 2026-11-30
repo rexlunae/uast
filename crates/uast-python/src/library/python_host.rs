@@ -743,6 +743,10 @@ impl Host for PythonHost {
         crate::library::inherited_operators::inherited(op, own, other, right)
     }
 
+    fn index_method(&mut self) -> Option<&'static str> {
+        Some("__index__")
+    }
+
     fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
         in_place::method(op)
     }

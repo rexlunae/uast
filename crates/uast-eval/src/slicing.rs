@@ -56,13 +56,12 @@ impl Interpreter {
         match v {
             Value::Int(n) => Ok(*n),
             Value::Bool(b) => Ok(i128::from(*b)),
-            other => Err(self.error(
-                ErrorKind::Type,
-                &format!(
-                    "slice indices must be integers or None, not {}",
-                    other.kind_name()
-                ),
-            )),
+            other => match self.whole_index(other)? {
+                Some(n) => Ok(n),
+                None => Err(self.fault(crate::Fault::SliceBound {
+                    bound: other.clone(),
+                })),
+            },
         }
     }
 

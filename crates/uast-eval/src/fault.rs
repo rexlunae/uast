@@ -104,6 +104,11 @@ pub enum Fault {
     },
     /// The class `class` has no constructor, and was given arguments.
     NoArguments { class: Rc<Class> },
+    /// What the member `method` an object stands for a whole number with
+    /// (Python's `__index__`) gave, `given`, is no integer.
+    NotWhole { method: String, given: Value },
+    /// `bound`, a bound of a slice, is no whole number.
+    SliceBound { bound: Value },
     /// There is no module `name`.
     Module { name: String },
 }
@@ -148,7 +153,9 @@ impl Fault {
             | Fault::Excess { .. }
             | Fault::Unexpected { .. }
             | Fault::Repeated { .. }
-            | Fault::NoArguments { .. } => ErrorKind::Type,
+            | Fault::NoArguments { .. }
+            | Fault::NotWhole { .. }
+            | Fault::SliceBound { .. } => ErrorKind::Type,
         }
     }
 }
@@ -236,6 +243,16 @@ impl fmt::Display for Fault {
                 ..
             } => write!(f, "{function} got the argument {parameter} twice"),
             Fault::NoArguments { class } => write!(f, "{} takes no arguments", class.name),
+            Fault::NotWhole { method, given } => {
+                write!(f, "{method} gave a {}, not an integer", given.kind_name())
+            }
+            Fault::SliceBound { bound } => {
+                write!(
+                    f,
+                    "a slice bound is an integer, not a {}",
+                    bound.kind_name()
+                )
+            }
             Fault::Module { name } => write!(f, "no module named {name}"),
         }
     }
