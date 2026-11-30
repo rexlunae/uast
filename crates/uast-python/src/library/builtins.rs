@@ -1276,11 +1276,24 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     }
                     (object.fields.clone(), all)
                 }
-                _ => return Ok(module),
+                // What is neither (a module that put `None` in its own
+                // place as it loaded) has no names to give.
+                _ => {
+                    return Err(raise(
+                        i,
+                        "ImportError",
+                        vec![Value::str(
+                            "from-import-* object has no __dict__ and no __all__",
+                        )],
+                    ));
+                }
             };
             let mut out = Map::new();
             if let Some(all) = all {
-                for name in i.elements(&all)? {
+                // Through the list as it is while its names are read: a
+                // module's own `__getattr__` may add to it.
+                let mut names = i.steps(&all)?;
+                while let Some(name) = i.step(&mut names)? {
                     let n = text(i, &name)?;
                     let value = match &module {
                         Value::Object(_) => i.member(&module, &n)?,
@@ -2382,7 +2395,15 @@ pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     let parts: Vec<&str> = dotted.split('.').collect();
     let mut module = imported(i, parts[0])?;
     for at in 1..parts.len() {
-        let child = imported(i, &parts[..=at].join("."))?;
+        let name = parts[..=at].join(".");
+        // A package that put `None` in its own place as it loaded has no
+        // submodules: CPython refuses one before looking for it.
+        if matches!(module, Value::None) {
+            let parent = parts[..at].join(".");
+            let message = format!("No module named '{name}'; '{parent}' is not a package");
+            return Err(module_not_found(i, message, &name));
+        }
+        let child = imported(i, &name)?;
         i.set_member(&module, parts[at], child.clone())?;
         module = child;
     }
@@ -2398,6 +2419,11 @@ fn imported(i: &mut Interpreter, name: &str) -> Outcome {
         return i.import(name);
     }
     let message = format!("import of {name} halted; None in sys.modules");
+    Err(module_not_found(i, message, name))
+}
+
+/// A ModuleNotFoundError saying `message`, for the module `name`.
+fn module_not_found(i: &mut Interpreter, message: String, name: &str) -> Exception {
     let e = raise(i, "ModuleNotFoundError", vec![Value::str(message)]);
     if let Value::Object(object) = &e.value {
         object
@@ -2405,7 +2431,7 @@ fn imported(i: &mut Interpreter, name: &str) -> Outcome {
             .borrow_mut()
             .insert_str("name", Value::str(name));
     }
-    Err(e)
+    e
 }
 
 /// `$unpack(value, count, starred)`: the elements of `value` as a list, for

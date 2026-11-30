@@ -716,9 +716,11 @@ fn a_star_import_imports_the_submodules_all_lists() {
     // listed name that is neither an attribute nor a submodule is an
     // AttributeError, and `None` in `sys.modules` for a listed submodule
     // halts the import. A module that puts `None` there itself is `None`
-    // to the import that loads it, and halts the next.
+    // to the import that loads it, and halts the next; a star import of it
+    // is an ImportError, and a package that does so has no submodules. A
+    // module's own `__getattr__` may add to `__all__` as names are read.
     let root = directory("star-submodules");
-    for package in ["pkg", "bad", "late", "held", "grow"] {
+    for package in ["pkg", "bad", "late", "held", "grow", "pkg/disabled", "dyn"] {
         std::fs::create_dir_all(root.join(package)).unwrap();
     }
     let files = [
@@ -742,6 +744,27 @@ fn a_star_import_imports_the_submodules_all_lists() {
             "import sys\nsys.modules[__name__] = None\n",
         ),
         (
+            "pkg/selfstar.py",
+            "import sys\nsys.modules[__name__] = None\n",
+        ),
+        (
+            "pkg/disabled/__init__.py",
+            "import sys\nsys.modules[__name__] = None\n",
+        ),
+        ("pkg/disabled/child.py", "print('child ran')\n"),
+        (
+            "dyn/__init__.py",
+            "__all__ = ['a', 'b']\n\
+             a = 1\n\
+             def __getattr__(name):\n\
+             \x20   if name == 'b':\n\
+             \x20       __all__.append('c')\n\
+             \x20       return 2\n\
+             \x20   if name == 'c':\n\
+             \x20       return 3\n\
+             \x20   raise AttributeError(name)\n",
+        ),
+        (
             "main.py",
             "import sys\n\
              from pkg import *\n\
@@ -758,7 +781,13 @@ fn a_star_import_imports_the_submodules_all_lists() {
              from pkg import selfnone\n\
              print(selfnone)\n\
              try:\n    __import__('pkg.selfnone')\n\
-             except ImportError as e:\n    print(type(e).__name__, e)\n",
+             except ImportError as e:\n    print(type(e).__name__, e)\n\
+             try:\n    from pkg.selfstar import *\n\
+             except ImportError as e:\n    print(type(e).__name__, e)\n\
+             try:\n    import pkg.disabled.child\n\
+             except ImportError as e:\n    print(type(e).__name__, e, e.name)\n\
+             from dyn import *\n\
+             print(a, b, c)\n",
         ),
     ];
     for (path, text) in files {
@@ -780,7 +809,10 @@ fn a_star_import_imports_the_submodules_all_lists() {
          ModuleNotFoundError import of held.gone halted; None in sys.modules held.gone\n\
          grow.first 2\n\
          None\n\
-         ModuleNotFoundError import of pkg.selfnone halted; None in sys.modules\n"
+         ModuleNotFoundError import of pkg.selfnone halted; None in sys.modules\n\
+         ImportError from-import-* object has no __dict__ and no __all__\n\
+         ModuleNotFoundError No module named 'pkg.disabled.child'; 'pkg.disabled' is not a package pkg.disabled.child\n\
+         1 2 3\n"
     );
 }
 
