@@ -960,3 +960,35 @@ def missing_key_argument(template):
 
 show("bytes missing key argument", lambda: missing_key_argument(b"%(k)s"))
 show("text missing key argument", lambda: missing_key_argument("%(k)s"))
+
+
+class OwnerGetter:
+    def __get__(self, instance, owner):
+        def lookup(key):
+            return (instance.__name__, owner.__name__, key)
+
+        return lookup
+
+
+class OwnerLabel:
+    def __get__(self, instance, owner):
+        return (instance.__name__, owner.__name__)
+
+
+class DescriptorIndexing(type):
+    __getitem__ = OwnerGetter()
+    label = OwnerLabel()
+
+
+class DescriptorIndexed(metaclass=DescriptorIndexing):
+    pass
+
+
+class DescriptorChild(DescriptorIndexed):
+    pass
+
+
+show("descriptor metaclass indexed", lambda: DescriptorIndexed[3])
+show("descriptor metaclass indexed subclass", lambda: DescriptorChild["k"])
+show("descriptor metaclass member", lambda: DescriptorChild.label)
+show("key % descriptor metaclass", lambda: "%(a)s" % DescriptorIndexed)

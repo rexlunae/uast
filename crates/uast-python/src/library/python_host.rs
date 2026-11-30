@@ -890,6 +890,12 @@ impl Host for PythonHost {
     fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
         match receiver {
             Value::Tuple(tuple) => self.named.kind(tuple).map(Value::Native),
+            // A class is read through its metaclass, which is what a
+            // descriptor the metaclass defines is told owns it.
+            Value::Class(class) => match class.member(METACLASS) {
+                Some(meta @ Value::Class(_)) => Some(meta),
+                _ => None,
+            },
             _ => None,
         }
     }

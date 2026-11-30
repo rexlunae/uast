@@ -149,7 +149,8 @@ pub trait Host: Any {
     }
 
     /// The type a descriptor's `__get__` is told it is read through, for
-    /// a receiver that is no object (a Python named tuple's type).
+    /// a receiver that is no object (a Python named tuple's type, or a
+    /// Python class's metaclass).
     fn receiver_type(&mut self, receiver: &Value) -> Option<Value> {
         let _ = receiver;
         None

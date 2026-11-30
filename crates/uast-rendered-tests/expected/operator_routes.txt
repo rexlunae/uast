@@ -329,3 +329,7 @@ bytes two lengths ValueError unsupported format character 'l' (0x6c) at index 2
 length then s 'x' str
 bytes missing key argument b'k' bytes
 text missing key argument 'k' str
+descriptor metaclass indexed ('DescriptorIndexed', 'DescriptorIndexing', 3) tuple
+descriptor metaclass indexed subclass ('DescriptorChild', 'DescriptorIndexing', 'k') tuple
+descriptor metaclass member ('DescriptorChild', 'DescriptorIndexing') tuple
+key % descriptor metaclass "('DescriptorIndexed', 'DescriptorIndexing', 'a')" str
