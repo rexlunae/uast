@@ -5220,3 +5220,175 @@ fn an_array_defined_without_its_bound_takes_the_bound_declared_before() {
         .collect();
     assert_eq!(arrays.len(), 1, "{:?}", lowered.program.globals);
 }
+
+/// A static member function template's address, named with its arguments
+/// as written, in a table of function pointers: protobuf's
+/// `TcParser::kMiniParseTable` holds `&MpVarint<false>` and
+/// `&MpVarint<true>`, and `&Error` beside them. Each is the address of
+/// that specialization, so the table's items are distinct functions.
+#[test]
+fn a_static_member_template_specialization_takes_its_own_address() {
+    let source = r#"
+struct Msg { int n; };
+typedef const char* (*Fn)(Msg*);
+struct P {
+    template <bool split>
+    static const char* Mp(Msg* m) { return split ? "split" : "whole"; }
+    static const char* Err(Msg* m) { return "error"; }
+    static const Fn kTable[];
+};
+const Fn P::kTable[] = { &P::Err, &P::Mp<false>, &P::Mp<true> };
+int main() {
+    Msg m{0};
+    if (P::kTable[0](&m) != P::Err(&m)) return 1;
+    if (P::kTable[1](&m) != P::Mp<false>(&m)) return 2;
+    if (P::kTable[2](&m) != P::Mp<true>(&m)) return 3;
+    if (P::kTable[1](&m) == P::kTable[2](&m)) return 4;
+    return 0;
+}
+"#;
+    assert_eq!(evaluated(source), Ok(0));
+}
+
+/// The shape protobuf's `TcParser::kMiniParseTable` has: a `constexpr`
+/// static member array defined out of line, each item the address of a
+/// static member function template's specialization named with its
+/// arguments as written, mixed with plain static member functions.
+#[test]
+fn a_constexpr_static_member_table_of_template_specializations() {
+    let source = r#"
+struct Msg { int n; };
+typedef const char* (*TailCallParseFunc)(Msg*);
+struct TcParser {
+    template <bool split>
+    static const char* MpVarint(Msg* m) { return split ? "split" : "whole"; }
+    template <bool split>
+    static const char* MpFixed(Msg* m) { return split ? "sfixed" : "fixed"; }
+    static const char* MpFallback(Msg* m) { return "fallback"; }
+    static const char* Error(Msg* m) { return "error"; }
+    static constexpr TailCallParseFunc kMiniParseTable[] = {
+        &MpFallback,
+        &MpVarint<false>,
+        &MpFixed<false>,
+        &MpVarint<true>,
+        &MpFixed<true>,
+        &Error,
+    };
+};
+int main() {
+    Msg m{0};
+    if (TcParser::kMiniParseTable[0](&m) != TcParser::MpFallback(&m)) return 1;
+    if (TcParser::kMiniParseTable[1](&m) != TcParser::MpVarint<false>(&m)) return 2;
+    if (TcParser::kMiniParseTable[2](&m) != TcParser::MpFixed<false>(&m)) return 3;
+    if (TcParser::kMiniParseTable[3](&m) != TcParser::MpVarint<true>(&m)) return 4;
+    if (TcParser::kMiniParseTable[4](&m) != TcParser::MpFixed<true>(&m)) return 5;
+    if (TcParser::kMiniParseTable[5](&m) != TcParser::Error(&m)) return 6;
+    return 0;
+}
+"#;
+    assert_eq!(evaluated(source), Ok(0));
+}
+
+/// A specialization's arguments are all consumed: two arguments name the
+/// two-parameter overload, not the one-parameter one with one left over.
+#[test]
+fn an_address_consumes_every_argument_of_its_specialization() {
+    let source = r#"
+struct S {
+    template <int N> static int f() { return 1; }
+    template <int N, int M> static int f() { return 2; }
+};
+int main() { int (*p)() = &S::f<1, 2>; return p(); }
+"#;
+    assert_eq!(evaluated(source), Ok(2));
+}
+
+/// Taking a function's address does not call it, so a parameter that a
+/// call would need an argument for is no reason to refuse its address.
+#[test]
+fn an_address_needs_no_argument_for_a_parameter() {
+    let source = r#"
+struct S {
+    template <class T> static int f(T) { return 1; }
+    template <class T> static int f(T, T) { return 2; }
+};
+int main() { int (*p)(int) = &S::f<int>; return p(0); }
+"#;
+    assert_eq!(evaluated(source), Ok(1));
+}
+
+/// A constrained overload whose arguments do not meet its constraint is not
+/// the one an address names, even though taking the address calls nothing.
+#[test]
+fn an_address_skips_an_unsatisfied_constraint() {
+    let source = r#"
+struct S {
+    template <int N> requires (N == 0) static int f() { return 1; }
+    template <int N> requires (N != 0) static int f() { return 2; }
+};
+int main() { int (*p)() = &S::f<1>; return p(); }
+"#;
+    assert_eq!(evaluated(source), Ok(2));
+}
+
+/// A parameter the arguments do not reach takes its default, as a call's
+/// does, so the address names a complete specialization.
+#[test]
+fn an_address_fills_a_defaulted_parameter() {
+    let source = r#"
+struct S {
+    template <int N, int M = 7> static int f() { return M; }
+    template <class T> static int f() { return 0; }
+};
+int main() { int (*p)() = &S::f<1>; return p(); }
+"#;
+    assert_eq!(evaluated(source), Ok(7));
+}
+
+/// A default that does not substitute is not a specialization: no `f` is
+/// formed for a `T` without the `type` its default needs, though every
+/// parameter the signature names is bound. The name is the other overload's,
+/// as the compiler takes it.
+#[test]
+fn an_address_skips_a_default_that_does_not_substitute() {
+    same(
+        "failing_default",
+        r#"
+struct Empty {};
+struct S {
+    template <class T, class U = int, class = typename T::type> static int f(U) { return 1; }
+    template <class T> static int f(int) { return 2; }
+};
+int main() { int (*p)(int) = &S::f<Empty>; return p(0); }
+"#,
+    );
+}
+
+/// The same default is filled when the name picks out one function, which
+/// is not the overload path: `&S::f<2>` names the only `f`, and `M` still
+/// takes its default of 7 for the body to read.
+#[test]
+fn an_address_fills_a_default_when_the_name_is_no_overload() {
+    same(
+        "sole_default",
+        r#"
+struct S { template <int N, int M = 7> static int f() { return M * N; } };
+int main() { int (*p)() = &S::f<2>; return p(); }
+"#,
+    );
+}
+
+/// A specialization's name is the pointer to it, written without `&`:
+/// `apply(compare<int>)` passes the one function its arguments name, where
+/// an overloaded name alone would have nothing to choose among yet.
+#[test]
+fn a_specialization_is_passed_as_the_pointer_it_names() {
+    same(
+        "bare_spec",
+        r#"
+struct S { template <class T> static int f(T x) { return x + 1; } };
+int apply(int (*g)(int)) { return g(1); }
+int main() { return apply(S::f<int>); }
+"#,
+    );
+}

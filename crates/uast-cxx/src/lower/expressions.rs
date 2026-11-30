@@ -943,11 +943,19 @@ impl Body<'_, '_> {
                     // the pointer or reference it initializes, as `f` is.
                     Operand::Overload {
                         ref candidates,
+                        ref explicit,
                         object: None,
                         ..
                     } => match candidates.as_slice() {
-                        [f] if !self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty()) => {
-                            let (address, pointer) = self.sole_function(candidates, at)?;
+                        // A specialization named with its arguments as
+                        // written is already the one function meant, so
+                        // its address is taken here rather than left to
+                        // the initializer to choose.
+                        [f] if !self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty())
+                            || explicit.is_some() =>
+                        {
+                            let (address, pointer) =
+                                self.sole_function(candidates, explicit.as_deref(), at)?;
                             Ok(Operand::Value(address, pointer))
                         }
                         _ => Ok(operand),
