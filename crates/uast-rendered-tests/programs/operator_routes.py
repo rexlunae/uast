@@ -743,3 +743,51 @@ show("subclass bytes __rmod__ %a", lambda: RawBlob(b"v").__rmod__(b"[%a]"))
 show("super __rmod__", lambda: "%s" % SuperMod("raw"))
 show("int subclass __add__ float", lambda: Shown(2).__add__(2.5))
 show("int subclass __radd__", lambda: Shown(2).__radd__(3))
+
+print("-- what % takes as a mapping, and bytes as themselves")
+
+
+class IndexedText(str):
+    def __getitem__(self, key):
+        return "item"
+
+
+class OwnBytes(bytes):
+    def __bytes__(self):
+        return b"override"
+
+
+class Row(tuple):
+    pass
+
+
+class Column(list):
+    pass
+
+
+class Keyed(dict):
+    pass
+
+
+show("literal % str with __getitem__", lambda: "literal" % IndexedText("unused"))
+show("str with __getitem__ __rmod__", lambda: IndexedText("unused").__rmod__("literal"))
+show("%s % str with __getitem__", lambda: "<%s>" % IndexedText("x"))
+show("literal % list", lambda: "literal" % [1])
+show("literal % list subclass", lambda: "literal" % Column([1]))
+show("literal % bytes", lambda: "literal" % b"x")
+show("literal % int", lambda: "literal" % 5)
+show("key % list", lambda: "%(a)s" % [1])
+show("key % bytes", lambda: "%(a)s" % b"x")
+show("key % dict subclass", lambda: "%(a)s" % Keyed(a=1))
+show("two % tuple subclass", lambda: "%s %s" % Row((1, 2)))
+show("literal % empty tuple subclass", lambda: "literal" % Row(()))
+show("bytes literal % bytes subclass", lambda: b"literal" % OwnBytes(b"x"))
+show("bytes literal % bytearray", lambda: b"literal" % bytearray(b"x"))
+show("bytes literal % list", lambda: b"literal" % [1])
+show("bytes literal % view", lambda: b"literal" % memoryview(b"x"))
+show("bytes key % dict subclass", lambda: b"%(a)s" % Keyed({b"a": b"v"}))
+show("%b of bytes with __bytes__", lambda: b"%b" % OwnBytes(b"raw"))
+show("%s of bytes with __bytes__", lambda: b"%s" % OwnBytes(b"raw"))
+show("bytes __rmod__ %b with __bytes__", lambda: bytes.__rmod__(OwnBytes(b"raw"), b"%b"))
+show("subclass __rmod__ %s with __bytes__", lambda: OwnBytes(b"raw").__rmod__(b"%s"))
+show("%r of bytes with __bytes__", lambda: b"%r" % OwnBytes(b"raw"))

@@ -1112,7 +1112,9 @@ fn value_dunder_of(receiver: &Value, inner: &Value, name: &str) -> Option<Value>
             if let (B::Add, false, Value::Bytes(left)) = (op, reflected, &own)
                 && let Ok(Some(right)) = crate::library::bytes_methods::bytes_like(i, &other)
             {
-                return Ok(Value::bytes([&left[..], &right[..]].concat()));
+                return Ok(Value::Bytes(
+                    left.iter().chain(right.iter()).copied().collect(),
+                ));
             }
         }
         if reflected {

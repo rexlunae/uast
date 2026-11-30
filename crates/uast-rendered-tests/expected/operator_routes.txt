@@ -227,3 +227,26 @@ subclass bytes __rmod__ %a b'[RawBlob(shown)]' bytes
 super __rmod__ 'through super' str
 int subclass __add__ float NotImplemented NotImplementedType
 int subclass __radd__ 5 int
+-- what % takes as a mapping, and bytes as themselves
+literal % str with __getitem__ TypeError not all arguments converted during string formatting
+str with __getitem__ __rmod__ TypeError not all arguments converted during string formatting
+%s % str with __getitem__ '<x>' str
+literal % list 'literal' str
+literal % list subclass 'literal' str
+literal % bytes 'literal' str
+literal % int TypeError not all arguments converted during string formatting
+key % list TypeError list indices must be integers or slices, not str
+key % bytes TypeError byte indices must be integers or slices, not str
+key % dict subclass '1' str
+two % tuple subclass '1 2' str
+literal % empty tuple subclass 'literal' str
+bytes literal % bytes subclass TypeError not all arguments converted during bytes formatting
+bytes literal % bytearray TypeError not all arguments converted during bytes formatting
+bytes literal % list b'literal' bytes
+bytes literal % view b'literal' bytes
+bytes key % dict subclass b'v' bytes
+%b of bytes with __bytes__ b'raw' bytes
+%s of bytes with __bytes__ b'raw' bytes
+bytes __rmod__ %b with __bytes__ b'raw' bytes
+subclass __rmod__ %s with __bytes__ b'raw' bytes
+%r of bytes with __bytes__ b"b'raw'" bytes

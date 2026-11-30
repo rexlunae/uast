@@ -547,6 +547,11 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
             )),
         };
     }
+    // Bytes are themselves, whatever a class deriving from `bytes` says
+    // its `__bytes__` are, as CPython reads them.
+    if let Some(Value::Bytes(b)) = i.host().unwrap(value) {
+        return Ok(latin(&b));
+    }
     // A buffer (bytearray, memoryview, array) is read, whatever a class
     // deriving from it says its `__bytes__` are, and however its bytes
     // lie; anything else is asked.
@@ -584,17 +589,26 @@ fn percent_text(
     values: &Value,
     bytes: bool,
 ) -> Result<String, Exception> {
-    // A dict, or any object that can be subscripted, is where `%(key)`
-    // looks its keys up (CPython takes any mapping that is not a tuple or
-    // text).
-    let mapping = match values {
-        Value::Map(_) => true,
+    // What `%(key)` looks its keys up in, as CPython decides it: anything
+    // that can be subscripted (a dict, a list, bytes, an object whose
+    // class has `__getitem__`) but a tuple or a string, and in bytes
+    // formatting bytes or a bytearray, of a class deriving from them or
+    // not. A string that only has a `__getitem__` of its own is formatted.
+    let own = i.host().unwrap(values);
+    let kind = own.as_ref().unwrap_or(values);
+    let mapping = match kind {
+        Value::Tuple(_) | Value::Str(_) => false,
+        Value::Bytes(_) => !bytes,
+        Value::Map(_) | Value::List(_) => true,
+        _ if bytes && crate::library::bytes_methods::is_bytearray(values) => false,
         Value::Object(o) => o.class.member("__getitem__").is_some(),
         _ => false,
     };
-    let mut positional: Vec<Value> = match values {
+    // The items of a tuple, of a class deriving from `tuple` too, are the
+    // values; anything else is the one value.
+    let mut positional: Vec<Value> = match kind {
         Value::Tuple(t) => t.to_vec(),
-        other => vec![other.clone()],
+        _ => vec![values.clone()],
     };
     positional.reverse();
     // Once a key is looked up, the values are the mapping's alone: a
@@ -703,8 +717,8 @@ fn percent_text(
                 None => return Err(fail(i, ErrorKind::Key, k)),
             },
             // Any other mapping is subscripted, with bytes keys for bytes
-            // formatting; what it raises goes through.
-            (Some(k), Value::Object(_)) if mapping => {
+            // formatting; what it raises goes through (`'%(a)s' % [1]`).
+            (Some(k), _) if mapping => {
                 let key = if bytes {
                     Value::Bytes(k.chars().map(|c| c as u32 as u8).collect::<Vec<_>>().into())
                 } else {
