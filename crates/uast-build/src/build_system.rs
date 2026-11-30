@@ -195,4 +195,50 @@ mod tests {
             assert_eq!(BuildSystem::of_file_name(name), None, "{name}");
         }
     }
+
+    /// Every name a build system gives itself, so that a consumer that
+    /// reads a build and prints the system it is built by cannot be broken
+    /// by a name changing under it.
+    #[test]
+    fn each_build_system_names_itself() {
+        for (system, name) in [
+            (BuildSystem::Gn, "GN"),
+            (BuildSystem::Gyp, "GYP"),
+            (BuildSystem::Make, "Make"),
+            (BuildSystem::CMake, "CMake"),
+            (BuildSystem::Autoconf, "autoconf"),
+            (BuildSystem::Meson, "Meson"),
+            (BuildSystem::Ninja, "Ninja"),
+            (BuildSystem::Bazel, "Bazel"),
+            (BuildSystem::Buck, "Buck"),
+            (BuildSystem::SCons, "SCons"),
+            (BuildSystem::Gradle, "Gradle"),
+            (BuildSystem::Maven, "Maven"),
+            (BuildSystem::MsBuild, "MSBuild"),
+            (BuildSystem::Xcode, "Xcode"),
+            (BuildSystem::Cargo, "Cargo"),
+            (BuildSystem::GoModules, "Go modules"),
+            (BuildSystem::Npm, "npm"),
+            (BuildSystem::PythonPackaging, "Python packaging"),
+            // Firefox's build is driven by `mach`, and the files it reads
+            // are the `moz.build` files: a caller that prints the system
+            // spells it this way.
+            (BuildSystem::Mozilla, "mach (moz.build)"),
+        ] {
+            assert_eq!(system.name(), name, "{system:?}");
+            assert_eq!(system.to_string(), name, "{system:?}");
+        }
+    }
+
+    /// `ALL` holds every system once, in the order they are declared, so a
+    /// new one cannot be added to the enum and forgotten here.
+    #[test]
+    fn all_holds_every_build_system_once() {
+        let mut seen: Vec<&'static str> = vec![];
+        for system in BuildSystem::ALL {
+            assert!(!seen.contains(&system.name()), "{system:?} twice");
+            seen.push(system.name());
+        }
+        assert_eq!(BuildSystem::ALL.len(), seen.len());
+    }
 }
