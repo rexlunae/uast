@@ -338,3 +338,23 @@ fn a_korean_sentence_round_trips_through_its_lexicon_as_a_file() {
         .expect("it writes");
     assert_eq!(written.text, SENTENCE);
 }
+
+/// A subject marks itself with 가 and leaves the object bare: the noun before
+/// a lexical verb is still that verb's object. Only a copula takes the noun
+/// before it as what it says of the subject.
+#[test]
+fn an_unmarked_object_is_still_the_object() {
+    let catalog = Catalog::seed_korean();
+    let profile = LanguageProfile::korean();
+    let analysis = Chunker::new(&catalog, &profile)
+        .analyse("아이 가 책 읽는다.", &korean())
+        .expect("it reads");
+    analysis.check().expect("a tree");
+    assert_eq!(
+        role(&analysis, "책").0,
+        UniversalRelation::Obj,
+        "{}",
+        analysis.to_conllu()
+    );
+    assert_eq!(role(&analysis, "아이").0, UniversalRelation::Nsubj);
+}

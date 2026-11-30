@@ -534,7 +534,35 @@ impl<'a> Chunker<'a> {
                     // (Arabic *يقرأ الطفل الكتاب*) and the object comes first in
                     // one that does not, as in English and Spanish.
                     let verb_initial = self.profile.clause_order == ClauseOrder::VerbInitial;
-                    if subject.is_none() && (verb_initial || leads_with_nominative(words, start)) {
+                    // A verb-initial language may drop its subject, and a lone
+                    // phrase after the verb could then be either a subject that
+                    // came after it or the object of the dropped subject.
+                    // Position alone cannot tell them apart; what follows can,
+                    // and so can the verb's valency:
+                    //
+                    // - with another phrase behind this one, this is the
+                    //   subject and that one the object (*يقرأ الطفل الكتاب*,
+                    //   "the child reads the book");
+                    // - a transitive verb with nothing behind it takes this
+                    //   phrase as the object it governs (*يقرأ الكتاب*, "he
+                    //   reads the book").
+                    //
+                    // An intransitive verb, or one the lexicon does not
+                    // describe, keeps the reading that the phrase is the
+                    // subject, which is what a clause that opened with its verb
+                    // looks like when its subject follows.
+                    // `noun_phrase` advanced `*at` past this phrase; a noun
+                    // phrase starting there is one more, which makes this one
+                    // the subject. A phrase that starts is not read here, only
+                    // its first word looked at.
+                    let more_follows = self.starts_noun_phrase(words, *at);
+                    let dropped_subject = verb_initial
+                        && !more_follows
+                        && self.valency_of(&words[verb], language) == Some(true);
+                    if subject.is_none()
+                        && !dropped_subject
+                        && (verb_initial || leads_with_nominative(words, start))
+                    {
                         self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
                         // A verb-initial clause takes its subject first and its
                         // object next, so the subject fills the slot rather than
@@ -804,7 +832,15 @@ impl<'a> Chunker<'a> {
         while predicate_start > 0 && copular(predicate_start - 1) {
             predicate_start -= 1;
         }
-        if predicate_start > 0 && is_nominal(predicate_start - 1) {
+        // A nominal taken in is the copula's: 富士山は活火山だ says what the
+        // subject is, and 活火山 is the predicate rather than an object. Only a
+        // copula takes one -- a bare aux or a だ. A lexical verb does not: in
+        // 아이 가 책 읽는다 ("the child reads the book") the noun before the verb
+        // is its object, and taking it in would leave the clause with none.
+        if predicate_start > 0
+            && is_nominal(predicate_start - 1)
+            && (predicate_start < predicate || copular(predicate))
+        {
             predicate_start -= 1;
         }
         let copula = predicate_start < predicate;
@@ -885,7 +921,7 @@ impl<'a> Chunker<'a> {
             phrases.push(phrase);
         }
 
-        self.assign_phrases(&mut nodes, &phrases, predicate);
+        self.assign_phrases(&mut nodes, &phrases, predicate, &words, language);
         // A particle after the predicate carried it on -- である is で + ある --
         // so it hangs from the predicate as `aux`, on its right.
         for node in &mut nodes[predicate + 1..] {
@@ -954,7 +990,14 @@ impl<'a> Chunker<'a> {
     /// subject first, then a place, then an object -- and a role already taken
     /// falls back the same way. The topic は is not a role: it attaches as
     /// `discourse`, so 富士山は is the topic and, by place, the subject.
-    fn assign_phrases(&self, nodes: &mut [SyntacticWord], phrases: &[Phrase], predicate: usize) {
+    fn assign_phrases(
+        &self,
+        nodes: &mut [SyntacticWord],
+        phrases: &[Phrase],
+        predicate: usize,
+        words: &[Word],
+        language: &LanguageTag,
+    ) {
         let named: Vec<Option<UniversalRelation>> = phrases
             .iter()
             .map(|phrase| {
@@ -985,14 +1028,29 @@ impl<'a> Chunker<'a> {
         }
         // A named role is spoken for before any phrase is placed, so an
         // unmarked phrase that would take it by position falls back along a
-        // fixed list -- subject, dative, place, object -- one step per entry.
-        // An object is the one role a clause may hold twice (「…を…を」 is a
-        // clause a reader must still read), and the walk reaches it in three
-        // steps, so it is bounded.
+        // fixed list. The walk goes subject, dative, place, object -- and to
+        // the object first where the subject is already spoken for, since a
+        // clause that marks its subject and leaves its object bare (아이 가 책
+        // 읽는다) has the object next, not a place. An object is the one role
+        // a clause may hold twice (「…を…を」 is a clause a reader must still
+        // read), and the walk reaches it in at most three steps.
         let mut taken: Vec<UniversalRelation> = named.iter().flatten().copied().collect();
         for (index, phrase) in phrases.iter().enumerate() {
             let mut role = by_place[index];
             let mut steps = 0;
+            // The subject a phrase takes by position is already spoken for:
+            // where the verb is one that takes an object, and no object is
+            // spoken for yet, the next bare noun is what the verb acts on and
+            // not a dative. A verb that takes none (ある, "to be somewhere")
+            // leaves the phrase to the place its position gives it.
+            if named[index].is_none()
+                && matches!(role, UniversalRelation::Nsubj | UniversalRelation::Obl)
+                && taken.contains(&UniversalRelation::Nsubj)
+                && !taken.contains(&UniversalRelation::Obj)
+                && self.valency_of(&words[predicate], language) == Some(true)
+            {
+                role = UniversalRelation::Obj;
+            }
             while named[index].is_none()
                 && role != UniversalRelation::Obj
                 && taken.contains(&role)

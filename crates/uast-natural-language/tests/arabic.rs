@@ -332,3 +332,35 @@ fn an_arabic_sentence_round_trips_through_its_lexicon_as_a_file() {
     assert_eq!(written.text.chars().next(), Some('ي'));
     assert_eq!(written.text.chars().last(), Some('.'));
 }
+
+/// A transitive verb with its subject dropped: the one phrase after it is the
+/// object it governs, not a subject that came after it. `يقرأ الكتاب` is *he
+/// reads the book* -- the verb's valency says the phrase is what is read, and
+/// nothing follows it that could be the object instead.
+#[test]
+fn a_dropped_subject_leaves_the_lone_phrase_as_the_object() {
+    let catalog = Catalog::seed_arabic();
+    let profile = LanguageProfile::arabic();
+    let analysis = Chunker::new(&catalog, &profile)
+        .analyse("يقرأ الكتاب.", &arabic())
+        .expect("it reads");
+    analysis.check().expect("a tree");
+    assert_eq!(
+        role(&analysis, "الكتاب"),
+        (UniversalRelation::Obj, Some("يقرأ".to_string()))
+    );
+    // No word was made a subject to fill the gap the dropped one left.
+    assert!(
+        analysis
+            .words
+            .iter()
+            .all(|word| word.relation.relation != UniversalRelation::Nsubj),
+        "{}",
+        analysis.to_conllu()
+    );
+    // And it is still a sentence the language writes.
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &arabic(), &profile)
+        .expect("it writes");
+    assert_eq!(written.text, "يقرأ الكتاب.");
+}
