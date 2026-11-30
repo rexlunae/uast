@@ -113,9 +113,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         let unhashable = match value {
             Value::List(_) | Value::Map(_) => true,
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
-            // A class defining equality and no hash leaves its objects
-            // none, unless a builtin base with its hash comes first.
-            Value::Object(o) if equality_without_hash(&o.class, host) => true,
+            // A class defining equality and no hash was given a `__hash__`
+            // of None when it was made, found before the host is asked.
             Value::Object(o) => {
                 let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
                 if let Some(inner) = inner {
@@ -551,36 +550,6 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
     }
 }
 
-/// Whether `class` sets `__eq__` itself, or takes it from a program class
-/// before one that sets `__hash__`, which in Python leaves its objects
-/// without a hash, whatever `__eq__` is (a function, a static method,
-/// `object.__eq__`, None). Python's own types and the root class are not
-/// asked: their hash is the value's.
-fn equality_without_hash(class: &Rc<Class>, host: &PythonHost) -> bool {
-    let root = match host.builtins.get_str("object") {
-        Some(Value::Class(root)) => Some(root),
-        _ => None,
-    };
-    for c in order(class) {
-        if root.as_ref().is_some_and(|root| Rc::ptr_eq(root, &c)) {
-            continue;
-        }
-        let members = c.members.borrow();
-        // A builtin base (str, int, tuple...) hashes by its value, and
-        // its hash is found here before any later base's `__eq__`.
-        if members.get_str("$builtin").is_some() {
-            return false;
-        }
-        if members.get_str("__hash__").is_some() {
-            return false;
-        }
-        if members.get_str("__eq__").is_some() {
-            return true;
-        }
-    }
-    false
-}
-
 /// A class and its bases, in the order Python looks members up (its
 /// method resolution order).
 fn order(class: &Rc<Class>) -> Vec<Rc<Class>> {
@@ -657,6 +626,13 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
                 });
             };
             value_dunder(&inner, name).or_else(|| match &inner {
+                // The hash of the value, which `super().__hash__()` in a
+                // class deriving from `str` or `int` is.
+                _ if name == "__hash__" && inner.key().is_some() => {
+                    Some(method(name, &inner, |i, v, _| {
+                        crate::library::builtins::python_hash(i, v)
+                    }))
+                }
                 Value::Str(s) => str_methods::member(s, name),
                 Value::Bytes(b) => bytes_methods::member(b, name),
                 Value::List(l) => list_member(l, name),

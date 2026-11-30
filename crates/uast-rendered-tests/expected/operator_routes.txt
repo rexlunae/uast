@@ -1,0 +1,111 @@
+-- a declined method gives up its base's operator
+str add TypeError unsupported operand type(s) for +: 'DeclinedStr' and 'str'
+str mul TypeError unsupported operand type(s) for *: 'DeclinedStr' and 'int'
+str rmul 'aa' str
+list add TypeError unsupported operand type(s) for +: 'DeclinedList' and 'list'
+tuple add TypeError unsupported operand type(s) for +: 'DeclinedTuple' and 'tuple'
+tuple radd (2, 1) tuple
+int add 3 int
+int radd 3 int
+int add same TypeError unsupported operand type(s) for +: 'DeclinedInt' and 'DeclinedInt'
+int add float 3.5 float
+float mul int TypeError unsupported operand type(s) for *: 'DeclinedFloat' and 'int'
+dict or {'a': 1, 'b': 2} dict
+str radd 'ab' str
+-- a built-in on the left answers before an unrelated right class
+int sub left 3 int
+int left 'right' str
+bool left 3 int
+float left 4.5 float
+subclass right 'sub right' str
+float lt 'ordered' str
+int lt 'ordered' str
+-- built-in subclasses that say nothing
+ident eq True bool
+ident ne True bool
+ident lt True bool
+ident add 'ab' str
+str add ident 'ba' str
+ident key 1 int
+ident mod 'x!' str
+ident rmul 'abab' str
+ident add int TypeError can only concatenate str (not "int") to str
+number eq real True bool
+number lt real True bool
+number eq str False bool
+number lt str TypeError '<' not supported between instances of 'Number' and 'str'
+number add none TypeError unsupported operand type(s) for +: 'Number' and 'NoneType'
+number div 3.5 float
+real add number 3.5 float
+pairs or {'a': 1, 'b': 2} dict
+dict or pairs {'b': 2, 'a': 1} dict
+group or [1, 2] list
+group lt True bool
+items add [1, 2] list
+items mul [1, 1] list
+items eq tuple False bool
+number add radd 'radd' str
+items add radd 'radd' str
+list add radd 'radd' str
+str mul rmul 'rmul' str
+ident add radd 'radd' str
+-- augmented assignment
+items changed [1, 2, 1, 2] Items
+ident formatted 'x?' str
+declined int changed 2 int
+declined list changed [1, 2, 1, 2] DeclinedItems
+-- != and __eq__
+ne declined same False bool
+ne declined other True bool
+eq declined same True bool
+eq declined other False bool
+ne from declined eq False bool
+str subclass ne True bool
+str ne subclass True bool
+int subclass eq True bool
+int subclass ne False bool
+int subclasses eq False bool
+int subclasses ne False bool
+-- __eq__ without __hash__
+class hash None NoneType
+hash TypeError unhashable type: 'Equal'
+child hash TypeError unhashable type: 'EqualChild'
+restored hash 7 int
+later hash 'int' str
+made hash TypeError unhashable type: 'Made'
+in set TypeError unhashable type: 'EqualChild'
+as key TypeError unhashable type: 'EqualChild'
+str subclass hash TypeError unhashable type: 'StrEq'
+own dict True bool
+items hash TypeError unhashable type: 'Items'
+items key TypeError unhashable type: 'Items'
+pairs hash attribute None NoneType
+tuple subclass hash TypeError unhashable type: 'EqualTuple'
+ident hash method True bool
+super hash True bool
+str before equal 1 int
+equal before str TypeError unhashable type: 'MixedLater'
+hashable False bool
+timezone key 1 int
+datetime key 1 int
+-- unary operators
+neg number -2 int
+pos number 2 int
+inv number -3 int
+neg real -2.5 float
+pos real 2.5 float
+pos bool 1 int
+pos 'pos' str
+neg 'neg' str
+inv 'inv' str
+pos str TypeError bad operand type for unary +: 'str'
+neg str TypeError bad operand type for unary -: 'str'
+inv float TypeError bad operand type for unary ~: 'float'
+neg ident TypeError bad operand type for unary -: 'Ident'
+pos none TypeError bad operand type for unary +: 'NoneType'
+pos list TypeError bad operand type for unary +: 'list'
+pos plain TypeError bad operand type for unary +: 'Plain'
+neg plain TypeError bad operand type for unary -: 'Plain'
+operator pos 3 int
+operator neg -3 int
+operator pos plain TypeError bad operand type for unary +: 'Plain'

@@ -2,7 +2,7 @@
 
 use crate::number::{Number, number};
 use crate::right_turn::RightTurn;
-use crate::{ErrorKind, Exception, Fault, Interpreter, Value, value::equal};
+use crate::{ErrorKind, Exception, Fault, Inherited, Interpreter, Value, value::equal};
 use std::cmp::Ordering;
 use std::rc::Rc;
 use uast_semantic::BinaryOp;
@@ -15,13 +15,128 @@ impl Interpreter {
         left: &Value,
         right: &Value,
     ) -> Result<Value, Exception> {
-        if (matches!(left, Value::Object(_) | Value::Class(_))
-            || matches!(right, Value::Object(_) | Value::Class(_)))
-            && let Some(result) = self.overloaded(op, left, right)?
+        if matches!(left, Value::Object(_) | Value::Class(_))
+            || matches!(right, Value::Object(_) | Value::Class(_))
         {
-            return Ok(result);
+            if let Some(result) = self.overloaded(op, left, right)? {
+                return Ok(result);
+            }
+            if let Some(unanswered) = self.unanswered(op, left, right) {
+                return unanswered;
+            }
         }
         self.binary_of_values(op, left, right)
+    }
+
+    /// `left op right` once the operands' classes have declined it, when
+    /// an operand is an object extending a host value and no host operator
+    /// is left to answer: neither the host value an operand is, nor the one
+    /// an object extends whose class says nothing itself of its side (a
+    /// Python `str` subclass whose `__add__` declines has given up `str`'s
+    /// `+`), takes the other operand ([`Host::inherited_operator`]). Two
+    /// objects of one class have one answer, the left one's, except in a
+    /// comparison. Equality is then identity, and anything else is refused.
+    /// `None` when a host operator is left, or no operand extends a host
+    /// value, for [`binary_of_values`](Self::binary_of_values) to answer.
+    ///
+    /// [`Host::inherited_operator`]: crate::Host::inherited_operator
+    pub fn unanswered(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Option<Result<Value, Exception>> {
+        use BinaryOp as B;
+        if matches!(op, B::Is | B::IsNot | B::In | B::NotIn | B::And | B::Or) {
+            return None;
+        }
+        let (own_left, own_right) = (self.extended(left), self.extended(right));
+        if own_left.is_none() && own_right.is_none() {
+            return None;
+        }
+        let left_value = own_left.clone().unwrap_or_else(|| left.clone());
+        let right_value = own_right.clone().unwrap_or_else(|| right.clone());
+        if self.inherited_side(op, left, own_left.as_ref(), &right_value, false)
+            != Inherited::Declines
+        {
+            return None;
+        }
+        let one_class = matches!(
+            (left, right),
+            (Value::Object(l), Value::Object(r)) if Rc::ptr_eq(&l.class, &r.class)
+        );
+        if (!one_class || comparison(op))
+            && self.inherited_side(op, right, own_right.as_ref(), &left_value, true)
+                != Inherited::Declines
+        {
+            return None;
+        }
+        Some(match op {
+            B::Equal => Ok(Value::Bool(left.same(right))),
+            B::NotEqual => Ok(Value::Bool(!left.same(right))),
+            _ => Err(self.fault(Fault::Binary {
+                op,
+                left: left.clone(),
+                right: right.clone(),
+            })),
+        })
+    }
+
+    /// The host value `value` extends, when it is an object of a class
+    /// deriving from one of the host's types.
+    fn extended(&mut self, value: &Value) -> Option<Value> {
+        match value {
+            Value::Object(_) => self.host().unwrap(value),
+            _ => None,
+        }
+    }
+
+    /// How `operand` answers its side of `op` through a host operator, with
+    /// `other` (as the host value it extends, if it extends one) on the
+    /// other side: as the host value it is, or as the one it extends
+    /// (`own`) when its class says nothing itself of that side. An object
+    /// of the program's alone answers through its class only.
+    fn inherited_side(
+        &mut self,
+        op: BinaryOp,
+        operand: &Value,
+        own: Option<&Value>,
+        other: &Value,
+        right: bool,
+    ) -> Inherited {
+        let own = match (operand, own) {
+            (Value::Object(object), Some(own)) => {
+                let says = self
+                    .host()
+                    .operator_method(op, right)
+                    .is_some_and(|name| object.class.member(name).is_some());
+                if says {
+                    return Inherited::Declines;
+                }
+                own
+            }
+            (Value::Object(_), None) => return Inherited::Declines,
+            (operand, _) => operand,
+        };
+        self.host().inherited_operator(op, own, other, right)
+    }
+
+    /// Whether the host operator of the left operand answers `left op
+    /// right` before the right operand's class is asked, as Python's own
+    /// types' operators do (`2.5 + I(2)` of an int subclass whose class
+    /// defines `__radd__` is 4.5), unless the right operand extends a host
+    /// value of the left's own kind, so that its class derives from the
+    /// left's type (`1 + I(2)` asks `I` first).
+    fn answers_first(&mut self, op: BinaryOp, left: &Value, right: &Value) -> bool {
+        let Some(own_right) = self.extended(right) else {
+            return false;
+        };
+        let own_left = self.extended(left);
+        if own_left.is_none() && std::mem::discriminant(left) == std::mem::discriminant(&own_right)
+        {
+            return false;
+        }
+        self.inherited_side(op, left, own_left.as_ref(), &own_right, false) == Inherited::Takes
     }
 
     /// Whether `value` is an object whose class gives its hash.
@@ -318,28 +433,55 @@ impl Interpreter {
         };
         if turn == RightTurn::Before
             && let Some(name) = reflected
-            && let Some(result) = self.operate(right, name, left)?
+            && let Some(result) = self.operate_side(op, right, name, left)?
         {
             return Ok(Some(result));
         }
         if let Some(name) = self.host().operator_method(op, false)
-            && let Some(result) = self.operate(left, name, right)?
+            && let Some(result) = self.operate_side(op, left, name, right)?
         {
             return Ok(Some(result));
         }
         if turn == RightTurn::After
             && let Some(name) = reflected
-            && let Some(result) = self.operate(right, name, left)?
+            && !self.answers_first(op, left, right)
+            && let Some(result) = self.operate_side(op, right, name, left)?
         {
             return Ok(Some(result));
         }
-        // `a != b` is `not a == b` when only equality is defined.
-        if op == B::NotEqual
-            && let Some(equal) = self.overloaded(B::Equal, left, right)?
-        {
-            return Ok(Some(Value::Bool(!self.truth(&equal)?)));
-        }
         Ok(None)
+    }
+
+    /// What one operand's class makes of its side of `op`, through its
+    /// member `name`, as [`operate`](Self::operate) gives it. For `!=`, a
+    /// class with no member of its own for it answers with the inverse of
+    /// its equality, as Python's `object.__ne__` does; one that has a
+    /// member and declines is not asked its equality, and an object
+    /// extending a host value is answered by that value's own `!=`.
+    fn operate_side(
+        &mut self,
+        op: BinaryOp,
+        receiver: &Value,
+        name: &str,
+        argument: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        let own = match receiver {
+            Value::Object(object) => {
+                object.class.member(name).is_some() || self.host().unwrap(receiver).is_some()
+            }
+            Value::Class(_) => self.host().member(receiver, name).is_some(),
+            _ => return Ok(None),
+        };
+        if op == BinaryOp::NotEqual
+            && !own
+            && let Some(equal) = self.host().operator_method(BinaryOp::Equal, false)
+        {
+            return match self.operate(receiver, equal, argument)? {
+                Some(equal) => Ok(Some(Value::Bool(!self.truth(&equal)?))),
+                None => Ok(None),
+            };
+        }
+        self.operate(receiver, name, argument)
     }
 
     /// Whether `container`, an object whose class iterates it or indexes
@@ -1080,5 +1222,19 @@ fn measures(op: BinaryOp) -> bool {
             | BinaryOp::Modulo
             | BinaryOp::Remainder
             | BinaryOp::Power
+    )
+}
+
+/// Whether `op` compares its operands, which Python asks of both sides
+/// even when they are of one class.
+fn comparison(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Equal
+            | BinaryOp::NotEqual
+            | BinaryOp::Less
+            | BinaryOp::LessEqual
+            | BinaryOp::Greater
+            | BinaryOp::GreaterEqual
     )
 }

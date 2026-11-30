@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Protocol, SearchStep, Value};
+use crate::{ErrorKind, Inherited, ModuleSource, Protocol, SearchStep, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -180,12 +180,38 @@ pub trait Host: Any {
         None
     }
 
+    /// How the host value `own` answers its side of `op` through its own
+    /// type's operator, `other` being the other operand (the host value it
+    /// extends, when it is an object extending one) and `right` saying
+    /// that `own` is the right operand. `own` is an operand itself, or the
+    /// value an object extends whose class says nothing itself of that
+    /// side. By default it takes anything, once the operands' classes have
+    /// declined.
+    fn inherited_operator(
+        &mut self,
+        op: BinaryOp,
+        own: &Value,
+        other: &Value,
+        right: bool,
+    ) -> Inherited {
+        let _ = (op, own, other, right);
+        Inherited::Last
+    }
+
     /// The member an object's class defines `left op= right` with, when
     /// the language lets a class say how its objects change where they are
     /// (Python's `__iadd__`): what it gives is what the target is then.
     fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
         let _ = op;
         None
+    }
+
+    /// Completes the members a class of the program is made with, before
+    /// it is made: what the language gives a class for what its body
+    /// defines (Python's `__hash__ = None` for a class defining `__eq__`
+    /// and not `__hash__`). Nothing, by default.
+    fn class_members(&mut self, members: &mut crate::Map) {
+        let _ = members;
     }
 
     /// A function the object `value` holds itself that stands for

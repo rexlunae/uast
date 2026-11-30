@@ -676,6 +676,10 @@ impl Host for PythonHost {
 
     /// A module's own `__getattr__`, asked for what it does not hold
     /// (PEP 562), as CPython's `module.__getattribute__` asks it.
+    fn class_members(&mut self, members: &mut uast_eval::Map) {
+        crate::library::builtins::class_members(members);
+    }
+
     fn own_protocol(&mut self, value: &Value, protocol: Protocol) -> Option<Value> {
         let Value::Object(object) = value else {
             return None;
@@ -730,6 +734,16 @@ impl Host for PythonHost {
 
     fn operator_method(&mut self, op: BinaryOp, reflected: bool) -> Option<&'static str> {
         members::operator_method(op, reflected)
+    }
+
+    fn inherited_operator(
+        &mut self,
+        op: BinaryOp,
+        own: &Value,
+        other: &Value,
+        right: bool,
+    ) -> uast_eval::Inherited {
+        crate::library::inherited_operators::inherited(op, own, other, right)
     }
 
     fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {

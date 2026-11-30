@@ -78,11 +78,11 @@ pub(crate) fn insert(m: &mut Map) {
 /// name for it sees the change, and the target stays the object it was.
 fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> Outcome {
     // A string formats, whatever the right side's class would answer.
-    if let (BinaryOp::Modulo, Value::Str(template)) = (op, left) {
-        return crate::library::format::percent(i, template, right);
-    }
-    if let (BinaryOp::Modulo, Value::Bytes(template)) = (op, left) {
-        return crate::library::format::percent_bytes(i, template, right);
+    if op == BinaryOp::Modulo
+        && !defines(left, op)
+        && let Some(formatted) = crate::library::builtins::percent(i, left, right)
+    {
+        return formatted;
     }
     if let Some(result) = i.in_place(op, left, right)? {
         return Ok(result);
@@ -102,6 +102,9 @@ fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> 
     }
     if as_sequence(i, op, target, right)? {
         return Ok(left.clone());
+    }
+    if let Some(unanswered) = i.unanswered(op, left, right) {
+        return unanswered;
     }
     i.binary_of_values(op, left, right)
 }
