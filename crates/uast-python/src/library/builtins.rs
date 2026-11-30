@@ -853,17 +853,6 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     }
                     crate::library::named_tuples::changed(native, &name, None);
                 }
-                // A module has only the attributes it holds.
-                Value::Map(map) if map.borrow().is_namespace() => {
-                    let removed = map.borrow_mut().remove(&n).ok().flatten();
-                    if removed.is_none() {
-                        return Err(fail(
-                            i,
-                            ErrorKind::Attribute,
-                            format!("'module' object has no attribute '{name}'"),
-                        ));
-                    }
-                }
                 Value::Map(map) => {
                     map.borrow_mut().remove(&n).ok();
                 }
@@ -912,6 +901,28 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 let listed = sort(i, listed, None, false)?;
                 return Ok(Value::list(listed));
             }
+            // A module lists the names it holds, or what a `__dir__` it
+            // holds gives, sorted (CPython's `module.__dir__`).
+            if let Value::Object(object) = &o
+                && is_module_object(i, &o)
+            {
+                let own = object.fields.borrow().get_str("__dir__");
+                let listed = match own {
+                    Some(method) => {
+                        let listed = i.call(&method, Arguments::default())?;
+                        i.elements(&listed)?
+                    }
+                    None => object
+                        .fields
+                        .borrow()
+                        .keys()
+                        .into_iter()
+                        .filter(|key| !matches!(key, Value::Str(k) if k.starts_with('$')))
+                        .collect(),
+                };
+                let listed = sort(i, listed, None, false)?;
+                return Ok(Value::list(listed));
+            }
             // A class whose metaclass has a `__dir__` lists what that
             // gives for the class, sorted.
             if let Value::Class(class) = &o
@@ -946,8 +957,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 }
                 Value::Class(class) => add_class(class, &mut add),
                 // A dictionary's keys are data, not attributes: what it
-                // answers to are its methods.
-                Value::Map(map) if map.borrow().is_data() => names.extend(
+                // answers to are its methods. A module's dict is one too.
+                Value::Map(_) => names.extend(
                     [
                         "clear",
                         "copy",
@@ -962,7 +973,6 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     ]
                     .map(String::from),
                 ),
-                Value::Map(map) => add(&map.borrow()),
                 _ => {}
             }
             names.sort();
@@ -1026,6 +1036,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     Value::Map(object.fields.clone())
                 }
                 Value::Class(class) => crate::library::members::class_dict(class),
+                // What argparse's `parse_args` gives, which is a map here.
                 Value::Map(_) => o.clone(),
                 other => {
                     return Err(fail(
@@ -1231,8 +1242,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$public",
         native("$public", |i, a| {
             let module = arg(i, &a, 0, "module")?;
-            let Value::Map(map) = &module else {
-                return Ok(module);
+            // A module's names are its namespace's, which are its fields.
+            let map = match &module {
+                Value::Map(map) => map.clone(),
+                Value::Object(object) => object.fields.clone(),
+                _ => return Ok(module),
             };
             let map = map.borrow();
             let mut out = Map::new();
@@ -1820,19 +1834,19 @@ fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
 }
 
 /// Whether `value` is plainly data, which no class test takes as a class:
-/// a number, text, bytes, `None`, a list, or a dict that is no namespace.
+/// a number, text, bytes, `None`, a list, or a dict (a module's too).
 fn data(value: &Value) -> bool {
-    match value {
+    matches!(
+        value,
         Value::None
-        | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Float(_)
-        | Value::Str(_)
-        | Value::Bytes(_)
-        | Value::List(_) => true,
-        Value::Map(map) => !map.borrow().is_namespace(),
-        _ => false,
-    }
+            | Value::Bool(_)
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Str(_)
+            | Value::Bytes(_)
+            | Value::List(_)
+            | Value::Map(_)
+    )
 }
 
 /// `isinstance(value, class)` (`check` `__instancecheck__`) or
@@ -1892,22 +1906,6 @@ pub(crate) fn class_check(
             subclass(value, &derived, &own)
         });
     }
-    // A class deriving from ModuleType derives from the class the host
-    // gives in its place (see `base`), and its objects are modules.
-    if let Value::Native(n) = class
-        && &*n.name == "module"
-        && is_builtin_type(n)
-        && let Value::Class(module) = plain_class(i, "module")
-    {
-        let derived = match value {
-            Value::Object(o) if instance => o.class.derives(&module),
-            Value::Class(c) if !instance => c.derives(&module),
-            _ => false,
-        };
-        if derived {
-            return Ok(true);
-        }
-    }
     let plain = if instance {
         is_instance(value, class, &own)
             || crate::library::named_tuples::instance_of(i, value, class)
@@ -1966,9 +1964,6 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(i.host().global("$type").unwrap_or(Value::None))
         }
         Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
-        // A module's type as a base: objects of the class keep their
-        // attributes as a module's are kept.
-        Value::Native(n) if &*n.name == "module" => Ok(plain_class(i, "module")),
         // The built-in argparse parser, as a class that holds one.
         Value::Native(n) if &*n.name == "ArgumentParser" => {
             let module = i.import("_argparse_class")?;
@@ -2034,9 +2029,8 @@ pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     }
 }
 
-/// Whether `value` is an object of a class deriving from ModuleType,
-/// which derives from the class the host gives in its place (see
-/// `base`): a module, as CPython has it.
+/// Whether `value` is a module: an object of `types.ModuleType`, the
+/// host's class modules are objects of, or of a class deriving from it.
 pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
     let Value::Object(object) = value else {
         return false;
@@ -2062,9 +2056,10 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
         .entry(format!("${name}"))
         .or_insert_with(|| {
             let mut members = Map::new();
-            // A module made by a class deriving from ModuleType knows its
-            // name.
+            // `types.ModuleType`, the class modules are objects of: one it
+            // makes, or a class deriving from it makes, knows its name.
             if name == "module" {
+                members.insert_str("__module__", Value::str("builtins"));
                 members.insert_str(
                     "__init__",
                     Native::method("__init__", |i, a| {
@@ -2102,6 +2097,36 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
             }))
         })
         .clone()
+}
+
+/// What the module `module` holds under `name`, read from its namespace
+/// without running anything: a module is an object whose fields are its
+/// namespace (or, as another language's host may give it, the map).
+pub(crate) fn module_holds(module: &Value, name: &str) -> Option<Value> {
+    match module {
+        Value::Object(object) => object.fields.borrow().get_str(name),
+        Value::Map(map) => map.borrow().get_str(name),
+        _ => None,
+    }
+}
+
+/// A module as the program has it: an object of `types.ModuleType` whose
+/// fields are `namespace`, so that its `__dict__` is that map and what
+/// its code binds is set on it.
+pub(crate) fn module_object(host: &mut PythonHost, namespace: Rc<RefCell<Map>>) -> Value {
+    let Value::Class(class) = plain_class_of(host, "module") else {
+        return Value::Map(namespace);
+    };
+    // Its keys are data to the program, which reads the module's
+    // attributes through the module, never through its dict.
+    namespace.borrow_mut().make_data();
+    Value::Object(Rc::new(uast_eval::Object {
+        class,
+        fields: namespace,
+        hash: std::cell::Cell::new(None),
+        keyed_as: std::cell::OnceCell::new(),
+        host_state: std::cell::OnceCell::new(),
+    }))
 }
 
 /// The class a class definition makes: `class` as its body defined it,
@@ -2558,9 +2583,6 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
             ("staticmethod" | "classmethod", Value::Native(made)) => {
                 matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
             }
-            // A module is a map standing for a namespace; a dict that
-            // holds a name is none.
-            ("module", Value::Map(m)) => m.borrow().is_namespace(),
             _ => false,
         },
         _ => false,
@@ -2700,10 +2722,7 @@ pub(crate) fn write_standard(
     let stream = i
         .host_as::<PythonHost>()
         .and_then(|h| h.modules.borrow().get_str("sys"))
-        .and_then(|sys| match sys {
-            Value::Map(sys) => sys.borrow().get_str(name),
-            _ => None,
-        });
+        .and_then(|sys| module_holds(&sys, name));
     let direct = stream.as_ref().is_none_or(|out| {
         out.opaque::<PyFile>().is_some_and(|f| {
             f.stream == Some(number)

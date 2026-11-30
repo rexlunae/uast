@@ -56,6 +56,19 @@ impl Value {
         Value::Map(Rc::new(RefCell::new(map)))
     }
 
+    /// The namespace of the module this value is: the map itself, or the
+    /// fields of an object a host makes a module of
+    /// ([`Host::module_value`](crate::Host::module_value)), which are its
+    /// namespace. `None` for any other value.
+    pub fn module_namespace(&self) -> Option<Rc<RefCell<Map>>> {
+        let namespace = |map: &Rc<RefCell<Map>>| map.try_borrow().is_ok_and(|m| m.is_namespace());
+        match self {
+            Value::Map(map) if namespace(map) => Some(map.clone()),
+            Value::Object(object) if namespace(&object.fields) => Some(object.fields.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether a condition holding this value takes its branch: false,
     /// none, zero and empty containers do not; everything else does.
     pub fn truthy(&self) -> bool {
@@ -182,12 +195,7 @@ pub fn equal(a: &Value, b: &Value) -> bool {
             Rc::ptr_eq(x, y) || elements_equal(&x.borrow(), &y.borrow())
         }
         (Value::Tuple(x), Value::Tuple(y)) => elements_equal(x, y),
-        (Value::Map(x), Value::Map(y)) => {
-            Rc::ptr_eq(x, y)
-                || (!x.borrow().is_namespace()
-                    && !y.borrow().is_namespace()
-                    && x.borrow().equal(&y.borrow()))
-        }
+        (Value::Map(x), Value::Map(y)) => Rc::ptr_eq(x, y) || x.borrow().equal(&y.borrow()),
         _ => a.same(b),
     }
 }

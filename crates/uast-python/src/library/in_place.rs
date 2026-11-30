@@ -128,7 +128,7 @@ fn as_number(
     match (target, op) {
         (Value::List(_), B::Add) if derived => change(i, target, "extend", right)?,
         // A mapping or an iterable of pairs, where `|` takes only a dict.
-        (Value::Map(map), B::BitOr) if !map.borrow().is_namespace() => {
+        (Value::Map(_), B::BitOr) => {
             change(i, target, "update", right)?;
         }
         (Value::Opaque(_), B::BitOr | B::BitAnd | B::Subtract | B::BitXor) => {

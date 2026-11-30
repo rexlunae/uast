@@ -228,9 +228,6 @@ impl Interpreter {
                 if Rc::ptr_eq(a, b) {
                     return Ok(true);
                 }
-                if a.borrow().is_namespace() || b.borrow().is_namespace() {
-                    return Ok(false);
-                }
                 self.reconcile(left, right)?;
                 let pairs: Vec<(Value, Option<Value>)> = {
                     let (a, b) = (a.borrow(), b.borrow());
@@ -717,8 +714,7 @@ impl Interpreter {
             return Ok(Some(false));
         }
         Ok(Some(match container {
-            // The key is worked out before the map is borrowed: a module
-            // is a key by its namespace, which may be this very map.
+            // The key is worked out before the map is borrowed.
             Value::Map(map) => match element.key() {
                 Some(key) => map.borrow().get_key(&key).is_some(),
                 None => {

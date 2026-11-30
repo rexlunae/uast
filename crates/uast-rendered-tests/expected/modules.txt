@@ -1,0 +1,41 @@
+type (<class 'module'>, True, True, 'module')
+isinstance (True, False, False)
+class (True, 'module', 'builtins', "<class 'module'>")
+repr ("<module 'sys' (built-in)>", "<module 'made'>", "<module 'fmt'>")
+same module (True, True, True)
+identity (True, True, True, 2)
+dict ('dict', True, True, True)
+function globals (True, 'dict')
+dict is a dict (True, "{'__name__': 'r', '__doc__': None, '__package__': None, '__loader__': None, '__spec__': None}")
+dict methods ['__doc__', '__loader__', '__name__', '__package__', '__spec__']
+dict unhashable TypeError unhashable type: 'dict'
+dict equal (True, False)
+dict copy ('dict', 'c')
+dict pickle 'p'
+dict or 1
+kept in step (1, 2, True)
+attributes (1, 1, False, 1)
+deleted False
+missing AttributeError module 'sys' has no attribute 'nope'
+missing made AttributeError module 'made' has no attribute 'nope'
+missing delete AttributeError 'module' object has no attribute 'nope'
+missing unnamed AttributeError module has no attribute 'nope'
+dir (['__doc__', '__loader__', '__name__', '__package__', '__spec__'], True)
+exec into (2, 2)
+own getattr ('made lazily', 'made lazily', False, 'default')
+own getattr refuses AttributeError module 'lazy' has no attribute 'other'
+own dir ['a', 'b', 'made']
+from import 'made lazily'
+pickle 0 TypeError cannot pickle 'module' object
+pickle 1 TypeError cannot pickle 'module' object
+pickle 2 TypeError cannot pickle 'module' object
+pickle 3 TypeError cannot pickle 'module' object
+pickle 4 TypeError cannot pickle 'module' object
+pickle 5 TypeError cannot pickle 'module' object
+copy TypeError cannot pickle 'module' object
+deepcopy TypeError cannot pickle 'module' object
+len TypeError object of type 'module' has no len()
+iterate TypeError 'module' object is not iterable
+subscript TypeError 'module' object is not subscriptable
+call TypeError 'module' object is not callable
+truth True

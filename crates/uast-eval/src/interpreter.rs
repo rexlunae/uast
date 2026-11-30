@@ -157,7 +157,9 @@ impl Interpreter {
 
     /// [`run`](Self::run), for a program that may be a compiled one.
     pub fn run_code(&mut self, code: Code) -> Result<Value, Exception> {
-        let module = Value::map(Map::namespace());
+        let module = self
+            .host
+            .module_value(Rc::new(RefCell::new(Map::namespace())));
         // Importable while it runs, as far as it has run, as `__main__`.
         self.modules.insert("__main__".to_string(), module.clone());
         self.host.module_bound("__main__", Some(&module));
@@ -200,12 +202,12 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         let scope = Scope::root();
         self.track_scope(&scope);
-        if let Value::Map(map) = module {
+        if let Some(map) = module.module_namespace() {
             // Kept in step both ways: what is set on the module binds in
             // its scope, and what its code binds there, later too, is set
             // on the module.
             map.borrow_mut().run_in(&scope);
-            scope.keep_namespace(map);
+            scope.keep_namespace(&map);
         }
         if let Some(name) = name {
             self.loading.insert(name.to_string(), scope.clone());
@@ -293,7 +295,9 @@ impl Interpreter {
         };
         // Bound before it runs, so a module importing this one back gets
         // it, as far as it has run.
-        let module = Value::map(Map::namespace());
+        let module = self
+            .host
+            .module_value(Rc::new(RefCell::new(Map::namespace())));
         self.modules.insert(name.to_string(), module.clone());
         self.host.module_bound(name, Some(&module));
         if let Err(mut e) = self.run_into(code, &module, Some(name)) {
@@ -759,12 +763,15 @@ impl Interpreter {
     /// the names it has bound so far, so that reading it from outside (a
     /// member, its `__dict__`) sees them as the language's own modules do.
     pub(crate) fn publish_loading(&self, module: &Value) {
-        let Value::Map(map) = module else {
+        if self.loading.is_empty() {
+            return;
+        }
+        let Some(map) = module.module_namespace() else {
             return;
         };
         for (name, scope) in &self.loading {
-            if let Some(Value::Map(running)) = self.modules.get(name)
-                && Rc::ptr_eq(running, map)
+            if let Some(running) = self.modules.get(name).and_then(Value::module_namespace)
+                && Rc::ptr_eq(&running, &map)
             {
                 publish(scope, module);
                 return;
@@ -774,7 +781,7 @@ impl Interpreter {
 }
 
 fn publish(scope: &Scope, module: &Value) {
-    if let Value::Map(map) = module {
+    if let Some(map) = module.module_namespace() {
         let mut map = map.borrow_mut();
         for (name, value) in scope.bindings() {
             map.insert_str(&name, value);

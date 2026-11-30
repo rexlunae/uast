@@ -24,8 +24,8 @@ pub struct Map {
     /// How many keys are keys by value alone ([`Key::is_plain`]): those an
     /// object hashed alike may equal.
     plain: usize,
-    /// Whether it stands for a namespace (a module), which is itself
-    /// whatever it holds: a key by identity, equal only to itself.
+    /// Whether it is a module's namespace, the map its code runs in (see
+    /// [`Value::module_namespace`](crate::Value::module_namespace)).
     namespace: bool,
     /// The scope a module's code runs in, when it is that module's: what
     /// is set here the module's functions see as variables.

@@ -284,8 +284,8 @@ pub fn module_value_freed_after_discard(source: &str, name: &str) -> bool {
     let program = host.load("/work/main.py", "__main__", false).unwrap();
     let mut interpreter = Interpreter::new(host);
     let module = interpreter.run(program).unwrap();
-    let Value::Map(map) = &module else {
-        panic!("a module is a map")
+    let Some(map) = module.module_namespace() else {
+        panic!("a module has a namespace")
     };
     let freed: Box<dyn Fn() -> bool> = match map.borrow().get_str(name) {
         Some(Value::List(x)) => {
@@ -296,8 +296,15 @@ pub fn module_value_freed_after_discard(source: &str, name: &str) -> bool {
             let x = Rc::downgrade(&x);
             Box::new(move || x.upgrade().is_none())
         }
-        _ => panic!("{name} is a list or a map"),
+        // A module, and the namespace it holds.
+        Some(Value::Object(x)) => {
+            let fields = Rc::downgrade(&x.fields);
+            let x = Rc::downgrade(&x);
+            Box::new(move || x.upgrade().is_none() && fields.upgrade().is_none())
+        }
+        _ => panic!("{name} is a list, a map or a module"),
     };
+    drop(map);
     interpreter.discard();
     drop(module);
     freed()
@@ -346,10 +353,14 @@ pub fn sys_kept_after_drop() -> (bool, bool) {
     let program = host.load("/work/main.py", "__main__", false).unwrap();
     let mut interpreter = Interpreter::new(host);
     let module = interpreter.run(program).unwrap();
-    let Value::Map(main) = &module else {
-        panic!("a module is a map")
+    let Some(main) = module.module_namespace() else {
+        panic!("a module has a namespace")
     };
-    let Some(Value::Map(sys)) = main.borrow().get_str("sys") else {
+    let Some(sys) = main
+        .borrow()
+        .get_str("sys")
+        .and_then(|sys| sys.module_namespace())
+    else {
         panic!("sys is a module")
     };
     let Some(Value::Map(modules)) = sys.borrow().get_str("modules") else {

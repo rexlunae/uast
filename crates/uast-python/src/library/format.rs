@@ -157,7 +157,7 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
     // it comes again.
     let container = match v {
         Value::List(_) => Some("[...]"),
-        Value::Map(m) if !m.borrow().is_namespace() => Some("{...}"),
+        Value::Map(_) => Some("{...}"),
         _ => None,
     };
     let Some(cycle) = container else {
@@ -221,7 +221,6 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 format!("({})", reprs(i, t)?)
             }
         }
-        Value::Map(m) if m.borrow().is_namespace() => module_repr(i, m)?,
         Value::Map(m) => {
             let entries: Vec<_> = m
                 .borrow()
