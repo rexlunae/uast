@@ -734,8 +734,15 @@ impl Evaluator<'_> {
     /// The index of the bracket closing the one at `open`.
     pub(crate) fn matching(&self, open: usize) -> Option<usize> {
         let mut depth = 0;
-        for i in open..self.end {
-            match &*self.sema.tokens[i].text {
+        for (i, token) in self
+            .sema
+            .tokens
+            .iter()
+            .enumerate()
+            .take(self.end)
+            .skip(open)
+        {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
                     depth -= 1;
@@ -1027,8 +1034,8 @@ impl Evaluator<'_> {
     /// The index of the bracket closing the one at `open`, before `end`.
     pub(crate) fn matching_from(&self, open: usize, end: usize) -> Option<usize> {
         let mut depth = 0;
-        for i in open..end {
-            match &*self.sema.tokens[i].text {
+        for (i, token) in self.sema.tokens.iter().enumerate().take(end).skip(open) {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
                     depth -= 1;
@@ -1048,8 +1055,8 @@ impl Evaluator<'_> {
         let mut depth = 0i32;
         let mut angle = 0i32;
         let mut from = start;
-        for i in start..end {
-            match &*self.sema.tokens[i].text {
+        for (i, token) in self.sema.tokens.iter().enumerate().take(end).skip(start) {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
                 // Template arguments follow a name, not a value: `b < a`
@@ -1093,8 +1100,15 @@ impl Evaluator<'_> {
     pub(crate) fn closing_angle(&self, start: usize) -> Option<(usize, usize)> {
         let mut depth = 0i32;
         let mut angle = 1i32;
-        for i in start..self.end {
-            match &*self.sema.tokens[i].text {
+        for (i, token) in self
+            .sema
+            .tokens
+            .iter()
+            .enumerate()
+            .take(self.end)
+            .skip(start)
+        {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
                 "<" if depth == 0 => angle += 1,

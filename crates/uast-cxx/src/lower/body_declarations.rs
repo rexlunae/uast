@@ -304,9 +304,17 @@ impl Body<'_, '_> {
         if self.text(j) == "[" || matches!(self.text(j), "&" | "&&") && self.text(j + 1) == "[" {
             let open = if self.text(j) == "[" { j } else { j + 1 };
             let close = self.matching(open)?;
-            for k in open + 1..close {
-                if self.p.sema.tokens[k].kind == TokenKind::Identifier {
-                    let n = self.p.sema.tokens[k].text.clone();
+            for (k, token) in self
+                .p
+                .sema
+                .tokens
+                .iter()
+                .enumerate()
+                .take(close)
+                .skip(open + 1)
+            {
+                if token.kind == TokenKind::Identifier {
+                    let n = token.text.clone();
                     out.0.push((n, k..scope_end));
                 }
             }

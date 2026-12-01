@@ -477,8 +477,8 @@ impl Sema {
     /// The `(` or `{` of the member initializer that begins at `pos`.
     fn initializer_open(&self, pos: usize, end: usize) -> Result<usize> {
         let mut angle = 0i32;
-        for i in pos..end {
-            match &*self.tokens[i].text {
+        for (i, token) in self.tokens.iter().enumerate().take(end).skip(pos) {
+            match &*token.text {
                 "<" => angle += 1,
                 ">" => angle -= 1,
                 ">>" => angle -= 2,
@@ -491,8 +491,8 @@ impl Sema {
 
     fn matching_bracket(&self, open: usize) -> Result<usize> {
         let mut depth = 0i32;
-        for i in open..self.tokens.len() {
-            match &*self.tokens[i].text {
+        for (i, token) in self.tokens.iter().enumerate().skip(open) {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
                     depth -= 1;
