@@ -614,11 +614,12 @@ impl Body<'_, '_> {
             // the address of the one of its type.
             Operand::Overload {
                 candidates,
+                explicit,
                 object: None,
                 ..
             } if self.p.sema.function_target(pt).is_some() => {
                 let (address, _) = self
-                    .overload_for(&candidates, pt, at)?
+                    .overload_for(&candidates, explicit.as_deref(), pt, at)?
                     .expect("a function target");
                 return Ok(address);
             }

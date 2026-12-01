@@ -267,9 +267,10 @@ impl Body<'_, '_> {
             }
             Operand::Overload {
                 candidates,
+                explicit,
                 object: None,
                 ..
-            } => self.sole_function(&candidates, at),
+            } => self.sole_function(&candidates, explicit.as_deref(), at),
             Operand::Overload { .. } => {
                 Err(self.unsupported(at, "a member function used as a value"))
             }
@@ -305,10 +306,12 @@ impl Body<'_, '_> {
         // the one of its type.
         if let Operand::Overload {
             candidates,
+            explicit,
             object: None,
             ..
         } = &op
-            && let Some((address, pointer)) = self.overload_for(candidates, to, at)?
+            && let Some((address, pointer)) =
+                self.overload_for(candidates, explicit.as_deref(), to, at)?
         {
             return Ok(Operand::Value(address, pointer));
         }

@@ -931,11 +931,19 @@ impl Body<'_, '_> {
                     // the pointer or reference it initializes, as `f` is.
                     Operand::Overload {
                         ref candidates,
+                        ref explicit,
                         object: None,
                         ..
                     } => match candidates.as_slice() {
-                        [f] if !self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty()) => {
-                            let (address, pointer) = self.sole_function(candidates, at)?;
+                        // A specialization named with its arguments as
+                        // written is already the one function meant, so
+                        // its address is taken here rather than left to
+                        // the initializer to choose.
+                        [f] if !self.p.sema.parameters_of(*f).is_some_and(|p| !p.is_empty())
+                            || explicit.is_some() =>
+                        {
+                            let (address, pointer) =
+                                self.sole_function(candidates, explicit.as_deref(), at)?;
                             Ok(Operand::Value(address, pointer))
                         }
                         _ => Ok(operand),
@@ -1857,6 +1865,45 @@ impl Body<'_, '_> {
         ))
     }
 
+    /// `o.Base<T>::m`: the class the name reads in is `Base`, the base of
+    /// the object's class named by its injected-class-name, or an alias
+    /// of it (`using Base = Base;`, as absl's btree names it), which the
+    /// type alone does not say: `Base` would resolve to the derived
+    /// class, whose own `m`, or none, is not the base's.
+    fn qualifier_base(&mut self, class: TypeId, r: crate::syntax::Tokens) -> Option<TypeId> {
+        let mut written = Parser::type_in(&self.p.sema.tokens, r)?;
+        while let crate::syntax::TypeName::Qualified(_, inner) = written {
+            written = *inner;
+        }
+        let crate::syntax::TypeName::Named(name) = &written else {
+            return None;
+        };
+        if name.global || name.parts.len() != 1 || name.parts[0].arguments.is_some() {
+            return None;
+        }
+        let crate::syntax::UnqualifiedName::Identifier(ident) = &name.parts[0].name else {
+            return None;
+        };
+        let d = self.class_definition(class)?;
+        let bases: Vec<(crate::sema::EntityId, crate::sema::EntityId)> = self
+            .p
+            .sema
+            .bases(d)
+            .iter()
+            .filter_map(|b| {
+                let rec = self.p.sema.record_of(*b)?;
+                let def = self.p.sema.definition(rec)?;
+                Some((rec, def))
+            })
+            .collect();
+        bases
+            .iter()
+            .find(|(rec, def)| {
+                self.p.sema.names_base(d, ident, *rec) || self.p.sema.names_base(d, ident, *def)
+            })
+            .map(|(_, def)| self.p.sema.type_of_entity(*def))
+    }
+
     /// A member of the object at `place`, of class type `class`, named by
     /// the identifier being read.
     fn member(
@@ -1924,7 +1971,10 @@ impl Body<'_, '_> {
             if i == start || self.text(i - 1) != "::" {
                 return Err(self.unsupported(start, "this kind of member name"));
             }
-            let scope = self.type_in(start..i - 1)?;
+            let scope = match self.qualifier_base(class, start..i - 1) {
+                Some(base) => base,
+                None => self.type_in(start..i - 1)?,
+            };
             let path = self
                 .base_path(class, scope)
                 .ok_or_else(|| LowerError::at(start, "a member of a class the object is not of"))?;

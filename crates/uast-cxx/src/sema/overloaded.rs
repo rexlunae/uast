@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use super::{Category, Context, EntityId, EntityKind, Env, Sema, Type, TypeId};
+use super::{Arg, Category, Context, EntityId, EntityKind, Env, Sema, Type, TypeId};
 
 impl Sema {
     /// The function type a pointer or reference of type `target`, or
@@ -49,13 +49,8 @@ impl Sema {
         x.is_some() && x == y
     }
 
-    /// The type of function `f`.
-    pub(crate) fn function_type(&mut self, f: EntityId) -> Option<TypeId> {
-        self.function_type_of(f, None)
-    }
-
     /// The type of function `f` with template arguments `env`.
-    fn function_type_of(&mut self, f: EntityId, env: Option<Rc<Env>>) -> Option<TypeId> {
+    pub(crate) fn function_type_of(&mut self, f: EntityId, env: Option<Rc<Env>>) -> Option<TypeId> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
         };
@@ -67,9 +62,14 @@ impl Sema {
     /// `target` takes when initialized from their name, with its template
     /// arguments: one of the type the target points or refers to, a
     /// function that is not a template before one that is.
+    ///
+    /// A specialization named with its arguments as written, as
+    /// `&T::MpVarint<false>` is, takes those rather than deducing them
+    /// from the target's parameter types: the name already says which one.
     pub(crate) fn resolve_overloaded(
         &mut self,
         candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
         target: TypeId,
     ) -> Option<(EntityId, Option<Rc<Env>>)> {
         let want = self.function_target(target)?;
@@ -87,6 +87,23 @@ impl Sema {
             {
                 return Some((f, env));
             }
+        }
+        // A template's arguments as written, rather than deduced.
+        if let Some(explicit) = explicit {
+            for &f in candidates {
+                if !template(self, f) {
+                    continue;
+                }
+                let Some((_, _, env)) = self.viable(f, Some(explicit), &[]) else {
+                    continue;
+                };
+                if let Some(t) = self.function_type_of(f, env.clone())
+                    && self.same_function_type(t, want)
+                {
+                    return Some((f, env));
+                }
+            }
+            return None;
         }
         // A template's arguments deduced as from a call with arguments of
         // the target's parameter types.

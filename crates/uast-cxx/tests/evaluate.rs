@@ -4464,6 +4464,50 @@ int main() { return K<g(F{})>::v * 10 + K<h()>::v; }
     );
 }
 
+/// `this->Base::clear();` and `Base::mutable_allocator()` with `using Base
+/// = typename D::B;`: a base named through the derived class by an alias
+/// to its injected-class-name, as absl's btree_set reaches the
+/// btree_container it derives from, whose `clear` the derived class
+/// overloads. Read as the derived class, `Base::clear()` would be its
+/// own, and the base's would never run.
+#[test]
+fn a_base_named_by_an_alias_is_reached() {
+    same(
+        "base_named_by_alias",
+        r#"
+template <class P> struct btree {
+    void clear() { if (!empty()) reset(); }
+    int n;
+    btree() : n(1) {}
+    bool empty() const { return false; }
+    void reset() { n = 0; }
+};
+template <class P> struct btree_container : btree<P> {
+    typedef int allocator_type;
+    allocator_type& mutable_allocator() { return a; }
+    allocator_type a;
+    btree_container() : a(7) {}
+};
+template <class P> struct btree_set : btree_container<P> {
+    using Base = typename btree_set::btree_container;
+    void clear() { this->Base::clear(); }
+    void clear(int) {
+        this->Base::clear();
+        Base::mutable_allocator() = 3;
+    }
+};
+int main() {
+    btree_set<int> s;
+    s.clear(0);
+    int r = s.n * 10 + int(s.a);
+    btree_set<int> t;
+    t.clear();
+    return r + t.n;
+}
+"#,
+    );
+}
+
 /// A base's member of the base's own name hides the base's name.
 #[test]
 fn a_base_s_member_of_its_own_name_is_found() {
