@@ -91,11 +91,14 @@ sentence made of its words; a lexicon built once is a file, and
 
 ## Every language the workspace supports
 
-`Catalog::builtin()` names eight languages -- English, Spanish, Japanese,
-Chinese, Korean, Indonesian, Swahili and Arabic -- and each has a profile, a
-seed lexicon and a round-trip test. German, whose profile predates the catalog
-record, is a ninth. A profile states what a language does with a clause, and the
-differences are data rather than branches in the reader:
+`Catalog::builtin()` names English, Spanish, Japanese, Chinese, Korean,
+Indonesian, Swahili, Arabic and Russian, with a profile, a seed lexicon and a
+round-trip test for each; it also names the other languages Cyrillic is
+written in (Ukrainian, Bulgarian, Serbian, Macedonian, Belarusian, Kazakh,
+Kyrgyz and Mongolian) so that the script is shared rather than one language's.
+German, whose profile predates the catalog record, has one too. A profile
+states what a language does with a clause, and the differences are data
+rather than branches in the reader:
 
 | | clause | marks roles with | writes | agreement |
 |---|---|---|---|---|
@@ -106,6 +109,7 @@ differences are data rather than branches in the reader:
 | Indonesian | subject first | place | spaces, capitals | none |
 | Swahili | subject first | place | spaces, capitals | none |
 | Arabic | **verb first** | place | spaces, no case | gender, number |
+| Russian | subject first | place (and case) | spaces | gender, number, case |
 
 Two of those were capabilities the crate did not have before this table did:
 a **verb-initial** clause (`ClauseOrder::VerbInitial`, Arabic's *يقرأ الطفل
@@ -214,8 +218,8 @@ inventory by NFC form, so composed and decomposed spellings match the same
 entry, with sub-character components (a base and its diacritic, a Han
 character's radical).
 
-`Catalog::builtin()` is small: eight languages (English, Spanish, Japanese,
-Chinese, Korean, Indonesian, Swahili, Arabic) with a few dialects and script
+`Catalog::builtin()` is small: nine languages (English, Spanish, Japanese,
+Chinese, Korean, Indonesian, Swahili, Arabic, Russian) with a few dialects and script
 entries, and a lexicon of thirteen headwords. It demonstrates the model rather
 than covering it, and auto-detection is only as good as it is. Pass your own
 catalog to `NaturalLanguageParser::parse_with` or

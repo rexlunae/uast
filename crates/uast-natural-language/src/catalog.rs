@@ -371,6 +371,36 @@ impl Catalog {
                         )],
                     }],
                 },
+                Language {
+                    name: "Russian".to_string(),
+                    code: "ru".parse::<LanguageTag>().expect("valid language tag"),
+                    family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
+                    dialects: Vec::new(),
+                    scripts: vec![Script {
+                        system: WritingSystem::Cyrillic,
+                        kind: ScriptKind::Alphabet,
+                        characters: vec![character(
+                            "а",
+                            Some("a"),
+                            CharacterCategory::Letter,
+                            vec![],
+                        )],
+                    }],
+                },
+                // The other languages written in Cyrillic. Each is named so
+                // that the script is shared rather than Russian's alone: a
+                // passage in Cyrillic is not Russian because Russian is the
+                // only such language a catalog lists, and one that names four
+                // of them has no evidence from the script alone.
+                cyrillic("Ukrainian", "uk", LanguageFamily::IndoEuropean),
+                cyrillic("Bulgarian", "bg", LanguageFamily::IndoEuropean),
+                cyrillic("Serbian", "sr", LanguageFamily::IndoEuropean),
+                cyrillic("Macedonian", "mk", LanguageFamily::IndoEuropean),
+                cyrillic("Belarusian", "be", LanguageFamily::IndoEuropean),
+                cyrillic("Kazakh", "kk", LanguageFamily::Turkic),
+                cyrillic("Kyrgyz", "ky", LanguageFamily::Turkic),
+                cyrillic("Mongolian", "mn", LanguageFamily::Unclassified),
             ],
             lexicon: vec![
                 lexeme("color", "en", vec![spelling("colour", "en-GB")], vec![]),
@@ -498,6 +528,24 @@ impl Catalog {
     }
 }
 
+/// A language written in the Cyrillic alphabet, with the script's first
+/// letter as its one character. Named individually so that the script is
+/// shared among several languages rather than claimed by one.
+fn cyrillic(name: &str, tag: &str, family: LanguageFamily) -> Language {
+    Language {
+        name: name.to_string(),
+        code: tag.parse::<LanguageTag>().expect("valid language tag"),
+        family,
+        lineage: Vec::new(),
+        dialects: Vec::new(),
+        scripts: vec![Script {
+            system: WritingSystem::Cyrillic,
+            kind: ScriptKind::Alphabet,
+            characters: vec![character("а", Some("a"), CharacterCategory::Letter, vec![])],
+        }],
+    }
+}
+
 fn dialect(name: &str, tag: &str) -> Dialect {
     Dialect {
         name: name.to_string(),
@@ -617,6 +665,7 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
 fn known_language(code: &LanguageTag) -> Option<Language> {
     let (name, family) = match code.as_str() {
         "de" => ("German", LanguageFamily::IndoEuropean),
+        "ru" => ("Russian", LanguageFamily::IndoEuropean),
         "fr" => ("French", LanguageFamily::IndoEuropean),
         "it" => ("Italian", LanguageFamily::IndoEuropean),
         _ => return None,

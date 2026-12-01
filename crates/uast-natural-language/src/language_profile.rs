@@ -1,6 +1,8 @@
 use uast_core::{Agreement, Feature, Linearization, Rule, Side, SuffixRule, UniversalRelation};
 
-use crate::{CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
+use crate::{
+    CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Predicate, Spacing,
+};
 
 /// What realizing a language needs beyond its lexicon: where its words stand
 /// beside their heads, what agrees with what, how an unlisted word is written,
@@ -50,6 +52,10 @@ pub struct LanguageProfile {
     /// all -- Japanese has no `Number` on any word -- and a word asked for it
     /// is written as its headword.
     pub inflects: Vec<uast_core::FeatureName>,
+    /// What a clause needs to be a clause: a verb, or a nominal predicate that
+    /// stands alone. Russian writes «Книга большая» with no verb in it, and
+    /// English's reader is what would reject it.
+    pub predicate: Predicate,
 }
 
 /// The rules every profile here agrees on: the thirty-odd relations that place
@@ -151,6 +157,7 @@ impl LanguageProfile {
             // *she* differ in what they refer to, not by a feature its nouns
             // and adjectives agree in.
             inflects: inflects(&["Number", "Case", "Tense", "Mood", "Person", "VerbForm"]),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -219,6 +226,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
             inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -256,6 +264,65 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
             inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            predicate: Predicate::Bare,
+        }
+    }
+
+    /// Russian: a subject-first clause with its verb in the middle, no
+    /// articles, and a noun's role shown by its case ending rather than by
+    /// where the phrase stands. A determiner and an adjective agree with their
+    /// noun in gender, number and case; three genders, two numbers, six cases.
+    ///
+    /// Two of Russian's facts are stated as their absence, because only the
+    /// lexicon can write them. Its plural ending depends on the noun's gender
+    /// and on its stem (*книга* → *книги*, *дом* → *дома*, *стол* → *столы*),
+    /// so nothing here is a suffix rule and a noun the lexicon lists only in
+    /// the singular is written in the singular; its case endings change the
+    /// stem as well as the ending (*книга* → *книгу*), so a case is written
+    /// only where a paradigm lists the form, as German's is.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{LanguageProfile, NumberFormat};
+    ///
+    /// let russian = LanguageProfile::russian();
+    /// assert!(russian.suffixes.is_empty());
+    /// ```
+    pub fn russian() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 0),
+        ];
+        rules.extend(shared());
+        Self {
+            // Russian is not a verb-second language: the finite verb follows
+            // the subject, so nothing moves it out of the place the relation
+            // gives it.
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &["Gender", "Number", "Case"],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            ),
+            // No suffix rule writes a Russian plural or case: see the doc
+            // comment. A form a paradigm does not list is one this language
+            // does not write here, and the realizer says so instead of writing
+            // a different form of the word.
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec![],
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+                (UniversalRelation::Iobj, feature("Case=Dat")),
+            ],
+            null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            // Russian writes a comma for the fraction, as German does.
+            numbers: NumberFormat::german(),
+            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            predicate: Predicate::Bare,
         }
     }
 
@@ -337,6 +404,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -427,6 +495,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::ungrouped(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -513,6 +582,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -620,6 +690,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -699,6 +770,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -818,6 +890,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::ungrouped(),
             inflects: inflects(&["Gender", "Number"]),
+            predicate: Predicate::Verbal,
         }
     }
 }
