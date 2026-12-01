@@ -86,8 +86,8 @@ impl Tree {
 
     /// The parent of `id`, when it has one (the root has none).
     pub fn parent_of(&self, id: NodeId) -> Option<NodeId> {
-        for i in 0..self.nodes.len() {
-            if self.nodes[i].children.contains(&id) {
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.children.contains(&id) {
                 return Some(NodeId::new(i as u32));
             }
         }
