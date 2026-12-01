@@ -1,6 +1,8 @@
 use uast_core::{Agreement, Feature, Linearization, Rule, Side, SuffixRule, UniversalRelation};
 
-use crate::{CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Spacing};
+use crate::{
+    CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Predicate, Spacing,
+};
 
 /// What realizing a language needs beyond its lexicon: where its words stand
 /// beside their heads, what agrees with what, how an unlisted word is written,
@@ -50,6 +52,10 @@ pub struct LanguageProfile {
     /// all -- Japanese has no `Number` on any word -- and a word asked for it
     /// is written as its headword.
     pub inflects: Vec<uast_core::FeatureName>,
+    /// What a clause needs to be a clause: a verb, or a nominal predicate that
+    /// stands alone. Russian writes «Книга большая» with no verb in it, and
+    /// English's reader is what would reject it.
+    pub predicate: Predicate,
 }
 
 /// The rules every profile here agrees on: the thirty-odd relations that place
@@ -151,6 +157,7 @@ impl LanguageProfile {
             // *she* differ in what they refer to, not by a feature its nouns
             // and adjectives agree in.
             inflects: inflects(&["Number", "Case", "Tense", "Mood", "Person", "VerbForm"]),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -219,6 +226,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
             inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -256,6 +264,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
             inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            predicate: Predicate::Bare,
         }
     }
 
@@ -313,6 +322,7 @@ impl LanguageProfile {
             // Russian writes a comma for the fraction, as German does.
             numbers: NumberFormat::german(),
             inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            predicate: Predicate::Bare,
         }
     }
 
@@ -394,6 +404,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -484,6 +495,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::ungrouped(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -570,6 +582,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -677,6 +690,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -756,6 +770,7 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
+            predicate: Predicate::Verbal,
         }
     }
 
@@ -875,6 +890,7 @@ impl LanguageProfile {
             },
             numbers: NumberFormat::ungrouped(),
             inflects: inflects(&["Gender", "Number"]),
+            predicate: Predicate::Verbal,
         }
     }
 }

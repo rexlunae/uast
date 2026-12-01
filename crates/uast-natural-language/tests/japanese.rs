@@ -240,6 +240,11 @@ fn every_seed_detects_a_sentence_made_of_its_own_words() {
             "富士山は日本の活火山である。",
             japanese(),
         ),
+        (
+            Catalog::seed_russian(),
+            "Собака видит дом.",
+            "ru".parse::<LanguageTag>().expect("a tag"),
+        ),
     ] {
         let tree = DiscourseParser::parse_detected_with(&catalog, text).expect("it parses");
         assert_eq!(

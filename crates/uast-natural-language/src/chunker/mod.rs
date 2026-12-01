@@ -365,6 +365,24 @@ impl<'a> Chunker<'a> {
         let root = match words.get(*at).map(|word| word.upos) {
             Some(UPos::Aux) => self.copular(words, nodes, at, subject, language)?,
             Some(UPos::Verb) => self.verbal(words, nodes, at, subject, language)?,
+            // A bare predicate: the adjective that closed the subject's phrase
+            // says what the subject is, and is the clause's root with the
+            // subject hanging from it. There is no verb because the language
+            // writes none in the present tense.
+            Some(UPos::Adj | UPos::Noun | UPos::Propn)
+                if !self.profile.predicate.needs_a_verb() =>
+            {
+                let predicate = *at;
+                *at += 1;
+                nodes[predicate].head = None;
+                nodes[predicate].relation = "root".parse().expect("a relation");
+                let cop = UniversalRelation::Cop;
+                if let Some(subject) = subject {
+                    self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+                }
+                let _ = cop;
+                predicate
+            }
             Some(upos) => {
                 return Err(LanguageError::new(format!(
                     "{:?} is a {upos:?}, where a verb or a copula belongs",
@@ -629,6 +647,22 @@ impl<'a> Chunker<'a> {
             // postnominal -- Indonesian *kucing itu*. The table answers for the
             // relation, so the same sentence reads differently per language
             // without the reader naming any of them.
+            //
+            // A language with a bare predicate puts an adjective after its noun
+            // as the predicate, not as a modifier: Russian's «Книга большая»
+            // says what the book is, and an adjective with nothing after it
+            // closes the phrase so the clause can make it the root.
+            let ends_the_clause = !self.profile.predicate.needs_a_verb()
+                && matches!(word.upos, UPos::Adj)
+                && !words.get(*at + 1).is_some_and(|next| {
+                    matches!(
+                        next.upos,
+                        UPos::Noun | UPos::Propn | UPos::Num | UPos::Det | UPos::Pron
+                    )
+                });
+            if ends_the_clause {
+                break;
+            }
             let relation = match word.upos {
                 UPos::Adj => UniversalRelation::Amod,
                 UPos::Num => UniversalRelation::Nummod,
@@ -749,6 +783,7 @@ impl<'a> Chunker<'a> {
 
         let mut at = 0;
         let root = self.clause(&words, &mut nodes, &mut at, true, language)?;
+        self.case_from_relation(&mut nodes, language);
         self.finish(
             &forms,
             words.len(),
@@ -758,6 +793,53 @@ impl<'a> Chunker<'a> {
             punctuation,
             multiword_tokens,
         )
+    }
+
+    /// Gives a word the case its relation asks for where the lexicon's match
+    /// left it with a *different* case that its spelling also spells. Russian
+    /// *дом* is both the nominative and the accusative, and `Lexeme::match_word`
+    /// returns the form the paradigm lists first; the role the reader gave the
+    /// word decides which case is meant.
+    ///
+    /// A word whose case the lexicon does not also spell for this role is left
+    /// alone: the match is the only evidence there is, and a relation that
+    /// assigns a case the paradigm has no form for is a missing form the
+    /// realizer reports rather than something to paper over here.
+    fn case_from_relation(&self, nodes: &mut [SyntacticWord], language: &LanguageTag) {
+        for node in nodes.iter_mut() {
+            let Some((_, case)) = self
+                .profile
+                .case
+                .iter()
+                .find(|(relation, _)| relation.to_string() == node.relation.to_string())
+            else {
+                continue;
+            };
+            // The word already carries this case: nothing to decide.
+            if node.features.contains(case) {
+                continue;
+            }
+            let Some(lemma) = &node.lemma else {
+                continue;
+            };
+            let Some(entry) = self
+                .catalog
+                .lexicon
+                .iter()
+                .find(|entry| &entry.language == language && &entry.headword == lemma)
+            else {
+                continue;
+            };
+            // Listed for this role, the spelling belongs to this case.
+            let listed = entry.inflections.iter().any(|inflection| {
+                inflection.form == node.form && inflection.features.contains(case)
+            });
+            if listed {
+                node.features
+                    .retain(|feature| feature.name.as_str() != "Case");
+                node.features.push(case.clone());
+            }
+        }
     }
 
     /// A clause whose roles come from the particles and not from place: every

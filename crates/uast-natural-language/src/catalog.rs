@@ -388,6 +388,19 @@ impl Catalog {
                         )],
                     }],
                 },
+                // The other languages written in Cyrillic. Each is named so
+                // that the script is shared rather than Russian's alone: a
+                // passage in Cyrillic is not Russian because Russian is the
+                // only such language a catalog lists, and one that names four
+                // of them has no evidence from the script alone.
+                cyrillic("Ukrainian", "uk", LanguageFamily::IndoEuropean),
+                cyrillic("Bulgarian", "bg", LanguageFamily::IndoEuropean),
+                cyrillic("Serbian", "sr", LanguageFamily::IndoEuropean),
+                cyrillic("Macedonian", "mk", LanguageFamily::IndoEuropean),
+                cyrillic("Belarusian", "be", LanguageFamily::IndoEuropean),
+                cyrillic("Kazakh", "kk", LanguageFamily::Turkic),
+                cyrillic("Kyrgyz", "ky", LanguageFamily::Turkic),
+                cyrillic("Mongolian", "mn", LanguageFamily::Unclassified),
             ],
             lexicon: vec![
                 lexeme("color", "en", vec![spelling("colour", "en-GB")], vec![]),
@@ -512,6 +525,24 @@ impl Catalog {
         self.languages
             .iter()
             .find(|language| &language.code == code)
+    }
+}
+
+/// A language written in the Cyrillic alphabet, with the script's first
+/// letter as its one character. Named individually so that the script is
+/// shared among several languages rather than claimed by one.
+fn cyrillic(name: &str, tag: &str, family: LanguageFamily) -> Language {
+    Language {
+        name: name.to_string(),
+        code: tag.parse::<LanguageTag>().expect("valid language tag"),
+        family,
+        lineage: Vec::new(),
+        dialects: Vec::new(),
+        scripts: vec![Script {
+            system: WritingSystem::Cyrillic,
+            kind: ScriptKind::Alphabet,
+            characters: vec![character("а", Some("a"), CharacterCategory::Letter, vec![])],
+        }],
     }
 }
 

@@ -809,7 +809,12 @@ impl Catalog {
                     ru,
                     UPos::Noun,
                     "книга",
-                    &[("книга", &["Gender=Fem", "Number=Sing", "Case=Nom"])],
+                    &[
+                        ("книга", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                        // The accusative changes the stem as well as the
+                        // ending: книга → книгу. Listed, not derived.
+                        ("книгу", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                    ],
                 ),
                 entry_in(
                     ru,
@@ -829,7 +834,13 @@ impl Catalog {
                     ru,
                     UPos::Noun,
                     "дом",
-                    &[("дом", &["Gender=Masc", "Number=Sing", "Case=Nom"])],
+                    &[
+                        // Russian's masculine nouns share one spelling across
+                        // the nominative and the accusative: both are listed,
+                        // so the role the tree gives decides which is meant.
+                        ("дом", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("дом", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                    ],
                 ),
                 transitive(entry_in(
                     ru,

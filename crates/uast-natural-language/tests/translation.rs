@@ -230,6 +230,12 @@ const PHRASES: &[(&str, &str, &str, &str)] = &[
     ("ar", "en", "يقرأ", "read"),
     ("ar", "en", "الطفل", "child"),
     ("ar", "en", "الكتاب", "book"),
+    // Russian: the seed's sentence is Собака видит дом, and the hop the
+    // matrix writes is that sentence in English. «Дом» is its accusative there, and English
+    // needs no case, so the pair is the lemma.
+    ("ru", "en", "собака", "dog"),
+    ("ru", "en", "видеть", "see"),
+    ("ru", "en", "дом", "house"),
 ];
 
 /// `from`'s sentence translated into `to`, as the shared contract records it.
@@ -366,6 +372,7 @@ fn a_hop_produces_a_tree_its_target_can_write() {
         ("es", "en"),
         ("de", "en"),
         ("ar", "en"),
+        ("ru", "en"),
         ("zh", "ja"),
         ("id", "es"),
         ("sw", "en"),

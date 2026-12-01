@@ -11,7 +11,7 @@
 //! Собака видит дом.   The dog sees the house.
 //! ```
 
-use uast_core::{DependencyAnalysis, LanguageTag, UniversalRelation};
+use uast_core::{DependencyAnalysis, LanguageBearing, LanguageTag, UniversalRelation};
 use uast_natural_language::{Catalog, Chunker, ClauseOrder, LanguageProfile, Realizer};
 
 fn russian() -> LanguageTag {
@@ -73,6 +73,16 @@ fn the_russian_seed_reads_and_writes_a_sentence() {
         role(&analysis, "дом"),
         (UniversalRelation::Obj, Some("видит".to_string()))
     );
+    // The object's case is the accusative its role asks for, not the
+    // nominative its spelling also spells.
+    assert!(
+        analysis.words[at(&analysis, "дом")]
+            .features
+            .iter()
+            .any(|f| f.name.as_str() == "Case" && f.values.iter().any(|v| v.as_str() == "Acc")),
+        "дом is the accusative object: {:?}",
+        analysis.words[at(&analysis, "дом")].features
+    );
     let written = Realizer::new(&catalog)
         .realize(&analysis, &russian(), &profile)
         .expect("it writes");
@@ -102,5 +112,99 @@ fn the_russian_profile_states_what_russian_does() {
             .case
             .iter()
             .any(|(relation, _)| *relation == UniversalRelation::Nsubj)
+    );
+}
+
+/// Cyrillic is written by many languages, so the script alone does not name
+/// one: Russian prose read with the built-in catalog (which holds no Russian
+/// headwords) is *undetermined* rather than Russian, and Ukrainian is not
+/// Russian either. A catalog that lists Russian's words makes the difference,
+/// which is what `Catalog::seed_russian` is for.
+#[test]
+fn cyrillic_alone_does_not_name_russian() {
+    use uast_natural_language::DiscourseParser;
+    let catalog = Catalog::builtin();
+    let russian_tag: LanguageTag = "ru".parse().expect("a tag");
+    for text in ["Собака видит дом.", "Зберегти зміни"] {
+        let tree = DiscourseParser::parse_detected_with(catalog, text).expect("it parses");
+        assert_ne!(
+            tree.natural_language().expect("a tag"),
+            Some(russian_tag.clone()),
+            "{text}: Cyrillic is shared, so it is no evidence of Russian"
+        );
+    }
+    // With Russian's own words, the lexicon decides.
+    let seeded = Catalog::seed_russian();
+    let tree =
+        DiscourseParser::parse_detected_with(&seeded, "Собака видит дом.").expect("it parses");
+    assert_eq!(
+        tree.natural_language().expect("a tag"),
+        Some(russian_tag),
+        "Russian's own words name Russian"
+    );
+}
+
+/// Russian writes a present-tense nominal predicate with no verb at all:
+/// «Книга большая» is *the book is big*, and `большая` is the clause's root
+/// with `Книга` its subject. A reader that looks for a verb finds none here,
+/// which is why the profile states that the predicate may be bare.
+#[test]
+fn a_clause_with_no_verb_reads_and_writes() {
+    let catalog = Catalog::seed_russian();
+    let profile = LanguageProfile::russian();
+    let analysis = Chunker::new(&catalog, &profile)
+        .analyse("Книга большая.", &russian())
+        .expect("a bare predicate is a clause");
+    analysis.check().expect("a tree");
+    let adjective = at(&analysis, "большая");
+    assert_eq!(
+        analysis.words[adjective].head, None,
+        "the predicate is the root"
+    );
+    assert_eq!(
+        role(&analysis, "Книга"),
+        (UniversalRelation::Nsubj, Some("большая".to_string()))
+    );
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &russian(), &profile)
+        .expect("it writes");
+    assert_eq!(written.text, "Книга большая.");
+}
+
+/// A case the lexicon has no form for is reported, not replaced by the form it
+/// does have. «Дом» has a nominative and an accusative and no dative, so a
+/// dative object cannot be written -- and writing «дом» there would say
+/// something the sentence does not.
+#[test]
+fn a_missing_case_is_reported_rather_than_substituted() {
+    use uast_core::DependencyAnalysis;
+    let catalog = Catalog::seed_russian();
+    let profile = LanguageProfile::russian();
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tсобака\tсобака\tNOUN\t_\tNumber=Sing\t2\tnsubj\t_\t_\n\
+         2\tвидеть\tвидеть\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+         3\tдом\tдом\tNOUN\t_\tNumber=Sing\t2\tiobj\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written = Realizer::new(&catalog).realize(&analysis, &russian(), &profile);
+    assert!(
+        written.is_err(),
+        "the dative of дом is not in the lexicon: {:?}",
+        written.map(|r| r.text)
+    );
+    // Its accusative is, and that is written -- and is the accusative.
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tсобака\tсобака\tNOUN\t_\tNumber=Sing\t2\tnsubj\t_\t_\n\
+         2\tвидеть\tвидеть\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+         3\tкнига\tкнига\tNOUN\t_\tNumber=Sing\t2\tobj\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written = Realizer::new(&catalog)
+        .realize(&analysis, &russian(), &profile)
+        .expect("the accusative is in the lexicon");
+    assert!(
+        written.text.contains("книгу"),
+        "the accusative form is written: {:?}",
+        written.text
     );
 }

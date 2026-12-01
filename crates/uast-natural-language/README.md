@@ -91,11 +91,14 @@ sentence made of its words; a lexicon built once is a file, and
 
 ## Every language the workspace supports
 
-`Catalog::builtin()` names nine languages -- English, Spanish, Japanese,
-Chinese, Korean, Indonesian, Swahili, Arabic and Russian -- and each has a
-profile, a seed lexicon and a round-trip test. German, whose profile predates
-the catalog record, is a tenth. A profile states what a language does with a clause, and the
-differences are data rather than branches in the reader:
+`Catalog::builtin()` names English, Spanish, Japanese, Chinese, Korean,
+Indonesian, Swahili, Arabic and Russian, with a profile, a seed lexicon and a
+round-trip test for each; it also names the other languages Cyrillic is
+written in (Ukrainian, Bulgarian, Serbian, Macedonian, Belarusian, Kazakh,
+Kyrgyz and Mongolian) so that the script is shared rather than one language's.
+German, whose profile predates the catalog record, has one too. A profile
+states what a language does with a clause, and the differences are data
+rather than branches in the reader:
 
 | | clause | marks roles with | writes | agreement |
 |---|---|---|---|---|
