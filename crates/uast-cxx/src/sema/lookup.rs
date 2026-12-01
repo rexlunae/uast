@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{EntityId, EntityKind, FunctionKind, Sema};
+use super::{EntityId, EntityKind, FunctionKind, Sema, Type};
 use crate::syntax::{Name, UnqualifiedName};
 
 impl Sema {
@@ -250,6 +250,79 @@ impl Sema {
             }
         }
         vec![]
+    }
+
+    /// Whether a class's own scope has `b`, a base class, under its
+    /// injected-class-name: the base itself, an alias, or `Base`, names
+    /// that base where a name is read.
+    pub(crate) fn names_base(&mut self, record: EntityId, name: &str, b: EntityId) -> bool {
+        self.instantiate_members(record);
+        let ids: Vec<EntityId> = self
+            .scopes
+            .get(&record)
+            .and_then(|t| t.names.get(name))
+            .cloned()
+            .unwrap_or_default();
+        ids.iter().any(|i| {
+            *i == b || {
+                let reached = self.follow(*i);
+                reached.contains(&b)
+                    || reached
+                        .iter()
+                        .copied()
+                        .any(|r| match self.entity(r).kind.clone() {
+                            EntityKind::Using(_) => self.using_named(r).contains(&b),
+                            EntityKind::Alias(_) => {
+                                let t = self.type_of_entity(r);
+                                let c = self.canonical(t);
+                                self.record_of(c)
+                                    .is_some_and(|rec| self.definition(rec) == Some(b) || rec == b)
+                            }
+                            _ => false,
+                        })
+            }
+        })
+    }
+
+    /// What a using-declaration `using Q::name;` brings into its scope:
+    /// the members of `Q` named `name`, `Q` named as a type (`Base`,
+    /// `btree::btree_container`), which a base's injected-class-name may
+    /// stand for.
+    pub(crate) fn using_named(&mut self, u: EntityId) -> Vec<EntityId> {
+        let EntityKind::Using(d) = &self.entity(u).kind else {
+            return vec![];
+        };
+        let d = d.clone();
+        let Some((last, prefix)) = d.name.parts.split_last() else {
+            return vec![];
+        };
+        let UnqualifiedName::Identifier(ident) = &last.name else {
+            return vec![];
+        };
+        let scope = self.entity(u).parent.unwrap_or(EntityId::UNIT);
+        let member_of = if prefix.is_empty() {
+            None
+        } else {
+            let ctx = self.context_of(scope);
+            let written = crate::syntax::TypeName::Named(Name {
+                global: d.name.global,
+                parts: prefix.to_vec(),
+            });
+            let t = self.resolve_type(&written, &ctx);
+            let c = self.canonical(t);
+            if matches!(self.ty(c), Type::Unknown(_)) {
+                None
+            } else {
+                self.record_of(c)
+            }
+        };
+        match member_of {
+            Some(r) => match self.definition(r) {
+                Some(def) => self.lookup_in(def, ident),
+                None => vec![],
+            },
+            None => self.lookup(ident, scope),
+        }
     }
 
     /// The members a class itself declares named `name`, not its bases'.
