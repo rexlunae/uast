@@ -780,6 +780,66 @@ impl Catalog {
             ],
         }
     }
+
+    /// The Russian seed, for one sentence: Книга большая, *the book is big*.
+    ///
+    /// Russian has no articles, so the sentence is two words and a full stop.
+    /// Each word is listed in the form the sentence writes -- книга is the
+    /// nominative singular, большая agrees with it in feminine, singular
+    /// nominative -- because Russian marks a noun's number and case in an
+    /// ending that is not one rule for every stem: the plural of книга is
+    /// книги, of дом дома, of стол столы. The paradigm is the lexicon's; the
+    /// profile states no suffix rule, and the realizer writes only a form the
+    /// lexicon lists.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::Catalog;
+    ///
+    /// let russian = Catalog::seed_russian();
+    /// assert!(russian.lexicon.iter().any(|entry| entry.headword == "книга"));
+    /// ```
+    pub fn seed_russian() -> Self {
+        let ru = "ru";
+        let feminine = &["Gender=Fem", "Number=Sing"];
+        Self {
+            languages: vec![language_record(ru).expect("a recorded language")],
+            lexicon: vec![
+                // The sentence's own words.
+                entry_in(
+                    ru,
+                    UPos::Noun,
+                    "книга",
+                    &[("книга", &["Gender=Fem", "Number=Sing", "Case=Nom"])],
+                ),
+                entry_in(
+                    ru,
+                    UPos::Adj,
+                    "большой",
+                    &[("большая", &["Gender=Fem", "Number=Sing", "Case=Nom"])],
+                ),
+                // The copula. Russian's present tense is the bare predicate,
+                // with no word for *is*: a clause with a nominal predicate
+                // needs no verb, which is how the language is written.
+                //
+                // The words a hop into Russian needs, so that a translation
+                // has somewhere to be written: *dog*, *house* and the verb
+                // *to see*.
+                entry_in(ru, UPos::Noun, "собака", &[("собака", feminine)]),
+                entry_in(
+                    ru,
+                    UPos::Noun,
+                    "дом",
+                    &[("дом", &["Gender=Masc", "Number=Sing", "Case=Nom"])],
+                ),
+                transitive(entry_in(
+                    ru,
+                    UPos::Verb,
+                    "видеть",
+                    &[("видит", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )),
+            ],
+        }
+    }
 }
 
 #[cfg(test)]

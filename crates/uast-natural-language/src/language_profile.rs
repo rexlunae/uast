@@ -259,6 +259,63 @@ impl LanguageProfile {
         }
     }
 
+    /// Russian: a subject-first clause with its verb in the middle, no
+    /// articles, and a noun's role shown by its case ending rather than by
+    /// where the phrase stands. A determiner and an adjective agree with their
+    /// noun in gender, number and case; three genders, two numbers, six cases.
+    ///
+    /// Two of Russian's facts are stated as their absence, because only the
+    /// lexicon can write them. Its plural ending depends on the noun's gender
+    /// and on its stem (*книга* → *книги*, *дом* → *дома*, *стол* → *столы*),
+    /// so nothing here is a suffix rule and a noun the lexicon lists only in
+    /// the singular is written in the singular; its case endings change the
+    /// stem as well as the ending (*книга* → *книгу*), so a case is written
+    /// only where a paradigm lists the form, as German's is.
+    ///
+    /// ```no_run
+    /// use uast_natural_language::{LanguageProfile, NumberFormat};
+    ///
+    /// let russian = LanguageProfile::russian();
+    /// assert!(russian.suffixes.is_empty());
+    /// ```
+    pub fn russian() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 0),
+        ];
+        rules.extend(shared());
+        Self {
+            // Russian is not a verb-second language: the finite verb follows
+            // the subject, so nothing moves it out of the place the relation
+            // gives it.
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &["Gender", "Number", "Case"],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            ),
+            // No suffix rule writes a Russian plural or case: see the doc
+            // comment. A form a paradigm does not list is one this language
+            // does not write here, and the realizer says so instead of writing
+            // a different form of the word.
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec![],
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+                (UniversalRelation::Iobj, feature("Case=Dat")),
+            ],
+            null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            // Russian writes a comma for the fraction, as German does.
+            numbers: NumberFormat::german(),
+            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+        }
+    }
+
     /// Japanese: every dependent before its head, so the verb lands last; no
     /// agreement and no articles; a clause's roles marked by particles after
     /// the phrase rather than by the phrase's place; a subject may always be

@@ -371,6 +371,23 @@ impl Catalog {
                         )],
                     }],
                 },
+                Language {
+                    name: "Russian".to_string(),
+                    code: "ru".parse::<LanguageTag>().expect("valid language tag"),
+                    family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
+                    dialects: Vec::new(),
+                    scripts: vec![Script {
+                        system: WritingSystem::Cyrillic,
+                        kind: ScriptKind::Alphabet,
+                        characters: vec![character(
+                            "а",
+                            Some("a"),
+                            CharacterCategory::Letter,
+                            vec![],
+                        )],
+                    }],
+                },
             ],
             lexicon: vec![
                 lexeme("color", "en", vec![spelling("colour", "en-GB")], vec![]),
@@ -617,6 +634,7 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
 fn known_language(code: &LanguageTag) -> Option<Language> {
     let (name, family) = match code.as_str() {
         "de" => ("German", LanguageFamily::IndoEuropean),
+        "ru" => ("Russian", LanguageFamily::IndoEuropean),
         "fr" => ("French", LanguageFamily::IndoEuropean),
         "it" => ("Italian", LanguageFamily::IndoEuropean),
         _ => return None,
