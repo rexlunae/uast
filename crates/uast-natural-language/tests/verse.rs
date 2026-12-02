@@ -223,3 +223,43 @@ fn the_new_node_types_name_their_ids() {
     assert_ne!(NodeType::LINE, NodeType::SENTENCE);
     assert!(NodeType::LINE.is_core());
 }
+
+#[test]
+fn every_line_break_ends_a_line_not_only_lf() {
+    // UAX #29 and the prose reader count CR, VT, FF, NEL and U+2028 as line
+    // breaks, so a verse line ending in one is still a line. Splitting on LF
+    // alone merged these pairs into one `Line`.
+    for (label, separator) in [
+        ("LF", "\n"),
+        ("CR", "\r"),
+        ("CRLF", "\r\n"),
+        ("VT", "\u{0B}"),
+        ("FF", "\u{0C}"),
+        ("NEL", "\u{85}"),
+        ("LS", "\u{2028}"),
+    ] {
+        let source = format!("一行目{separator}二行目");
+        let tree = DiscourseParser::parse_verse(&source, &japanese()).expect("readable");
+        assert_eq!(
+            texts(&tree, &source, NodeType::LINE),
+            vec!["一行目", "二行目"],
+            "{label} must end a line"
+        );
+        assert!(tiles(&tree, &source), "{label} must stay lossless");
+    }
+}
+
+#[test]
+fn a_clause_states_no_kind_it_has_not_established() {
+    // `kind` is optional in the core table. Position and punctuation do not
+    // decide whether a clause is main, subordinate or relative, so the reader
+    // records none rather than guessing one.
+    let tree = DiscourseParser::parse_verse("短い 一行", &japanese()).expect("readable");
+    let clause = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|id| tree.node(*id).node_type == NodeType::CLAUSE)
+        .expect("a clause");
+    assert_eq!(tree.node(clause).attribute("kind"), None);
+    tree.check().expect("a valid tree");
+}

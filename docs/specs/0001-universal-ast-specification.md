@@ -245,7 +245,7 @@ interleave trivia tokens with their children (§5.4).
 | 0x11 | `Heading` | `Sentence`+ | `level` (1–6) |
 | 0x12 | `Paragraph` | `Sentence`+ | — |
 | 0x13 | `Sentence` | (`Clause` \| `Phrase` \| `Token` \| `DiscourseMarker` \| `Emphasis`)* | — |
-| 0x14 | `Clause` | (`Phrase` \| `Clause` \| `Token`)* | `kind`: `main` \| `subordinate` \| `relative` |
+| 0x14 | `Clause` | (`Phrase` \| `Clause` \| `Token`)* | `kind`: `main` \| `subordinate` \| `relative` (optional) |
 | 0x15 | `Phrase` | (`Phrase` \| `Token`)* | `kind`: `np` \| `vp` \| `pp` \| `adjp` \| `advp` |
 | 0x16 | `DiscourseMarker` | — (leaf; token-backed) | `relation`: `elaboration` \| `contrast` \| `cause` \| `temporal` \| `other` |
 | 0x17 | `List` | `ListItem`+ | `ordered` (bool) |
@@ -255,6 +255,13 @@ interleave trivia tokens with their children (§5.4).
 | 0x1B | `Emphasis` | `Sentence`-fragment content* | `kind`: `strong` \| `weak` |
 | 0x1C | `Line` | (`Clause` \| `Phrase` \| `Token` \| `Emphasis`)* | — |
 | 0x1D | `Stanza` | (`Line` \| `Token`)* | — |
+
+A `Clause`'s `kind` is optional. It states the grammatical role an analysis
+has established, and an unanalysed clause does not have one yet: the
+discourse reader emits clauses with no `kind`, because position and
+punctuation do not decide whether a clause is main, subordinate or
+relative, and guessing would put a claim in the tree that nothing
+supports. A consumer that needs the role must supply an analysis.
 
 `Line` and `Stanza` carry line-structured text -- verse, song, and any text
 whose line breaks are content rather than whitespace. In that reading a

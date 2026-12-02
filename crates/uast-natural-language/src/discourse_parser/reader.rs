@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{Embedder, words};
 
-use super::{span, token};
+use super::{line_break_weight, span, token};
 
 /// The source being read, and the parts of it in another language.
 pub(super) struct Reader<'a> {
@@ -241,22 +241,29 @@ impl Reader<'_> {
 /// A line is the text between line breaks, trimmed of the white space at its
 /// edges: that white space is the stanza's, so a `Line` covers exactly its
 /// visible characters. An empty line yields nothing, which leaves its break to
-/// the stanza. `\r\n` ends one line, not two.
+/// the stanza.
+///
+/// Every separator that [`line_break_weight`](super::line_break_weight) calls a
+/// line break ends a line -- LF, CR, CRLF, VT, FF, NEL and U+2028 -- not LF
+/// alone. A verse line that ends in a bare CR or U+2028 is still a line, and
+/// splitting on one character would merge it with the next.
 fn line_spans(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
-    let mut cursor = start;
     let mut line_start = start;
-    let text = &source[start..end];
-    for (offset, character) in text.char_indices() {
-        if character != '\n' {
-            continue;
+    let mut cursor = start;
+    let mut previous = None;
+    for (offset, character) in source[start..end].char_indices() {
+        let at = start + offset;
+        // One break ends a line; a paragraph separator (weight 2) is the
+        // stanza's, and never reaches this reader.
+        if line_break_weight(character, previous) == 1 {
+            push_visible(source, line_start, at, &mut spans);
+            line_start = at + character.len_utf8();
         }
-        let line_end = start + offset;
-        push_visible(source, line_start, line_end, &mut spans);
-        line_start = line_end + 1;
-        cursor = line_start;
+        cursor = at + character.len_utf8();
+        previous = Some(character);
     }
-    if cursor < end {
+    if line_start < end || cursor < end {
         push_visible(source, line_start, end, &mut spans);
     }
     spans

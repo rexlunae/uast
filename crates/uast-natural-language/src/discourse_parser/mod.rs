@@ -212,6 +212,23 @@ fn detected_language(catalog: &Catalog, source: &str) -> LanguageTag {
     }
 }
 
+/// How many line breaks `character` adds after `previous`.
+///
+/// This is the one definition of a line break that both readings share: the
+/// prose reader counts them to find paragraph breaks, and the verse reader ends
+/// a line at each one. Splitting the definition is how a verse reader comes to
+/// split on LF alone and silently merge lines that end in CR or U+2028.
+pub(crate) fn line_break_weight(character: char, previous: Option<char>) -> usize {
+    match character {
+        // A CRLF pair is one line break, not two.
+        '\n' if previous == Some('\r') => 0,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' => 1,
+        // A paragraph separator ends a paragraph by itself.
+        '\u{2029}' => 2,
+        _ => 0,
+    }
+}
+
 /// The white-space runs that separate paragraphs, in order: any run at the
 /// start or end of the text, and any run that holds a blank line.
 fn paragraph_breaks(source: &str) -> Vec<(usize, usize)> {
@@ -229,14 +246,7 @@ fn paragraph_breaks(source: &str) -> Vec<(usize, usize)> {
     for (index, character) in source.char_indices() {
         if character.is_whitespace() {
             run.get_or_insert(index);
-            line_breaks += match character {
-                // A CRLF pair is one line break.
-                '\n' if previous == Some('\r') => 0,
-                '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' => 1,
-                // A paragraph separator ends a paragraph by itself.
-                '\u{2029}' => 2,
-                _ => 0,
-            };
+            line_breaks += line_break_weight(character, previous);
         } else if let Some(start) = run.take() {
             close(start, index, line_breaks);
             line_breaks = 0;
