@@ -22,6 +22,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Check optional DEPS facade
         run: cargo check --locked --no-default-features --features deps
+      - name: Standalone natural-language facade
+        run: cargo test -p uast-grammar --no-default-features --features natural-language --test sentence_translation
       - name: Test
         run: cargo test --workspace
       # The facade's README is a doctest module. Some of its examples need the

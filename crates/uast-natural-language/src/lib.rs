@@ -18,7 +18,9 @@ mod orthography;
 mod realized;
 mod realizer;
 mod seed;
+mod sentence_analysis;
 mod translate;
+pub mod translation;
 mod words;
 
 pub use case_marking::{CaseMarker, CaseMarking};
@@ -38,6 +40,7 @@ pub use orthography::{Orthography, Spacing};
 pub use predicate::Predicate;
 pub use realized::Realized;
 pub use realizer::Realizer;
+pub use sentence_analysis::SentenceAnalysis;
 pub use translate::Translator;
 
 // The README's examples are compiled and run as doctests.

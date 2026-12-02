@@ -15,6 +15,35 @@ pub struct Feature {
     pub values: Vec<FeatureValue>,
 }
 
+impl Feature {
+    /// Narrows two readings to their shared values in the same category.
+    pub fn intersection(&self, other: &Self) -> Option<Self> {
+        if self.name != other.name {
+            return None;
+        }
+        let values: Vec<_> = self
+            .values
+            .iter()
+            .filter(|value| other.values.contains(value))
+            .cloned()
+            .collect();
+        (!values.is_empty()).then(|| Self {
+            name: self.name.clone(),
+            values,
+        })
+    }
+
+    /// Whether this feature supports every requested value, not just one.
+    pub fn covers(&self, requested: &Self) -> bool {
+        self.name == requested.name
+            && !requested.values.is_empty()
+            && requested
+                .values
+                .iter()
+                .all(|value| self.values.contains(value))
+    }
+}
+
 impl FromStr for Feature {
     type Err = LanguageError;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
@@ -44,5 +73,29 @@ impl fmt::Display for Feature {
             write!(f, "{value}")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Feature;
+
+    #[test]
+    fn contextual_intersection_differs_from_form_coverage() {
+        let combined: Feature = "Case=Acc,Nom".parse().unwrap();
+        let nominative: Feature = "Case=Nom".parse().unwrap();
+        assert_eq!(combined.intersection(&nominative), Some(nominative.clone()));
+        assert!(combined.covers(&nominative));
+        assert!(!nominative.covers(&combined));
+        assert!(
+            combined
+                .intersection(&"Case=Dat".parse().unwrap())
+                .is_none()
+        );
+        assert!(
+            combined
+                .intersection(&"Number=Sing".parse().unwrap())
+                .is_none()
+        );
     }
 }

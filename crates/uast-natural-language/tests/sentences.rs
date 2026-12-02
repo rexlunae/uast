@@ -1,0 +1,674 @@
+use uast_core::{Inflection, LanguageTag, Lexeme, UPos};
+use uast_natural_language::{
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, NaturalLanguageParser, Realizer,
+    SentenceAnalysis, Translator, translation,
+};
+
+fn tag(code: &str) -> LanguageTag {
+    code.parse().expect("a language tag")
+}
+
+fn lexical_entry(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
+    Lexeme {
+        headword: headword.to_string(),
+        language: tag(language),
+        upos: Some(upos),
+        inflections: forms
+            .iter()
+            .map(|(form, features)| Inflection {
+                form: form.to_string(),
+                features: features
+                    .iter()
+                    .map(|feature| feature.parse().unwrap())
+                    .collect(),
+                dialect: None,
+            })
+            .collect(),
+        ..Lexeme::default()
+    }
+}
+
+#[test]
+fn a_sentence_is_read_once_and_lowered_to_several_targets() {
+    let sentence = SentenceAnalysis::read(
+        "Общество с ограниченной ответственностью «ИБС Экспертиза»!",
+        &tag("ru-RU"),
+    )
+    .expect("a supported company form");
+    sentence.analysis.check().expect("a valid dependency tree");
+    assert_eq!(
+        sentence.analysis.words[0].lemma.as_deref(),
+        Some("limited_liability_company")
+    );
+    for (target, expected) in [
+        ("en", "Company with limited liability «IBS Expertise»!"),
+        (
+            "es",
+            "Sociedad de responsabilidad limitada «IBS Expertise»!",
+        ),
+        (
+            "de",
+            "Gesellschaft mit beschränkter Haftung «IBS Expertise»!",
+        ),
+        ("ja", "有限責任会社«IBS Expertise»!"),
+        ("zh", "有限责任公司«IBS Expertise»!"),
+        ("ko", "유한책임회사 «IBS Expertise»!"),
+        ("id", "Perseroan terbatas «IBS Expertise»!"),
+        ("sw", "Kampuni yenye dhima ndogo «IBS Expertise»!"),
+        ("ar", "شركة ذات مسؤولية محدودة «IBS Expertise»!"),
+    ] {
+        assert_eq!(
+            sentence
+                .realize(&tag("ru"), &tag(target), &[])
+                .expect(target),
+            expected
+        );
+    }
+}
+
+#[test]
+fn seed_translation_uses_lemmas_and_refuses_unsupported_prose() {
+    let mappings = translation::BUILTIN_PHRASES
+        .iter()
+        .find(|(from, into, _)| *from == "en" && *into == "es")
+        .expect("an English to Spanish demo");
+    let words: Vec<_> = mappings
+        .2
+        .iter()
+        .map(|(from, into)| (from.to_string(), into.to_string()))
+        .collect();
+    assert_eq!(
+        translation::translate_sentence("The house is big.", &tag("en-US"), &tag("es"), &words),
+        Some("La casa es grande.".to_string()),
+    );
+    assert!(SentenceAnalysis::read("С понедельника", &tag("ru")).is_err());
+    assert!(
+        translation::translate_sentence("С понедельника", &tag("ru"), &tag("en"), &[]).is_none()
+    );
+}
+
+#[test]
+fn seeded_discovery_preserves_builtin_decisions_and_recognizes_company_forms() {
+    assert_eq!(
+        translation::detected_language("The house is big."),
+        Some(tag("en"))
+    );
+    assert_eq!(
+        translation::detected_language("Общество с ограниченной ответственностью «ИБС Экспертиза»"),
+        Some(tag("ru"))
+    );
+    assert_eq!(translation::detected_language("ыъэ"), None);
+    assert_eq!(
+        LanguageProfile::for_language(&tag("es-ES")),
+        LanguageProfile::for_language(&tag("es"))
+    );
+    assert_eq!(
+        Catalog::seed_for(&tag("ru-RU")),
+        Some(Catalog::seed_russian())
+    );
+    assert!(Catalog::seed_for(&tag("fr")).is_none());
+    assert_eq!(translation::detected_language("Haus"), Some(tag("de")));
+    assert_eq!(translation::detected_language("qzxwv"), None);
+    assert_eq!(translation::detected_language("Haus perro"), None);
+    assert!(!translation::supports_pair(&tag("ru"), &tag("ru-RU")));
+}
+
+#[test]
+fn demonstration_articles_are_realized_by_the_target_paradigm() {
+    for (from, into, source, expected) in [
+        ("en", "de", "The house is big.", "Das Haus ist groß."),
+        ("es", "en", "La casa es grande.", "The house is big."),
+        ("de", "en", "Das Haus ist groß.", "The house is big."),
+        (
+            "de",
+            "en",
+            "Der Hund sieht den Mann.",
+            "The dog sees the man.",
+        ),
+    ] {
+        let (_, _, pairs) = translation::BUILTIN_PHRASES
+            .iter()
+            .find(|(source, target, _)| *source == from && *target == into)
+            .unwrap();
+        let words: Vec<_> = pairs
+            .iter()
+            .map(|(from, into)| (from.to_string(), into.to_string()))
+            .collect();
+        assert_eq!(
+            translation::translate_sentence(source, &tag(from), &tag(into), &words).as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn case_folded_mapping_keys_use_the_source_catalogs_canonical_lemma() {
+    assert_eq!(
+        translation::translate_sentence(
+            "Haus",
+            &tag("de"),
+            &tag("en"),
+            &[("haus".to_string(), "house".to_string())],
+        )
+        .as_deref(),
+        Some("House"),
+    );
+}
+
+#[test]
+fn sentence_readers_reject_a_second_sentence_but_allow_trailing_whitespace() {
+    let english = tag("en");
+    let catalog = Catalog::seed_english();
+    let profile = LanguageProfile::english();
+    let chunker = Chunker::new(&catalog, &profile);
+    for source in [
+        "The house is big. The house is big.",
+        "The house is big.\n\nThe house is big.",
+    ] {
+        assert!(chunker.analyse(source, &english).is_err(), "{source:?}");
+        assert!(
+            SentenceAnalysis::read(source, &english).is_err(),
+            "{source:?}"
+        );
+        assert!(
+            translation::translate_sentence(source, &english, &tag("es"), &[]).is_none(),
+            "{source:?}"
+        );
+    }
+    let source = "The house is big. \n\t";
+    assert!(chunker.analyse(source, &english).is_ok());
+    assert!(SentenceAnalysis::read(source, &english).is_ok());
+
+    let catalog = Catalog::seed_japanese();
+    let profile = LanguageProfile::japanese();
+    let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+    let chunker = Chunker::new(&catalog, &profile);
+    assert!(
+        chunker
+            .analyse_with("富士山は活火山だ。 \n", &tag("ja"), &morphology)
+            .is_ok()
+    );
+    assert!(
+        chunker
+            .analyse_with(
+                "富士山は活火山だ。富士山は活火山だ。",
+                &tag("ja"),
+                &morphology
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn a_missing_target_tense_is_not_replaced_by_the_present() {
+    let english = tag("en");
+    let german = tag("de");
+    let words = vec![("see".to_string(), "sehen".to_string())];
+    let sentence = SentenceAnalysis::read("saw", &english).expect("a seeded past form");
+    let error = sentence
+        .realize(&english, &german, &words)
+        .expect_err("the German seed has no past form");
+    assert!(error.to_string().contains("Tense=Past"), "{error}");
+    assert!(translation::translate_sentence("saw", &english, &german, &words).is_none());
+    assert_eq!(
+        translation::translate_sentence(
+            "is",
+            &english,
+            &german,
+            &[("be".to_string(), "sein".to_string())],
+        )
+        .as_deref(),
+        Some("Ist")
+    );
+
+    let recorded = Translator::new()
+        .in_profile(&english, LanguageProfile::english())
+        .in_profile(&german, LanguageProfile::german())
+        .with_lexicon(&Catalog::seed_german())
+        .say(&english, &german, "see", "sehen")
+        .translate_recorded(&sentence.analysis, &english, &german)
+        .expect("low-level callers can still inspect deliberate losses");
+    assert!(
+        recorded
+            .losses
+            .iter()
+            .any(|loss| loss.feature.as_str() == "Tense")
+    );
+}
+
+#[test]
+fn seeded_homographs_remain_ambiguous_until_context_identifies_a_language() {
+    assert_eq!(translation::detected_language("me"), None);
+    assert_eq!(translation::detected_language("me saw"), Some(tag("en")));
+    assert_eq!(translation::detected_language("me perro"), Some(tag("es")));
+}
+
+#[test]
+fn homograph_votes_do_not_depend_on_catalog_order_or_duplicate_entries() {
+    let mut catalog = Catalog::seed_english();
+    let spanish = Catalog::seed_spanish();
+    catalog.languages.extend(spanish.languages);
+    catalog.lexicon.extend(spanish.lexicon);
+    catalog.lexicon.extend(Catalog::seed_english().lexicon);
+    for _ in 0..2 {
+        let analysis = NaturalLanguageParser::parse_with(&catalog, "me");
+        assert!(!analysis.is_decided());
+        assert_eq!(analysis.hypotheses.len(), 2);
+        assert!(
+            analysis
+                .hypotheses
+                .iter()
+                .all(|hypothesis| hypothesis.lexicon_matches == 1)
+        );
+        let contextual = NaturalLanguageParser::parse_with(&catalog, "me perro");
+        assert!(contextual.is_decided());
+        assert_eq!(contextual.best().unwrap().tag(), &tag("es"));
+        assert_eq!(
+            contextual.words[0].lexeme.as_ref().unwrap().language,
+            tag("es")
+        );
+        catalog.lexicon.reverse();
+        catalog.languages.reverse();
+    }
+}
+
+#[test]
+fn target_nouns_and_agreement_choose_grammatical_gender_not_source_noun_classes() {
+    assert_eq!(
+        translation::translate_sentence(
+            "Дом.",
+            &tag("ru"),
+            &tag("es"),
+            &[("дом".to_string(), "casa".to_string())],
+        )
+        .as_deref(),
+        Some("Casa.")
+    );
+    let words = [
+        ("el", "der"),
+        ("casa", "Haus"),
+        ("ser", "sein"),
+        ("grande", "groß"),
+    ]
+    .map(|(source, target)| (source.to_string(), target.to_string()));
+    assert_eq!(
+        translation::translate_sentence("La casa es grande.", &tag("es"), &tag("de"), &words)
+            .as_deref(),
+        Some("Das Haus ist groß.")
+    );
+}
+
+#[test]
+fn unsupported_object_fronting_is_refused_instead_of_reversing_german_roles() {
+    let (_, _, pairs) = translation::BUILTIN_PHRASES
+        .iter()
+        .find(|(source, target, _)| *source == "de" && *target == "en")
+        .unwrap();
+    let words: Vec<_> = pairs
+        .iter()
+        .map(|(source, target)| (source.to_string(), target.to_string()))
+        .collect();
+    assert_eq!(
+        translation::translate_sentence(
+            "Der Mann sieht den Hund.",
+            &tag("de"),
+            &tag("en"),
+            &words,
+        )
+        .as_deref(),
+        Some("The man sees the dog.")
+    );
+    let source = "Den Hund sieht der Mann.";
+    let error = SentenceAnalysis::read(source, &tag("de"))
+        .expect_err("the positional reader cannot read a fronted object yet");
+    assert!(
+        error.to_string().contains("no subject-case reading"),
+        "{error}"
+    );
+    assert!(translation::translate_sentence(source, &tag("de"), &tag("en"), &words).is_none());
+    assert!(
+        SentenceAnalysis::read("Der Hund sieht der Mann.", &tag("de")).is_err(),
+        "a second nominative is not an accusative object"
+    );
+}
+
+#[test]
+fn an_unseeded_nouns_number_requires_explicit_target_lexical_data() {
+    let sentence = SentenceAnalysis::read("flor", &tag("es")).expect("a seeded Spanish noun");
+    let words = vec![("flor".to_string(), "flower".to_string())];
+    assert!(sentence.realize(&tag("es"), &tag("en"), &words).is_err());
+    let mut target = Catalog::seed_english();
+    target.lexicon.push(Lexeme {
+        headword: "flower".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "flower".to_string(),
+            features: vec!["Number=Sing".parse().unwrap()],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    assert_eq!(
+        sentence
+            .realize_with_catalog(&target, &tag("es"), &tag("en"), &words)
+            .as_deref(),
+        Ok("Flower")
+    );
+}
+
+#[test]
+fn german_syncretic_articles_admit_subject_and_object_slots() {
+    let (_, _, pairs) = translation::BUILTIN_PHRASES
+        .iter()
+        .find(|(source, target, _)| *source == "de" && *target == "en")
+        .unwrap();
+    let words: Vec<_> = pairs
+        .iter()
+        .map(|(source, target)| (source.to_string(), target.to_string()))
+        .collect();
+    for (source, expected, case) in [
+        ("Das Haus ist groß.", "The house is big.", "Case=Nom"),
+        (
+            "Der Mann sieht das Haus.",
+            "The man sees the house.",
+            "Case=Acc",
+        ),
+    ] {
+        let sentence = SentenceAnalysis::read(source, &tag("de")).expect(source);
+        assert_eq!(
+            sentence.realize(&tag("de"), &tag("en"), &words).as_deref(),
+            Ok(expected)
+        );
+        let article = sentence
+            .analysis
+            .words
+            .iter()
+            .find(|word| word.form.eq_ignore_ascii_case("das"))
+            .unwrap();
+        assert!(
+            article.features.contains(&case.parse().unwrap()),
+            "{article:?}"
+        );
+    }
+    for source in [
+        "Der Hund sieht der Mann.",
+        "Den Hund sieht der Mann.",
+        "Das Haus sieht der Mann.",
+        "Der Mann sieht das Hund.",
+    ] {
+        assert!(
+            SentenceAnalysis::read(source, &tag("de")).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_unrecorded_english_lemma_does_not_assert_singular_number() {
+    let words = [
+        ("el", "the"),
+        ("casa", "premises"),
+        ("ser", "be"),
+        ("grande", "big"),
+    ]
+    .map(|(source, target)| (source.to_string(), target.to_string()));
+    let sentence = SentenceAnalysis::read("La casa es grande.", &tag("es")).unwrap();
+    let error = sentence
+        .realize(&tag("es"), &tag("en"), &words)
+        .expect_err("no target number information was supplied");
+    assert!(error.to_string().contains("Number=Sing"), "{error}");
+    let mut target = Catalog::seed_english();
+    target.lexicon.push(Lexeme {
+        headword: "premises".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "premises".to_string(),
+            features: vec!["Number=Plur".parse().unwrap()],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    assert!(
+        sentence
+            .realize_with_catalog(&target, &tag("es"), &tag("en"), &words)
+            .is_err(),
+        "a recorded plural does not supply a singular"
+    );
+}
+
+#[test]
+fn regional_target_entries_precede_base_entries_without_cross_region_fallback() {
+    let sentence = SentenceAnalysis::read("flor", &tag("es")).unwrap();
+    let words = vec![("flor".to_string(), "flower".to_string())];
+    let singular = &[("flower", &["Number=Sing"][..])][..];
+    let plural = &[("flowers", &["Number=Plur"][..])][..];
+    for (entries, succeeds) in [
+        (
+            vec![
+                lexical_entry("en", UPos::Noun, "flower", plural),
+                lexical_entry("en-GB", UPos::Noun, "flower", singular),
+            ],
+            true,
+        ),
+        (
+            vec![
+                lexical_entry("en-US", UPos::Noun, "flower", plural),
+                lexical_entry("en", UPos::Noun, "flower", singular),
+            ],
+            true,
+        ),
+        (
+            vec![lexical_entry("en-US", UPos::Noun, "flower", singular)],
+            false,
+        ),
+        (
+            vec![
+                lexical_entry("en", UPos::Noun, "flower", singular),
+                lexical_entry("en-GB", UPos::Noun, "flower", plural),
+            ],
+            false,
+        ),
+    ] {
+        let mut catalog = Catalog::seed_english();
+        catalog.lexicon.extend(entries);
+        let result = sentence.realize_with_catalog(&catalog, &tag("es"), &tag("en-GB"), &words);
+        if succeeds {
+            assert_eq!(result.as_deref(), Ok("Flower"));
+        } else {
+            assert!(result.is_err(), "{result:?}");
+        }
+    }
+}
+
+#[test]
+fn nominal_agreement_selects_a_joint_noun_and_modifier_reading() {
+    let mut catalog = Catalog::seed_german();
+    catalog.lexicon.extend([
+        lexical_entry(
+            "de",
+            UPos::Noun,
+            "Lehrer",
+            &[
+                ("Lehrer", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                ("Lehrer", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
+                ("Lehrer", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                ("Lehrer", &["Gender=Masc", "Number=Plur", "Case=Acc"]),
+            ],
+        ),
+        lexical_entry(
+            "de",
+            UPos::Adj,
+            "klug",
+            &[
+                ("kluge", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                ("klugen", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
+            ],
+        ),
+    ]);
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "der")
+        .unwrap()
+        .inflections
+        .push(Inflection {
+            form: "die".to_string(),
+            features: ["Gender=Masc", "Number=Plur", "Case=Nom"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "sehen")
+        .unwrap()
+        .inflections
+        .push(Inflection {
+            form: "sehen".to_string(),
+            features: ["Number=Plur", "Person=3", "Tense=Pres"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    let profile = LanguageProfile::german();
+    let source = "Die klugen Lehrer sehen den Mann.";
+    for _ in 0..2 {
+        let chunker = Chunker::new(&catalog, &profile);
+        let analysis = chunker
+            .analyse(source, &tag("de"))
+            .expect("a coherent plural phrase");
+        for form in ["Die", "klugen", "Lehrer"] {
+            let word = analysis
+                .words
+                .iter()
+                .find(|word| word.form == form)
+                .unwrap();
+            assert!(
+                word.features.contains(&"Number=Plur".parse().unwrap()),
+                "{word:?}"
+            );
+            assert!(
+                word.features.contains(&"Case=Nom".parse().unwrap()),
+                "{word:?}"
+            );
+        }
+        assert_eq!(
+            Realizer::new(&catalog)
+                .realize(&analysis, &tag("de"), &profile)
+                .unwrap()
+                .text,
+            source
+        );
+        assert!(
+            chunker
+                .analyse("Die kluge Lehrer sehen den Mann.", &tag("de"))
+                .is_err()
+        );
+        let ambiguous = chunker
+            .analyse("Der Mann sieht Lehrer.", &tag("de"))
+            .unwrap_err();
+        assert!(ambiguous.to_string().contains("ambiguous"), "{ambiguous}");
+        for entry in &mut catalog.lexicon {
+            entry.inflections.reverse();
+        }
+    }
+    let mut invariant_catalog = catalog.clone();
+    let article = invariant_catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "der")
+        .unwrap();
+    let invariant = article
+        .inflections
+        .iter_mut()
+        .find(|reading| reading.form == "die")
+        .unwrap();
+    invariant
+        .features
+        .retain(|feature| feature.name.as_str() != "Number");
+    let mut singular = invariant.clone();
+    singular.features = ["Gender=Fem", "Number=Sing", "Case=Acc"]
+        .map(|feature| feature.parse().unwrap())
+        .into();
+    article.inflections.insert(0, singular);
+    let analysis = Chunker::new(&invariant_catalog, &profile)
+        .analyse(source, &tag("de"))
+        .unwrap();
+    let article = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "Die")
+        .unwrap();
+    assert!(
+        !article.features.contains(&"Number=Sing".parse().unwrap()),
+        "the discarded reading must not leave its number behind"
+    );
+    assert_eq!(
+        Realizer::new(&invariant_catalog)
+            .realize(&analysis, &tag("de"), &profile)
+            .unwrap()
+            .text,
+        source
+    );
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "Lehrer")
+        .unwrap()
+        .inflections
+        .clear();
+    assert!(
+        Chunker::new(&catalog, &profile)
+            .analyse("Die kluge Lehrer sehen den Mann.", &tag("de"))
+            .is_err(),
+        "dependent readings must agree with each other even when the head is unmarked"
+    );
+}
+
+#[test]
+fn combined_case_values_are_narrowed_to_the_selected_role() {
+    let mut catalog = Catalog::seed_german();
+    let article = catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "der")
+        .unwrap();
+    article.inflections.retain(|form| form.form != "das");
+    article.inflections.push(Inflection {
+        form: "das".to_string(),
+        features: ["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]
+            .map(|feature| feature.parse().unwrap())
+            .into(),
+        dialect: None,
+    });
+    let profile = LanguageProfile::german();
+    for (source, case) in [
+        ("Das Haus ist groß.", "Case=Nom"),
+        ("Der Mann sieht das Haus.", "Case=Acc"),
+    ] {
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("de"))
+            .expect(source);
+        let article = analysis
+            .words
+            .iter()
+            .find(|word| word.form.eq_ignore_ascii_case("das"))
+            .unwrap();
+        let selected = article
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "Case")
+            .unwrap();
+        assert_eq!(selected.to_string(), case);
+        assert_eq!(
+            Realizer::new(&catalog)
+                .realize(&analysis, &tag("de"), &profile)
+                .unwrap()
+                .text,
+            source
+        );
+    }
+}

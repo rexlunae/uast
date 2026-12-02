@@ -586,6 +586,8 @@ impl Catalog {
                     "der",
                     &[
                         ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("das", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
+                        ("das", &["Gender=Neut", "Number=Sing", "Case=Acc"]),
                         ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
                     ],
                 ),
@@ -804,6 +806,10 @@ impl Catalog {
         Self {
             languages: vec![language_record(ru).expect("a recorded language")],
             lexicon: vec![
+                entry_in(ru, UPos::Noun, "общество", &[]),
+                entry_in(ru, UPos::Adj, "ограниченной", &[]),
+                entry_in(ru, UPos::Noun, "ответственностью", &[]),
+                entry_in(ru, UPos::Noun, "экспертиза", &[]),
                 // The sentence's own words.
                 entry_in(
                     ru,
@@ -850,6 +856,28 @@ impl Catalog {
                 )),
             ],
         }
+    }
+}
+
+impl Catalog {
+    /// The demonstration lexicon for a profiled language or dialect.
+    ///
+    /// Seed data is deliberately small; an absent catalog is not an empty
+    /// translation dictionary or a claim that the language is unsupported.
+    pub fn seed_for(language: &uast_core::LanguageTag) -> Option<Self> {
+        Some(match language.as_str().split('-').next()? {
+            "en" => Self::seed_english(),
+            "es" => Self::seed_spanish(),
+            "de" => Self::seed_german(),
+            "ja" => Self::seed_japanese(),
+            "zh" => Self::seed_chinese(),
+            "ko" => Self::seed_korean(),
+            "id" => Self::seed_indonesian(),
+            "sw" => Self::seed_swahili(),
+            "ar" => Self::seed_arabic(),
+            "ru" => Self::seed_russian(),
+            _ => return None,
+        })
     }
 }
 

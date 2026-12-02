@@ -99,8 +99,8 @@ pub use uast_model::{
 pub use uast_natural_language::{
     CaseMarker, CaseMarking, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
     JapaneseMorphology, LanguageProfile, Morphological, Morphology, NaturalLanguageParser,
-    NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, Spacing, Translator,
-    Value, WordUnits,
+    NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, SentenceAnalysis,
+    Spacing, Translator, Value, WordUnits, translation,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

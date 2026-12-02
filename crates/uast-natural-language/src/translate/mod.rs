@@ -483,10 +483,18 @@ fn written_by(
     bundle: &[uast_core::Feature],
 ) -> bool {
     entry.inflections.iter().any(|inflection| {
-        inflection.features.contains(feature)
+        inflection
+            .features
+            .iter()
+            .any(|listed| listed.covers(feature))
             && bundle
                 .iter()
                 .filter(|wanted| wanted.name != feature.name)
-                .all(|wanted| inflection.features.contains(wanted))
+                .all(|wanted| {
+                    inflection
+                        .features
+                        .iter()
+                        .any(|listed| listed.covers(wanted))
+                })
     })
 }

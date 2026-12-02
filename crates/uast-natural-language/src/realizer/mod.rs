@@ -265,6 +265,38 @@ impl<'a> Realizer<'a> {
             features.push(case.clone());
         }
 
+        // Prefer a recorded, compatible unmarked agreement form over a
+        // productive suffix. Explicit word features still require full proof.
+        if features != word.features
+            && lexeme.form(&features).is_none()
+            && word
+                .features
+                .iter()
+                .all(|own| features.iter().any(|wanted| wanted.covers(own)))
+            && let Some(inflection) = lexeme
+                .inflections
+                .iter()
+                .filter(|inflection| {
+                    word.features.iter().all(|wanted| {
+                        inflection
+                            .features
+                            .iter()
+                            .any(|listed| listed.covers(wanted))
+                    }) && features.iter().all(|wanted| {
+                        inflection
+                            .features
+                            .iter()
+                            .find(|listed| listed.name == wanted.name)
+                            .map_or_else(
+                                || profile.agreement.marked.contains(&wanted.name),
+                                |listed| listed.covers(wanted),
+                            )
+                    })
+                })
+                .min_by_key(|inflection| inflection.features.len())
+        {
+            return Ok(inflection.form.clone());
+        }
         if let Some(form) = self.write(lexeme, lemma, &features, profile) {
             return Ok(form);
         }
@@ -344,10 +376,9 @@ impl<'a> Realizer<'a> {
                 .iter()
                 .find(|feature| feature.name.as_str() == "Case")
                 .is_some_and(|case| {
-                    lexeme
-                        .inflections
-                        .iter()
-                        .any(|inflection| inflection.features.contains(case))
+                    lexeme.inflections.iter().any(|inflection| {
+                        inflection.features.iter().any(|listed| listed.covers(case))
+                    })
                 });
         if caseless.len() != features.len()
             && (!marks_case || syncretises)
@@ -519,7 +550,7 @@ fn capitalized(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Realizer;
+    use super::{Realizer, select_form};
     use crate::{Catalog, LanguageProfile};
     use uast_core::{DependencyAnalysis, Feature, Inflection, LanguageTag, Lexeme, SyntacticWord};
 
@@ -548,6 +579,56 @@ mod tests {
         list.iter()
             .map(|text| text.parse().expect("a UD feature"))
             .collect()
+    }
+
+    #[test]
+    fn an_empty_paradigm_does_not_supply_number_or_tense() {
+        let profile = LanguageProfile::english();
+        let noun = Lexeme {
+            upos: Some(uast_core::UPos::Noun),
+            ..lexeme("en", "flower", &[])
+        };
+        assert!(select_form(&noun, "flower", &features(&["Number=Sing"]), &profile).is_none());
+        assert!(
+            select_form(
+                &noun,
+                "flower",
+                &features(&["Number=Sing", "Tense=Past"]),
+                &profile
+            )
+            .is_none()
+        );
+        let verb = Lexeme {
+            upos: Some(uast_core::UPos::Verb),
+            ..noun.clone()
+        };
+        assert!(select_form(&verb, "flower", &features(&["Number=Sing"]), &profile).is_none());
+        let spanish = Lexeme {
+            language: "es".parse().expect("a language tag"),
+            ..noun
+        };
+        assert!(
+            select_form(
+                &spanish,
+                "flower",
+                &features(&["Number=Sing"]),
+                &LanguageProfile::spanish(),
+            )
+            .is_none()
+        );
+        let exceptional = Lexeme {
+            upos: Some(uast_core::UPos::Noun),
+            ..lexeme("en", "flower", &[("flowers", &["Number=Plur"])])
+        };
+        assert!(
+            select_form(
+                &exceptional,
+                "flower",
+                &features(&["Number=Sing"]),
+                &profile
+            )
+            .is_none()
+        );
     }
 
     /// A Spanish lexicon with exactly the words the tests write.

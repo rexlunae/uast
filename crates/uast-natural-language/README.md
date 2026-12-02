@@ -28,6 +28,89 @@ workspace, in two forms:
 `DiscourseParser::parse_detected` joins the two: it names the language the
 analysis decides on, and `und` when the analysis is not decided.
 
+## Reusable sentence translation
+
+`SentenceAnalysis` separates reading from realization. Its public
+`DependencyAnalysis` can be inspected, stored or supplied by another reader;
+one source analysis can then be lowered into several target languages:
+
+```rust
+use uast_core::LanguageTag;
+use uast_natural_language::SentenceAnalysis;
+
+let ru: LanguageTag = "ru".parse()?;
+let sentence = SentenceAnalysis::read(
+    "Общество с ограниченной ответственностью «ИБС Экспертиза»",
+    &ru,
+)?;
+sentence.analysis.check()?;
+assert_eq!(
+    sentence.realize(&ru, &"es".parse()?, &[])?,
+    "Sociedad de responsabilidad limitada «IBS Expertise»",
+);
+# Ok::<(), uast_core::LanguageError>(())
+```
+
+For general supported clauses, supply source-to-target **lemma** pairs to
+`realize`; `translation::BUILTIN_PHRASES` holds the small demonstration tables.
+`translation::translate_sentence` combines reading and realization, returning
+`None` for a sentence that cannot be handled in full. The separate methods
+return `LanguageError` with the reason. This is a shallow deterministic
+pipeline, not full coverage of Russian or every language.
+
+Sentence readers require exactly one sentence, allowing surrounding whitespace;
+multiple sentences are refused rather than truncated. Sentence realization keeps
+features the target inflects for until the realizer checks them: a missing past
+form, for example, is an error rather than permission to write the present.
+Nominal grammatical gender is supplied by the target noun and its agreement,
+not copied from the source language's noun class.
+The lower-level `Translator::translate_recorded` still exposes deliberate losses.
+Lemma spellings alone do not prove number, tense or a regular inflection class.
+For unseeded words, `SentenceAnalysis::realize_with_catalog` accepts target lexical
+data: for example, an explicit `flower` inflection with `Number=Sing` permits
+the singular, while `premises` recorded only with `Number=Plur` cannot supply it.
+An empty paradigm is not assumed to be singular.
+For regional targets, entries tagged with the requested language (such as
+`en-GB`) shadow base-language entries for the same lemma, including when a
+requested form is missing. Base entries supply otherwise absent lemmas; an
+unrelated region's entries are not used. Both transfer and realization use
+this same resolved lexical view.
+The positional verb-second reader rejects case-marked object-fronted clauses
+rather than reversing subject and object. Supporting those clauses remains a
+source-analysis gap. Case-slot checks consider every matching inflection and
+nominal agreement: German `das Haus` admits nominative and accusative, and the
+selected case is recorded on the article rather than taken from the first match.
+Nouns and agreeing modifiers are selected jointly, so a plural article can
+select a noun's plural reading even when its singular is listed first.
+Conflicting or unresolved alternative agreement readings are refused. Combined
+feature values are intersected with the selected role and shared agreement.
+A listed feature must cover every requested value, not just overlap it.
+Compatible recorded forms unmarked for added agreement take precedence over
+productive suffix rules; explicit word features still require lexical or
+productive support.
+
+The shared tables cover the English/Spanish/German demonstration clauses.
+Other directions currently provide isolated vocabulary, not complete clauses.
+They must not be completed by mechanically copying the older transfer-only test
+tables: a topic particle or demonstrative is not a general translation of an
+English definite article, and a past copula cannot replace a present one.
+Those constructions require target-language grammatical realization rules.
+
+`Catalog::seed_for` and `LanguageProfile::for_language` look up seed data by
+BCP 47 tag, including dialect tags; `LanguageProfile::languages` enumerates
+the profiled languages. `translation::detected_language` preserves decided
+built-in detections and consults merged seed evidence for undecided input,
+without treating a seed catalog's sole script as a language decision. Homographs
+credit every matching language once per token; competing matches remain
+undecided until enough context distinguishes them.
+
+These APIs are also re-exported by `uast-grammar` with `natural-language`.
+Translation always passes through the dependency representation before
+target-language realization. There is no external translation backend or
+runtime dependency.
+
+## Dependency realization
+
 `Realizer` goes the other way. Given a `DependencyAnalysis` -- Universal
 Dependencies words with lemmas, features and heads -- it orders the words by a
 `LanguageProfile`'s relation table, inflects each from its lemma's paradigm by
