@@ -59,6 +59,14 @@ fn a_same_named_alias_resolves_to_the_inherited_class() {
     assert_eq!(s.record_of(ty), Some(base));
 }
 
+#[test]
+fn a_using_declaration_finds_its_namespace_member() {
+    let mut s = sema("namespace ns { struct A {}; } using ns::A;");
+    let base = class(&mut s, "ns::A");
+    let using = s.lookup("A", EntityId::UNIT)[0];
+    assert_eq!(s.using_named(using), vec![base]);
+}
+
 /// A class's size and alignment, then each field's offset in bits and
 /// canonical type.
 fn describe(s: &mut Sema, q: &str) -> String {
