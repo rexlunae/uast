@@ -241,7 +241,7 @@ interleave trivia tokens with their children (§5.4).
 
 | Id | Name | Children | Attributes |
 |---|---|---|---|
-| 0x10 | `Discourse` | (`Heading` \| `Paragraph` \| `List` \| `Quotation` \| `Error`)* | `title` (optional) |
+| 0x10 | `Discourse` | (`Heading` \| `Paragraph` \| `Stanza` \| `List` \| `Quotation` \| `Error`)* | `title` (optional) |
 | 0x11 | `Heading` | `Sentence`+ | `level` (1–6) |
 | 0x12 | `Paragraph` | `Sentence`+ | — |
 | 0x13 | `Sentence` | (`Clause` \| `Phrase` \| `Token` \| `DiscourseMarker` \| `Emphasis`)* | — |
@@ -253,6 +253,19 @@ interleave trivia tokens with their children (§5.4).
 | 0x19 | `Quotation` | `Paragraph`+ | `kind`: `inline` \| `block` |
 | 0x1A | `Definition` | `Sentence`+ | `term` (string) |
 | 0x1B | `Emphasis` | `Sentence`-fragment content* | `kind`: `strong` \| `weak` |
+| 0x1C | `Line` | (`Clause` \| `Phrase` \| `Token` \| `Emphasis`)* | — |
+| 0x1D | `Stanza` | (`Line` \| `Token`)* | — |
+
+`Line` and `Stanza` carry line-structured text -- verse, song, and any text
+whose line breaks are content rather than whitespace. In that reading a
+`Stanza` stands where a `Paragraph` would and a `Line` where a `Sentence`
+would, and the innermost unit is a `Clause` rather than a `Sentence`,
+because a verse line is often a deliberate fragment and calling a fragment
+a sentence would report a parse failure that never happened. Which reading
+applies is recorded on the root as `form`: `Prose` (the default) or
+`Verse`. Reading a text in the wrong form is lossless either way -- the
+tokens still tile the source -- so the form is a statement about structure,
+not about content.
 
 **Data — JSON seed (0x20–0x2F)**
 
