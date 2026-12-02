@@ -2,7 +2,7 @@ use uast_core::{
     DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos,
 };
 
-use crate::{Catalog, Chunker, LanguageProfile, Translator};
+use crate::{Catalog, Chunker, LanguageProfile, Realizer, Translator};
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
 ///
@@ -20,7 +20,8 @@ pub struct SentenceAnalysis {
 impl SentenceAnalysis {
     /// Reads a supported clause, listed single word or Russian company form.
     ///
-    /// Unsupported input is an error, never a partial token translation.
+    /// Unsupported input or more than one sentence is an error, never a
+    /// partial token translation.
     pub fn read(text: &str, from: &LanguageTag) -> Result<Self, LanguageError> {
         if let Some((analysis, punctuation)) = company_analysis(text, from) {
             return Ok(Self {
@@ -54,6 +55,8 @@ impl SentenceAnalysis {
     ///
     /// The mappings are lemmas. Unknown or unrealizable constructions return
     /// the underlying language error; this method never emits a partial result.
+    /// Features the target inflects for must survive until realization: a
+    /// missing target form is an error, not permission to change the tense.
     pub fn realize(
         &self,
         from: &LanguageTag,
@@ -69,7 +72,7 @@ impl SentenceAnalysis {
 
         let mut translator = Translator::new()
             .in_profile(&source_tag, source_profile)
-            .in_profile(&target_tag, target_profile);
+            .in_profile(&target_tag, target_profile.clone());
         for (source, target) in words {
             let entry = source_catalog
                 .lexicon
@@ -107,8 +110,34 @@ impl SentenceAnalysis {
                 )
                 .say(&source_tag, &target_tag, "company_name", &name);
         }
-        let realized =
-            translator.realize(&target_catalog, &self.analysis, &source_tag, &target_tag)?;
+        let mut translated = translator
+            .with_lexicon(&target_catalog)
+            .translate_recorded(&self.analysis, &source_tag, &target_tag)?;
+        for (word, origin) in translated
+            .analysis
+            .words
+            .iter_mut()
+            .zip(&translated.origins)
+        {
+            let Some(origin) = origin else {
+                continue;
+            };
+            // Recorded hops may discard missing forms as well as categories
+            // absent from the target. Restore the former so the realizer can
+            // distinguish a missing form from syncretism or target agreement.
+            for feature in &self.analysis.words[*origin].features {
+                if target_profile.inflects.contains(&feature.name)
+                    && !word.features.iter().any(|kept| kept.name == feature.name)
+                {
+                    word.features.push(feature.clone());
+                }
+            }
+        }
+        let realized = Realizer::new(&target_catalog).realize(
+            &translated.analysis,
+            &target_tag,
+            &target_profile,
+        )?;
         Ok(format!("{}{}", realized.text, self.punctuation))
     }
 }

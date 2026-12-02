@@ -58,11 +58,26 @@ For general supported clauses, supply source-to-target **lemma** pairs to
 return `LanguageError` with the reason. This is a shallow deterministic
 pipeline, not full coverage of Russian or every language.
 
+Sentence readers require exactly one sentence, allowing surrounding whitespace;
+multiple sentences are refused rather than truncated. Sentence realization keeps
+features the target inflects for until the realizer checks them: a missing past
+form, for example, is an error rather than permission to write the present.
+The lower-level `Translator::translate_recorded` still exposes deliberate losses.
+
+The shared tables cover the English/Spanish/German demonstration clauses.
+Other directions currently provide isolated vocabulary, not complete clauses.
+They must not be completed by mechanically copying the older transfer-only test
+tables: a topic particle or demonstrative is not a general translation of an
+English definite article, and a past copula cannot replace a present one.
+Those constructions require target-language grammatical realization rules.
+
 `Catalog::seed_for` and `LanguageProfile::for_language` look up seed data by
 BCP 47 tag, including dialect tags; `LanguageProfile::languages` enumerates
 the profiled languages. `translation::detected_language` preserves decided
 built-in detections and consults merged seed evidence for undecided input,
-without treating a seed catalog's sole script as a language decision.
+without treating a seed catalog's sole script as a language decision. Homographs
+credit every matching language once per token; competing matches remain
+undecided until enough context distinguishes them.
 
 These APIs are also re-exported by `uast-grammar` with `natural-language`.
 Translation always passes through the dependency representation before

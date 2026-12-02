@@ -21,8 +21,8 @@ impl NaturalLanguageParser {
     /// Parses text using `catalog`: words are segmented, matched against the
     /// lexicon, and the family-to-language-to-dialect path is resolved from
     /// the matches. Lexicon evidence alone selects the path — unmatched words
-    /// and script classification do not vote — so a single hit resolves a
-    /// passage.
+    /// and script classification do not vote. A word shared by several
+    /// languages credits each language once, not just the first catalog entry.
     pub fn parse_with(catalog: &Catalog, source: impl Into<String>) -> NaturalLanguageAnalysis {
         let source = source.into();
         let text = Document::new(source.clone());
@@ -43,11 +43,15 @@ impl NaturalLanguageParser {
         let mut language_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
 
         for (index, occurrence) in words.iter().enumerate() {
-            let Some(lexeme) = &occurrence.lexeme else {
-                continue;
-            };
-
-            add_vote(&mut language_votes, &lexeme.language, index, 1);
+            let mut matched_languages = Vec::new();
+            for entry in &catalog.lexicon {
+                if !matched_languages.contains(&&entry.language)
+                    && entry.match_word(&occurrence.word).is_some()
+                {
+                    matched_languages.push(&entry.language);
+                    add_vote(&mut language_votes, &entry.language, index, 1);
+                }
+            }
         }
 
         // A language written without spaces between words marks a phrase's
@@ -77,6 +81,14 @@ impl NaturalLanguageParser {
 
         if let Some(path) = &path {
             for occurrence in &mut words {
+                if let Some(matched) = catalog
+                    .lexicon
+                    .iter()
+                    .filter(|entry| entry.language == path.language.code)
+                    .find_map(|entry| entry.match_word(&occurrence.word))
+                {
+                    occurrence.lexeme = Some(matched);
+                }
                 // Match characters against the occurrence's own language
                 // when the lexicon identified it, and against the resolved
                 // path language only for unmatched words.

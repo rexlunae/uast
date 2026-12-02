@@ -1,5 +1,8 @@
 use uast_core::LanguageTag;
-use uast_natural_language::{Catalog, LanguageProfile, SentenceAnalysis, translation};
+use uast_natural_language::{
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, NaturalLanguageParser, SentenceAnalysis,
+    Translator, translation,
+};
 
 fn tag(code: &str) -> LanguageTag {
     code.parse().expect("a language tag")
@@ -95,6 +98,13 @@ fn demonstration_articles_are_realized_by_the_target_paradigm() {
     for (from, into, source, expected) in [
         ("en", "de", "The house is big.", "Das Haus ist groß."),
         ("es", "en", "La casa es grande.", "The house is big."),
+        ("de", "en", "Das Haus ist groß.", "The house is big."),
+        (
+            "de",
+            "en",
+            "Der Hund sieht den Mann.",
+            "The dog sees the man.",
+        ),
     ] {
         let (_, _, pairs) = translation::BUILTIN_PHRASES
             .iter()
@@ -123,4 +133,121 @@ fn case_folded_mapping_keys_use_the_source_catalogs_canonical_lemma() {
         .as_deref(),
         Some("House"),
     );
+}
+
+#[test]
+fn sentence_readers_reject_a_second_sentence_but_allow_trailing_whitespace() {
+    let english = tag("en");
+    let catalog = Catalog::seed_english();
+    let profile = LanguageProfile::english();
+    let chunker = Chunker::new(&catalog, &profile);
+    for source in [
+        "The house is big. The house is big.",
+        "The house is big.\n\nThe house is big.",
+    ] {
+        assert!(chunker.analyse(source, &english).is_err(), "{source:?}");
+        assert!(
+            SentenceAnalysis::read(source, &english).is_err(),
+            "{source:?}"
+        );
+        assert!(
+            translation::translate_sentence(source, &english, &tag("es"), &[]).is_none(),
+            "{source:?}"
+        );
+    }
+    let source = "The house is big. \n\t";
+    assert!(chunker.analyse(source, &english).is_ok());
+    assert!(SentenceAnalysis::read(source, &english).is_ok());
+
+    let catalog = Catalog::seed_japanese();
+    let profile = LanguageProfile::japanese();
+    let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+    let chunker = Chunker::new(&catalog, &profile);
+    assert!(
+        chunker
+            .analyse_with("富士山は活火山だ。 \n", &tag("ja"), &morphology)
+            .is_ok()
+    );
+    assert!(
+        chunker
+            .analyse_with(
+                "富士山は活火山だ。富士山は活火山だ。",
+                &tag("ja"),
+                &morphology
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn a_missing_target_tense_is_not_replaced_by_the_present() {
+    let english = tag("en");
+    let german = tag("de");
+    let words = vec![("see".to_string(), "sehen".to_string())];
+    let sentence = SentenceAnalysis::read("saw", &english).expect("a seeded past form");
+    let error = sentence
+        .realize(&english, &german, &words)
+        .expect_err("the German seed has no past form");
+    assert!(error.to_string().contains("Tense=Past"), "{error}");
+    assert!(translation::translate_sentence("saw", &english, &german, &words).is_none());
+    assert_eq!(
+        translation::translate_sentence(
+            "is",
+            &english,
+            &german,
+            &[("be".to_string(), "sein".to_string())],
+        )
+        .as_deref(),
+        Some("Ist")
+    );
+
+    let recorded = Translator::new()
+        .in_profile(&english, LanguageProfile::english())
+        .in_profile(&german, LanguageProfile::german())
+        .with_lexicon(&Catalog::seed_german())
+        .say(&english, &german, "see", "sehen")
+        .translate_recorded(&sentence.analysis, &english, &german)
+        .expect("low-level callers can still inspect deliberate losses");
+    assert!(
+        recorded
+            .losses
+            .iter()
+            .any(|loss| loss.feature.as_str() == "Tense")
+    );
+}
+
+#[test]
+fn seeded_homographs_remain_ambiguous_until_context_identifies_a_language() {
+    assert_eq!(translation::detected_language("me"), None);
+    assert_eq!(translation::detected_language("me saw"), Some(tag("en")));
+    assert_eq!(translation::detected_language("me perro"), Some(tag("es")));
+}
+
+#[test]
+fn homograph_votes_do_not_depend_on_catalog_order_or_duplicate_entries() {
+    let mut catalog = Catalog::seed_english();
+    let spanish = Catalog::seed_spanish();
+    catalog.languages.extend(spanish.languages);
+    catalog.lexicon.extend(spanish.lexicon);
+    catalog.lexicon.extend(Catalog::seed_english().lexicon);
+    for _ in 0..2 {
+        let analysis = NaturalLanguageParser::parse_with(&catalog, "me");
+        assert!(!analysis.is_decided());
+        assert_eq!(analysis.hypotheses.len(), 2);
+        assert!(
+            analysis
+                .hypotheses
+                .iter()
+                .all(|hypothesis| hypothesis.lexicon_matches == 1)
+        );
+        let contextual = NaturalLanguageParser::parse_with(&catalog, "me perro");
+        assert!(contextual.is_decided());
+        assert_eq!(contextual.best().unwrap().tag(), &tag("es"));
+        assert_eq!(
+            contextual.words[0].lexeme.as_ref().unwrap().language,
+            tag("es")
+        );
+        catalog.lexicon.reverse();
+        catalog.languages.reverse();
+    }
 }

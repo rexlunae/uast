@@ -19,6 +19,10 @@ pub type Builtin = (
 );
 
 /// Demonstration lemma mappings, not a general translation dictionary.
+///
+/// The English/Spanish/German entries cover the demonstrated clauses. Other
+/// directions currently supply isolated vocabulary, not complete clauses;
+/// missing articles and copulas are not replaced with approximate meanings.
 pub const BUILTIN_PHRASES: &[Builtin] = &[
     (
         "en",
@@ -50,7 +54,19 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
             ("be", "sein"),
         ],
     ),
-    ("de", "en", &[("Haus", "house"), ("groß", "big")]),
+    (
+        "de",
+        "en",
+        &[
+            ("der", "the"),
+            ("Haus", "house"),
+            ("groß", "big"),
+            ("sein", "be"),
+            ("Hund", "dog"),
+            ("Mann", "man"),
+            ("sehen", "see"),
+        ],
+    ),
     ("en", "ja", &[("house", "家"), ("big", "大きい")]),
     ("ja", "en", &[("家", "house"), ("大きい", "big")]),
     ("en", "zh", &[("house", "房子"), ("big", "大")]),

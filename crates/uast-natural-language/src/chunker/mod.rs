@@ -1,6 +1,6 @@
 use uast_core::{
-    DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, MultiwordToken, NodeType,
-    Side, Span, SyntacticWord, TokenKind, UPos, UniversalRelation,
+    DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, MultiwordToken, NodeId,
+    NodeType, Side, Span, SyntacticWord, TokenKind, Tree, UPos, UniversalRelation,
 };
 
 mod clause_order;
@@ -31,6 +31,22 @@ pub struct Chunker<'a> {
     profile: &'a LanguageProfile,
 }
 
+fn single_sentence(tree: &Tree) -> Result<NodeId, LanguageError> {
+    let mut sentences = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| tree.node(id).node_type == NodeType::SENTENCE);
+    let sentence = sentences
+        .next()
+        .ok_or_else(|| LanguageError::new("the text holds no sentence to read"))?;
+    if sentences.next().is_some() {
+        return Err(LanguageError::new(
+            "the text holds more than one sentence to read",
+        ));
+    }
+    Ok(sentence)
+}
+
 impl<'a> Chunker<'a> {
     /// Reads from `catalog`'s lexicon, with `profile`'s fusions: a token a
     /// language writes as one word's worth of letters is read as the words it
@@ -39,7 +55,8 @@ impl<'a> Chunker<'a> {
         Self { catalog, profile }
     }
 
-    /// `text` read as `language`.
+    /// `text` read as `language`. Requires exactly one sentence; surrounding
+    /// whitespace is allowed.
     ///
     /// ```
     /// use uast_natural_language::{Catalog, Chunker};
@@ -57,11 +74,7 @@ impl<'a> Chunker<'a> {
     ) -> Result<DependencyAnalysis, LanguageError> {
         let tree = DiscourseParser::parse(text, language)
             .map_err(|error| LanguageError::new(format!("the text cannot be read: {error}")))?;
-        let sentence = tree
-            .pre_order_ids()
-            .into_iter()
-            .find(|&id| tree.node(id).node_type == NodeType::SENTENCE)
-            .ok_or_else(|| LanguageError::new("the text holds no sentence to read"))?;
+        let sentence = single_sentence(&tree)?;
 
         let mut tokens: Vec<(String, TokenKind, Span)> = tree
             .subtree_ids(sentence)
@@ -112,7 +125,7 @@ impl<'a> Chunker<'a> {
 
     /// `text` read as `language` with a morphological layer: the pieces are
     /// words once `morphology` has read them, and every word carries the
-    /// morphemes it was read from.
+    /// morphemes it was read from. Requires exactly one sentence.
     ///
     /// This is the reader for a language written without spaces between words
     /// and marking its clauses with particles -- Japanese. The layer settles
@@ -128,11 +141,7 @@ impl<'a> Chunker<'a> {
     ) -> Result<DependencyAnalysis, LanguageError> {
         let tree = DiscourseParser::parse(text, language)
             .map_err(|error| LanguageError::new(format!("the text cannot be read: {error}")))?;
-        let sentence = tree
-            .pre_order_ids()
-            .into_iter()
-            .find(|&id| tree.node(id).node_type == NodeType::SENTENCE)
-            .ok_or_else(|| LanguageError::new("the text holds no sentence to read"))?;
+        let sentence = single_sentence(&tree)?;
         let mut tokens: Vec<Span> = tree
             .subtree_ids(sentence)
             .into_iter()
