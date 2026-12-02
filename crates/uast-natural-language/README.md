@@ -64,21 +64,10 @@ the profiled languages. `translation::detected_language` preserves decided
 built-in detections and consults merged seed evidence for undecided input,
 without treating a seed catalog's sole script as a language decision.
 
-### Optional local Apertium adapter
-
-Enable the `apertium` Cargo feature to use `Apertium::discover` or
-`Apertium::with_program`. The adapter discovers installed modes, matches
-two- and three-letter ISO language codes and translates with a local process.
-Unsupported directions return `Ok(None)`; runtime failures return
-`LanguageError`. Input and output are streamed concurrently.
-
-The executable and language-pair packages must be installed separately.
-Apertium is conventional rule-based MT, not an LLM or network service; it is
-a separate pair-specific pipeline, not the shared dependency representation
-above. It covers only installed directions. This feature is off by default.
-
-These APIs are also re-exported by `uast-grammar` with `natural-language`;
-its `apertium` feature enables the external adapter.
+These APIs are also re-exported by `uast-grammar` with `natural-language`.
+Translation always passes through the dependency representation before
+target-language realization. There is no external translation backend or
+runtime dependency.
 
 ## Dependency realization
 

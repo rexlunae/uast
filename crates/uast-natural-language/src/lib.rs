@@ -1,5 +1,3 @@
-#[cfg(feature = "apertium")]
-mod apertium;
 mod case_marking;
 mod catalog;
 mod chunker;
@@ -25,8 +23,6 @@ mod translate;
 pub mod translation;
 mod words;
 
-#[cfg(feature = "apertium")]
-pub use apertium::Apertium;
 pub use case_marking::{CaseMarker, CaseMarking};
 pub use catalog::Catalog;
 pub use chunker::{Chunker, ClauseOrder};

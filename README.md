@@ -249,7 +249,6 @@ uast-grammar = { version = "0.1", default-features = false, features = [
 |---|---|---|
 | `asm`, `machine`, `object` | yes | assembly, machine code, object files (`machine` implies `asm`, `object` implies `machine`) |
 | `text`, `natural-language` | yes | plain text, human-language discourse, identification and realization |
-| `apertium` | no | local rule-based translation with separately installed Apertium language pairs |
 | `treesitter` | yes | the tree-sitter bridge and `ContentParser` (`contents` is an alias) |
 | `chumsky` | yes | the textual tree notation |
 | `json`, `xml`, `math` | yes | data, markup and mathematical notation |
