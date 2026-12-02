@@ -4508,6 +4508,58 @@ int main() {
     );
 }
 
+#[test]
+fn a_using_declaration_names_the_specialized_base_alias() {
+    same(
+        "specialized_base_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B { int f() { return 2; } };
+namespace ns {
+template <class T> struct Provider { using Scope = B; };
+template <> struct Provider<int> { using Scope = A; };
+}
+using Scope = A;
+struct Mid : ns::Provider<int> {
+    using ns::Provider<int>::Scope;
+};
+struct D : A, B, Mid { using Mid::Scope; };
+struct E : A, B, ns::Provider<int> {
+    using ns::Provider<int>::Scope;
+};
+int main() { D d; E e; return d.Scope::f() + e.Scope::f(); }
+"#,
+    );
+}
+
+#[test]
+fn an_alias_names_an_indirect_base() {
+    same(
+        "indirect_base_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B : A { int f() { return 2; } };
+struct D : B { using First = A; using Scope = First; int f() { return 3; } };
+int main() { D d; return d.Scope::f(); }
+"#,
+    );
+}
+
+#[test]
+fn an_alias_can_have_the_same_name_as_its_base() {
+    same(
+        "same_name_base_alias",
+        r#"
+struct B { int f() { return 9; } };
+namespace ns {
+struct B { int f() { return 1; } };
+struct D : B { using B = B; int f() { return 2; } };
+}
+int main() { ns::D d; return d.B::f(); }
+"#,
+    );
+}
+
 /// A base's member of the base's own name hides the base's name.
 #[test]
 fn a_base_s_member_of_its_own_name_is_found() {

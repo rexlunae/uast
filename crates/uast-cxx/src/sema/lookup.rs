@@ -223,7 +223,8 @@ impl Sema {
     /// A class's members named `name`, with those of its bases when it
     /// declares none itself. Constructors are not found by name.
     pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
-        let own = self.own_members(record, name);
+        let mut own = self.own_members(record, name);
+        own.retain(|i| !self.declaring_aliases.contains(i));
         if !own.is_empty() || self.resolving_bases.contains(&record) {
             return own;
         }
@@ -256,32 +257,30 @@ impl Sema {
     /// injected-class-name: the base itself, an alias, or `Base`, names
     /// that base where a name is read.
     pub(crate) fn names_base(&mut self, record: EntityId, name: &str, b: EntityId) -> bool {
-        self.instantiate_members(record);
-        let ids: Vec<EntityId> = self
-            .scopes
-            .get(&record)
-            .and_then(|t| t.names.get(name))
-            .cloned()
-            .unwrap_or_default();
-        ids.iter().any(|i| {
-            *i == b || {
-                let reached = self.follow(*i);
-                reached.contains(&b)
-                    || reached
-                        .iter()
-                        .copied()
-                        .any(|r| match self.entity(r).kind.clone() {
-                            EntityKind::Using(_) => self.using_named(r).contains(&b),
-                            EntityKind::Alias(_) => {
-                                let t = self.type_of_entity(r);
-                                let c = self.canonical(t);
-                                self.record_of(c)
-                                    .is_some_and(|rec| self.definition(rec) == Some(b) || rec == b)
-                            }
-                            _ => false,
-                        })
+        let ids = self.lookup_member(record, name);
+        ids.into_iter().any(|i| self.entity_names_base(i, b))
+    }
+
+    fn entity_names_base(&mut self, id: EntityId, b: EntityId) -> bool {
+        if id == b {
+            return true;
+        }
+        match self.entity(id).kind {
+            EntityKind::Using(_) if !self.following.contains(&id) => {
+                self.following.push(id);
+                let named = self.using_named(id);
+                let found = named.into_iter().any(|i| self.entity_names_base(i, b));
+                self.following.pop();
+                found
             }
-        })
+            EntityKind::Alias(_) => {
+                let t = self.type_of_entity(id);
+                let c = self.canonical(t);
+                self.record_of(c)
+                    .is_some_and(|rec| self.definition(rec) == Some(b) || rec == b)
+            }
+            _ => false,
+        }
     }
 
     /// What a using-declaration `using Q::name;` brings into its scope:
@@ -316,13 +315,22 @@ impl Sema {
                 self.record_of(c)
             }
         };
-        match member_of {
-            Some(r) => match self.definition(r) {
+        if let Some(r) = member_of {
+            return match self.definition(r) {
                 Some(def) => self.lookup_in(def, ident),
                 None => vec![],
-            },
-            None => self.lookup(ident, scope),
+            };
         }
+        if prefix.iter().any(|part| part.arguments.is_some()) {
+            return vec![];
+        }
+        let prefix = Name {
+            global: d.name.global,
+            parts: prefix.to_vec(),
+        };
+        self.find_scope_entity(&prefix, scope)
+            .map(|s| self.lookup_in(s, ident))
+            .unwrap_or_default()
     }
 
     /// The members a class itself declares named `name`, not its bases'.

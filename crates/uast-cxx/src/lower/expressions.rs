@@ -1897,23 +1897,25 @@ impl Body<'_, '_> {
             return None;
         };
         let d = self.class_definition(class)?;
-        let bases: Vec<(crate::sema::EntityId, crate::sema::EntityId)> = self
-            .p
-            .sema
-            .bases(d)
-            .iter()
-            .filter_map(|b| {
-                let rec = self.p.sema.record_of(*b)?;
-                let def = self.p.sema.definition(rec)?;
-                Some((rec, def))
-            })
-            .collect();
-        bases
-            .iter()
-            .find(|(rec, def)| {
-                self.p.sema.names_base(d, ident, *rec) || self.p.sema.names_base(d, ident, *def)
-            })
-            .map(|(_, def)| self.p.sema.type_of_entity(*def))
+        let mut pending = self.p.sema.bases(d).to_vec();
+        let mut visited = vec![d];
+        while let Some(base) = pending.pop() {
+            let Some(rec) = self.p.sema.record_of(base) else {
+                continue;
+            };
+            let Some(def) = self.p.sema.definition(rec) else {
+                continue;
+            };
+            if visited.contains(&def) {
+                continue;
+            }
+            visited.push(def);
+            if self.p.sema.names_base(d, ident, rec) || self.p.sema.names_base(d, ident, def) {
+                return Some(self.p.sema.type_of_entity(def));
+            }
+            pending.extend(self.p.sema.bases(def).iter().copied());
+        }
+        None
     }
 
     /// A member of the object at `place`, of class type `class`, named by

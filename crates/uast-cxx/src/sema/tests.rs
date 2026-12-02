@@ -42,6 +42,23 @@ fn class(s: &mut Sema, q: &str) -> EntityId {
     panic!("no class {q}");
 }
 
+#[test]
+fn a_same_named_alias_resolves_to_the_inherited_class() {
+    let mut s = sema(
+        "struct B {};
+         namespace ns {
+             struct B {};
+             struct D : B { using B = B; };
+         }",
+    );
+    let derived = class(&mut s, "ns::D");
+    let base = class(&mut s, "ns::B");
+    let alias = s.lookup_member(derived, "B")[0];
+    let ty = s.type_of_entity(alias);
+    let ty = s.canonical(ty);
+    assert_eq!(s.record_of(ty), Some(base));
+}
+
 /// A class's size and alignment, then each field's offset in bits and
 /// canonical type.
 fn describe(s: &mut Sema, q: &str) -> String {
