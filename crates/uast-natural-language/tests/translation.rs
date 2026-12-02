@@ -97,6 +97,11 @@ fn language(code: &str) -> Language {
             Catalog::seed_arabic(),
             "يقرأ الطفل الكتاب.",
         ),
+        "ru" => (
+            LanguageProfile::russian(),
+            Catalog::seed_russian(),
+            "Собака видит дом.",
+        ),
         other => panic!("{other} is not a language this workspace supports"),
     };
     Language {
@@ -225,6 +230,12 @@ const PHRASES: &[(&str, &str, &str, &str)] = &[
     ("ar", "en", "يقرأ", "read"),
     ("ar", "en", "الطفل", "child"),
     ("ar", "en", "الكتاب", "book"),
+    // Russian: the seed's sentence is Собака видит дом, and the hop the
+    // matrix writes is that sentence in English. «Дом» is its accusative there, and English
+    // needs no case, so the pair is the lemma.
+    ("ru", "en", "собака", "dog"),
+    ("ru", "en", "видеть", "see"),
+    ("ru", "en", "дом", "house"),
 ];
 
 /// `from`'s sentence translated into `to`, as the shared contract records it.
@@ -245,7 +256,7 @@ fn hop(from: &Language, to: &Language) -> Translation {
 
 /// Every language the workspace supports, which is what the built-in catalog
 /// names.
-const SUPPORTED: [&str; 8] = ["en", "es", "ja", "zh", "ko", "id", "sw", "ar"];
+const SUPPORTED: [&str; 9] = ["en", "es", "ja", "zh", "ko", "id", "sw", "ar", "ru"];
 
 #[test]
 fn what_the_workspace_supports_is_what_the_catalog_names_and_the_profiles_state() {
@@ -294,6 +305,11 @@ fn every_supported_language_is_a_source_and_a_target() {
         ("sw", "en"),
         ("en", "ar"),
         ("ar", "en"),
+        // Russian is a case-marking language like German but not verb-second,
+        // and unlike German it has no article to carry agreement.
+        ("en", "ru"),
+        ("ru", "en"),
+        ("ru", "de"),
     ];
     for code in SUPPORTED {
         assert!(
@@ -356,6 +372,7 @@ fn a_hop_produces_a_tree_its_target_can_write() {
         ("es", "en"),
         ("de", "en"),
         ("ar", "en"),
+        ("ru", "en"),
         ("zh", "ja"),
         ("id", "es"),
         ("sw", "en"),

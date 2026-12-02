@@ -11,6 +11,7 @@ mod natural_language_parser;
 mod null_subject;
 mod number;
 mod number_format;
+mod predicate;
 
 mod orthography;
 
@@ -34,6 +35,7 @@ pub use null_subject::NullSubject;
 pub use number::{Number, Value};
 pub use number_format::NumberFormat;
 pub use orthography::{Orthography, Spacing};
+pub use predicate::Predicate;
 pub use realized::Realized;
 pub use realizer::Realizer;
 pub use translate::Translator;

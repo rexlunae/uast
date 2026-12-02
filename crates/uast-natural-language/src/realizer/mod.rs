@@ -316,15 +316,41 @@ impl<'a> Realizer<'a> {
         if unexpressed && let Some(form) = self.write(lexeme, lemma, &scriptable, profile) {
             return Ok(form);
         }
-        // A paradigm may syncretise a case -- German *Mann* is the same in the
-        // nominative and the accusative -- so the case is a request the lexicon
-        // may decline, not a demand.
+        // A paradigm may syncretise a case: German *Mann* is the same word in
+        // the nominative and the accusative, and the case is a request the
+        // lexicon may decline rather than a demand. It may decline only where
+        // it *does* share the spelling -- one form listed for two cases. Where
+        // no form of the word carries the case at all (a dative of a noun the
+        // lexicon lists only in the nominative and accusative) the form is
+        // missing, and writing the word without its case would say something
+        // Russian's «Собака видит дом» does not say.
+        //
+        // A word whose paradigm marks no case at all is a different thing: an
+        // English noun has no case to write, and a case the sentence assigned
+        // it by agreement is not the lexicon's to supply.
         let caseless: Vec<uast_core::Feature> = features
             .iter()
             .filter(|feature| feature.name.as_str() != "Case")
             .cloned()
             .collect();
+        let marks_case = lexeme.inflections.iter().any(|inflection| {
+            inflection
+                .features
+                .iter()
+                .any(|feature| feature.name.as_str() == "Case")
+        });
+        let syncretises = marks_case
+            && features
+                .iter()
+                .find(|feature| feature.name.as_str() == "Case")
+                .is_some_and(|case| {
+                    lexeme
+                        .inflections
+                        .iter()
+                        .any(|inflection| inflection.features.contains(case))
+                });
         if caseless.len() != features.len()
+            && (!marks_case || syncretises)
             && let Some(form) = self.write(lexeme, lemma, &caseless, profile)
         {
             return Ok(form);
