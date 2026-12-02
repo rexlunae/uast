@@ -129,6 +129,7 @@ impl Lexeme {
     /// features include them and add the fewest (a form marked for more than
     /// was asked for is a specialization, such as a plural that also marks
     /// case). No features asked for gives the headword.
+    /// Multi-valued listed features must cover every requested value.
     ///
     /// `None` when the paradigm has no such form. A generator says it cannot
     /// write the word rather than inventing one, which is what keeps a
@@ -140,10 +141,12 @@ impl Lexeme {
         }
         let mut best: Option<(usize, &str)> = None;
         for inflection in &self.inflections {
-            if !features
-                .iter()
-                .all(|wanted| inflection.features.contains(wanted))
-            {
+            if !features.iter().all(|wanted| {
+                inflection
+                    .features
+                    .iter()
+                    .any(|listed| listed.covers(wanted))
+            }) {
                 continue;
             }
             let extras = inflection.features.len() - features.len();
@@ -351,6 +354,15 @@ mod form_tests {
             blanco().form(&[feature("Gender=Masc"), feature("Number=Sing")]),
             Some("blanco")
         );
+    }
+
+    #[test]
+    fn syncretic_forms_cover_requested_values_without_guessing_an_alternative() {
+        let article = lexeme("der", &[("das", &["Case=Acc,Nom"])]);
+        assert_eq!(article.form(&[feature("Case=Nom")]), Some("das"));
+        assert_eq!(article.form(&[feature("Case=Acc")]), Some("das"));
+        assert_eq!(article.form(&[feature("Case=Dat")]), None);
+        assert_eq!(blanco().form(&[feature("Number=Plur,Sing")]), None);
     }
 
     #[test]

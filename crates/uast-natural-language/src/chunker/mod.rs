@@ -1,14 +1,15 @@
 use uast_core::{
-    DependencyAnalysis, DependencyRelation, Feature, Inflection, LanguageError, LanguageTag,
-    Lexeme, MultiwordToken, NodeId, NodeType, Side, Span, SyntacticWord, TokenKind, Tree, UPos,
-    UniversalRelation,
+    DependencyAnalysis, DependencyRelation, Feature, LanguageError, LanguageTag, MultiwordToken,
+    NodeId, NodeType, Side, Span, SyntacticWord, TokenKind, Tree, UPos, UniversalRelation,
 };
 
 mod clause_order;
+mod nominal_reading;
 mod phrase;
 mod word;
 
 use crate::{CaseMarking, Morphology, Piece, WordUnits};
+use nominal_reading::{NominalCandidates, NominalReading};
 use phrase::{Phrase, phrase_role};
 use word::Word;
 
@@ -336,7 +337,7 @@ impl<'a> Chunker<'a> {
             // This positional reader cannot assign a fronted object's role.
             // Case that contradicts its subject slot must not be overwritten.
             if self.profile.order.verb_second
-                && self.nominal_case(words, nodes, noun, UniversalRelation::Nsubj, language)?
+                && self.nominal_case(nodes, noun, UniversalRelation::Nsubj, language)?
                     == Some(false)
             {
                 return Err(LanguageError::new(format!(
@@ -600,13 +601,9 @@ impl<'a> Chunker<'a> {
                     let dropped_subject = verb_initial
                         && !more_follows
                         && self.valency_of(&words[verb], language) == Some(true);
-                    let nominative = self.nominal_case(
-                        words,
-                        nodes,
-                        nominal,
-                        UniversalRelation::Nsubj,
-                        language,
-                    )? == Some(true);
+                    let nominative =
+                        self.nominal_case(nodes, nominal, UniversalRelation::Nsubj, language)?
+                            == Some(true);
                     if subject.is_none() && !dropped_subject && (verb_initial || nominative) {
                         self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
                         // A verb-initial clause takes its subject first and its
@@ -616,7 +613,6 @@ impl<'a> Chunker<'a> {
                     } else {
                         if self.profile.order.verb_second
                             && self.nominal_case(
-                                words,
                                 nodes,
                                 nominal,
                                 UniversalRelation::Obj,
@@ -642,7 +638,6 @@ impl<'a> Chunker<'a> {
     /// noun's agreement. No case evidence is different from a conflicting case.
     fn nominal_case(
         &self,
-        words: &[Word],
         nodes: &[SyntacticWord],
         noun: usize,
         relation: UniversalRelation,
@@ -651,69 +646,61 @@ impl<'a> Chunker<'a> {
         let Some((_, case)) = self.profile.case.iter().find(|(role, _)| *role == relation) else {
             return Ok(None);
         };
+        let (marked, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+        Ok(marked.then(|| NominalReading::admits(&candidates, &self.profile.agreement.marked)))
+    }
+
+    fn nominal_readings(
+        &self,
+        nodes: &[SyntacticWord],
+        noun: usize,
+        language: &LanguageTag,
+        case: &Feature,
+    ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
-        for (_, word) in words.iter().enumerate().filter(|(index, _)| {
-            *index == noun
-                || (nodes[*index].head == Some(noun)
-                    && self.profile.agreement.agrees(&nodes[*index].relation))
-        }) {
+        let mut candidates = Vec::new();
+        for index in std::iter::once(noun).chain((0..nodes.len()).filter(|index| {
+            nodes[*index].head == Some(noun)
+                && self.profile.agreement.agrees(&nodes[*index].relation)
+        })) {
+            let word = &nodes[index];
             let entry = self
                 .catalog
                 .lexicon
                 .iter()
-                .find(|entry| entry.language == *language && entry.headword == word.lemma)
+                .find(|entry| {
+                    entry.language == *language && Some(&entry.headword) == word.lemma.as_ref()
+                })
                 .ok_or_else(|| {
                     LanguageError::new(format!(
                         "no lexicon entry for {:?} while checking its case",
-                        word.lemma
+                        word.form
                     ))
                 })?;
-            if !entry.matching_inflections(&word.form).any(|reading| {
-                reading
-                    .features
-                    .iter()
-                    .any(|feature| feature.name == case.name)
-            }) {
-                continue;
+            let mut readings: Vec<_> = entry
+                .matching_inflections(&word.form)
+                .map(|reading| reading.features.clone())
+                .collect();
+            if readings.is_empty() {
+                readings.push(word.features.clone());
             }
-            marked = true;
-            if self
-                .nominal_reading(entry, &word.form, &nodes[noun], case)
-                .is_none()
-            {
-                return Ok(Some(false));
-            }
+            marked |= readings
+                .iter()
+                .flatten()
+                .any(|feature| feature.name == case.name);
+            let readings = readings
+                .into_iter()
+                .filter_map(|mut reading| {
+                    if let Some(own) = reading.iter_mut().find(|feature| feature.name == case.name)
+                    {
+                        *own = own.intersection(case)?;
+                    }
+                    Some(reading)
+                })
+                .collect();
+            candidates.push((index, readings));
         }
-        Ok(marked.then_some(true))
-    }
-
-    fn nominal_reading<'b>(
-        &self,
-        entry: &'b Lexeme,
-        form: &str,
-        noun: &SyntacticWord,
-        case: &Feature,
-    ) -> Option<&'b Inflection> {
-        entry.matching_inflections(form).find(|reading| {
-            reading.features.contains(case)
-                && reading
-                    .features
-                    .iter()
-                    .filter(|feature| {
-                        feature.name != case.name
-                            && self.profile.agreement.marked.contains(&feature.name)
-                    })
-                    .all(|feature| {
-                        noun.features
-                            .iter()
-                            .find(|own| own.name == feature.name)
-                            .is_none_or(|own| {
-                                own.values
-                                    .iter()
-                                    .any(|value| feature.values.contains(value))
-                            })
-                    })
-        })
+        Ok((marked, candidates))
     }
 
     /// A noun phrase: determiners, numbers and adjectives before a noun,
@@ -900,7 +887,7 @@ impl<'a> Chunker<'a> {
 
         let mut at = 0;
         let root = self.clause(&words, &mut nodes, &mut at, true, language)?;
-        self.case_from_relation(&mut nodes, language);
+        self.case_from_relation(&words, &mut nodes, language)?;
         self.finish(
             &forms,
             words.len(),
@@ -912,46 +899,37 @@ impl<'a> Chunker<'a> {
         )
     }
 
-    /// Gives a word the case its relation asks for where the lexicon's match
-    /// left it with a *different* case that its spelling also spells. Russian
-    /// *дом* is both the nominative and the accusative, and `Lexeme::match_word`
-    /// returns the form the paradigm lists first; the role the reader gave the
-    /// word decides which case is meant.
-    ///
-    /// A word whose case the lexicon does not also spell for this role is left
-    /// alone: the match is the only evidence there is, and a relation that
-    /// assigns a case the paradigm has no form for is a missing form the
-    /// realizer reports rather than something to paper over here.
-    fn case_from_relation(&self, nodes: &mut [SyntacticWord], language: &LanguageTag) {
-        let readings: Vec<Option<Vec<Feature>>> = nodes
-            .iter()
-            .map(|node| {
-                let nominal = node
-                    .head
-                    .filter(|_| self.profile.agreement.agrees(&node.relation))
-                    .map_or(node, |head| &nodes[head]);
-                let (_, case) = self
-                    .profile
-                    .case
-                    .iter()
-                    .find(|(relation, _)| *relation == nominal.relation.relation)?;
-                let lemma = node.lemma.as_ref()?;
-                let entry = self
-                    .catalog
-                    .lexicon
-                    .iter()
-                    .find(|entry| &entry.language == language && &entry.headword == lemma)?;
-                self.nominal_reading(entry, &node.form, nominal, case)
-                    .map(|reading| reading.features.clone())
-            })
-            .collect();
-        for (node, reading) in nodes.iter_mut().zip(readings) {
-            if let Some(features) = reading {
-                node.features
-                    .retain(|feature| !features.iter().any(|own| own.name == feature.name));
-                node.features.extend(features);
+    /// Resolves each noun phrase jointly after roles are known, retaining
+    /// parser-added features and refusing contradictory or ambiguous agreement.
+    fn case_from_relation(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        language: &LanguageTag,
+    ) -> Result<(), LanguageError> {
+        for noun in 0..nodes.len() {
+            if self.profile.agreement.agrees(&nodes[noun].relation) {
+                continue;
             }
+            let Some((_, case)) = self
+                .profile
+                .case
+                .iter()
+                .find(|(relation, _)| *relation == nodes[noun].relation.relation)
+            else {
+                continue;
+            };
+            let (_, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+            let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
+                .ok_or_else(|| {
+                    LanguageError::new(format!(
+                        "no jointly agreeing {case} reading of {:?}",
+                        nodes[noun].form
+                    ))
+                })?;
+            reading.apply(nodes, words);
         }
+        Ok(())
     }
 
     /// A clause whose roles come from the particles and not from place: every

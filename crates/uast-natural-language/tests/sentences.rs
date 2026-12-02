@@ -1,11 +1,31 @@
 use uast_core::{Inflection, LanguageTag, Lexeme, UPos};
 use uast_natural_language::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, NaturalLanguageParser, SentenceAnalysis,
-    Translator, translation,
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, NaturalLanguageParser, Realizer,
+    SentenceAnalysis, Translator, translation,
 };
 
 fn tag(code: &str) -> LanguageTag {
     code.parse().expect("a language tag")
+}
+
+fn lexical_entry(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&str])]) -> Lexeme {
+    Lexeme {
+        headword: headword.to_string(),
+        language: tag(language),
+        upos: Some(upos),
+        inflections: forms
+            .iter()
+            .map(|(form, features)| Inflection {
+                form: form.to_string(),
+                features: features
+                    .iter()
+                    .map(|feature| feature.parse().unwrap())
+                    .collect(),
+                dialect: None,
+            })
+            .collect(),
+        ..Lexeme::default()
+    }
 }
 
 #[test]
@@ -416,4 +436,239 @@ fn an_unrecorded_english_lemma_does_not_assert_singular_number() {
             .is_err(),
         "a recorded plural does not supply a singular"
     );
+}
+
+#[test]
+fn regional_target_entries_precede_base_entries_without_cross_region_fallback() {
+    let sentence = SentenceAnalysis::read("flor", &tag("es")).unwrap();
+    let words = vec![("flor".to_string(), "flower".to_string())];
+    let singular = &[("flower", &["Number=Sing"][..])][..];
+    let plural = &[("flowers", &["Number=Plur"][..])][..];
+    for (entries, succeeds) in [
+        (
+            vec![
+                lexical_entry("en", UPos::Noun, "flower", plural),
+                lexical_entry("en-GB", UPos::Noun, "flower", singular),
+            ],
+            true,
+        ),
+        (
+            vec![
+                lexical_entry("en-US", UPos::Noun, "flower", plural),
+                lexical_entry("en", UPos::Noun, "flower", singular),
+            ],
+            true,
+        ),
+        (
+            vec![lexical_entry("en-US", UPos::Noun, "flower", singular)],
+            false,
+        ),
+        (
+            vec![
+                lexical_entry("en", UPos::Noun, "flower", singular),
+                lexical_entry("en-GB", UPos::Noun, "flower", plural),
+            ],
+            false,
+        ),
+    ] {
+        let mut catalog = Catalog::seed_english();
+        catalog.lexicon.extend(entries);
+        let result = sentence.realize_with_catalog(&catalog, &tag("es"), &tag("en-GB"), &words);
+        if succeeds {
+            assert_eq!(result.as_deref(), Ok("Flower"));
+        } else {
+            assert!(result.is_err(), "{result:?}");
+        }
+    }
+}
+
+#[test]
+fn nominal_agreement_selects_a_joint_noun_and_modifier_reading() {
+    let mut catalog = Catalog::seed_german();
+    catalog.lexicon.extend([
+        lexical_entry(
+            "de",
+            UPos::Noun,
+            "Lehrer",
+            &[
+                ("Lehrer", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                ("Lehrer", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
+                ("Lehrer", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                ("Lehrer", &["Gender=Masc", "Number=Plur", "Case=Acc"]),
+            ],
+        ),
+        lexical_entry(
+            "de",
+            UPos::Adj,
+            "klug",
+            &[
+                ("kluge", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                ("klugen", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
+            ],
+        ),
+    ]);
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "der")
+        .unwrap()
+        .inflections
+        .push(Inflection {
+            form: "die".to_string(),
+            features: ["Gender=Masc", "Number=Plur", "Case=Nom"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "sehen")
+        .unwrap()
+        .inflections
+        .push(Inflection {
+            form: "sehen".to_string(),
+            features: ["Number=Plur", "Person=3", "Tense=Pres"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    let profile = LanguageProfile::german();
+    let source = "Die klugen Lehrer sehen den Mann.";
+    for _ in 0..2 {
+        let chunker = Chunker::new(&catalog, &profile);
+        let analysis = chunker
+            .analyse(source, &tag("de"))
+            .expect("a coherent plural phrase");
+        for form in ["Die", "klugen", "Lehrer"] {
+            let word = analysis
+                .words
+                .iter()
+                .find(|word| word.form == form)
+                .unwrap();
+            assert!(
+                word.features.contains(&"Number=Plur".parse().unwrap()),
+                "{word:?}"
+            );
+            assert!(
+                word.features.contains(&"Case=Nom".parse().unwrap()),
+                "{word:?}"
+            );
+        }
+        assert_eq!(
+            Realizer::new(&catalog)
+                .realize(&analysis, &tag("de"), &profile)
+                .unwrap()
+                .text,
+            source
+        );
+        assert!(
+            chunker
+                .analyse("Die kluge Lehrer sehen den Mann.", &tag("de"))
+                .is_err()
+        );
+        let ambiguous = chunker
+            .analyse("Der Mann sieht Lehrer.", &tag("de"))
+            .unwrap_err();
+        assert!(ambiguous.to_string().contains("ambiguous"), "{ambiguous}");
+        for entry in &mut catalog.lexicon {
+            entry.inflections.reverse();
+        }
+    }
+    let mut invariant_catalog = catalog.clone();
+    let article = invariant_catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "der")
+        .unwrap();
+    let invariant = article
+        .inflections
+        .iter_mut()
+        .find(|reading| reading.form == "die")
+        .unwrap();
+    invariant
+        .features
+        .retain(|feature| feature.name.as_str() != "Number");
+    let mut singular = invariant.clone();
+    singular.features = ["Gender=Fem", "Number=Sing", "Case=Acc"]
+        .map(|feature| feature.parse().unwrap())
+        .into();
+    article.inflections.insert(0, singular);
+    let analysis = Chunker::new(&invariant_catalog, &profile)
+        .analyse(source, &tag("de"))
+        .unwrap();
+    let article = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "Die")
+        .unwrap();
+    assert!(
+        !article.features.contains(&"Number=Sing".parse().unwrap()),
+        "the discarded reading must not leave its number behind"
+    );
+    assert_eq!(
+        Realizer::new(&invariant_catalog)
+            .realize(&analysis, &tag("de"), &profile)
+            .unwrap()
+            .text,
+        source
+    );
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "Lehrer")
+        .unwrap()
+        .inflections
+        .clear();
+    assert!(
+        Chunker::new(&catalog, &profile)
+            .analyse("Die kluge Lehrer sehen den Mann.", &tag("de"))
+            .is_err(),
+        "dependent readings must agree with each other even when the head is unmarked"
+    );
+}
+
+#[test]
+fn combined_case_values_are_narrowed_to_the_selected_role() {
+    let mut catalog = Catalog::seed_german();
+    let article = catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "der")
+        .unwrap();
+    article.inflections.retain(|form| form.form != "das");
+    article.inflections.push(Inflection {
+        form: "das".to_string(),
+        features: ["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]
+            .map(|feature| feature.parse().unwrap())
+            .into(),
+        dialect: None,
+    });
+    let profile = LanguageProfile::german();
+    for (source, case) in [
+        ("Das Haus ist groß.", "Case=Nom"),
+        ("Der Mann sieht das Haus.", "Case=Acc"),
+    ] {
+        let analysis = Chunker::new(&catalog, &profile)
+            .analyse(source, &tag("de"))
+            .expect(source);
+        let article = analysis
+            .words
+            .iter()
+            .find(|word| word.form.eq_ignore_ascii_case("das"))
+            .unwrap();
+        let selected = article
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "Case")
+            .unwrap();
+        assert_eq!(selected.to_string(), case);
+        assert_eq!(
+            Realizer::new(&catalog)
+                .realize(&analysis, &tag("de"), &profile)
+                .unwrap()
+                .text,
+            source
+        );
+    }
 }

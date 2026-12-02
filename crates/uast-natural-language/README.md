@@ -70,11 +70,24 @@ For unseeded words, `SentenceAnalysis::realize_with_catalog` accepts target lexi
 data: for example, an explicit `flower` inflection with `Number=Sing` permits
 the singular, while `premises` recorded only with `Number=Plur` cannot supply it.
 An empty paradigm is not assumed to be singular.
+For regional targets, entries tagged with the requested language (such as
+`en-GB`) shadow base-language entries for the same lemma, including when a
+requested form is missing. Base entries supply otherwise absent lemmas; an
+unrelated region's entries are not used. Both transfer and realization use
+this same resolved lexical view.
 The positional verb-second reader rejects case-marked object-fronted clauses
 rather than reversing subject and object. Supporting those clauses remains a
 source-analysis gap. Case-slot checks consider every matching inflection and
 nominal agreement: German `das Haus` admits nominative and accusative, and the
 selected case is recorded on the article rather than taken from the first match.
+Nouns and agreeing modifiers are selected jointly, so a plural article can
+select a noun's plural reading even when its singular is listed first.
+Conflicting or unresolved alternative agreement readings are refused. Combined
+feature values are intersected with the selected role and shared agreement.
+A listed feature must cover every requested value, not just overlap it.
+Compatible recorded forms unmarked for added agreement take precedence over
+productive suffix rules; explicit word features still require lexical or
+productive support.
 
 The shared tables cover the English/Spanish/German demonstration clauses.
 Other directions currently provide isolated vocabulary, not complete clauses.

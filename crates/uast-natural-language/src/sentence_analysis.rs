@@ -71,6 +71,8 @@ impl SentenceAnalysis {
     /// Lemma pairs do not assert which forms a target word has. Supply explicit
     /// inflections here for unseeded words; an empty paradigm proves no number
     /// or tense. The source still uses its seed catalog for lemma lookup.
+    /// Entries for the requested target tag shadow base-language entries;
+    /// unrelated regional entries are not used.
     pub fn realize_with_catalog(
         &self,
         target_catalog: &Catalog,
@@ -84,6 +86,16 @@ impl SentenceAnalysis {
         let target_profile = profile(&target_tag)?;
         let source_catalog = catalog(&source_tag)?;
         let mut target_catalog = target_catalog.clone();
+        // Both stages use base profiles, but must see the same resolved lexicon.
+        target_catalog
+            .lexicon
+            .retain(|entry| entry.language == *into || entry.language == target_tag);
+        target_catalog
+            .lexicon
+            .sort_by_key(|entry| entry.language != *into);
+        for entry in &mut target_catalog.lexicon {
+            entry.language = target_tag.clone();
+        }
 
         let mut translator = Translator::new()
             .in_profile(&source_tag, source_profile)

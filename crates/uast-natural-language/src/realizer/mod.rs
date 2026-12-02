@@ -265,6 +265,38 @@ impl<'a> Realizer<'a> {
             features.push(case.clone());
         }
 
+        // Prefer a recorded, compatible unmarked agreement form over a
+        // productive suffix. Explicit word features still require full proof.
+        if features != word.features
+            && lexeme.form(&features).is_none()
+            && word
+                .features
+                .iter()
+                .all(|own| features.iter().any(|wanted| wanted.covers(own)))
+            && let Some(inflection) = lexeme
+                .inflections
+                .iter()
+                .filter(|inflection| {
+                    word.features.iter().all(|wanted| {
+                        inflection
+                            .features
+                            .iter()
+                            .any(|listed| listed.covers(wanted))
+                    }) && features.iter().all(|wanted| {
+                        inflection
+                            .features
+                            .iter()
+                            .find(|listed| listed.name == wanted.name)
+                            .map_or_else(
+                                || profile.agreement.marked.contains(&wanted.name),
+                                |listed| listed.covers(wanted),
+                            )
+                    })
+                })
+                .min_by_key(|inflection| inflection.features.len())
+        {
+            return Ok(inflection.form.clone());
+        }
         if let Some(form) = self.write(lexeme, lemma, &features, profile) {
             return Ok(form);
         }
@@ -344,10 +376,9 @@ impl<'a> Realizer<'a> {
                 .iter()
                 .find(|feature| feature.name.as_str() == "Case")
                 .is_some_and(|case| {
-                    lexeme
-                        .inflections
-                        .iter()
-                        .any(|inflection| inflection.features.contains(case))
+                    lexeme.inflections.iter().any(|inflection| {
+                        inflection.features.iter().any(|listed| listed.covers(case))
+                    })
                 });
         if caseless.len() != features.len()
             && (!marks_case || syncretises)
