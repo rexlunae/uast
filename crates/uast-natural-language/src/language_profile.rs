@@ -58,6 +58,33 @@ pub struct LanguageProfile {
     pub predicate: Predicate,
 }
 
+impl LanguageProfile {
+    /// Built-in profile for a language, using its primary BCP 47 subtag.
+    pub fn for_language(language: &uast_core::LanguageTag) -> Option<Self> {
+        Some(match language.as_str().split('-').next()? {
+            "en" => Self::english(),
+            "es" => Self::spanish(),
+            "de" => Self::german(),
+            "ja" => Self::japanese(),
+            "zh" => Self::chinese(),
+            "ko" => Self::korean(),
+            "id" => Self::indonesian(),
+            "sw" => Self::swahili(),
+            "ar" => Self::arabic(),
+            "ru" => Self::russian(),
+            _ => return None,
+        })
+    }
+
+    /// Languages with built-in profiles and seed catalogs.
+    pub fn languages() -> Vec<uast_core::LanguageTag> {
+        ["en", "es", "de", "ja", "zh", "ko", "id", "sw", "ar", "ru"]
+            .iter()
+            .map(|code| code.parse().expect("a built-in language tag"))
+            .collect()
+    }
+}
+
 /// The rules every profile here agrees on: the thirty-odd relations that place
 /// a word the same way in English, Spanish and German. A profile puts its own
 /// exceptions first -- the table is read top to bottom -- and then these.

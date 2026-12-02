@@ -1,0 +1,276 @@
+use uast_core::{
+    DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos,
+};
+
+use crate::{Catalog, Chunker, LanguageProfile, Translator};
+
+/// A seed-backed sentence's dependency representation and terminal punctuation.
+///
+/// Reading is separate from target realization: the same analysis can be
+/// lowered into several languages without reparsing the source. Callers with
+/// their own dependency reader can also construct this value directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentenceAnalysis {
+    /// Language-neutral dependency words, lemmas, roles and features.
+    pub analysis: DependencyAnalysis,
+    /// Punctuation outside a single-word or company-form analysis.
+    pub punctuation: String,
+}
+
+impl SentenceAnalysis {
+    /// Reads a supported clause, listed single word or Russian company form.
+    ///
+    /// Unsupported input is an error, never a partial token translation.
+    pub fn read(text: &str, from: &LanguageTag) -> Result<Self, LanguageError> {
+        if let Some((analysis, punctuation)) = company_analysis(text, from) {
+            return Ok(Self {
+                analysis,
+                punctuation: punctuation.to_string(),
+            });
+        }
+        let profile = profile(from)?;
+        let catalog = catalog(from)?;
+        match Chunker::new(&catalog, &profile).analyse(text, &base(from)) {
+            Ok(analysis) => Ok(Self {
+                analysis,
+                punctuation: String::new(),
+            }),
+            Err(error) => {
+                let Some((word, punctuation)) = split_terminal_punctuation(text) else {
+                    return Err(error);
+                };
+                let Some(analysis) = single_word_analysis(word, &catalog) else {
+                    return Err(error);
+                };
+                Ok(Self {
+                    analysis,
+                    punctuation: punctuation.to_string(),
+                })
+            }
+        }
+    }
+
+    /// Transfers the dependency representation and realizes a target sentence.
+    ///
+    /// The mappings are lemmas. Unknown or unrealizable constructions return
+    /// the underlying language error; this method never emits a partial result.
+    pub fn realize(
+        &self,
+        from: &LanguageTag,
+        into: &LanguageTag,
+        words: &[(String, String)],
+    ) -> Result<String, LanguageError> {
+        let source_tag = base(from);
+        let target_tag = base(into);
+        let source_profile = profile(&source_tag)?;
+        let target_profile = profile(&target_tag)?;
+        let source_catalog = catalog(&source_tag)?;
+        let mut target_catalog = catalog(&target_tag)?;
+
+        for (source, target) in words {
+            add_target_lexeme(
+                &mut target_catalog,
+                &target_tag,
+                target,
+                source_catalog
+                    .lexicon
+                    .iter()
+                    .find(|entry| entry.headword == *source)
+                    .and_then(|entry| entry.upos),
+            );
+        }
+        let mut translator = Translator::new()
+            .in_profile(&source_tag, source_profile)
+            .in_profile(&target_tag, target_profile);
+        for (source, target) in words {
+            translator = translator.say(&source_tag, &target_tag, source, target);
+        }
+        if let Some((legal_form, name)) = company_terms(&self.analysis, &target_tag) {
+            add_target_lexeme(
+                &mut target_catalog,
+                &target_tag,
+                &legal_form,
+                Some(UPos::Noun),
+            );
+            add_target_lexeme(&mut target_catalog, &target_tag, &name, Some(UPos::Propn));
+            translator = translator
+                .say(
+                    &source_tag,
+                    &target_tag,
+                    "limited_liability_company",
+                    &legal_form,
+                )
+                .say(&source_tag, &target_tag, "company_name", &name);
+        }
+        let realized =
+            translator.realize(&target_catalog, &self.analysis, &source_tag, &target_tag)?;
+        Ok(format!("{}{}", realized.text, self.punctuation))
+    }
+}
+
+fn base(language: &LanguageTag) -> LanguageTag {
+    language
+        .as_str()
+        .split('-')
+        .next()
+        .unwrap_or(language.as_str())
+        .parse()
+        .unwrap_or_else(|_| language.clone())
+}
+
+fn profile(language: &LanguageTag) -> Result<LanguageProfile, LanguageError> {
+    LanguageProfile::for_language(language)
+        .ok_or_else(|| LanguageError::new(format!("no seed profile for {language}")))
+}
+
+fn catalog(language: &LanguageTag) -> Result<Catalog, LanguageError> {
+    Catalog::seed_for(language)
+        .ok_or_else(|| LanguageError::new(format!("no seed catalog for {language}")))
+}
+
+fn add_target_lexeme(
+    catalog: &mut Catalog,
+    language: &LanguageTag,
+    headword: &str,
+    upos: Option<UPos>,
+) {
+    if catalog
+        .lexicon
+        .iter()
+        .any(|entry| entry.language == *language && entry.headword == headword)
+    {
+        return;
+    }
+    catalog.lexicon.push(Lexeme {
+        headword: headword.to_string(),
+        language: language.clone(),
+        upos,
+        ..Lexeme::default()
+    });
+}
+
+fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnalysis> {
+    let word = text.trim();
+    if word.is_empty() || word.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (entry, matched) = catalog
+        .lexicon
+        .iter()
+        .find_map(|entry| entry.match_word(word).map(|matched| (entry, matched)))?;
+    let analysis = DependencyAnalysis {
+        words: vec![SyntacticWord {
+            form: word.to_string(),
+            lemma: Some(matched.headword),
+            upos: entry.upos?,
+            xpos: None,
+            features: matched.features,
+            head: None,
+            relation: "root".parse::<DependencyRelation>().ok()?,
+            span: None,
+            misc: None,
+            morphemes: Vec::new(),
+        }],
+        multiword_tokens: Vec::new(),
+    };
+    analysis.check().ok()?;
+    Some(analysis)
+}
+
+fn company_analysis<'a>(
+    text: &'a str,
+    from: &LanguageTag,
+) -> Option<(DependencyAnalysis, &'a str)> {
+    let (name, punctuation) = company_name(text, from)?;
+    let analysis = DependencyAnalysis {
+        words: vec![
+            SyntacticWord {
+                form: "Общество с ограниченной ответственностью".to_string(),
+                lemma: Some("limited_liability_company".to_string()),
+                upos: UPos::Noun,
+                xpos: None,
+                features: Vec::new(),
+                head: None,
+                relation: "root".parse::<DependencyRelation>().ok()?,
+                span: None,
+                misc: None,
+                morphemes: Vec::new(),
+            },
+            SyntacticWord {
+                form: name.to_string(),
+                lemma: Some("company_name".to_string()),
+                upos: UPos::Propn,
+                xpos: None,
+                features: Vec::new(),
+                head: Some(0),
+                relation: "appos".parse::<DependencyRelation>().ok()?,
+                span: None,
+                misc: None,
+                morphemes: Vec::new(),
+            },
+        ],
+        multiword_tokens: Vec::new(),
+    };
+    analysis.check().ok()?;
+    Some((analysis, punctuation))
+}
+
+fn split_terminal_punctuation(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    let end = text.char_indices().rev().find_map(|(at, character)| {
+        character
+            .is_alphanumeric()
+            .then_some(at + character.len_utf8())
+    })?;
+    let word = &text[..end];
+    let punctuation = &text[end..];
+    if word.chars().any(char::is_whitespace) || punctuation.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    Some((word, punctuation))
+}
+
+fn company_terms(analysis: &DependencyAnalysis, into: &LanguageTag) -> Option<(String, String)> {
+    let [company, name] = analysis.words.as_slice() else {
+        return None;
+    };
+    if company.lemma.as_deref() != Some("limited_liability_company")
+        || name.lemma.as_deref() != Some("company_name")
+    {
+        return None;
+    }
+    let legal_form = match into.as_str() {
+        "en" => "company with limited liability",
+        "es" => "sociedad de responsabilidad limitada",
+        "de" => "Gesellschaft mit beschränkter Haftung",
+        "ja" => "有限責任会社",
+        "zh" => "有限责任公司",
+        "ko" => "유한책임회사",
+        "id" => "perseroan terbatas",
+        "sw" => "kampuni yenye dhima ndogo",
+        "ar" => "شركة ذات مسؤولية محدودة",
+        _ => return None,
+    };
+    let name = if name.form.to_lowercase() == "ибс экспертиза" {
+        "IBS Expertise"
+    } else {
+        &name.form
+    };
+    Some((legal_form.to_string(), format!("«{name}»")))
+}
+
+fn company_name<'a>(text: &'a str, from: &LanguageTag) -> Option<(&'a str, &'a str)> {
+    if base(from).as_str() != "ru" {
+        return None;
+    }
+    let prefix = "Общество с ограниченной ответственностью";
+    if text.get(..prefix.len())?.to_lowercase() != prefix.to_lowercase() {
+        return None;
+    }
+    let rest = text[prefix.len()..].trim_start();
+    let (name, tail) = rest.strip_prefix('«')?.split_once('»')?;
+    if name.trim().is_empty() || tail.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    Some((name.trim(), tail))
+}

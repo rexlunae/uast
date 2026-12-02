@@ -95,12 +95,14 @@ pub use uast_model::{
     ModelicaRestriction, RigidBody, RigidJoint, RobotDocument, RobotError, RobotFormat,
     SbmlDocument, SbmlError, SbmlParser, SdformatParser, UrdfParser,
 };
+#[cfg(feature = "apertium")]
+pub use uast_natural_language::Apertium;
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{
     CaseMarker, CaseMarking, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
     JapaneseMorphology, LanguageProfile, Morphological, Morphology, NaturalLanguageParser,
-    NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, Spacing, Translator,
-    Value, WordUnits,
+    NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, SentenceAnalysis,
+    Spacing, Translator, Value, WordUnits, translation,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

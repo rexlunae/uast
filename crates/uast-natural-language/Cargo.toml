@@ -9,7 +9,13 @@ description = "Lossless paragraph, sentence and word trees for text in any human
 keywords = ["nlp", "segmentation", "language-detection", "sentence", "unicode"]
 categories = ["text-processing", "internationalization", "parsing"]
 
+[features]
+default = []
+# Local rule-based translation. No runtime is required unless explicitly used.
+apertium = ["dep:isolang"]
+
 [dependencies]
+isolang = { workspace = true, optional = true }
 icu_segmenter.workspace = true
 serde.workspace = true
 # A lexicon built once is a file: the crate writes it and opens it.
@@ -19,3 +25,4 @@ unicode-segmentation.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true

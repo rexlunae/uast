@@ -66,6 +66,8 @@ license = "MIT"
 repository = "https://github.com/rexlunae/uast"
 
 [workspace.dependencies]
+isolang = "2.4"
+tempfile = "3"
 libffi = "5.2"
 libloading = "0.8"
 libc = "0.2"
@@ -219,6 +221,7 @@ gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
 math = ["dep:uast-math"]
 natural-language = ["dep:uast-natural-language"]
+apertium = ["natural-language", "uast-natural-language/apertium"]
 net = ["dep:uast-net"]
 rust = ["dep:uast-rust"]
 safetensors = ["dep:uast-safetensors"]

@@ -28,6 +28,59 @@ workspace, in two forms:
 `DiscourseParser::parse_detected` joins the two: it names the language the
 analysis decides on, and `und` when the analysis is not decided.
 
+## Reusable sentence translation
+
+`SentenceAnalysis` separates reading from realization. Its public
+`DependencyAnalysis` can be inspected, stored or supplied by another reader;
+one source analysis can then be lowered into several target languages:
+
+```rust
+use uast_core::LanguageTag;
+use uast_natural_language::SentenceAnalysis;
+
+let ru: LanguageTag = "ru".parse()?;
+let sentence = SentenceAnalysis::read(
+    "Общество с ограниченной ответственностью «ИБС Экспертиза»",
+    &ru,
+)?;
+sentence.analysis.check()?;
+assert_eq!(
+    sentence.realize(&ru, &"es".parse()?, &[])?,
+    "Sociedad de responsabilidad limitada «IBS Expertise»",
+);
+# Ok::<(), uast_core::LanguageError>(())
+```
+
+For general supported clauses, supply source-to-target **lemma** pairs to
+`realize`; `translation::BUILTIN_PHRASES` holds the small demonstration tables.
+`translation::translate_sentence` combines reading and realization, returning
+`None` for a sentence that cannot be handled in full. The separate methods
+return `LanguageError` with the reason. This is a shallow deterministic
+pipeline, not full coverage of Russian or every language.
+
+`Catalog::seed_for` and `LanguageProfile::for_language` look up seed data by
+BCP 47 tag, including dialect tags; `LanguageProfile::languages` enumerates
+the profiled languages. `translation::detected_language` preserves decided
+built-in detections and consults seed lexicons for undecided input.
+
+### Optional local Apertium adapter
+
+Enable the `apertium` Cargo feature to use `Apertium::discover` or
+`Apertium::with_program`. The adapter discovers installed modes, matches
+two- and three-letter ISO language codes and translates with a local process.
+Unsupported directions return `Ok(None)`; runtime failures return
+`LanguageError`. Input and output are streamed concurrently.
+
+The executable and language-pair packages must be installed separately.
+Apertium is conventional rule-based MT, not an LLM or network service; it is
+a separate pair-specific pipeline, not the shared dependency representation
+above. It covers only installed directions. This feature is off by default.
+
+These APIs are also re-exported by `uast-grammar` with `natural-language`;
+its `apertium` feature enables the external adapter.
+
+## Dependency realization
+
 `Realizer` goes the other way. Given a `DependencyAnalysis` -- Universal
 Dependencies words with lemmas, features and heads -- it orders the words by a
 `LanguageProfile`'s relation table, inflects each from its lemma's paradigm by

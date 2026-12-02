@@ -1,3 +1,5 @@
+#[cfg(feature = "apertium")]
+mod apertium;
 mod case_marking;
 mod catalog;
 mod chunker;
@@ -18,9 +20,13 @@ mod orthography;
 mod realized;
 mod realizer;
 mod seed;
+mod sentence_analysis;
 mod translate;
+pub mod translation;
 mod words;
 
+#[cfg(feature = "apertium")]
+pub use apertium::Apertium;
 pub use case_marking::{CaseMarker, CaseMarking};
 pub use catalog::Catalog;
 pub use chunker::{Chunker, ClauseOrder};
@@ -38,6 +44,7 @@ pub use orthography::{Orthography, Spacing};
 pub use predicate::Predicate;
 pub use realized::Realized;
 pub use realizer::Realizer;
+pub use sentence_analysis::SentenceAnalysis;
 pub use translate::Translator;
 
 // The README's examples are compiled and run as doctests.
