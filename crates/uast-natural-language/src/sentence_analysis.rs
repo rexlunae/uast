@@ -63,12 +63,27 @@ impl SentenceAnalysis {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
+        self.realize_with_catalog(&catalog(&base(into))?, from, into, words)
+    }
+
+    /// Realizes using caller-supplied target lexical data and built-in profiles.
+    ///
+    /// Lemma pairs do not assert which forms a target word has. Supply explicit
+    /// inflections here for unseeded words; an empty paradigm proves no number
+    /// or tense. The source still uses its seed catalog for lemma lookup.
+    pub fn realize_with_catalog(
+        &self,
+        target_catalog: &Catalog,
+        from: &LanguageTag,
+        into: &LanguageTag,
+        words: &[(String, String)],
+    ) -> Result<String, LanguageError> {
         let source_tag = base(from);
         let target_tag = base(into);
         let source_profile = profile(&source_tag)?;
         let target_profile = profile(&target_tag)?;
         let source_catalog = catalog(&source_tag)?;
-        let mut target_catalog = catalog(&target_tag)?;
+        let mut target_catalog = target_catalog.clone();
 
         let mut translator = Translator::new()
             .in_profile(&source_tag, source_profile)

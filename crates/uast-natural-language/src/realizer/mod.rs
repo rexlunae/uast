@@ -419,18 +419,6 @@ pub(crate) fn select_form(
     if let Some(form) = lexeme.form(features) {
         return Some(form.to_string());
     }
-    // An unrecorded English common noun's citation form is its regular
-    // singular. This says nothing about verb forms or exceptional paradigms.
-    if lexeme.inflections.is_empty()
-        && lexeme.upos == Some(uast_core::UPos::Noun)
-        && lexeme.language.as_str().split('-').next() == Some("en")
-        && matches!(features, [feature]
-            if feature.name.as_str() == "Number"
-                && feature.values.len() == 1
-                && feature.values[0].as_str() == "Sing")
-    {
-        return Some(lemma.to_string());
-    }
     if let Some((form, _rule)) = uast_core::inflect(lemma, features, &profile.suffixes) {
         return Some(form);
     }
@@ -563,16 +551,13 @@ mod tests {
     }
 
     #[test]
-    fn a_regular_noun_citation_does_not_supply_missing_verbal_or_exceptional_forms() {
+    fn an_empty_paradigm_does_not_supply_number_or_tense() {
         let profile = LanguageProfile::english();
         let noun = Lexeme {
             upos: Some(uast_core::UPos::Noun),
             ..lexeme("en", "flower", &[])
         };
-        assert_eq!(
-            select_form(&noun, "flower", &features(&["Number=Sing"]), &profile).as_deref(),
-            Some("flower")
-        );
+        assert!(select_form(&noun, "flower", &features(&["Number=Sing"]), &profile).is_none());
         assert!(
             select_form(
                 &noun,

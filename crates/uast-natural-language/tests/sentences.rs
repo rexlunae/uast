@@ -1,4 +1,4 @@
-use uast_core::LanguageTag;
+use uast_core::{Inflection, LanguageTag, Lexeme, UPos};
 use uast_natural_language::{
     Catalog, Chunker, JapaneseMorphology, LanguageProfile, NaturalLanguageParser, SentenceAnalysis,
     Translator, translation,
@@ -301,7 +301,10 @@ fn unsupported_object_fronting_is_refused_instead_of_reversing_german_roles() {
     let source = "Den Hund sieht der Mann.";
     let error = SentenceAnalysis::read(source, &tag("de"))
         .expect_err("the positional reader cannot read a fronted object yet");
-    assert!(error.to_string().contains("Case=Acc"), "{error}");
+    assert!(
+        error.to_string().contains("no subject-case reading"),
+        "{error}"
+    );
     assert!(translation::translate_sentence(source, &tag("de"), &tag("en"), &words).is_none());
     assert!(
         SentenceAnalysis::read("Der Hund sieht der Mann.", &tag("de")).is_err(),
@@ -310,11 +313,107 @@ fn unsupported_object_fronting_is_refused_instead_of_reversing_german_roles() {
 }
 
 #[test]
-fn an_unseeded_english_noun_uses_its_regular_singular_citation_form() {
+fn an_unseeded_nouns_number_requires_explicit_target_lexical_data() {
     let sentence = SentenceAnalysis::read("flor", &tag("es")).expect("a seeded Spanish noun");
     let words = vec![("flor".to_string(), "flower".to_string())];
+    assert!(sentence.realize(&tag("es"), &tag("en"), &words).is_err());
+    let mut target = Catalog::seed_english();
+    target.lexicon.push(Lexeme {
+        headword: "flower".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "flower".to_string(),
+            features: vec!["Number=Sing".parse().unwrap()],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
     assert_eq!(
-        sentence.realize(&tag("es"), &tag("en"), &words).as_deref(),
+        sentence
+            .realize_with_catalog(&target, &tag("es"), &tag("en"), &words)
+            .as_deref(),
         Ok("Flower")
+    );
+}
+
+#[test]
+fn german_syncretic_articles_admit_subject_and_object_slots() {
+    let (_, _, pairs) = translation::BUILTIN_PHRASES
+        .iter()
+        .find(|(source, target, _)| *source == "de" && *target == "en")
+        .unwrap();
+    let words: Vec<_> = pairs
+        .iter()
+        .map(|(source, target)| (source.to_string(), target.to_string()))
+        .collect();
+    for (source, expected, case) in [
+        ("Das Haus ist groß.", "The house is big.", "Case=Nom"),
+        (
+            "Der Mann sieht das Haus.",
+            "The man sees the house.",
+            "Case=Acc",
+        ),
+    ] {
+        let sentence = SentenceAnalysis::read(source, &tag("de")).expect(source);
+        assert_eq!(
+            sentence.realize(&tag("de"), &tag("en"), &words).as_deref(),
+            Ok(expected)
+        );
+        let article = sentence
+            .analysis
+            .words
+            .iter()
+            .find(|word| word.form.eq_ignore_ascii_case("das"))
+            .unwrap();
+        assert!(
+            article.features.contains(&case.parse().unwrap()),
+            "{article:?}"
+        );
+    }
+    for source in [
+        "Der Hund sieht der Mann.",
+        "Den Hund sieht der Mann.",
+        "Das Haus sieht der Mann.",
+        "Der Mann sieht das Hund.",
+    ] {
+        assert!(
+            SentenceAnalysis::read(source, &tag("de")).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_unrecorded_english_lemma_does_not_assert_singular_number() {
+    let words = [
+        ("el", "the"),
+        ("casa", "premises"),
+        ("ser", "be"),
+        ("grande", "big"),
+    ]
+    .map(|(source, target)| (source.to_string(), target.to_string()));
+    let sentence = SentenceAnalysis::read("La casa es grande.", &tag("es")).unwrap();
+    let error = sentence
+        .realize(&tag("es"), &tag("en"), &words)
+        .expect_err("no target number information was supplied");
+    assert!(error.to_string().contains("Number=Sing"), "{error}");
+    let mut target = Catalog::seed_english();
+    target.lexicon.push(Lexeme {
+        headword: "premises".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "premises".to_string(),
+            features: vec!["Number=Plur".parse().unwrap()],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    assert!(
+        sentence
+            .realize_with_catalog(&target, &tag("es"), &tag("en"), &words)
+            .is_err(),
+        "a recorded plural does not supply a singular"
     );
 }

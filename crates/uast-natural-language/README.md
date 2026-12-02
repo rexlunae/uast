@@ -65,11 +65,16 @@ form, for example, is an error rather than permission to write the present.
 Nominal grammatical gender is supplied by the target noun and its agreement,
 not copied from the source language's noun class.
 The lower-level `Translator::translate_recorded` still exposes deliberate losses.
-For unrecorded English common nouns, the citation form supplies the regular
-singular; this does not supply missing verb forms or override recorded paradigms.
+Lemma spellings alone do not prove number, tense or a regular inflection class.
+For unseeded words, `SentenceAnalysis::realize_with_catalog` accepts target lexical
+data: for example, an explicit `flower` inflection with `Number=Sing` permits
+the singular, while `premises` recorded only with `Number=Plur` cannot supply it.
+An empty paradigm is not assumed to be singular.
 The positional verb-second reader rejects case-marked object-fronted clauses
 rather than reversing subject and object. Supporting those clauses remains a
-source-analysis gap.
+source-analysis gap. Case-slot checks consider every matching inflection and
+nominal agreement: German `das Haus` admits nominative and accusative, and the
+selected case is recorded on the article rather than taken from the first match.
 
 The shared tables cover the English/Spanish/German demonstration clauses.
 Other directions currently provide isolated vocabulary, not complete clauses.
