@@ -1,6 +1,6 @@
 //! Name lookup over a unit's entities.
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use super::{EntityId, EntityKind, FunctionKind, Sema, Type};
 use crate::syntax::{Name, UnqualifiedName};
@@ -257,8 +257,89 @@ impl Sema {
     /// injected-class-name: the base itself, an alias, or `Base`, names
     /// that base where a name is read.
     pub(crate) fn names_base(&mut self, record: EntityId, name: &str, b: EntityId) -> bool {
-        let ids = self.lookup_member(record, name);
+        let ids = self.qualifier_members(record, name);
         ids.into_iter().any(|i| self.entity_names_base(i, b))
+    }
+
+    /// Merge lookup sets by subobject, discarding a declaration only when
+    /// its subobject is a base of one that declares another candidate.
+    fn qualifier_members(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
+        let mut pending = vec![(vec![record], vec![record])];
+        let mut seen = HashSet::new();
+        let mut found = vec![];
+        while let Some((path, ancestors)) = pending.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let current = *path.last().expect("a subobject has a class");
+            let mut own = self.own_members(current, name);
+            own.retain(|i| !self.declaring_aliases.contains(i));
+            if !own.is_empty() {
+                found.extend(own.into_iter().map(|id| (id, path.clone())));
+            } else if current != record && *self.entity(current).name == *name {
+                found.push((current, path));
+            } else {
+                pending.extend(self.base_subobjects(&path, &ancestors));
+            }
+        }
+        let mut out = vec![];
+        for (i, (id, path)) in found.iter().enumerate() {
+            let hidden = found.iter().enumerate().any(|(j, (_, other))| {
+                i != j && path != other && self.is_base_subobject(other, path)
+            });
+            if !hidden && !out.contains(id) {
+                out.push(*id);
+            }
+        }
+        out
+    }
+
+    fn base_subobjects(
+        &mut self,
+        path: &[EntityId],
+        ancestors: &[EntityId],
+    ) -> Vec<(Vec<EntityId>, Vec<EntityId>)> {
+        let current = *path.last().expect("a subobject has a class");
+        let bases = self.bases(current);
+        let virtual_ = self.virtual_flags(current);
+        let mut out = vec![];
+        for (i, base) in bases.iter().enumerate() {
+            let Some(def) = self.record_of(*base).and_then(|r| self.definition(r)) else {
+                continue;
+            };
+            if ancestors.contains(&def) {
+                continue;
+            }
+            // A virtual edge reaches the same subobject from every path;
+            // nonvirtual edges retain the path to their containing object.
+            let mut next = if virtual_.get(i).copied().unwrap_or(false) {
+                vec![]
+            } else {
+                path.to_vec()
+            };
+            next.push(def);
+            let mut parents = ancestors.to_vec();
+            parents.push(def);
+            out.push((next, parents));
+        }
+        out
+    }
+
+    fn is_base_subobject(&mut self, derived: &[EntityId], base: &[EntityId]) -> bool {
+        let mut pending = vec![(derived.to_vec(), derived.to_vec())];
+        let mut seen = HashSet::new();
+        while let Some((path, ancestors)) = pending.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            for (next, parents) in self.base_subobjects(&path, &ancestors) {
+                if next == base {
+                    return true;
+                }
+                pending.push((next, parents));
+            }
+        }
+        false
     }
 
     fn entity_names_base(&mut self, id: EntityId, b: EntityId) -> bool {

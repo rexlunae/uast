@@ -4560,6 +4560,39 @@ int main() { ns::D d; return d.B::f(); }
     );
 }
 
+#[test]
+fn an_objects_injected_class_name_hides_an_inherited_alias() {
+    same(
+        "injected_class_hides_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B { using D = A; };
+struct D : A, B { int f() { return 2; } };
+struct C { using T = A; };
+template <class X> struct T : A, C { int f() { return 3; } };
+int main() { D d; T<int> t; return d.D::f() + t.T::f(); }
+"#,
+    );
+}
+
+#[test]
+fn a_virtual_base_alias_is_hidden_by_a_more_derived_alias() {
+    same(
+        "virtual_base_hidden_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B { int f() { return 2; } };
+struct Source { using Scope = A; };
+struct Left : virtual Source {};
+struct Right : virtual Source { using Scope = B; };
+struct D : A, B, Left, Right {};
+struct E : A, B, Right, Left {};
+using Scope = B;
+int main() { D d; E e; return d.Scope::f() + e.Scope::f(); }
+"#,
+    );
+}
+
 /// A base's member of the base's own name hides the base's name.
 #[test]
 fn a_base_s_member_of_its_own_name_is_found() {

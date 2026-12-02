@@ -67,6 +67,28 @@ fn a_using_declaration_finds_its_namespace_member() {
     assert_eq!(s.using_named(using), vec![base]);
 }
 
+#[test]
+fn qualifier_lookup_distinguishes_virtual_and_nonvirtual_base_subobjects() {
+    let mut s = sema(
+        "struct A {}; struct B {};
+         struct Source { using Scope = A; };
+         struct Left : virtual Source {};
+         struct Right : virtual Source { using Scope = B; };
+         struct Shared : A, B, Left, Right {};
+         struct OtherLeft : Source {};
+         struct OtherRight : Source { using Scope = B; };
+         struct Separate : A, B, OtherLeft, OtherRight {};",
+    );
+    let a = class(&mut s, "A");
+    let b = class(&mut s, "B");
+    let shared = class(&mut s, "Shared");
+    let separate = class(&mut s, "Separate");
+    assert!(!s.names_base(shared, "Scope", a));
+    assert!(s.names_base(shared, "Scope", b));
+    assert!(s.names_base(separate, "Scope", a));
+    assert!(s.names_base(separate, "Scope", b));
+}
+
 /// A class's size and alignment, then each field's offset in bits and
 /// canonical type.
 fn describe(s: &mut Sema, q: &str) -> String {

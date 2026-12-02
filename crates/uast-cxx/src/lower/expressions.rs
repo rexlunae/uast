@@ -1897,6 +1897,9 @@ impl Body<'_, '_> {
             return None;
         };
         let d = self.class_definition(class)?;
+        if self.p.sema.entity(d).name == *ident {
+            return Some(class);
+        }
         let mut pending = self.p.sema.bases(d).to_vec();
         let mut visited = vec![d];
         while let Some(base) = pending.pop() {
