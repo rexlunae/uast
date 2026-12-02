@@ -333,7 +333,7 @@ root records which reading was used.
 use uast_natural_language::{DiscourseParser, TextForm};
 use uast_core::NodeType;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-let verse = "訳もわからずに\nらんまらんまで 日が暮れる\n\n張り合うと私も\nじゃじゃ馬になっちゃう!";
+let verse = "一行目\n二行目です\n\n三行目から\n四行目だ!";
 let language: uast_core::LanguageTag = "ja".parse()?;
 let tree = DiscourseParser::parse_verse(verse, &language)?;
 
@@ -343,7 +343,7 @@ let count = |kind: NodeType| {
         .filter(|id| tree.node(*id).node_type == kind)
         .count()
 };
-assert_eq!(count(NodeType::LINE), 4);   // four lines of verse
+assert_eq!(count(NodeType::LINE), 4); // four lines of verse
 assert_eq!(count(NodeType::STANZA), 2); // two runs of lines
 assert_eq!(count(NodeType::SENTENCE), 0); // no line claims to be a sentence
 assert_eq!(

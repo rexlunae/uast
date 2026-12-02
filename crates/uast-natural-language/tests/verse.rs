@@ -6,11 +6,16 @@
 //! that requires complete sentences reports finding no words to translate.
 //!
 //! ```text
-//! 訳もわからずに              Not knowing why,
-//! らんまらんまで 日が暮れる    the day fades to ranma-ranma
-//! 張り合うと私も              Compete with me and
-//! じゃじゃ馬になっちゃう!      I turn into a wild horse too!
+//! 一行目                  the first line
+//! 二行目です              the second line
+//! 三行目から              from the third line
+//! 四行目だ!               it is the fourth!
 //! ```
+//!
+//! The fixture is deliberately synthetic. The verse that prompted this reader
+//! was a song, and a test should not depend on, or reproduce, text someone owns:
+//! numbered lines carry the same structure -- two runs of lines, white space
+//! inside a line, a fragment, an exclamation -- without being anyone's work.
 //!
 //! Here a `Line` is the unit, its clauses are `Clause`s, and the white space
 //! that separates runs of lines is the `Stanza`'s.
@@ -22,18 +27,20 @@ fn japanese() -> LanguageTag {
     "ja".parse().expect("a language tag")
 }
 
-/// The verses that motivated this reader.
-const VERSE: &str = "訳もわからずに\n\
-らんまらんまで 日が暮れる\n\
-君と逢ってから\n\
-らんまらんまで\n\
-ナンダカンダと\n\
-すったもんだの世紀末\n\
+/// Ten lines in two runs, with the shapes this reader must handle: a line with
+/// white space inside it, verbless fragments, an exclamation, and a blank-line
+/// break between stanzas.
+const VERSE: &str = "一行目\n\
+二行目です\n\
+三行目から\n\
+四行目だ\n\
+五行目 に空白\n\
+六行目で終わる\n\
 \n\
-なぜもっと静かに\n\
-「好きだよ」と言えないの?\n\
-張り合うと私も\n\
-じゃじゃ馬になっちゃう!";
+七行目から\n\
+八行目まで\n\
+九行目も\n\
+十行目だ!";
 
 /// Counts the nodes of `kind` in `tree`.
 fn count(tree: &uast_core::Tree, kind: NodeType) -> usize {
@@ -90,16 +97,16 @@ fn each_line_holds_its_own_text() {
     assert_eq!(
         texts(&tree, VERSE, NodeType::LINE),
         vec![
-            "訳もわからずに",
-            "らんまらんまで 日が暮れる",
-            "君と逢ってから",
-            "らんまらんまで",
-            "ナンダカンダと",
-            "すったもんだの世紀末",
-            "なぜもっと静かに",
-            "「好きだよ」と言えないの?",
-            "張り合うと私も",
-            "じゃじゃ馬になっちゃう!",
+            "一行目",
+            "二行目です",
+            "三行目から",
+            "四行目だ",
+            "五行目 に空白",
+            "六行目で終わる",
+            "七行目から",
+            "八行目まで",
+            "九行目も",
+            "十行目だ!",
         ]
     );
 }
@@ -109,9 +116,9 @@ fn the_two_stanzas_are_the_two_runs_of_lines() {
     let tree = DiscourseParser::parse_verse(VERSE, &japanese()).expect("verse is readable");
     let stanzas = texts(&tree, VERSE, NodeType::STANZA);
     assert_eq!(stanzas.len(), 2);
-    assert!(stanzas[0].starts_with("訳もわからずに"));
-    assert!(stanzas[0].ends_with("世紀末"));
-    assert!(stanzas[1].starts_with("なぜもっと静かに"));
+    assert!(stanzas[0].starts_with("一行目"));
+    assert!(stanzas[0].ends_with("六行目で終わる"));
+    assert!(stanzas[1].starts_with("七行目から"));
 }
 
 #[test]
@@ -139,13 +146,13 @@ fn verse_records_its_form_and_language() {
 
 #[test]
 fn a_fragment_is_a_clause_not_a_failed_sentence() {
-    // "Compete with me, and I too" -- no main verb, and not a defect.
-    let tree = DiscourseParser::parse_verse("張り合うと私も", &japanese()).expect("readable");
+    // A line with no main verb, and not a defect: a fragment is a clause.
+    let tree = DiscourseParser::parse_verse("短い 一行", &japanese()).expect("readable");
     assert_eq!(count(&tree, NodeType::LINE), 1);
     assert_eq!(count(&tree, NodeType::CLAUSE), 1);
     assert_eq!(
-        texts(&tree, "張り合うと私も", NodeType::CLAUSE),
-        vec!["張り合うと私も"]
+        texts(&tree, "短い 一行", NodeType::CLAUSE),
+        vec!["短い 一行"]
     );
     // Nothing is reported as an error, because nothing failed.
     assert_eq!(count(&tree, NodeType::ERROR), 0);
@@ -167,7 +174,7 @@ fn a_line_with_two_boundaries_holds_two_clauses() {
 fn prose_and_verse_read_the_same_text_differently() {
     // One line ending in a full stop, then another: prose runs them together
     // into sentences across the break, verse keeps the break.
-    let source = "君と逢ってから\nらんまらんまで";
+    let source = "四行目だ\n五行目だ";
     let prose = DiscourseParser::parse(source, &japanese()).expect("prose");
     let verse = DiscourseParser::parse_verse(source, &japanese()).expect("verse");
     assert_eq!(count(&prose, NodeType::LINE), 0);
@@ -180,10 +187,10 @@ fn prose_and_verse_read_the_same_text_differently() {
 
 #[test]
 fn trailing_and_leading_blank_lines_belong_to_the_stanza() {
-    let source = "\n\n君と逢ってから\n\n";
+    let source = "\n\n四行目だ\n\n";
     let tree = DiscourseParser::parse_verse(source, &japanese()).expect("readable");
     assert_eq!(count(&tree, NodeType::LINE), 1);
-    assert_eq!(texts(&tree, source, NodeType::LINE), vec!["君と逢ってから"]);
+    assert_eq!(texts(&tree, source, NodeType::LINE), vec!["四行目だ"]);
     assert!(tiles(&tree, source));
 }
 
