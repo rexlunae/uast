@@ -33,12 +33,22 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
     (
         "es",
         "en",
-        &[("casa", "house"), ("grande", "big"), ("ser", "be")],
+        &[
+            ("el", "the"),
+            ("casa", "house"),
+            ("grande", "big"),
+            ("ser", "be"),
+        ],
     ),
     (
         "en",
         "de",
-        &[("house", "Haus"), ("big", "groß"), ("be", "sein")],
+        &[
+            ("the", "der"),
+            ("house", "Haus"),
+            ("big", "groß"),
+            ("be", "sein"),
+        ],
     ),
     ("de", "en", &[("Haus", "house"), ("groß", "big")]),
     ("en", "ja", &[("house", "家"), ("big", "大きい")]),
@@ -64,22 +74,39 @@ pub fn detected_language(text: &str) -> Option<LanguageTag> {
     if analysis.is_decided() {
         return analysis.best().map(|best| best.tag().clone());
     }
-    for catalog in detection_catalogs() {
-        let analysis = NaturalLanguageParser::parse_with(catalog, text);
-        if analysis.is_decided() {
-            return analysis.best().map(|best| best.tag().clone());
-        }
-    }
-    None
+    let analysis = NaturalLanguageParser::parse_with(detection_catalog(), text);
+    analysis
+        .best()
+        .filter(|best| analysis.is_decided() && best.lexicon_matches > 0)
+        .map(|best| best.tag().clone())
 }
 
-fn detection_catalogs() -> &'static [Catalog] {
-    static CATALOGS: OnceLock<Vec<Catalog>> = OnceLock::new();
-    CATALOGS.get_or_init(|| {
-        LanguageProfile::languages()
+fn detection_catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut catalog = Catalog::builtin().clone();
+        for seed in LanguageProfile::languages()
             .iter()
             .filter_map(Catalog::seed_for)
-            .collect()
+        {
+            for language in seed.languages {
+                if !catalog
+                    .languages
+                    .iter()
+                    .any(|known| known.code == language.code)
+                {
+                    catalog.languages.push(language);
+                }
+            }
+            for entry in seed.lexicon {
+                if !catalog.lexicon.iter().any(|known| {
+                    known.language == entry.language && known.headword == entry.headword
+                }) {
+                    catalog.lexicon.push(entry);
+                }
+            }
+        }
+        catalog
     })
 }
 
@@ -106,6 +133,6 @@ pub fn translate_sentence(
 /// This advertises the supported construction, not arbitrary Russian prose.
 pub fn supports_pair(from: &LanguageTag, into: &LanguageTag) -> bool {
     from.as_str().split('-').next() == Some("ru")
-        && from != into
+        && into.as_str().split('-').next() != Some("ru")
         && LanguageProfile::for_language(into).is_some()
 }

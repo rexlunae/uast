@@ -84,4 +84,29 @@ fn seeded_discovery_preserves_builtin_decisions_and_recognizes_company_forms() {
         Some(Catalog::seed_russian())
     );
     assert!(Catalog::seed_for(&tag("fr")).is_none());
+    assert_eq!(translation::detected_language("Haus"), Some(tag("de")));
+    assert_eq!(translation::detected_language("qzxwv"), None);
+    assert_eq!(translation::detected_language("Haus perro"), None);
+    assert!(!translation::supports_pair(&tag("ru"), &tag("ru-RU")));
+}
+
+#[test]
+fn demonstration_articles_are_realized_by_the_target_paradigm() {
+    for (from, into, source, expected) in [
+        ("en", "de", "The house is big.", "Das Haus ist groß."),
+        ("es", "en", "La casa es grande.", "The house is big."),
+    ] {
+        let (_, _, pairs) = translation::BUILTIN_PHRASES
+            .iter()
+            .find(|(source, target, _)| *source == from && *target == into)
+            .unwrap();
+        let words: Vec<_> = pairs
+            .iter()
+            .map(|(from, into)| (from.to_string(), into.to_string()))
+            .collect();
+        assert_eq!(
+            translation::translate_sentence(source, &tag(from), &tag(into), &words).as_deref(),
+            Some(expected)
+        );
+    }
 }

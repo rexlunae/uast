@@ -61,7 +61,8 @@ pipeline, not full coverage of Russian or every language.
 `Catalog::seed_for` and `LanguageProfile::for_language` look up seed data by
 BCP 47 tag, including dialect tags; `LanguageProfile::languages` enumerates
 the profiled languages. `translation::detected_language` preserves decided
-built-in detections and consults seed lexicons for undecided input.
+built-in detections and consults merged seed evidence for undecided input,
+without treating a seed catalog's sole script as a language decision.
 
 ### Optional local Apertium adapter
 

@@ -586,6 +586,7 @@ impl Catalog {
                     "der",
                     &[
                         ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                        ("das", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
                         ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
                     ],
                 ),

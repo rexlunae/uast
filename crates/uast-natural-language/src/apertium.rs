@@ -76,6 +76,7 @@ impl Apertium {
             return Ok(None);
         };
         let mut child = Command::new(&self.program)
+            .arg("-u")
             .arg(mode)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -123,11 +124,19 @@ impl Apertium {
     fn mode(&self, from: &LanguageTag, into: &LanguageTag) -> Option<&str> {
         let from = aliases(from);
         let into = aliases(into);
-        self.modes.iter().find_map(|mode| {
-            let (source, target) = mode.split_once('-')?;
-            (from.iter().any(|alias| alias == source) && into.iter().any(|alias| alias == target))
-                .then_some(mode.as_str())
-        })
+        self.modes
+            .iter()
+            .filter_map(|mode| {
+                let (source, target) = mode.split_once('-')?;
+                let source_rank = from.iter().find(|(alias, _)| alias == source)?.1;
+                let target_rank = into.iter().find(|(alias, _)| alias == target)?.1;
+                Some((
+                    (source_rank + target_rank, source_rank, target_rank),
+                    mode.as_str(),
+                ))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, mode)| mode)
     }
 }
 
@@ -137,8 +146,8 @@ fn valid_mode(line: &str) -> Option<String> {
     if source.is_empty()
         || target.is_empty()
         || target.contains('-')
-        || !source.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        || !target.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        || !source.split('_').all(valid_code)
+        || !target.split('_').all(valid_code)
     {
         return None;
     }
@@ -149,7 +158,11 @@ fn engine_error(what: impl std::fmt::Display, reason: impl std::fmt::Display) ->
     LanguageError::new(format!("{what}: {reason}"))
 }
 
-fn aliases(language: &LanguageTag) -> Vec<String> {
+fn valid_code(code: &str) -> bool {
+    !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn aliases(language: &LanguageTag) -> Vec<(String, usize)> {
     let code = language
         .as_str()
         .split('-')
@@ -165,7 +178,17 @@ fn aliases(language: &LanguageTag) -> Vec<String> {
     {
         aliases.push(two_letter.to_string());
     }
-    aliases
+    let mut ranked = Vec::new();
+    if let Some(region) = language.region() {
+        ranked.extend(
+            aliases
+                .iter()
+                .map(|alias| (format!("{alias}_{}", region.to_uppercase()), 0)),
+        );
+    }
+    let fallback_rank = usize::from(language.region().is_some());
+    ranked.extend(aliases.into_iter().map(|alias| (alias, fallback_rank)));
+    ranked
 }
 
 #[cfg(all(test, unix))]
@@ -250,5 +273,42 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("failed"));
         assert!(error.to_string().contains('2'));
+    }
+
+    #[test]
+    fn prefers_regional_modes_and_falls_back_to_unqualified_modes() {
+        let (_directory, program) = fake_apertium(
+            "if [ \"$1\" = -l ]; then printf 'spa-eng spa-eng_US eng-spa eng_US-spa\\n'; else test \"$1\" = -u || exit 9; cat >/dev/null; printf '%s\\n' \"$2\"; fi",
+        );
+        let engine = Apertium::with_program(program).expect("a mode list");
+        for (from, into, mode) in [
+            ("es", "en-US", "spa-eng_US"),
+            ("es", "en", "spa-eng"),
+            ("es", "en-GB", "spa-eng"),
+            ("en-US", "es", "eng_US-spa"),
+        ] {
+            assert_eq!(
+                engine
+                    .translate("Text", &from.parse().unwrap(), &into.parse().unwrap())
+                    .unwrap()
+                    .as_deref(),
+                Some(mode),
+            );
+        }
+    }
+
+    #[test]
+    fn suppresses_unknown_word_markers_without_claiming_a_change() {
+        let (_directory, program) = fake_apertium(
+            "if [ \"$1\" = -l ]; then printf 'eng-spa\\n'; elif [ \"$1\" = -u ]; then cat; else sed 's/^/*/'; fi",
+        );
+        let engine = Apertium::with_program(program).expect("a mode list");
+        assert_eq!(
+            engine
+                .translate("qzxwv", &"en".parse().unwrap(), &"es".parse().unwrap())
+                .unwrap()
+                .as_deref(),
+            Some("qzxwv"),
+        );
     }
 }
