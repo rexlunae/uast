@@ -67,22 +67,27 @@ impl SentenceAnalysis {
         let source_catalog = catalog(&source_tag)?;
         let mut target_catalog = catalog(&target_tag)?;
 
-        for (source, target) in words {
-            add_target_lexeme(
-                &mut target_catalog,
-                &target_tag,
-                target,
-                source_catalog
-                    .lexicon
-                    .iter()
-                    .find(|entry| entry.headword == *source)
-                    .and_then(|entry| entry.upos),
-            );
-        }
         let mut translator = Translator::new()
             .in_profile(&source_tag, source_profile)
             .in_profile(&target_tag, target_profile);
         for (source, target) in words {
+            let entry = source_catalog
+                .lexicon
+                .iter()
+                .find(|entry| entry.headword == *source)
+                .or_else(|| {
+                    source_catalog
+                        .lexicon
+                        .iter()
+                        .find(|entry| entry.headword.to_lowercase() == source.to_lowercase())
+                });
+            add_target_lexeme(
+                &mut target_catalog,
+                &target_tag,
+                target,
+                entry.and_then(|entry| entry.upos),
+            );
+            let source = entry.map_or(source.as_str(), |entry| entry.headword.as_str());
             translator = translator.say(&source_tag, &target_tag, source, target);
         }
         if let Some((legal_form, name)) = company_terms(&self.analysis, &target_tag) {

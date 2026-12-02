@@ -110,3 +110,17 @@ fn demonstration_articles_are_realized_by_the_target_paradigm() {
         );
     }
 }
+
+#[test]
+fn case_folded_mapping_keys_use_the_source_catalogs_canonical_lemma() {
+    assert_eq!(
+        translation::translate_sentence(
+            "Haus",
+            &tag("de"),
+            &tag("en"),
+            &[("haus".to_string(), "house".to_string())],
+        )
+        .as_deref(),
+        Some("House"),
+    );
+}
