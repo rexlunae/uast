@@ -8,7 +8,7 @@ use uast_core::{
 
 mod reader;
 
-use crate::{Catalog, Embedder, NaturalLanguageParser};
+use crate::{Catalog, Embedder, NaturalLanguageParser, TextForm};
 use reader::Reader;
 
 /// Reads text in a human language into a spine tree:
@@ -37,6 +37,28 @@ impl DiscourseParser {
         Self::read(source, language, None)
     }
 
+    /// Reads `source` as verse: line breaks delimit `Line`s, and the white
+    /// space that separates runs of lines delimits `Stanza`s.
+    ///
+    /// The tree keeps the same shape as prose -- `Root { language, form }
+    /// › Discourse › …` -- but a `Stanza` stands where a `Paragraph` would, a
+    /// `Line` where a `Sentence` would, and the innermost unit is a `Clause`
+    /// rather than a `Sentence`, because a verse line is often a fragment and
+    /// calling a fragment a sentence would report a parse failure that never
+    /// happened.
+    pub fn parse_verse(source: &str, language: &LanguageTag) -> Result<Tree, TreeError> {
+        Self::read_form(source, language, TextForm::Verse, None)
+    }
+
+    /// Reads `source` in `form`.
+    pub fn parse_form(
+        source: &str,
+        language: &LanguageTag,
+        form: TextForm,
+    ) -> Result<Tree, TreeError> {
+        Self::read_form(source, language, form, None)
+    }
+
     /// Reads `source`, written in `language`, into a tree in which each part
     /// the `embedder` finds is the subtree it reads, with its own `language`
     /// (spec 0001 §4.3): a sentence that states `$x^2 = 4$` holds the formula's
@@ -54,6 +76,15 @@ impl DiscourseParser {
     fn read(
         source: &str,
         language: &LanguageTag,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<Tree, TreeError> {
+        Self::read_form(source, language, TextForm::Prose, embedder)
+    }
+
+    fn read_form(
+        source: &str,
+        language: &LanguageTag,
+        form: TextForm,
         embedder: Option<&dyn Embedder>,
     ) -> Result<Tree, TreeError> {
         let mut builder = TreeBuilder::new();
@@ -91,13 +122,19 @@ impl DiscourseParser {
         let mut cursor = 0;
         for (start, end) in breaks.iter().copied() {
             if cursor < start {
-                children.push(reader.paragraph(&mut builder, cursor, start)?);
+                children.push(match form {
+                    TextForm::Prose => reader.paragraph(&mut builder, cursor, start)?,
+                    TextForm::Verse => reader.stanza(&mut builder, cursor, start)?,
+                });
             }
             children.push(token(&mut builder, source, start, end)?);
             cursor = end;
         }
         if cursor < source.len() {
-            children.push(reader.paragraph(&mut builder, cursor, source.len())?);
+            children.push(match form {
+                TextForm::Prose => reader.paragraph(&mut builder, cursor, source.len())?,
+                TextForm::Verse => reader.stanza(&mut builder, cursor, source.len())?,
+            });
         }
 
         let whole = span(0, source.len());
@@ -105,10 +142,16 @@ impl DiscourseParser {
         let root = builder.push(
             NodeType::ROOT,
             whole,
-            vec![(
-                "language".to_string(),
-                AttributeValue::Text(SourceLanguage::Natural(language.clone()).to_string()),
-            )],
+            vec![
+                (
+                    "language".to_string(),
+                    AttributeValue::Text(SourceLanguage::Natural(language.clone()).to_string()),
+                ),
+                (
+                    "form".to_string(),
+                    AttributeValue::Text(form.name().to_string()),
+                ),
+            ],
             &[body],
         )?;
         builder.finish(root)
@@ -169,6 +212,23 @@ fn detected_language(catalog: &Catalog, source: &str) -> LanguageTag {
     }
 }
 
+/// How many line breaks `character` adds after `previous`.
+///
+/// This is the one definition of a line break that both readings share: the
+/// prose reader counts them to find paragraph breaks, and the verse reader ends
+/// a line at each one. Splitting the definition is how a verse reader comes to
+/// split on LF alone and silently merge lines that end in CR or U+2028.
+pub(crate) fn line_break_weight(character: char, previous: Option<char>) -> usize {
+    match character {
+        // A CRLF pair is one line break, not two.
+        '\n' if previous == Some('\r') => 0,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' => 1,
+        // A paragraph separator ends a paragraph by itself.
+        '\u{2029}' => 2,
+        _ => 0,
+    }
+}
+
 /// The white-space runs that separate paragraphs, in order: any run at the
 /// start or end of the text, and any run that holds a blank line.
 fn paragraph_breaks(source: &str) -> Vec<(usize, usize)> {
@@ -186,14 +246,7 @@ fn paragraph_breaks(source: &str) -> Vec<(usize, usize)> {
     for (index, character) in source.char_indices() {
         if character.is_whitespace() {
             run.get_or_insert(index);
-            line_breaks += match character {
-                // A CRLF pair is one line break.
-                '\n' if previous == Some('\r') => 0,
-                '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' => 1,
-                // A paragraph separator ends a paragraph by itself.
-                '\u{2029}' => 2,
-                _ => 0,
-            };
+            line_breaks += line_break_weight(character, previous);
         } else if let Some(start) = run.take() {
             close(start, index, line_breaks);
             line_breaks = 0;

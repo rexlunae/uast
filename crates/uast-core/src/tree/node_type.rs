@@ -33,6 +33,13 @@ impl NodeType {
     pub const QUOTATION: NodeType = Self::core(0x19);
     pub const DEFINITION: NodeType = Self::core(0x1A);
     pub const EMPHASIS: NodeType = Self::core(0x1B);
+    /// One line of verse or other line-structured text: a typographic and
+    /// metrical unit, not a semantic one. Its children are the clauses and
+    /// words written on the line, so a line break survives reading.
+    pub const LINE: NodeType = Self::core(0x1C);
+    /// A group of `Line`s that white space alone separates from its
+    /// neighbours: a stanza of verse, or one block of line-structured text.
+    pub const STANZA: NodeType = Self::core(0x1D);
 
     pub const OBJECT: NodeType = Self::core(0x20);
     pub const MEMBER: NodeType = Self::core(0x21);
@@ -104,6 +111,8 @@ impl NodeType {
             0x19 => Some("Quotation"),
             0x1A => Some("Definition"),
             0x1B => Some("Emphasis"),
+            0x1C => Some("Line"),
+            0x1D => Some("Stanza"),
             0x20 => Some("Object"),
             0x21 => Some("Member"),
             0x22 => Some("Array"),
@@ -154,6 +163,8 @@ impl NodeType {
             "Quotation" => Some(Self::core(0x19)),
             "Definition" => Some(Self::core(0x1A)),
             "Emphasis" => Some(Self::core(0x1B)),
+            "Line" => Some(Self::core(0x1C)),
+            "Stanza" => Some(Self::core(0x1D)),
             "Object" => Some(Self::core(0x20)),
             "Member" => Some(Self::core(0x21)),
             "Array" => Some(Self::core(0x22)),

@@ -4,9 +4,11 @@ Human-language text for the [uast](https://github.com/rexlunae/uast)
 workspace, in two forms:
 
 - `DiscourseParser` reads text in any human language into a lossless spine
-  tree, `Root { language } › Discourse › Paragraph › Sentence › Token`, using
+  tree, `Root { language, form } › Discourse › Paragraph › Sentence › Token`, using
   language-neutral Unicode rules only. Every byte of the source is in exactly
   one `Token`, so the tokens read in order give the source back.
+  `parse_verse` reads line-structured text instead, `Stanza › Line › Clause`,
+  where a line break is content rather than whitespace.
 - `Chunker` reads a shallow clause into a `uast_core::DependencyAnalysis`, and
   `Realizer` writes one back as text: word order from the relation table,
   inflection and agreement from the lexicon, fusions for what a language writes
@@ -307,6 +309,54 @@ entries, and a lexicon of thirteen headwords. It demonstrates the model rather
 than covering it, and auto-detection is only as good as it is. Pass your own
 catalog to `NaturalLanguageParser::parse_with` or
 `DiscourseParser::parse_detected_with`.
+
+## Verse: when a line break is content
+
+A line break means different things in different texts, and the parser cannot
+tell which without being told. In prose it is whitespace between sentences, so a
+sentence may run across it. In verse it *is* the unit: a line that ends without
+a full stop is still a complete line.
+
+Reading verse as prose loses exactly that distinction. UAX #29 ends a sentence
+segment at a line break, so every line becomes its own "sentence" -- and a verse
+line is usually a fragment, so a consumer that requires a complete sentence
+reports that it found prose but no words to translate.
+
+`DiscourseParser::parse_verse` (or `parse_form` with a `TextForm`) reads the same
+bytes with verse structure: a `Stanza` where a `Paragraph` would be, a `Line`
+where a `Sentence` would be, and a `Clause` as the innermost unit. Calling a
+fragment a clause rather than a failed sentence matters: a fragment is not a
+parse error, and reporting one would be a claim the text does not support. The
+root records which reading was used.
+
+```rust
+use uast_natural_language::{DiscourseParser, TextForm};
+use uast_core::NodeType;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let verse = "一行目\n二行目です\n\n三行目から\n四行目だ!";
+let language: uast_core::LanguageTag = "ja".parse()?;
+let tree = DiscourseParser::parse_verse(verse, &language)?;
+
+let count = |kind: NodeType| {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|id| tree.node(*id).node_type == kind)
+        .count()
+};
+assert_eq!(count(NodeType::LINE), 4); // four lines of verse
+assert_eq!(count(NodeType::STANZA), 2); // two runs of lines
+assert_eq!(count(NodeType::SENTENCE), 0); // no line claims to be a sentence
+assert_eq!(
+    tree.node(tree.root()).attribute("form"),
+    Some(&uast_core::AttributeValue::Text("Verse".into()))
+);
+# // Prose is the default reading, and it says so too.
+
+// The same bytes read as prose put paragraphs and sentences where the lines are.
+let prose = DiscourseParser::parse_form(verse, &language, TextForm::Prose)?;
+assert!(prose.pre_order_ids().into_iter().all(|id| prose.node(id).node_type != NodeType::LINE));
+# Ok(()) }
+```
 
 ## Usage
 

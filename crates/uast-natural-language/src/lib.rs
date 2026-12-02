@@ -19,6 +19,7 @@ mod realized;
 mod realizer;
 mod seed;
 mod sentence_analysis;
+mod text_form;
 mod translate;
 pub mod translation;
 mod words;
@@ -41,6 +42,7 @@ pub use predicate::Predicate;
 pub use realized::Realized;
 pub use realizer::Realizer;
 pub use sentence_analysis::SentenceAnalysis;
+pub use text_form::{TextForm, UnknownTextForm};
 pub use translate::Translator;
 
 // The README's examples are compiled and run as doctests.

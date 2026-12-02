@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{Embedder, words};
 
-use super::{span, token};
+use super::{line_break_weight, span, token};
 
 /// The source being read, and the parts of it in another language.
 pub(super) struct Reader<'a> {
@@ -58,6 +58,93 @@ impl Reader<'_> {
             }
         }
         builder.push(NodeType::PARAGRAPH, span(start, end), Vec::new(), &children)
+    }
+
+    /// A `Stanza` over `source[start..end]`, which holds line-structured text.
+    ///
+    /// A stanza is the largest run of lines that white space alone separates
+    /// from its neighbours; the caller splits on paragraph breaks, so what
+    /// arrives here is one such run. Every line is a `Line`, and the white
+    /// space that ends it belongs to the `Stanza`, exactly as the white space
+    /// around a sentence belongs to its `Paragraph`.
+    pub(super) fn stanza(
+        &mut self,
+        builder: &mut TreeBuilder,
+        start: usize,
+        end: usize,
+    ) -> Result<NodeId, TreeError> {
+        let mut children = Vec::new();
+        let mut cursor = start;
+        for (line_start, line_end) in line_spans(self.source, start, end) {
+            if cursor < line_start {
+                children.push(token(builder, self.source, cursor, line_start)?);
+            }
+            children.push(self.line(builder, line_start, line_end)?);
+            cursor = line_end;
+        }
+        if cursor < end {
+            children.push(token(builder, self.source, cursor, end)?);
+        }
+        builder.push(NodeType::STANZA, span(start, end), Vec::new(), &children)
+    }
+
+    /// A `Line` whose children are its clauses.
+    ///
+    /// A verse line is a unit of its own even when it is not a sentence: it may
+    /// hold one clause, or several, or a fragment with no main verb at all.
+    /// Sentence boundaries would put a line break inside a sentence, so they are
+    /// used here to find clauses instead, and a line with no boundary inside it
+    /// is one `Clause` over its visible text.
+    pub(super) fn line(
+        &mut self,
+        builder: &mut TreeBuilder,
+        start: usize,
+        end: usize,
+    ) -> Result<NodeId, TreeError> {
+        let mut children = Vec::new();
+        let mut cursor = start;
+        for (clause_start, clause_end) in clause_spans(self.source, start, end) {
+            if cursor < clause_start {
+                children.push(token(builder, self.source, cursor, clause_start)?);
+            }
+            children.push(self.clause(builder, clause_start, clause_end)?);
+            cursor = clause_end;
+        }
+        if cursor < end {
+            children.push(token(builder, self.source, cursor, end)?);
+        }
+        builder.push(NodeType::LINE, span(start, end), Vec::new(), &children)
+    }
+
+    /// A `Clause`: the visible text of `source[start..end]`, read as words and
+    /// embedded parts.
+    ///
+    /// Its completeness is not assumed either way. A verse clause is often a
+    /// deliberate fragment, so the node states what it is -- a clause -- and
+    /// leaves completeness to an analysis that has evidence for it. Marking a
+    /// fragment as a failed sentence would report a parse error where the text
+    /// is simply not a sentence.
+    fn clause(
+        &mut self,
+        builder: &mut TreeBuilder,
+        start: usize,
+        end: usize,
+    ) -> Result<NodeId, TreeError> {
+        let mut children = Vec::new();
+        let mut cursor = start;
+        for part in self.parts {
+            if part.start < start || part.end > end {
+                continue;
+            }
+            let Some(embedded) = self.embed(builder, part)? else {
+                continue;
+            };
+            self.words(builder, cursor, part.start, &mut children)?;
+            children.push(embedded);
+            cursor = part.end;
+        }
+        self.words(builder, cursor, end, &mut children)?;
+        builder.push(NodeType::CLAUSE, span(start, end), Vec::new(), &children)
     }
 
     /// Whether `offset` falls strictly inside an embedded part.
@@ -147,4 +234,67 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The visible span of each line in `source[start..end]`.
+///
+/// A line is the text between line breaks, trimmed of the white space at its
+/// edges: that white space is the stanza's, so a `Line` covers exactly its
+/// visible characters. An empty line yields nothing, which leaves its break to
+/// the stanza.
+///
+/// Every separator that [`line_break_weight`](super::line_break_weight) calls a
+/// line break ends a line -- LF, CR, CRLF, VT, FF, NEL and U+2028 -- not LF
+/// alone. A verse line that ends in a bare CR or U+2028 is still a line, and
+/// splitting on one character would merge it with the next.
+fn line_spans(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut line_start = start;
+    let mut cursor = start;
+    let mut previous = None;
+    for (offset, character) in source[start..end].char_indices() {
+        let at = start + offset;
+        // One break ends a line; a paragraph separator (weight 2) is the
+        // stanza's, and never reaches this reader.
+        if line_break_weight(character, previous) == 1 {
+            push_visible(source, line_start, at, &mut spans);
+            line_start = at + character.len_utf8();
+        }
+        cursor = at + character.len_utf8();
+        previous = Some(character);
+    }
+    if line_start < end || cursor < end {
+        push_visible(source, line_start, end, &mut spans);
+    }
+    spans
+}
+
+/// Adds `source[start..end]` to `spans` when it has visible characters.
+fn push_visible(source: &str, start: usize, end: usize, spans: &mut Vec<(usize, usize)>) {
+    let text = &source[start..end];
+    let visible_start = start + (text.len() - text.trim_start().len());
+    let visible_end = start + text.trim_end().len();
+    if visible_start < visible_end {
+        spans.push((visible_start, visible_end));
+    }
+}
+
+/// The visible span of each clause in a verse line.
+///
+/// A clause ends where a sentence would, but a line break inside the interval
+/// does not start a new clause: the line already bounds it. A line with no
+/// boundary inside it is one clause.
+fn clause_spans(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut cursor = start;
+    for (offset, segment) in source[start..end].split_sentence_bound_indices() {
+        let segment_start = start + offset;
+        let segment_end = segment_start + segment.len();
+        push_visible(source, cursor.max(segment_start), segment_end, &mut spans);
+        cursor = segment_end;
+    }
+    if spans.is_empty() {
+        push_visible(source, start, end, &mut spans);
+    }
+    spans
 }
