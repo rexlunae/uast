@@ -251,3 +251,29 @@ fn homograph_votes_do_not_depend_on_catalog_order_or_duplicate_entries() {
         catalog.languages.reverse();
     }
 }
+
+#[test]
+fn target_nouns_and_agreement_choose_grammatical_gender_not_source_noun_classes() {
+    assert_eq!(
+        translation::translate_sentence(
+            "Дом.",
+            &tag("ru"),
+            &tag("es"),
+            &[("дом".to_string(), "casa".to_string())],
+        )
+        .as_deref(),
+        Some("Casa.")
+    );
+    let words = [
+        ("el", "der"),
+        ("casa", "Haus"),
+        ("ser", "sein"),
+        ("grande", "groß"),
+    ]
+    .map(|(source, target)| (source.to_string(), target.to_string()));
+    assert_eq!(
+        translation::translate_sentence("La casa es grande.", &tag("es"), &tag("de"), &words)
+            .as_deref(),
+        Some("Das Haus ist groß.")
+    );
+}

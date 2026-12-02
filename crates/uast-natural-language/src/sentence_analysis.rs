@@ -125,8 +125,14 @@ impl SentenceAnalysis {
             // Recorded hops may discard missing forms as well as categories
             // absent from the target. Restore the former so the realizer can
             // distinguish a missing form from syncretism or target agreement.
-            for feature in &self.analysis.words[*origin].features {
+            let source = &self.analysis.words[*origin];
+            for feature in &source.features {
+                // Nominal gender belongs to the target noun and its agreement,
+                // not to the referent: masculine дом becomes feminine casa.
+                let nominal_gender = feature.name.as_str() == "Gender"
+                    && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
                 if target_profile.inflects.contains(&feature.name)
+                    && !nominal_gender
                     && !word.features.iter().any(|kept| kept.name == feature.name)
                 {
                     word.features.push(feature.clone());

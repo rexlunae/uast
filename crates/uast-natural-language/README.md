@@ -62,6 +62,8 @@ Sentence readers require exactly one sentence, allowing surrounding whitespace;
 multiple sentences are refused rather than truncated. Sentence realization keeps
 features the target inflects for until the realizer checks them: a missing past
 form, for example, is an error rather than permission to write the present.
+Nominal grammatical gender is supplied by the target noun and its agreement,
+not copied from the source language's noun class.
 The lower-level `Translator::translate_recorded` still exposes deliberate losses.
 
 The shared tables cover the English/Spanish/German demonstration clauses.
