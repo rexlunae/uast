@@ -65,6 +65,11 @@ form, for example, is an error rather than permission to write the present.
 Nominal grammatical gender is supplied by the target noun and its agreement,
 not copied from the source language's noun class.
 The lower-level `Translator::translate_recorded` still exposes deliberate losses.
+For unrecorded English common nouns, the citation form supplies the regular
+singular; this does not supply missing verb forms or override recorded paradigms.
+The positional verb-second reader rejects case-marked object-fronted clauses
+rather than reversing subject and object. Supporting those clauses remains a
+source-analysis gap.
 
 The shared tables cover the English/Spanish/German demonstration clauses.
 Other directions currently provide isolated vocabulary, not complete clauses.

@@ -277,3 +277,44 @@ fn target_nouns_and_agreement_choose_grammatical_gender_not_source_noun_classes(
         Some("Das Haus ist groß.")
     );
 }
+
+#[test]
+fn unsupported_object_fronting_is_refused_instead_of_reversing_german_roles() {
+    let (_, _, pairs) = translation::BUILTIN_PHRASES
+        .iter()
+        .find(|(source, target, _)| *source == "de" && *target == "en")
+        .unwrap();
+    let words: Vec<_> = pairs
+        .iter()
+        .map(|(source, target)| (source.to_string(), target.to_string()))
+        .collect();
+    assert_eq!(
+        translation::translate_sentence(
+            "Der Mann sieht den Hund.",
+            &tag("de"),
+            &tag("en"),
+            &words,
+        )
+        .as_deref(),
+        Some("The man sees the dog.")
+    );
+    let source = "Den Hund sieht der Mann.";
+    let error = SentenceAnalysis::read(source, &tag("de"))
+        .expect_err("the positional reader cannot read a fronted object yet");
+    assert!(error.to_string().contains("Case=Acc"), "{error}");
+    assert!(translation::translate_sentence(source, &tag("de"), &tag("en"), &words).is_none());
+    assert!(
+        SentenceAnalysis::read("Der Hund sieht der Mann.", &tag("de")).is_err(),
+        "a second nominative is not an accusative object"
+    );
+}
+
+#[test]
+fn an_unseeded_english_noun_uses_its_regular_singular_citation_form() {
+    let sentence = SentenceAnalysis::read("flor", &tag("es")).expect("a seeded Spanish noun");
+    let words = vec![("flor".to_string(), "flower".to_string())];
+    assert_eq!(
+        sentence.realize(&tag("es"), &tag("en"), &words).as_deref(),
+        Ok("Flower")
+    );
+}

@@ -330,7 +330,32 @@ impl<'a> Chunker<'a> {
         }
         let mut opening = None;
         let subject = if with_subject && self.starts_noun_phrase(words, *at) {
-            Some(self.noun_phrase(words, nodes, at, language)?)
+            let start = *at;
+            let noun = self.noun_phrase(words, nodes, at, language)?;
+            // This positional reader cannot assign a fronted object's role.
+            // Case that contradicts its subject slot must not be overwritten.
+            if self.profile.order.verb_second
+                && let Some((_, subject_case)) = self
+                    .profile
+                    .case
+                    .iter()
+                    .find(|(relation, _)| *relation == UniversalRelation::Nsubj)
+                && let Some(case) = words[start..=noun]
+                    .iter()
+                    .flat_map(|word| &word.features)
+                    .find(|feature| {
+                        feature.name == subject_case.name
+                            && !feature
+                                .values
+                                .iter()
+                                .any(|value| subject_case.values.contains(value))
+                    })
+            {
+                return Err(LanguageError::new(format!(
+                    "the opening noun phrase carries {case}; case-marked non-subject openings in verb-second clauses are not supported"
+                )));
+            }
+            Some(noun)
         } else if with_subject
             && self.profile.order.verb_second
             && words
@@ -594,10 +619,14 @@ impl<'a> Chunker<'a> {
                         // A verb-initial clause takes its subject first and its
                         // object next, so the subject fills the slot rather than
                         // being the subject *instead of* an object.
-                        if verb_initial {
-                            subject = Some(nominal);
-                        }
+                        subject = Some(nominal);
                     } else {
+                        if self.profile.order.verb_second && leads_with_nominative(words, start) {
+                            return Err(LanguageError::new(format!(
+                                "{:?} is nominative, but the subject slot is already filled",
+                                words[start].form
+                            )));
+                        }
                         self.attach(nodes, nominal, verb, UniversalRelation::Obj);
                         object = Some(nominal);
                     }

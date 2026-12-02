@@ -419,6 +419,18 @@ pub(crate) fn select_form(
     if let Some(form) = lexeme.form(features) {
         return Some(form.to_string());
     }
+    // An unrecorded English common noun's citation form is its regular
+    // singular. This says nothing about verb forms or exceptional paradigms.
+    if lexeme.inflections.is_empty()
+        && lexeme.upos == Some(uast_core::UPos::Noun)
+        && lexeme.language.as_str().split('-').next() == Some("en")
+        && matches!(features, [feature]
+            if feature.name.as_str() == "Number"
+                && feature.values.len() == 1
+                && feature.values[0].as_str() == "Sing")
+    {
+        return Some(lemma.to_string());
+    }
     if let Some((form, _rule)) = uast_core::inflect(lemma, features, &profile.suffixes) {
         return Some(form);
     }
@@ -519,7 +531,7 @@ fn capitalized(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Realizer;
+    use super::{Realizer, select_form};
     use crate::{Catalog, LanguageProfile};
     use uast_core::{DependencyAnalysis, Feature, Inflection, LanguageTag, Lexeme, SyntacticWord};
 
@@ -548,6 +560,59 @@ mod tests {
         list.iter()
             .map(|text| text.parse().expect("a UD feature"))
             .collect()
+    }
+
+    #[test]
+    fn a_regular_noun_citation_does_not_supply_missing_verbal_or_exceptional_forms() {
+        let profile = LanguageProfile::english();
+        let noun = Lexeme {
+            upos: Some(uast_core::UPos::Noun),
+            ..lexeme("en", "flower", &[])
+        };
+        assert_eq!(
+            select_form(&noun, "flower", &features(&["Number=Sing"]), &profile).as_deref(),
+            Some("flower")
+        );
+        assert!(
+            select_form(
+                &noun,
+                "flower",
+                &features(&["Number=Sing", "Tense=Past"]),
+                &profile
+            )
+            .is_none()
+        );
+        let verb = Lexeme {
+            upos: Some(uast_core::UPos::Verb),
+            ..noun.clone()
+        };
+        assert!(select_form(&verb, "flower", &features(&["Number=Sing"]), &profile).is_none());
+        let spanish = Lexeme {
+            language: "es".parse().expect("a language tag"),
+            ..noun
+        };
+        assert!(
+            select_form(
+                &spanish,
+                "flower",
+                &features(&["Number=Sing"]),
+                &LanguageProfile::spanish(),
+            )
+            .is_none()
+        );
+        let exceptional = Lexeme {
+            upos: Some(uast_core::UPos::Noun),
+            ..lexeme("en", "flower", &[("flowers", &["Number=Plur"])])
+        };
+        assert!(
+            select_form(
+                &exceptional,
+                "flower",
+                &features(&["Number=Sing"]),
+                &profile
+            )
+            .is_none()
+        );
     }
 
     /// A Spanish lexicon with exactly the words the tests write.
