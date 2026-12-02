@@ -150,8 +150,8 @@ impl Sema {
     fn closes_angle(&self, open: usize, end: usize) -> bool {
         let mut depth = 0i32;
         let mut angle = 0i32;
-        for i in open..end {
-            match &*self.tokens[i].text {
+        for token in self.tokens.iter().take(end).skip(open) {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
                     depth -= 1;
@@ -261,8 +261,8 @@ impl Sema {
     /// The bracket closing the one at `open`, before `end`.
     pub(super) fn closing(&self, open: usize, end: usize) -> Option<usize> {
         let mut depth = 0i32;
-        for i in open..end {
-            match &*self.tokens[i].text {
+        for (i, token) in self.tokens.iter().enumerate().take(end).skip(open) {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
                     depth -= 1;

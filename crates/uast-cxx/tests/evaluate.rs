@@ -4464,6 +4464,152 @@ int main() { return K<g(F{})>::v * 10 + K<h()>::v; }
     );
 }
 
+/// `this->Base::clear();` and `Base::mutable_allocator()` with `using Base
+/// = typename D::B;`: a base named through the derived class by an alias
+/// to its injected-class-name, as absl's btree_set reaches the
+/// btree_container it derives from, whose `clear` the derived class
+/// overloads. Read as the derived class, `Base::clear()` would be its
+/// own, and the base's would never run.
+#[test]
+fn a_base_named_by_an_alias_is_reached() {
+    same(
+        "base_named_by_alias",
+        r#"
+template <class P> struct btree {
+    void clear() { if (!empty()) reset(); }
+    int n;
+    btree() : n(1) {}
+    bool empty() const { return false; }
+    void reset() { n = 0; }
+};
+template <class P> struct btree_container : btree<P> {
+    typedef int allocator_type;
+    allocator_type& mutable_allocator() { return a; }
+    allocator_type a;
+    btree_container() : a(7) {}
+};
+template <class P> struct btree_set : btree_container<P> {
+    using Base = typename btree_set::btree_container;
+    void clear() { this->Base::clear(); }
+    void clear(int) {
+        this->Base::clear();
+        Base::mutable_allocator() = 3;
+    }
+};
+int main() {
+    btree_set<int> s;
+    s.clear(0);
+    int r = s.n * 10 + int(s.a);
+    btree_set<int> t;
+    t.clear();
+    return r + t.n;
+}
+"#,
+    );
+}
+
+#[test]
+fn a_using_declaration_names_the_specialized_base_alias() {
+    same(
+        "specialized_base_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B { int f() { return 2; } };
+namespace ns {
+template <class T> struct Provider { using Scope = B; };
+template <> struct Provider<int> { using Scope = A; };
+}
+using Scope = A;
+struct Mid : ns::Provider<int> {
+    using ns::Provider<int>::Scope;
+};
+struct D : A, B, Mid { using Mid::Scope; };
+struct E : A, B, ns::Provider<int> {
+    using ns::Provider<int>::Scope;
+};
+int main() { D d; E e; return d.Scope::f() + e.Scope::f(); }
+"#,
+    );
+}
+
+#[test]
+fn an_alias_names_an_indirect_base() {
+    same(
+        "indirect_base_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B : A { int f() { return 2; } };
+struct D : B { using First = A; using Scope = First; int f() { return 3; } };
+int main() { D d; return d.Scope::f(); }
+"#,
+    );
+}
+
+#[test]
+fn an_alias_can_have_the_same_name_as_its_base() {
+    same(
+        "same_name_base_alias",
+        r#"
+struct B { int f() { return 9; } };
+namespace ns {
+struct B { int f() { return 1; } };
+struct D : B { using B = B; int f() { return 2; } };
+}
+int main() { ns::D d; return d.B::f(); }
+"#,
+    );
+}
+
+#[test]
+fn an_objects_injected_class_name_hides_an_inherited_alias() {
+    same(
+        "injected_class_hides_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B { using D = A; };
+struct D : A, B { int f() { return 2; } };
+struct C { using T = A; };
+template <class X> struct T : A, C { int f() { return 3; } };
+int main() { D d; T<int> t; return d.D::f() + t.T::f(); }
+"#,
+    );
+}
+
+#[test]
+fn a_virtual_base_alias_is_hidden_by_a_more_derived_alias() {
+    same(
+        "virtual_base_hidden_alias",
+        r#"
+struct A { int f() { return 1; } };
+struct B { int f() { return 2; } };
+struct Source { using Scope = A; };
+struct Left : virtual Source {};
+struct Right : virtual Source { using Scope = B; };
+struct D : A, B, Left, Right {};
+struct E : A, B, Right, Left {};
+using Scope = B;
+int main() { D d; E e; return d.Scope::f() + e.Scope::f(); }
+"#,
+    );
+}
+
+#[test]
+fn a_field_does_not_hide_a_virtual_base_type_qualifier() {
+    same(
+        "virtual_base_type_qualifier",
+        r#"
+struct A { int f() { return 1; } };
+struct B { int f() { return 2; } };
+struct Source { using Scope = A; };
+struct Left : virtual Source {};
+struct Right : virtual Source { int Scope; };
+struct D : A, B, Left, Right {};
+using Scope = B;
+int main() { D d; return d.Scope::f(); }
+"#,
+    );
+}
+
 /// A base's member of the base's own name hides the base's name.
 #[test]
 fn a_base_s_member_of_its_own_name_is_found() {

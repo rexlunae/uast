@@ -184,8 +184,13 @@ impl Sema {
         tokens: crate::syntax::Tokens,
     ) -> Vec<(std::rc::Rc<str>, usize)> {
         let mut out = vec![];
-        for i in tokens.start + 1..tokens.end.saturating_sub(1) {
-            let t = &self.tokens[i];
+        for (i, t) in self
+            .tokens
+            .iter()
+            .enumerate()
+            .take(tokens.end.saturating_sub(1))
+            .skip(tokens.start + 1)
+        {
             if t.kind != crate::TokenKind::Identifier {
                 continue;
             }
@@ -332,8 +337,8 @@ impl Sema {
     /// The bracket closing the one at `open`, before `end`.
     fn matching_token(&self, open: usize, end: usize) -> Option<usize> {
         let mut depth = 0i32;
-        for i in open..end {
-            match &*self.tokens[i].text {
+        for (i, token) in self.tokens.iter().enumerate().take(end).skip(open) {
+            match &*token.text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
                     depth -= 1;

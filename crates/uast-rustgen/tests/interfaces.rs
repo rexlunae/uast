@@ -364,6 +364,13 @@ fn compiled_with(
         .status
         .code()
         .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    // A program that panics still gives a code (101), so the stderr is the
+    // only place the reason is written. It is returned so a failing
+    // assertion can show it beside the code.
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !stderr.trim().is_empty() {
+        eprintln!("{package} exited {status}: {stderr}");
+    }
     (status, main)
 }
 

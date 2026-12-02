@@ -1,8 +1,8 @@
 //! Name lookup over a unit's entities.
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
-use super::{EntityId, EntityKind, FunctionKind, Sema};
+use super::{EntityId, EntityKind, FunctionKind, Sema, Type};
 use crate::syntax::{Name, UnqualifiedName};
 
 impl Sema {
@@ -223,7 +223,8 @@ impl Sema {
     /// A class's members named `name`, with those of its bases when it
     /// declares none itself. Constructors are not found by name.
     pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
-        let own = self.own_members(record, name);
+        let mut own = self.own_members(record, name);
+        own.retain(|i| !self.declaring_aliases.contains(i));
         if !own.is_empty() || self.resolving_bases.contains(&record) {
             return own;
         }
@@ -250,6 +251,184 @@ impl Sema {
             }
         }
         vec![]
+    }
+
+    /// Whether a class's own scope has `b`, a base class, under its
+    /// injected-class-name: the base itself, an alias, or `Base`, names
+    /// that base where a name is read.
+    pub(crate) fn names_base(&mut self, record: EntityId, name: &str, b: EntityId) -> bool {
+        let ids = self.qualifier_members(record, name);
+        ids.into_iter().any(|i| self.entity_names_base(i, b))
+    }
+
+    /// Merge lookup sets by subobject, discarding a declaration only when
+    /// its subobject is a base of one that declares another candidate.
+    fn qualifier_members(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
+        let mut pending = vec![(vec![record], vec![record])];
+        let mut seen = HashSet::new();
+        let mut found = vec![];
+        while let Some((path, ancestors)) = pending.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let current = *path.last().expect("a subobject has a class");
+            let mut own = self.own_members(current, name);
+            own.retain(|i| !self.declaring_aliases.contains(i) && self.names_qualifier(*i));
+            if !own.is_empty() {
+                found.extend(own.into_iter().map(|id| (id, path.clone())));
+            } else if current != record && *self.entity(current).name == *name {
+                found.push((current, path));
+            } else {
+                pending.extend(self.base_subobjects(&path, &ancestors));
+            }
+        }
+        let mut out = vec![];
+        for (i, (id, path)) in found.iter().enumerate() {
+            let hidden = found.iter().enumerate().any(|(j, (_, other))| {
+                i != j && path != other && self.is_base_subobject(other, path)
+            });
+            if !hidden && !out.contains(id) {
+                out.push(*id);
+            }
+        }
+        out
+    }
+
+    fn names_qualifier(&mut self, id: EntityId) -> bool {
+        match self.entity(id).kind {
+            EntityKind::Record(_)
+            | EntityKind::Enumeration(_)
+            | EntityKind::Alias(_)
+            | EntityKind::TemplateParameter(_) => true,
+            EntityKind::Using(_) if !self.following.contains(&id) => {
+                self.following.push(id);
+                let named = self.using_named(id);
+                let found = named.into_iter().any(|i| self.names_qualifier(i));
+                self.following.pop();
+                found
+            }
+            _ => false,
+        }
+    }
+
+    fn base_subobjects(
+        &mut self,
+        path: &[EntityId],
+        ancestors: &[EntityId],
+    ) -> Vec<(Vec<EntityId>, Vec<EntityId>)> {
+        let current = *path.last().expect("a subobject has a class");
+        let bases = self.bases(current);
+        let virtual_ = self.virtual_flags(current);
+        let mut out = vec![];
+        for (i, base) in bases.iter().enumerate() {
+            let Some(def) = self.record_of(*base).and_then(|r| self.definition(r)) else {
+                continue;
+            };
+            if ancestors.contains(&def) {
+                continue;
+            }
+            // A virtual edge reaches the same subobject from every path;
+            // nonvirtual edges retain the path to their containing object.
+            let mut next = if virtual_.get(i).copied().unwrap_or(false) {
+                vec![]
+            } else {
+                path.to_vec()
+            };
+            next.push(def);
+            let mut parents = ancestors.to_vec();
+            parents.push(def);
+            out.push((next, parents));
+        }
+        out
+    }
+
+    fn is_base_subobject(&mut self, derived: &[EntityId], base: &[EntityId]) -> bool {
+        let mut pending = vec![(derived.to_vec(), derived.to_vec())];
+        let mut seen = HashSet::new();
+        while let Some((path, ancestors)) = pending.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            for (next, parents) in self.base_subobjects(&path, &ancestors) {
+                if next == base {
+                    return true;
+                }
+                pending.push((next, parents));
+            }
+        }
+        false
+    }
+
+    fn entity_names_base(&mut self, id: EntityId, b: EntityId) -> bool {
+        if id == b {
+            return true;
+        }
+        match self.entity(id).kind {
+            EntityKind::Using(_) if !self.following.contains(&id) => {
+                self.following.push(id);
+                let named = self.using_named(id);
+                let found = named.into_iter().any(|i| self.entity_names_base(i, b));
+                self.following.pop();
+                found
+            }
+            EntityKind::Alias(_) => {
+                let t = self.type_of_entity(id);
+                let c = self.canonical(t);
+                self.record_of(c)
+                    .is_some_and(|rec| self.definition(rec) == Some(b) || rec == b)
+            }
+            _ => false,
+        }
+    }
+
+    /// What a using-declaration `using Q::name;` brings into its scope:
+    /// the members of `Q` named `name`, `Q` named as a type (`Base`,
+    /// `btree::btree_container`), which a base's injected-class-name may
+    /// stand for.
+    pub(crate) fn using_named(&mut self, u: EntityId) -> Vec<EntityId> {
+        let EntityKind::Using(d) = &self.entity(u).kind else {
+            return vec![];
+        };
+        let d = d.clone();
+        let Some((last, prefix)) = d.name.parts.split_last() else {
+            return vec![];
+        };
+        let UnqualifiedName::Identifier(ident) = &last.name else {
+            return vec![];
+        };
+        let scope = self.entity(u).parent.unwrap_or(EntityId::UNIT);
+        let member_of = if prefix.is_empty() {
+            None
+        } else {
+            let ctx = self.context_of(scope);
+            let written = crate::syntax::TypeName::Named(Name {
+                global: d.name.global,
+                parts: prefix.to_vec(),
+            });
+            let t = self.resolve_type(&written, &ctx);
+            let c = self.canonical(t);
+            if matches!(self.ty(c), Type::Unknown(_)) {
+                None
+            } else {
+                self.record_of(c)
+            }
+        };
+        if let Some(r) = member_of {
+            return match self.definition(r) {
+                Some(def) => self.lookup_in(def, ident),
+                None => vec![],
+            };
+        }
+        if prefix.iter().any(|part| part.arguments.is_some()) {
+            return vec![];
+        }
+        let prefix = Name {
+            global: d.name.global,
+            parts: prefix.to_vec(),
+        };
+        self.find_scope_entity(&prefix, scope)
+            .map(|s| self.lookup_in(s, ident))
+            .unwrap_or_default()
     }
 
     /// The members a class itself declares named `name`, not its bases'.

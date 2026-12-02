@@ -1877,6 +1877,50 @@ impl Body<'_, '_> {
         ))
     }
 
+    /// `o.Base<T>::m`: the class the name reads in is `Base`, the base of
+    /// the object's class named by its injected-class-name, or an alias
+    /// of it (`using Base = Base;`, as absl's btree names it), which the
+    /// type alone does not say: `Base` would resolve to the derived
+    /// class, whose own `m`, or none, is not the base's.
+    fn qualifier_base(&mut self, class: TypeId, r: crate::syntax::Tokens) -> Option<TypeId> {
+        let mut written = Parser::type_in(&self.p.sema.tokens, r)?;
+        while let crate::syntax::TypeName::Qualified(_, inner) = written {
+            written = *inner;
+        }
+        let crate::syntax::TypeName::Named(name) = &written else {
+            return None;
+        };
+        if name.global || name.parts.len() != 1 || name.parts[0].arguments.is_some() {
+            return None;
+        }
+        let crate::syntax::UnqualifiedName::Identifier(ident) = &name.parts[0].name else {
+            return None;
+        };
+        let d = self.class_definition(class)?;
+        if self.p.sema.entity(d).name == *ident {
+            return Some(class);
+        }
+        let mut pending = self.p.sema.bases(d).to_vec();
+        let mut visited = vec![d];
+        while let Some(base) = pending.pop() {
+            let Some(rec) = self.p.sema.record_of(base) else {
+                continue;
+            };
+            let Some(def) = self.p.sema.definition(rec) else {
+                continue;
+            };
+            if visited.contains(&def) {
+                continue;
+            }
+            visited.push(def);
+            if self.p.sema.names_base(d, ident, rec) || self.p.sema.names_base(d, ident, def) {
+                return Some(self.p.sema.type_of_entity(def));
+            }
+            pending.extend(self.p.sema.bases(def).iter().copied());
+        }
+        None
+    }
+
     /// A member of the object at `place`, of class type `class`, named by
     /// the identifier being read.
     fn member(
@@ -1944,7 +1988,10 @@ impl Body<'_, '_> {
             if i == start || self.text(i - 1) != "::" {
                 return Err(self.unsupported(start, "this kind of member name"));
             }
-            let scope = self.type_in(start..i - 1)?;
+            let scope = match self.qualifier_base(class, start..i - 1) {
+                Some(base) => base,
+                None => self.type_in(start..i - 1)?,
+            };
             let path = self
                 .base_path(class, scope)
                 .ok_or_else(|| LowerError::at(start, "a member of a class the object is not of"))?;

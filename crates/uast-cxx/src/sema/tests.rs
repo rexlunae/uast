@@ -42,6 +42,53 @@ fn class(s: &mut Sema, q: &str) -> EntityId {
     panic!("no class {q}");
 }
 
+#[test]
+fn a_same_named_alias_resolves_to_the_inherited_class() {
+    let mut s = sema(
+        "struct B {};
+         namespace ns {
+             struct B {};
+             struct D : B { using B = B; };
+         }",
+    );
+    let derived = class(&mut s, "ns::D");
+    let base = class(&mut s, "ns::B");
+    let alias = s.lookup_member(derived, "B")[0];
+    let ty = s.type_of_entity(alias);
+    let ty = s.canonical(ty);
+    assert_eq!(s.record_of(ty), Some(base));
+}
+
+#[test]
+fn a_using_declaration_finds_its_namespace_member() {
+    let mut s = sema("namespace ns { struct A {}; } using ns::A;");
+    let base = class(&mut s, "ns::A");
+    let using = s.lookup("A", EntityId::UNIT)[0];
+    assert_eq!(s.using_named(using), vec![base]);
+}
+
+#[test]
+fn qualifier_lookup_distinguishes_virtual_and_nonvirtual_base_subobjects() {
+    let mut s = sema(
+        "struct A {}; struct B {};
+         struct Source { using Scope = A; };
+         struct Left : virtual Source {};
+         struct Right : virtual Source { using Scope = B; };
+         struct Shared : A, B, Left, Right {};
+         struct OtherLeft : Source {};
+         struct OtherRight : Source { using Scope = B; };
+         struct Separate : A, B, OtherLeft, OtherRight {};",
+    );
+    let a = class(&mut s, "A");
+    let b = class(&mut s, "B");
+    let shared = class(&mut s, "Shared");
+    let separate = class(&mut s, "Separate");
+    assert!(!s.names_base(shared, "Scope", a));
+    assert!(s.names_base(shared, "Scope", b));
+    assert!(s.names_base(separate, "Scope", a));
+    assert!(s.names_base(separate, "Scope", b));
+}
+
 /// A class's size and alignment, then each field's offset in bits and
 /// canonical type.
 fn describe(s: &mut Sema, q: &str) -> String {
