@@ -4593,6 +4593,23 @@ int main() { D d; E e; return d.Scope::f() + e.Scope::f(); }
     );
 }
 
+#[test]
+fn a_field_does_not_hide_a_virtual_base_type_qualifier() {
+    same(
+        "virtual_base_type_qualifier",
+        r#"
+struct A { int f() { return 1; } };
+struct B { int f() { return 2; } };
+struct Source { using Scope = A; };
+struct Left : virtual Source {};
+struct Right : virtual Source { int Scope; };
+struct D : A, B, Left, Right {};
+using Scope = B;
+int main() { D d; return d.Scope::f(); }
+"#,
+    );
+}
+
 /// A base's member of the base's own name hides the base's name.
 #[test]
 fn a_base_s_member_of_its_own_name_is_found() {

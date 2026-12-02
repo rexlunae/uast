@@ -273,7 +273,7 @@ impl Sema {
             }
             let current = *path.last().expect("a subobject has a class");
             let mut own = self.own_members(current, name);
-            own.retain(|i| !self.declaring_aliases.contains(i));
+            own.retain(|i| !self.declaring_aliases.contains(i) && self.names_qualifier(*i));
             if !own.is_empty() {
                 found.extend(own.into_iter().map(|id| (id, path.clone())));
             } else if current != record && *self.entity(current).name == *name {
@@ -292,6 +292,23 @@ impl Sema {
             }
         }
         out
+    }
+
+    fn names_qualifier(&mut self, id: EntityId) -> bool {
+        match self.entity(id).kind {
+            EntityKind::Record(_)
+            | EntityKind::Enumeration(_)
+            | EntityKind::Alias(_)
+            | EntityKind::TemplateParameter(_) => true,
+            EntityKind::Using(_) if !self.following.contains(&id) => {
+                self.following.push(id);
+                let named = self.using_named(id);
+                let found = named.into_iter().any(|i| self.names_qualifier(i));
+                self.following.pop();
+                found
+            }
+            _ => false,
+        }
     }
 
     fn base_subobjects(
