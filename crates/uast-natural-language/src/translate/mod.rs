@@ -438,19 +438,45 @@ impl Translator {
     }
 }
 
-/// Whether the target language can say a given feature for a given word.
+/// Whether the target language can say what a source word says, and how much of
+/// it.
 ///
-/// Two sources tell a hop whether a feature crosses. The profile says which
-/// categories the language has at all -- German has Number and Case, Japanese
-/// has neither -- and the lexicon and suffix rules say which *forms* exist.
-/// A feature is crossable only when both agree: the category must be in the
-/// grammar, and the target must have a form that carries it beside the other
-/// features the word holds.
+/// A translation substitutes what the target encodes rather than copying what
+/// the source wrote: Spanish verbs mark person and number on every finite form
+/// and carry no separate `Mood`; Arabic marks aspect where English marks tense;
+/// Japanese marks none of these on the verb. So the question is never "does
+/// everything cross" but "what is the nearest the target comes".
 ///
-/// Each feature is evaluated against the full original bundle carried by the
-/// word, not against an accumulating subset, so the answer does not depend on
-/// input order. Two features that are supported separately but not together are
-/// both lost, not one kept by virtue of arriving first.
+/// Three facts decide the answer, and nothing else does:
+///
+/// 1. **The grammar must have the category.** Japanese marks no gender on any
+///    word, so a Spanish noun loses it on the way in however its lexicon looks.
+/// 2. **The word must have a form stating it.** Arabic may mark gender
+///    somewhere and still have no feminine form for this particular word.
+/// 3. **One form must state what crosses, together.** The writer picks a single
+///    form, so the features that survive must be stated by one listed inflection
+///    or by one suffix rule whose feature set is exactly the request. English's
+///    third person singular states number, person and tense together; its noun
+///    plural states number alone.
+///
+/// # The model
+///
+/// A word carries a handful of features, so every subset of them is a candidate.
+/// Each candidate is asked whether some form states it, and the candidates that
+/// pass are ranked by one total order -- defined once, here, so that no later
+/// caller can reintroduce an order-dependence:
+///
+/// 1. **More features kept.** Keeping two beats keeping one.
+/// 2. **More features a rule writes rather than a listed form.** A suffix rule
+///    applies to the word's whole class; keeping a listed-only `Gender=Fem` for a
+///    plural source would select the singular `actress` where the plural rule
+///    writes the plural the source needs.
+/// 3. **Sorted feature names, ascending.** Never the annotation's order: a word
+///    written `Gender=Fem|Number=Plur` and one written `Number=Plur|Gender=Fem`
+///    say the same thing and must translate the same way.
+///
+/// If no candidate is stated, nothing crosses and the word is written as the
+/// lexicon lists it.
 struct Says<'a> {
     lexicon: &'a [uast_core::Lexeme],
     profile: &'a LanguageProfile,
@@ -461,191 +487,132 @@ struct Says<'a> {
     upos: Option<uast_core::UPos>,
 }
 
+/// A candidate set of features, with the rank it was given.
+#[derive(Debug)]
+struct Candidate {
+    features: Vec<uast_core::Feature>,
+    /// Features kept, then features a rule writes, then sorted names.
+    rank: (usize, usize, Vec<uast_core::FeatureName>),
+}
+
 impl<'a> Says<'a> {
-    /// The features of `bundle` that cross, as the largest set the target can
-    /// still spell together.
+    /// The features of `bundle` that cross, as the best candidate the target can
+    /// state.
     ///
-    /// Two questions pull in opposite directions and both have to be answered.
-    ///
-    /// **What the language has.** A category the grammar does not declare cannot
-    /// be said at all: Japanese marks no gender on any word, so a Spanish noun
-    /// loses it on the way in however its lexicon looks.
-    ///
-    /// **What one form can spell.** The writer picks a single form, so the
-    /// features that cross must be spellable *together*. English's third-person
-    /// present is one form for all three of `Number=Sing`, `Person=3` and
-    /// `Tense=Pres`; ask about them one at a time and none of them is answered,
-    /// so a German `sieht` arrived as `see` -- the bare headword -- and the
-    /// sentence read *The man see*.
-    ///
-    /// So this starts from every feature the grammar declares and repeatedly
-    /// drops the ones the target cannot spell beside the rest, until the set
-    /// stops shrinking. What remains is the nearest the target comes, and what
-    /// was dropped is what the hop reports as lost. Judging each feature alone
-    /// is what lost a whole verb's grammar; judging them all together is what
-    /// once took a word's `Person` away because it carried an unwritable `Mood`.
+    /// A category the grammar does not name is still crossable when the word's
+    /// own lexicon records a form carrying it -- Swahili marks number by noun
+    /// class, lists no inflection at all, and still has treebank plurals -- so
+    /// the lexicon is asked before a category is ruled out. A word with no entry
+    /// can have nothing ruled out: the writer falls back on the headword.
     fn writeable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
-        let declared = |name: &uast_core::FeatureName| {
-            self.profile.agreement.marked.contains(name)
-                || self.profile.case.iter().any(|(_, f)| &f.name == name)
-                || self.profile.inflects.contains(name)
-        };
-        // A profile says which forms a language can *make*; a lexicon says which
-        // it *has*, and which it has together. Swahili marks number by noun
-        // class and its profile lists no inflection at all, yet a treebank
-        // still records a plural -- so a category the grammar does not name is
-        // not thereby absent, and the lexicon is asked before it is ruled out.
+        // A word the lexicon does not list has no form to check against, so only
+        // the grammar decides: whatever it names is kept, and the writer falls
+        // back on the headword for the rest. A language that names nothing --
+        // Japanese marks no gender and no number on any word -- keeps nothing.
+        let entry = lexicon_entry(self.lexicon, self.language, self.lemma);
         // One request per category. A word can carry both `Case=Acc,Nom` and
-        // `Case=Nom` -- the first from a combined annotation, the second from the
-        // subject relation that wanted the nominative -- and keeping both asks
-        // the writer for two different cases at once. The narrower value is the
-        // one the tree actually asked for, so it is the one kept.
-        let mut narrowed: Vec<uast_core::Feature> = Vec::new();
-        for feature in bundle {
-            match narrowed.iter_mut().find(|seen| seen.name == feature.name) {
-                Some(seen) if feature.values.len() < seen.values.len() => *seen = feature.clone(),
-                Some(_) => {}
-                None => narrowed.push(feature.clone()),
-            }
-        }
-        let bundle = &narrowed[..];
-        let mut kept: Vec<uast_core::Feature> = bundle
-            .iter()
-            .filter(|feature| {
-                declared(&feature.name)
-                    // Only an entry that exists and carries the feature is
-                    // evidence for it: a word the lexicon does not list says
-                    // nothing, and the grammar has the last word there.
-                    || lexicon_entry(self.lexicon, self.language, self.lemma)
-                        .is_some_and(|_| self.forms_carrying(feature) > 0)
-            })
-            .cloned()
+        // `Case=Nom` -- the combined case from an annotation, the explicit one
+        // from the subject relation -- and keeping both asks the writer for two
+        // different cases at once. The narrower value is what the tree asked
+        // for, so it is the one considered.
+        let narrowed = narrow(bundle);
+        let present: Vec<uast_core::Feature> = narrowed
+            .into_iter()
+            .filter(|feature| self.grammar_has(feature))
             .collect();
-        // A word the lexicon does not list has no form to check against: what
-        // the grammar declares is all that can be asked, and the writer falls
-        // back on the headword.
-        if lexicon_entry(self.lexicon, self.language, self.lemma).is_none() {
-            return kept;
+        if present.is_empty() {
+            return Vec::new();
         }
-        loop {
-            let spellable = self.spellable(&kept);
-            if spellable == kept {
-                break;
-            }
-            kept = spellable;
+        if entry.is_none() {
+            return present;
         }
-        kept
+        self.best(&present)
+            .map_or_else(Vec::new, |candidate| candidate.features)
     }
 
-    /// The subset of `bundle` the target has one form for, dropping the features
-    /// it cannot spell beside the rest.
-    ///
-    /// A feature with no form of its own anywhere is dropped first, since it
-    /// costs only itself. Then, while no single form carries what is left, the
-    /// feature with the fewest forms carrying it is given up -- the one the
-    /// least of the word depends on -- so the remainder is the largest set the
-    /// writer can actually spell.
-    fn spellable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
-        if lexicon_entry(self.lexicon, self.language, self.lemma).is_none() {
-            return bundle.to_vec();
-        }
-        // Every subset is scored and the largest spellable one wins, rather than
-        // dropping one feature at a time. Greedy deletion is wrong when a form
-        // needs several features together: English's third person singular needs
-        // number, person *and* tense, so with `VerbForm` also carried every
-        // single deletion scored zero, the name tie-break dropped the tense, and
-        // the verb fell back to its headword -- `The man see`.
-        //
-        // The bundle is small (a word carries a handful of features), so trying
-        // every subset is cheap and free of the order effects a greedy walk has.
-        let count = 1usize << bundle.len();
-        let mut best: Option<((usize, usize), Vec<uast_core::Feature>)> = None;
-        for mask in 0..count {
-            let candidate: Vec<uast_core::Feature> = bundle
+    /// Whether the grammar has this category, or the word's own paradigm states
+    /// it even though the grammar does not name it.
+    fn grammar_has(&self, feature: &uast_core::Feature) -> bool {
+        let declared = self.profile.agreement.marked.contains(&feature.name)
+            || self
+                .profile
+                .case
+                .iter()
+                .any(|(_, f)| f.name == feature.name)
+            || self.profile.inflects.contains(&feature.name);
+        declared || self.forms_stating(feature) > 0
+    }
+
+    /// The best candidate set among the non-empty subsets of `features`, or
+    /// `None` when nothing can be stated.
+    fn best(&self, features: &[uast_core::Feature]) -> Option<Candidate> {
+        let count = 1usize << features.len();
+        let mut best: Option<Candidate> = None;
+        for mask in 1..count {
+            let candidate: Vec<uast_core::Feature> = features
                 .iter()
                 .enumerate()
                 .filter(|(index, _)| mask & (1 << index) != 0)
                 .map(|(_, feature)| feature.clone())
                 .collect();
-            if self.spellable_forms(&candidate) == 0 {
+            if !self.states(&candidate) {
                 continue;
             }
-            // Prefer the larger set; among equals prefer the one whose features
-            // a rule writes over those stated only by a listed form, since a
-            // rule applies to the word's whole class -- keeping a listed-only
-            // `Gender=Fem` for a plural source selects a singular `actress`
-            // where the plural rule writes the plural the source needs. Ties
-            // then break on feature name, so annotation order decides nothing.
-            let key = (
+            let rank = (
                 candidate.len(),
                 candidate
                     .iter()
-                    .filter(|feature| !self.stated_only_as_a_form(feature))
+                    .filter(|feature| self.written_by_a_rule(feature))
                     .count(),
+                sorted_names(&candidate),
             );
-            let better = match &best {
-                Some((best_key, best_set)) => {
-                    key > *best_key
-                        // Compared as *sorted* names: an unsorted comparison
-                        // depends on the bundle's own order, so writing the same
-                        // features in another order could choose a different
-                        // form for the same word.
-                        || (key == *best_key
-                            && sorted_names(&candidate) < sorted_names(best_set))
-                }
-                None => true,
-            };
-            if better {
-                best = Some((key, candidate));
+            if best.as_ref().is_none_or(|seen| rank > seen.rank) {
+                best = Some(Candidate {
+                    features: candidate,
+                    rank,
+                });
             }
         }
-        best.map(|(_, set)| set).unwrap_or_default()
+        best
     }
 
-    /// Whether something states the whole of `bundle`: one listed inflection, or
-    /// one suffix rule whose features are exactly this set.
+    /// Whether one listed inflection, or one suffix rule whose feature set is
+    /// exactly this, states the whole of `features`.
     ///
     /// A listed form states what it lists. A rule states exactly the features it
-    /// names -- English's third person singular names number, person and tense
-    /// together, and its noun plural names number alone -- so a rule answers a
-    /// request only when the sets agree. That is what stops a partial rule from
-    /// crediting a feature it does not write: `actors` is spelled by the plural
-    /// rule, which says nothing about the gender recorded on `actress`.
-    fn spellable_forms(&self, bundle: &[uast_core::Feature]) -> usize {
-        let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
-            return 0;
-        };
-        let listed = entry.inflections.iter().any(|inflection| {
-            bundle
-                .iter()
-                .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+    /// names, so a rule answers only when the sets agree -- which is what stops
+    /// a partial rule from crediting a category it never writes: `actors` comes
+    /// from the noun plural rule, which says nothing of the gender recorded on
+    /// `actress`.
+    fn states(&self, features: &[uast_core::Feature]) -> bool {
+        let listed = lexicon_entry(self.lexicon, self.language, self.lemma).is_some_and(|entry| {
+            entry.inflections.iter().any(|inflection| {
+                features
+                    .iter()
+                    .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+            })
         });
-        let rule = self
-            .profile
+        listed || self.written_by_a_rule_all(features)
+    }
+
+    /// Whether a suffix rule applicable to this word writes exactly `features`.
+    fn written_by_a_rule_all(&self, features: &[uast_core::Feature]) -> bool {
+        self.profile
             .suffixes
             .iter()
-            .any(|rule| rule.inflects(self.upos) && rule.applies(self.lemma, bundle));
-        if listed || rule {
-            // Everything asked for survives, so the score is the size of the set:
-            // keeping two features beats keeping one, whichever way it is stated.
-            bundle.len()
-        } else {
-            0
-        }
+            .any(|rule| rule.inflects(self.upos) && rule.applies(self.lemma, features))
     }
 
-    /// Whether `feature` is stated only by a listed form, never by a rule.
-    fn stated_only_as_a_form(&self, feature: &uast_core::Feature) -> bool {
-        let by_rule = self.profile.suffixes.iter().any(|rule| {
-            rule.inflects(self.upos) && rule.applies(self.lemma, std::slice::from_ref(feature))
-        });
-        !by_rule
+    /// Whether `feature` on its own is written by a suffix rule rather than
+    /// stated only by a listed form.
+    fn written_by_a_rule(&self, feature: &uast_core::Feature) -> bool {
+        self.written_by_a_rule_all(std::slice::from_ref(feature))
     }
 
-    /// How many forms of this word carry `feature`.
-    fn forms_carrying(&self, feature: &uast_core::Feature) -> usize {
+    /// How many of this word's listed forms state `feature`.
+    fn forms_stating(&self, feature: &uast_core::Feature) -> usize {
         let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
-            return usize::MAX;
+            return 0;
         };
         entry
             .inflections
@@ -653,6 +620,20 @@ impl<'a> Says<'a> {
             .filter(|inflection| inflection.features.iter().any(|own| own.covers(feature)))
             .count()
     }
+}
+
+/// At most one request per category, keeping the narrower value: `Case=Nom`
+/// over `Case=Acc,Nom`.
+fn narrow(bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
+    let mut narrowed: Vec<uast_core::Feature> = Vec::new();
+    for feature in bundle {
+        match narrowed.iter_mut().find(|seen| seen.name == feature.name) {
+            Some(seen) if feature.values.len() < seen.values.len() => *seen = feature.clone(),
+            Some(_) => {}
+            None => narrowed.push(feature.clone()),
+        }
+    }
+    narrowed
 }
 
 /// Whether one of `profile`'s order rules is conditioned on this very
