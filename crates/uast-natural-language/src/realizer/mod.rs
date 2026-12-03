@@ -1,5 +1,5 @@
 use uast_core::{
-    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span, UniversalRelation,
+    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span, UPos, UniversalRelation,
 };
 
 mod edge;
@@ -236,6 +236,43 @@ impl<'a> Realizer<'a> {
             for feature in profile.agreement.of_dependents(at, analysis) {
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
+                }
+            }
+            // A copula's subject is not its dependent. In a UD copular clause
+            // the predicate is the root and both the subject and the copula
+            // hang from it -- *The dogs are white* is `dogs -> white (nsubj)`
+            // and `are -> white (cop)`, never `dogs -> are` -- so the scan
+            // above finds no dependent on the copula and the lexicon's default
+            // form is written, a plural subject taking a singular copula. What
+            // the copula agrees with is its head's subject, reached through the
+            // head rather than through its own edges.
+            if word.upos == UPos::Aux
+                && word.relation.relation == UniversalRelation::Cop
+                && let Some(predicate) = word.head
+            {
+                let subject = analysis.dependents(predicate).find(|&dependent| {
+                    analysis.words[dependent].relation.relation == UniversalRelation::Nsubj
+                });
+                if let Some(subject) = subject {
+                    for feature in profile.agreement.of(&analysis.words[subject].features) {
+                        if features.iter().any(|own| own.name == feature.name) {
+                            continue;
+                        }
+                        // Only a category this copula has a form for: a
+                        // feature the lexicon inflects the word for and has
+                        // no form carrying would turn *is* into a plural it
+                        // cannot write, and the tree never asked this word
+                        // for it.
+                        let carries = lexeme.inflections.iter().any(|inflection| {
+                            inflection
+                                .features
+                                .iter()
+                                .any(|own| own.name == feature.name)
+                        }) || profile.inflects.contains(&feature.name);
+                        if carries {
+                            features.push(feature);
+                        }
+                    }
                 }
             }
         }

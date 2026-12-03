@@ -140,6 +140,76 @@ fn agreement_does_not_rewrite_a_present_verb_as_a_past_one() {
     );
 }
 
+/// A copular clause as UD annotates one: the subject `nsubj` and the copula
+/// `cop` both attach to the *predicate*, not to each other, so the copula has
+/// no dependents and the subject is a sister of it rather than a child.
+fn copular_clause(
+    subject: &str,
+    lemma: &str,
+    subject_number: &str,
+    copula: &str,
+) -> DependencyAnalysis {
+    DependencyAnalysis::from_conllu(&format!(
+        "1\tThe\tthe\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\t{subject}\t{lemma}\tNOUN\t_\tNumber={subject_number}\t4\tnsubj\t_\t_\n\
+         3\t{copula}\tbe\tAUX\t_\tTense=Pres\t4\tcop\t_\t_\n\
+         4\twhite\twhite\tADJ\t_\tNumber={subject_number}\t0\troot\t_\t_\n"
+    ))
+    .expect("an analysis")
+}
+
+/// `agreement.of_dependents` scans the words whose `head` is the word at
+/// `at`, and in a copular clause the copula heads nothing: the subject hangs
+/// from the predicate. Measured here so that a change to that contract is
+/// noticed, and so the reason the realizer needs a copula case is written
+/// down rather than inferred.
+#[test]
+fn the_copula_has_no_dependent_to_agree_with() {
+    let profile = LanguageProfile::english();
+    let analysis = copular_clause("dogs", "dog", "Plur", "are");
+    assert!(
+        analysis.dependents(2).next().is_none(),
+        "UD attaches the subject and the copula to the predicate"
+    );
+    assert!(
+        profile.agreement.of_dependents(2, &analysis).is_empty(),
+        "the generic rule finds the subject only when it hangs from the word"
+    );
+}
+
+#[test]
+fn a_plural_subject_gives_a_copular_clause_the_plural_copula() {
+    // *The dogs are white*: the copula's subject is its head's `nsubj`, not its
+    // own dependent, so it was written *The dogs is white*.
+    let realized = Realizer::new(&seed())
+        .realize(
+            &copular_clause("dogs", "dog", "Plur", "are"),
+            &english(),
+            &LanguageProfile::english(),
+        )
+        .expect("the plural copula is in the lexicon");
+    assert_eq!(realized.text, "The dogs are white");
+    assert!(
+        !realized.text.to_lowercase().contains(" is "),
+        "a plural subject must not take the singular copula: {:?}",
+        realized.text
+    );
+}
+
+#[test]
+fn a_singular_subject_gives_a_copular_clause_the_singular_copula() {
+    // The other half of the same rule: agreement must not pluralize a
+    // singular subject's copula either.
+    let realized = Realizer::new(&seed())
+        .realize(
+            &copular_clause("dog", "dog", "Sing", "is"),
+            &english(),
+            &LanguageProfile::english(),
+        )
+        .expect("the singular copula is in the lexicon");
+    assert_eq!(realized.text, "The dog is white");
+}
+
 #[test]
 fn an_infinitive_after_a_modal_takes_no_number() {
     // `The dog sit` read as an infinitive: the verb heads the clause and the
