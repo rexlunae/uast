@@ -520,75 +520,63 @@ impl<'a> Says<'a> {
     /// least of the word depends on -- so the remainder is the largest set the
     /// writer can actually spell.
     fn spellable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
-        let mut kept = bundle.to_vec();
-        let entry = lexicon_entry(self.lexicon, self.language, self.lemma);
-        loop {
-            if kept.is_empty() {
-                return kept;
-            }
-            // A form must *state* what is kept, not merely be spellable. The
-            // realizer will write `actors` from the noun plural rule, and that
-            // rule states number alone -- so crediting the feminine gender
-            // recorded on a different singular form (`actress`) claims the
-            // translation says something it does not. The writer may still use
-            // the partial rule to spell the word; what it may not do is make the
-            // hop report a feature as carried.
-            if entry.is_some() && self.spellable_forms(&kept) > 0 {
-                return kept;
-            }
-            // Nothing writes the set, so give up one feature -- but the one
-            // worth giving up, which is the one whose absence leaves the most
-            // still spellable. Spanish's `dar` writes number, person, mood and
-            // tense together, so dropping the tense there costs a tense the
-            // target *could* have said; dropping the second person instead
-            // costs only what it cannot say. Choosing by "fewest forms" picked
-            // the wrong one, because a feature can be rare in the paradigm and
-            // still part of the very form the target would write.
-            //
-            // Ties are broken by the feature's *name*, never by its place in the
-            // annotation: a source that writes `Mood=Ind|Tense=Past` and one
-            // that writes `Tense=Past|Mood=Ind` describe the same word and must
-            // translate the same way.
-            let weakest = kept
+        if lexicon_entry(self.lexicon, self.language, self.lemma).is_none() {
+            return bundle.to_vec();
+        }
+        // Every subset is scored and the largest spellable one wins, rather than
+        // dropping one feature at a time. Greedy deletion is wrong when a form
+        // needs several features together: English's third person singular needs
+        // number, person *and* tense, so with `VerbForm` also carried every
+        // single deletion scored zero, the name tie-break dropped the tense, and
+        // the verb fell back to its headword -- `The man see`.
+        //
+        // The bundle is small (a word carries a handful of features), so trying
+        // every subset is cheap and free of the order effects a greedy walk has.
+        let count = 1usize << bundle.len();
+        let mut best: Option<((usize, usize), Vec<uast_core::Feature>)> = None;
+        for mask in 0..count {
+            let candidate: Vec<uast_core::Feature> = bundle
                 .iter()
                 .enumerate()
-                .min_by(|(left_index, left), (right_index, right)| {
-                    let without = |index: usize| {
-                        let mut rest = kept.clone();
-                        rest.remove(index);
-                        self.spellable_forms(&rest)
-                    };
-                    without(*right_index)
-                        .cmp(&without(*left_index))
-                        // Equal coverage: give up the feature whose *value* the
-                        // target has fewest forms for. English lists `actress`
-                        // for the feminine singular, so feminine has a form while
-                        // the plural is written by rule; keeping the gender would
-                        // write a singular for a plural source, which is worse
-                        // than losing the gender.
-                        // Equal coverage: give up the feature the target can
-                        // state *only* as a listed form, keeping the one a rule
-                        // writes. English lists `actress` -- feminine, and
-                        // singular -- so keeping the gender for a plural source
-                        // asks for a form that says singular; the plural rule
-                        // applies to the class and says the plural the source
-                        // needs.
-                        // `min_by` chooses the element to *drop*, so the one
-                        // compared lower is the one given up.
-                        .then_with(|| {
-                            self.stated_only_as_a_form(right)
-                                .cmp(&self.stated_only_as_a_form(left))
-                        })
-                        .then_with(|| right.name.cmp(&left.name))
-                })
-                .map(|(index, _)| index);
-            match weakest {
-                Some(index) => {
-                    kept.remove(index);
+                .filter(|(index, _)| mask & (1 << index) != 0)
+                .map(|(_, feature)| feature.clone())
+                .collect();
+            if self.spellable_forms(&candidate) == 0 {
+                continue;
+            }
+            // Prefer the larger set; among equals prefer the one whose features
+            // a rule writes over those stated only by a listed form, since a
+            // rule applies to the word's whole class -- keeping a listed-only
+            // `Gender=Fem` for a plural source selects a singular `actress`
+            // where the plural rule writes the plural the source needs. Ties
+            // then break on feature name, so annotation order decides nothing.
+            let key = (
+                candidate.len(),
+                candidate
+                    .iter()
+                    .filter(|feature| !self.stated_only_as_a_form(feature))
+                    .count(),
+            );
+            let better = match &best {
+                Some((best_key, best_set)) => {
+                    key > *best_key
+                        || (key == *best_key
+                            && candidate
+                                .iter()
+                                .map(|feature| feature.name.clone())
+                                .collect::<Vec<_>>()
+                                < best_set
+                                    .iter()
+                                    .map(|feature| feature.name.clone())
+                                    .collect::<Vec<_>>())
                 }
-                None => return kept,
+                None => true,
+            };
+            if better {
+                best = Some((key, candidate));
             }
         }
+        best.map(|(_, set)| set).unwrap_or_default()
     }
 
     /// Whether something states the whole of `bundle`: one listed inflection, or

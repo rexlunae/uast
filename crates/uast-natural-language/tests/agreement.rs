@@ -625,3 +625,38 @@ fn a_rejected_combined_case_is_not_restored_by_its_name() {
         cases
     );
 }
+
+#[test]
+fn a_five_feature_verb_still_keeps_what_one_form_needs() {
+    // A German finite verb can carry `VerbForm=Fin` beside mood, number, person
+    // and tense. English's third person singular rule needs number, person and
+    // tense together, so dropping one feature at a time scores zero at every
+    // step and a greedy search gives up the tense before reaching the mood it
+    // should have dropped -- leaving the verb as its headword. Trying the
+    // largest spellable subset finds the three the rule needs.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_english();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_german().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "see")
+        .say(&german, &english, "Mann", "man")
+        .say(&german, &english, "der", "the");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tMann\tMann\tNOUN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         3\tsieht\tsehen\tVERB\t_\tMood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = translator
+        .realize(&catalog, &source, &german, &english)
+        .expect("written");
+    assert_eq!(realized.text, "The man sees");
+}
