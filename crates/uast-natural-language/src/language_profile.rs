@@ -179,6 +179,16 @@ impl LanguageProfile {
                     &["s", "x", "z", "ch", "sh"],
                     "es",
                 ),
+                // A sibilant *-es* plural, which a name takes as readily as a
+                // common noun: *Jones*, *the Joneses*. It is stated for names
+                // as well as nouns and placed before the plain `-s` rule, or a
+                // surname would be written *Joness*.
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Propn],
+                    &["Number=Plur"],
+                    &["s", "x", "z", "ch", "sh"],
+                    "es",
+                ),
                 // A proper name takes the same regular plural as any other
                 // noun -- *Smith*, *the Smiths* -- and a treebank that has seen
                 // a name only in the singular still needs to write its plural.

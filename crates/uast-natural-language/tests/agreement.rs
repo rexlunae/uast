@@ -372,9 +372,20 @@ fn a_proper_name_takes_the_regular_plural() {
         }],
         ..Lexeme::default()
     };
+    let jones = Lexeme {
+        headword: "Jones".to_string(),
+        language: english(),
+        upos: Some(UPos::Propn),
+        inflections: vec![uast_core::Inflection {
+            form: "Jones".to_string(),
+            features: vec!["Number=Sing".parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
     let catalog = Catalog {
         languages: Vec::new(),
-        lexicon: vec![smith, kennedy],
+        lexicon: vec![smith, kennedy, jones],
     };
     let plural = |lemma: &str, form: &str| {
         let block = format!("1\t{form}\t{lemma}\tPROPN\t_\tNumber=Plur\t0\troot\t_\t_\n");
@@ -386,4 +397,6 @@ fn a_proper_name_takes_the_regular_plural() {
     };
     assert_eq!(plural("Smith", "Smiths"), "Smiths");
     assert_eq!(plural("Kennedy", "Kennedys"), "Kennedys");
+    // A sibilant name takes `-es`, as a sibilant noun does.
+    assert_eq!(plural("Jones", "Joneses"), "Joneses");
 }
