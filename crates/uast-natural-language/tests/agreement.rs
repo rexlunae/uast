@@ -344,3 +344,37 @@ fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
         .expect("written");
     assert_eq!(realized.text, "La casa es grande");
 }
+
+#[test]
+fn a_recorded_irregular_plural_is_not_replaced_by_a_regular_one() {
+    // German writes one nominative and accusative plural, recorded as
+    // Case=Acc,Nom. A request for the nominative is answered by that form; a
+    // regular rule would say Hause, which is not the plural of Haus.
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let haus = Lexeme {
+        headword: "Haus".to_string(),
+        language: german.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Number=Plur".parse().expect("a UD feature"),
+                "Case=Acc,Nom".parse().expect("a UD feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![haus],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tHäuser\tHaus\tNOUN\t_\tNumber=Plur|Case=Nom\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &german, &LanguageProfile::german())
+        .expect("written");
+    assert_eq!(realized.text, "Häuser");
+}
