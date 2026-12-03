@@ -378,3 +378,29 @@ fn a_recorded_irregular_plural_is_not_replaced_by_a_regular_one() {
         .expect("written");
     assert_eq!(realized.text, "Häuser");
 }
+
+#[test]
+fn a_combined_case_covering_two_requests_does_not_panic() {
+    // German writes one nominative and accusative plural, recorded as
+    // Case=Acc,Nom. A word can then carry both the combined case and one of its
+    // values at once, so two requests are covered by one listed feature.
+    // Ranking forms by the difference underflowed here and panicked.
+    let haus = Lexeme {
+        headword: "Haus".to_string(),
+        language: "de".parse().expect("a tag"),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Number=Plur".parse().expect("a UD feature"),
+                "Case=Acc,Nom".parse().expect("a UD feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let requested: Vec<uast_core::Feature> = ["Number=Plur", "Case=Acc,Nom", "Case=Nom"]
+        .iter()
+        .map(|feature| feature.parse().expect("a UD feature"))
+        .collect();
+    assert_eq!(haus.form(&requested), Some("Häuser"));
+}

@@ -149,9 +149,15 @@ impl Lexeme {
             }) {
                 continue;
             }
-            let extras = inflection.features.len() - features.len();
-            if best.is_none_or(|(fewest, _)| extras < fewest) {
-                best = Some((extras, &inflection.form));
+            // Ranked by how much the form states beyond the request, so the
+            // most specific form wins. The count of listed features is used
+            // directly rather than the difference: one listed feature can cover
+            // two requests -- German writes one `Case=Acc,Nom` plural -- and
+            // subtracting would underflow. The request count is the same for
+            // every candidate, so the ordering is unchanged.
+            let stated = inflection.features.len();
+            if best.is_none_or(|(fewest, _)| stated < fewest) {
+                best = Some((stated, &inflection.form));
             }
         }
         best.map(|(_, form)| form)
