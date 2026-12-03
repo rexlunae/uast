@@ -179,7 +179,12 @@ impl LanguageProfile {
                     &["s", "x", "z", "ch", "sh"],
                     "es",
                 ),
-                SuffixRule::of(&[UPos::Noun], &["Number=Plur"], &[], "s"),
+                // A proper name takes the same regular plural as any other
+                // noun -- *Smith*, *the Smiths* -- and a treebank that has seen
+                // a name only in the singular still needs to write its plural.
+                // The stem-changing rules above stay common-noun only: a name
+                // ending in *y* is *Kennedys*, not *Kennedies*.
+                SuffixRule::of(&[UPos::Noun, UPos::Propn], &["Number=Plur"], &[], "s"),
                 SuffixRule::of(
                     &[UPos::Verb],
                     &["Number=Sing", "Person=3", "Tense=Pres"],

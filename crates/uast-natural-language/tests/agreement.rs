@@ -344,3 +344,46 @@ fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
         .expect("written");
     assert_eq!(realized.text, "La casa es grande");
 }
+
+#[test]
+fn a_proper_name_takes_the_regular_plural() {
+    // A treebank that has seen a name only in the singular still has to write
+    // its plural: the Smiths. The stem-changing noun rules stay common-noun
+    // only, so a name ending in y is Kennedys and not Kennedies.
+    let smith = Lexeme {
+        headword: "Smith".to_string(),
+        language: english(),
+        upos: Some(UPos::Propn),
+        inflections: vec![uast_core::Inflection {
+            form: "Smith".to_string(),
+            features: vec!["Number=Sing".parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let kennedy = Lexeme {
+        headword: "Kennedy".to_string(),
+        language: english(),
+        upos: Some(UPos::Propn),
+        inflections: vec![uast_core::Inflection {
+            form: "Kennedy".to_string(),
+            features: vec!["Number=Sing".parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![smith, kennedy],
+    };
+    let plural = |lemma: &str, form: &str| {
+        let block = format!("1\t{form}\t{lemma}\tPROPN\t_\tNumber=Plur\t0\troot\t_\t_\n");
+        let analysis = DependencyAnalysis::from_conllu(&block).expect("an analysis");
+        Realizer::new(&catalog)
+            .realize(&analysis, &english(), &LanguageProfile::english())
+            .expect("written")
+            .text
+    };
+    assert_eq!(plural("Smith", "Smiths"), "Smiths");
+    assert_eq!(plural("Kennedy", "Kennedys"), "Kennedys");
+}
