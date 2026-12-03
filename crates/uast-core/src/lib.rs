@@ -52,7 +52,7 @@ pub use language::{
     MultiwordToken, NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision,
     ProtocolStatus, RelationSubtype, Rule, Script, ScriptCode, ScriptKind, Side, SourceLanguage,
     Spelling, SuffixRule, SyntacticWord, Translation, UPos, UniversalRelation, Valency,
-    WireEncoding, WordOccurrence, WritingSystem, inflect,
+    WireEncoding, WordOccurrence, WritingSystem, inflect, inflect_as,
 };
 pub use line::Line;
 pub use machine::{

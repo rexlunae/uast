@@ -30,7 +30,7 @@ pub use morpheme::Morpheme;
 pub use morpheme_kind::MorphemeKind;
 pub use multiword_token::MultiwordToken;
 pub use relation_subtype::RelationSubtype;
-pub use suffix_rule::{SuffixRule, inflect};
+pub use suffix_rule::{SuffixRule, inflect, inflect_as};
 pub use syntactic_word::SyntacticWord;
 pub use translation::Translation;
 pub use universal_relation::UniversalRelation;

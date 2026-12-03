@@ -411,7 +411,7 @@ impl<'a> Says<'a> {
             };
             let mut bundle = others.clone();
             bundle.push(feature.clone());
-            crate::realizer::select_form(entry, self.lemma, &bundle, self.profile).is_some()
+            crate::realizer::select_form(entry, self.lemma, &bundle, None, self.profile).is_some()
         } else {
             // The profile does not declare this category: only the lexicon can
             // confirm it. A feature the first entry explicitly records --

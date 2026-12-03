@@ -405,17 +405,43 @@ impl<'a> Realizer<'a> {
             // rule is consulted; this is the ordinary path.
             features.clone()
         } else {
-            // No form carries the whole request, so a rule may write only what
-            // the word itself asked for -- never a feature agreement copied from
-            // another word, which is what the rules would otherwise invent a
-            // form for.
+            // No form carries the whole request, so a rule may write what the
+            // word itself asked for, plus an agreement feature a rule for this
+            // word's *class* can write.
+            //
+            // Agreement adds features the tree gave a different word: a
+            // subject's number on its verb or its copula. Such a feature is the
+            // word's when its own class's rules write it -- Spanish's *verde*
+            // lists the singular, and the plural beside a plural noun is the
+            // adjective plural rule's to write, so `Las casas verdes` stays a
+            // plural. It is not the word's otherwise: English's `be` is `Aux`,
+            // the plural rule is a noun's, so a copied number writes no form at
+            // all and the missing one is reported rather than invented as *bes*.
+            // The rules are scoped to the word's class in `select_form` besides.
             features
                 .iter()
-                .filter(|feature| word.features.iter().any(|own| own == *feature))
+                .filter(|feature| {
+                    word.features.iter().any(|own| own == *feature)
+                        // A category a rule for *this word's class* writes is
+                        // one the word can say, whatever value its own paradigm
+                        // happens to list: Spanish's *verde* lists the singular,
+                        // and the plural beside a plural noun is the adjective
+                        // plural rule's to write. A category no such rule writes
+                        // belongs to another word: English's `be` asked for a
+                        // plural has no rule (its class is `Aux`, and the plural
+                        // rule is a noun's), so nothing invents *bes*.
+                        || uast_core::inflect_as(
+                            lemma,
+                            std::slice::from_ref(feature),
+                            Some(word.upos),
+                            &profile.suffixes,
+                        )
+                        .is_some()
+                })
                 .cloned()
                 .collect()
         };
-        if let Some(form) = self.write(lexeme, lemma, &spellable, profile) {
+        if let Some(form) = self.write(lexeme, lemma, &spellable, word.upos, profile) {
             return Ok(form);
         }
         // A feature no inflection of this entry expresses, and that is not one
@@ -463,7 +489,9 @@ impl<'a> Realizer<'a> {
         // lists. Asking with no features at all is not a form of the word.
         let unexpressed = scriptable.len() != features.len()
             && (!scriptable.is_empty() || lexeme.inflections.is_empty());
-        if unexpressed && let Some(form) = self.write(lexeme, lemma, &scriptable, profile) {
+        if unexpressed
+            && let Some(form) = self.write(lexeme, lemma, &scriptable, word.upos, profile)
+        {
             return Ok(form);
         }
         // A paradigm may syncretise a case: German *Mann* is the same word in
@@ -500,7 +528,7 @@ impl<'a> Realizer<'a> {
                 });
         if caseless.len() != features.len()
             && (!marks_case || syncretises)
-            && let Some(form) = self.write(lexeme, lemma, &caseless, profile)
+            && let Some(form) = self.write(lexeme, lemma, &caseless, word.upos, profile)
         {
             return Ok(form);
         }
@@ -511,7 +539,7 @@ impl<'a> Realizer<'a> {
         // which would write the citation form for a form the language has.
         if features.len() != word.features.len()
             && features != word.features
-            && let Some(form) = self.write(lexeme, lemma, &word.features, profile)
+            && let Some(form) = self.write(lexeme, lemma, &word.features, word.upos, profile)
         {
             return Ok(form);
         }
@@ -539,14 +567,20 @@ impl<'a> Realizer<'a> {
     }
 
     /// The lexicon's form for `features`, or the language's own rule for it.
+    ///
+    /// `upos` is the word's part of speech, which decides which of the
+    /// profile's suffix rules may write it: English's noun plural writes a
+    /// noun's plural and not a verb's or a copula's, so `be` asked for a past
+    /// plural is reported missing rather than written *bes*.
     fn write(
         &self,
         lexeme: &uast_core::Lexeme,
         lemma: &str,
         features: &[uast_core::Feature],
+        upos: UPos,
         profile: &LanguageProfile,
     ) -> Option<String> {
-        select_form(lexeme, lemma, features, profile)
+        select_form(lexeme, lemma, features, Some(upos), profile)
     }
 }
 
@@ -559,16 +593,36 @@ impl<'a> Realizer<'a> {
 /// writes. A rule is asked for the features it can write, since a productive
 /// rule states only the features that matter to it: German's plural rule is
 /// `Number=Plur` alone, and a subject also carries `Case=Nom`.
+///
+/// `upos` is the word's part of speech, and a rule writes the word only when it
+/// inflects that class. A profile's rules are not language-wide guesses:
+/// English's plural in `s` is a noun's. `None` for a word whose class is not
+/// known, which leaves every rule free to write it, since nothing says the word
+/// is of a class the rule excludes.
 pub(crate) fn select_form(
     lexeme: &uast_core::Lexeme,
     lemma: &str,
     features: &[uast_core::Feature],
+    upos: Option<UPos>,
     profile: &LanguageProfile,
 ) -> Option<String> {
-    if let Some(form) = lexeme.form(features) {
+    // The lexicon's answer, but only when it *states* every feature asked for.
+    // `Lexeme::form` also answers a request from a form that leaves a feature
+    // unsaid -- a Latin case asked for alone -- and that reading loses the
+    // plural: Spanish's *verde* is listed as feminine singular, so asked for a
+    // feminine plural it came back *verde* beside a plural noun. The rule below
+    // writes *verdes*, so a form that leaves a feature open gives way to a rule
+    // that states one. The looser reading is the last resort, after the rules.
+    let states_all = features.iter().all(|wanted| {
+        lexeme
+            .inflections
+            .iter()
+            .any(|inflection| inflection.features.contains(wanted))
+    });
+    if states_all && let Some(form) = lexeme.form(features) {
         return Some(form.to_string());
     }
-    if let Some((form, _rule)) = uast_core::inflect(lemma, features, &profile.suffixes) {
+    if let Some((form, _rule)) = uast_core::inflect_as(lemma, features, upos, &profile.suffixes) {
         return Some(form);
     }
     // No rule names exactly this bundle, but one may name a part of it: a
@@ -576,8 +630,13 @@ pub(crate) fn select_form(
     // not what the rule writes but is still true of the word. A rule matches
     // only when every feature it writes is carried with the same *values* --
     // a rule for `Number=Plur` does not answer a request for `Number=Sing` --
-    // and its endings match the lemma, as `applies` requires.
+    // and its endings match the lemma, as `applies` requires. The word's class
+    // is asked of the rule first, for the same reason: a part answered by the
+    // wrong class's rule is still the wrong word.
     for rule in &profile.suffixes {
+        if !rule.inflects(upos) {
+            continue;
+        }
         let features_match = !rule.features.is_empty()
             && rule
                 .features
@@ -591,6 +650,14 @@ pub(crate) fn select_form(
         if features_match && endings_match {
             return Some(rule.form(lemma));
         }
+    }
+    // No rule writes it either, so a form that leaves a feature open still
+    // serves the word: Spanish's *me* is a clitic with no case of its own,
+    // asked for the dative its relation gives it. Only a word whose paradigm
+    // says nothing about the feature is written this way, and never in place of
+    // a rule -- that is the plural's case above.
+    if let Some(form) = lexeme.form(features) {
+        return Some(form.to_string());
     }
     None
 }
@@ -706,12 +773,22 @@ mod tests {
             upos: Some(uast_core::UPos::Noun),
             ..lexeme("en", "flower", &[])
         };
-        assert!(select_form(&noun, "flower", &features(&["Number=Sing"]), &profile).is_none());
+        assert!(
+            select_form(
+                &noun,
+                "flower",
+                &features(&["Number=Sing"]),
+                noun.upos,
+                &profile
+            )
+            .is_none()
+        );
         assert!(
             select_form(
                 &noun,
                 "flower",
                 &features(&["Number=Sing", "Tense=Past"]),
+                noun.upos,
                 &profile
             )
             .is_none()
@@ -720,7 +797,16 @@ mod tests {
             upos: Some(uast_core::UPos::Verb),
             ..noun.clone()
         };
-        assert!(select_form(&verb, "flower", &features(&["Number=Sing"]), &profile).is_none());
+        assert!(
+            select_form(
+                &verb,
+                "flower",
+                &features(&["Number=Sing"]),
+                verb.upos,
+                &profile
+            )
+            .is_none()
+        );
         let spanish = Lexeme {
             language: "es".parse().expect("a language tag"),
             ..noun
@@ -730,6 +816,7 @@ mod tests {
                 &spanish,
                 "flower",
                 &features(&["Number=Sing"]),
+                spanish.upos,
                 &LanguageProfile::spanish(),
             )
             .is_none()
@@ -743,6 +830,7 @@ mod tests {
                 &exceptional,
                 "flower",
                 &features(&["Number=Sing"]),
+                exceptional.upos,
                 &profile
             )
             .is_none()

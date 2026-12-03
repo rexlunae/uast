@@ -1,4 +1,6 @@
-use uast_core::{Agreement, Feature, Linearization, Rule, Side, SuffixRule, UniversalRelation};
+use uast_core::{
+    Agreement, Feature, Linearization, Rule, Side, SuffixRule, UPos, UniversalRelation,
+};
 
 use crate::{
     CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Predicate, Spacing,
@@ -164,12 +166,41 @@ impl LanguageProfile {
                 (UniversalRelation::Nsubj, uast_core::UPos::Verb),
                 (UniversalRelation::Nsubj, uast_core::UPos::Aux),
             ]),
+            // English's plural is a noun's and its third person singular a
+            // verb's. The two are spelled alike and inflect different words:
+            // written language-wide, the plural rule answered a verb asked for
+            // a plural and a copula came out *bes*.
             suffixes: vec![
-                SuffixRule::replacing(&["Number=Plur"], &["fe"], "ves"),
-                SuffixRule::replacing(&["Number=Plur"], &["y"], "ies"),
-                SuffixRule::new(&["Number=Plur"], &["s", "x", "z", "ch", "sh"], "es"),
-                SuffixRule::new(&["Number=Plur"], &[], "s"),
-                SuffixRule::new(&["Number=Sing", "Person=3", "Tense=Pres"], &[], "s"),
+                SuffixRule::replacing_within(&[UPos::Noun], &["Number=Plur"], &["fe"], "ves"),
+                SuffixRule::replacing_within(&[UPos::Noun], &["Number=Plur"], &["y"], "ies"),
+                SuffixRule::of(
+                    &[UPos::Noun],
+                    &["Number=Plur"],
+                    &["s", "x", "z", "ch", "sh"],
+                    "es",
+                ),
+                // A sibilant *-es* plural, which a name takes as readily as a
+                // common noun: *Jones*, *the Joneses*. It is stated for names
+                // as well as nouns and placed before the plain `-s` rule, or a
+                // surname would be written *Joness*.
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Propn],
+                    &["Number=Plur"],
+                    &["s", "x", "z", "ch", "sh"],
+                    "es",
+                ),
+                // A proper name takes the same regular plural as any other
+                // noun -- *Smith*, *the Smiths* -- and a treebank that has seen
+                // a name only in the singular still needs to write its plural.
+                // The stem-changing rules above stay common-noun only: a name
+                // ending in *y* is *Kennedys*, not *Kennedies*.
+                SuffixRule::of(&[UPos::Noun, UPos::Propn], &["Number=Plur"], &[], "s"),
+                SuffixRule::of(
+                    &[UPos::Verb],
+                    &["Number=Sing", "Person=3", "Tense=Pres"],
+                    &[],
+                    "s",
+                ),
             ],
             fusions: Vec::new(),
             relatives: vec![
@@ -222,23 +253,54 @@ impl LanguageProfile {
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
             .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Adj)]),
+            // Spanish's plural is the noun's and the adjective's: *casa* is
+            // *casas* and the *verde* agreeing with it is *verdes*, one rule
+            // writing both. The gender is named by the plural too, because a
+            // noun and its adjective agree in it.
             suffixes: vec![
-                SuffixRule::new(
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Adj],
                     &["Gender=Fem", "Number=Plur"],
                     &["a", "e", "i", "o", "u"],
                     "s",
                 ),
-                SuffixRule::new(&["Gender=Fem", "Number=Plur"], &[], "es"),
-                SuffixRule::new(
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Adj],
+                    &["Gender=Fem", "Number=Plur"],
+                    &[],
+                    "es",
+                ),
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Adj],
                     &["Gender=Masc", "Number=Plur"],
                     &["a", "e", "i", "o", "u"],
                     "s",
                 ),
-                SuffixRule::new(&["Gender=Masc", "Number=Plur"], &[], "es"),
-                SuffixRule::new(&["Number=Plur"], &["a", "e", "i", "o", "u"], "s"),
-                SuffixRule::new(&["Number=Plur"], &[], "es"),
-                SuffixRule::replacing(&["Gender=Fem", "Number=Plur"], &["z"], "ces"),
-                SuffixRule::replacing(&["Number=Plur"], &["z"], "ces"),
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Adj],
+                    &["Gender=Masc", "Number=Plur"],
+                    &[],
+                    "es",
+                ),
+                SuffixRule::of(
+                    &[UPos::Noun, UPos::Adj],
+                    &["Number=Plur"],
+                    &["a", "e", "i", "o", "u"],
+                    "s",
+                ),
+                SuffixRule::of(&[UPos::Noun, UPos::Adj], &["Number=Plur"], &[], "es"),
+                SuffixRule::replacing_within(
+                    &[UPos::Noun, UPos::Adj],
+                    &["Gender=Fem", "Number=Plur"],
+                    &["z"],
+                    "ces",
+                ),
+                SuffixRule::replacing_within(
+                    &[UPos::Noun, UPos::Adj],
+                    &["Number=Plur"],
+                    &["z"],
+                    "ces",
+                ),
             ],
             fusions: vec![
                 Fusion::new(&["de", "el"], "del"),
@@ -282,9 +344,16 @@ impl LanguageProfile {
                 &["Gender", "Number", "Case"],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             ),
+            // German's plural in `e` / `er` is the noun's and the adjective's:
+            // *Haus* is *Häuser* and *rot* is *Rote* before one.
             suffixes: vec![
-                SuffixRule::new(&["Number=Plur"], &[], "e"),
-                SuffixRule::replacing(&["Number=Plur"], &["er"], "er"),
+                SuffixRule::of(&[UPos::Noun, UPos::Adj], &["Number=Plur"], &[], "e"),
+                SuffixRule::replacing_within(
+                    &[UPos::Noun, UPos::Adj],
+                    &["Number=Plur"],
+                    &["er"],
+                    "er",
+                ),
             ],
             fusions: Vec::new(),
             relatives: vec![],

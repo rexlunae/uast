@@ -268,6 +268,64 @@ fn a_past_copula_the_seed_lacks_is_reported_not_invented() {
 }
 
 #[test]
+fn a_noun_plural_rule_does_not_write_a_verb() {
+    // The rules are a profile's, and before they named a part of speech any
+    // rule whose features matched answered any word. English's noun plural
+    // rule answers `Number=Plur` alone, so a *verb* inheriting its subject's
+    // number was written with it: `The dogs wags`, and a copula `be` asked for
+    // a plural took the same path to *bes*, a word English does not have. A
+    // rule writes only the classes it names, so the verb has no plural and the
+    // missing form is reported.
+    let mut catalog = Catalog::seed_english();
+    catalog.lexicon.push(Lexeme {
+        headword: "wag".to_string(),
+        language: english(),
+        upos: Some(UPos::Verb),
+        // No forms: the rules are all this word would have.
+        inflections: Vec::new(),
+        ..Lexeme::default()
+    });
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tThe\tthe\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tdogs\tdog\tNOUN\t_\tNumber=Plur\t3\tnsubj\t_\t_\n\
+         3\twag\twag\tVERB\t_\tNumber=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written =
+        Realizer::new(&catalog).realize(&analysis, &english(), &LanguageProfile::english());
+    match written {
+        Ok(realized) => assert!(
+            !realized.text.contains("wags") && !realized.text.contains("bes"),
+            "a noun rule wrote a verb: {:?}",
+            realized.text
+        ),
+        Err(error) => assert!(
+            error.to_string().contains("wag"),
+            "the verb's missing plural is named: {error}"
+        ),
+    }
+}
+
+#[test]
+fn an_adjective_inherits_the_plural_its_noun_carries() {
+    // `Las casas verdes`: the noun `casa` is plural, and the adjective agreeing
+    // with it takes that number. Scoping the rules by class must not stop this
+    // -- the Spanish plural rule is a noun's *and* an adjective's, because the
+    // two agree -- and *verde* beside a plural noun is the wrong word.
+    let spanish = "es".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLas\tel\tDET\t_\tGender=Fem|Number=Plur\t2\tdet\t_\t_\n\
+         2\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n\
+         3\tverdes\tverde\tADJ\t_\tGender=Fem\t2\tamod\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_spanish())
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("written");
+    assert_eq!(realized.text, "Las casas verdes");
+}
+
+#[test]
 fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
     // Spanish's `ser` is `es`/`son` and carries no gender, though the language
     // inflects adjectives and determiners for it. Copying a subject's gender
@@ -285,4 +343,60 @@ fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
         .realize(&analysis, &spanish, &LanguageProfile::spanish())
         .expect("written");
     assert_eq!(realized.text, "La casa es grande");
+}
+
+#[test]
+fn a_proper_name_takes_the_regular_plural() {
+    // A treebank that has seen a name only in the singular still has to write
+    // its plural: the Smiths. The stem-changing noun rules stay common-noun
+    // only, so a name ending in y is Kennedys and not Kennedies.
+    let smith = Lexeme {
+        headword: "Smith".to_string(),
+        language: english(),
+        upos: Some(UPos::Propn),
+        inflections: vec![uast_core::Inflection {
+            form: "Smith".to_string(),
+            features: vec!["Number=Sing".parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let kennedy = Lexeme {
+        headword: "Kennedy".to_string(),
+        language: english(),
+        upos: Some(UPos::Propn),
+        inflections: vec![uast_core::Inflection {
+            form: "Kennedy".to_string(),
+            features: vec!["Number=Sing".parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let jones = Lexeme {
+        headword: "Jones".to_string(),
+        language: english(),
+        upos: Some(UPos::Propn),
+        inflections: vec![uast_core::Inflection {
+            form: "Jones".to_string(),
+            features: vec!["Number=Sing".parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![smith, kennedy, jones],
+    };
+    let plural = |lemma: &str, form: &str| {
+        let block = format!("1\t{form}\t{lemma}\tPROPN\t_\tNumber=Plur\t0\troot\t_\t_\n");
+        let analysis = DependencyAnalysis::from_conllu(&block).expect("an analysis");
+        Realizer::new(&catalog)
+            .realize(&analysis, &english(), &LanguageProfile::english())
+            .expect("written")
+            .text
+    };
+    assert_eq!(plural("Smith", "Smiths"), "Smiths");
+    assert_eq!(plural("Kennedy", "Kennedys"), "Kennedys");
+    // A sibilant name takes `-es`, as a sibilant noun does.
+    assert_eq!(plural("Jones", "Joneses"), "Joneses");
 }
