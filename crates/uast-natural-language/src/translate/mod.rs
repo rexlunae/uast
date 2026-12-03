@@ -148,8 +148,12 @@ impl Translator {
             .filter(|(_, (s, t, phrase))| {
                 s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
             })
-            .max_by_key(|(index, (_, t, phrase))| {
-                (frequent(lexicon, t, &phrase.to), std::cmp::Reverse(*index))
+            .max_by_key(|(index, (_, _table_tag, phrase))| {
+                // Scored under the tag actually asked for, not the phrase's own:
+                // a generic `en` entry serving an `en-GB` request must be judged
+                // by how often British English writes the word, or a regional
+                // count never enters and the rarer word can still win on order.
+                (frequent(lexicon, to, &phrase.to), std::cmp::Reverse(*index))
             })
             .map(|(_, entry)| entry)
     }
@@ -684,5 +688,43 @@ mod choose_tests {
             casa_in(&[], &[counted("house", 99)]).as_deref(),
             Some("casa")
         );
+    }
+    #[test]
+    fn a_regional_request_scores_the_generic_entry_under_its_own_tag() {
+        // `casa` has a generic `en` entry and a British one. Asked for
+        // `en-GB`, the generic entry is still a candidate -- a generic phrase
+        // serves any English -- but it must be scored by how often British
+        // English writes it, or the regional count never enters and the rarer
+        // word wins on declaration order.
+        let lexicon = [
+            Lexeme {
+                headword: "premises".to_string(),
+                language: tag("en"),
+                frequency: 2,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "house".to_string(),
+                language: tag("en-GB"),
+                frequency: 400,
+                ..Lexeme::default()
+            },
+        ];
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon: lexicon.to_vec(),
+        };
+        let translator = Translator::new()
+            .with_lexicon(&catalog)
+            .in_profile(&tag("es"), crate::LanguageProfile::spanish())
+            .in_profile(&tag("en-GB"), crate::LanguageProfile::english())
+            .say(&tag("es"), &tag("en"), "casa", "premises")
+            .say(&tag("es"), &tag("en"), "casa", "house");
+        let source = DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+            .expect("an analysis");
+        let analysis = translator
+            .translate(&source, &tag("es"), &tag("en-GB"))
+            .expect("a translation");
+        assert_eq!(analysis.words[0].lemma.as_deref(), Some("house"));
     }
 }
