@@ -43,6 +43,22 @@ pub struct Lexeme {
     /// entries, and never guessed from a single sentence.
     #[serde(default)]
     pub valency: Valency,
+    /// How often the word was seen: a count of observed occurrences, not a
+    /// probability, so it is an integer and the entry keeps its `Eq`.
+    ///
+    /// It exists because a word that *fits* a definition is not necessarily the
+    /// word a speaker would use. `casa` is a house, and so is `premises`; a
+    /// translator that knows only that both fit reaches for whichever it finds
+    /// first, and an obscure word "merely fits" while being wrong for the
+    /// sentence. A count of how often each was seen is evidence of which one
+    /// people actually write, and nothing more.
+    ///
+    /// `0` means *no evidence*, not *impossible*: a word nobody has counted yet
+    /// is not a word nobody says, so an entry with no count is still a word the
+    /// translator may choose. `#[serde(default)]` keeps a lexicon written before
+    /// counts existed loadable -- every one of its entries is simply uncounted.
+    #[serde(default)]
+    pub frequency: u64,
     pub spellings: Vec<Spelling>,
     pub inflections: Vec<Inflection>,
 }
@@ -58,6 +74,7 @@ impl Default for Lexeme {
             language: LanguageTag::undetermined(),
             upos: None,
             valency: Valency::Unknown,
+            frequency: 0,
             spellings: Vec::new(),
             inflections: Vec::new(),
         }
@@ -206,6 +223,7 @@ mod tests {
         assert_eq!(entry.language.as_str(), "und");
         assert_eq!(entry.upos, None);
         assert_eq!(entry.valency, super::Valency::Unknown);
+        assert_eq!(entry.frequency, 0, "an uncounted word claims nothing");
         assert!(entry.inflections.is_empty());
     }
 
