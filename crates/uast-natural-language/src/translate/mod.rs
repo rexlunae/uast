@@ -137,6 +137,7 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
         lemma: &str,
+        features: &[uast_core::Feature],
         lexicon: &[uast_core::Lexeme],
     ) -> Option<&'a (LanguageTag, LanguageTag, Phrase)> {
         // `max_by_key` keeps the *last* of equal keys, which would let a later
@@ -149,11 +150,36 @@ impl Translator {
                 s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
             })
             .max_by_key(|(index, (_, _table_tag, phrase))| {
-                // Scored under the tag actually asked for, not the phrase's own:
-                // a generic `en` entry serving an `en-GB` request must be judged
-                // by how often British English writes the word, or a regional
-                // count never enters and the rarer word can still win on order.
-                (frequent(lexicon, to, &phrase.to), std::cmp::Reverse(*index))
+                // A mapping that cannot express what the source word asks for is
+                // no use however common it is: `saw` needs a past form, and a
+                // frequent lemma with only a present one ends the translation
+                // even when another mapping has the form. So writability comes
+                // first, and frequency ranks only among the candidates that
+                // could actually be written.
+                //
+                // The frequency is read under the tag actually asked for, not
+                // the phrase's own: a generic `en` entry serving an `en-GB`
+                // request must be judged by how often British English writes the
+                // word, or a regional count never enters and order decides.
+                let writes_it = self.profile(to).is_none_or(|profile| {
+                    let says = Says {
+                        lexicon,
+                        profile,
+                        language: to,
+                        lemma: &phrase.to,
+                        upos: phrase.upos,
+                    };
+                    // Every feature the source word carries must survive. A
+                    // mapping that drops one -- a past tense it has no form for
+                    // -- would write the wrong word, so it is not a candidate
+                    // while another mapping can say it.
+                    features.is_empty() || says.writeable(features).len() == features.len()
+                });
+                (
+                    writes_it,
+                    frequent(lexicon, to, &phrase.to),
+                    std::cmp::Reverse(*index),
+                )
             })
             .map(|(_, entry)| entry)
     }
@@ -256,7 +282,7 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let entry = self.choose(from, to, &lemma, lexicon);
+            let entry = self.choose(from, to, &lemma, &out.words[at].features.clone(), lexicon);
             if let Some((_, _, phrase)) = entry {
                 if let Some(upos) = phrase.upos {
                     out.words[at].upos = upos;

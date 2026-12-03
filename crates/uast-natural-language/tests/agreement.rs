@@ -660,3 +660,47 @@ fn a_five_feature_verb_still_keeps_what_one_form_needs() {
         .expect("written");
     assert_eq!(realized.text, "The man sees");
 }
+
+#[test]
+fn a_frequent_mapping_that_cannot_say_the_morpheme_yields_to_one_that_can() {
+    // Two mappings for one source lemma: the common one has only a present
+    // form, the rare one has the past the source needs. Ranking by frequency
+    // alone picks the common one and the translation fails; a mapping that
+    // cannot express what the source word says is no use however common it is.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let verb = |word: &str, form: &str, tense: &str, frequency: u64| Lexeme {
+        headword: word.to_string(),
+        language: english.clone(),
+        upos: Some(UPos::Verb),
+        frequency,
+        inflections: vec![uast_core::Inflection {
+            form: form.to_string(),
+            features: vec![tense.parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let mut catalog = Catalog::seed_german();
+    catalog
+        .lexicon
+        .push(verb("erblicken", "erblickte", "Tense=Past", 1));
+    catalog
+        .lexicon
+        .push(verb("sehen", "see", "Tense=Pres", 400));
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "erblicken")
+        .say(&german, &english, "sehen", "sehen");
+    let source =
+        DependencyAnalysis::from_conllu("1\tsah\tsehen\tVERB\t_\tTense=Past\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let translated = translator
+        .translate(&source, &german, &english)
+        .expect("a translation");
+    assert_eq!(translated.words[0].lemma.as_deref(), Some("erblicken"));
+}
