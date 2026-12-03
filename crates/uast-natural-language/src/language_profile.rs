@@ -155,7 +155,15 @@ impl LanguageProfile {
             agreement: Agreement::new(
                 &["Number"],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
-            ),
+            )
+            // An English verb agrees with its subject in number: *the dog is*,
+            // *the dogs are*. Without this the verb keeps whatever number the
+            // lexicon's default form carries, and a plural subject reads with a
+            // singular verb.
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
             suffixes: vec![
                 SuffixRule::replacing(&["Number=Plur"], &["fe"], "ves"),
                 SuffixRule::replacing(&["Number=Plur"], &["y"], "ies"),
