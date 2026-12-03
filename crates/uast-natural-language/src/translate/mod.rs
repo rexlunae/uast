@@ -507,10 +507,14 @@ impl<'a> Says<'a> {
             if kept.is_empty() {
                 return kept;
             }
-            if let Some(entry) = entry
-                && crate::realizer::select_form(entry, self.lemma, &kept, self.upos, self.profile)
-                    .is_some()
-            {
+            // A form must *state* what is kept, not merely be spellable. The
+            // realizer will write `actors` from the noun plural rule, and that
+            // rule states number alone -- so crediting the feminine gender
+            // recorded on a different singular form (`actress`) claims the
+            // translation says something it does not. The writer may still use
+            // the partial rule to spell the word; what it may not do is make the
+            // hop report a feature as carried.
+            if entry.is_some() && self.spellable_forms(&kept) > 0 {
                 return kept;
             }
             // Nothing writes the set, so give up one feature -- but the one
@@ -537,6 +541,25 @@ impl<'a> Says<'a> {
                     };
                     without(*right_index)
                         .cmp(&without(*left_index))
+                        // Equal coverage: give up the feature whose *value* the
+                        // target has fewest forms for. English lists `actress`
+                        // for the feminine singular, so feminine has a form while
+                        // the plural is written by rule; keeping the gender would
+                        // write a singular for a plural source, which is worse
+                        // than losing the gender.
+                        // Equal coverage: give up the feature the target can
+                        // state *only* as a listed form, keeping the one a rule
+                        // writes. English lists `actress` -- feminine, and
+                        // singular -- so keeping the gender for a plural source
+                        // asks for a form that says singular; the plural rule
+                        // applies to the class and says the plural the source
+                        // needs.
+                        // `min_by` chooses the element to *drop*, so the one
+                        // compared lower is the one given up.
+                        .then_with(|| {
+                            self.stated_only_as_a_form(right)
+                                .cmp(&self.stated_only_as_a_form(left))
+                        })
                         .then_with(|| right.name.cmp(&left.name))
                 })
                 .map(|(index, _)| index);
@@ -549,21 +572,44 @@ impl<'a> Says<'a> {
         }
     }
 
-    /// How many of this word's own forms write the whole of `bundle`, which is
-    /// how much of the target's grammar survives a given subset.
+    /// Whether something states the whole of `bundle`: one listed inflection, or
+    /// one suffix rule whose features are exactly this set.
+    ///
+    /// A listed form states what it lists. A rule states exactly the features it
+    /// names -- English's third person singular names number, person and tense
+    /// together, and its noun plural names number alone -- so a rule answers a
+    /// request only when the sets agree. That is what stops a partial rule from
+    /// crediting a feature it does not write: `actors` is spelled by the plural
+    /// rule, which says nothing about the gender recorded on `actress`.
     fn spellable_forms(&self, bundle: &[uast_core::Feature]) -> usize {
         let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
             return 0;
         };
-        if entry.inflections.iter().any(|inflection| {
+        let listed = entry.inflections.iter().any(|inflection| {
             bundle
                 .iter()
                 .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
-        }) {
-            1
+        });
+        let rule = self
+            .profile
+            .suffixes
+            .iter()
+            .any(|rule| rule.inflects(self.upos) && rule.applies(self.lemma, bundle));
+        if listed || rule {
+            // Everything asked for survives, so the score is the size of the set:
+            // keeping two features beats keeping one, whichever way it is stated.
+            bundle.len()
         } else {
             0
         }
+    }
+
+    /// Whether `feature` is stated only by a listed form, never by a rule.
+    fn stated_only_as_a_form(&self, feature: &uast_core::Feature) -> bool {
+        let by_rule = self.profile.suffixes.iter().any(|rule| {
+            rule.inflects(self.upos) && rule.applies(self.lemma, std::slice::from_ref(feature))
+        });
+        !by_rule
     }
 
     /// How many forms of this word carry `feature`.

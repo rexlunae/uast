@@ -530,3 +530,58 @@ fn the_feature_given_up_is_the_one_the_target_cannot_say() {
     assert!(kept.contains(&"Tense=Pres".to_string()), "{:?}", kept);
     assert!(!kept.iter().any(|f| f.starts_with("Person")), "{:?}", kept);
 }
+
+#[test]
+fn a_feature_credited_to_the_hop_must_be_stated_by_the_form_written() {
+    // English lists `actress` -- feminine, and singular -- and writes the plural
+    // of `actor` by rule, which states number alone. A feminine plural source
+    // therefore cannot keep its gender: keeping it would select `actress` for a
+    // plural, and the rule that writes `actors` says nothing about gender. The
+    // plural is what crosses, and the gender is what is lost.
+    use uast_natural_language::Translator;
+
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let actor = Lexeme {
+        headword: "actor".to_string(),
+        language: english.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![
+            uast_core::Inflection {
+                form: "actor".to_string(),
+                features: vec!["Number=Sing".parse().expect("a UD feature")],
+                dialect: None,
+            },
+            uast_core::Inflection {
+                form: "actress".to_string(),
+                features: vec![
+                    "Number=Sing".parse().expect("a UD feature"),
+                    "Gender=Fem".parse().expect("a UD feature"),
+                ],
+                dialect: None,
+            },
+        ],
+        ..Lexeme::default()
+    };
+    let mut catalog = Catalog::seed_spanish();
+    catalog.lexicon.push(actor);
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&spanish, LanguageProfile::spanish())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&spanish, &english, "actriz", "actor");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tactrices\tactriz\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translated = translator
+        .translate(&source, &spanish, &english)
+        .expect("a translation");
+    let kept: Vec<String> = translated.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(kept.contains(&"Number=Plur".to_string()), "{:?}", kept);
+    assert!(!kept.iter().any(|f| f.starts_with("Gender")), "{:?}", kept);
+}
