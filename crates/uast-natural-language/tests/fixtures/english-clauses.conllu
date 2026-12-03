@@ -1,0 +1,112 @@
+# sent_id = simple-intransitive
+# text = The dog barked
+# note = One clause, one phrase: subject and intransitive verb.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	3	nsubj	_	_
+3	barked	bark	VERB	_	Tense=Past	0	root	_	_
+
+# sent_id = transitive-object
+# text = The dog chased the cat
+# note = A direct object introduces a second noun phrase.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	3	nsubj	_	_
+3	chased	chase	VERB	_	Tense=Past	0	root	_	_
+4	the	the	DET	_	_	5	det	_	_
+5	cat	cat	NOUN	_	Number=Sing	3	obj	_	_
+
+# sent_id = adjective-in-subject
+# text = The tall man laughed
+# note = An adjective makes a sub-phrase inside the subject NP.
+1	The	the	DET	_	_	3	det	_	_
+2	tall	tall	ADJ	_	Degree=Pos	3	amod	_	_
+3	man	man	NOUN	_	Number=Sing	4	nsubj	_	_
+4	laughed	laugh	VERB	_	Tense=Past	0	root	_	_
+
+# sent_id = prepositional-phrase
+# text = The dog slept in the garden
+# note = A PP is a phrase of its own, attached as an oblique.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	4	nsubj	_	_
+3	slept	sleep	VERB	_	Tense=Past	0	root	_	_
+4	in	in	ADP	_	_	6	case	_	_
+5	the	the	DET	_	_	6	det	_	_
+6	garden	garden	NOUN	_	Number=Sing	3	obl	_	_
+
+# sent_id = adverb-modifier
+# text = The dog barked loudly
+# note = An adverb is an AdvP, a one-word phrase.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	4	nsubj	_	_
+3	barked	bark	VERB	_	Tense=Past	0	root	_	_
+4	loudly	loudly	ADV	_	_	3	advmod	_	_
+
+# sent_id = relative-clause
+# text = The dog that barked ran
+# note = A relative clause sits inside the subject NP, so a clause is nested in a phrase.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	5	nsubj	_	_
+3	that	that	PRON	_	PronType=Rel	5	nsubj	_	_
+4	barked	bark	VERB	_	Tense=Past	2	acl:relcl	_	_
+5	ran	run	VERB	_	Tense=Past	0	root	_	_
+
+# sent_id = coordinate-clauses
+# text = The dog ran and then slept
+# note = A conjunction joins a second clause, which is a clause, not a phrase.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	3	nsubj	_	_
+3	ran	run	VERB	_	Tense=Past	0	root	_	_
+4	and	and	CCONJ	_	_	6	cc	_	_
+5	then	then	ADV	_	_	6	advmod	_	_
+6	slept	sleep	VERB	_	Tense=Past	3	conj	_	_
+
+# sent_id = adverbial-clause
+# text = She left when the bell rang
+# note = A marked subordinate clause is an advcl, a clause child of the main clause.
+1	She	she	PRON	_	PronType=Prs	2	nsubj	_	_
+2	left	leave	VERB	_	Tense=Past	0	root	_	_
+3	when	when	SCONJ	_	_	6	mark	_	_
+4	the	the	DET	_	_	5	det	_	_
+5	bell	bell	NOUN	_	Number=Sing	6	nsubj	_	_
+6	rang	ring	VERB	_	Tense=Past	2	advcl	_	_
+
+# sent_id = copular-nominal
+# text = The dog is tired
+# note = A copula makes the predicate a nominal; the noun is the root.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	4	nsubj	_	_
+3	is	be	AUX	_	Tense=Pres	4	cop	_	_
+4	tired	tired	ADJ	_	Degree=Pos	0	root	_	_
+
+# sent_id = coordinate-noun-phrases
+# text = The dog saw the cat and the bird
+# note = Coordination inside a phrase: two NPs joined under one obj.
+1	The	the	DET	_	_	2	det	_	_
+2	dog	dog	NOUN	_	Number=Sing	3	nsubj	_	_
+3	saw	see	VERB	_	Tense=Past	0	root	_	_
+4	the	the	DET	_	_	5	det	_	_
+5	cat	cat	NOUN	_	Number=Sing	3	obj	_	_
+6	and	and	CCONJ	_	_	8	cc	_	_
+7	the	the	DET	_	_	8	det	_	_
+8	bird	bird	NOUN	_	Number=Sing	5	conj	_	_
+
+# sent_id = pp-inside-object
+# text = She read the letter from her
+# note = A PP attaches inside the object NP, giving a phrase inside a phrase.
+1	She	she	PRON	_	PronType=Prs	2	nsubj	_	_
+2	read	read	VERB	_	Tense=Past	0	root	_	_
+3	the	the	DET	_	_	4	det	_	_
+4	letter	letter	NOUN	_	Number=Sing	2	obj	_	_
+5	from	from	ADP	_	_	6	case	_	_
+6	her	she	PRON	_	PronType=Prs	4	nmod	_	_
+
+# sent_id = two-clauses-one-adverb
+# text = He quickly ran and she slowly walked
+# note = Two clauses, each with its own adverb: the phrase spans must not cross the clause boundary.
+1	He	he	PRON	_	PronType=Prs	3	nsubj	_	_
+2	quickly	quickly	ADV	_	_	3	advmod	_	_
+3	ran	run	VERB	_	Tense=Past	0	root	_	_
+4	and	and	CCONJ	_	_	6	cc	_	_
+5	she	she	PRON	_	PronType=Prs	6	nsubj	_	_
+6	slowly	slowly	ADV	_	_	7	advmod	_	_
+7	walked	walk	VERB	_	Tense=Past	3	conj	_	_
+
