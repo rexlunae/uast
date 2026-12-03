@@ -492,7 +492,7 @@ struct Says<'a> {
 struct Candidate {
     features: Vec<uast_core::Feature>,
     /// Features kept, then features a rule writes, then sorted names.
-    rank: (usize, usize, Vec<uast_core::FeatureName>),
+    rank: (usize, usize, NegatedNames),
 }
 
 impl<'a> Says<'a> {
@@ -564,7 +564,10 @@ impl<'a> Says<'a> {
                     .iter()
                     .filter(|feature| self.written_by_a_rule(feature))
                     .count(),
-                sorted_names(&candidate),
+                // Negated so that maximising the tuple prefers the *earlier*
+                // names: `max` on the vector itself would prefer the later ones,
+                // which is the reverse of the order this ranking states.
+                NegatedNames(sorted_names(&candidate)),
             );
             if best.as_ref().is_none_or(|seen| rank > seen.rank) {
                 best = Some(Candidate {
@@ -675,6 +678,27 @@ pub(crate) fn lexicon_entry<'a>(
 /// every uncounted candidate ties with every other.
 pub(crate) fn frequent(lexicon: &[uast_core::Lexeme], language: &LanguageTag, lemma: &str) -> u64 {
     lexicon_entry(lexicon, language, lemma).map_or(0, |entry| entry.frequency)
+}
+
+/// A name list ordered so that a greater value means an *earlier* name.
+///
+/// The candidate ranking maximises its tuple, and comparing plain vectors would
+/// make the alphabetically later names win -- the reverse of the documented
+/// order. Wrapping the vector and reversing the comparison keeps `max` meaning
+/// "prefer the earlier names" without a second comparison at every call site.
+#[derive(Debug, PartialEq, Eq)]
+struct NegatedNames(Vec<uast_core::FeatureName>);
+
+impl Ord for NegatedNames {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other.0.cmp(&self.0)
+    }
+}
+
+impl PartialOrd for NegatedNames {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// The names of `features`, sorted, so a comparison never depends on the order

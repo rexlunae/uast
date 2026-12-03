@@ -836,11 +836,14 @@ fn two_features_on_incompatible_forms_keep_the_nearest_and_say_what_lost() {
         first, second,
         "the features kept must not depend on annotation order"
     );
-    // Whichever survives, the word keeps something it can write rather than
-    // falling back to a form that says neither.
-    assert!(
-        !shown(&mood_first).is_empty(),
-        "the nearest features are kept: {:?}",
+    // The tie is broken by feature name, earlier first: `Mood` sorts before
+    // `Tense`, so `Mood` is the one kept. Pinning it matters -- asserting only
+    // that the answer is *consistent* would pass whichever comparison the code
+    // happened to use, including the reversed one.
+    assert_eq!(
+        shown(&mood_first),
+        vec!["Mood=Ind".to_string()],
+        "the earlier name wins the tie: {:?}",
         shown(&mood_first)
     );
 }
