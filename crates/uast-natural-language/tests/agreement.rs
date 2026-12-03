@@ -400,3 +400,97 @@ fn a_proper_name_takes_the_regular_plural() {
     // A sibilant name takes `-es`, as a sibilant noun does.
     assert_eq!(plural("Jones", "Joneses"), "Joneses");
 }
+
+#[test]
+fn a_combined_case_covering_two_requests_does_not_panic() {
+    // German writes one nominative and accusative plural, recorded as
+    // Case=Acc,Nom. A word can then carry both the combined case and one of its
+    // values at once, so two requests are covered by one listed feature.
+    // Ranking forms by the difference underflowed here and panicked.
+    let haus = Lexeme {
+        headword: "Haus".to_string(),
+        language: "de".parse().expect("a tag"),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Number=Plur".parse().expect("a UD feature"),
+                "Case=Acc,Nom".parse().expect("a UD feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let requested: Vec<uast_core::Feature> = ["Number=Plur", "Case=Acc,Nom", "Case=Nom"]
+        .iter()
+        .map(|feature| feature.parse().expect("a UD feature"))
+        .collect();
+    assert_eq!(haus.form(&requested), Some("Häuser"));
+}
+
+#[test]
+fn a_recorded_irregular_plural_is_not_replaced_by_a_regular_one() {
+    // German writes one nominative and accusative plural, recorded as
+    // Case=Acc,Nom. A request for the nominative is answered by that form; a
+    // regular rule would say Hause, which is not the plural of Haus.
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let haus = Lexeme {
+        headword: "Haus".to_string(),
+        language: german.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Number=Plur".parse().expect("a UD feature"),
+                "Case=Acc,Nom".parse().expect("a UD feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![haus],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tHäuser\tHaus\tNOUN\t_\tNumber=Plur|Case=Nom\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &german, &LanguageProfile::german())
+        .expect("written");
+    assert_eq!(realized.text, "Häuser");
+}
+
+#[test]
+fn a_verb_keeps_the_features_one_form_needs_together() {
+    // English writes its third-person present as one form carrying number,
+    // person and tense at once. Asking about them one at a time found no single
+    // form for any of them, so a German sieht crossed as the bare headword and
+    // the sentence read "The man see". The features that cross are the largest
+    // set the target can still spell together.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_english();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_german().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "see")
+        .say(&german, &english, "Mann", "man")
+        .say(&german, &english, "der", "the");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tMann\tMann\tNOUN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         3\tsieht\tsehen\tVERB\t_\tMood=Ind|Number=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = translator
+        .realize(&catalog, &source, &german, &english)
+        .expect("written");
+    assert_eq!(realized.text, "The man sees");
+}

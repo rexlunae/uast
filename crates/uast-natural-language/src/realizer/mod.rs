@@ -613,11 +613,16 @@ pub(crate) fn select_form(
     // feminine plural it came back *verde* beside a plural noun. The rule below
     // writes *verdes*, so a form that leaves a feature open gives way to a rule
     // that states one. The looser reading is the last resort, after the rules.
+    // A form *states* a feature when it covers the value asked for, which is not
+    // the same as listing that exact value: German writes one nominative and
+    // accusative plural `Häuser`, recorded as `Case=Acc,Nom`, and a request for
+    // the nominative is answered by it. Asking for the exact spelling skipped
+    // that recorded form and let a rule replace it with the regular *Hause*.
     let states_all = features.iter().all(|wanted| {
         lexeme
             .inflections
             .iter()
-            .any(|inflection| inflection.features.contains(wanted))
+            .any(|inflection| inflection.features.iter().any(|own| own.covers(wanted)))
     });
     if states_all && let Some(form) = lexeme.form(features) {
         return Some(form.to_string());
