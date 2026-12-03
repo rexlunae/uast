@@ -1981,7 +1981,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uast-asm"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1990,11 +1990,11 @@ dependencies = [
 
 [[package]]
 name = "uast-build"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "uast-cad"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "uast-chumsky"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chumsky",
  "serde",
@@ -2013,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "uast-contents"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "regex-syntax",
  "serde",
@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "uast-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "icu_casemap",
  "icu_properties",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "uast-cxx"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "uast-deps"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "serde",
@@ -2077,7 +2077,7 @@ dependencies = [
 
 [[package]]
 name = "uast-disk"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "miniz_oxide",
  "serde",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "uast-eval"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "corosensei",
  "hashbrown 0.15.5",
@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "uast-geo"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "uast-gguf"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "uast-gn"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde_json",
  "sha2",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "uast-grammar"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde_json",
  "uast-asm",
@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "uast-javascript"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2182,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "uast-json"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
@@ -2190,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "uast-machine"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "capstone",
  "dxbc",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "uast-math"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "proptest",
  "serde",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "uast-mesh"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "miniz_oxide",
  "serde",
@@ -2243,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "uast-model"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "uast-natural-language"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "icu_segmenter",
  "serde",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "uast-net"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
@@ -2272,7 +2272,7 @@ dependencies = [
 
 [[package]]
 name = "uast-object"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "object",
  "serde",
@@ -2284,7 +2284,7 @@ dependencies = [
 
 [[package]]
 name = "uast-pickle"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "stacker",
@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "uast-preprocessor"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "tree-sitter",
  "uast-core",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "uast-python"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fancy-regex",
  "libc",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "uast-rendered-tests"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "uast-core",
  "uast-eval",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "uast-rust"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "syn 3.0.6",
@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "uast-rustgen"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fearless_simd",
  "serde",
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "uast-safetensors"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2391,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "uast-semantic"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2403,7 +2403,7 @@ dependencies = [
 
 [[package]]
 name = "uast-text"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
@@ -2411,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "uast-tokenizer"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "uast-treesitter"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "uast-typescript"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "uast-xml"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "uast-core",
