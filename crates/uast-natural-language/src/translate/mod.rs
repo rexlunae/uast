@@ -586,15 +586,12 @@ impl<'a> Says<'a> {
             let better = match &best {
                 Some((best_key, best_set)) => {
                     key > *best_key
+                        // Compared as *sorted* names: an unsorted comparison
+                        // depends on the bundle's own order, so writing the same
+                        // features in another order could choose a different
+                        // form for the same word.
                         || (key == *best_key
-                            && candidate
-                                .iter()
-                                .map(|feature| feature.name.clone())
-                                .collect::<Vec<_>>()
-                                < best_set
-                                    .iter()
-                                    .map(|feature| feature.name.clone())
-                                    .collect::<Vec<_>>())
+                            && sorted_names(&candidate) < sorted_names(best_set))
                 }
                 None => true,
             };
@@ -697,6 +694,17 @@ pub(crate) fn lexicon_entry<'a>(
 /// every uncounted candidate ties with every other.
 pub(crate) fn frequent(lexicon: &[uast_core::Lexeme], language: &LanguageTag, lemma: &str) -> u64 {
     lexicon_entry(lexicon, language, lemma).map_or(0, |entry| entry.frequency)
+}
+
+/// The names of `features`, sorted, so a comparison never depends on the order
+/// the annotation happened to list them in.
+fn sorted_names(features: &[uast_core::Feature]) -> Vec<uast_core::FeatureName> {
+    let mut names: Vec<uast_core::FeatureName> = features
+        .iter()
+        .map(|feature| feature.name.clone())
+        .collect();
+    names.sort();
+    names
 }
 
 #[cfg(test)]

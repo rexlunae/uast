@@ -704,3 +704,40 @@ fn a_frequent_mapping_that_cannot_say_the_morpheme_yields_to_one_that_can() {
         .expect("a translation");
     assert_eq!(translated.words[0].lemma.as_deref(), Some("erblicken"));
 }
+
+#[test]
+fn annotation_order_does_not_change_the_form_written() {
+    // Two feature subsets can score equally. Comparing their names in the order
+    // the annotation listed them would make the same word translate differently
+    // when its features were written in another order -- so the comparison is on
+    // sorted names.
+    use uast_natural_language::Translator;
+
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_spanish();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_english().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&spanish, LanguageProfile::spanish())
+        .in_profile(&english, LanguageProfile::english());
+    let realize = |features: &str| {
+        let block = format!("1\tcasa\tcasa\tNOUN\t_\t{features}\t0\troot\t_\t_\n");
+        let source = DependencyAnalysis::from_conllu(&block).expect("an analysis");
+        translator
+            .translate(&source, &spanish, &english)
+            .expect("a translation")
+            .words[0]
+            .features
+            .iter()
+            .map(|feature| feature.to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut first = realize("Gender=Fem|Number=Plur");
+    let mut second = realize("Number=Plur|Gender=Fem");
+    first.sort();
+    second.sort();
+    assert_eq!(first, second);
+}
