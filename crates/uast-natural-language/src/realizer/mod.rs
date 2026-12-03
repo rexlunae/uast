@@ -258,17 +258,24 @@ impl<'a> Realizer<'a> {
                         if features.iter().any(|own| own.name == feature.name) {
                             continue;
                         }
-                        // Only a category this copula has a form for: a
-                        // feature the lexicon inflects the word for and has
-                        // no form carrying would turn *is* into a plural it
-                        // cannot write, and the tree never asked this word
-                        // for it.
+                        // Only a category *this copula's own paradigm* marks.
+                        //
+                        // A language-wide list is not evidence about one word.
+                        // English inflects verbs for number and Spanish for
+                        // gender, but a given copula may have neither: the
+                        // English seed lists `be` as `is`/`are` and nothing in
+                        // the past, and Spanish's `ser` is `es`/`son` with no
+                        // gender at all. Copying a category the paradigm does
+                        // not mark asked the word for a form it has no way to
+                        // make -- and where a suffix rule could be pressed into
+                        // service, it invented one (`bes` for *were*), or fell
+                        // back to the bare headword (`ser` for *es*).
                         let carries = lexeme.inflections.iter().any(|inflection| {
                             inflection
                                 .features
                                 .iter()
                                 .any(|own| own.name == feature.name)
-                        }) || profile.inflects.contains(&feature.name);
+                        });
                         if carries {
                             features.push(feature);
                         }
@@ -366,7 +373,49 @@ impl<'a> Realizer<'a> {
         {
             return Ok(inflection.form.clone());
         }
-        if let Some(form) = self.write(lexeme, lemma, &features, profile) {
+        // A suffix rule may write only what the word itself asked for, plus an
+        // agreement feature this paradigm actually lists a form for. Agreement
+        // adds features the tree gave a *different* word -- a subject's number
+        // on its verb, a subject's gender on its copula -- and the rules are
+        // language-wide: English's noun plural rule answers `Number=Plur`
+        // alone, so letting it see copied agreement wrote `be` as *bes* for
+        // *were*. A feature some listed inflection carries is one this word can
+        // say and a rule may combine with the rest; one no inflection carries is
+        // not this word's to invent.
+        // A paradigm with forms of its own may only have them written with the
+        // features it actually lists: `be` lists `are` with a number *and* a
+        // present tense, so a past request matches no form, and English's noun
+        // plural rule must not answer it with *bes*. A paradigm with no forms at
+        // all has nothing to check against -- German's `rot` is written by rule
+        // and the rule supplies only the number -- so there the rule is asked
+        // for the part it writes.
+        // The question is asked of the whole request, not one feature at a time.
+        // Asking per feature lets `Number` pass on the strength of `are` while
+        // the `Tense=Past` beside it has no form at all, and the two together
+        // then reach the noun plural rule as `bes`.
+        let spellable: Vec<uast_core::Feature> = if lexeme.inflections.is_empty() {
+            // No forms to check against: the rules are all this word has.
+            features.clone()
+        } else if lexeme.inflections.iter().any(|inflection| {
+            features
+                .iter()
+                .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+        }) {
+            // A form carries the whole request, so the lexicon answers it and no
+            // rule is consulted; this is the ordinary path.
+            features.clone()
+        } else {
+            // No form carries the whole request, so a rule may write only what
+            // the word itself asked for -- never a feature agreement copied from
+            // another word, which is what the rules would otherwise invent a
+            // form for.
+            features
+                .iter()
+                .filter(|feature| word.features.iter().any(|own| own == *feature))
+                .cloned()
+                .collect()
+        };
+        if let Some(form) = self.write(lexeme, lemma, &spellable, profile) {
             return Ok(form);
         }
         // A feature no inflection of this entry expresses, and that is not one

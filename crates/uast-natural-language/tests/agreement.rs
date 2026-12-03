@@ -237,3 +237,52 @@ fn an_infinitive_after_a_modal_takes_no_number() {
         ),
     }
 }
+
+#[test]
+fn a_past_copula_the_seed_lacks_is_reported_not_invented() {
+    // `The dogs were white`: the seed lists `be` as `is`/`are` and nothing in
+    // the past. Copula agreement adds `Number=Plur` from the subject, and
+    // English's noun plural rule answers that alone -- so the realizer once
+    // wrote *bes*, a word that does not exist. A rule may write only what the
+    // word itself asked for; the missing past form is reported instead.
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tThe\tthe\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tdogs\tdog\tNOUN\t_\tNumber=Plur\t4\tnsubj\t_\t_\n\
+         3\twere\tbe\tAUX\t_\tTense=Past\t4\tcop\t_\t_\n\
+         4\twhite\twhite\tADJ\t_\tNumber=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written =
+        Realizer::new(&seed()).realize(&analysis, &english(), &LanguageProfile::english());
+    match written {
+        Ok(realized) => assert!(
+            !realized.text.to_lowercase().contains("bes"),
+            "a word that does not exist was invented: {:?}",
+            realized.text
+        ),
+        Err(error) => assert!(
+            error.to_string().contains("be"),
+            "the missing past form is named: {error}"
+        ),
+    }
+}
+
+#[test]
+fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
+    // Spanish's `ser` is `es`/`son` and carries no gender, though the language
+    // inflects adjectives and determiners for it. Copying a subject's gender
+    // asked the copula for a form it has no way to make, and it fell back to
+    // the bare headword: `La casa ser grande`.
+    let spanish = "es".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLa\tel\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tcasa\tcasa\tNOUN\t_\tGender=Fem|Number=Sing\t4\tnsubj\t_\t_\n\
+         3\tes\tser\tAUX\t_\t_\t4\tcop\t_\t_\n\
+         4\tgrande\tgrande\tADJ\t_\tGender=Fem|Number=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_spanish())
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("written");
+    assert_eq!(realized.text, "La casa es grande");
+}
