@@ -246,14 +246,13 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let carried = out.words[at].features.clone();
             let says = Says {
                 lexicon,
                 profile: target,
                 language: to,
                 lemma: &target_lemma,
-                carried: &carried,
             };
+            let carried = out.words[at].features.clone();
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
             for feature in &carried {
@@ -377,48 +376,53 @@ struct Says<'a> {
     language: &'a LanguageTag,
     /// The target lemma for this word, after phrase-table substitution.
     lemma: &'a str,
-    /// The full original feature set the word carries into the hop.
-    carried: &'a [uast_core::Feature],
 }
 
 impl<'a> Says<'a> {
-    /// Whether the target can say `feature` for this word alongside the rest
-    /// of the bundle.
+    /// Whether the target can say `feature` for this word.
+    ///
+    /// A translation is not the loss of information so much as the substitution
+    /// of what the target encodes. Spanish verbs mark person and number on
+    /// every finite form and carry no separate `Mood` feature; Arabic marks
+    /// aspect where English marks tense; Japanese marks none of these on the
+    /// verb. Demanding that every feature cross together would refuse to write
+    /// the commonest sentence in the target language.
+    ///
+    /// So each feature is judged on its own and dropped alone when the target
+    /// has no way to say it. Judging them together is what once cost a verb its
+    /// `Person` because it had an unwritable `Mood` beside it, and a verb
+    /// without its person is the wrong person -- `vengo` for `comes` -- not a
+    /// verb missing a detail.
     fn feature(&self, feature: &uast_core::Feature) -> bool {
         let declared = |name: &uast_core::FeatureName| {
             self.profile.agreement.marked.contains(name)
                 || self.profile.case.iter().any(|(_, f)| &f.name == name)
                 || self.profile.inflects.contains(name)
         };
-        // The other features this word carries: the bundle this feature must
-        // coexist with. Evaluated against the full original carried set so
-        // that the result does not depend on the order features are examined.
-        let others: Vec<uast_core::Feature> = self
-            .carried
-            .iter()
-            .filter(|f| f.name != feature.name)
-            .cloned()
-            .collect();
-        if declared(&feature.name) {
-            // The profile says this category exists in the language. If we
-            // have no lexicon entry for this word, we cannot prove it cannot
-            // be expressed -- allow crossing. If there is an entry, ask the
-            // realizer's own form selection: a feature crosses when the
-            // target can write a form that carries it beside all the others,
-            // which is the form the realizer will write it with.
-            let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
-                return true;
-            };
-            let mut bundle = others.clone();
-            bundle.push(feature.clone());
-            crate::realizer::select_form(entry, self.lemma, &bundle, None, self.profile).is_some()
-        } else {
-            // The profile does not declare this category: only the lexicon can
-            // confirm it. A feature the first entry explicitly records --
-            // coexisting with the rest of the bundle in one inflection -- is
-            // the one form the writer will select from.
-            lexicon_records(self.lexicon, self.language, self.lemma, feature, &others)
+        // A category the grammar does not have cannot be said at all: Japanese
+        // marks no gender on any word, so a Spanish noun loses it on the way in
+        // however its lexicon looks.
+        if !declared(&feature.name) {
+            // The profile says nothing about this category, so only the lexicon
+            // can confirm it: a feature the word's own entry records is one the
+            // writer can select.
+            return lexicon_records(self.lexicon, self.language, self.lemma, feature, &[]);
         }
+        // The profile has the category. With no entry for this word nothing can
+        // be ruled out; with one, ask the realizer's own selection whether some
+        // form carries this feature.
+        let Some(_) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
+            return true;
+        };
+        crate::realizer::select_form(
+            lexicon_entry(self.lexicon, self.language, self.lemma)
+                .expect("an entry was just found"),
+            self.lemma,
+            std::slice::from_ref(feature),
+            None,
+            self.profile,
+        )
+        .is_some()
     }
 }
 
