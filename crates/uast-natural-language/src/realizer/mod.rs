@@ -219,9 +219,24 @@ impl<'a> Realizer<'a> {
         }
         // Agreement that runs against the tree: a predicate takes the features
         // of its subject, which hangs from it and not the other way round.
-        for feature in profile.agreement.of_dependents(at, analysis) {
-            if !features.iter().any(|own| own.name == feature.name) {
-                features.push(feature);
+        //
+        // Only a finite form agrees. A verb's subject decides the number of a
+        // finite verb -- *the dogs are*, *the dog is* -- and of nothing else: an
+        // infinitive after a modal has no number to agree in, and giving it one
+        // made `Dogs can sit` agree itself into `Dogs can sits`, where the
+        // plural then licensed a noun's plural suffix on a verb.
+        let finite = !word.features.iter().any(|feature| {
+            feature.name.as_str() == "VerbForm"
+                && feature
+                    .values
+                    .iter()
+                    .any(|value| matches!(value.as_str(), "Inf" | "Ger" | "Part"))
+        });
+        if finite {
+            for feature in profile.agreement.of_dependents(at, analysis) {
+                if !features.iter().any(|own| own.name == feature.name) {
+                    features.push(feature);
+                }
             }
         }
 
@@ -267,6 +282,14 @@ impl<'a> Realizer<'a> {
 
         // Prefer a recorded, compatible unmarked agreement form over a
         // productive suffix. Explicit word features still require full proof.
+        //
+        // What this may *not* do is answer with a form that states something the
+        // tree never said. Agreement adds a feature the word's own paradigm may
+        // have no form for -- an English verb whose subject is plural, where the
+        // lexicon lists one form -- and a form that also names a category the
+        // tree left open is not that word written differently, it is a
+        // different statement: `sit` became `sat` here, because `sat` carries a
+        // tense nobody asked for and `sit` carries none.
         if features != word.features
             && lexeme.form(&features).is_none()
             && word
@@ -291,6 +314,15 @@ impl<'a> Realizer<'a> {
                                 || profile.agreement.marked.contains(&wanted.name),
                                 |listed| listed.covers(wanted),
                             )
+                    })
+                })
+                // A form may add a category only where the tree already said
+                // which value it wants, or where the value is the unmarked one
+                // the language writes when nothing is asked.
+                .filter(|inflection| {
+                    inflection.features.iter().all(|listed| {
+                        word.features.iter().any(|own| own.name == listed.name)
+                            || profile.agreement.marked.contains(&listed.name)
                     })
                 })
                 .min_by_key(|inflection| inflection.features.len())

@@ -105,3 +105,65 @@ fn the_profile_names_the_subject_as_a_source_of_agreement() {
         "the category must be marked before a source of it matters"
     );
 }
+
+/// The seed's English catalogue, which lists `sit` as a headword and `sat` as
+/// its only inflection.
+fn seed() -> Catalog {
+    Catalog::seed_english()
+}
+
+#[test]
+fn agreement_does_not_rewrite_a_present_verb_as_a_past_one() {
+    // `sit` is a headword with no features, and `sat` is the only form the seed
+    // lists. Copying the subject's number used to make `sat` look compatible,
+    // because its missing number counted as agreement and nothing asked for a
+    // tense -- so a present-tense clause came back in the past tense with no
+    // error at all.
+    let profile = LanguageProfile::english();
+    let catalog = seed();
+    let chunker = uast_natural_language::Chunker::new(&catalog, &profile);
+    let analysis = chunker
+        .analyse("The cat and the dog sit.", &english())
+        .expect("a readable clause");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &english(), &profile)
+        .expect("written");
+    assert!(
+        realized.text.to_lowercase().contains("sit"),
+        "the tense the tree left open must not be filled in: {:?}",
+        realized.text
+    );
+    assert!(
+        !realized.text.to_lowercase().contains("sat"),
+        "the present must not be written as the past: {:?}",
+        realized.text
+    );
+}
+
+#[test]
+fn an_infinitive_after_a_modal_takes_no_number() {
+    // `The dog sit` read as an infinitive: the verb heads the clause and the
+    // it, so agreement reached it and made it plural. The plural then licensed
+    // English's noun plural suffix, and a verb was written as a noun: *Dogs can
+    // sits*. A non-finite form has no number to agree in, so the missing
+    // infinitive is reported instead.
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tThe\tthe\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tdog\tdog\tNOUN\t_\tNumber=Plur\t3\tnsubj\t_\t_\n\
+         3\tsit\tsit\tVERB\t_\tVerbForm=Inf\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let written =
+        Realizer::new(&seed()).realize(&analysis, &english(), &LanguageProfile::english());
+    match written {
+        Ok(realized) => assert!(
+            !realized.text.to_lowercase().contains("sits"),
+            "a plural suffix must not be written on a verb: {:?}",
+            realized.text
+        ),
+        Err(error) => assert!(
+            error.to_string().contains("VerbForm=Inf"),
+            "the missing infinitive is named: {error}"
+        ),
+    }
+}
