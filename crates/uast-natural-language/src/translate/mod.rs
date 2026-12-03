@@ -107,6 +107,82 @@ impl Translator {
             .find(|(tag, _)| tag.is_compatible_with(language))
             .map(|(_, profile)| profile)
     }
+
+    /// The phrase this translator says `lemma` is, hopping `from` into `to`.
+    ///
+    /// **A word that fits a definition is not necessarily the word a speaker
+    /// would use.** Spanish `casa` is a house, and English `premises` is a
+    /// building that a house can be described as -- the definition admits both,
+    /// and only usage separates them. A phrase table filled in by a model is
+    /// full of such entries, and reading the table in order hands back whichever
+    /// was written first: the obscure word, because it was as good a fit as the
+    /// common one. So when several entries say the same source lemma, the one
+    /// whose **target** lemma the target lexicon has seen most often wins. The
+    /// count is evidence of what the target actually writes; picking on it is
+    /// how the translator reaches for the common word instead of the merely
+    /// admissible one.
+    ///
+    /// The frequency is the entry's own count of occurrences, not a
+    /// probability. An unseen word counts `0`, which is *no evidence* and not
+    /// *impossible*: it still beats having nothing to say, so a single entry is
+    /// chosen however rare it is, and a candidate nobody counted ties with every
+    /// other uncounted candidate.
+    ///
+    /// Ties break by the table's own order -- the earlier entry wins -- so the
+    /// same table and the same lexicon always give the same translation, and two
+    /// words the lexicon cannot separate are chosen as they were before
+    /// frequencies were looked at.
+    fn choose<'a>(
+        &'a self,
+        from: &LanguageTag,
+        to: &LanguageTag,
+        lemma: &str,
+        features: &[uast_core::Feature],
+        lexicon: &[uast_core::Lexeme],
+    ) -> Option<&'a (LanguageTag, LanguageTag, Phrase)> {
+        // `max_by_key` keeps the *last* of equal keys, which would let a later
+        // entry win a tie; asking for the maximum over a reversed index keeps
+        // the first instead, without a second pass.
+        self.phrases
+            .iter()
+            .enumerate()
+            .filter(|(_, (s, t, phrase))| {
+                s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
+            })
+            .max_by_key(|(index, (_, _table_tag, phrase))| {
+                // A mapping that cannot express what the source word asks for is
+                // no use however common it is: `saw` needs a past form, and a
+                // frequent lemma with only a present one ends the translation
+                // even when another mapping has the form. So writability comes
+                // first, and frequency ranks only among the candidates that
+                // could actually be written.
+                //
+                // The frequency is read under the tag actually asked for, not
+                // the phrase's own: a generic `en` entry serving an `en-GB`
+                // request must be judged by how often British English writes the
+                // word, or a regional count never enters and order decides.
+                let writes_it = self.profile(to).is_none_or(|profile| {
+                    let says = Says {
+                        lexicon,
+                        profile,
+                        language: to,
+                        lemma: &phrase.to,
+                        upos: phrase.upos,
+                    };
+                    // Every feature the source word carries must survive. A
+                    // mapping that drops one -- a past tense it has no form for
+                    // -- would write the wrong word, so it is not a candidate
+                    // while another mapping can say it.
+                    features.is_empty() || says.writeable(features).len() == features.len()
+                });
+                (
+                    writes_it,
+                    frequent(lexicon, to, &phrase.to),
+                    std::cmp::Reverse(*index),
+                )
+            })
+            .map(|(_, entry)| entry)
+    }
 }
 
 impl Default for Translator {
@@ -206,9 +282,7 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let entry = self.phrases.iter().find(|(s, t, phrase)| {
-                s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
-            });
+            let entry = self.choose(from, to, &lemma, &out.words[at].features.clone(), lexicon);
             if let Some((_, _, phrase)) = entry {
                 if let Some(upos) = phrase.upos {
                     out.words[at].upos = upos;
@@ -246,14 +320,15 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let carried = out.words[at].features.clone();
             let says = Says {
                 lexicon,
                 profile: target,
                 language: to,
                 lemma: &target_lemma,
-                carried: &carried,
+                upos: out.words[at].upos.into(),
             };
+            let carried = out.words[at].features.clone();
+            let writeable = says.writeable(&carried);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
             for feature in &carried {
@@ -261,17 +336,22 @@ impl Translator {
                 // no inflection writes it: `PronType=Rel` picks where a
                 // relative pronoun stands, and dropping it puts `which` after
                 // the verb it heads. It is structure, not spelling.
-                if says.feature(feature) || order_uses(target, feature) {
+                // Compared by *value*, not by name: `Case=Nom` and
+                // `Case=Acc,Nom` are different requests, and keeping one must
+                // not restore the other. The hop once copied back every carried
+                // feature whose name survived, so a rejected combined case came
+                // back beside the explicit nominative it had been narrowed to.
+                if writeable.contains(feature) || order_uses(target, feature) {
                     kept.push(feature.clone());
                 } else {
                     lost.push(feature.name.clone());
                 }
             }
-            let names: Vec<uast_core::FeatureName> =
-                kept.iter().map(|feature| feature.name.clone()).collect();
-            out.words[at]
-                .features
-                .retain(|feature| names.contains(&feature.name));
+            // The narrowed set *is* the result. Retaining the original features
+            // whose names survived would put back every value sharing a kept
+            // name -- the combined `Case=Acc,Nom` beside the `Case=Nom` it was
+            // narrowed to.
+            out.words[at].features = kept.clone();
             // One loss per feature per hop, counting the words that carried it.
             lost.sort();
             lost.dedup();
@@ -358,68 +438,205 @@ impl Translator {
     }
 }
 
-/// Whether the target language can say a given feature for a given word.
+/// Whether the target language can say what a source word says, and how much of
+/// it.
 ///
-/// Two sources tell a hop whether a feature crosses. The profile says which
-/// categories the language has at all -- German has Number and Case, Japanese
-/// has neither -- and the lexicon and suffix rules say which *forms* exist.
-/// A feature is crossable only when both agree: the category must be in the
-/// grammar, and the target must have a form that carries it beside the other
-/// features the word holds.
+/// A translation substitutes what the target encodes rather than copying what
+/// the source wrote: Spanish verbs mark person and number on every finite form
+/// and carry no separate `Mood`; Arabic marks aspect where English marks tense;
+/// Japanese marks none of these on the verb. So the question is never "does
+/// everything cross" but "what is the nearest the target comes".
 ///
-/// Each feature is evaluated against the full original bundle carried by the
-/// word, not against an accumulating subset, so the answer does not depend on
-/// input order. Two features that are supported separately but not together are
-/// both lost, not one kept by virtue of arriving first.
+/// Three facts decide the answer, and nothing else does:
+///
+/// 1. **The grammar must have the category.** Japanese marks no gender on any
+///    word, so a Spanish noun loses it on the way in however its lexicon looks.
+/// 2. **The word must have a form stating it.** Arabic may mark gender
+///    somewhere and still have no feminine form for this particular word.
+/// 3. **One form must state what crosses, together.** The writer picks a single
+///    form, so the features that survive must be stated by one listed inflection
+///    or by one suffix rule whose feature set is exactly the request. English's
+///    third person singular states number, person and tense together; its noun
+///    plural states number alone.
+///
+/// # The model
+///
+/// A word carries a handful of features, so every subset of them is a candidate.
+/// Each candidate is asked whether some form states it, and the candidates that
+/// pass are ranked by one total order -- defined once, here, so that no later
+/// caller can reintroduce an order-dependence:
+///
+/// 1. **More features kept.** Keeping two beats keeping one.
+/// 2. **More features a rule writes rather than a listed form.** A suffix rule
+///    applies to the word's whole class; keeping a listed-only `Gender=Fem` for a
+///    plural source would select the singular `actress` where the plural rule
+///    writes the plural the source needs.
+/// 3. **Sorted feature names, ascending.** Never the annotation's order: a word
+///    written `Gender=Fem|Number=Plur` and one written `Number=Plur|Gender=Fem`
+///    say the same thing and must translate the same way.
+///
+/// If no candidate is stated, nothing crosses and the word is written as the
+/// lexicon lists it.
 struct Says<'a> {
     lexicon: &'a [uast_core::Lexeme],
     profile: &'a LanguageProfile,
     language: &'a LanguageTag,
     /// The target lemma for this word, after phrase-table substitution.
     lemma: &'a str,
-    /// The full original feature set the word carries into the hop.
-    carried: &'a [uast_core::Feature],
+    /// The word's class, which decides which suffix rules may write it.
+    upos: Option<uast_core::UPos>,
+}
+
+/// A candidate set of features, with the rank it was given.
+#[derive(Debug)]
+struct Candidate {
+    features: Vec<uast_core::Feature>,
+    /// Features kept, then features a rule writes, then sorted names.
+    rank: (usize, usize, NegatedNames),
 }
 
 impl<'a> Says<'a> {
-    /// Whether the target can say `feature` for this word alongside the rest
-    /// of the bundle.
-    fn feature(&self, feature: &uast_core::Feature) -> bool {
-        let declared = |name: &uast_core::FeatureName| {
-            self.profile.agreement.marked.contains(name)
-                || self.profile.case.iter().any(|(_, f)| &f.name == name)
-                || self.profile.inflects.contains(name)
-        };
-        // The other features this word carries: the bundle this feature must
-        // coexist with. Evaluated against the full original carried set so
-        // that the result does not depend on the order features are examined.
-        let others: Vec<uast_core::Feature> = self
-            .carried
-            .iter()
-            .filter(|f| f.name != feature.name)
-            .cloned()
+    /// The features of `bundle` that cross, as the best candidate the target can
+    /// state.
+    ///
+    /// A category the grammar does not name is still crossable when the word's
+    /// own lexicon records a form carrying it -- Swahili marks number by noun
+    /// class, lists no inflection at all, and still has treebank plurals -- so
+    /// the lexicon is asked before a category is ruled out. A word with no entry
+    /// can have nothing ruled out: the writer falls back on the headword.
+    fn writeable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
+        // A word the lexicon does not list has no form to check against, so only
+        // the grammar decides: whatever it names is kept, and the writer falls
+        // back on the headword for the rest. A language that names nothing --
+        // Japanese marks no gender and no number on any word -- keeps nothing.
+        let entry = lexicon_entry(self.lexicon, self.language, self.lemma);
+        // One request per category. A word can carry both `Case=Acc,Nom` and
+        // `Case=Nom` -- the combined case from an annotation, the explicit one
+        // from the subject relation -- and keeping both asks the writer for two
+        // different cases at once. The narrower value is what the tree asked
+        // for, so it is the one considered.
+        let narrowed = narrow(bundle);
+        let present: Vec<uast_core::Feature> = narrowed
+            .into_iter()
+            .filter(|feature| self.grammar_has(feature))
             .collect();
-        if declared(&feature.name) {
-            // The profile says this category exists in the language. If we
-            // have no lexicon entry for this word, we cannot prove it cannot
-            // be expressed -- allow crossing. If there is an entry, ask the
-            // realizer's own form selection: a feature crosses when the
-            // target can write a form that carries it beside all the others,
-            // which is the form the realizer will write it with.
-            let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
-                return true;
-            };
-            let mut bundle = others.clone();
-            bundle.push(feature.clone());
-            crate::realizer::select_form(entry, self.lemma, &bundle, None, self.profile).is_some()
-        } else {
-            // The profile does not declare this category: only the lexicon can
-            // confirm it. A feature the first entry explicitly records --
-            // coexisting with the rest of the bundle in one inflection -- is
-            // the one form the writer will select from.
-            lexicon_records(self.lexicon, self.language, self.lemma, feature, &others)
+        if present.is_empty() {
+            return Vec::new();
+        }
+        if entry.is_none() {
+            return present;
+        }
+        self.best(&present)
+            .map_or_else(Vec::new, |candidate| candidate.features)
+    }
+
+    /// Whether the grammar has this category, or the word's own paradigm states
+    /// it even though the grammar does not name it.
+    fn grammar_has(&self, feature: &uast_core::Feature) -> bool {
+        let declared = self.profile.agreement.marked.contains(&feature.name)
+            || self
+                .profile
+                .case
+                .iter()
+                .any(|(_, f)| f.name == feature.name)
+            || self.profile.inflects.contains(&feature.name);
+        declared || self.forms_stating(feature) > 0
+    }
+
+    /// The best candidate set among the non-empty subsets of `features`, or
+    /// `None` when nothing can be stated.
+    fn best(&self, features: &[uast_core::Feature]) -> Option<Candidate> {
+        let count = 1usize << features.len();
+        let mut best: Option<Candidate> = None;
+        for mask in 1..count {
+            let candidate: Vec<uast_core::Feature> = features
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| mask & (1 << index) != 0)
+                .map(|(_, feature)| feature.clone())
+                .collect();
+            if !self.states(&candidate) {
+                continue;
+            }
+            let rank = (
+                candidate.len(),
+                candidate
+                    .iter()
+                    .filter(|feature| self.written_by_a_rule(feature))
+                    .count(),
+                // Negated so that maximising the tuple prefers the *earlier*
+                // names: `max` on the vector itself would prefer the later ones,
+                // which is the reverse of the order this ranking states.
+                NegatedNames(sorted_names(&candidate)),
+            );
+            if best.as_ref().is_none_or(|seen| rank > seen.rank) {
+                best = Some(Candidate {
+                    features: candidate,
+                    rank,
+                });
+            }
+        }
+        best
+    }
+
+    /// Whether one listed inflection, or one suffix rule whose feature set is
+    /// exactly this, states the whole of `features`.
+    ///
+    /// A listed form states what it lists. A rule states exactly the features it
+    /// names, so a rule answers only when the sets agree -- which is what stops
+    /// a partial rule from crediting a category it never writes: `actors` comes
+    /// from the noun plural rule, which says nothing of the gender recorded on
+    /// `actress`.
+    fn states(&self, features: &[uast_core::Feature]) -> bool {
+        let listed = lexicon_entry(self.lexicon, self.language, self.lemma).is_some_and(|entry| {
+            entry.inflections.iter().any(|inflection| {
+                features
+                    .iter()
+                    .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+            })
+        });
+        listed || self.written_by_a_rule_all(features)
+    }
+
+    /// Whether a suffix rule applicable to this word writes exactly `features`.
+    fn written_by_a_rule_all(&self, features: &[uast_core::Feature]) -> bool {
+        self.profile
+            .suffixes
+            .iter()
+            .any(|rule| rule.inflects(self.upos) && rule.applies(self.lemma, features))
+    }
+
+    /// Whether `feature` on its own is written by a suffix rule rather than
+    /// stated only by a listed form.
+    fn written_by_a_rule(&self, feature: &uast_core::Feature) -> bool {
+        self.written_by_a_rule_all(std::slice::from_ref(feature))
+    }
+
+    /// How many of this word's listed forms state `feature`.
+    fn forms_stating(&self, feature: &uast_core::Feature) -> usize {
+        let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
+            return 0;
+        };
+        entry
+            .inflections
+            .iter()
+            .filter(|inflection| inflection.features.iter().any(|own| own.covers(feature)))
+            .count()
+    }
+}
+
+/// At most one request per category, keeping the narrower value: `Case=Nom`
+/// over `Case=Acc,Nom`.
+fn narrow(bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
+    let mut narrowed: Vec<uast_core::Feature> = Vec::new();
+    for feature in bundle {
+        match narrowed.iter_mut().find(|seen| seen.name == feature.name) {
+            Some(seen) if feature.values.len() < seen.values.len() => *seen = feature.clone(),
+            Some(_) => {}
+            None => narrowed.push(feature.clone()),
         }
     }
+    narrowed
 }
 
 /// Whether one of `profile`'s order rules is conditioned on this very
@@ -451,50 +668,186 @@ pub(crate) fn lexicon_entry<'a>(
         .find(|entry| &entry.language == language && entry.headword == lemma)
 }
 
-/// Whether `lemma`'s first entry in `lexicon` writes a form carrying `feature`
-/// beside every feature in `bundle`.
+/// How often `language`'s lexicon has seen `lemma`: the count its entry carries,
+/// or `0` when the lexicon lists no such word.
 ///
-/// A profile says which forms a language can *make*; a lexicon says which it
-/// *has*, and which it has **together**. A feature crosses only where the target
-/// can write a form carrying it beside everything else the word carries: an
-/// entry that lists a past form and a singular form but no singular past has no
-/// form to write, and keeping the tense alone would hand the realizer a bundle
-/// nothing can spell.
-///
-/// The question is asked of the *first* entry for the headword, because that is
-/// the entry the realizer uses. A form listed in a later entry cannot be
-/// written and credits nothing.
-pub(crate) fn lexicon_records(
-    lexicon: &[uast_core::Lexeme],
-    language: &LanguageTag,
-    lemma: &str,
-    feature: &uast_core::Feature,
-    bundle: &[uast_core::Feature],
-) -> bool {
-    let Some(entry) = lexicon_entry(lexicon, language, lemma) else {
-        return false;
-    };
-    written_by(entry, feature, bundle)
+/// It reads the *first* entry for the headword, for the same reason
+/// [`lexicon_entry`] does: that is the entry the realizer writes from, and a
+/// later one is shadowed. The `0` of an unlisted word is *no evidence*, not
+/// *impossible*: a word nobody counted is still one a translator may choose, and
+/// every uncounted candidate ties with every other.
+pub(crate) fn frequent(lexicon: &[uast_core::Lexeme], language: &LanguageTag, lemma: &str) -> u64 {
+    lexicon_entry(lexicon, language, lemma).map_or(0, |entry| entry.frequency)
 }
 
-fn written_by(
-    entry: &uast_core::Lexeme,
-    feature: &uast_core::Feature,
-    bundle: &[uast_core::Feature],
-) -> bool {
-    entry.inflections.iter().any(|inflection| {
-        inflection
-            .features
-            .iter()
-            .any(|listed| listed.covers(feature))
-            && bundle
-                .iter()
-                .filter(|wanted| wanted.name != feature.name)
-                .all(|wanted| {
-                    inflection
-                        .features
-                        .iter()
-                        .any(|listed| listed.covers(wanted))
-                })
-    })
+/// A name list ordered so that a greater value means an *earlier* name.
+///
+/// The candidate ranking maximises its tuple, and comparing plain vectors would
+/// make the alphabetically later names win -- the reverse of the documented
+/// order. Wrapping the vector and reversing the comparison keeps `max` meaning
+/// "prefer the earlier names" without a second comparison at every call site.
+#[derive(Debug, PartialEq, Eq)]
+struct NegatedNames(Vec<uast_core::FeatureName>);
+
+impl Ord for NegatedNames {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other.0.cmp(&self.0)
+    }
+}
+
+impl PartialOrd for NegatedNames {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The names of `features`, sorted, so a comparison never depends on the order
+/// the annotation happened to list them in.
+fn sorted_names(features: &[uast_core::Feature]) -> Vec<uast_core::FeatureName> {
+    let mut names: Vec<uast_core::FeatureName> = features
+        .iter()
+        .map(|feature| feature.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(test)]
+mod choose_tests {
+    use super::Translator;
+    use uast_core::{DependencyAnalysis, Lexeme, UPos};
+
+    use crate::Catalog;
+
+    fn tag(code: &str) -> uast_core::LanguageTag {
+        code.parse().expect("a language tag")
+    }
+
+    /// An English entry seen `frequency` times, with nothing said about it but
+    /// its headword.
+    fn counted(headword: &str, frequency: u64) -> Lexeme {
+        Lexeme {
+            headword: headword.to_string(),
+            language: tag("en"),
+            upos: Some(UPos::Noun),
+            frequency,
+            ..Lexeme::default()
+        }
+    }
+
+    /// The target lemma `es` word `casa` becomes when the table says it in
+    /// `targets`, in that order, and the English lexicon is `lexicon`.
+    fn casa_in(targets: &[&str], lexicon: &[Lexeme]) -> Option<String> {
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon: lexicon.to_vec(),
+        };
+        let mut translator = Translator::new()
+            .with_lexicon(&catalog)
+            .in_profile(&tag("es"), crate::LanguageProfile::spanish())
+            .in_profile(&tag("en"), crate::LanguageProfile::english());
+
+        for target in targets {
+            translator = translator.say(&tag("es"), &tag("en"), "casa", target);
+        }
+        let source = DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+            .expect("an analysis");
+        let analysis = translator
+            .translate(&source, &tag("es"), &tag("en"))
+            .expect("Spanish into English");
+        analysis.words.first().and_then(|word| word.lemma.clone())
+    }
+
+    #[test]
+    fn the_common_word_is_chosen_over_one_that_merely_fits() {
+        // Both entries say what `casa` is; the lexicon says which one English
+        // writes. Reading the table in order would take `premises`, which is
+        // declared first and is the obscure reading the design exists to
+        // avoid.
+        let chosen = casa_in(
+            &["premises", "house"],
+            &[counted("premises", 2), counted("house", 400)],
+        );
+        assert_eq!(chosen.as_deref(), Some("house"));
+    }
+
+    #[test]
+    fn equal_counts_break_by_the_tables_own_order() {
+        // Neither count separates the candidates, so the table does: the
+        // earlier entry wins, and it wins on every run.
+        let lexicon = [counted("premises", 7), counted("house", 7)];
+        for _ in 0..5 {
+            assert_eq!(
+                casa_in(&["premises", "house"], &lexicon).as_deref(),
+                Some("premises")
+            );
+        }
+        // And the same when neither word was ever counted: `0` is no evidence.
+        let uncounted = [counted("premises", 0), counted("house", 0)];
+        assert_eq!(
+            casa_in(&["premises", "house"], &uncounted).as_deref(),
+            Some("premises")
+        );
+    }
+
+    #[test]
+    fn a_single_candidate_is_unchanged() {
+        // A word nobody counted is still a word: an unseen target is no reason
+        // to leave the source lemma standing.
+        assert_eq!(
+            casa_in(&["house"], &[]).as_deref(),
+            Some("house"),
+            "an unlisted target is still chosen"
+        );
+        assert_eq!(
+            casa_in(&["house"], &[counted("house", 1)]).as_deref(),
+            Some("house")
+        );
+        // With no entry at all the word keeps its own lemma: a word the table
+        // does not know is not a word to invent a meaning for, and a count
+        // elsewhere in the lexicon does not make one up.
+        assert_eq!(
+            casa_in(&[], &[counted("house", 99)]).as_deref(),
+            Some("casa")
+        );
+    }
+
+    #[test]
+    fn a_regional_request_scores_the_generic_entry_under_its_own_tag() {
+        // `casa` has a generic `en` entry and a British one. Asked for `en-GB`
+        // the generic entry is still a candidate -- a generic phrase serves any
+        // English -- but it must be scored by how often British English writes
+        // it, or the regional count never enters and the rarer word wins on
+        // declaration order.
+        let lexicon = [
+            Lexeme {
+                headword: "premises".to_string(),
+                language: tag("en"),
+                frequency: 2,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "house".to_string(),
+                language: tag("en-GB"),
+                frequency: 400,
+                ..Lexeme::default()
+            },
+        ];
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon: lexicon.to_vec(),
+        };
+        let translator = Translator::new()
+            .with_lexicon(&catalog)
+            .in_profile(&tag("es"), crate::LanguageProfile::spanish())
+            .in_profile(&tag("en-GB"), crate::LanguageProfile::english())
+            .say(&tag("es"), &tag("en"), "casa", "premises")
+            .say(&tag("es"), &tag("en"), "casa", "house");
+        let source = DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+            .expect("an analysis");
+        let analysis = translator
+            .translate(&source, &tag("es"), &tag("en-GB"))
+            .expect("a translation");
+        assert_eq!(analysis.words[0].lemma.as_deref(), Some("house"));
+    }
 }

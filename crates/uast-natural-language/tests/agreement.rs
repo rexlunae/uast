@@ -400,3 +400,344 @@ fn a_proper_name_takes_the_regular_plural() {
     // A sibilant name takes `-es`, as a sibilant noun does.
     assert_eq!(plural("Jones", "Joneses"), "Joneses");
 }
+
+#[test]
+fn a_combined_case_covering_two_requests_does_not_panic() {
+    // German writes one nominative and accusative plural, recorded as
+    // Case=Acc,Nom. A word can then carry both the combined case and one of its
+    // values at once, so two requests are covered by one listed feature.
+    // Ranking forms by the difference underflowed here and panicked.
+    let haus = Lexeme {
+        headword: "Haus".to_string(),
+        language: "de".parse().expect("a tag"),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Number=Plur".parse().expect("a UD feature"),
+                "Case=Acc,Nom".parse().expect("a UD feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let requested: Vec<uast_core::Feature> = ["Number=Plur", "Case=Acc,Nom", "Case=Nom"]
+        .iter()
+        .map(|feature| feature.parse().expect("a UD feature"))
+        .collect();
+    assert_eq!(haus.form(&requested), Some("Häuser"));
+}
+
+#[test]
+fn a_recorded_irregular_plural_is_not_replaced_by_a_regular_one() {
+    // German writes one nominative and accusative plural, recorded as
+    // Case=Acc,Nom. A request for the nominative is answered by that form; a
+    // regular rule would say Hause, which is not the plural of Haus.
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let haus = Lexeme {
+        headword: "Haus".to_string(),
+        language: german.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "Häuser".to_string(),
+            features: vec![
+                "Number=Plur".parse().expect("a UD feature"),
+                "Case=Acc,Nom".parse().expect("a UD feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![haus],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tHäuser\tHaus\tNOUN\t_\tNumber=Plur|Case=Nom\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &german, &LanguageProfile::german())
+        .expect("written");
+    assert_eq!(realized.text, "Häuser");
+}
+
+#[test]
+fn a_verb_keeps_the_features_one_form_needs_together() {
+    // English writes its third-person present as one form carrying number,
+    // person and tense at once. Asking about them one at a time found no single
+    // form for any of them, so a German sieht crossed as the bare headword and
+    // the sentence read "The man see". The features that cross are the largest
+    // set the target can still spell together.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_english();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_german().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "see")
+        .say(&german, &english, "Mann", "man")
+        .say(&german, &english, "der", "the");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tMann\tMann\tNOUN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         3\tsieht\tsehen\tVERB\t_\tMood=Ind|Number=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = translator
+        .realize(&catalog, &source, &german, &english)
+        .expect("written");
+    assert_eq!(realized.text, "The man sees");
+}
+
+#[test]
+fn the_feature_given_up_is_the_one_the_target_cannot_say() {
+    // Spanish `dar` writes number, person, mood and tense together for its third
+    // person: `da` is `Number=Sing|Person=3|Mood=Ind|Tense=Pres`. A German
+    // second person has no Spanish form, so one feature must go -- and the one to
+    // go is the person, not the tense the target *can* say. Choosing by "fewest
+    // forms in the paradigm" dropped the tense instead.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let mut catalog = Catalog::seed_german();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_spanish().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&spanish, LanguageProfile::spanish())
+        .say(&german, &spanish, "geben", "dar");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tgibst\tgeben\tVERB\t_\tMood=Ind|Number=Sing|Person=2|Tense=Pres\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translated = translator
+        .translate(&source, &german, &spanish)
+        .expect("a translation");
+    let kept: Vec<String> = translated.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(kept.contains(&"Tense=Pres".to_string()), "{:?}", kept);
+    assert!(!kept.iter().any(|f| f.starts_with("Person")), "{:?}", kept);
+}
+
+#[test]
+fn a_feature_credited_to_the_hop_must_be_stated_by_the_form_written() {
+    // English lists `actress` -- feminine, and singular -- and writes the plural
+    // of `actor` by rule, which states number alone. A feminine plural source
+    // therefore cannot keep its gender: keeping it would select `actress` for a
+    // plural, and the rule that writes `actors` says nothing about gender. The
+    // plural is what crosses, and the gender is what is lost.
+    use uast_natural_language::Translator;
+
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let actor = Lexeme {
+        headword: "actor".to_string(),
+        language: english.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![
+            uast_core::Inflection {
+                form: "actor".to_string(),
+                features: vec!["Number=Sing".parse().expect("a UD feature")],
+                dialect: None,
+            },
+            uast_core::Inflection {
+                form: "actress".to_string(),
+                features: vec![
+                    "Number=Sing".parse().expect("a UD feature"),
+                    "Gender=Fem".parse().expect("a UD feature"),
+                ],
+                dialect: None,
+            },
+        ],
+        ..Lexeme::default()
+    };
+    let mut catalog = Catalog::seed_spanish();
+    catalog.lexicon.push(actor);
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&spanish, LanguageProfile::spanish())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&spanish, &english, "actriz", "actor");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tactrices\tactriz\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translated = translator
+        .translate(&source, &spanish, &english)
+        .expect("a translation");
+    let kept: Vec<String> = translated.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(kept.contains(&"Number=Plur".to_string()), "{:?}", kept);
+    assert!(!kept.iter().any(|f| f.starts_with("Gender")), "{:?}", kept);
+}
+
+#[test]
+fn a_rejected_combined_case_is_not_restored_by_its_name() {
+    // A feature value is not its category. `Case=Nom` and `Case=Acc,Nom` are
+    // different requests, and a hop that kept only the explicit nominative once
+    // copied the combined case back beside it -- because it matched by *name* --
+    // and the realizer then could not use the nominative form recorded for the
+    // word.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let russian: LanguageTag = "ru".parse().expect("a tag");
+    let mut catalog = Catalog::seed_german();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_russian().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&russian, LanguageProfile::russian())
+        .say(&german, &russian, "Haus", "дом");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tHaus\tHaus\tNOUN\t_\tCase=Acc,Nom|Case=Nom|Gender=Neut|Number=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translated = translator
+        .translate(&source, &german, &russian)
+        .expect("a translation");
+    let cases: Vec<String> = translated.words[0]
+        .features
+        .iter()
+        .filter(|feature| feature.name.as_str() == "Case")
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(
+        !cases.iter().any(|case| case == "Case=Acc,Nom"),
+        "the rejected combined case came back: {:?}",
+        cases
+    );
+}
+
+#[test]
+fn a_five_feature_verb_still_keeps_what_one_form_needs() {
+    // A German finite verb can carry `VerbForm=Fin` beside mood, number, person
+    // and tense. English's third person singular rule needs number, person and
+    // tense together, so dropping one feature at a time scores zero at every
+    // step and a greedy search gives up the tense before reaching the mood it
+    // should have dropped -- leaving the verb as its headword. Trying the
+    // largest spellable subset finds the three the rule needs.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_english();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_german().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "see")
+        .say(&german, &english, "Mann", "man")
+        .say(&german, &english, "der", "the");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tMann\tMann\tNOUN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         3\tsieht\tsehen\tVERB\t_\tMood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = translator
+        .realize(&catalog, &source, &german, &english)
+        .expect("written");
+    assert_eq!(realized.text, "The man sees");
+}
+
+#[test]
+fn a_frequent_mapping_that_cannot_say_the_morpheme_yields_to_one_that_can() {
+    // Two mappings for one source lemma: the common one has only a present
+    // form, the rare one has the past the source needs. Ranking by frequency
+    // alone picks the common one and the translation fails; a mapping that
+    // cannot express what the source word says is no use however common it is.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let verb = |word: &str, form: &str, tense: &str, frequency: u64| Lexeme {
+        headword: word.to_string(),
+        language: english.clone(),
+        upos: Some(UPos::Verb),
+        frequency,
+        inflections: vec![uast_core::Inflection {
+            form: form.to_string(),
+            features: vec![tense.parse().expect("a UD feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    };
+    let mut catalog = Catalog::seed_german();
+    catalog
+        .lexicon
+        .push(verb("erblicken", "erblickte", "Tense=Past", 1));
+    catalog
+        .lexicon
+        .push(verb("sehen", "see", "Tense=Pres", 400));
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "erblicken")
+        .say(&german, &english, "sehen", "sehen");
+    let source =
+        DependencyAnalysis::from_conllu("1\tsah\tsehen\tVERB\t_\tTense=Past\t0\troot\t_\t_\n")
+            .expect("an analysis");
+    let translated = translator
+        .translate(&source, &german, &english)
+        .expect("a translation");
+    assert_eq!(translated.words[0].lemma.as_deref(), Some("erblicken"));
+}
+
+#[test]
+fn annotation_order_does_not_change_the_form_written() {
+    // Two feature subsets can score equally. Comparing their names in the order
+    // the annotation listed them would make the same word translate differently
+    // when its features were written in another order -- so the comparison is on
+    // sorted names.
+    use uast_natural_language::Translator;
+
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let english: LanguageTag = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_spanish();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_english().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&spanish, LanguageProfile::spanish())
+        .in_profile(&english, LanguageProfile::english());
+    let realize = |features: &str| {
+        let block = format!("1\tcasa\tcasa\tNOUN\t_\t{features}\t0\troot\t_\t_\n");
+        let source = DependencyAnalysis::from_conllu(&block).expect("an analysis");
+        translator
+            .translate(&source, &spanish, &english)
+            .expect("a translation")
+            .words[0]
+            .features
+            .iter()
+            .map(|feature| feature.to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut first = realize("Gender=Fem|Number=Plur");
+    let mut second = realize("Number=Plur|Gender=Fem");
+    first.sort();
+    second.sort();
+    assert_eq!(first, second);
+}

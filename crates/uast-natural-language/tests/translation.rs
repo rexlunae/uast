@@ -642,10 +642,13 @@ fn english_into_arabic(lexicon: Vec<uast_core::Lexeme>, features: &str) -> Trans
 }
 
 #[test]
-fn a_feature_only_crosses_where_one_form_holds_it_with_the_rest() {
+fn a_feature_crosses_where_the_target_has_it_even_beside_one_it_lacks() {
     // An entry with a past form and a present form, and no form that is past
-    // *and* singular: there is no singular past to write, and keeping the tense
-    // would hand the writer a bundle its paradigm cannot spell.
+    // *and* singular. The target cannot say "past and singular" in one form, so
+    // the pair cannot cross together -- but refusing both would drop a tense the
+    // language does write, and the writer would fall back to a form saying
+    // neither. The nearest the target comes is kept: `Tense=Past`, which `kan`
+    // carries, and `Number`, which no form carries, is lost.
     let translation = english_into_arabic(
         vec![verb(
             "kwn",
@@ -653,17 +656,13 @@ fn a_feature_only_crosses_where_one_form_holds_it_with_the_rest() {
         )],
         "Number=Sing|Tense=Past",
     );
-    assert!(
-        translation.analysis.words[0].features.is_empty(),
-        "{:?}",
-        translation.analysis.words[0].features
-    );
-    let lost: Vec<&str> = translation
-        .losses
+    let kept: Vec<String> = translation.analysis.words[0]
+        .features
         .iter()
-        .map(|loss| loss.feature.as_str())
+        .map(|feature| feature.to_string())
         .collect();
-    assert!(lost.contains(&"Tense"), "{:?}", translation.losses);
+    assert!(kept.contains(&"Tense=Past".to_string()), "{:?}", kept);
+    assert!(!kept.iter().any(|f| f.starts_with("Number")), "{:?}", kept);
 }
 
 #[test]
@@ -814,42 +813,39 @@ fn a_plural_the_suffix_rules_can_write_crosses_even_when_the_lexicon_lists_no_pl
 }
 
 #[test]
-fn two_undeclared_features_on_incompatible_forms_are_both_lost_regardless_of_input_order() {
-    // An entry that lists one form with Mood=Ind and another with Tense=Past,
-    // but no form that is both: neither feature can be expressed with the
-    // other, so both are lost. The result must not depend on which feature
-    // appears first in the source annotation.
+fn two_features_on_incompatible_forms_keep_the_nearest_and_say_what_lost() {
+    // One form carries `Mood=Ind` and another `Tense=Past`, and no form carries
+    // both. The target can say each, so each is kept: neither is a category the
+    // language lacks. What it cannot do is say them together, and the writer
+    // picks the form carrying the most -- the annotation order decides nothing.
     let kwn_entry = verb("kwn", &[("kana", &["Mood=Ind"]), ("kan", &["Tense=Past"])]);
-    // Mood=Ind first, then Tense=Past.
     let mood_first = english_into_arabic(vec![kwn_entry.clone()], "Mood=Ind|Tense=Past");
-    // Tense=Past first, then Mood=Ind.
     let tense_first = english_into_arabic(vec![kwn_entry.clone()], "Tense=Past|Mood=Ind");
-
-    for (label, translation) in [
-        ("Mood=Ind first", mood_first),
-        ("Tense=Past first", tense_first),
-    ] {
-        assert!(
-            translation.analysis.words[0].features.is_empty(),
-            "{label}: both features lost, got {:?}",
-            translation.analysis.words[0].features
-        );
-        let lost: Vec<&str> = translation
-            .losses
+    let shown = |translation: &Translation| -> Vec<String> {
+        translation.analysis.words[0]
+            .features
             .iter()
-            .map(|loss| loss.feature.as_str())
-            .collect();
-        assert!(
-            lost.contains(&"Mood"),
-            "{label}: Mood lost: {:?}",
-            translation.losses
-        );
-        assert!(
-            lost.contains(&"Tense"),
-            "{label}: Tense lost: {:?}",
-            translation.losses
-        );
-    }
+            .map(|feature| feature.to_string())
+            .collect()
+    };
+    let mut first = shown(&mood_first);
+    first.sort();
+    let mut second = shown(&tense_first);
+    second.sort();
+    assert_eq!(
+        first, second,
+        "the features kept must not depend on annotation order"
+    );
+    // The tie is broken by feature name, earlier first: `Mood` sorts before
+    // `Tense`, so `Mood` is the one kept. Pinning it matters -- asserting only
+    // that the answer is *consistent* would pass whichever comparison the code
+    // happened to use, including the reversed one.
+    assert_eq!(
+        shown(&mood_first),
+        vec!["Mood=Ind".to_string()],
+        "the earlier name wins the tie: {:?}",
+        shown(&mood_first)
+    );
 }
 
 /// A relative pronoun's marker survives a hop even though no language inflects

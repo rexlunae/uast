@@ -39,6 +39,22 @@ pub struct Lexeme {
     /// but a reader does: it is what tells a subject from its verb.
     #[serde(default)]
     pub upos: Option<UPos>,
+    /// How often the word was seen: a count of observed occurrences, not a
+    /// probability, so it is an integer and the entry keeps its `Eq`.
+    ///
+    /// It exists because a word that *fits* a definition is not necessarily the
+    /// word a speaker would use. `casa` is a house, and so is `premises`; a
+    /// translator that knows only that both fit reaches for whichever it finds
+    /// first, and an obscure word "merely fits" while being wrong for the
+    /// sentence. A count of how often each was seen is evidence of which one
+    /// people actually write, and nothing more.
+    ///
+    /// `0` means *no evidence*, not *impossible*: a word nobody has counted yet
+    /// is not a word nobody says, so an entry with no count is still a word the
+    /// translator may choose. `#[serde(default)]` keeps a lexicon written before
+    /// counts existed loadable -- every one of its entries is simply uncounted.
+    #[serde(default)]
+    pub frequency: u64,
     /// What the word governs, when the dictionary says. Absent from most
     /// entries, and never guessed from a single sentence.
     #[serde(default)]
@@ -57,6 +73,7 @@ impl Default for Lexeme {
             headword: String::new(),
             language: LanguageTag::undetermined(),
             upos: None,
+            frequency: 0,
             valency: Valency::Unknown,
             spellings: Vec::new(),
             inflections: Vec::new(),
@@ -149,9 +166,15 @@ impl Lexeme {
             }) {
                 continue;
             }
-            let extras = inflection.features.len() - features.len();
-            if best.is_none_or(|(fewest, _)| extras < fewest) {
-                best = Some((extras, &inflection.form));
+            // Ranked by how much the form states beyond the request, so the
+            // most specific form wins. The count of listed features is used
+            // directly rather than the difference: one listed feature can cover
+            // two requests -- German writes one `Case=Acc,Nom` plural -- and
+            // subtracting would underflow. The request count is the same for
+            // every candidate, so the ordering is unchanged.
+            let stated = inflection.features.len();
+            if best.is_none_or(|(fewest, _)| stated < fewest) {
+                best = Some((stated, &inflection.form));
             }
         }
         best.map(|(_, form)| form)
