@@ -22,6 +22,11 @@ impl Catalog {
     /// for: a treebank already lists each word's lemma, form and features, so
     /// realizing its sentences needs nothing else. A form that is the lemma
     /// with no features is the headword and need not be listed.
+    ///
+    /// Each entry also counts how many times the lemma was seen, because a
+    /// treebank is a corpus and counting it is free. That count is what lets a
+    /// translator prefer the word people write over one that merely fits the
+    /// definition: without it, every word that fits looks alike.
     pub fn learned(analyses: &[DependencyAnalysis], language: &LanguageTag) -> Self {
         let mut lexicon: std::collections::BTreeMap<String, Lexeme> =
             std::collections::BTreeMap::new();
@@ -38,6 +43,13 @@ impl Catalog {
                     inflections: Vec::new(),
                     ..Lexeme::default()
                 });
+                // Every sighting counts. A treebank is a corpus someone read
+                // and annotated, so the numbers are what the language was
+                // used like rather than a guess at it: a word that appears in
+                // one sentence of a thousand is evidence for a rarer word than
+                // one that appears in a hundred, and that is the evidence a
+                // translator needs when several words fit.
+                entry.frequency += 1;
                 // A sentence's first capital is spelling, not morphology: a
                 // lexicon records the word as it is written inside a sentence,
                 // and the realizer puts the capital back when it needs one.
@@ -747,6 +759,66 @@ mod tests {
             Some(Valency::Unknown),
             "one use says nothing"
         );
+    }
+
+    #[test]
+    fn a_learned_lexicon_counts_how_often_each_word_was_seen() {
+        // The same noun in three sentences and the verb in two: a count is what
+        // the corpus says about which word a speaker reaches for, so it is taken
+        // while the lexicon is built rather than guessed at afterwards.
+        let mut analyses = Vec::new();
+        for _ in 0..2 {
+            analyses.push(
+                DependencyAnalysis::from_conllu(
+                    "1\tThe\tthe\tDET\t_\t_\t2\tdet\t_\t_\n\
+                     2\thouse\thouse\tNOUN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+                     3\tstands\tstand\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n",
+                )
+                .expect("a well-formed analysis"),
+            );
+        }
+        analyses.push(
+            DependencyAnalysis::from_conllu(
+                "1\tA\ta\tDET\t_\t_\t2\tdet\t_\t_\n\
+                 2\thouse\thouse\tNOUN\t_\tNumber=Sing\t3\tobj\t_\t_\n\
+                 3\tfell\tfall\tVERB\t_\tTense=Past\t0\troot\t_\t_\n",
+            )
+            .expect("a well-formed analysis"),
+        );
+
+        let catalog = Catalog::learned(&analyses, &"en".parse::<LanguageTag>().expect("a tag"));
+        let count = |headword: &str| {
+            catalog
+                .lexicon
+                .iter()
+                .find(|entry| entry.headword == headword)
+                .map(|entry| entry.frequency)
+        };
+        assert_eq!(count("house"), Some(3));
+        assert_eq!(count("stand"), Some(2));
+        assert_eq!(count("fall"), Some(1));
+        assert_eq!(count("the"), Some(2));
+    }
+
+    #[test]
+    fn a_seed_lexicon_claims_no_frequency_it_did_not_count() {
+        // A seed is a list of words someone chose, not a corpus: its entries say
+        // `0`, which is "no evidence" and not a claim that the word is rare.
+        for entry in &Catalog::builtin().lexicon {
+            assert_eq!(entry.frequency, 0, "{} claims a count", entry.headword);
+        }
+    }
+
+    #[test]
+    fn a_lexicon_written_before_counts_existed_still_loads() {
+        // An old file has no `frequency` on any entry; it must read as one whose
+        // words have simply never been counted.
+        let json = r#"{"languages":[],"lexicon":[{
+            "headword":"casa","language":"es","spellings":[],"inflections":[]
+        }]}"#;
+        let catalog = Catalog::from_json(json).expect("an old catalog");
+        assert_eq!(catalog.lexicon[0].headword, "casa");
+        assert_eq!(catalog.lexicon[0].frequency, 0);
     }
 
     #[test]

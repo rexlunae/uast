@@ -107,6 +107,56 @@ impl Translator {
             .find(|(tag, _)| tag.is_compatible_with(language))
             .map(|(_, profile)| profile)
     }
+
+    /// The phrase this translator says `lemma` is, hopping `from` into `to`.
+    ///
+    /// **A word that fits a definition is not necessarily the word a speaker
+    /// would use.** Spanish `casa` is a house, and English `premises` is a
+    /// building that a house can be described as -- the definition admits both,
+    /// and only usage separates them. A phrase table filled in by a model is
+    /// full of such entries, and reading the table in order hands back whichever
+    /// was written first: the obscure word, because it was as good a fit as the
+    /// common one. So when several entries say the same source lemma, the one
+    /// whose **target** lemma the target lexicon has seen most often wins. The
+    /// count is evidence of what the target actually writes; picking on it is
+    /// how the translator reaches for the common word instead of the merely
+    /// admissible one.
+    ///
+    /// The frequency is the entry's own count of occurrences, not a
+    /// probability. An unseen word counts `0`, which is *no evidence* and not
+    /// *impossible*: it still beats having nothing to say, so a single entry is
+    /// chosen however rare it is, and a candidate nobody counted ties with every
+    /// other uncounted candidate.
+    ///
+    /// Ties break by the table's own order -- the earlier entry wins -- so the
+    /// same table and the same lexicon always give the same translation, and two
+    /// words the lexicon cannot separate are chosen as they were before
+    /// frequencies were looked at.
+    fn choose<'a>(
+        &'a self,
+        from: &LanguageTag,
+        to: &LanguageTag,
+        lemma: &str,
+        lexicon: &[uast_core::Lexeme],
+    ) -> Option<&'a (LanguageTag, LanguageTag, Phrase)> {
+        // `max_by_key` keeps the *last* of equal keys, which would let a later
+        // entry win a tie; asking for the maximum over a reversed index keeps
+        // the first instead, without a second pass.
+        self.phrases
+            .iter()
+            .enumerate()
+            .filter(|(_, (s, t, phrase))| {
+                s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
+            })
+            .max_by_key(|(index, (_, _table_tag, phrase))| {
+                // Scored under the tag actually asked for, not the phrase's own:
+                // a generic `en` entry serving an `en-GB` request must be judged
+                // by how often British English writes the word, or a regional
+                // count never enters and the rarer word can still win on order.
+                (frequent(lexicon, to, &phrase.to), std::cmp::Reverse(*index))
+            })
+            .map(|(_, entry)| entry)
+    }
 }
 
 impl Default for Translator {
@@ -206,9 +256,7 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let entry = self.phrases.iter().find(|(s, t, phrase)| {
-                s.is_compatible_with(from) && t.is_compatible_with(to) && phrase.from == lemma
-            });
+            let entry = self.choose(from, to, &lemma, lexicon);
             if let Some((_, _, phrase)) = entry {
                 if let Some(upos) = phrase.upos {
                     out.words[at].upos = upos;
@@ -246,7 +294,6 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let carried = out.words[at].features.clone();
             let says = Says {
                 lexicon,
                 profile: target,
@@ -254,6 +301,7 @@ impl Translator {
                 lemma: &target_lemma,
                 upos: out.words[at].upos.into(),
             };
+            let carried = out.words[at].features.clone();
             let writeable = says.writeable(&carried);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
@@ -528,4 +576,156 @@ pub(crate) fn lexicon_entry<'a>(
     lexicon
         .iter()
         .find(|entry| &entry.language == language && entry.headword == lemma)
+}
+
+/// How often `language`'s lexicon has seen `lemma`: the count its entry carries,
+/// or `0` when the lexicon lists no such word.
+///
+/// It reads the *first* entry for the headword, for the same reason
+/// [`lexicon_entry`] does: that is the entry the realizer writes from, and a
+/// later one is shadowed. The `0` of an unlisted word is *no evidence*, not
+/// *impossible*: a word nobody counted is still one a translator may choose, and
+/// every uncounted candidate ties with every other.
+pub(crate) fn frequent(lexicon: &[uast_core::Lexeme], language: &LanguageTag, lemma: &str) -> u64 {
+    lexicon_entry(lexicon, language, lemma).map_or(0, |entry| entry.frequency)
+}
+
+#[cfg(test)]
+mod choose_tests {
+    use super::Translator;
+    use uast_core::{DependencyAnalysis, Lexeme, UPos};
+
+    use crate::Catalog;
+
+    fn tag(code: &str) -> uast_core::LanguageTag {
+        code.parse().expect("a language tag")
+    }
+
+    /// An English entry seen `frequency` times, with nothing said about it but
+    /// its headword.
+    fn counted(headword: &str, frequency: u64) -> Lexeme {
+        Lexeme {
+            headword: headword.to_string(),
+            language: tag("en"),
+            upos: Some(UPos::Noun),
+            frequency,
+            ..Lexeme::default()
+        }
+    }
+
+    /// The target lemma `es` word `casa` becomes when the table says it in
+    /// `targets`, in that order, and the English lexicon is `lexicon`.
+    fn casa_in(targets: &[&str], lexicon: &[Lexeme]) -> Option<String> {
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon: lexicon.to_vec(),
+        };
+        let mut translator = Translator::new()
+            .with_lexicon(&catalog)
+            .in_profile(&tag("es"), crate::LanguageProfile::spanish())
+            .in_profile(&tag("en"), crate::LanguageProfile::english());
+
+        for target in targets {
+            translator = translator.say(&tag("es"), &tag("en"), "casa", target);
+        }
+        let source = DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+            .expect("an analysis");
+        let analysis = translator
+            .translate(&source, &tag("es"), &tag("en"))
+            .expect("Spanish into English");
+        analysis.words.first().and_then(|word| word.lemma.clone())
+    }
+
+    #[test]
+    fn the_common_word_is_chosen_over_one_that_merely_fits() {
+        // Both entries say what `casa` is; the lexicon says which one English
+        // writes. Reading the table in order would take `premises`, which is
+        // declared first and is the obscure reading the design exists to
+        // avoid.
+        let chosen = casa_in(
+            &["premises", "house"],
+            &[counted("premises", 2), counted("house", 400)],
+        );
+        assert_eq!(chosen.as_deref(), Some("house"));
+    }
+
+    #[test]
+    fn equal_counts_break_by_the_tables_own_order() {
+        // Neither count separates the candidates, so the table does: the
+        // earlier entry wins, and it wins on every run.
+        let lexicon = [counted("premises", 7), counted("house", 7)];
+        for _ in 0..5 {
+            assert_eq!(
+                casa_in(&["premises", "house"], &lexicon).as_deref(),
+                Some("premises")
+            );
+        }
+        // And the same when neither word was ever counted: `0` is no evidence.
+        let uncounted = [counted("premises", 0), counted("house", 0)];
+        assert_eq!(
+            casa_in(&["premises", "house"], &uncounted).as_deref(),
+            Some("premises")
+        );
+    }
+
+    #[test]
+    fn a_single_candidate_is_unchanged() {
+        // A word nobody counted is still a word: an unseen target is no reason
+        // to leave the source lemma standing.
+        assert_eq!(
+            casa_in(&["house"], &[]).as_deref(),
+            Some("house"),
+            "an unlisted target is still chosen"
+        );
+        assert_eq!(
+            casa_in(&["house"], &[counted("house", 1)]).as_deref(),
+            Some("house")
+        );
+        // With no entry at all the word keeps its own lemma: a word the table
+        // does not know is not a word to invent a meaning for, and a count
+        // elsewhere in the lexicon does not make one up.
+        assert_eq!(
+            casa_in(&[], &[counted("house", 99)]).as_deref(),
+            Some("casa")
+        );
+    }
+
+    #[test]
+    fn a_regional_request_scores_the_generic_entry_under_its_own_tag() {
+        // `casa` has a generic `en` entry and a British one. Asked for `en-GB`
+        // the generic entry is still a candidate -- a generic phrase serves any
+        // English -- but it must be scored by how often British English writes
+        // it, or the regional count never enters and the rarer word wins on
+        // declaration order.
+        let lexicon = [
+            Lexeme {
+                headword: "premises".to_string(),
+                language: tag("en"),
+                frequency: 2,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "house".to_string(),
+                language: tag("en-GB"),
+                frequency: 400,
+                ..Lexeme::default()
+            },
+        ];
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon: lexicon.to_vec(),
+        };
+        let translator = Translator::new()
+            .with_lexicon(&catalog)
+            .in_profile(&tag("es"), crate::LanguageProfile::spanish())
+            .in_profile(&tag("en-GB"), crate::LanguageProfile::english())
+            .say(&tag("es"), &tag("en"), "casa", "premises")
+            .say(&tag("es"), &tag("en"), "casa", "house");
+        let source = DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\t_\t0\troot\t_\t_\n")
+            .expect("an analysis");
+        let analysis = translator
+            .translate(&source, &tag("es"), &tag("en-GB"))
+            .expect("a translation");
+        assert_eq!(analysis.words[0].lemma.as_deref(), Some("house"));
+    }
 }
