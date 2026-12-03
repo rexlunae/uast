@@ -513,17 +513,30 @@ impl<'a> Says<'a> {
             {
                 return kept;
             }
-            // Nothing writes the set, so give up the feature with the fewest
-            // forms of its own. Ties are broken by the feature's *name*, never
-            // by its place in the annotation: a source that writes
-            // `Mood=Ind|Tense=Past` and one that writes `Tense=Past|Mood=Ind`
-            // describe the same word and must translate the same way.
+            // Nothing writes the set, so give up one feature -- but the one
+            // worth giving up, which is the one whose absence leaves the most
+            // still spellable. Spanish's `dar` writes number, person, mood and
+            // tense together, so dropping the tense there costs a tense the
+            // target *could* have said; dropping the second person instead
+            // costs only what it cannot say. Choosing by "fewest forms" picked
+            // the wrong one, because a feature can be rare in the paradigm and
+            // still part of the very form the target would write.
+            //
+            // Ties are broken by the feature's *name*, never by its place in the
+            // annotation: a source that writes `Mood=Ind|Tense=Past` and one
+            // that writes `Tense=Past|Mood=Ind` describe the same word and must
+            // translate the same way.
             let weakest = kept
                 .iter()
                 .enumerate()
-                .min_by(|(_, left), (_, right)| {
-                    self.forms_carrying(left)
-                        .cmp(&self.forms_carrying(right))
+                .min_by(|(left_index, left), (right_index, right)| {
+                    let without = |index: usize| {
+                        let mut rest = kept.clone();
+                        rest.remove(index);
+                        self.spellable_forms(&rest)
+                    };
+                    without(*right_index)
+                        .cmp(&without(*left_index))
                         .then_with(|| right.name.cmp(&left.name))
                 })
                 .map(|(index, _)| index);
@@ -533,6 +546,23 @@ impl<'a> Says<'a> {
                 }
                 None => return kept,
             }
+        }
+    }
+
+    /// How many of this word's own forms write the whole of `bundle`, which is
+    /// how much of the target's grammar survives a given subset.
+    fn spellable_forms(&self, bundle: &[uast_core::Feature]) -> usize {
+        let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
+            return 0;
+        };
+        if entry.inflections.iter().any(|inflection| {
+            bundle
+                .iter()
+                .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+        }) {
+            1
+        } else {
+            0
         }
     }
 

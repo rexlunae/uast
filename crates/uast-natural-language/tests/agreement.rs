@@ -494,3 +494,39 @@ fn a_verb_keeps_the_features_one_form_needs_together() {
         .expect("written");
     assert_eq!(realized.text, "The man sees");
 }
+
+#[test]
+fn the_feature_given_up_is_the_one_the_target_cannot_say() {
+    // Spanish `dar` writes number, person, mood and tense together for its third
+    // person: `da` is `Number=Sing|Person=3|Mood=Ind|Tense=Pres`. A German
+    // second person has no Spanish form, so one feature must go -- and the one to
+    // go is the person, not the tense the target *can* say. Choosing by "fewest
+    // forms in the paradigm" dropped the tense instead.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let mut catalog = Catalog::seed_german();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_spanish().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&spanish, LanguageProfile::spanish())
+        .say(&german, &spanish, "geben", "dar");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tgibst\tgeben\tVERB\t_\tMood=Ind|Number=Sing|Person=2|Tense=Pres\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translated = translator
+        .translate(&source, &german, &spanish)
+        .expect("a translation");
+    let kept: Vec<String> = translated.words[0]
+        .features
+        .iter()
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(kept.contains(&"Tense=Pres".to_string()), "{:?}", kept);
+    assert!(!kept.iter().any(|f| f.starts_with("Person")), "{:?}", kept);
+}
