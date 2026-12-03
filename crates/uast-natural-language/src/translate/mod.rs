@@ -310,17 +310,22 @@ impl Translator {
                 // no inflection writes it: `PronType=Rel` picks where a
                 // relative pronoun stands, and dropping it puts `which` after
                 // the verb it heads. It is structure, not spelling.
-                if writeable.contains(&feature.name) || order_uses(target, feature) {
+                // Compared by *value*, not by name: `Case=Nom` and
+                // `Case=Acc,Nom` are different requests, and keeping one must
+                // not restore the other. The hop once copied back every carried
+                // feature whose name survived, so a rejected combined case came
+                // back beside the explicit nominative it had been narrowed to.
+                if writeable.contains(feature) || order_uses(target, feature) {
                     kept.push(feature.clone());
                 } else {
                     lost.push(feature.name.clone());
                 }
             }
-            let names: Vec<uast_core::FeatureName> =
-                kept.iter().map(|feature| feature.name.clone()).collect();
-            out.words[at]
-                .features
-                .retain(|feature| names.contains(&feature.name));
+            // The narrowed set *is* the result. Retaining the original features
+            // whose names survived would put back every value sharing a kept
+            // name -- the combined `Case=Acc,Nom` beside the `Case=Nom` it was
+            // narrowed to.
+            out.words[at].features = kept.clone();
             // One loss per feature per hop, counting the words that carried it.
             lost.sort();
             lost.dedup();
@@ -453,7 +458,7 @@ impl<'a> Says<'a> {
     /// was dropped is what the hop reports as lost. Judging each feature alone
     /// is what lost a whole verb's grammar; judging them all together is what
     /// once took a word's `Person` away because it carried an unwritable `Mood`.
-    fn writeable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::FeatureName> {
+    fn writeable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
         let declared = |name: &uast_core::FeatureName| {
             self.profile.agreement.marked.contains(name)
                 || self.profile.case.iter().any(|(_, f)| &f.name == name)
@@ -464,6 +469,20 @@ impl<'a> Says<'a> {
         // class and its profile lists no inflection at all, yet a treebank
         // still records a plural -- so a category the grammar does not name is
         // not thereby absent, and the lexicon is asked before it is ruled out.
+        // One request per category. A word can carry both `Case=Acc,Nom` and
+        // `Case=Nom` -- the first from a combined annotation, the second from the
+        // subject relation that wanted the nominative -- and keeping both asks
+        // the writer for two different cases at once. The narrower value is the
+        // one the tree actually asked for, so it is the one kept.
+        let mut narrowed: Vec<uast_core::Feature> = Vec::new();
+        for feature in bundle {
+            match narrowed.iter_mut().find(|seen| seen.name == feature.name) {
+                Some(seen) if feature.values.len() < seen.values.len() => *seen = feature.clone(),
+                Some(_) => {}
+                None => narrowed.push(feature.clone()),
+            }
+        }
+        let bundle = &narrowed[..];
         let mut kept: Vec<uast_core::Feature> = bundle
             .iter()
             .filter(|feature| {
@@ -480,7 +499,7 @@ impl<'a> Says<'a> {
         // the grammar declares is all that can be asked, and the writer falls
         // back on the headword.
         if lexicon_entry(self.lexicon, self.language, self.lemma).is_none() {
-            return kept.iter().map(|feature| feature.name.clone()).collect();
+            return kept;
         }
         loop {
             let spellable = self.spellable(&kept);
@@ -489,7 +508,7 @@ impl<'a> Says<'a> {
             }
             kept = spellable;
         }
-        kept.iter().map(|feature| feature.name.clone()).collect()
+        kept
     }
 
     /// The subset of `bundle` the target has one form for, dropping the features

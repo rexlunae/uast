@@ -585,3 +585,43 @@ fn a_feature_credited_to_the_hop_must_be_stated_by_the_form_written() {
     assert!(kept.contains(&"Number=Plur".to_string()), "{:?}", kept);
     assert!(!kept.iter().any(|f| f.starts_with("Gender")), "{:?}", kept);
 }
+
+#[test]
+fn a_rejected_combined_case_is_not_restored_by_its_name() {
+    // A feature value is not its category. `Case=Nom` and `Case=Acc,Nom` are
+    // different requests, and a hop that kept only the explicit nominative once
+    // copied the combined case back beside it -- because it matched by *name* --
+    // and the realizer then could not use the nominative form recorded for the
+    // word.
+    use uast_natural_language::Translator;
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let russian: LanguageTag = "ru".parse().expect("a tag");
+    let mut catalog = Catalog::seed_german();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_russian().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&russian, LanguageProfile::russian())
+        .say(&german, &russian, "Haus", "дом");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tHaus\tHaus\tNOUN\t_\tCase=Acc,Nom|Case=Nom|Gender=Neut|Number=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let translated = translator
+        .translate(&source, &german, &russian)
+        .expect("a translation");
+    let cases: Vec<String> = translated.words[0]
+        .features
+        .iter()
+        .filter(|feature| feature.name.as_str() == "Case")
+        .map(|feature| feature.to_string())
+        .collect();
+    assert!(
+        !cases.iter().any(|case| case == "Case=Acc,Nom"),
+        "the rejected combined case came back: {:?}",
+        cases
+    );
+}
