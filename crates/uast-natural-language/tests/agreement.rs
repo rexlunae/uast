@@ -344,3 +344,37 @@ fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
         .expect("written");
     assert_eq!(realized.text, "La casa es grande");
 }
+
+#[test]
+fn a_verb_keeps_the_features_one_form_needs_together() {
+    // English writes its third-person present as one form carrying number,
+    // person and tense at once. Asking about them one at a time found no single
+    // form for any of them, so a German `sieht` crossed as the bare headword and
+    // the sentence read `The man see`. The features that cross are the largest
+    // set the target can still spell together.
+    use uast_natural_language::{Catalog, Translator};
+
+    let german: LanguageTag = "de".parse().expect("a tag");
+    let english = "en".parse().expect("a tag");
+    let mut catalog = Catalog::seed_english();
+    catalog
+        .lexicon
+        .extend(Catalog::seed_german().lexicon.iter().cloned());
+    let translator = Translator::new()
+        .with_lexicon(&catalog)
+        .in_profile(&german, LanguageProfile::german())
+        .in_profile(&english, LanguageProfile::english())
+        .say(&german, &english, "sehen", "see")
+        .say(&german, &english, "Mann", "man")
+        .say(&german, &english, "der", "the");
+    let source = DependencyAnalysis::from_conllu(
+        "1\tDer\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+         2\tMann\tMann\tNOUN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         3\tsieht\tsehen\tVERB\t_\tMood=Ind|Number=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = translator
+        .realize(&catalog, &source, &german, &english)
+        .expect("written");
+    assert_eq!(realized.text, "The man sees");
+}

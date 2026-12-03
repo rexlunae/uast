@@ -295,8 +295,10 @@ impl Translator {
                 profile: target,
                 language: to,
                 lemma: &target_lemma,
+                upos: out.words[at].upos.into(),
             };
             let carried = out.words[at].features.clone();
+            let writeable = says.writeable(&carried);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
             for feature in &carried {
@@ -304,7 +306,7 @@ impl Translator {
                 // no inflection writes it: `PronType=Rel` picks where a
                 // relative pronoun stands, and dropping it puts `which` after
                 // the verb it heads. It is structure, not spelling.
-                if says.feature(feature) || order_uses(target, feature) {
+                if writeable.contains(&feature.name) || order_uses(target, feature) {
                     kept.push(feature.clone());
                 } else {
                     lost.push(feature.name.clone());
@@ -420,53 +422,126 @@ struct Says<'a> {
     language: &'a LanguageTag,
     /// The target lemma for this word, after phrase-table substitution.
     lemma: &'a str,
+    /// The word's class, which decides which suffix rules may write it.
+    upos: Option<uast_core::UPos>,
 }
 
 impl<'a> Says<'a> {
-    /// Whether the target can say `feature` for this word.
+    /// The features of `bundle` that cross, as the largest set the target can
+    /// still spell together.
     ///
-    /// A translation is not the loss of information so much as the substitution
-    /// of what the target encodes. Spanish verbs mark person and number on
-    /// every finite form and carry no separate `Mood` feature; Arabic marks
-    /// aspect where English marks tense; Japanese marks none of these on the
-    /// verb. Demanding that every feature cross together would refuse to write
-    /// the commonest sentence in the target language.
+    /// Two questions pull in opposite directions and both have to be answered.
     ///
-    /// So each feature is judged on its own and dropped alone when the target
-    /// has no way to say it. Judging them together is what once cost a verb its
-    /// `Person` because it had an unwritable `Mood` beside it, and a verb
-    /// without its person is the wrong person -- `vengo` for `comes` -- not a
-    /// verb missing a detail.
-    fn feature(&self, feature: &uast_core::Feature) -> bool {
+    /// **What the language has.** A category the grammar does not declare cannot
+    /// be said at all: Japanese marks no gender on any word, so a Spanish noun
+    /// loses it on the way in however its lexicon looks.
+    ///
+    /// **What one form can spell.** The writer picks a single form, so the
+    /// features that cross must be spellable *together*. English's third-person
+    /// present is one form for all three of `Number=Sing`, `Person=3` and
+    /// `Tense=Pres`; ask about them one at a time and none of them is answered,
+    /// so a German `sieht` arrived as `see` -- the bare headword -- and the
+    /// sentence read *The man see*.
+    ///
+    /// So this starts from every feature the grammar declares and repeatedly
+    /// drops the ones the target cannot spell beside the rest, until the set
+    /// stops shrinking. What remains is the nearest the target comes, and what
+    /// was dropped is what the hop reports as lost. Judging each feature alone
+    /// is what lost a whole verb's grammar; judging them all together is what
+    /// once took a word's `Person` away because it carried an unwritable `Mood`.
+    fn writeable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::FeatureName> {
         let declared = |name: &uast_core::FeatureName| {
             self.profile.agreement.marked.contains(name)
                 || self.profile.case.iter().any(|(_, f)| &f.name == name)
                 || self.profile.inflects.contains(name)
         };
-        // A category the grammar does not have cannot be said at all: Japanese
-        // marks no gender on any word, so a Spanish noun loses it on the way in
-        // however its lexicon looks.
-        if !declared(&feature.name) {
-            // The profile says nothing about this category, so only the lexicon
-            // can confirm it: a feature the word's own entry records is one the
-            // writer can select.
-            return lexicon_records(self.lexicon, self.language, self.lemma, feature, &[]);
+        // A profile says which forms a language can *make*; a lexicon says which
+        // it *has*, and which it has together. Swahili marks number by noun
+        // class and its profile lists no inflection at all, yet a treebank
+        // still records a plural -- so a category the grammar does not name is
+        // not thereby absent, and the lexicon is asked before it is ruled out.
+        let mut kept: Vec<uast_core::Feature> = bundle
+            .iter()
+            .filter(|feature| {
+                declared(&feature.name)
+                    // Only an entry that exists and carries the feature is
+                    // evidence for it: a word the lexicon does not list says
+                    // nothing, and the grammar has the last word there.
+                    || lexicon_entry(self.lexicon, self.language, self.lemma)
+                        .is_some_and(|_| self.forms_carrying(feature) > 0)
+            })
+            .cloned()
+            .collect();
+        // A word the lexicon does not list has no form to check against: what
+        // the grammar declares is all that can be asked, and the writer falls
+        // back on the headword.
+        if lexicon_entry(self.lexicon, self.language, self.lemma).is_none() {
+            return kept.iter().map(|feature| feature.name.clone()).collect();
         }
-        // The profile has the category. With no entry for this word nothing can
-        // be ruled out; with one, ask the realizer's own selection whether some
-        // form carries this feature.
-        let Some(_) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
-            return true;
+        loop {
+            let spellable = self.spellable(&kept);
+            if spellable == kept {
+                break;
+            }
+            kept = spellable;
+        }
+        kept.iter().map(|feature| feature.name.clone()).collect()
+    }
+
+    /// The subset of `bundle` the target has one form for, dropping the features
+    /// it cannot spell beside the rest.
+    ///
+    /// A feature with no form of its own anywhere is dropped first, since it
+    /// costs only itself. Then, while no single form carries what is left, the
+    /// feature with the fewest forms carrying it is given up -- the one the
+    /// least of the word depends on -- so the remainder is the largest set the
+    /// writer can actually spell.
+    fn spellable(&self, bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
+        let mut kept = bundle.to_vec();
+        let entry = lexicon_entry(self.lexicon, self.language, self.lemma);
+        loop {
+            if kept.is_empty() {
+                return kept;
+            }
+            if let Some(entry) = entry
+                && crate::realizer::select_form(entry, self.lemma, &kept, self.upos, self.profile)
+                    .is_some()
+            {
+                return kept;
+            }
+            // Nothing writes the set, so give up the feature with the fewest
+            // forms of its own. Ties are broken by the feature's *name*, never
+            // by its place in the annotation: a source that writes
+            // `Mood=Ind|Tense=Past` and one that writes `Tense=Past|Mood=Ind`
+            // describe the same word and must translate the same way.
+            let weakest = kept
+                .iter()
+                .enumerate()
+                .min_by(|(_, left), (_, right)| {
+                    self.forms_carrying(left)
+                        .cmp(&self.forms_carrying(right))
+                        .then_with(|| right.name.cmp(&left.name))
+                })
+                .map(|(index, _)| index);
+            match weakest {
+                Some(index) => {
+                    kept.remove(index);
+                }
+                None => return kept,
+            }
+        }
+    }
+
+    /// How many forms of this word carry `feature`.
+    fn forms_carrying(&self, feature: &uast_core::Feature) -> usize {
+        let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
+            return usize::MAX;
         };
-        crate::realizer::select_form(
-            lexicon_entry(self.lexicon, self.language, self.lemma)
-                .expect("an entry was just found"),
-            self.lemma,
-            std::slice::from_ref(feature),
-            None,
-            self.profile,
-        )
-        .is_some()
+        entry
+            .inflections
+            .iter()
+            .filter(|inflection| inflection.features.iter().any(|own| own.covers(feature)))
+            .count()
     }
 }
 
@@ -509,54 +584,6 @@ pub(crate) fn lexicon_entry<'a>(
 /// every uncounted candidate ties with every other.
 pub(crate) fn frequent(lexicon: &[uast_core::Lexeme], language: &LanguageTag, lemma: &str) -> u64 {
     lexicon_entry(lexicon, language, lemma).map_or(0, |entry| entry.frequency)
-}
-
-/// Whether `lemma`'s first entry in `lexicon` writes a form carrying `feature`
-/// beside every feature in `bundle`.
-///
-/// A profile says which forms a language can *make*; a lexicon says which it
-/// *has*, and which it has **together**. A feature crosses only where the target
-/// can write a form carrying it beside everything else the word carries: an
-/// entry that lists a past form and a singular form but no singular past has no
-/// form to write, and keeping the tense alone would hand the realizer a bundle
-/// nothing can spell.
-///
-/// The question is asked of the *first* entry for the headword, because that is
-/// the entry the realizer uses. A form listed in a later entry cannot be
-/// written and credits nothing.
-pub(crate) fn lexicon_records(
-    lexicon: &[uast_core::Lexeme],
-    language: &LanguageTag,
-    lemma: &str,
-    feature: &uast_core::Feature,
-    bundle: &[uast_core::Feature],
-) -> bool {
-    let Some(entry) = lexicon_entry(lexicon, language, lemma) else {
-        return false;
-    };
-    written_by(entry, feature, bundle)
-}
-
-fn written_by(
-    entry: &uast_core::Lexeme,
-    feature: &uast_core::Feature,
-    bundle: &[uast_core::Feature],
-) -> bool {
-    entry.inflections.iter().any(|inflection| {
-        inflection
-            .features
-            .iter()
-            .any(|listed| listed.covers(feature))
-            && bundle
-                .iter()
-                .filter(|wanted| wanted.name != feature.name)
-                .all(|wanted| {
-                    inflection
-                        .features
-                        .iter()
-                        .any(|listed| listed.covers(wanted))
-                })
-    })
 }
 
 #[cfg(test)]
