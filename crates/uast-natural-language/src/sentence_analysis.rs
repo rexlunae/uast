@@ -2,7 +2,10 @@ use uast_core::{
     DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos,
 };
 
-use crate::{Catalog, Chunker, LanguageProfile, Realizer, Translator};
+use crate::{
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, RealizationAssumption, Realizer,
+    Translator,
+};
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
 ///
@@ -31,7 +34,17 @@ impl SentenceAnalysis {
         }
         let profile = profile(from)?;
         let catalog = catalog(from)?;
-        match Chunker::new(&catalog, &profile).analyse(text, &base(from)) {
+        let source = base(from);
+        let chunker = Chunker::new(&catalog, &profile);
+        let parsed = if source.as_str() == "ja" {
+            let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+            chunker
+                .analyse_fragment_with(text, &source, &morphology)
+                .or_else(|_| chunker.analyse_with(text, &source, &morphology))
+        } else {
+            chunker.analyse(text, &source)
+        };
+        match parsed {
             Ok(analysis) => Ok(Self {
                 analysis,
                 punctuation: String::new(),
@@ -80,10 +93,110 @@ impl SentenceAnalysis {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
+        self.realize_internal(target_catalog, from, into, words, false)
+            .map(|(text, _)| text)
+    }
+
+    /// Realizes with an explicitly reported assumption for a Japanese ordinal
+    /// predicate whose subject is omitted. Other unsupported cases still fail.
+    pub fn realize_assuming_it(
+        &self,
+        from: &LanguageTag,
+        into: &LanguageTag,
+        words: &[(String, String)],
+    ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
+        self.realize_internal(&catalog(&base(into))?, from, into, words, true)
+    }
+
+    fn realize_internal(
+        &self,
+        target_catalog: &Catalog,
+        from: &LanguageTag,
+        into: &LanguageTag,
+        words: &[(String, String)],
+        assume_it: bool,
+    ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
         let source_tag = base(from);
         let target_tag = base(into);
         let source_profile = profile(&source_tag)?;
-        let target_profile = profile(&target_tag)?;
+        let mut target_profile = profile(&target_tag)?;
+        if source_tag.as_str() == "ja"
+            && target_profile
+                .inflects
+                .iter()
+                .any(|feature| feature.as_str() == "Number")
+            && self.analysis.words.iter().any(|word| {
+                word.relation.relation == uast_core::UniversalRelation::Nummod
+                    && !word.features.iter().any(|feature| {
+                        feature.name.as_str() == "NumType"
+                            && feature.values.iter().any(|value| value.as_str() == "Ord")
+                    })
+            })
+        {
+            return Err(LanguageError::new(
+                "cardinal noun number cannot yet be realized from Japanese",
+            ));
+        }
+        let mut assumed_predicate = None;
+        for (index, word) in self.analysis.words.iter().enumerate() {
+            if word.relation.relation == uast_core::UniversalRelation::Cop
+                && let Some(predicate) = word.head
+                && !self.analysis.words.iter().any(|dependent| {
+                    dependent.head == Some(predicate)
+                        && matches!(
+                            dependent.relation.relation,
+                            uast_core::UniversalRelation::Nsubj
+                                | uast_core::UniversalRelation::Csubj
+                        )
+                })
+                && !target_profile.null_subject.allows(&word.features)
+            {
+                let ordinal = self.analysis.words.iter().any(|dependent| {
+                    dependent.head == Some(predicate)
+                        && dependent.relation.relation == uast_core::UniversalRelation::Nummod
+                        && dependent.features.iter().any(|feature| {
+                            feature.name.as_str() == "NumType"
+                                && feature.values.iter().any(|value| value.as_str() == "Ord")
+                        })
+                });
+                let has_determiner = self.analysis.words.iter().any(|dependent| {
+                    dependent.head == Some(predicate)
+                        && dependent.relation.relation == uast_core::UniversalRelation::Det
+                });
+                if assume_it
+                    && source_tag.as_str() == "ja"
+                    && target_tag.as_str() == "en"
+                    && self.analysis.words[predicate].head.is_none()
+                    && self.analysis.words[predicate].upos == UPos::Noun
+                    && ordinal
+                    && !has_determiner
+                    && !word.features.iter().any(|feature| {
+                        (feature.name.as_str() == "Person"
+                            && !feature.values.iter().any(|value| value.as_str() == "3"))
+                            || (feature.name.as_str() == "Number"
+                                && !feature.values.iter().any(|value| value.as_str() == "Sing"))
+                    })
+                    && assumed_predicate.is_none()
+                {
+                    assumed_predicate = Some(predicate);
+                    continue;
+                }
+                return Err(LanguageError::new(format!(
+                    "the target language requires a subject for copula at word {index}, but the source does not identify one"
+                )));
+            }
+        }
+        if assumed_predicate.is_some() {
+            use uast_core::{Rule, UniversalRelation};
+            let rules = [
+                Rule::before(UniversalRelation::Nsubj, 0),
+                Rule::before(UniversalRelation::Cop, 1),
+                Rule::before(UniversalRelation::Det, 2),
+                Rule::before(UniversalRelation::Nummod, 3),
+                Rule::before(UniversalRelation::Amod, 4),
+            ];
+            target_profile.order.rules.splice(0..0, rules);
+        }
         let source_catalog = catalog(&source_tag)?;
         let mut target_catalog = target_catalog.clone();
         // Both stages use base profiles, but must see the same resolved lexicon.
@@ -153,6 +266,29 @@ impl SentenceAnalysis {
             // absent from the target. Restore the former so the realizer can
             // distinguish a missing form from syncretism or target agreement.
             let source = &self.analysis.words[*origin];
+            if let Some(ordinal) = source.features.iter().find(|feature| {
+                feature.name.as_str() == "NumType"
+                    && feature.values.iter().any(|value| value.as_str() == "Ord")
+            }) {
+                let has_form = word.lemma.as_ref().is_some_and(|lemma| {
+                    target_catalog.lexicon.iter().any(|entry| {
+                        entry.language == target_tag
+                            && entry.headword == *lemma
+                            && entry.inflections.iter().any(|inflection| {
+                                inflection
+                                    .features
+                                    .iter()
+                                    .any(|feature| feature.covers(ordinal))
+                            })
+                    })
+                });
+                if !word.features.contains(ordinal) || !has_form {
+                    return Err(LanguageError::new(format!(
+                        "the target language cannot realize the ordinal {:?}",
+                        source.form
+                    )));
+                }
+            }
             for feature in &source.features {
                 // Nominal gender belongs to the target noun and its agreement,
                 // not to the referent: masculine дом becomes feminine casa.
@@ -166,12 +302,56 @@ impl SentenceAnalysis {
                 }
             }
         }
+        let mut assumptions = Vec::new();
+        if let Some(predicate) = assumed_predicate {
+            let predicate = translated
+                .origins
+                .iter()
+                .position(|origin| *origin == Some(predicate))
+                .ok_or_else(|| LanguageError::new("the target predicate was lost in transfer"))?;
+            for word in &mut translated.analysis.words {
+                if word.head == Some(predicate)
+                    && word.relation.relation == uast_core::UniversalRelation::Cop
+                    && !word
+                        .features
+                        .iter()
+                        .any(|feature| feature.name.as_str() == "Person")
+                {
+                    word.features
+                        .push("Person=3".parse().expect("a UD feature"));
+                }
+            }
+            for (lemma, upos, relation, features) in [
+                ("it", UPos::Pron, "nsubj", &["Number=Sing", "Person=3"][..]),
+                ("the", UPos::Det, "det", &[][..]),
+            ] {
+                translated.analysis.words.push(SyntacticWord {
+                    form: lemma.into(),
+                    lemma: Some(lemma.into()),
+                    upos,
+                    xpos: None,
+                    features: features
+                        .iter()
+                        .map(|feature| feature.parse().expect("a UD feature"))
+                        .collect(),
+                    head: Some(predicate),
+                    relation: relation.parse().expect("a relation"),
+                    span: None,
+                    misc: None,
+                    morphemes: Vec::new(),
+                });
+            }
+            assumptions.push(RealizationAssumption::SingularItAndDefiniteOrdinal);
+        }
         let realized = Realizer::new(&target_catalog).realize(
             &translated.analysis,
             &target_tag,
             &target_profile,
         )?;
-        Ok(format!("{}{}", realized.text, self.punctuation))
+        Ok((
+            format!("{}{}", realized.text, self.punctuation),
+            assumptions,
+        ))
     }
 }
 

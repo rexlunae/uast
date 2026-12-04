@@ -646,11 +646,14 @@ fn narrow(bundle: &[uast_core::Feature]) -> Vec<uast_core::Feature> {
 /// paradigm inflects for it. `PronType=Dem` on a determiner matches no rule
 /// and is not kept by this.
 fn order_uses(profile: &LanguageProfile, feature: &uast_core::Feature) -> bool {
-    profile
-        .order
-        .rules
-        .iter()
-        .any(|rule| rule.when.contains(feature))
+    profile.order.rules.iter().any(|rule| {
+        rule.when.contains(feature)
+            || rule.when_head.contains(feature)
+            || rule
+                .when_dependent
+                .as_ref()
+                .is_some_and(|(_, features)| features.contains(feature))
+    })
 }
 
 /// The first entry `language`'s lexicon has for `lemma`, if any.

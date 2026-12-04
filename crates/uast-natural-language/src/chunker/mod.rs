@@ -187,6 +187,128 @@ impl<'a> Chunker<'a> {
         }
     }
 
+    /// Reads a nominal fragment using a morphological layer. A Japanese
+    /// nominal predicate may also carry a copula without an explicit subject.
+    /// Every morpheme must be accounted for; unknown trailing input is an error.
+    pub fn analyse_fragment_with(
+        &self,
+        text: &str,
+        language: &LanguageTag,
+        morphology: &dyn Morphology,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let tree = DiscourseParser::parse(text, language)
+            .map_err(|error| LanguageError::new(format!("the text cannot be read: {error}")))?;
+        let sentence = single_sentence(&tree)?;
+        let mut tokens: Vec<Span> = tree
+            .subtree_ids(sentence)
+            .into_iter()
+            .filter(|&id| tree.node(id).node_type == NodeType::TOKEN)
+            .map(|id| tree.node(id).span)
+            .filter(|span| {
+                TokenKind::of_text(&text[span.start as usize..span.end as usize])
+                    != TokenKind::Whitespace
+            })
+            .collect();
+        let mut punctuation = Vec::new();
+        while let Some(span) = tokens.last() {
+            let piece = &text[span.start as usize..span.end as usize];
+            if TokenKind::of_text(piece) != TokenKind::Symbol {
+                break;
+            }
+            punctuation.push((piece.to_string(), *span));
+            tokens.pop();
+        }
+        punctuation.reverse();
+        let pieces: Vec<Piece> = tokens
+            .iter()
+            .map(|span| Piece {
+                text: text[span.start as usize..span.end as usize].to_string(),
+                span: *span,
+            })
+            .collect();
+        let mut words = Vec::new();
+        for units in morphology.words(&pieces) {
+            let mut cursor = 0;
+            for morpheme in &units.morphemes {
+                let [segment] = morpheme.segments.as_slice() else {
+                    return Err(LanguageError::new(
+                        "a discontinuous morpheme cannot be read as a nominal fragment",
+                    ));
+                };
+                if segment.start != cursor || segment.end > units.form.len() {
+                    return Err(LanguageError::new(
+                        "morpheme spans do not cover the fragment",
+                    ));
+                }
+                let form = units.form.get(segment.clone()).ok_or_else(|| {
+                    LanguageError::new("morpheme does not end at a character boundary")
+                })?;
+                let span = Span::new(
+                    units.span.start + segment.start as u64,
+                    units.span.start + segment.end as u64,
+                )
+                .ok_or_else(|| LanguageError::new("invalid morpheme span"))?;
+                words.push(self.word(form, language, Some(span))?);
+                cursor = segment.end;
+            }
+            if cursor != units.form.len() {
+                return Err(LanguageError::new("morphemes do not cover the fragment"));
+            }
+        }
+        if language.as_str() == "ja"
+            && let Some(suffix) = words.iter().position(|word| word.form == "目")
+        {
+            if suffix < 2
+                || words[suffix - 2].upos != UPos::Num
+                || words[suffix - 1].upos != UPos::Noun
+                || (suffix >= 3 && words[suffix - 3].upos == UPos::Num)
+            {
+                return Err(LanguageError::new(
+                    "the ordinal suffix needs a supported numeral and counter",
+                ));
+            }
+            words[suffix - 2]
+                .features
+                .push("NumType=Ord".parse().expect("a UD feature"));
+            words.remove(suffix);
+        }
+        let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+        let mut nodes: Vec<SyntacticWord> = words
+            .iter()
+            .map(|word| SyntacticWord {
+                form: word.form.clone(),
+                lemma: Some(word.lemma.clone()),
+                upos: word.upos,
+                xpos: None,
+                features: word.features.clone(),
+                head: None,
+                relation: "dep".parse().expect("a relation"),
+                span: word.span,
+                misc: None,
+                morphemes: word.morphemes.clone(),
+            })
+            .collect();
+        let mut at = 0;
+        let root = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
+        nodes[root].head = None;
+        nodes[root].relation = "root".parse().expect("a relation");
+        if language.as_str() == "ja" && words.get(at).is_some_and(|word| word.lemma == "だ") {
+            self.attach(&mut nodes, at, root, UniversalRelation::Cop);
+            at += 1;
+        }
+        let analysis = self.finish(
+            &forms,
+            words.len(),
+            nodes,
+            at,
+            root,
+            punctuation,
+            Vec::new(),
+        )?;
+        analysis.check()?;
+        Ok(analysis)
+    }
+
     /// The lexicon's reading of each token, or the first one it does not have.
     ///
     /// A token the language fuses is read as the words it holds -- *del* is

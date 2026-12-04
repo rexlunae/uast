@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub enum HypothesisRationale {
     /// The lexicon matched one or more words against this language.
     Lexicon,
+    /// Character-frequency and n-gram evidence from a language detector.
+    Statistical,
+    /// Lexicon and statistical evidence disagree about the language.
+    ConflictingEvidence,
     /// No lexicon entry matched, but a disambiguating signal names this
     /// language: a script unique to it, or the absence of kana for Chinese.
     UniqueScript,

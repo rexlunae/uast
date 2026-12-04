@@ -1,6 +1,6 @@
 pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Agreement, Archive, ArchiveEntry, Arity,
-    AssemblySyntax, AttributeValue, AxisOrder, BaseDimension, ByteOrder, Character,
+    AssemblySyntax, AttributeValue, AxisOrder, BaseDimension, ByteOrder, CfbNode, Character,
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, CoordinateDimension,
     CrsAuthority, CrsId, CrsInfo, CrsKind, Decimal, DecodeError, DecodeFailure, DependencyAnalysis,
     DependencyRelation, Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded,
@@ -30,6 +30,8 @@ pub use uast_cad::{
     CadError, CadIssue, IgesDocument, IgesEntry, IgesGlobal, IgesParser, IgesSection, IgesVersion,
     StepDocument, StepHeader, StepHeaderEntity, StepInstance, StepParser, StepSchema,
 };
+#[cfg(feature = "cfb")]
+pub use uast_cfb::{CfbEntry, CfbFile, CfbParser, WordDocument, WordPiece};
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "treesitter")]
@@ -99,8 +101,9 @@ pub use uast_model::{
 pub use uast_natural_language::{
     CaseMarker, CaseMarking, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
     JapaneseMorphology, LanguageProfile, Morphological, Morphology, NaturalLanguageParser,
-    NullSubject, Number, NumberFormat, Orthography, Piece, Realized, Realizer, SentenceAnalysis,
-    Spacing, Translator, Value, WordUnits, translation,
+    NullSubject, Number, NumberFormat, Orthography, Piece, RealizationAssumption, Realized,
+    Realizer, SentenceAnalysis, Spacing, TextForm, Translator, UnknownTextForm, Value, WordUnits,
+    translation,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

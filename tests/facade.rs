@@ -3,6 +3,23 @@
 //! These tests name types through `uast_grammar` alone, so a re-export that goes
 //! missing is a compile error here rather than a second dependency downstream.
 
+#[cfg(feature = "natural-language")]
+#[test]
+fn text_form_is_available_with_its_parser() {
+    use uast_grammar::{DiscourseParser, LanguageTag, NodeType, TextForm};
+
+    let language: LanguageTag = "en".parse().expect("a language tag");
+    let tree =
+        DiscourseParser::parse_form("One\nTwo", &language, TextForm::Verse).expect("verse parses");
+    assert_eq!(
+        tree.pre_order_ids()
+            .into_iter()
+            .filter(|&id| tree.node(id).node_type == NodeType::LINE)
+            .count(),
+        2
+    );
+}
+
 #[cfg(feature = "gguf")]
 #[test]
 fn the_gguf_dialect_is_available_beside_its_parser() {

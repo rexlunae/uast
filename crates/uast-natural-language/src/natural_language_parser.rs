@@ -19,10 +19,10 @@ impl NaturalLanguageParser {
     }
 
     /// Parses text using `catalog`: words are segmented, matched against the
-    /// lexicon, and the family-to-language-to-dialect path is resolved from
-    /// the matches. Lexicon evidence alone selects the path — unmatched words
-    /// and script classification do not vote. A word shared by several
-    /// languages credits each language once, not just the first catalog entry.
+    /// lexicon, and the family-to-language-to-dialect path is ranked using
+    /// lexicon, script, and, for sufficiently informative unmatched text,
+    /// statistical evidence. A word shared by several languages credits each
+    /// language once, not just the first catalog entry.
     pub fn parse_with(catalog: &Catalog, source: impl Into<String>) -> NaturalLanguageAnalysis {
         let source = source.into();
         let text = Document::new(source.clone());
@@ -76,7 +76,7 @@ impl NaturalLanguageParser {
             }
         }
 
-        let hypotheses = rank_hypotheses(catalog, &words, &language_votes);
+        let hypotheses = rank_hypotheses(catalog, &words, &language_votes, &source);
         let path = hypotheses.first().map(|h| h.path.clone());
 
         if let Some(path) = &path {
@@ -139,7 +139,9 @@ impl NaturalLanguageParser {
 /// **R2. Script only orders what the lexicon cannot name.** Script evidence
 /// exists to answer "which language is this" when no headword matched, and to
 /// break ties between candidates that already have equal lexicon evidence.
-/// It never outranks lexicon evidence.
+/// It never outranks lexicon evidence. A statistical model can distinguish
+/// languages sharing a script when no lexicon evidence exists. When it
+/// strongly disagrees with all lexicon leaders, the result stays undecided.
 ///
 /// **R3. Ambiguity is computed from observation.** A script is discounted by
 /// how many catalog languages claim *that observed script*, never by one the
@@ -161,6 +163,7 @@ fn rank_hypotheses(
     catalog: &Catalog,
     words: &[WordOccurrence],
     language_votes: &[(&LanguageTag, usize, usize)],
+    source: &str,
 ) -> Vec<LanguageHypothesis> {
     let systems = script_counts(words);
     let has_kana = systems
@@ -219,6 +222,7 @@ fn rank_hypotheses(
         candidates.push((hypothesis, w));
     }
 
+    statistical_evidence(catalog, words, source, &systems, &mut candidates);
     candidates.retain(|(_, w)| *w > 0.0);
     let total: f64 = candidates.iter().map(|(_, w)| *w).sum();
     if total <= 0.0 {
@@ -238,13 +242,201 @@ fn rank_hypotheses(
     ranked.into_iter().map(|(h, _)| h).collect()
 }
 
+/// The detector searches its complete model rather than a filtered catalog.
+/// Conflicting lexicon and statistical evidence leaves the result undecided.
+fn statistical_evidence(
+    catalog: &Catalog,
+    words: &[WordOccurrence],
+    source: &str,
+    systems: &[(WritingSystem, usize)],
+    candidates: &mut Vec<(LanguageHypothesis, f64)>,
+) {
+    if source.chars().filter(|c| c.is_alphabetic()).count() < 25 {
+        return;
+    }
+    let Some(info) = whatlang::detect(source) else {
+        return;
+    };
+    // The other scripts are attributed by the detector solely from script,
+    // not from an n-gram model. Keep our existing ambiguity handling for them.
+    if !matches!(
+        info.script(),
+        whatlang::Script::Latin
+            | whatlang::Script::Cyrillic
+            | whatlang::Script::Arabic
+            | whatlang::Script::Devanagari
+            | whatlang::Script::Hebrew
+    ) || info.confidence() < 0.8
+    {
+        return;
+    }
+    let system = match info.script() {
+        whatlang::Script::Latin => WritingSystem::Latin,
+        whatlang::Script::Cyrillic => WritingSystem::Cyrillic,
+        whatlang::Script::Arabic => WritingSystem::Arabic,
+        whatlang::Script::Devanagari => WritingSystem::Devanagari,
+        whatlang::Script::Hebrew => WritingSystem::Hebrew,
+        _ => return,
+    };
+    let total: usize = systems.iter().map(|(_, count)| count).sum();
+    let matching = systems
+        .iter()
+        .find(|(s, _)| *s == system)
+        .map_or(0, |(_, n)| *n);
+    if matching.saturating_mul(5) < total.saturating_mul(4) {
+        return;
+    }
+    let code = detector_code(info.lang());
+    if candidates.iter().any(|(h, _)| h.lexicon_matches > 0) {
+        let most_matches = candidates
+            .iter()
+            .map(|(hypothesis, _)| hypothesis.lexicon_matches)
+            .max()
+            .unwrap_or(0);
+        let agrees = candidates.iter().any(|(hypothesis, _)| {
+            hypothesis.lexicon_matches == most_matches
+                && hypothesis.path.language.code.as_str().split('-').next() == Some(code)
+        });
+        if !agrees {
+            for (hypothesis, _) in candidates.iter_mut() {
+                if hypothesis.lexicon_matches > 0 {
+                    hypothesis.rationale = HypothesisRationale::ConflictingEvidence;
+                }
+            }
+        }
+        return;
+    }
+    let Some(language) = catalog
+        .languages
+        .iter()
+        .find(|language| language.code.as_str().split('-').next() == Some(code))
+    else {
+        // A catalog with only one Latin-language entry does not make Latin
+        // unique when the independent detector identifies another language.
+        for (hypothesis, _) in candidates.iter_mut() {
+            hypothesis.rationale = HypothesisRationale::SharedScript;
+        }
+        return;
+    };
+    let Some(index) = candidates
+        .iter()
+        .position(|(hypothesis, _)| hypothesis.path.language.code == language.code)
+    else {
+        candidates.push((
+            LanguageHypothesis {
+                path: resolved_path(language, words, &language.code),
+                confidence_ppm: 0,
+                lexicon_matches: 0,
+                script_characters: script_for(language, systems),
+                rationale: HypothesisRationale::Statistical,
+            },
+            0.0,
+        ));
+        let index = candidates.len() - 1;
+        return apply_statistical_weight(candidates, index, info.confidence());
+    };
+    candidates[index].0.rationale = HypothesisRationale::Statistical;
+    apply_statistical_weight(candidates, index, info.confidence());
+}
+
+fn apply_statistical_weight(
+    candidates: &mut [(LanguageHypothesis, f64)],
+    index: usize,
+    confidence: f64,
+) {
+    let other: f64 = candidates
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != index)
+        .map(|(_, (_, weight))| weight)
+        .sum();
+    let confidence = confidence.clamp(0.0, 0.99);
+    candidates[index].1 =
+        (other.max(1.0) * confidence / (1.0 - confidence)).max(candidates[index].1);
+}
+
+fn detector_code(language: whatlang::Lang) -> &'static str {
+    use whatlang::Lang::*;
+    match language {
+        Epo => "eo",
+        Eng => "en",
+        Rus => "ru",
+        Cmn => "zh",
+        Spa => "es",
+        Por => "pt",
+        Ita => "it",
+        Ben => "bn",
+        Fra => "fr",
+        Deu => "de",
+        Ukr => "uk",
+        Kat => "ka",
+        Ara => "ar",
+        Hin => "hi",
+        Jpn => "ja",
+        Heb => "he",
+        Yid => "yi",
+        Pol => "pl",
+        Amh => "am",
+        Jav => "jv",
+        Kor => "ko",
+        Nob => "nb",
+        Dan => "da",
+        Swe => "sv",
+        Fin => "fi",
+        Tur => "tr",
+        Nld => "nl",
+        Hun => "hu",
+        Ces => "cs",
+        Ell => "el",
+        Bul => "bg",
+        Bel => "be",
+        Mar => "mr",
+        Kan => "kn",
+        Ron => "ro",
+        Slv => "sl",
+        Hrv => "hr",
+        Srp => "sr",
+        Mkd => "mk",
+        Lit => "lt",
+        Lav => "lv",
+        Est => "et",
+        Tam => "ta",
+        Vie => "vi",
+        Urd => "ur",
+        Tha => "th",
+        Guj => "gu",
+        Uzb => "uz",
+        Pan => "pa",
+        Aze => "az",
+        Ind => "id",
+        Tel => "te",
+        Pes => "fa",
+        Mal => "ml",
+        Ori => "or",
+        Mya => "my",
+        Nep => "ne",
+        Sin => "si",
+        Khm => "km",
+        Tuk => "tk",
+        Aka => "ak",
+        Zul => "zu",
+        Sna => "sn",
+        Afr => "af",
+        Lat => "la",
+        Slk => "sk",
+        Cat => "ca",
+        Tgl => "tl",
+        Hye => "hy",
+        Cym => "cy",
+    }
+}
+
 /// How the script-only evidence for `language` should be labelled, or `None`
 /// when the script cannot be attributed to it.
 ///
-/// A script unique to one language names that language. A shared script is a
-/// default, not a finding. Han is written by Chinese and Japanese alike, so
-/// kana presence decides between them: a passage with kana is Japanese, one
-/// without is Chinese.
+/// A script shared by languages outside the catalog is still not a finding,
+/// even if only one catalog entry claims it. Han is written by Chinese and
+/// Japanese alike, so kana presence distinguishes Japanese.
 fn hypothesis_rationale(
     catalog: &Catalog,
     language: &uast_core::Language,
@@ -263,7 +455,16 @@ fn hypothesis_rationale(
         return None;
     }
     let unique = systems.iter().filter(|(system, _)| {
-        language.script(system).is_some() && script_claims(catalog, system) == 1
+        language.script(system).is_some()
+            && script_claims(catalog, system) == 1
+            && !matches!(
+                system,
+                WritingSystem::Latin
+                    | WritingSystem::Cyrillic
+                    | WritingSystem::Arabic
+                    | WritingSystem::Devanagari
+                    | WritingSystem::Hebrew
+            )
     });
     if unique.count() > 0
         || (language.code == "zh".parse::<LanguageTag>().expect("Chinese tag")
@@ -974,6 +1175,104 @@ mod tests {
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
+    }
+
+    #[test]
+    fn statistical_evidence_identifies_unlisted_words() {
+        for (text, expected) in [
+            (
+                "Общество с ограниченной ответственностью «ИБС Экспертиза»",
+                "ru",
+            ),
+            (
+                "Los viajeros recorrieron las montañas durante varios días y descansaron junto al río.",
+                "es",
+            ),
+            (
+                "The travelers crossed the mountains and rested beside the river before continuing.",
+                "en",
+            ),
+        ] {
+            let analysis = NaturalLanguageParser::parse(text);
+            assert!(
+                analysis.is_decided(),
+                "{text:?}: {:?}; detector: {:?}",
+                analysis.hypotheses,
+                whatlang::detect(text)
+            );
+            assert_eq!(analysis.best().unwrap().tag().as_str(), expected, "{text}");
+            assert_eq!(
+                analysis.best().unwrap().rationale,
+                uast_core::HypothesisRationale::Statistical
+            );
+        }
+    }
+
+    #[test]
+    fn statistical_evidence_does_not_force_an_unavailable_language() {
+        let text = "Die Reisenden wanderten mehrere Tage durch die Berge und ruhten am Fluss.";
+        let analysis = NaturalLanguageParser::parse(text);
+        assert!(
+            analysis
+                .hypotheses
+                .iter()
+                .all(|hypothesis| hypothesis.rationale
+                    != uast_core::HypothesisRationale::Statistical),
+            "{:?}",
+            analysis.hypotheses
+        );
+        assert!(!analysis.is_decided());
+        let mut catalog = Catalog::builtin().clone();
+        catalog
+            .languages
+            .retain(|language| language.code.as_str() == "en");
+        catalog.lexicon.clear();
+        let restricted = NaturalLanguageParser::parse_with(&catalog, text);
+        assert!(!restricted.is_decided(), "{:?}", restricted.hypotheses);
+    }
+
+    #[test]
+    fn statistical_evidence_preserves_uncertainty_for_uninformative_text() {
+        for text in [
+            "Hello world.",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "qzxqzxqzxqzxqzxqzxqzxqzxqzxqzxqzxqzxqzx",
+        ] {
+            let analysis = NaturalLanguageParser::parse(text);
+            assert!(!analysis.is_decided(), "{text}: {:?}", analysis.hypotheses);
+        }
+    }
+
+    #[test]
+    fn a_catalog_with_one_cyrillic_or_latin_language_does_not_make_script_unique() {
+        let mut catalog = Catalog::builtin().clone();
+        catalog
+            .languages
+            .retain(|language| language.code.as_str() == "ru");
+        catalog.lexicon.clear();
+        let short = NaturalLanguageParser::parse_with(&catalog, "Привет");
+        assert_eq!(short.best().unwrap().tag().as_str(), "ru");
+        assert!(!short.is_decided(), "{:?}", short.hypotheses);
+
+        let mut catalog = Catalog::builtin().clone();
+        catalog
+            .languages
+            .retain(|language| language.code.as_str() == "en");
+        catalog.lexicon.clear();
+        let short = NaturalLanguageParser::parse_with(&catalog, "Hello");
+        assert!(!short.is_decided(), "{:?}", short.hypotheses);
+    }
+
+    #[test]
+    fn contradictory_lexicon_and_statistical_evidence_is_not_a_finding() {
+        let text = "color Los viajeros recorrieron las montañas durante varios días y descansaron junto al río.";
+        let analysis = NaturalLanguageParser::parse(text);
+        assert_eq!(analysis.best().unwrap().tag().as_str(), "en");
+        assert_eq!(
+            analysis.best().unwrap().rationale,
+            uast_core::HypothesisRationale::ConflictingEvidence
+        );
+        assert!(!analysis.is_decided());
     }
 
     #[test]

@@ -26,6 +26,8 @@ pub enum FileFormat {
     Odt,
     Ods,
     Odp,
+    /// A Compound File Binary structured-storage container.
+    Cfb,
     /// A tar archive, whose entries follow the metadata blocks.
     Tar,
     /// A single compressed stream.
@@ -164,6 +166,7 @@ impl FileFormat {
             Self::Odt => "odt",
             Self::Ods => "ods",
             Self::Odp => "odp",
+            Self::Cfb => "cfb",
             Self::Tar => "tar",
             Self::Gzip => "gz",
             Self::Bzip2 => "bz2",
@@ -249,6 +252,7 @@ impl FileFormat {
             "odt" => Self::Odt,
             "ods" => Self::Ods,
             "odp" => Self::Odp,
+            "cfb" | "doc" | "xls" | "ppt" => Self::Cfb,
             "tar" => Self::Tar,
             "gz" | "gzip" => Self::Gzip,
             "bz2" | "bzip2" => Self::Bzip2,
@@ -344,6 +348,7 @@ impl FileFormat {
             | Self::Odt
             | Self::Ods
             | Self::Odp
+            | Self::Cfb
             | Self::Tar
             | Self::Kmz
             | Self::ThreeMf
@@ -451,6 +456,7 @@ impl FileFormat {
             Self::Gzip => &[Signature::Head(b"\x1f\x8b")],
             Self::Bzip2 => &[Signature::Head(b"BZh")],
             Self::Xz => &[Signature::Head(b"\xfd7zXZ\0")],
+            Self::Cfb => &[Signature::Head(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")],
             // Three spellings, because the detector names all three: a local file header, an
             // end-of-central-directory record (which is what an *empty* archive is), and a
             // spanning marker. A declaration that named one would answer differently from the
@@ -654,6 +660,7 @@ impl FileFormat {
         // at the front. The order matters — a GUID disk carries a boot record too, so
         // the table is asked before the record.
         for format in [
+            Self::Cfb,
             // The geospatial containers state a signature of four bytes or more, which no
             // disk format shares, so they are asked before the two-byte boot record can
             // claim a file that happens to hold 55 AA at byte 510.
@@ -1178,6 +1185,19 @@ fn is_mp4_brand(brand: &[u8]) -> bool {
 mod tests {
     use super::FileFormat;
     use crate::archive::{FormatFamily, Signature};
+
+    #[test]
+    fn cfb_signature_and_legacy_office_extensions_name_a_container() {
+        let mut bytes = vec![0; 512];
+        bytes[..8].copy_from_slice(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1");
+        bytes[510..].copy_from_slice(&[0x55, 0xaa]);
+        assert_eq!(FileFormat::of_magic(&bytes), Some(FileFormat::Cfb));
+        assert_eq!(FileFormat::of_path("report.DOC"), Some(FileFormat::Cfb));
+        assert_eq!(FileFormat::of_extension("cfb"), Some(FileFormat::Cfb));
+        assert!(FileFormat::Cfb.is_container());
+        assert_eq!(FileFormat::Cfb.extension(), Some("cfb"));
+        assert!(FileFormat::of_magic(&bytes[..7]).is_none());
+    }
 
     /// A VHD footer: the last 512 bytes of any VHD, whatever the image kind.
     fn vhd_footer() -> Vec<u8> {

@@ -96,7 +96,63 @@ impl Catalog {
                         ("are", &["Number=Plur", "Person=3", "Tense=Pres"]),
                     ],
                 ),
+                entry(
+                    UPos::Pron,
+                    "it",
+                    &[("it", &["Number=Sing", "Person=3", "Case=Nom"])],
+                ),
                 entry(UPos::Noun, "cat", &[("cat", &["Number=Sing"])]),
+                entry(UPos::Noun, "line", &[("line", &[])]),
+                entry(
+                    UPos::Num,
+                    "one",
+                    &[("one", &[]), ("first", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "two",
+                    &[("two", &[]), ("second", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "three",
+                    &[("three", &[]), ("third", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "four",
+                    &[("four", &[]), ("fourth", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "five",
+                    &[("five", &[]), ("fifth", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "six",
+                    &[("six", &[]), ("sixth", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "seven",
+                    &[("seven", &[]), ("seventh", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "eight",
+                    &[("eight", &[]), ("eighth", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "nine",
+                    &[("nine", &[]), ("ninth", &["NumType=Ord"])],
+                ),
+                entry(
+                    UPos::Num,
+                    "ten",
+                    &[("ten", &[]), ("tenth", &["NumType=Ord"])],
+                ),
                 entry(UPos::Noun, "dog", &[("dog", &["Number=Sing"])]),
                 entry(UPos::Noun, "mat", &[("mat", &["Number=Sing"])]),
                 entry(UPos::Adp, "on", &[("on", &[])]),
@@ -186,6 +242,7 @@ impl Catalog {
                     "だ",
                     &[
                         ("だ", &["Tense=Pres"]),
+                        ("です", &["Tense=Pres", "Polite=Form"]),
                         ("で", &["Tense=Pres", "VerbForm=Ger"]),
                     ],
                 ),
@@ -204,6 +261,19 @@ impl Catalog {
                 // written: *house*, *big* and the topic は already above.
                 entry_in(ja, UPos::Noun, "家", &[("家", &[])]),
                 entry_in(ja, UPos::Adj, "大きい", &[("大きい", &[])]),
+                entry_in(ja, UPos::Noun, "行", &[("行", &[])]),
+                entry_in(ja, UPos::Noun, "日", &[("日", &[])]),
+                entry_in(ja, UPos::Part, "目", &[("目", &[])]),
+                entry_in(ja, UPos::Num, "一", &[("一", &[])]),
+                entry_in(ja, UPos::Num, "二", &[("二", &[])]),
+                entry_in(ja, UPos::Num, "三", &[("三", &[])]),
+                entry_in(ja, UPos::Num, "四", &[("四", &[])]),
+                entry_in(ja, UPos::Num, "五", &[("五", &[])]),
+                entry_in(ja, UPos::Num, "六", &[("六", &[])]),
+                entry_in(ja, UPos::Num, "七", &[("七", &[])]),
+                entry_in(ja, UPos::Num, "八", &[("八", &[])]),
+                entry_in(ja, UPos::Num, "九", &[("九", &[])]),
+                entry_in(ja, UPos::Num, "十", &[("十", &[])]),
                 // The words a hop from Chinese into Japanese needs.
                 entry_in(ja, UPos::Pron, "私", &[("私", &[])]),
                 entry_in(ja, UPos::Verb, "好き", &[("好き", &[])]),
@@ -492,6 +562,18 @@ impl Catalog {
                 entry_in(id, UPos::Noun, "rumah", &[("rumah", &[])]),
                 entry_in(id, UPos::Adj, "besar", &[("besar", &[])]),
                 entry_in(id, UPos::Verb, "adalah", &[("adalah", &[])]),
+                entry_in(
+                    id,
+                    UPos::Num,
+                    "satu",
+                    &[("satu", &[]), ("pertama", &["NumType=Ord"])],
+                ),
+                entry_in(
+                    id,
+                    UPos::Num,
+                    "dua",
+                    &[("dua", &[]), ("kedua", &["NumType=Ord"])],
+                ),
             ],
         }
     }

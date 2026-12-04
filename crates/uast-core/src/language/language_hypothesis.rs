@@ -17,8 +17,8 @@ pub struct LanguageHypothesis {
     pub path: LanguagePath,
     /// Normalized weight in `0.0..=1.0`; the hypotheses sum to 1.0.
     ///
-    /// Stored as parts per million so the enclosing `Uast` keeps its `Eq`
-    /// bound, which a floating-point field would forfeit.
+    /// This is a relative score, not a calibrated probability. It is stored
+    /// as parts per million so the enclosing `Uast` retains `Eq`.
     pub confidence_ppm: u32,
     /// Lexicon matches that voted for this language.
     pub lexicon_matches: usize,
@@ -41,12 +41,14 @@ impl LanguageHypothesis {
         self
     }
 
-    /// Whether real evidence selected this hypothesis, as opposed to it being
-    /// the catalog's default for a script several languages share. A defaulted
-    /// hypothesis is still reported, because it may be the right answer under
-    /// the caller's assumptions; it is just not a finding.
+    /// Whether evidence selected this hypothesis without a known conflict.
+    /// Defaults and conflicting hypotheses are still reported as candidates,
+    /// but are not findings.
     pub fn is_finding(&self) -> bool {
-        !matches!(self.rationale, HypothesisRationale::SharedScript)
+        !matches!(
+            self.rationale,
+            HypothesisRationale::SharedScript | HypothesisRationale::ConflictingEvidence
+        )
     }
 
     /// A language tag for this hypothesis.
@@ -86,6 +88,7 @@ mod tests {
         assert!(hypothesis(HypothesisRationale::Lexicon).is_finding());
         assert!(hypothesis(HypothesisRationale::UniqueScript).is_finding());
         assert!(!hypothesis(HypothesisRationale::SharedScript).is_finding());
+        assert!(!hypothesis(HypothesisRationale::ConflictingEvidence).is_finding());
     }
 
     #[test]
