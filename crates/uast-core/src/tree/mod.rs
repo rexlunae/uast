@@ -12,6 +12,7 @@ mod attribute_value;
 #[cfg(test)]
 mod byte_order_tests;
 mod cad_node;
+mod cfb_node;
 mod compact_error;
 mod compact_field_id;
 mod compact_kind;
@@ -82,6 +83,7 @@ mod xml_node;
 pub use arity::Arity;
 pub use attribute_value::AttributeValue;
 pub use cad_node::CadNode;
+pub use cfb_node::CfbNode;
 pub use compact_error::CompactError;
 pub use compact_field_id::CompactFieldId;
 pub use compact_kind::CompactKind;

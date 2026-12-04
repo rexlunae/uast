@@ -238,6 +238,16 @@ rather than a constant of the reader or the writer:
   says so, so a sentence read and written again is the sentence:
   `富士山は日本の活火山である。`.
 
+`SentenceAnalysis` can also read a lexicon-backed nominal fragment or a
+subjectless nominal predicate with `だ` or `です`. The latter retains its
+copula and politeness; realization into a language requiring an explicit
+subject fails instead of inventing one. Simple lexicon-backed numeral-counter
+ordinals are analyzed with `NumType=Ord`; compound numerals and counters not
+in the seed lexicon are not yet supported. For an English ordinal predicate,
+`realize_assuming_it` optionally supplies a singular "it" and a definite
+article, returning those assumptions alongside the text. Callers must report
+the assumptions; ordinary `realize` remains strict.
+
 `NumberFormat` and `Number` carry a number across a hop by its value and not
 its spelling: `3775.56` is `3775,56` in Spanish, and the source's value comes
 back exactly. `Translator::translate` makes that hop over trees, so a chain of
@@ -280,9 +290,10 @@ words. Implementations live elsewhere in the workspace: `FormulaEmbedder` in
 ## Language identification
 
 `NaturalLanguageParser::parse` returns every viable language as a
-`LanguageHypothesis` with a confidence in parts per million, best first, and
+`LanguageHypothesis` with a relative score in parts per million, best first, and
 `path` (family, language, dialect) for the leader. The scoring rules are
-written down in the source and each has a test:
+written down in the source and each has a test. Scores are normalized weights,
+not calibrated probabilities.
 
 - A lexicon match outweighs any amount of script evidence. Script-only
   candidates are capped below one lexicon match.
@@ -291,10 +302,15 @@ written down in the source and each has a test:
   many catalog languages claim it, counted only for scripts the text contains.
   Han with kana is Japanese, Han without kana is Chinese.
 - A language with no positive evidence is not a candidate.
+- For sufficiently long text, a character-frequency model can distinguish
+  languages sharing a script. It searches its full model even when the
+  caller's catalog is restricted; it cannot select a language absent from
+  that catalog. Strong disagreement with lexicon leaders leaves the result
+  undecided rather than overriding the lexicon.
 - Ordering is deterministic: equal scores break by the earliest lexicon
   occurrence, then by tag.
 - Ambiguity is reported. `is_decided()` is false when the leader is only
-  the default for a shared script, or when a rival's confidence is within
+  the default for a shared script, evidence conflicts, or a rival's score is within
   0.2 of the leader's; read `hypotheses` then, not `path`.
 
 The dialect comes from the lexemes' dialect votes (`colour` is `en-GB`,

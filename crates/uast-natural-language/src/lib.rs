@@ -15,6 +15,7 @@ mod predicate;
 
 mod orthography;
 
+mod realization_assumption;
 mod realized;
 mod realizer;
 mod seed;
@@ -39,6 +40,7 @@ pub use number::{Number, Value};
 pub use number_format::NumberFormat;
 pub use orthography::{Orthography, Spacing};
 pub use predicate::Predicate;
+pub use realization_assumption::RealizationAssumption;
 pub use realized::Realized;
 pub use realizer::Realizer;
 pub use sentence_analysis::SentenceAnalysis;

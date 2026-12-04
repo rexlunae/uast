@@ -1,0 +1,12 @@
+[package]
+name = "uast-cfb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Compound File Binary and legacy Word readers for UAST"
+readme = "README.md"
+
+[dependencies]
+cfb = "0.16"
+uast-core.workspace = true

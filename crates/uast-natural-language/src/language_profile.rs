@@ -462,6 +462,14 @@ impl LanguageProfile {
         // very word".
         let rules = vec![
             Rule::after(UniversalRelation::Punct, 1),
+            Rule::before(UniversalRelation::Nsubj, 0)
+                .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
+            Rule::before(UniversalRelation::Obj, 0)
+                .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
+            Rule::before(UniversalRelation::Iobj, 0)
+                .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
+            Rule::before(UniversalRelation::Obl, 0)
+                .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
             Rule::before(UniversalRelation::Nsubj, 1),
             Rule::before(UniversalRelation::Nummod, 1),
             Rule::before(UniversalRelation::Obj, 2),
@@ -493,7 +501,8 @@ impl LanguageProfile {
             // A word the table does not name stands after its head, as the
             // particle that marks it does. The predicate is last because the
             // table says so: every phrase's relation stands before it.
-            order: Linearization::new(rules, Side::After),
+            order: Linearization::new(rules, Side::After)
+                .phrase_final(&[UniversalRelation::Case, UniversalRelation::Discourse]),
             agreement: Agreement::new(&[], &[]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
@@ -667,6 +676,7 @@ impl LanguageProfile {
         // Indonesian has no articles.
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Nummod, 1).only(&["NumType=Ord"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::after(UniversalRelation::Det, 2),
         ];

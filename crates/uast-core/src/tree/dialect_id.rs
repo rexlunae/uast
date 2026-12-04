@@ -113,6 +113,8 @@ impl DialectId {
     /// Pickle, registry id 34: Python's object serialization, read as the
     /// object graph its opcodes build.
     pub const PICKLE: Self = Self(34);
+    /// Microsoft Compound File Binary structured storage, registry id 35.
+    pub const CFB: Self = Self(35);
 
     /// The dialect of a raw registry id.
     ///
@@ -170,6 +172,7 @@ impl DialectId {
             32 => "model",
             33 => "cad",
             34 => "pickle",
+            35 => "cfb",
             _ => return None,
         })
     }

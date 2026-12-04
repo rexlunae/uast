@@ -2,6 +2,8 @@ use super::{DependencyAnalysis, Feature, SyntacticWord, UPos, UniversalRelation}
 use crate::LanguageError;
 use serde::{Deserialize, Serialize};
 
+type OrderedChildren<'a> = (&'a [Vec<usize>], &'a [(Side, u8, bool)]);
+
 /// Which side of its head a dependent is spoken on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Side {
@@ -40,6 +42,9 @@ pub struct Rule {
     /// and fuses after an imperative.
     #[serde(default)]
     pub when_head: Vec<Feature>,
+    /// A dependent relation and the features that dependent must carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_dependent: Option<(UniversalRelation, Vec<Feature>)>,
     pub side: Side,
     pub rank: u8,
 }
@@ -51,6 +56,7 @@ impl Rule {
             relation,
             when: Vec::new(),
             when_head: Vec::new(),
+            when_dependent: None,
             side: Side::Before,
             rank,
         }
@@ -62,6 +68,7 @@ impl Rule {
             relation,
             when: Vec::new(),
             when_head: Vec::new(),
+            when_dependent: None,
             side: Side::After,
             rank,
         }
@@ -102,6 +109,18 @@ impl Rule {
             .collect();
         self
     }
+
+    /// Applies when a direct dependent of the word carries these features.
+    pub fn when_dependent(mut self, relation: UniversalRelation, features: &[&str]) -> Self {
+        self.when_dependent = Some((
+            relation,
+            features
+                .iter()
+                .map(|feature| feature.parse().expect("a UD feature"))
+                .collect(),
+        ));
+        self
+    }
 }
 
 /// A language's order of words: where each relation stands beside its head, and
@@ -117,6 +136,9 @@ impl Rule {
 pub struct Linearization {
     pub rules: Vec<Rule>,
     pub otherwise: Side,
+    /// Relations emitted after all other dependents of their phrase head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrase_final: Vec<UniversalRelation>,
     /// Whether the finite verb stands second in a main clause, after the first
     /// constituent: German says *Heute sieht der Hund den Mann*, not *Heute der
     /// Hund sieht den Mann*.
@@ -130,6 +152,7 @@ impl Linearization {
         Self {
             rules,
             otherwise,
+            phrase_final: Vec::new(),
             verb_second: false,
         }
     }
@@ -147,9 +170,29 @@ impl Linearization {
         self
     }
 
-    /// The side and rank of `word`, for sorting a head's dependents: the first
-    /// rule whose relation matches and whose features the word carries.
+    /// Marks relations whose subtrees follow the rest of their head's phrase.
+    pub fn phrase_final(mut self, relations: &[UniversalRelation]) -> Self {
+        self.phrase_final = relations.to_vec();
+        self
+    }
+
+    /// The side and rank of `word`, without dependent-conditioned rules.
+    /// Phrase-final relations are always placed after their head.
     pub fn key(&self, word: &SyntacticWord, head: Option<&SyntacticWord>) -> (Side, u8) {
+        let (side, rank) = self.key_with_dependents(word, head, &[]);
+        if self.phrase_final.contains(&word.relation.relation) {
+            (Side::After, rank)
+        } else {
+            (side, rank)
+        }
+    }
+
+    fn key_with_dependents(
+        &self,
+        word: &SyntacticWord,
+        head: Option<&SyntacticWord>,
+        dependents: &[&SyntacticWord],
+    ) -> (Side, u8) {
         self.rules
             .iter()
             .find(|rule| {
@@ -162,6 +205,17 @@ impl Linearization {
                         .when_head
                         .iter()
                         .all(|wanted| head.is_some_and(|head| head.features.contains(wanted)))
+                    && rule
+                        .when_dependent
+                        .as_ref()
+                        .is_none_or(|(relation, features)| {
+                            dependents.iter().any(|dependent| {
+                                dependent.relation.relation == *relation
+                                    && features
+                                        .iter()
+                                        .all(|feature| dependent.features.contains(feature))
+                            })
+                        })
             })
             .map(|rule| (rule.side, rule.rank))
             .unwrap_or((self.otherwise, u8::MAX))
@@ -354,6 +408,7 @@ impl Linearization {
                     relation,
                     when,
                     when_head,
+                    when_dependent: None,
                     side,
                     rank: rank.get(&(relation, fit.majority)).copied().unwrap_or(0),
                 });
@@ -362,6 +417,7 @@ impl Linearization {
                 relation,
                 when: Vec::new(),
                 when_head: Vec::new(),
+                when_dependent: None,
                 side: fit.majority,
                 rank: rank.get(&(relation, fit.majority)).copied().unwrap_or(0),
             });
@@ -413,19 +469,45 @@ impl Linearization {
 
         // Before its head, lowest rank first; then after it. Ties keep the
         // order the words were given in, so the result is deterministic.
+        let keys: Vec<_> = analysis
+            .words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| {
+                let dependents: Vec<_> = children[at]
+                    .iter()
+                    .map(|&child| &analysis.words[child])
+                    .collect();
+                let (side, rank) = self.key_with_dependents(
+                    word,
+                    word.head.map(|head| &analysis.words[head]),
+                    &dependents,
+                );
+                let phrase_final = self.phrase_final.contains(&word.relation.relation);
+                (
+                    if phrase_final { Side::After } else { side },
+                    rank,
+                    phrase_final,
+                )
+            })
+            .collect();
         for kids in &mut children {
             kids.sort_by_key(|&kid| {
-                let (side, rank) = self.key(
-                    &analysis.words[kid],
-                    analysis.words[kid].head.map(|head| &analysis.words[head]),
-                );
-                (side == Side::After, rank, kid)
+                let (side, rank, phrase_final) = keys[kid];
+                (side == Side::After, phrase_final, rank, kid)
             });
         }
 
         let mut out = Vec::with_capacity(analysis.words.len());
         let mut seen = vec![false; analysis.words.len()];
-        self.emit(analysis, &children, roots[0], true, &mut seen, &mut out)?;
+        self.emit(
+            analysis,
+            (&children, &keys),
+            roots[0],
+            true,
+            &mut seen,
+            &mut out,
+        )?;
         if out.len() != analysis.words.len() {
             return Err(LanguageError::new(
                 "the analysis is not one tree: some words are reached by no head",
@@ -438,7 +520,7 @@ impl Linearization {
     fn emit(
         &self,
         analysis: &DependencyAnalysis,
-        children: &[Vec<usize>],
+        ordering: OrderedChildren<'_>,
         at: usize,
         root: bool,
         seen: &mut [bool],
@@ -450,34 +532,29 @@ impl Linearization {
                 at + 1
             )));
         }
+        let (children, keys) = ordering;
         let kids = &children[at];
         let split = kids
             .iter()
-            .position(|&kid| {
-                self.key(
-                    &analysis.words[kid],
-                    analysis.words[kid].head.map(|head| &analysis.words[head]),
-                )
-                .0 == Side::After
-            })
+            .position(|&kid| keys[kid].0 == Side::After)
             .unwrap_or(kids.len());
         // A verb-second language puts the first constituent, then the finite
         // verb, then everything else the verb asks for before it.
         let second = root && self.verb_second && split > 1 && finite_verb(&analysis.words[at]);
         if second {
-            self.emit(analysis, children, kids[0], false, seen, out)?;
+            self.emit(analysis, ordering, kids[0], false, seen, out)?;
             out.push(at);
             for &kid in &kids[1..split] {
-                self.emit(analysis, children, kid, false, seen, out)?;
+                self.emit(analysis, ordering, kid, false, seen, out)?;
             }
         } else {
             for &kid in &kids[..split] {
-                self.emit(analysis, children, kid, false, seen, out)?;
+                self.emit(analysis, ordering, kid, false, seen, out)?;
             }
             out.push(at);
         }
         for &kid in &kids[split..] {
-            self.emit(analysis, children, kid, false, seen, out)?;
+            self.emit(analysis, ordering, kid, false, seen, out)?;
         }
         Ok(())
     }
@@ -539,6 +616,23 @@ mod tests {
             ],
             Side::After,
         )
+    }
+
+    #[test]
+    fn phrase_final_key_reports_effective_side() {
+        let analysis = DependencyAnalysis::from_conllu(
+            "1\tmarker\tmarker\tPART\t_\t_\t2\tcase\t_\t_\n\
+             2\tword\tword\tNOUN\t_\t_\t0\troot\t_\t_\n",
+        )
+        .unwrap();
+        let order =
+            Linearization::new(vec![Rule::before(UniversalRelation::Case, 3)], Side::Before)
+                .phrase_final(&[UniversalRelation::Case]);
+        assert_eq!(
+            order.key(&analysis.words[0], Some(&analysis.words[1])),
+            (Side::After, 3)
+        );
+        assert_eq!(order.order(&analysis).unwrap(), vec![1, 0]);
     }
 
     #[test]

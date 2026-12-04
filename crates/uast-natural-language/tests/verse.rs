@@ -21,10 +21,177 @@
 //! that separates runs of lines is the `Stanza`'s.
 
 use uast_core::{LanguageTag, NodeType};
-use uast_natural_language::{DiscourseParser, TextForm};
+use uast_natural_language::{DiscourseParser, RealizationAssumption, SentenceAnalysis, TextForm};
 
 fn japanese() -> LanguageTag {
     "ja".parse().expect("a language tag")
+}
+
+#[test]
+fn nominal_fragments_share_an_analysis_across_targets() {
+    let source = japanese();
+    let analysis = SentenceAnalysis::read("大きい家", &source).expect("a nominal fragment");
+    let root = analysis.analysis.root().unwrap();
+    assert_eq!(analysis.analysis.words[root].lemma.as_deref(), Some("家"));
+    assert!(
+        analysis
+            .analysis
+            .words
+            .iter()
+            .any(|word| word.lemma.as_deref() == Some("大きい") && word.head == Some(root))
+    );
+    let english = analysis
+        .realize(
+            &source,
+            &"en".parse().unwrap(),
+            &[
+                ("家".into(), "house".into()),
+                ("大きい".into(), "big".into()),
+            ],
+        )
+        .unwrap();
+    let spanish = analysis
+        .realize(
+            &source,
+            &"es".parse().unwrap(),
+            &[
+                ("家".into(), "casa".into()),
+                ("大きい".into(), "grande".into()),
+            ],
+        )
+        .unwrap();
+    assert_eq!(english, "Big house");
+    assert_eq!(spanish, "Casa grande");
+}
+
+#[test]
+fn unsupported_fragment_does_not_translate_partially() {
+    assert!(SentenceAnalysis::read("大きい未知家", &japanese()).is_err());
+}
+
+#[test]
+fn japanese_ordinal_counters_keep_their_ordinal_meaning() {
+    let source = japanese();
+    let target: LanguageTag = "en".parse().unwrap();
+    let mappings = [
+        ("一".into(), "one".into()),
+        ("二".into(), "two".into()),
+        ("行".into(), "line".into()),
+        ("日".into(), "day".into()),
+    ];
+    for (input, expected) in [("一行目", "First line"), ("二日目", "Second day")] {
+        let analysis = SentenceAnalysis::read(input, &source).unwrap();
+        assert!(analysis.analysis.words.iter().any(|word| {
+            word.features
+                .iter()
+                .any(|feature| feature.to_string() == "NumType=Ord")
+        }));
+        assert_eq!(
+            analysis.realize(&source, &target, &mappings).unwrap(),
+            expected
+        );
+        let indonesian: LanguageTag = "id".parse().unwrap();
+        let indonesian_words = [
+            ("一".into(), "satu".into()),
+            ("二".into(), "dua".into()),
+            ("行".into(), "baris".into()),
+            ("日".into(), "hari".into()),
+        ];
+        let expected = if input == "一行目" {
+            "Baris pertama"
+        } else {
+            "Hari kedua"
+        };
+        assert_eq!(
+            analysis
+                .realize(&source, &indonesian, &indonesian_words)
+                .unwrap(),
+            expected
+        );
+    }
+    let predicate = SentenceAnalysis::read("二行目です", &source).unwrap();
+    assert!(predicate.realize(&source, &target, &mappings).is_err());
+    let mut with_copula = mappings.to_vec();
+    with_copula.push(("だ".into(), "be".into()));
+    assert_eq!(
+        predicate
+            .realize_assuming_it(&source, &target, &with_copula)
+            .unwrap(),
+        (
+            "It is the second line".into(),
+            vec![RealizationAssumption::SingularItAndDefiniteOrdinal]
+        )
+    );
+    let another = SentenceAnalysis::read("二日目だ!", &source).unwrap();
+    assert_eq!(
+        another
+            .realize_assuming_it(&source, &target, &with_copula)
+            .unwrap(),
+        (
+            "It is the second day!".into(),
+            vec![RealizationAssumption::SingularItAndDefiniteOrdinal]
+        )
+    );
+    assert_eq!(
+        SentenceAnalysis::read("一行目", &source)
+            .unwrap()
+            .realize_assuming_it(&source, &target, &with_copula)
+            .unwrap(),
+        ("First line".into(), vec![])
+    );
+    let cardinal = SentenceAnalysis::read("二行", &source).unwrap();
+    assert!(cardinal.realize(&source, &target, &mappings).is_err());
+    assert!(SentenceAnalysis::read("十一行目", &source).is_err());
+    let ordinal = SentenceAnalysis::read("一行目", &source).unwrap();
+    assert!(ordinal.realize(&source, &source, &[]).is_err());
+    assert!(
+        ordinal
+            .realize(
+                &source,
+                &"es".parse().unwrap(),
+                &[("一".into(), "uno".into()), ("行".into(), "línea".into())],
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn nominal_predicate_retains_the_polite_copula_without_inventing_a_subject() {
+    let source = japanese();
+    let analysis = SentenceAnalysis::read("家です", &source).unwrap();
+    let root = analysis.analysis.root().unwrap();
+    let copula = analysis
+        .analysis
+        .words
+        .iter()
+        .find(|word| word.relation.relation == uast_core::UniversalRelation::Cop)
+        .unwrap_or_else(|| panic!("{:?}", analysis.analysis));
+    assert_eq!(copula.head, Some(root));
+    assert_eq!(copula.lemma.as_deref(), Some("だ"));
+    assert!(
+        copula
+            .features
+            .iter()
+            .any(|feature| feature.to_string() == "Polite=Form")
+    );
+    assert!(
+        !analysis
+            .analysis
+            .words
+            .iter()
+            .any(|word| { word.relation.relation == uast_core::UniversalRelation::Nsubj })
+    );
+    let result = analysis.realize(
+        &source,
+        &"en".parse().unwrap(),
+        &[("家".into(), "house".into()), ("だ".into(), "be".into())],
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("requires a subject")
+    );
 }
 
 /// Ten lines in two runs, with the shapes this reader must handle: a line with

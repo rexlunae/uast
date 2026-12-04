@@ -532,13 +532,7 @@ fn a_marked_subject_outranks_a_topic_and_keeps_its_role() {
 }
 
 #[test]
-fn a_displaced_topic_is_read_correctly_and_its_order_is_a_known_limit() {
-    // The reader is right: 静岡県 keeps the subject its が names, the topic
-    // 富士山は is still the topic, and the に-phrase is a place. Writing it back
-    // puts the topic last rather than first, because the order table can rank
-    // a word only among the words that share its head, and the topic and the
-    // subject do share one. That is a limit of the table and not of the
-    // reading, and this test states both so neither is lost.
+fn a_displaced_topic_precedes_the_marked_subject() {
     let analysis = read("富士山は静岡県が日本にある。").expect("it reads");
     assert_eq!(
         word(&analysis, "静岡県").1,
@@ -553,9 +547,63 @@ fn a_displaced_topic_is_read_correctly_and_its_order_is_a_known_limit() {
         ("に".into(), "case".into(), Some("日本".into()))
     );
     analysis.check().expect("a tree");
+    let topic = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "は")
+        .unwrap();
+    assert!(topic.features.contains(&"Prominence=Top".parse().unwrap()));
     assert_eq!(
         round_trip("富士山は静岡県が日本にある。"),
-        "静岡県が日本に富士山はある。"
+        "富士山は静岡県が日本にある。"
+    );
+}
+
+#[test]
+fn topic_order_applies_to_other_nouns_without_marking_the_subject() {
+    let text = "本は子供が読む。";
+    let analysis = read(text).expect("it reads");
+    let topic = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "は")
+        .unwrap();
+    let subject = analysis
+        .words
+        .iter()
+        .find(|word| word.form == "子供")
+        .unwrap();
+    let prominence = "Prominence=Top".parse().unwrap();
+    assert!(topic.features.contains(&prominence));
+    assert!(!subject.features.contains(&prominence));
+    assert_eq!(subject.relation.relation, UniversalRelation::Nsubj);
+    assert_eq!(write(&analysis), text);
+}
+
+#[test]
+fn topic_particle_orders_and_follows_the_entire_marked_phrase() {
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\t大きい\t大きい\tADJ\t_\t_\t2\tamod\t_\t_\n\
+         2\t本\t本\tNOUN\t_\t_\t8\tobj\t_\t_\n\
+         3\tに\tに\tADP\t_\tCase=Dat\t2\tcase\t_\t_\n\
+         4\t家\t家\tNOUN\t_\t_\t2\tconj\t_\t_\n\
+         5\tは\tは\tADP\t_\tProminence=Top\t2\tdiscourse\t_\t_\n\
+         6\t子供\t子供\tNOUN\t_\t_\t8\tnsubj\t_\t_\n\
+         7\tが\tが\tADP\t_\tCase=Nom\t6\tcase\t_\t_\n\
+         8\t読む\t読む\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n",
+    )
+    .unwrap();
+    assert_eq!(write(&analysis), "大きい本家には子供が読む");
+    assert!(analysis.words[1].features.is_empty());
+    let translated = Translator::new()
+        .in_profile(&tag("en"), LanguageProfile::english())
+        .in_profile(&japanese(), LanguageProfile::japanese())
+        .translate_recorded(&analysis, &tag("en"), &japanese())
+        .unwrap();
+    assert!(
+        translated.analysis.words[4]
+            .features
+            .contains(&"Prominence=Top".parse().unwrap())
     );
 }
 
