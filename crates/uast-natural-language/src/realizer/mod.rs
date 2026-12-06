@@ -62,6 +62,25 @@ impl<'a> Realizer<'a> {
         language: &LanguageTag,
         profile: &LanguageProfile,
     ) -> Result<Realized, LanguageError> {
+        self.realize_with_surface_evidence(analysis, language, profile, true)
+    }
+
+    pub(crate) fn realize_translated(
+        &self,
+        analysis: &DependencyAnalysis,
+        language: &LanguageTag,
+        profile: &LanguageProfile,
+    ) -> Result<Realized, LanguageError> {
+        self.realize_with_surface_evidence(analysis, language, profile, false)
+    }
+
+    fn realize_with_surface_evidence(
+        &self,
+        analysis: &DependencyAnalysis,
+        language: &LanguageTag,
+        profile: &LanguageProfile,
+        trust_surface_evidence: bool,
+    ) -> Result<Realized, LanguageError> {
         // Case belongs to the relation, and a determiner agrees in it, so it
         // is assigned before anything is ordered or inflected.
         let mut analysis = analysis.clone();
@@ -74,7 +93,7 @@ impl<'a> Realizer<'a> {
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
         let mut forms: Vec<String> = Vec::with_capacity(order.len());
         for &at in &order {
-            forms.push(self.form(analysis, language, profile, at)?);
+            forms.push(self.form(analysis, language, profile, at, trust_surface_evidence)?);
         }
 
         let mut text = String::new();
@@ -156,6 +175,7 @@ impl<'a> Realizer<'a> {
         language: &LanguageTag,
         profile: &LanguageProfile,
         at: usize,
+        trust_surface_evidence: bool,
     ) -> Result<String, LanguageError> {
         let word = &analysis.words[at];
         // A word that carries its own form needs no paradigm: punctuation is
@@ -181,17 +201,6 @@ impl<'a> Realizer<'a> {
             })?;
 
         let mut features = word.features.clone();
-        if word.upos == UPos::Aux && word.relation.relation == UniversalRelation::Cop {
-            for feature in surface_features(lexeme, &word.form) {
-                if let Some(own) = features.iter_mut().find(|own| own.name == feature.name) {
-                    if own.covers(&feature) {
-                        *own = feature;
-                    }
-                } else {
-                    features.push(feature);
-                }
-            }
-        }
         if let Some(head) = word
             .head
             .filter(|_| profile.agreement.agrees(&word.relation))
@@ -249,9 +258,11 @@ impl<'a> Realizer<'a> {
                 if *upos != word.upos {
                     continue;
                 }
-                for dependent in analysis.words.iter().filter(|dependent| {
-                    dependent.head == Some(at) && dependent.relation.relation == *relation
-                }) {
+                for (dependent_at, dependent) in
+                    analysis.words.iter().enumerate().filter(|(_, dependent)| {
+                        dependent.head == Some(at) && dependent.relation.relation == *relation
+                    })
+                {
                     for name in &profile.agreement.marked {
                         if features.iter().any(|own| &own.name == name)
                             || agreement.iter().any(|own| &own.name == name)
@@ -266,14 +277,29 @@ impl<'a> Realizer<'a> {
                             agreement.push(feature.clone());
                             continue;
                         }
-                        let mut candidates = Vec::<uast_core::Feature>::new();
-                        if let Some(lemma) = dependent.lemma.as_ref()
+                        let mut candidates = if name.as_str() == "Number" {
+                            subject_number_candidates(
+                                analysis,
+                                dependent_at,
+                                &self.catalog.lexicon,
+                                language,
+                                profile,
+                                trust_surface_evidence,
+                            )?
+                        } else {
+                            Vec::new()
+                        };
+                        if name.as_str() != "Number"
+                            && let Some(lemma) = dependent.lemma.as_ref()
                             && let Some(subject) = self.catalog.lexicon.iter().find(|entry| {
                                 entry.language == *language && &entry.headword == lemma
                             })
                         {
-                            let surface_readings: Vec<_> =
-                                subject.matching_inflections(&dependent.form).collect();
+                            let surface_readings: Vec<_> = if trust_surface_evidence {
+                                subject.matching_inflections(&dependent.form).collect()
+                            } else {
+                                Vec::new()
+                            };
                             let has_surface_readings = !surface_readings.is_empty();
                             let inflections: Vec<_> = if has_surface_readings {
                                 surface_readings
@@ -323,44 +349,52 @@ impl<'a> Realizer<'a> {
                             candidate.head == Some(at)
                                 && candidate.relation.relation == UniversalRelation::Cop
                         }) {
-                            let mut copula_features = copula.features.clone();
-                            if let Some(copula_lemma) = copula.lemma.as_ref()
-                                && let Some(copula_lexeme) =
-                                    self.catalog.lexicon.iter().find(|entry| {
-                                        entry.language == *language
-                                            && &entry.headword == copula_lemma
+                            let explicit_copula_feature = copula
+                                .features
+                                .iter()
+                                .find(|feature| &feature.name == name)
+                                .cloned();
+                            let surface_copula_feature =
+                                if trust_surface_evidence && candidates.len() != 1 {
+                                    copula.lemma.as_ref().and_then(|copula_lemma| {
+                                        self.catalog
+                                            .lexicon
+                                            .iter()
+                                            .find(|entry| {
+                                                entry.language == *language
+                                                    && &entry.headword == copula_lemma
+                                            })
+                                            .and_then(|copula_lexeme| {
+                                                surface_features(copula_lexeme, &copula.form)
+                                                    .into_iter()
+                                                    .find(|feature| &feature.name == name)
+                                            })
                                     })
-                            {
-                                for feature in surface_features(copula_lexeme, &copula.form) {
-                                    if let Some(own) = copula_features
-                                        .iter_mut()
-                                        .find(|own| own.name == feature.name)
-                                    {
-                                        if own.covers(&feature) {
-                                            *own = feature;
-                                        }
-                                    } else {
-                                        copula_features.push(feature);
-                                    }
-                                }
-                            }
-                            if let Some(copula_feature) = copula_features
-                                .into_iter()
-                                .find(|feature| &feature.name == name && feature.values.len() == 1)
-                            {
+                                } else {
+                                    None
+                                };
+                            let copula_feature =
+                                explicit_copula_feature.clone().or(surface_copula_feature);
+                            if let Some(copula_feature) = copula_feature {
                                 if candidates.is_empty() {
                                     candidates.push(copula_feature);
-                                } else if candidates
-                                    .iter()
-                                    .any(|candidate| candidate.covers(&copula_feature))
-                                {
-                                    candidates.clear();
-                                    candidates.push(copula_feature);
                                 } else {
-                                    return Err(LanguageError::new(format!(
-                                        "the copula's {:?} conflicts with its subject's readings",
-                                        name.as_str()
-                                    )));
+                                    let narrowed: Vec<_> = candidates
+                                        .iter()
+                                        .filter_map(|candidate| {
+                                            candidate.intersection(&copula_feature)
+                                        })
+                                        .collect();
+                                    if narrowed.is_empty() {
+                                        if explicit_copula_feature.is_some() {
+                                            return Err(LanguageError::new(format!(
+                                                "the copula's {:?} conflicts with its subject's readings",
+                                                name.as_str()
+                                            )));
+                                        }
+                                    } else {
+                                        candidates = narrowed;
+                                    }
                                 }
                             }
                         }
@@ -431,36 +465,74 @@ impl<'a> Realizer<'a> {
             // head rather than through its own edges.
             if word.upos == UPos::Aux
                 && word.relation.relation == UniversalRelation::Cop
+                && profile
+                    .agreement
+                    .marked
+                    .iter()
+                    .any(|name| name.as_str() == "Number")
                 && let Some(predicate) = word.head
             {
                 let subject = analysis.dependents(predicate).find(|&dependent| {
                     analysis.words[dependent].relation.relation == UniversalRelation::Nsubj
                 });
                 if let Some(subject) = subject {
-                    for feature in profile.agreement.of(&analysis.words[subject].features) {
-                        if features.iter().any(|own| own.name == feature.name) {
-                            continue;
-                        }
-                        // Only a category *this copula's own paradigm* marks.
-                        //
-                        // A language-wide list is not evidence about one word.
-                        // English inflects verbs for number and Spanish for
-                        // gender, but a given copula may have neither: the
-                        // English seed lists `be` as `is`/`are` and nothing in
-                        // the past, and Spanish's `ser` is `es`/`son` with no
-                        // gender at all. Copying a category the paradigm does
-                        // not mark asked the word for a form it has no way to
-                        // make -- and where a suffix rule could be pressed into
-                        // service, it invented one (`bes` for *were*), or fell
-                        // back to the bare headword (`ser` for *es*).
-                        let carries = lexeme.inflections.iter().any(|inflection| {
-                            inflection
-                                .features
+                    let mut subject_numbers = subject_number_candidates(
+                        analysis,
+                        subject,
+                        &self.catalog.lexicon,
+                        language,
+                        profile,
+                        trust_surface_evidence,
+                    )?;
+                    let number_index = features
+                        .iter()
+                        .position(|feature| feature.name.as_str() == "Number");
+                    if let Some(index) = number_index {
+                        let requested = features[index].clone();
+                        if subject_numbers.is_empty() {
+                            subject_numbers = single_value_features(&requested);
+                        } else {
+                            subject_numbers = subject_numbers
                                 .iter()
-                                .any(|own| own.name == feature.name)
-                        });
-                        if carries {
-                            features.push(feature);
+                                .filter_map(|candidate| candidate.intersection(&requested))
+                                .collect();
+                            if subject_numbers.is_empty() {
+                                return Err(LanguageError::new(
+                                    "the copula's Number conflicts with its subject's readings",
+                                ));
+                            }
+                        }
+                    } else if trust_surface_evidence
+                        && subject_numbers.len() != 1
+                        && let Some(surface_number) = surface_features(lexeme, &word.form)
+                            .into_iter()
+                            .find(|feature| feature.name.as_str() == "Number")
+                    {
+                        if subject_numbers.is_empty() {
+                            subject_numbers.push(surface_number);
+                        } else {
+                            let narrowed: Vec<_> = subject_numbers
+                                .iter()
+                                .filter_map(|candidate| candidate.intersection(&surface_number))
+                                .collect();
+                            if !narrowed.is_empty() {
+                                subject_numbers = narrowed;
+                            }
+                        }
+                    }
+
+                    if subject_numbers.len() == 1
+                        && lexeme.inflections.iter().any(|inflection| {
+                            inflection.features.iter().any(|feature| {
+                                feature.name == subject_numbers[0].name
+                                    && feature.covers(&subject_numbers[0])
+                            })
+                        })
+                    {
+                        if let Some(index) = number_index {
+                            features[index] = subject_numbers.remove(0);
+                        } else {
+                            features.push(subject_numbers.remove(0));
                         }
                     }
                 }
@@ -477,7 +549,7 @@ impl<'a> Realizer<'a> {
             && !features
                 .iter()
                 .any(|feature| feature.name.as_str() == "Number" && feature.values.len() == 1)
-            && copula_number_changes_form(lexeme)
+            && copula_number_changes_form(lexeme, lemma, &features, word.upos, profile)
         {
             return Err(LanguageError::new(format!(
                 "the target language cannot determine the number of copula {lemma:?}"
@@ -806,28 +878,153 @@ fn surface_features(lexeme: &uast_core::Lexeme, form: &str) -> Vec<uast_core::Fe
         .collect()
 }
 
-fn copula_number_changes_form(lexeme: &uast_core::Lexeme) -> bool {
-    let number_forms: Vec<_> = lexeme
-        .inflections
+fn single_value_features(feature: &uast_core::Feature) -> Vec<uast_core::Feature> {
+    feature
+        .values
         .iter()
-        .flat_map(|inflection| {
-            inflection
+        .map(|value| uast_core::Feature {
+            name: feature.name.clone(),
+            values: vec![value.clone()],
+        })
+        .collect()
+}
+
+fn subject_number_candidates(
+    analysis: &DependencyAnalysis,
+    subject_at: usize,
+    lexicon: &[uast_core::Lexeme],
+    language: &LanguageTag,
+    profile: &LanguageProfile,
+    trust_surface_evidence: bool,
+) -> Result<Vec<uast_core::Feature>, LanguageError> {
+    let subject = &analysis.words[subject_at];
+    if let Some(number) = subject
+        .features
+        .iter()
+        .find(|feature| feature.name.as_str() == "Number")
+    {
+        return Ok(single_value_features(number));
+    }
+
+    let mut dependent_number: Option<uast_core::Feature> = None;
+    for dependent in analysis.words.iter().filter(|dependent| {
+        dependent.head == Some(subject_at) && profile.agreement.agrees(&dependent.relation)
+    }) {
+        let Some(number) = dependent
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "Number")
+        else {
+            continue;
+        };
+        dependent_number = Some(match dependent_number {
+            Some(known) => known.intersection(number).ok_or_else(|| {
+                LanguageError::new("the subject's agreeing dependents disagree on Number")
+            })?,
+            None => number.clone(),
+        });
+    }
+
+    let mut lexical_numbers = Vec::new();
+    if trust_surface_evidence
+        && let Some(lemma) = subject.lemma.as_ref()
+        && let Some(subject_lexeme) = lexicon
+            .iter()
+            .find(|entry| entry.language == *language && &entry.headword == lemma)
+    {
+        let surface_readings: Vec<_> = subject_lexeme.matching_inflections(&subject.form).collect();
+        let inflections: Vec<_> = if surface_readings.is_empty() {
+            subject_lexeme.inflections.iter().collect()
+        } else {
+            surface_readings
+        };
+        for inflection in inflections.into_iter().filter(|inflection| {
+            subject
+                .features
+                .iter()
+                .filter(|known| known.name.as_str() != "Number")
+                .all(|known| {
+                    inflection
+                        .features
+                        .iter()
+                        .find(|listed| listed.name == known.name)
+                        .is_none_or(|listed| listed.covers(known))
+                })
+        }) {
+            for number in inflection
                 .features
                 .iter()
                 .filter(|feature| feature.name.as_str() == "Number")
-                .flat_map(move |feature| {
-                    feature
-                        .values
-                        .iter()
-                        .map(move |value| (value.as_str(), inflection.form.as_str()))
-                })
+                .flat_map(single_value_features)
+            {
+                if !lexical_numbers.contains(&number) {
+                    lexical_numbers.push(number);
+                }
+            }
+        }
+    }
+
+    if let Some(dependent_number) = dependent_number {
+        let narrowed: Vec<_> = lexical_numbers
+            .iter()
+            .filter_map(|number| number.intersection(&dependent_number))
+            .collect();
+        if !narrowed.is_empty() {
+            return Ok(narrowed);
+        }
+        return Ok(single_value_features(&dependent_number));
+    }
+    Ok(lexical_numbers)
+}
+
+fn copula_number_changes_form(
+    lexeme: &uast_core::Lexeme,
+    lemma: &str,
+    features: &[uast_core::Feature],
+    upos: UPos,
+    profile: &LanguageProfile,
+) -> bool {
+    let mut numbers = Vec::new();
+    for number in lexeme.inflections.iter().flat_map(|inflection| {
+        inflection
+            .features
+            .iter()
+            .filter(|feature| feature.name.as_str() == "Number")
+            .flat_map(single_value_features)
+    }) {
+        if !numbers.contains(&number) {
+            numbers.push(number);
+        }
+    }
+    let other_features: Vec<_> = features
+        .iter()
+        .filter(|feature| feature.name.as_str() != "Number")
+        .cloned()
+        .collect();
+    let forms: Vec<_> = numbers
+        .into_iter()
+        .filter(|number| {
+            lexeme.inflections.iter().any(|inflection| {
+                inflection
+                    .features
+                    .iter()
+                    .any(|listed| listed.covers(number))
+                    && other_features.iter().all(|known| {
+                        inflection
+                            .features
+                            .iter()
+                            .find(|listed| listed.name == known.name)
+                            .is_none_or(|listed| listed.covers(known))
+                    })
+            })
+        })
+        .map(|number| {
+            let mut requested = other_features.clone();
+            requested.push(number);
+            select_form(lexeme, lemma, &requested, Some(upos), profile)
         })
         .collect();
-    number_forms.iter().any(|(number, form)| {
-        number_forms
-            .iter()
-            .any(|(other_number, other_form)| number != other_number && form != other_form)
-    })
+    forms.len() > 1 && forms.iter().any(|form| form != &forms[0])
 }
 
 /// The form `lexeme` (or, failing that, `lemma`'s suffix rules) writes for

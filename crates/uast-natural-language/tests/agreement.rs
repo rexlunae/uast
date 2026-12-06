@@ -211,6 +211,95 @@ fn a_singular_subject_gives_a_copular_clause_the_singular_copula() {
 }
 
 #[test]
+fn explicit_subject_number_overrides_a_stale_copula_spelling() {
+    let realized = Realizer::new(&seed())
+        .realize(
+            &copular_clause("dogs", "dog", "Plur", "is"),
+            &english(),
+            &LanguageProfile::english(),
+        )
+        .expect("the explicit plural subject decides copula agreement");
+    assert_eq!(realized.text, "The dogs are white");
+}
+
+#[test]
+fn subject_number_from_its_article_and_lexical_form_resolves_a_copula() {
+    let french: LanguageTag = "fr".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLa\tle\tDET\t_\tGender=Fem|Number=Sing\t2\tdet\t_\t_\n\
+         2\tmaison\tmaison\tNOUN\t_\t_\t4\tnsubj\t_\t_\n\
+         3\têtre\têtre\tAUX\t_\tTense=Pres\t4\tcop\t_\t_\n\
+         4\tgrande\tgrand\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_french())
+        .realize(&analysis, &french, &LanguageProfile::french())
+        .expect("the subject phrase establishes singular");
+    assert_eq!(realized.text, "La maison est grande");
+}
+
+#[test]
+fn invariant_second_person_copula_is_not_ambiguous() {
+    let language = english();
+    let inflections = [
+        ("is", "Number=Sing|Person=3|Tense=Pres"),
+        ("are", "Number=Sing|Person=2|Tense=Pres"),
+        ("are", "Number=Plur|Person=2|Tense=Pres"),
+    ]
+    .map(|(form, features)| uast_core::Inflection {
+        form: form.to_string(),
+        features: features
+            .split('|')
+            .map(|feature| feature.parse().expect("a UD feature"))
+            .collect(),
+        dialect: None,
+    })
+    .into();
+    let ready = ["Number=Sing", "Number=Plur"]
+        .map(|feature| uast_core::Inflection {
+            form: "ready".to_string(),
+            features: vec![feature.parse().expect("a UD feature")],
+            dialect: None,
+        })
+        .into();
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            Lexeme {
+                headword: "be".to_string(),
+                language: language.clone(),
+                upos: Some(UPos::Aux),
+                inflections,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "ready".to_string(),
+                language: language.clone(),
+                upos: Some(UPos::Adj),
+                inflections: ready,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "you".to_string(),
+                language: language.clone(),
+                upos: Some(UPos::Pron),
+                ..Lexeme::default()
+            },
+        ],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tYou\tyou\tPRON\t_\t_\t3\tnsubj\t_\t_\n\
+         2\tare\tbe\tAUX\t_\tPerson=2|Tense=Pres\t3\tcop\t_\t_\n\
+         3\tready\tready\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &language, &LanguageProfile::english())
+        .expect("both second-person numbers share the same spelling");
+    assert_eq!(realized.text, "You are ready");
+}
+
+#[test]
 fn an_infinitive_after_a_modal_takes_no_number() {
     // `The dog sit` read as an infinitive: the verb heads the clause and the
     // it, so agreement reached it and made it plural. The plural then licensed
