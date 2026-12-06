@@ -498,20 +498,7 @@ impl<'a> Chunker<'a> {
             .map(|reading| reading.features.clone())
             .collect();
         let lexical_readings = if surface_readings.is_empty() {
-            let mut features = if let Some(surface) = lexeme.match_word(&units.form) {
-                surface.features
-            } else {
-                matched
-                    .features
-                    .iter()
-                    .filter(|feature| {
-                        !morphology_features
-                            .iter()
-                            .any(|morphology| morphology.name == feature.name)
-                    })
-                    .cloned()
-                    .collect()
-            };
+            let mut features: Vec<uast_core::Feature> = Vec::new();
             // A normalized spelling may still inherit features invariant
             // across the lemma's paradigm, but not a citation-form value the
             // morphology has independently supplied.

@@ -600,6 +600,39 @@ fn an_uninflected_spelling_keeps_invariant_lemma_features() {
         "{:?}",
         sentence.analysis.words[0].features
     );
+
+    let morphology = WholeWordMorphology {
+        language: spanish.clone(),
+        form: "yerbas".to_string(),
+        lemma: "hierba".to_string(),
+        upos: UPos::Noun,
+        features: Vec::new(),
+    };
+    let sentence = SentenceAnalysis::read_with_morphology(
+        "yerbas",
+        LanguageResources {
+            language: &spanish,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect("paradigm-invariant gender survives normalization without number");
+    assert!(
+        sentence.analysis.words[0]
+            .features
+            .contains(&"Gender=Fem".parse().unwrap()),
+        "{:?}",
+        sentence.analysis.words[0].features
+    );
+    assert!(
+        !sentence.analysis.words[0]
+            .features
+            .iter()
+            .any(|feature| feature.name.as_str() == "Number"),
+        "{:?}",
+        sentence.analysis.words[0].features
+    );
 }
 
 #[test]
