@@ -768,7 +768,7 @@ impl<'a> Chunker<'a> {
         let Some((_, case)) = self.profile.case.iter().find(|(role, _)| *role == relation) else {
             return Ok(None);
         };
-        let (marked, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+        let (marked, candidates) = self.nominal_readings(nodes, noun, language, Some(case))?;
         Ok(marked.then(|| NominalReading::admits(&candidates, &self.profile.agreement.marked)))
     }
 
@@ -777,7 +777,7 @@ impl<'a> Chunker<'a> {
         nodes: &[SyntacticWord],
         noun: usize,
         language: &LanguageTag,
-        case: &Feature,
+        case: Option<&Feature>,
     ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
         let mut candidates = Vec::new();
@@ -806,14 +806,18 @@ impl<'a> Chunker<'a> {
             if readings.is_empty() {
                 readings.push(word.features.clone());
             }
-            marked |= readings
-                .iter()
-                .flatten()
-                .any(|feature| feature.name == case.name);
+            if let Some(case) = case {
+                marked |= readings
+                    .iter()
+                    .flatten()
+                    .any(|feature| feature.name == case.name);
+            }
             let readings = readings
                 .into_iter()
                 .filter_map(|mut reading| {
-                    if let Some(own) = reading.iter_mut().find(|feature| feature.name == case.name)
+                    if let Some(case) = case
+                        && let Some(own) =
+                            reading.iter_mut().find(|feature| feature.name == case.name)
                     {
                         *own = own.intersection(case)?;
                     }
@@ -1042,7 +1046,7 @@ impl<'a> Chunker<'a> {
             else {
                 continue;
             };
-            let (marked, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+            let (marked, candidates) = self.nominal_readings(nodes, noun, language, Some(case))?;
             let reading = match NominalReading::resolve(&candidates, &self.profile.agreement.marked)
             {
                 Ok(Some(reading)) => reading,
@@ -1108,38 +1112,47 @@ impl<'a> Chunker<'a> {
         }) {
             return Ok(());
         }
-        let mut candidates = Vec::new();
-        let subject_words = std::iter::once(subject)
-            .chain((0..nodes.len()).filter(|index| {
-                nodes[*index].head == Some(subject)
-                    && self.profile.agreement.agrees(&nodes[*index].relation)
-            }))
-            .chain(std::iter::once(target));
-        for index in subject_words {
-            let entry = self
-                .catalog
-                .lexicon
-                .iter()
-                .find(|entry| {
-                    entry.language == *language && entry.headword == words[index].lemma.as_str()
-                })
-                .ok_or_else(|| {
-                    LanguageError::new(format!(
-                        "no lexicon entry for {:?} while resolving predicate agreement",
-                        words[index].form
-                    ))
-                })?;
-            let mut readings: Vec<_> = entry
-                .matching_inflections(&words[index].form)
-                .map(|reading| reading.features.clone())
-                .collect();
-            if readings.is_empty() {
-                readings.push(nodes[index].features.clone());
-            }
-            candidates.push((index, readings));
-        }
-        let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
+        let subject_case = self
+            .profile
+            .case
+            .iter()
+            .find(|(relation, _)| *relation == nodes[subject].relation.relation)
+            .map(|(_, case)| case);
+        let (_, mut candidates) = self.nominal_readings(nodes, subject, language, subject_case)?;
+        let entry = self
+            .catalog
+            .lexicon
+            .iter()
+            .find(|entry| {
+                entry.language == *language && entry.headword == words[target].lemma.as_str()
+            })
             .ok_or_else(|| {
+                LanguageError::new(format!(
+                    "no lexicon entry for {:?} while resolving predicate agreement",
+                    words[target].form
+                ))
+            })?;
+        let mut readings: Vec<_> = entry
+            .matching_inflections(&words[target].form)
+            .map(|reading| reading.features.clone())
+            .collect();
+        if readings.is_empty() {
+            readings.push(nodes[target].features.clone());
+        }
+        candidates.push((target, readings));
+        let explicit_copula = nodes.iter().any(|word| {
+            word.head == Some(predicate) && word.relation.relation == UniversalRelation::Cop
+        });
+        let agreement_features: Vec<_> = self
+            .profile
+            .agreement
+            .marked
+            .iter()
+            .filter(|name| !explicit_copula || name.as_str() != "Case")
+            .cloned()
+            .collect();
+        let reading =
+            NominalReading::resolve(&candidates, &agreement_features)?.ok_or_else(|| {
                 LanguageError::new("the predicate has no reading agreeing with its subject")
             })?;
         reading.apply(nodes, words);

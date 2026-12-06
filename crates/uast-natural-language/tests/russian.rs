@@ -11,7 +11,9 @@
 //! Собака видит дом.   The dog sees the house.
 //! ```
 
-use uast_core::{DependencyAnalysis, LanguageBearing, LanguageTag, UniversalRelation};
+use uast_core::{
+    DependencyAnalysis, Inflection, LanguageBearing, LanguageTag, Lexeme, UPos, UniversalRelation,
+};
 use uast_natural_language::{Catalog, Chunker, ClauseOrder, LanguageProfile, Realizer};
 
 fn russian() -> LanguageTag {
@@ -184,10 +186,105 @@ fn a_clause_with_no_verb_reads_and_writes() {
             .is_err(),
         "a predicate adjective with conflicting gender is rejected"
     );
+    Chunker::new(&catalog, &profile)
+        .analyse("Дом большой.", &russian())
+        .expect("nominative case resolves the homographic subject reading");
     let written = Realizer::new(&catalog)
         .realize(&analysis, &russian(), &profile)
         .expect("it writes");
     assert_eq!(written.text, "Книга большая.");
+}
+
+#[test]
+fn a_copular_russian_predicate_can_be_instrumental() {
+    let mut catalog = Catalog::seed_russian();
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "большой")
+        .expect("the adjective")
+        .inflections
+        .push(Inflection {
+            form: "большой".to_string(),
+            features: ["Gender=Fem", "Number=Sing", "Case=Ins"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    catalog.lexicon.push(Lexeme {
+        headword: "быть".to_string(),
+        language: russian(),
+        upos: Some(UPos::Aux),
+        inflections: vec![Inflection {
+            form: "была".to_string(),
+            features: ["Number=Sing", "Tense=Past"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let profile = LanguageProfile::russian();
+    let analysis = Chunker::new(&catalog, &profile)
+        .analyse("Книга была большой.", &russian())
+        .expect("a predicate after an explicit copula can be instrumental");
+    let adjective = &analysis.words[at(&analysis, "большой")];
+    assert!(
+        adjective.features.contains(&"Case=Ins".parse().unwrap()),
+        "{:?}",
+        adjective.features
+    );
+    assert_eq!(
+        Realizer::new(&catalog)
+            .realize(&analysis, &russian(), &profile)
+            .expect("it writes")
+            .text,
+        "Книга была большой."
+    );
+}
+
+#[test]
+fn plural_predicates_need_no_gender_when_the_form_does_not_distinguish_it() {
+    let mut catalog = Catalog::seed_russian();
+    catalog.lexicon.push(Lexeme {
+        headword: "они".to_string(),
+        language: russian(),
+        upos: Some(UPos::Pron),
+        inflections: vec![Inflection {
+            form: "они".to_string(),
+            features: ["Number=Plur", "Case=Nom"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    catalog.lexicon.push(Lexeme {
+        headword: "готовый".to_string(),
+        language: russian(),
+        upos: Some(UPos::Adj),
+        inflections: vec![Inflection {
+            form: "готовы".to_string(),
+            features: ["Number=Plur"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tОни\tони\tPRON\t_\tCase=Nom|Number=Plur\t2\tnsubj\t_\t_\n\
+         2\tготовы\tготовый\tADJ\t_\tNumber=Plur\t0\troot\t_\t_\n\
+         3\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+    )
+    .expect("an annotated dependency tree");
+    assert_eq!(
+        Realizer::new(&catalog)
+            .realize(&analysis, &russian(), &LanguageProfile::russian())
+            .expect("plural forms do not require a gender distinction")
+            .text,
+        "Они готовы."
+    );
 }
 
 /// A case the lexicon has no form for is reported, not replaced by the form it
