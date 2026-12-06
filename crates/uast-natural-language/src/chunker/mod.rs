@@ -498,7 +498,7 @@ impl<'a> Chunker<'a> {
             .map(|reading| reading.features.clone())
             .collect();
         let lexical_readings = if surface_readings.is_empty() {
-            vec![matched.features]
+            vec![Vec::new()]
         } else {
             surface_readings
         };

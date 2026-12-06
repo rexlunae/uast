@@ -422,6 +422,7 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
         languages: Vec::new(),
         lexicon: vec![
             lexical_entry("es", UPos::Propn, "María", &[("María", &["Number=Sing"])]),
+            lexical_entry("es", UPos::Noun, "cantar", &[("cantar", &[])]),
             lexical_entry(
                 "es",
                 UPos::Verb,
@@ -530,6 +531,63 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
     )
     .expect_err("conflicting lexical and morphological readings are rejected");
     assert!(error.to_string().contains("disagree on Number"), "{error}");
+}
+
+#[test]
+fn an_uninflected_spelling_does_not_inherit_the_citation_form_features() {
+    let english = tag("en");
+    let source_profile = LanguageProfile::english();
+    let source_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![Lexeme {
+            headword: "color".to_string(),
+            language: english.clone(),
+            upos: Some(UPos::Noun),
+            spellings: vec![uast_core::Spelling {
+                form: "colour".to_string(),
+                dialect: None,
+            }],
+            inflections: vec![Inflection {
+                form: "color".to_string(),
+                features: vec!["Number=Sing".parse().unwrap()],
+                dialect: None,
+            }],
+            ..Lexeme::default()
+        }],
+    }
+    .with_languages();
+    let morphology = WholeWordMorphology {
+        language: english.clone(),
+        form: "colour".to_string(),
+        lemma: "color".to_string(),
+        upos: UPos::Noun,
+        features: vec!["Number=Plur".parse().unwrap()],
+    };
+
+    let sentence = SentenceAnalysis::read_with_morphology(
+        "colour",
+        LanguageResources {
+            language: &english,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect("an uninflected spelling can take morphology's plural reading");
+    assert!(
+        sentence.analysis.words[0]
+            .features
+            .contains(&"Number=Plur".parse().unwrap()),
+        "{:?}",
+        sentence.analysis.words[0].features
+    );
+    assert!(
+        !sentence.analysis.words[0]
+            .features
+            .contains(&"Number=Sing".parse().unwrap()),
+        "{:?}",
+        sentence.analysis.words[0].features
+    );
 }
 
 #[test]
