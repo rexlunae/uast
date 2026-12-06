@@ -7,6 +7,14 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{Catalog, words};
 
+pub(crate) const DETECTOR_LANGUAGE_CODES: &[&str] = &[
+    "eo", "en", "ru", "zh", "es", "pt", "it", "bn", "fr", "de", "uk", "ka", "ar", "hi", "ja", "he",
+    "yi", "pl", "am", "jv", "ko", "nb", "da", "sv", "fi", "tr", "nl", "hu", "cs", "el", "bg", "be",
+    "mr", "kn", "ro", "sl", "hr", "sr", "mk", "lt", "lv", "et", "ta", "vi", "ur", "th", "gu", "uz",
+    "pa", "az", "id", "te", "fa", "ml", "or", "my", "ne", "si", "km", "tk", "ak", "zu", "sn", "af",
+    "la", "sk", "ca", "tl", "hy", "cy",
+];
+
 /// Parses text down from a language family into a specific language, tagging
 /// every word with its lexeme metadata along the way.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +247,28 @@ fn rank_hypotheses(
         b_w.total_cmp(a_w)
             .then_with(|| a_h.path.language.code.cmp(&b_h.path.language.code))
     });
+    let rounded_total: i64 = ranked
+        .iter()
+        .map(|(hypothesis, _)| i64::from(hypothesis.confidence_ppm))
+        .sum();
+    let mut correction = 1_000_000 - rounded_total;
+    // Keep ranking and top-score ties intact: put the rounding residual on
+    // the lowest-ranked hypotheses, not the leader.
+    for (hypothesis, _) in ranked.iter_mut().rev() {
+        if correction == 0 {
+            break;
+        }
+        let confidence = i64::from(hypothesis.confidence_ppm);
+        let available = if correction > 0 {
+            1_000_000 - confidence
+        } else {
+            confidence
+        };
+        let adjustment = correction.signum() * correction.abs().min(available);
+        hypothesis.confidence_ppm = (confidence + adjustment) as u32;
+        correction -= adjustment;
+    }
+    debug_assert_eq!(correction, 0);
     ranked.into_iter().map(|(h, _)| h).collect()
 }
 
@@ -707,7 +737,7 @@ fn winner<'a>(votes: &[(&'a LanguageTag, usize, usize)]) -> Option<&'a LanguageT
 
 #[cfg(test)]
 mod tests {
-    use super::{NaturalLanguageParser, detector_code};
+    use super::{DETECTOR_LANGUAGE_CODES, NaturalLanguageParser, detector_code};
     use crate::Catalog;
     use uast_core::{
         Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
@@ -1194,6 +1224,14 @@ mod tests {
                 "de",
             ),
             (
+                "Os viajantes atravessaram as montanhas e descansaram perto do rio antes de continuarem a viagem.",
+                "pt",
+            ),
+            (
+                "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.",
+                "pl",
+            ),
+            (
                 "Українські мандрівники пройшли через гори й відпочили біля річки, перш ніж продовжити шлях.",
                 "uk",
             ),
@@ -1261,6 +1299,11 @@ mod tests {
                 "பயணிகள் மலைகளை கடந்து, தொடர்ந்து செல்லும் முன் ஆற்றங்கரையில் ஓய்வெடுத்தனர்.",
                 "ta",
             ),
+            (
+                "მოგზაურებმა მთები გადალახეს და მდინარის პირას დაისვენეს.",
+                "ka",
+            ),
+            ("Ճանապարհորդները լեռները անցան և գետի մոտ հանգստացան։", "hy"),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
             assert!(analysis.is_decided(), "{text:?}: {:?}", analysis.hypotheses);
@@ -1273,7 +1316,7 @@ mod tests {
     }
 
     #[test]
-    fn statistical_evidence_does_not_force_an_unavailable_language() {
+    fn statistical_evidence_does_not_force_a_language_missing_from_the_catalog() {
         let text =
             "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.";
         assert_eq!(
@@ -1281,16 +1324,11 @@ mod tests {
             Some("pl")
         );
         let analysis = NaturalLanguageParser::parse(text);
-        assert!(
-            analysis
-                .hypotheses
-                .iter()
-                .all(|hypothesis| hypothesis.rationale
-                    != uast_core::HypothesisRationale::Statistical),
-            "{:?}",
-            analysis.hypotheses
+        assert_eq!(analysis.best().unwrap().tag().as_str(), "pl");
+        assert_eq!(
+            analysis.best().unwrap().rationale,
+            uast_core::HypothesisRationale::Statistical
         );
-        assert!(!analysis.is_decided());
         let mut catalog = Catalog::builtin().clone();
         catalog
             .languages
@@ -1298,6 +1336,17 @@ mod tests {
         catalog.lexicon.clear();
         let restricted = NaturalLanguageParser::parse_with(&catalog, text);
         assert!(!restricted.is_decided(), "{:?}", restricted.hypotheses);
+    }
+
+    #[test]
+    fn every_statistical_detector_language_is_in_the_builtin_catalog() {
+        let catalog = Catalog::builtin();
+        for code in DETECTOR_LANGUAGE_CODES {
+            let tag = code
+                .parse::<LanguageTag>()
+                .expect("a detector language tag");
+            assert!(catalog.language(&tag).is_some(), "{code}");
+        }
     }
 
     #[test]
@@ -1485,7 +1534,7 @@ mod tests {
             let analysis = NaturalLanguageParser::parse(source);
             let total: u32 = analysis.hypotheses.iter().map(|h| h.confidence_ppm).sum();
             assert!(
-                total.abs_diff(1_000_000) <= 8,
+                total == 1_000_000,
                 "{source:?} confidences sum to {total} ppm"
             );
         }
