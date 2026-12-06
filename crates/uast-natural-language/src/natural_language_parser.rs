@@ -707,7 +707,7 @@ fn winner<'a>(votes: &[(&'a LanguageTag, usize, usize)]) -> Option<&'a LanguageT
 
 #[cfg(test)]
 mod tests {
-    use super::NaturalLanguageParser;
+    use super::{NaturalLanguageParser, detector_code};
     use crate::Catalog;
     use uast_core::{
         Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
@@ -1213,6 +1213,10 @@ mod tests {
     fn statistical_evidence_does_not_force_an_unavailable_language() {
         let text =
             "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.";
+        assert_eq!(
+            whatlang::detect(text).map(|info| detector_code(info.lang())),
+            Some("pl")
+        );
         let analysis = NaturalLanguageParser::parse(text);
         assert!(
             analysis
