@@ -181,6 +181,17 @@ impl<'a> Realizer<'a> {
             })?;
 
         let mut features = word.features.clone();
+        if word.upos == UPos::Aux && word.relation.relation == UniversalRelation::Cop {
+            for feature in surface_features(lexeme, &word.form) {
+                if let Some(own) = features.iter_mut().find(|own| own.name == feature.name) {
+                    if own.covers(&feature) {
+                        *own = feature;
+                    }
+                } else {
+                    features.push(feature);
+                }
+            }
+        }
         if let Some(head) = word
             .head
             .filter(|_| profile.agreement.agrees(&word.relation))
@@ -308,6 +319,51 @@ impl<'a> Realizer<'a> {
                                 }
                             }
                         }
+                        if let Some(copula) = analysis.words.iter().find(|candidate| {
+                            candidate.head == Some(at)
+                                && candidate.relation.relation == UniversalRelation::Cop
+                        }) {
+                            let mut copula_features = copula.features.clone();
+                            if let Some(copula_lemma) = copula.lemma.as_ref()
+                                && let Some(copula_lexeme) =
+                                    self.catalog.lexicon.iter().find(|entry| {
+                                        entry.language == *language
+                                            && &entry.headword == copula_lemma
+                                    })
+                            {
+                                for feature in surface_features(copula_lexeme, &copula.form) {
+                                    if let Some(own) = copula_features
+                                        .iter_mut()
+                                        .find(|own| own.name == feature.name)
+                                    {
+                                        if own.covers(&feature) {
+                                            *own = feature;
+                                        }
+                                    } else {
+                                        copula_features.push(feature);
+                                    }
+                                }
+                            }
+                            if let Some(copula_feature) = copula_features
+                                .into_iter()
+                                .find(|feature| &feature.name == name && feature.values.len() == 1)
+                            {
+                                if candidates.is_empty() {
+                                    candidates.push(copula_feature);
+                                } else if candidates
+                                    .iter()
+                                    .any(|candidate| candidate.covers(&copula_feature))
+                                {
+                                    candidates.clear();
+                                    candidates.push(copula_feature);
+                                } else {
+                                    return Err(LanguageError::new(format!(
+                                        "the copula's {:?} conflicts with its subject's readings",
+                                        name.as_str()
+                                    )));
+                                }
+                            }
+                        }
                         if candidates.len() != 1 {
                             let mut compatible_forms: Vec<_> = lexeme
                                 .inflections
@@ -409,6 +465,23 @@ impl<'a> Realizer<'a> {
                     }
                 }
             }
+        }
+        if finite
+            && word.upos == UPos::Aux
+            && word.relation.relation == UniversalRelation::Cop
+            && profile
+                .agreement
+                .marked
+                .iter()
+                .any(|name| name.as_str() == "Number")
+            && !features
+                .iter()
+                .any(|feature| feature.name.as_str() == "Number" && feature.values.len() == 1)
+            && copula_number_changes_form(lexeme)
+        {
+            return Err(LanguageError::new(format!(
+                "the target language cannot determine the number of copula {lemma:?}"
+            )));
         }
 
         // A feature the language assigns by agreement, which neither the word
@@ -709,6 +782,52 @@ impl<'a> Realizer<'a> {
     ) -> Option<String> {
         select_form(lexeme, lemma, features, Some(upos), profile)
     }
+}
+
+fn surface_features(lexeme: &uast_core::Lexeme, form: &str) -> Vec<uast_core::Feature> {
+    let readings: Vec<_> = lexeme.matching_inflections(form).collect();
+    let Some(first) = readings.first() else {
+        return Vec::new();
+    };
+    first
+        .features
+        .iter()
+        .filter(|feature| {
+            feature.values.len() == 1 && {
+                readings.iter().all(|reading| {
+                    reading
+                        .features
+                        .iter()
+                        .any(|candidate| candidate == *feature)
+                })
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+fn copula_number_changes_form(lexeme: &uast_core::Lexeme) -> bool {
+    let number_forms: Vec<_> = lexeme
+        .inflections
+        .iter()
+        .flat_map(|inflection| {
+            inflection
+                .features
+                .iter()
+                .filter(|feature| feature.name.as_str() == "Number")
+                .flat_map(move |feature| {
+                    feature
+                        .values
+                        .iter()
+                        .map(move |value| (value.as_str(), inflection.form.as_str()))
+                })
+        })
+        .collect();
+    number_forms.iter().any(|(number, form)| {
+        number_forms
+            .iter()
+            .any(|(other_number, other_form)| number != other_number && form != other_form)
+    })
 }
 
 /// The form `lexeme` (or, failing that, `lemma`'s suffix rules) writes for

@@ -404,15 +404,51 @@ fn an_invariant_predicate_is_not_confused_by_subject_suffixes() {
         },
     ]);
     let analysis = DependencyAnalysis::from_conllu(
-        "1\ttapis\ttapis\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
-         2\test\têtre\tAUX\t_\t_\t3\tcop\t_\t_\n\
-         3\tgris\tgris\tADJ\t_\t_\t0\troot\t_\t_\n",
+        "1\tLes\tle\tDET\t_\tNumber=Plur\t2\tdet\t_\t_\n\
+         2\ttapis\ttapis\tNOUN\t_\t_\t4\tnsubj\t_\t_\n\
+         3\tsont\têtre\tAUX\t_\t_\t4\tcop\t_\t_\n\
+         4\tgris\tgris\tADJ\t_\t_\t0\troot\t_\t_\n",
     )
     .expect("an analysis");
     let realized = Realizer::new(&catalog)
         .realize(&analysis, &french, &LanguageProfile::french())
-        .expect("both subject readings write the same predicate");
-    assert_eq!(realized.text, "Tapis est gris");
+        .expect("the surface form of the copula resolves the subject's number");
+    assert_eq!(realized.text, "Les tapis sont gris");
+}
+
+#[test]
+fn a_plural_copula_supplies_number_when_the_subject_does_not() {
+    let spanish = "es".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLos\tel\tDET\t_\tNumber=Plur\t2\tdet\t_\t_\n\
+         2\tAndes\t_\tPROPN\t_\t_\t4\tnsubj\t_\t_\n\
+         3\tson\tser\tAUX\t_\t_\t4\tcop\t_\t_\n\
+         4\tverde\tverde\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_spanish())
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("the copula supplies plural agreement");
+    assert_eq!(realized.text, "Los Andes son verdes");
+}
+
+#[test]
+fn a_copula_without_reliable_number_evidence_is_not_defaulted() {
+    let french = "fr".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\ttapis\t_\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+         2\t?\têtre\tAUX\t_\t_\t3\tcop\t_\t_\n\
+         3\tgris\tgris\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let error = Realizer::new(&Catalog::seed_french())
+        .realize(&analysis, &french, &LanguageProfile::french())
+        .expect_err("the number-changing copula cannot be safely defaulted");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot determine the number of copula")
+    );
 }
 
 #[test]
