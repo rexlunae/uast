@@ -190,6 +190,60 @@ impl Catalog {
         }
     }
 
+    /// The French seed for a simple copular clause and its translation.
+    ///
+    /// It is intentionally small: it records the article, noun, adjective and
+    /// copula forms needed for the demonstrated clause, not a general French
+    /// dictionary or a complete French grammar.
+    pub fn seed_french() -> Self {
+        let fr = "fr";
+        Self {
+            languages: vec![language_record(fr).expect("a recorded language")],
+            lexicon: vec![
+                entry_in(
+                    fr,
+                    UPos::Det,
+                    "le",
+                    &[
+                        ("le", &["Gender=Masc", "Number=Sing"]),
+                        ("la", &["Gender=Fem", "Number=Sing"]),
+                        ("les", &["Gender=Masc", "Number=Plur"]),
+                        ("les", &["Gender=Fem", "Number=Plur"]),
+                    ],
+                ),
+                entry_in(
+                    fr,
+                    UPos::Noun,
+                    "maison",
+                    &[
+                        ("maison", &["Gender=Fem", "Number=Sing"]),
+                        ("maisons", &["Gender=Fem", "Number=Plur"]),
+                    ],
+                ),
+                entry_in(
+                    fr,
+                    UPos::Adj,
+                    "grand",
+                    &[
+                        ("grand", &["Gender=Masc", "Number=Sing"]),
+                        ("grande", &["Gender=Fem", "Number=Sing"]),
+                        ("grands", &["Gender=Masc", "Number=Plur"]),
+                        ("grandes", &["Gender=Fem", "Number=Plur"]),
+                    ],
+                ),
+                entry_in(
+                    fr,
+                    UPos::Aux,
+                    "être",
+                    &[
+                        ("est", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                        ("sont", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                    ],
+                ),
+            ],
+        }
+    }
+
     /// The Japanese seed: the particles, the copula and the words the
     /// documentation's sentence uses, written for this repository and so under
     /// its licence.
@@ -949,6 +1003,7 @@ impl Catalog {
     pub fn seed_for(language: &uast_core::LanguageTag) -> Option<Self> {
         Some(match language.as_str().split('-').next()? {
             "en" => Self::seed_english(),
+            "fr" => Self::seed_french(),
             "es" => Self::seed_spanish(),
             "de" => Self::seed_german(),
             "ja" => Self::seed_japanese(),

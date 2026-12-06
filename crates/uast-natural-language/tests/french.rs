@@ -1,0 +1,95 @@
+use uast_core::LanguageTag;
+use uast_natural_language::{Catalog, LanguageProfile, SentenceAnalysis, translation};
+
+fn tag(code: &str) -> LanguageTag {
+    code.parse().expect("a language tag")
+}
+
+fn mappings(from: &str, into: &str) -> Vec<(String, String)> {
+    translation::BUILTIN_PHRASES
+        .iter()
+        .find(|(source, target, _)| *source == from && *target == into)
+        .expect("a demonstration lemma table")
+        .2
+        .iter()
+        .map(|(source, target)| (source.to_string(), target.to_string()))
+        .collect()
+}
+
+#[test]
+fn the_french_seed_reads_and_translates_a_gender_agreeing_copular_clause() {
+    let french = tag("fr");
+    assert_eq!(
+        LanguageProfile::for_language(&french),
+        Some(LanguageProfile::french())
+    );
+    assert!(LanguageProfile::languages().contains(&french));
+    assert!(
+        Catalog::seed_for(&french)
+            .expect("the French seed")
+            .lexicon
+            .iter()
+            .any(|entry| entry.headword == "maison")
+    );
+
+    let sentence =
+        SentenceAnalysis::read("La maison est grande.", &french).expect("a French clause");
+    sentence.analysis.check().expect("a valid dependency tree");
+    assert_eq!(
+        sentence
+            .realize(&french, &tag("en"), &mappings("fr", "en"))
+            .as_deref(),
+        Ok("The house is big.")
+    );
+    assert_eq!(
+        sentence
+            .realize(&french, &tag("es"), &mappings("fr", "es"))
+            .as_deref(),
+        Ok("La casa es grande.")
+    );
+}
+
+#[test]
+fn english_and_spanish_copular_clauses_can_be_realized_in_french() {
+    for (from, source, table, expected) in [
+        ("en", "The house is big.", "en", "La maison est grande."),
+        ("es", "La casa es grande.", "es", "La maison est grande."),
+    ] {
+        assert_eq!(
+            translation::translate_sentence(
+                source,
+                &tag(from),
+                &tag("fr"),
+                &mappings(table, "fr"),
+            )
+            .as_deref(),
+            Some(expected)
+        );
+    }
+
+    let spanish_sentence =
+        SentenceAnalysis::read("La casa es grande.", &tag("es")).expect("a Spanish clause");
+    let adjective = spanish_sentence
+        .analysis
+        .words
+        .iter()
+        .find(|word| word.lemma.as_deref() == Some("grande"))
+        .expect("the predicate adjective");
+    assert!(
+        adjective.features.iter().any(|feature| {
+            feature.name.as_str() == "Gender"
+                && feature.values.iter().any(|value| value.as_str() == "Fem")
+        }),
+        "{adjective:?}"
+    );
+    assert!(
+        SentenceAnalysis::read("La casa es cansado.", &tag("es"))
+            .expect_err("a predicate adjective must agree with the subject")
+            .to_string()
+            .contains("agreeing with its subject")
+    );
+    assert_eq!(
+        translation::detected_language("La maison est grande."),
+        Some(tag("fr"))
+    );
+}

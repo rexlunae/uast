@@ -1009,6 +1009,7 @@ impl<'a> Chunker<'a> {
 
         let mut at = 0;
         let root = self.clause(&words, &mut nodes, &mut at, true, language)?;
+        self.predicate_agreement(&words, &mut nodes, root, language)?;
         self.case_from_relation(&words, &mut nodes, language)?;
         self.finish(
             &forms,
@@ -1051,6 +1052,62 @@ impl<'a> Chunker<'a> {
                 })?;
             reading.apply(nodes, words);
         }
+        Ok(())
+    }
+
+    /// Resolves predicate features against the subject they agree with.
+    fn predicate_agreement(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        predicate: usize,
+        language: &LanguageTag,
+    ) -> Result<(), LanguageError> {
+        let agreeing = self
+            .profile
+            .agreement
+            .from_dependent
+            .iter()
+            .any(|(relation, upos)| {
+                *relation == UniversalRelation::Nsubj && *upos == nodes[predicate].upos
+            });
+        if !agreeing {
+            return Ok(());
+        }
+        let Some(subject) = nodes.iter().position(|word| {
+            word.head == Some(predicate) && word.relation.relation == UniversalRelation::Nsubj
+        }) else {
+            return Ok(());
+        };
+        let mut candidates = Vec::new();
+        for index in [subject, predicate] {
+            let entry = self
+                .catalog
+                .lexicon
+                .iter()
+                .find(|entry| {
+                    entry.language == *language && entry.headword == words[index].lemma.as_str()
+                })
+                .ok_or_else(|| {
+                    LanguageError::new(format!(
+                        "no lexicon entry for {:?} while resolving predicate agreement",
+                        words[index].form
+                    ))
+                })?;
+            let mut readings: Vec<_> = entry
+                .matching_inflections(&words[index].form)
+                .map(|reading| reading.features.clone())
+                .collect();
+            if readings.is_empty() {
+                readings.push(nodes[index].features.clone());
+            }
+            candidates.push((index, readings));
+        }
+        let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
+            .ok_or_else(|| {
+                LanguageError::new("the predicate has no reading agreeing with its subject")
+            })?;
+        reading.apply(nodes, words);
         Ok(())
     }
 

@@ -233,7 +233,78 @@ impl<'a> Realizer<'a> {
                     .any(|value| matches!(value.as_str(), "Inf" | "Ger" | "Part"))
         });
         if finite {
-            for feature in profile.agreement.of_dependents(at, analysis) {
+            let mut agreement = profile.agreement.of_dependents(at, analysis);
+            for (relation, upos) in &profile.agreement.from_dependent {
+                if *upos != word.upos {
+                    continue;
+                }
+                for (dependent_at, dependent) in
+                    analysis.words.iter().enumerate().filter(|(_, dependent)| {
+                        dependent.head == Some(at) && dependent.relation.relation == *relation
+                    })
+                {
+                    for name in &profile.agreement.marked {
+                        if features.iter().any(|own| &own.name == name)
+                            || agreement.iter().any(|own| &own.name == name)
+                        {
+                            continue;
+                        }
+                        if let Some(feature) = dependent
+                            .features
+                            .iter()
+                            .find(|feature| &feature.name == name)
+                        {
+                            agreement.push(feature.clone());
+                            continue;
+                        }
+                        let lemma = dependent.lemma.as_ref().ok_or_else(|| {
+                            LanguageError::new(format!(
+                                "the target language cannot determine {:?} agreement for word {at} from subject {dependent_at}",
+                                name.as_str()
+                            ))
+                        })?;
+                        let subject = self
+                            .catalog
+                            .lexicon
+                            .iter()
+                            .find(|entry| entry.language == *language && &entry.headword == lemma)
+                            .ok_or_else(|| {
+                                LanguageError::new(format!(
+                                    "the target lexicon has no {lemma:?} to determine {:?} agreement for word {at}",
+                                    name.as_str()
+                                ))
+                            })?;
+                        let mut candidates = Vec::<uast_core::Feature>::new();
+                        for feature in subject
+                            .inflections
+                            .iter()
+                            .flat_map(|inflection| inflection.features.iter())
+                            .filter(|feature| &feature.name == name)
+                        {
+                            if !candidates.contains(feature) {
+                                candidates.push(feature.clone());
+                            }
+                        }
+                        match candidates.as_slice() {
+                            [feature] => agreement.push(feature.clone()),
+                            [] if word.upos == UPos::Adj => {
+                                return Err(LanguageError::new(format!(
+                                    "the target lexicon gives no {:?} for subject {lemma:?}, needed by word {at}",
+                                    name.as_str()
+                                )));
+                            }
+                            [] => {}
+                            _ => {
+                                return Err(LanguageError::new(format!(
+                                    "the target lexicon gives ambiguous {:?} for subject {lemma:?}, needed by word {at}",
+                                    name.as_str()
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+            for feature in agreement {
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
                 }

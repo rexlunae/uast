@@ -65,6 +65,7 @@ impl LanguageProfile {
     pub fn for_language(language: &uast_core::LanguageTag) -> Option<Self> {
         Some(match language.as_str().split('-').next()? {
             "en" => Self::english(),
+            "fr" => Self::french(),
             "es" => Self::spanish(),
             "de" => Self::german(),
             "ja" => Self::japanese(),
@@ -80,10 +81,12 @@ impl LanguageProfile {
 
     /// Languages with built-in profiles and seed catalogs.
     pub fn languages() -> Vec<uast_core::LanguageTag> {
-        ["en", "es", "de", "ja", "zh", "ko", "id", "sw", "ar", "ru"]
-            .iter()
-            .map(|code| code.parse().expect("a built-in language tag"))
-            .collect()
+        [
+            "en", "fr", "es", "de", "ja", "zh", "ko", "id", "sw", "ar", "ru",
+        ]
+        .iter()
+        .map(|code| code.parse().expect("a built-in language tag"))
+        .collect()
     }
 }
 
@@ -223,6 +226,52 @@ impl LanguageProfile {
             // *she* differ in what they refer to, not by a feature its nouns
             // and adjectives agree in.
             inflects: inflects(&["Number", "Case", "Tense", "Mood", "Person", "VerbForm"]),
+            predicate: Predicate::Verbal,
+        }
+    }
+
+    /// French: subject-first clauses, a post-nominal modifier default, gender
+    /// and number agreement, and no omitted subject. The current rules and seed
+    /// cover only a simple copular clause; adjective placement and verb
+    /// morphology remain incomplete.
+    pub fn french() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &["Gender", "Number"],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
+            suffixes: vec![SuffixRule::of(
+                &[UPos::Noun, UPos::Adj],
+                &["Number=Plur"],
+                &[],
+                "s",
+            )],
+            fusions: vec![
+                Fusion::new(&["de", "le"], "du"),
+                Fusion::new(&["à", "le"], "au"),
+            ],
+            relatives: ["qui", "que", "dont", "où"]
+                .iter()
+                .map(|word| word.to_string())
+                .collect(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat {
+                decimal_separator: ',',
+                grouping_separator: Some('\u{202f}'),
+                grouping_digits: 3,
+            },
+            inflects: inflects(&["Number", "Gender", "Tense", "Mood", "Person", "VerbForm"]),
             predicate: Predicate::Verbal,
         }
     }

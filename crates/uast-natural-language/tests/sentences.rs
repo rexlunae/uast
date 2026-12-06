@@ -106,7 +106,7 @@ fn seeded_discovery_preserves_builtin_decisions_and_recognizes_company_forms() {
         Catalog::seed_for(&tag("ru-RU")),
         Some(Catalog::seed_russian())
     );
-    assert!(Catalog::seed_for(&tag("fr")).is_none());
+    assert_eq!(Catalog::seed_for(&tag("fr")), Some(Catalog::seed_french()));
     assert_eq!(translation::detected_language("Haus"), Some(tag("de")));
     assert_eq!(translation::detected_language("qzxwv"), None);
     assert_eq!(translation::detected_language("Haus perro"), None);
