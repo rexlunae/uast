@@ -239,36 +239,32 @@ fn rank_hypotheses(
     // Sort on the raw weights, then round. Ranking by the rounded parts per
     // million would let two near-equal candidates tie and fall back to the
     // language tag, letting alphabetical order decide a near-tie.
-    let mut ranked: Vec<(LanguageHypothesis, f64)> = candidates
-        .into_iter()
-        .map(|(h, w)| (h.with_confidence(w / total), w))
-        .collect();
+    let mut ranked = candidates;
     ranked.sort_by(|(a_h, a_w), (b_h, b_w)| {
         b_w.total_cmp(a_w)
             .then_with(|| a_h.path.language.code.cmp(&b_h.path.language.code))
     });
-    let rounded_total: i64 = ranked
-        .iter()
-        .map(|(hypothesis, _)| i64::from(hypothesis.confidence_ppm))
-        .sum();
-    let mut correction = 1_000_000 - rounded_total;
-    // Keep ranking and top-score ties intact: put the rounding residual on
-    // the lowest-ranked hypotheses, not the leader.
-    for (hypothesis, _) in ranked.iter_mut().rev() {
-        if correction == 0 {
-            break;
-        }
-        let confidence = i64::from(hypothesis.confidence_ppm);
-        let available = if correction > 0 {
-            1_000_000 - confidence
-        } else {
-            confidence
-        };
-        let adjustment = correction.signum() * correction.abs().min(available);
-        hypothesis.confidence_ppm = (confidence + adjustment) as u32;
-        correction -= adjustment;
+    let mut remainders = Vec::with_capacity(ranked.len());
+    let mut rounded_total = 0_u32;
+    for (hypothesis, weight) in &mut ranked {
+        let scaled = *weight / total * 1_000_000.0;
+        let rounded_down = scaled.floor();
+        hypothesis.confidence_ppm = rounded_down as u32;
+        rounded_total += hypothesis.confidence_ppm;
+        remainders.push(scaled - rounded_down);
     }
-    debug_assert_eq!(correction, 0);
+    let correction = 1_000_000_u32.saturating_sub(rounded_total);
+    debug_assert!(rounded_total <= 1_000_000);
+    let mut remainder_order: Vec<_> = (0..ranked.len()).collect();
+    remainder_order.sort_by(|&left, &right| {
+        remainders[right]
+            .total_cmp(&remainders[left])
+            .then_with(|| left.cmp(&right))
+    });
+    debug_assert!(correction as usize <= remainder_order.len());
+    for index in remainder_order.into_iter().take(correction as usize) {
+        ranked[index].0.confidence_ppm += 1;
+    }
     ranked.into_iter().map(|(h, _)| h).collect()
 }
 
@@ -494,6 +490,8 @@ fn hypothesis_rationale(
                     | WritingSystem::Arabic
                     | WritingSystem::Devanagari
                     | WritingSystem::Hebrew
+                    | WritingSystem::Greek
+                    | WritingSystem::Georgian
             )
     });
     if unique.count() > 0
@@ -1299,10 +1297,6 @@ mod tests {
                 "பயணிகள் மலைகளை கடந்து, தொடர்ந்து செல்லும் முன் ஆற்றங்கரையில் ஓய்வெடுத்தனர்.",
                 "ta",
             ),
-            (
-                "მოგზაურებმა მთები გადალახეს და მდინარის პირას დაისვენეს.",
-                "ka",
-            ),
             ("Ճանապարհորդները լեռները անցան և գետի մոտ հանգստացան։", "hy"),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
@@ -1313,6 +1307,55 @@ mod tests {
                 uast_core::HypothesisRationale::UniqueScript
             );
         }
+    }
+
+    #[test]
+    fn shared_scripts_do_not_decide_a_language_with_one_catalog_claimant() {
+        for (text, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
+        {
+            let mut catalog = Catalog::builtin().clone();
+            catalog
+                .languages
+                .retain(|language| language.code.as_str() == code);
+            catalog.lexicon.clear();
+            let analysis = NaturalLanguageParser::parse_with(&catalog, text);
+            assert!(
+                !analysis.is_decided(),
+                "{text:?}: {:?}",
+                analysis.hypotheses
+            );
+            assert!(
+                analysis
+                    .hypotheses
+                    .iter()
+                    .all(|hypothesis| !hypothesis.is_finding()),
+                "{text:?}: {:?}",
+                analysis.hypotheses
+            );
+        }
+    }
+
+    #[test]
+    fn confidence_rounding_is_exact_and_preserves_rank_order() {
+        let analysis = NaturalLanguageParser::parse("το აქ 안녕");
+        let confidences: Vec<_> = analysis
+            .hypotheses
+            .iter()
+            .map(|hypothesis| hypothesis.confidence_ppm)
+            .collect();
+        assert_eq!(confidences.len(), 3, "{:?}", analysis.hypotheses);
+        assert!(
+            confidences.windows(2).all(|pair| pair[0] >= pair[1]),
+            "{:?}",
+            analysis.hypotheses
+        );
+        assert_eq!(confidences.iter().sum::<u32>(), 1_000_000);
+        assert_eq!(
+            analysis.best().unwrap().confidence_ppm,
+            confidences[0],
+            "{:?}",
+            analysis.hypotheses
+        );
     }
 
     #[test]

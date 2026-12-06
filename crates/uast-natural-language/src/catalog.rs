@@ -880,7 +880,7 @@ fn detection_only_language(code: &LanguageTag) -> Option<Language> {
         ),
         "ka" => (
             "Georgian",
-            LanguageFamily::Unclassified,
+            LanguageFamily::Family("kart1248".parse().ok()?),
             WritingSystem::Georgian,
             ScriptKind::Alphabet,
             "ა",
@@ -1034,14 +1034,14 @@ fn detection_only_language(code: &LanguageTag) -> Option<Language> {
         ),
         "vi" => (
             "Vietnamese",
-            LanguageFamily::Unclassified,
+            LanguageFamily::Family("aust1305".parse().ok()?),
             WritingSystem::Latin,
             ScriptKind::Alphabet,
             "a",
         ),
         "th" => (
             "Thai",
-            LanguageFamily::Unclassified,
+            LanguageFamily::Family("taik1256".parse().ok()?),
             WritingSystem::Thai,
             ScriptKind::Abugida,
             "ก",
@@ -1069,7 +1069,7 @@ fn detection_only_language(code: &LanguageTag) -> Option<Language> {
         ),
         "km" => (
             "Khmer",
-            LanguageFamily::Unclassified,
+            LanguageFamily::Family("aust1305".parse().ok()?),
             WritingSystem::Khmer,
             ScriptKind::Abugida,
             "ក",
@@ -1191,6 +1191,26 @@ mod tests {
         CharacterCategory, Component, ComponentRole, DependencyAnalysis, LanguageFamily,
         LanguageTag, ScriptKind, Valency, WritingSystem,
     };
+
+    #[test]
+    fn detection_only_languages_have_known_families() {
+        let catalog = Catalog::builtin();
+        for (code, family) in [
+            ("ka", "kart1248"),
+            ("vi", "aust1305"),
+            ("th", "taik1256"),
+            ("km", "aust1305"),
+        ] {
+            let language = catalog
+                .language(&code.parse().expect("a language tag"))
+                .expect("a detection record");
+            assert_eq!(
+                language.family,
+                LanguageFamily::Family(family.parse().expect("a family glottocode")),
+                "{code}"
+            );
+        }
+    }
 
     #[test]
     fn a_learned_lexicon_knows_which_verbs_take_an_object() {

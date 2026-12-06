@@ -508,6 +508,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_shared_script_without_distinguishing_evidence_stays_undetermined() {
+        for (source, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
+        {
+            let mut catalog = Catalog::builtin().clone();
+            catalog
+                .languages
+                .retain(|language| language.code.as_str() == code);
+            catalog.lexicon.clear();
+            let tree = DiscourseParser::parse_detected_with(&catalog, source).expect("it parses");
+            assert!(
+                tree.natural_language()
+                    .expect("a language")
+                    .expect("a tag")
+                    .is_undetermined(),
+                "{source:?}"
+            );
+        }
+    }
+
     /// A part between parentheses, read as French.
     struct Parenthesised;
 
