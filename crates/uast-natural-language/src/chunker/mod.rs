@@ -1143,15 +1143,20 @@ impl<'a> Chunker<'a> {
             word.head == Some(predicate) && word.relation.relation == UniversalRelation::Cop
         });
         if explicit_copula && language.as_str() == "ru" {
+            for reading in &mut readings {
+                if let Some(case) = reading
+                    .iter_mut()
+                    .find(|feature| feature.name.as_str() == "Case")
+                {
+                    case.values
+                        .retain(|value| matches!(value.as_str(), "Nom" | "Ins"));
+                }
+            }
             readings.retain(|reading| {
                 reading
                     .iter()
                     .find(|feature| feature.name.as_str() == "Case")
-                    .is_none_or(|case| {
-                        case.values
-                            .iter()
-                            .all(|value| matches!(value.as_str(), "Nom" | "Ins"))
-                    })
+                    .is_none_or(|case| !case.values.is_empty())
             });
             if readings.is_empty() {
                 return Err(LanguageError::new(

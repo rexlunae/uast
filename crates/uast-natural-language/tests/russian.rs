@@ -206,7 +206,7 @@ fn a_copular_russian_predicate_can_be_instrumental() {
         .inflections
         .push(Inflection {
             form: "большой".to_string(),
-            features: ["Gender=Fem", "Number=Sing", "Case=Ins"]
+            features: ["Gender=Fem", "Number=Sing", "Case=Gen,Ins"]
                 .map(|feature| feature.parse().unwrap())
                 .into(),
             dialect: None,

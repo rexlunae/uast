@@ -238,11 +238,9 @@ impl<'a> Realizer<'a> {
                 if *upos != word.upos {
                     continue;
                 }
-                for (dependent_at, dependent) in
-                    analysis.words.iter().enumerate().filter(|(_, dependent)| {
-                        dependent.head == Some(at) && dependent.relation.relation == *relation
-                    })
-                {
+                for dependent in analysis.words.iter().filter(|dependent| {
+                    dependent.head == Some(at) && dependent.relation.relation == *relation
+                }) {
                     for name in &profile.agreement.marked {
                         if features.iter().any(|own| &own.name == name)
                             || agreement.iter().any(|own| &own.name == name)
@@ -257,68 +255,57 @@ impl<'a> Realizer<'a> {
                             agreement.push(feature.clone());
                             continue;
                         }
-                        let lemma = dependent.lemma.as_ref().ok_or_else(|| {
-                            LanguageError::new(format!(
-                                "the target language cannot determine {:?} agreement for word {at} from subject {dependent_at}",
-                                name.as_str()
-                            ))
-                        })?;
-                        let subject = self
-                            .catalog
-                            .lexicon
-                            .iter()
-                            .find(|entry| entry.language == *language && &entry.headword == lemma)
-                            .ok_or_else(|| {
-                                LanguageError::new(format!(
-                                    "the target lexicon has no {lemma:?} to determine {:?} agreement for word {at}",
-                                    name.as_str()
-                                ))
-                            })?;
-                        let surface_readings: Vec<_> =
-                            subject.matching_inflections(&dependent.form).collect();
-                        let has_surface_readings = !surface_readings.is_empty();
-                        let inflections: Vec<_> = if has_surface_readings {
-                            surface_readings
-                        } else {
-                            subject.inflections.iter().collect()
-                        };
-                        let number_is_productive = !has_surface_readings
-                            && dependent
-                                .features
-                                .iter()
-                                .filter(|feature| feature.name.as_str() == "Number")
-                                .any(|feature| {
-                                    !subject.inflections.iter().any(|inflection| {
-                                        inflection
-                                            .features
-                                            .iter()
-                                            .any(|listed| listed.covers(feature))
-                                    }) && uast_core::inflect_as(
-                                        lemma,
-                                        std::slice::from_ref(feature),
-                                        Some(dependent.upos),
-                                        &profile.suffixes,
-                                    )
-                                    .is_some()
-                                });
                         let mut candidates = Vec::<uast_core::Feature>::new();
-                        for feature in inflections
-                            .into_iter()
-                            .filter(|inflection| {
-                                dependent.features.iter().all(|known| {
-                                    (number_is_productive && known.name.as_str() == "Number")
-                                        || inflection
-                                            .features
-                                            .iter()
-                                            .find(|listed| listed.name == known.name)
-                                            .is_none_or(|listed| listed.covers(known))
-                                })
+                        if let Some(lemma) = dependent.lemma.as_ref()
+                            && let Some(subject) = self.catalog.lexicon.iter().find(|entry| {
+                                entry.language == *language && &entry.headword == lemma
                             })
-                            .flat_map(|inflection| inflection.features.iter())
-                            .filter(|feature| &feature.name == name)
                         {
-                            if !candidates.contains(feature) {
-                                candidates.push(feature.clone());
+                            let surface_readings: Vec<_> =
+                                subject.matching_inflections(&dependent.form).collect();
+                            let has_surface_readings = !surface_readings.is_empty();
+                            let inflections: Vec<_> = if has_surface_readings {
+                                surface_readings
+                            } else {
+                                subject.inflections.iter().collect()
+                            };
+                            let number_is_productive = !has_surface_readings
+                                && dependent
+                                    .features
+                                    .iter()
+                                    .filter(|feature| feature.name.as_str() == "Number")
+                                    .any(|feature| {
+                                        !subject.inflections.iter().any(|inflection| {
+                                            inflection
+                                                .features
+                                                .iter()
+                                                .any(|listed| listed.covers(feature))
+                                        }) && uast_core::inflect_as(
+                                            lemma,
+                                            std::slice::from_ref(feature),
+                                            Some(dependent.upos),
+                                            &profile.suffixes,
+                                        )
+                                        .is_some()
+                                    });
+                            for feature in inflections
+                                .into_iter()
+                                .filter(|inflection| {
+                                    dependent.features.iter().all(|known| {
+                                        (number_is_productive && known.name.as_str() == "Number")
+                                            || inflection
+                                                .features
+                                                .iter()
+                                                .find(|listed| listed.name == known.name)
+                                                .is_none_or(|listed| listed.covers(known))
+                                    })
+                                })
+                                .flat_map(|inflection| inflection.features.iter())
+                                .filter(|feature| &feature.name == name)
+                            {
+                                if !candidates.contains(feature) {
+                                    candidates.push(feature.clone());
+                                }
                             }
                         }
                         if candidates.len() != 1 {
@@ -341,12 +328,9 @@ impl<'a> Realizer<'a> {
                             for candidate in &candidates {
                                 let mut requested = features.clone();
                                 requested.push(candidate.clone());
-                                if let Some((form, _)) = uast_core::inflect_as(
-                                    lemma,
-                                    &requested,
-                                    Some(word.upos),
-                                    &profile.suffixes,
-                                ) {
+                                if let Some(form) =
+                                    select_form(lexeme, lemma, &requested, Some(word.upos), profile)
+                                {
                                     compatible_forms.push(form);
                                 }
                             }
@@ -359,9 +343,10 @@ impl<'a> Realizer<'a> {
                         match candidates.as_slice() {
                             [feature] => agreement.push(feature.clone()),
                             [] if word.upos == UPos::Adj => {
+                                let subject = dependent.lemma.as_deref().unwrap_or(&dependent.form);
                                 return Err(LanguageError::new(format!(
-                                    "the target lexicon gives no {:?} for subject {lemma:?}, needed by word {at}",
-                                    name.as_str()
+                                    "the target lexicon gives no {:?} for subject {subject:?}, needed by word {at}",
+                                    name.as_str(),
                                 )));
                             }
                             [] => {}

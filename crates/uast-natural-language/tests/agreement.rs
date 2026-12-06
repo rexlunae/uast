@@ -354,6 +354,68 @@ fn an_adjective_inherits_a_plural_found_only_in_the_subject_lexicon() {
 }
 
 #[test]
+fn an_invariant_predicate_does_not_need_a_subject_lemma() {
+    let spanish = "es".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tMadrid\t_\tPROPN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         2\tes\tser\tAUX\t_\t_\t3\tcop\t_\t_\n\
+         3\tverde\tverde\tADJ\t_\tNumber=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_spanish())
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("the invariant adjective does not need lexical evidence");
+    assert_eq!(realized.text, "Madrid es verde");
+}
+
+#[test]
+fn an_invariant_predicate_is_not_confused_by_subject_suffixes() {
+    let french: LanguageTag = "fr".parse().expect("a tag");
+    let mut catalog = Catalog::seed_french();
+    catalog.lexicon.extend([
+        Lexeme {
+            headword: "tapis".to_string(),
+            language: french.clone(),
+            upos: Some(UPos::Noun),
+            inflections: [("tapis", "Number=Sing"), ("tapis", "Number=Plur")]
+                .map(|(form, feature)| uast_core::Inflection {
+                    form: form.to_string(),
+                    features: vec![feature.parse().expect("a feature")],
+                    dialect: None,
+                })
+                .into(),
+            ..Lexeme::default()
+        },
+        Lexeme {
+            headword: "gris".to_string(),
+            language: french.clone(),
+            upos: Some(UPos::Adj),
+            inflections: ["Gender=Masc|Number=Sing", "Gender=Masc|Number=Plur"]
+                .map(|features| uast_core::Inflection {
+                    form: "gris".to_string(),
+                    features: features
+                        .split('|')
+                        .map(|feature| feature.parse().expect("a feature"))
+                        .collect(),
+                    dialect: None,
+                })
+                .into(),
+            ..Lexeme::default()
+        },
+    ]);
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\ttapis\ttapis\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+         2\test\têtre\tAUX\t_\t_\t3\tcop\t_\t_\n\
+         3\tgris\tgris\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &french, &LanguageProfile::french())
+        .expect("both subject readings write the same predicate");
+    assert_eq!(realized.text, "Tapis est gris");
+}
+
+#[test]
 fn a_copula_takes_only_the_categories_its_own_paradigm_marks() {
     // Spanish's `ser` is `es`/`son` and carries no gender, though the language
     // inflects adjectives and determiners for it. Copying a subject's gender
