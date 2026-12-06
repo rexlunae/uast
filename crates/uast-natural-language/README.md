@@ -467,6 +467,64 @@ re-exports `uast_grammar::DiscourseParser`,
 `LanguagePath`, `Language`, ...) come from
 [uast-core](https://crates.io/crates/uast-core) and are re-exported at the
 facade root too, except `LanguageHypothesis`.
+## The testing corpus
+
+`tests/corpus/` holds one plain-text file per language, named for its BCP 47
+tag (`en.txt`, `ja.txt`, `zh.txt`, ...), each written to take up the corners of
+its language: the abbreviation's full stop and the decimal point of English,
+Spanish's inverted marks, the three scripts of a Japanese sentence and the
+dictionary boundaries between its words, the article written against an Arabic
+noun, the ß and the compound noun of German, the reduplication of Indonesian,
+the josa of Korean. Lines beginning with `#` say what the line below them takes
+up and take part in nothing.
+
+`tests/corpus/00-manifest.tsv` gives each line one of three kinds, and the test
+below checks each kind against the code rather than trusting the word:
+
+- *supported* -- the eight languages the built-in catalog names plus German,
+  which is supported without being named by it: each has a `LanguageProfile`
+  and a seed lexicon, and is read, written and detected;
+- *reference* -- Hebrew, Hindi, Burmese and Russian, which the catalog names in
+  their scripts without a profile or a seed: the tree layer reads them and the
+  detector offers them by script alone;
+- *unnamed* -- Greek, Thai, Lao and Khmer, which the catalog holds no language
+  for: the text layer segments them (Thai, Lao and Khmer by ICU4X's
+  dictionaries) and nothing detects them.
+
+The tests that drive the corpus are named `corpus_*.rs` beside it, and the
+apparatus they share is `tests/nl_corpus/` (that name and not `corpus/` for the
+module, because `tests/corpus.rs` is already the clause reader's own English
+corpus and a test crate cannot be both a file and a directory of one name):
+
+- `corpus_tree.rs` reads every text of every language as its own tag and holds
+  it to the rules the tree layer states for every language: lossless tokens,
+  one discourse, paragraphs and sentences in order, no white space at the edge
+  of either, one line break not making two paragraphs, and the same answer
+  twice.
+- `corpus_detection.rs` holds the analysis to the scoring rules on the corpus's
+  sentences: a seed names a sentence of its own words, a lexicon match
+  outweighs any amount of script, Han without kana is Chinese and Han with kana
+  is Japanese, every language of one script and no evidence is reported
+  together, and the analysis and the tree read the same letters.
+- `corpus_round_trip.rs` reads each language's `*-rt.txt` with a small lexicon
+  written for the corpus (`tests/nl_corpus/lexicon.rs`) and writes it back: the
+  text comes back unchanged, and the lexicon names the language of its clauses.
+- `corpus_english.rs`, `corpus_spanish.rs`, `corpus_japanese.rs`,
+  `corpus_chinese.rs`, `corpus_korean.rs`, `corpus_arabic.rs`,
+  `corpus_indonesian.rs`, `corpus_swahili.rs` and `corpus_german.rs` state the
+  corner cases of one language, each as the token or the sentence the tree
+  actually holds, and record the gaps where a corner is not read yet.
+- `corpus_reference.rs` reads the languages the workspace does not support and
+  checks the detector's answer for each script; `corpus_module_rules.rs` takes
+  the module-level rules -- embedded languages, a part across a paragraph
+  break, the JSON of an analysis -- over the same files.
+- `corpus_manifest.rs` keeps the corpus and the code agreeing: a language added
+  to one and not the other, or a manifest line whose kind is not true, fails.
+
+A corpus file that is missing fails every test that reads it, by name, rather
+than letting a language pass with no texts.
+
+
 
 ## License
 

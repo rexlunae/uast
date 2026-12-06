@@ -1,0 +1,54 @@
+# Japanese: the corpus for `ja`.
+#
+# Japanese is written without spaces, so a token is not a letter and a letter
+# is not a word: ICU4X's dictionary decides where one word ends, and this file
+# is the places that decision is hardest. Three scripts are mixed in one
+# sentence (kanji, hiragana, katakana), sentences end with a full-width stop or
+# a question mark of its own, and quotations use brackets that pair.
+
+# A sentence with all three scripts.
+私は東京大学に行きました。
+
+# A sentence that ends with a question mark written full width.
+元気ですか？
+
+# A quotation with its brackets: the opening one is a token of its own, and
+# the closing one too.
+「こんにちは」と彼は言った。
+
+# An exclamation mark written full width.
+そうですね！
+
+# Numbers inside Japanese text, which the segmenter cuts at the script change.
+２０２４年５月１日です。
+
+# The digit run inside a Japanese sentence, and the Latin word beside it.
+OSはWindowsです。
+
+# Katakana written as one word, with a prolonged sound mark.
+コーヒーをください。
+
+# A small kana, which belongs to the syllable before it.
+きっさてんでまちあわせ。
+
+# A sentence that ends with a full-width full stop after katakana.
+カタカナのテキスト。
+
+# A Japanese citation mark, which ICU reads as one word with its contents.
+『吾輩は猫である』を読んだ。
+
+# A space between Japanese words: the text uses one where Japanese prose
+# usually does not, and the segmenter keeps it out of both words.
+私 は 学生 です。
+
+# A paragraph break between two Japanese sentences.
+これは一つ目です。
+
+これは二つ目です。
+
+# A paragraph separator, which is its own break.
+東は晴れ。 西は雨。
+
+# A word over a line break, which is two tokens because the break is one.
+雨が降ると聞いた
+その日は家にいた。

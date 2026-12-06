@@ -1,0 +1,28 @@
+# Thai: the corpus for `th`, a reference language.
+#
+# Thai is written without spaces between words, in a script that stacks tone
+# marks above and vowel marks below and around the consonant, and its full
+# stop is a space rather than a mark. ICU4X segments it with a dictionary, so
+# a token is a word and not a letter. This file is read, not supported: the
+# workspace names no Thai language, so nothing here detects `th`, but a tree
+# read as `th` is lossless like any other.
+
+# A sentence of two words and an auxiliary.
+ไปโรงเรียนแล้ว
+
+# A question, written with no mark at all: Thai marks none.
+คุณสบายดีไหม
+
+# Tone marks stacked above a consonant, and a vowel above one.
+นี่คือบ้านของฉัน
+
+# A space where a full stop would be, which is a token of its own.
+ฉันกินข้าว แล้วนอน
+
+# Digits from the Thai range, which are digits of their own.
+ราคา ๑๒๓ บาท
+
+# Two paragraphs, with the break a token of the discourse.
+วรรคแรก
+
+วรรคที่สอง

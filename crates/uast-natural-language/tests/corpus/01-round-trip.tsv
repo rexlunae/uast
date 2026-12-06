@@ -1,0 +1,23 @@
+# The round-trip corpus.
+#
+# A file per supported language, named `<tag>-rt.txt`, holding clauses that the
+# language's corpus lexicon (in `tests/corpus/lexicon.rs`) reads and the
+# profile writes back as the sentence it started from. `corpus_round_trip`
+# asserts two things for every line of every file: the reader writes back the
+# same text, and the text that comes back is the text that went in.
+#
+# A line whose corner the crate cannot yet read does not belong here. Where a
+# corner was tried and refused, the refusal is stated beside it in that
+# language's own `corpus_<language>` test, so that the gap is a test that names
+# it rather than a line silently missing.
+#
+# Columns: tag <TAB> file
+ar	ar-rt.txt
+de	de-rt.txt
+en	en-rt.txt
+es	es-rt.txt
+id	id-rt.txt
+ja	ja-rt.txt
+ko	ko-rt.txt
+sw	sw-rt.txt
+zh	zh-rt.txt

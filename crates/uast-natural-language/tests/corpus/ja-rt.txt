@@ -1,0 +1,26 @@
+# Japanese, read and written back: `ja-rt.txt`.
+#
+# The particles mark each phrase's role, so the order is what the particles
+# say and not what position would say: 富士山が日本にある and 日本に富士山がある
+# are the same predication written with the subjects in different places.
+
+# A topic, a genitive modifier and a copula that writes である.
+富士山は日本の活火山である。
+
+# A subject marked with が, and a place marked with に.
+富士山が日本にある。
+
+# The same predication with the subject and the place the other way round.
+# The reader reads the clause and the realizer writes it in the profile's
+# order, so a marked subject before a place is written back with the subject
+# first: 日本に富士山がある reads as 富士山が日本にある, which is the same
+# predication and the profile's order for it.
+
+# A listed compound stays one word: 山体 is not 山 + 体.
+山体だ。
+
+# An adjective before the noun it modifies.
+大きい家だ。
+
+# `いる` is not in the lexicon: a verb the lexicon does not list is refused by
+# name, not guessed at. That is what `corpus_language` holds to a message.

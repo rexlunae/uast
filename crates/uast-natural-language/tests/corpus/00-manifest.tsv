@@ -1,0 +1,37 @@
+# The testing corpus for the natural languages this workspace supports.
+#
+# One language per line: its BCP 47 tag, its English name, the name of the
+# plain-text file that holds its texts, and what the line is for.
+#
+# `supported` -- a language the workspace supports with a profile and a seed
+#   lexicon, so `corpus_round_trip` can read and write it back: the nine
+#   languages that have both (the built-in catalog names all but German).
+#
+# `reference` -- a language the built-in catalog names in its script, so a
+#   text of it is read losslessly and the detector answers about it, but which
+#   has no profile and no seed: it is read, not supported, and its corners are
+#   held to the tree layer alone.
+#
+# `unnamed` -- a language neither supported nor named: the text layer segments
+#   it (Thai, Lao and Khmer are cut by ICU4X's dictionaries) and nothing
+#   detects it. Greek is here because the catalog holds no Greek language,
+#   though it writes letters the Latin-script languages do not.
+#
+# Columns: tag <TAB> English name <TAB> file <TAB> kind
+ar	Modern Standard Arabic	ar.txt	supported
+de	German	de.txt	supported
+en	English	en.txt	supported
+es	Spanish	es.txt	supported
+id	Indonesian	id.txt	supported
+ja	Japanese	ja.txt	supported
+ko	Korean	ko.txt	supported
+sw	Swahili	sw.txt	supported
+zh	Mandarin Chinese	zh.txt	supported
+he	Hebrew	he.txt	reference
+hi	Hindi	hi.txt	reference
+my	Burmese	my.txt	reference
+ru	Russian	ru.txt	reference
+el	Greek	el.txt	unnamed
+km	Khmer	km.txt	unnamed
+lo	Lao	lo.txt	unnamed
+th	Thai	th.txt	unnamed

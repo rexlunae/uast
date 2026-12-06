@@ -1,0 +1,46 @@
+# Indonesian: the corpus for `id`.
+#
+# Indonesian is written with spaces, in the Latin script, with no case on its
+# words that the sentence does not give. Its corner cases are the root's
+# prefix and suffix (me- + lihat is melihat), reduplication written with a
+# hyphen (baik-baik), a demonstrative written after its noun (buku itu), and
+# the absence of any inflection: no tense, no number of the verb, no case.
+
+# A plain declarative.
+Saya tidak tahu.
+
+# A question that opens with its question word.
+Apakah Anda baik-baik saja?
+
+# Reduplication written with a hyphen: baik-baik is one derived word, and the
+# hyphen is a token between the two copies.
+Rumah-rumah itu besar.
+
+# A demonstrative written after its noun.
+Buku itu sangat bagus.
+
+# A verb with its prefix: me- + lihat is melihat, which is one token because
+# the prefix is written against the root.
+Kucing itu melihat tikus.
+
+# A classifier word between a number and its noun.
+Tiga orang datang.
+
+# A quantity written with a decimal comma, which is how much Indonesian
+# decimal writing uses a comma and much uses a point.
+Harga 1,5 juta rupiah.
+
+# A number that is only a number: nothing in the text says it is Indonesian,
+# and a script is all the evidence there is.
+12345
+
+# A question tag written at the end.
+Kamu sudah makan, bukan?
+
+# Two paragraphs, with the break a token of the discourse.
+Baris pertama.
+
+Baris kedua.
+
+# A paragraph separator, which is its own break.
+Timur cerah. Barat hujan.
