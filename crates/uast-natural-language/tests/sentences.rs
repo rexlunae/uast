@@ -62,13 +62,13 @@ impl Morphology for TestMorphology {
                 Morpheme {
                     form: lemma.to_string(),
                     kind: MorphemeKind::Root,
-                    segments: vec![0..3],
+                    segments: std::iter::once(0..3).collect(),
                     gloss: Some(upos.to_string()),
                 },
                 Morpheme {
                     form: "s".to_string(),
                     kind: MorphemeKind::Suffix,
-                    segments: vec![3..4],
+                    segments: std::iter::once(3..4).collect(),
                     gloss: Some("PL".to_string()),
                 },
             ]
@@ -76,7 +76,7 @@ impl Morphology for TestMorphology {
             vec![Morpheme {
                 form: lemma.to_string(),
                 kind: MorphemeKind::Root,
-                segments: vec![0..piece.text.len()],
+                segments: std::iter::once(0..piece.text.len()).collect(),
                 gloss: Some(upos.to_string()),
             }]
         };
@@ -134,7 +134,7 @@ impl Morphology for WholeWordMorphology {
                     morphemes: vec![Morpheme {
                         form: self.lemma.clone(),
                         kind: MorphemeKind::Root,
-                        segments: vec![0..self.form.len()],
+                        segments: std::iter::once(0..self.form.len()).collect(),
                         gloss: Some(self.upos.to_string()),
                     }],
                 });
