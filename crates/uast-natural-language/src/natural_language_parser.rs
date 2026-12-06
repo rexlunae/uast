@@ -1162,16 +1162,13 @@ mod tests {
 
     #[test]
     fn unmatched_text_resolves_from_script_alone() {
-        // The lexicon is silent on these words, so the path comes from the
-        // script. Latin is shared by English and Spanish, and the catalog
-        // defaults it to English; the words themselves stay unmatched.
+        // The words are unmatched and Latin is shared by several candidates,
+        // so the best-ranked path remains an uncertain guess.
         let analysis = NaturalLanguageParser::parse("xyzzy plugh");
 
-        let path = analysis.path.expect("script resolves a language");
-        assert_eq!(
-            path.language.code,
-            "en".parse::<LanguageTag>().expect("valid language tag")
-        );
+        assert!(analysis.path.is_some());
+        assert!(!analysis.is_decided());
+        assert!(analysis.hypotheses.len() > 1);
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
@@ -1192,6 +1189,10 @@ mod tests {
                 "The travelers crossed the mountains and rested beside the river before continuing.",
                 "en",
             ),
+            (
+                "Die Reisenden überquerten die Berge und ruhten sich am Fluss aus, bevor sie weiterzogen.",
+                "de",
+            ),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
             assert!(
@@ -1210,7 +1211,8 @@ mod tests {
 
     #[test]
     fn statistical_evidence_does_not_force_an_unavailable_language() {
-        let text = "Die Reisenden wanderten mehrere Tage durch die Berge und ruhten am Fluss.";
+        let text =
+            "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.";
         let analysis = NaturalLanguageParser::parse(text);
         assert!(
             analysis

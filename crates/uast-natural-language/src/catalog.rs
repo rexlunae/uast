@@ -202,7 +202,7 @@ impl Catalog {
     }
 
     fn build() -> Self {
-        Self {
+        let mut catalog = Self {
             languages: vec![
                 Language {
                     name: "English".to_string(),
@@ -466,7 +466,15 @@ impl Catalog {
                 lexeme("كتاب", "ar", vec![], vec![]),
                 lexeme("猫", "ja", vec![], vec![]),
             ],
+        };
+        for code in crate::LanguageProfile::languages() {
+            if catalog.language(&code).is_none()
+                && let Some(language) = known_language(&code)
+            {
+                catalog.languages.push(language);
+            }
         }
+        catalog
     }
 
     /// Matches `word` against the lexicon as a headword, spelling, or
@@ -672,14 +680,34 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
         .unwrap_or_else(|_| tag.clone())
 }
 
-/// The record for a language the built-in catalog does not list but the
-/// profiles do: its name, its code and its family.
+/// The record for a built-in profile language not already listed in the
+/// catalog, including the writing system needed to classify its script.
 fn known_language(code: &LanguageTag) -> Option<Language> {
-    let (name, family) = match code.as_str() {
-        "de" => ("German", LanguageFamily::IndoEuropean),
-        "ru" => ("Russian", LanguageFamily::IndoEuropean),
-        "fr" => ("French", LanguageFamily::IndoEuropean),
-        "it" => ("Italian", LanguageFamily::IndoEuropean),
+    let (name, family, system, example) = match code.as_str() {
+        "de" => (
+            "German",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            "a",
+        ),
+        "ru" => (
+            "Russian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            "а",
+        ),
+        "fr" => (
+            "French",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            "a",
+        ),
+        "it" => (
+            "Italian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            "a",
+        ),
         _ => return None,
     };
     Some(Language {
@@ -688,8 +716,21 @@ fn known_language(code: &LanguageTag) -> Option<Language> {
         family,
         lineage: Vec::new(),
         dialects: Vec::new(),
-        scripts: Vec::new(),
+        scripts: vec![alphabet(system, example)],
     })
+}
+
+fn alphabet(system: WritingSystem, example: &str) -> Script {
+    Script {
+        system,
+        kind: ScriptKind::Alphabet,
+        characters: vec![character(
+            example,
+            Some(example),
+            CharacterCategory::Letter,
+            vec![],
+        )],
+    }
 }
 
 fn uncapitalized(text: &str) -> String {
@@ -835,6 +876,12 @@ mod tests {
             .language(&"ja".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected Japanese");
         assert_eq!(japanese.family, LanguageFamily::Japonic);
+
+        let german = catalog
+            .language(&"de".parse::<LanguageTag>().expect("valid language tag"))
+            .expect("expected the German detection profile");
+        assert_eq!(german.family, LanguageFamily::IndoEuropean);
+        assert!(german.script(&WritingSystem::Latin).is_some());
 
         assert!(catalog.match_word("colour").is_some());
         assert!(catalog.match_word("kitabu").is_some());
