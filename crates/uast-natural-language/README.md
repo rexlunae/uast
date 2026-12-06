@@ -72,11 +72,21 @@ For unseeded words, `SentenceAnalysis::realize_with_catalog` accepts target lexi
 data: for example, an explicit `flower` inflection with `Number=Sing` permits
 the singular, while `premises` recorded only with `Number=Plur` cannot supply it.
 An empty paradigm is not assumed to be singular.
+Applications can also supply both languages' data: `read_with_language_data`
+reads with a caller-provided `Catalog` and `LanguageProfile`,
+`read_with_morphology` adds a caller-provided segmentation and morphology layer,
+and `realize_with_language_data` transfers the resulting dependency analysis
+using caller-provided source and target catalogs and profiles. This permits an
+application to add a language without editing the built-in seed tables; it does
+not supply that language's lexicon, grammar, morphology, or semantic transfer
+rules. Coverage remains limited to the constructions those data and the
+shared clause reader can represent.
 For regional targets, entries tagged with the requested language (such as
-`en-GB`) shadow base-language entries for the same lemma, including when a
-requested form is missing. Base entries supply otherwise absent lemmas; an
-unrelated region's entries are not used. Both transfer and realization use
-this same resolved lexical view.
+`en-GB`) shadow base-language entries for the same lemma and part of speech,
+including when a requested form is missing. A regional entry without a part of
+speech shadows all base entries for that lemma. Other base-language homographs
+remain available; an unrelated region's entries are not used. Both transfer
+and realization use this same resolved lexical view.
 The positional verb-second reader rejects case-marked object-fronted clauses
 rather than reversing subject and object. Supporting those clauses remains a
 source-analysis gap. Case-slot checks consider every matching inflection and

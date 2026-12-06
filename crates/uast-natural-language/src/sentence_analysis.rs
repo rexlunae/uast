@@ -1,10 +1,11 @@
 use uast_core::{
     DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, RealizationAssumption, Realizer,
-    Translator,
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
+    RealizationAssumption, Realizer, Translator,
 };
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
@@ -35,12 +36,65 @@ impl SentenceAnalysis {
         let profile = profile(from)?;
         let catalog = catalog(from)?;
         let source = base(from);
-        let chunker = Chunker::new(&catalog, &profile);
-        let parsed = if source.as_str() == "ja" {
+        if source.as_str() == "ja" {
             let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else {
+            Self::read_with_language_data(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+            )
+        }
+    }
+
+    /// Reads with caller-supplied lexical and grammatical data.
+    ///
+    /// This lets applications add languages without modifying the built-in
+    /// seed tables. The supplied resources must describe their language tag;
+    /// unsupported constructions and unknown words remain errors.
+    pub fn read_with_language_data(
+        text: &str,
+        resources: LanguageResources<'_>,
+    ) -> Result<Self, LanguageError> {
+        Self::read_with_data(text, resources, None)
+    }
+
+    /// Reads with caller-supplied lexical, grammatical, and morphological data.
+    ///
+    /// Use this when words cannot be segmented by the default Unicode word
+    /// segmenter. The morphology layer must describe `from`.
+    pub fn read_with_morphology(
+        text: &str,
+        resources: LanguageResources<'_>,
+        morphology: &dyn Morphology,
+    ) -> Result<Self, LanguageError> {
+        Self::read_with_data(text, resources, Some(morphology))
+    }
+
+    fn read_with_data(
+        text: &str,
+        resources: LanguageResources<'_>,
+        morphology: Option<&dyn Morphology>,
+    ) -> Result<Self, LanguageError> {
+        let source = base(resources.language);
+        let catalog = language_catalog(resources.catalog, resources.language, &source);
+        let chunker = Chunker::new(&catalog, resources.profile);
+        let parsed = if let Some(morphology) = morphology {
             chunker
-                .analyse_fragment_with(text, &source, &morphology)
-                .or_else(|_| chunker.analyse_with(text, &source, &morphology))
+                .analyse_fragment_with(text, &source, morphology)
+                .or_else(|_| chunker.analyse_with(text, &source, morphology))
         } else {
             chunker.analyse(text, &source)
         };
@@ -53,8 +107,13 @@ impl SentenceAnalysis {
                 let Some((word, punctuation)) = split_terminal_punctuation(text) else {
                     return Err(error);
                 };
-                let Some(analysis) = single_word_analysis(word, &catalog) else {
-                    return Err(error);
+                let analysis = if let Some(morphology) = morphology {
+                    chunker.analyse_single_word_with(word, &source, morphology)?
+                } else {
+                    let Some(analysis) = single_word_analysis(word, &catalog) else {
+                        return Err(error);
+                    };
+                    analysis
                 };
                 Ok(Self {
                     analysis,
@@ -84,8 +143,9 @@ impl SentenceAnalysis {
     /// Lemma pairs do not assert which forms a target word has. Supply explicit
     /// inflections here for unseeded words; an empty paradigm proves no number
     /// or tense. The source still uses its seed catalog for lemma lookup.
-    /// Entries for the requested target tag shadow base-language entries;
-    /// unrelated regional entries are not used.
+    /// Entries for the requested tag shadow base-language entries with the same
+    /// lemma and part of speech; an entry without a part of speech shadows all
+    /// base entries for that lemma. Unrelated regional entries are not used.
     pub fn realize_with_catalog(
         &self,
         target_catalog: &Catalog,
@@ -93,7 +153,36 @@ impl SentenceAnalysis {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
-        self.realize_internal(target_catalog, from, into, words, false)
+        let source_tag = base(from);
+        let target_tag = base(into);
+        self.realize_with_language_data(
+            LanguageResources {
+                language: from,
+                catalog: &catalog(&source_tag)?,
+                profile: &profile(&source_tag)?,
+            },
+            LanguageResources {
+                language: into,
+                catalog: target_catalog,
+                profile: &profile(&target_tag)?,
+            },
+            words,
+        )
+    }
+
+    /// Transfers and realizes with caller-supplied data for both languages.
+    ///
+    /// A single source analysis can be sent to multiple targets by reusing it
+    /// with a different target profile and catalog. The transfer still passes
+    /// through the shared dependency representation; this is not a
+    /// source-to-target text substitution.
+    pub fn realize_with_language_data(
+        &self,
+        source: LanguageResources<'_>,
+        target: LanguageResources<'_>,
+        words: &[(String, String)],
+    ) -> Result<String, LanguageError> {
+        self.realize_internal(source, target, words, false)
             .map(|(text, _)| text)
     }
 
@@ -105,22 +194,37 @@ impl SentenceAnalysis {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
-        self.realize_internal(&catalog(&base(into))?, from, into, words, true)
+        let source_tag = base(from);
+        let target_tag = base(into);
+        self.realize_internal(
+            LanguageResources {
+                language: from,
+                catalog: &catalog(&source_tag)?,
+                profile: &profile(&source_tag)?,
+            },
+            LanguageResources {
+                language: into,
+                catalog: &catalog(&target_tag)?,
+                profile: &profile(&target_tag)?,
+            },
+            words,
+            true,
+        )
     }
 
     fn realize_internal(
         &self,
-        target_catalog: &Catalog,
-        from: &LanguageTag,
-        into: &LanguageTag,
+        source: LanguageResources<'_>,
+        target: LanguageResources<'_>,
         words: &[(String, String)],
         assume_it: bool,
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
-        let source_tag = base(from);
-        let target_tag = base(into);
-        let source_profile = profile(&source_tag)?;
-        let mut target_profile = profile(&target_tag)?;
-        if source_tag.as_str() == "ja"
+        let source_language = base(source.language);
+        let target_language = base(target.language);
+        let source_tag = source.language.clone();
+        let target_tag = target.language.clone();
+        let mut target_profile = target.profile.clone();
+        if source_language.as_str() == "ja"
             && target_profile
                 .inflects
                 .iter()
@@ -164,8 +268,8 @@ impl SentenceAnalysis {
                         && dependent.relation.relation == uast_core::UniversalRelation::Det
                 });
                 if assume_it
-                    && source_tag.as_str() == "ja"
-                    && target_tag.as_str() == "en"
+                    && source_language.as_str() == "ja"
+                    && target_language.as_str() == "en"
                     && self.analysis.words[predicate].head.is_none()
                     && self.analysis.words[predicate].upos == UPos::Noun
                     && ordinal
@@ -197,43 +301,33 @@ impl SentenceAnalysis {
             ];
             target_profile.order.rules.splice(0..0, rules);
         }
-        let source_catalog = catalog(&source_tag)?;
-        let mut target_catalog = target_catalog.clone();
-        // Both stages use base profiles, but must see the same resolved lexicon.
-        target_catalog
-            .lexicon
-            .retain(|entry| entry.language == *into || entry.language == target_tag);
-        target_catalog
-            .lexicon
-            .sort_by_key(|entry| entry.language != *into);
-        for entry in &mut target_catalog.lexicon {
-            entry.language = target_tag.clone();
-        }
+        let source_catalog = language_catalog(source.catalog, source.language, &source_tag);
+        let mut target_catalog = language_catalog(target.catalog, target.language, &target_tag);
 
         let mut translator = Translator::new()
-            .in_profile(&source_tag, source_profile)
+            .in_profile(&source_tag, source.profile.clone())
             .in_profile(&target_tag, target_profile.clone());
-        for (source, target) in words {
+        for (source_lemma, target_lemma) in words {
             let entry = source_catalog
                 .lexicon
                 .iter()
-                .find(|entry| entry.headword == *source)
+                .find(|entry| entry.headword == *source_lemma)
                 .or_else(|| {
                     source_catalog
                         .lexicon
                         .iter()
-                        .find(|entry| entry.headword.to_lowercase() == source.to_lowercase())
+                        .find(|entry| entry.headword.to_lowercase() == source_lemma.to_lowercase())
                 });
             add_target_lexeme(
                 &mut target_catalog,
                 &target_tag,
-                target,
+                target_lemma,
                 entry.and_then(|entry| entry.upos),
             );
-            let source = entry.map_or(source.as_str(), |entry| entry.headword.as_str());
-            translator = translator.say(&source_tag, &target_tag, source, target);
+            let source_lemma = entry.map_or(source_lemma.as_str(), |entry| entry.headword.as_str());
+            translator = translator.say(&source_tag, &target_tag, source_lemma, target_lemma);
         }
-        if let Some((legal_form, name)) = company_terms(&self.analysis, &target_tag) {
+        if let Some((legal_form, name)) = company_terms(&self.analysis, &target_language) {
             add_target_lexeme(
                 &mut target_catalog,
                 &target_tag,
@@ -365,6 +459,35 @@ fn base(language: &LanguageTag) -> LanguageTag {
         .unwrap_or_else(|_| language.clone())
 }
 
+fn language_catalog(
+    catalog: &Catalog,
+    language: &LanguageTag,
+    resolved_language: &LanguageTag,
+) -> Catalog {
+    let base_language = base(language);
+    let regional_overrides: Vec<_> = catalog
+        .lexicon
+        .iter()
+        .filter(|entry| entry.language == *language)
+        .map(|entry| (entry.headword.as_str(), entry.upos))
+        .collect();
+    let mut resolved = catalog.clone();
+    resolved.lexicon.retain(|entry| {
+        entry.language == *language
+            || (entry.language == base_language
+                && !regional_overrides.iter().any(|(headword, upos)| {
+                    *headword == entry.headword.as_str() && (upos.is_none() || *upos == entry.upos)
+                }))
+    });
+    resolved
+        .lexicon
+        .sort_by_key(|entry| entry.language != *language);
+    for entry in &mut resolved.lexicon {
+        entry.language = resolved_language.clone();
+    }
+    resolved
+}
+
 fn profile(language: &LanguageTag) -> Result<LanguageProfile, LanguageError> {
     LanguageProfile::for_language(language)
         .ok_or_else(|| LanguageError::new(format!("no seed profile for {language}")))
@@ -464,11 +587,15 @@ fn company_analysis<'a>(
 
 fn split_terminal_punctuation(text: &str) -> Option<(&str, &str)> {
     let text = text.trim();
-    let end = text.char_indices().rev().find_map(|(at, character)| {
-        character
-            .is_alphanumeric()
-            .then_some(at + character.len_utf8())
-    })?;
+    let end = text
+        .grapheme_indices(true)
+        .rev()
+        .find_map(|(at, cluster)| {
+            cluster
+                .chars()
+                .any(char::is_alphanumeric)
+                .then_some(at + cluster.len())
+        })?;
     let word = &text[..end];
     let punctuation = &text[end..];
     if word.chars().any(char::is_whitespace) || punctuation.chars().any(char::is_alphanumeric) {

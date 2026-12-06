@@ -4,7 +4,7 @@ use uast_core::{
 
 mod edge;
 
-use crate::{Catalog, LanguageProfile, Orthography, Realized};
+use crate::{Catalog, LanguageProfile, Orthography, Realized, translate::lexicon_entry_for_upos};
 use edge::Edge;
 
 /// Writes a dependency tree out as text: the analysis-to-text direction of
@@ -169,16 +169,13 @@ impl<'a> Realizer<'a> {
             return Ok(word.form.clone());
         };
 
-        let lexeme = self
-            .catalog
-            .lexicon
-            .iter()
-            .find(|entry| entry.language == *language && entry.headword == *lemma)
-            .ok_or_else(|| {
-                LanguageError::new(format!(
-                    "the lexicon has no {lemma:?} in {language}, so it cannot be written"
-                ))
-            })?;
+        let lexeme =
+            lexicon_entry_for_upos(&self.catalog.lexicon, language, lemma, Some(word.upos))
+                .ok_or_else(|| {
+                    LanguageError::new(format!(
+                        "the lexicon has no {lemma:?} in {language}, so it cannot be written"
+                    ))
+                })?;
 
         let mut features = word.features.clone();
         if let Some(head) = word
@@ -191,11 +188,12 @@ impl<'a> Realizer<'a> {
             // not nothing. The tree's own word comes first, the lexicon's after.
             let mut head_features = analysis.words[head].features.clone();
             if let Some(head_lemma) = &analysis.words[head].lemma
-                && let Some(head_lexeme) = self
-                    .catalog
-                    .lexicon
-                    .iter()
-                    .find(|entry| entry.language == *language && &entry.headword == head_lemma)
+                && let Some(head_lexeme) = lexicon_entry_for_upos(
+                    &self.catalog.lexicon,
+                    language,
+                    head_lemma,
+                    Some(analysis.words[head].upos),
+                )
             {
                 for name in &profile.agreement.marked {
                     if head_features.iter().any(|own| &own.name == name) {

@@ -509,7 +509,7 @@ impl<'a> Says<'a> {
         // the grammar decides: whatever it names is kept, and the writer falls
         // back on the headword for the rest. A language that names nothing --
         // Japanese marks no gender and no number on any word -- keeps nothing.
-        let entry = lexicon_entry(self.lexicon, self.language, self.lemma);
+        let entry = lexicon_entry_for_upos(self.lexicon, self.language, self.lemma, self.upos);
         // One request per category. A word can carry both `Case=Acc,Nom` and
         // `Case=Nom` -- the combined case from an annotation, the explicit one
         // from the subject relation -- and keeping both asks the writer for two
@@ -588,13 +588,14 @@ impl<'a> Says<'a> {
     /// from the noun plural rule, which says nothing of the gender recorded on
     /// `actress`.
     fn states(&self, features: &[uast_core::Feature]) -> bool {
-        let listed = lexicon_entry(self.lexicon, self.language, self.lemma).is_some_and(|entry| {
-            entry.inflections.iter().any(|inflection| {
-                features
-                    .iter()
-                    .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
-            })
-        });
+        let listed = lexicon_entry_for_upos(self.lexicon, self.language, self.lemma, self.upos)
+            .is_some_and(|entry| {
+                entry.inflections.iter().any(|inflection| {
+                    features
+                        .iter()
+                        .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+                })
+            });
         listed || self.written_by_a_rule_all(features)
     }
 
@@ -614,7 +615,9 @@ impl<'a> Says<'a> {
 
     /// How many of this word's listed forms state `feature`.
     fn forms_stating(&self, feature: &uast_core::Feature) -> usize {
-        let Some(entry) = lexicon_entry(self.lexicon, self.language, self.lemma) else {
+        let Some(entry) =
+            lexicon_entry_for_upos(self.lexicon, self.language, self.lemma, self.upos)
+        else {
             return 0;
         };
         entry
@@ -669,6 +672,29 @@ pub(crate) fn lexicon_entry<'a>(
     lexicon
         .iter()
         .find(|entry| &entry.language == language && entry.headword == lemma)
+}
+
+pub(crate) fn lexicon_entry_for_upos<'a>(
+    lexicon: &'a [uast_core::Lexeme],
+    language: &LanguageTag,
+    lemma: &str,
+    upos: Option<uast_core::UPos>,
+) -> Option<&'a uast_core::Lexeme> {
+    let matching =
+        |entry: &&uast_core::Lexeme| &entry.language == language && entry.headword == lemma;
+    upos.and_then(|upos| {
+        lexicon
+            .iter()
+            .filter(matching)
+            .find(|entry| entry.upos == Some(upos))
+    })
+    .or_else(|| {
+        lexicon
+            .iter()
+            .filter(matching)
+            .find(|entry| entry.upos.is_none())
+    })
+    .or_else(|| lexicon.iter().find(matching))
 }
 
 /// How often `language`'s lexicon has seen `lemma`: the count its entry carries,

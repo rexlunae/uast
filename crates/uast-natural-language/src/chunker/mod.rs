@@ -228,6 +228,8 @@ impl<'a> Chunker<'a> {
             .collect();
         let mut words = Vec::new();
         for units in morphology.words(&pieces) {
+            let first_word = words.len();
+            let features = morphology.features(&units);
             let mut cursor = 0;
             for morpheme in &units.morphemes {
                 let [segment] = morpheme.segments.as_slice() else {
@@ -253,6 +255,14 @@ impl<'a> Chunker<'a> {
             }
             if cursor != units.form.len() {
                 return Err(LanguageError::new("morphemes do not cover the fragment"));
+            }
+            if first_word < words.len() {
+                merge_features(&mut words[first_word].features, features.clone())?;
+                words[first_word].morphology_features = features;
+            } else if !features.is_empty() {
+                return Err(LanguageError::new(
+                    "morphology returned grammatical features without a morpheme",
+                ));
             }
         }
         if language.as_str() == "ja"
@@ -305,6 +315,75 @@ impl<'a> Chunker<'a> {
             punctuation,
             Vec::new(),
         )?;
+        analysis.check()?;
+        Ok(analysis)
+    }
+
+    pub(crate) fn analyse_single_word_with(
+        &self,
+        text: &str,
+        language: &LanguageTag,
+        morphology: &dyn Morphology,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let tree = DiscourseParser::parse(text, language)
+            .map_err(|error| LanguageError::new(format!("the text cannot be read: {error}")))?;
+        let sentence = single_sentence(&tree)?;
+        let pieces: Vec<Piece> = tree
+            .subtree_ids(sentence)
+            .into_iter()
+            .filter(|&id| tree.node(id).node_type == NodeType::TOKEN)
+            .map(|id| {
+                let span = tree.node(id).span;
+                Piece {
+                    text: text[span.start as usize..span.end as usize].to_string(),
+                    span,
+                }
+            })
+            .filter(|piece| TokenKind::of_text(&piece.text) != TokenKind::Whitespace)
+            .collect();
+        let form: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        if pieces.is_empty()
+            || form != text
+            || pieces
+                .windows(2)
+                .any(|pair| pair[0].span.end != pair[1].span.start)
+        {
+            return Err(LanguageError::new(
+                "morphology cannot read multiple tokens as one isolated word",
+            ));
+        }
+        let units = morphology.words(&pieces);
+        let [units] = units.as_slice() else {
+            return Err(LanguageError::new(
+                "morphology did not return exactly one isolated word",
+            ));
+        };
+        if units.pieces != pieces.len()
+            || units.form != text
+            || units.span.start != pieces[0].span.start
+            || units.span.end != pieces[pieces.len() - 1].span.end
+        {
+            return Err(LanguageError::new(
+                "morphology did not cover the isolated word exactly",
+            ));
+        }
+        units.check()?;
+        let word = self.morphemic_word(units, morphology, language)?;
+        let analysis = DependencyAnalysis {
+            words: vec![SyntacticWord {
+                form: word.form,
+                lemma: Some(word.lemma),
+                upos: word.upos,
+                xpos: None,
+                features: word.features,
+                head: None,
+                relation: "root".parse::<DependencyRelation>()?,
+                span: word.span,
+                misc: None,
+                morphemes: word.morphemes,
+            }],
+            multiword_tokens: Vec::new(),
+        };
         analysis.check()?;
         Ok(analysis)
     }
@@ -379,15 +458,16 @@ impl<'a> Chunker<'a> {
             lemma: matched.headword,
             upos,
             features: matched.features,
+            morphology_features: Vec::new(),
             span,
             morphemes: Vec::new(),
         })
     }
 
     /// A word a morphological layer read: its lemma and class come from the
-    /// layer, its features from the lexicon entry its stem matches, and its
-    /// morphemes are kept, so the analysis says how the word was built rather
-    /// than only what it is.
+    /// layer, its features from both the lexicon and morphological layer, and
+    /// its morphemes are kept, so the analysis says how the word was built
+    /// rather than only what it is.
     fn morphemic_word(
         &self,
         units: &WordUnits,
@@ -406,16 +486,65 @@ impl<'a> Chunker<'a> {
                 "the lexicon has no {lemma:?} in {language}, so {units:?} cannot be read"
             )));
         };
+        let lemma = matched.headword.clone();
         let upos = lexeme.upos.ok_or_else(|| {
             LanguageError::new(format!(
                 "the lexicon does not say what part of speech {lemma:?} is"
             ))
         })?;
+        let morphology_features = morphology.features(units);
+        let surface_readings: Vec<_> = lexeme
+            .matching_inflections(&units.form)
+            .map(|reading| reading.features.clone())
+            .collect();
+        let lexical_readings = if surface_readings.is_empty() {
+            let mut features: Vec<uast_core::Feature> = Vec::new();
+            // A normalized spelling may still inherit features invariant
+            // across the lemma's paradigm, but not a citation-form value the
+            // morphology has independently supplied.
+            for feature in &matched.features {
+                if morphology_features
+                    .iter()
+                    .any(|morphology| morphology.name == feature.name)
+                    || features.iter().any(|own| own.name == feature.name)
+                    || !lexeme
+                        .inflections
+                        .iter()
+                        .all(|inflection| inflection.features.contains(feature))
+                {
+                    continue;
+                }
+                features.push(feature.clone());
+            }
+            vec![features]
+        } else {
+            surface_readings
+        };
+        let compatible = lexical_readings.iter().find_map(|reading| {
+            let mut compatible = reading.clone();
+            merge_features(&mut compatible, morphology_features.clone())
+                .ok()
+                .map(|()| compatible)
+        });
+        let features = match compatible {
+            Some(features) => features,
+            None => {
+                let mut first = lexical_readings.first().cloned().ok_or_else(|| {
+                    LanguageError::new(format!(
+                        "the lexicon has no surface reading for {:?}",
+                        units.form
+                    ))
+                })?;
+                merge_features(&mut first, morphology_features.clone())?;
+                first
+            }
+        };
         Ok(Word {
             form: units.form.clone(),
             lemma,
             upos,
-            features: matched.features,
+            features,
+            morphology_features,
             span: Some(units.span),
             morphemes: units.morphemes.clone(),
         })
@@ -459,7 +588,7 @@ impl<'a> Chunker<'a> {
             // This positional reader cannot assign a fronted object's role.
             // Case that contradicts its subject slot must not be overwritten.
             if self.profile.order.verb_second
-                && self.nominal_case(nodes, noun, UniversalRelation::Nsubj, language)?
+                && self.nominal_case(words, nodes, noun, UniversalRelation::Nsubj, language)?
                     == Some(false)
             {
                 return Err(LanguageError::new(format!(
@@ -723,9 +852,13 @@ impl<'a> Chunker<'a> {
                     let dropped_subject = verb_initial
                         && !more_follows
                         && self.valency_of(&words[verb], language) == Some(true);
-                    let nominative =
-                        self.nominal_case(nodes, nominal, UniversalRelation::Nsubj, language)?
-                            == Some(true);
+                    let nominative = self.nominal_case(
+                        words,
+                        nodes,
+                        nominal,
+                        UniversalRelation::Nsubj,
+                        language,
+                    )? == Some(true);
                     if subject.is_none() && !dropped_subject && (verb_initial || nominative) {
                         self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
                         // A verb-initial clause takes its subject first and its
@@ -735,6 +868,7 @@ impl<'a> Chunker<'a> {
                     } else {
                         if self.profile.order.verb_second
                             && self.nominal_case(
+                                words,
                                 nodes,
                                 nominal,
                                 UniversalRelation::Obj,
@@ -760,6 +894,7 @@ impl<'a> Chunker<'a> {
     /// noun's agreement. No case evidence is different from a conflicting case.
     fn nominal_case(
         &self,
+        words: &[Word],
         nodes: &[SyntacticWord],
         noun: usize,
         relation: UniversalRelation,
@@ -768,12 +903,13 @@ impl<'a> Chunker<'a> {
         let Some((_, case)) = self.profile.case.iter().find(|(role, _)| *role == relation) else {
             return Ok(None);
         };
-        let (marked, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+        let (marked, candidates) = self.nominal_readings(words, nodes, noun, language, case)?;
         Ok(marked.then(|| NominalReading::admits(&candidates, &self.profile.agreement.marked)))
     }
 
     fn nominal_readings(
         &self,
+        words: &[Word],
         nodes: &[SyntacticWord],
         noun: usize,
         language: &LanguageTag,
@@ -809,10 +945,24 @@ impl<'a> Chunker<'a> {
             marked |= readings
                 .iter()
                 .flatten()
-                .any(|feature| feature.name == case.name);
+                .any(|feature| feature.name == case.name)
+                || words[index]
+                    .morphology_features
+                    .iter()
+                    .any(|feature| feature.name == case.name);
             let readings = readings
                 .into_iter()
                 .filter_map(|mut reading| {
+                    for constraint in &words[index].morphology_features {
+                        if let Some(own) = reading
+                            .iter_mut()
+                            .find(|feature| feature.name == constraint.name)
+                        {
+                            *own = own.intersection(constraint)?;
+                        } else {
+                            reading.push(constraint.clone());
+                        }
+                    }
                     if let Some(own) = reading.iter_mut().find(|feature| feature.name == case.name)
                     {
                         *own = own.intersection(case)?;
@@ -1041,7 +1191,7 @@ impl<'a> Chunker<'a> {
             else {
                 continue;
             };
-            let (_, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+            let (_, candidates) = self.nominal_readings(words, nodes, noun, language, case)?;
             let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
                 .ok_or_else(|| {
                     LanguageError::new(format!(
@@ -1454,6 +1604,29 @@ impl<'a> Chunker<'a> {
         nodes[word].head = Some(head);
         nodes[word].relation = relation.to_string().parse().expect("a relation");
     }
+}
+
+fn merge_features(
+    features: &mut Vec<Feature>,
+    additional: Vec<Feature>,
+) -> Result<(), LanguageError> {
+    for feature in additional {
+        if let Some(existing) = features
+            .iter_mut()
+            .find(|existing| existing.name == feature.name)
+        {
+            let Some(intersection) = existing.intersection(&feature) else {
+                return Err(LanguageError::new(format!(
+                    "the lexicon and morphology disagree on {}: {existing} and {feature}",
+                    feature.name
+                )));
+            };
+            *existing = intersection;
+        } else {
+            features.push(feature);
+        }
+    }
+    Ok(())
 }
 
 /// Whether a word is marked first or second person, which no third-person
