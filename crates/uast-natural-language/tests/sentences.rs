@@ -1,7 +1,7 @@
-use uast_core::{Inflection, LanguageTag, Lexeme, UPos, Valency};
+use uast_core::{Feature, Inflection, LanguageTag, Lexeme, Morpheme, MorphemeKind, UPos, Valency};
 use uast_natural_language::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources,
-    NaturalLanguageParser, Realizer, SentenceAnalysis, Translator, translation,
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
+    NaturalLanguageParser, Piece, Realizer, SentenceAnalysis, Translator, WordUnits, translation,
 };
 
 fn tag(code: &str) -> LanguageTag {
@@ -25,6 +25,53 @@ fn lexical_entry(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&
             })
             .collect(),
         ..Lexeme::default()
+    }
+}
+
+#[derive(Debug)]
+struct TestMorphology {
+    languages: Vec<LanguageTag>,
+}
+
+impl TestMorphology {
+    fn new() -> Self {
+        Self {
+            languages: vec![tag("en")],
+        }
+    }
+}
+
+impl Morphology for TestMorphology {
+    fn languages(&self) -> &[LanguageTag] {
+        &self.languages
+    }
+
+    fn word_at(&self, sentence: &[Piece], at: usize) -> Option<WordUnits> {
+        let piece = sentence.get(at)?;
+        let (lemma, upos) = match piece.text.as_str() {
+            "sang" => ("sing", "VERB"),
+            "cats" => ("cat", "NOUN"),
+            _ => return None,
+        };
+        Some(WordUnits {
+            form: piece.text.clone(),
+            span: piece.span,
+            pieces: 1,
+            morphemes: vec![Morpheme {
+                form: lemma.to_string(),
+                kind: MorphemeKind::Root,
+                segments: vec![0..piece.text.len()],
+                gloss: Some(upos.to_string()),
+            }],
+        })
+    }
+
+    fn features(&self, word: &WordUnits) -> Vec<Feature> {
+        match word.form.as_str() {
+            "sang" => vec!["Tense=Past".parse().unwrap()],
+            "cats" => vec!["Number=Plur".parse().unwrap()],
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -175,6 +222,147 @@ fn caller_supplied_language_data_reuses_one_analysis_for_multiple_targets() {
             .as_deref(),
         Ok("El gato ve el libro.")
     );
+}
+
+#[test]
+fn supplied_morphology_survives_clause_and_fragment_reading() {
+    let english = tag("en-US");
+    let source_profile = LanguageProfile::english();
+    let source_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry("en", UPos::Propn, "Mary", &[("Mary", &["Number=Sing"])]),
+            Lexeme {
+                valency: Valency::Intransitive,
+                ..lexical_entry("en", UPos::Verb, "sing", &[("sing", &[]), ("sang", &[])])
+            },
+            lexical_entry(
+                "en",
+                UPos::Noun,
+                "cat",
+                &[("cat", &["Number=Sing"]), ("cats", &[])],
+            ),
+        ],
+    }
+    .with_languages();
+    let morphology = TestMorphology::new();
+    let sentence = SentenceAnalysis::read_with_morphology(
+        "Mary sang.",
+        LanguageResources {
+            language: &english,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect("custom past morphology reads the clause");
+    assert!(
+        sentence.analysis.words.iter().any(|word| {
+            word.lemma.as_deref() == Some("sing")
+                && word.features.contains(&"Tense=Past".parse().unwrap())
+        }),
+        "{:?}",
+        sentence.analysis.words
+    );
+
+    let spanish = tag("es-MX");
+    let spanish_profile = LanguageProfile::spanish();
+    let spanish_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry("es", UPos::Propn, "María", &[("María", &["Number=Sing"])]),
+            lexical_entry(
+                "es",
+                UPos::Verb,
+                "cantar",
+                &[("cantó", &["Number=Sing", "Person=3", "Tense=Past"])],
+            ),
+            lexical_entry(
+                "es",
+                UPos::Noun,
+                "gato",
+                &[("gato", &["Number=Sing"]), ("gatos", &["Number=Plur"])],
+            ),
+        ],
+    }
+    .with_languages();
+    let mappings = [("Mary", "María"), ("sing", "cantar"), ("cat", "gato")]
+        .map(|(from, into)| (from.to_string(), into.to_string()));
+    assert_eq!(
+        sentence
+            .realize_with_language_data(
+                LanguageResources {
+                    language: &english,
+                    catalog: &source_catalog,
+                    profile: &source_profile,
+                },
+                LanguageResources {
+                    language: &spanish,
+                    catalog: &spanish_catalog,
+                    profile: &spanish_profile,
+                },
+                &mappings,
+            )
+            .as_deref(),
+        Ok("María cantó.")
+    );
+
+    let fragment = SentenceAnalysis::read_with_morphology(
+        "cats",
+        LanguageResources {
+            language: &english,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect("custom plural morphology reads a nominal fragment");
+    assert!(
+        fragment.analysis.words[0]
+            .features
+            .contains(&"Number=Plur".parse().unwrap())
+    );
+    assert_eq!(
+        fragment
+            .realize_with_language_data(
+                LanguageResources {
+                    language: &english,
+                    catalog: &source_catalog,
+                    profile: &source_profile,
+                },
+                LanguageResources {
+                    language: &spanish,
+                    catalog: &spanish_catalog,
+                    profile: &spanish_profile,
+                },
+                &mappings,
+            )
+            .as_deref(),
+        Ok("Gatos")
+    );
+
+    let mut conflicting_catalog = source_catalog.clone();
+    conflicting_catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "cat")
+        .unwrap()
+        .inflections
+        .iter_mut()
+        .find(|form| form.form == "cats")
+        .unwrap()
+        .features = vec!["Number=Sing".parse().unwrap()];
+    let error = SentenceAnalysis::read_with_morphology(
+        "cats.",
+        LanguageResources {
+            language: &english,
+            catalog: &conflicting_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect_err("conflicting lexical and morphological readings are rejected");
+    assert!(error.to_string().contains("disagree on Number"), "{error}");
 }
 
 #[test]
@@ -629,6 +817,86 @@ fn regional_target_entries_precede_base_entries_without_cross_region_fallback() 
             assert!(result.is_err(), "{result:?}");
         }
     }
+}
+
+#[test]
+fn regional_mappings_are_transferred_and_source_overrides_shadow_base_forms() {
+    let source_tag = tag("en-US");
+    let target_tag = tag("en-GB");
+    let source_profile = LanguageProfile::english();
+    let target_profile = LanguageProfile::english();
+    let source_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![lexical_entry(
+            "en-US",
+            UPos::Noun,
+            "truck",
+            &[("truck", &["Number=Sing"])],
+        )],
+    }
+    .with_languages();
+    let target_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![lexical_entry(
+            "en-GB",
+            UPos::Noun,
+            "lorry",
+            &[("lorry", &["Number=Sing"])],
+        )],
+    }
+    .with_languages();
+    let sentence = SentenceAnalysis::read_with_language_data(
+        "truck",
+        LanguageResources {
+            language: &source_tag,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+    )
+    .expect("the regional source lexicon reads truck");
+    assert_eq!(
+        sentence
+            .realize_with_language_data(
+                LanguageResources {
+                    language: &source_tag,
+                    catalog: &source_catalog,
+                    profile: &source_profile,
+                },
+                LanguageResources {
+                    language: &target_tag,
+                    catalog: &target_catalog,
+                    profile: &target_profile,
+                },
+                &[("truck".to_string(), "lorry".to_string())],
+            )
+            .as_deref(),
+        Ok("Lorry")
+    );
+
+    let french_tag = tag("fr-CA");
+    let french_profile = LanguageProfile::english();
+    let french_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry("fr", UPos::Verb, "voir", &[("voit", &["Tense=Pres"])]),
+            lexical_entry("fr-CA", UPos::Verb, "voir", &[("voient", &["Tense=Pres"])]),
+            lexical_entry("fr", UPos::Verb, "parler", &[("parle", &["Tense=Pres"])]),
+        ],
+    }
+    .with_languages();
+    let resources = LanguageResources {
+        language: &french_tag,
+        catalog: &french_catalog,
+        profile: &french_profile,
+    };
+    assert!(
+        SentenceAnalysis::read_with_language_data("voit", resources).is_err(),
+        "the regional paradigm excludes base-language forms for an overridden lemma"
+    );
+    assert!(
+        SentenceAnalysis::read_with_language_data("parle", resources).is_ok(),
+        "base-language entries remain a fallback for lemmas absent from the region"
+    );
 }
 
 #[test]

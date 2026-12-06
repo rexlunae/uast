@@ -88,7 +88,7 @@ impl SentenceAnalysis {
         morphology: Option<&dyn Morphology>,
     ) -> Result<Self, LanguageError> {
         let source = base(resources.language);
-        let catalog = language_catalog(resources.catalog, resources.language);
+        let catalog = language_catalog(resources.catalog, resources.language, &source);
         let chunker = Chunker::new(&catalog, resources.profile);
         let parsed = if let Some(morphology) = morphology {
             chunker
@@ -103,6 +103,9 @@ impl SentenceAnalysis {
                 punctuation: String::new(),
             }),
             Err(error) => {
+                if morphology.is_some() {
+                    return Err(error);
+                }
                 let Some((word, punctuation)) = split_terminal_punctuation(text) else {
                     return Err(error);
                 };
@@ -212,10 +215,12 @@ impl SentenceAnalysis {
         words: &[(String, String)],
         assume_it: bool,
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
-        let source_tag = base(source.language);
-        let target_tag = base(target.language);
+        let source_language = base(source.language);
+        let target_language = base(target.language);
+        let source_tag = source.language.clone();
+        let target_tag = target.language.clone();
         let mut target_profile = target.profile.clone();
-        if source_tag.as_str() == "ja"
+        if source_language.as_str() == "ja"
             && target_profile
                 .inflects
                 .iter()
@@ -259,8 +264,8 @@ impl SentenceAnalysis {
                         && dependent.relation.relation == uast_core::UniversalRelation::Det
                 });
                 if assume_it
-                    && source_tag.as_str() == "ja"
-                    && target_tag.as_str() == "en"
+                    && source_language.as_str() == "ja"
+                    && target_language.as_str() == "en"
                     && self.analysis.words[predicate].head.is_none()
                     && self.analysis.words[predicate].upos == UPos::Noun
                     && ordinal
@@ -292,8 +297,8 @@ impl SentenceAnalysis {
             ];
             target_profile.order.rules.splice(0..0, rules);
         }
-        let source_catalog = language_catalog(source.catalog, source.language);
-        let mut target_catalog = language_catalog(target.catalog, target.language);
+        let source_catalog = language_catalog(source.catalog, source.language, &source_tag);
+        let mut target_catalog = language_catalog(target.catalog, target.language, &target_tag);
 
         let mut translator = Translator::new()
             .in_profile(&source_tag, source.profile.clone())
@@ -318,7 +323,7 @@ impl SentenceAnalysis {
             let source_lemma = entry.map_or(source_lemma.as_str(), |entry| entry.headword.as_str());
             translator = translator.say(&source_tag, &target_tag, source_lemma, target_lemma);
         }
-        if let Some((legal_form, name)) = company_terms(&self.analysis, &target_tag) {
+        if let Some((legal_form, name)) = company_terms(&self.analysis, &target_language) {
             add_target_lexeme(
                 &mut target_catalog,
                 &target_tag,
@@ -450,17 +455,29 @@ fn base(language: &LanguageTag) -> LanguageTag {
         .unwrap_or_else(|_| language.clone())
 }
 
-fn language_catalog(catalog: &Catalog, language: &LanguageTag) -> Catalog {
+fn language_catalog(
+    catalog: &Catalog,
+    language: &LanguageTag,
+    resolved_language: &LanguageTag,
+) -> Catalog {
     let base_language = base(language);
-    let mut resolved = catalog.clone();
-    resolved
+    let regional_lemmas: std::collections::HashSet<_> = catalog
         .lexicon
-        .retain(|entry| entry.language == *language || entry.language == base_language);
+        .iter()
+        .filter(|entry| entry.language == *language)
+        .map(|entry| entry.headword.as_str())
+        .collect();
+    let mut resolved = catalog.clone();
+    resolved.lexicon.retain(|entry| {
+        entry.language == *language
+            || (entry.language == base_language
+                && !regional_lemmas.contains(entry.headword.as_str()))
+    });
     resolved
         .lexicon
         .sort_by_key(|entry| entry.language != *language);
     for entry in &mut resolved.lexicon {
-        entry.language = base_language.clone();
+        entry.language = resolved_language.clone();
     }
     resolved
 }

@@ -228,6 +228,8 @@ impl<'a> Chunker<'a> {
             .collect();
         let mut words = Vec::new();
         for units in morphology.words(&pieces) {
+            let first_word = words.len();
+            let features = morphology.features(&units);
             let mut cursor = 0;
             for morpheme in &units.morphemes {
                 let [segment] = morpheme.segments.as_slice() else {
@@ -253,6 +255,13 @@ impl<'a> Chunker<'a> {
             }
             if cursor != units.form.len() {
                 return Err(LanguageError::new("morphemes do not cover the fragment"));
+            }
+            if first_word < words.len() {
+                merge_features(&mut words[first_word].features, features)?;
+            } else if !features.is_empty() {
+                return Err(LanguageError::new(
+                    "morphology returned grammatical features without a morpheme",
+                ));
             }
         }
         if language.as_str() == "ja"
@@ -385,9 +394,9 @@ impl<'a> Chunker<'a> {
     }
 
     /// A word a morphological layer read: its lemma and class come from the
-    /// layer, its features from the lexicon entry its stem matches, and its
-    /// morphemes are kept, so the analysis says how the word was built rather
-    /// than only what it is.
+    /// layer, its features from both the lexicon and morphological layer, and
+    /// its morphemes are kept, so the analysis says how the word was built
+    /// rather than only what it is.
     fn morphemic_word(
         &self,
         units: &WordUnits,
@@ -411,11 +420,13 @@ impl<'a> Chunker<'a> {
                 "the lexicon does not say what part of speech {lemma:?} is"
             ))
         })?;
+        let mut features = matched.features;
+        merge_features(&mut features, morphology.features(units))?;
         Ok(Word {
             form: units.form.clone(),
             lemma,
             upos,
-            features: matched.features,
+            features,
             span: Some(units.span),
             morphemes: units.morphemes.clone(),
         })
@@ -1454,6 +1465,29 @@ impl<'a> Chunker<'a> {
         nodes[word].head = Some(head);
         nodes[word].relation = relation.to_string().parse().expect("a relation");
     }
+}
+
+fn merge_features(
+    features: &mut Vec<Feature>,
+    additional: Vec<Feature>,
+) -> Result<(), LanguageError> {
+    for feature in additional {
+        if let Some(existing) = features
+            .iter_mut()
+            .find(|existing| existing.name == feature.name)
+        {
+            let Some(intersection) = existing.intersection(&feature) else {
+                return Err(LanguageError::new(format!(
+                    "the lexicon and morphology disagree on {}: {existing} and {feature}",
+                    feature.name
+                )));
+            };
+            *existing = intersection;
+        } else {
+            features.push(feature);
+        }
+    }
+    Ok(())
 }
 
 /// Whether a word is marked first or second person, which no third-person
