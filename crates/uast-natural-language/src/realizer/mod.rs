@@ -274,10 +274,25 @@ impl<'a> Realizer<'a> {
                                     name.as_str()
                                 ))
                             })?;
+                        let surface_readings: Vec<_> =
+                            subject.matching_inflections(&dependent.form).collect();
+                        let inflections: Vec<_> = if surface_readings.is_empty() {
+                            subject.inflections.iter().collect()
+                        } else {
+                            surface_readings
+                        };
                         let mut candidates = Vec::<uast_core::Feature>::new();
-                        for feature in subject
-                            .inflections
-                            .iter()
+                        for feature in inflections
+                            .into_iter()
+                            .filter(|inflection| {
+                                dependent.features.iter().all(|known| {
+                                    inflection
+                                        .features
+                                        .iter()
+                                        .find(|listed| listed.name == known.name)
+                                        .is_none_or(|listed| listed.covers(known))
+                                })
+                            })
                             .flat_map(|inflection| inflection.features.iter())
                             .filter(|feature| &feature.name == name)
                         {

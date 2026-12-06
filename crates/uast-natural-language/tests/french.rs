@@ -1,5 +1,5 @@
 use uast_core::LanguageTag;
-use uast_natural_language::{Catalog, LanguageProfile, SentenceAnalysis, translation};
+use uast_natural_language::{Catalog, LanguageProfile, Realizer, SentenceAnalysis, translation};
 
 fn tag(code: &str) -> LanguageTag {
     code.parse().expect("a language tag")
@@ -53,6 +53,12 @@ fn the_french_seed_reads_and_translates_a_gender_agreeing_copular_clause() {
 fn english_and_spanish_copular_clauses_can_be_realized_in_french() {
     for (from, source, table, expected) in [
         ("en", "The house is big.", "en", "La maison est grande."),
+        (
+            "en",
+            "The houses are big.",
+            "en",
+            "Les maisons sont grandes.",
+        ),
         ("es", "La casa es grande.", "es", "La maison est grande."),
     ] {
         assert_eq!(
@@ -91,5 +97,28 @@ fn english_and_spanish_copular_clauses_can_be_realized_in_french() {
     assert_eq!(
         translation::detected_language("La maison est grande."),
         Some(tag("fr"))
+    );
+}
+
+#[test]
+fn coordination_and_surface_forms_disambiguate_agreement_safely() {
+    let spanish = tag("es");
+    SentenceAnalysis::read("La casa y la niña son grandes.", &spanish)
+        .expect("a coordinated subject is not just its singular head");
+
+    let mut analysis = SentenceAnalysis::read("La casa es grande.", &spanish)
+        .expect("a Spanish clause")
+        .analysis;
+    for word in &mut analysis.words {
+        if matches!(word.lemma.as_deref(), Some("casa" | "grande")) {
+            word.features
+                .retain(|feature| feature.name.as_str() != "Number");
+        }
+    }
+    assert_eq!(
+        Realizer::new(&Catalog::seed_spanish())
+            .realize(&analysis, &spanish, &LanguageProfile::spanish())
+            .map(|realized| realized.text),
+        Ok("La casa es grande.".to_string())
     );
 }

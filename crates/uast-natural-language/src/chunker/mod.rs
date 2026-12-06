@@ -1071,7 +1071,7 @@ impl<'a> Chunker<'a> {
             .any(|(relation, upos)| {
                 *relation == UniversalRelation::Nsubj && *upos == nodes[predicate].upos
             });
-        if !agreeing {
+        if !agreeing && nodes[predicate].upos != UPos::Adj {
             return Ok(());
         }
         let Some(subject) = nodes.iter().position(|word| {
@@ -1079,6 +1079,11 @@ impl<'a> Chunker<'a> {
         }) else {
             return Ok(());
         };
+        if nodes.iter().any(|word| {
+            word.head == Some(subject) && word.relation.relation == UniversalRelation::Conj
+        }) {
+            return Ok(());
+        }
         let mut candidates = Vec::new();
         for index in [subject, predicate] {
             let entry = self
