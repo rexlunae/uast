@@ -251,14 +251,18 @@ fn rank_hypotheses(
         let rounded_down = scaled.floor();
         hypothesis.confidence_ppm = rounded_down as u32;
         rounded_total += hypothesis.confidence_ppm;
-        remainders.push(scaled - rounded_down);
+        // Quotas that are mathematically tied can differ by a few binary
+        // floating-point ulps. Bucket at sub-billionth-of-a-ppm precision so
+        // the deterministic raw-rank tie-break does not move a decision
+        // margin below its threshold.
+        remainders.push(((scaled - rounded_down) * 1_000_000_000.0).round() as u64);
     }
     let correction = 1_000_000_u32.saturating_sub(rounded_total);
     debug_assert!(rounded_total <= 1_000_000);
     let mut remainder_order: Vec<_> = (0..ranked.len()).collect();
     remainder_order.sort_by(|&left, &right| {
         remainders[right]
-            .total_cmp(&remainders[left])
+            .cmp(&remainders[left])
             .then_with(|| left.cmp(&right))
     });
     debug_assert!(correction as usize <= remainder_order.len());
