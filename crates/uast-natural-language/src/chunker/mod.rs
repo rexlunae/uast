@@ -498,7 +498,38 @@ impl<'a> Chunker<'a> {
             .map(|reading| reading.features.clone())
             .collect();
         let lexical_readings = if surface_readings.is_empty() {
-            vec![Vec::new()]
+            let mut features = if let Some(surface) = lexeme.match_word(&units.form) {
+                surface.features
+            } else {
+                matched
+                    .features
+                    .iter()
+                    .filter(|feature| {
+                        !morphology_features
+                            .iter()
+                            .any(|morphology| morphology.name == feature.name)
+                    })
+                    .cloned()
+                    .collect()
+            };
+            // A normalized spelling may still inherit features invariant
+            // across the lemma's paradigm, but not a citation-form value the
+            // morphology has independently supplied.
+            for feature in &matched.features {
+                if morphology_features
+                    .iter()
+                    .any(|morphology| morphology.name == feature.name)
+                    || features.iter().any(|own| own.name == feature.name)
+                    || !lexeme
+                        .inflections
+                        .iter()
+                        .all(|inflection| inflection.features.contains(feature))
+                {
+                    continue;
+                }
+                features.push(feature.clone());
+            }
+            vec![features]
         } else {
             surface_readings
         };

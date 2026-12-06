@@ -534,40 +534,52 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
 }
 
 #[test]
-fn an_uninflected_spelling_does_not_inherit_the_citation_form_features() {
-    let english = tag("en");
-    let source_profile = LanguageProfile::english();
+fn an_uninflected_spelling_keeps_invariant_lemma_features() {
+    let spanish = tag("es");
+    let source_profile = LanguageProfile::spanish();
     let source_catalog = Catalog {
         languages: Vec::new(),
         lexicon: vec![Lexeme {
-            headword: "color".to_string(),
-            language: english.clone(),
+            headword: "hierba".to_string(),
+            language: spanish.clone(),
             upos: Some(UPos::Noun),
-            spellings: vec![uast_core::Spelling {
-                form: "colour".to_string(),
+            inflections: [
+                ("hierba", ["Gender=Fem", "Number=Sing"].as_slice()),
+                ("hierbas", ["Gender=Fem", "Number=Plur"].as_slice()),
+            ]
+            .into_iter()
+            .map(|(form, features)| Inflection {
+                form: form.to_string(),
+                features: features
+                    .iter()
+                    .map(|feature| feature.parse().unwrap())
+                    .collect(),
                 dialect: None,
-            }],
-            inflections: vec![Inflection {
-                form: "color".to_string(),
-                features: vec!["Number=Sing".parse().unwrap()],
-                dialect: None,
-            }],
+            })
+            .collect(),
             ..Lexeme::default()
         }],
     }
     .with_languages();
+    assert!(
+        source_catalog.lexicon[0]
+            .match_word("hierba")
+            .expect("the citation inflection")
+            .features
+            .contains(&"Gender=Fem".parse().unwrap())
+    );
     let morphology = WholeWordMorphology {
-        language: english.clone(),
-        form: "colour".to_string(),
-        lemma: "color".to_string(),
+        language: spanish.clone(),
+        form: "yerbas".to_string(),
+        lemma: "hierba".to_string(),
         upos: UPos::Noun,
         features: vec!["Number=Plur".parse().unwrap()],
     };
 
     let sentence = SentenceAnalysis::read_with_morphology(
-        "colour",
+        "yerbas",
         LanguageResources {
-            language: &english,
+            language: &spanish,
             catalog: &source_catalog,
             profile: &source_profile,
         },
@@ -582,9 +594,9 @@ fn an_uninflected_spelling_does_not_inherit_the_citation_form_features() {
         sentence.analysis.words[0].features
     );
     assert!(
-        !sentence.analysis.words[0]
+        sentence.analysis.words[0]
             .features
-            .contains(&"Number=Sing".parse().unwrap()),
+            .contains(&"Gender=Fem".parse().unwrap()),
         "{:?}",
         sentence.analysis.words[0].features
     );
