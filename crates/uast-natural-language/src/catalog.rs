@@ -202,7 +202,7 @@ impl Catalog {
     }
 
     fn build() -> Self {
-        Self {
+        let mut catalog = Self {
             languages: vec![
                 Language {
                     name: "English".to_string(),
@@ -466,7 +466,30 @@ impl Catalog {
                 lexeme("كتاب", "ar", vec![], vec![]),
                 lexeme("猫", "ja", vec![], vec![]),
             ],
+        };
+        for code in crate::LanguageProfile::languages() {
+            if catalog.language(&code).is_none()
+                && let Some(language) = known_language(&code)
+            {
+                catalog.languages.push(language);
+            }
         }
+        // These languages are detectable but do not yet have built-in
+        // realization profiles.
+        for code in [
+            "am", "bn", "fa", "gu", "he", "hi", "kn", "ml", "mr", "my", "ne", "pa", "si", "ta",
+            "te", "ur", "yi",
+        ] {
+            let code = code
+                .parse::<LanguageTag>()
+                .expect("a detector language tag");
+            if catalog.language(&code).is_none()
+                && let Some(language) = known_language(&code)
+            {
+                catalog.languages.push(language);
+            }
+        }
+        catalog
     }
 
     /// Matches `word` against the lexicon as a headword, spelling, or
@@ -672,14 +695,157 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
         .unwrap_or_else(|_| tag.clone())
 }
 
-/// The record for a language the built-in catalog does not list but the
-/// profiles do: its name, its code and its family.
+/// A built-in detector record for a profile language or a detection-only
+/// candidate, including the writing system needed to classify its script.
 fn known_language(code: &LanguageTag) -> Option<Language> {
-    let (name, family) = match code.as_str() {
-        "de" => ("German", LanguageFamily::IndoEuropean),
-        "ru" => ("Russian", LanguageFamily::IndoEuropean),
-        "fr" => ("French", LanguageFamily::IndoEuropean),
-        "it" => ("Italian", LanguageFamily::IndoEuropean),
+    let (name, family, system, kind, example) = match code.as_str() {
+        "am" => (
+            "Amharic",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Ethiopic,
+            ScriptKind::Abugida,
+            "ሀ",
+        ),
+        "bn" => (
+            "Bengali",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Bengali,
+            ScriptKind::Abugida,
+            "অ",
+        ),
+        "de" => (
+            "German",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "ru" => (
+            "Russian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "fr" => (
+            "French",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "gu" => (
+            "Gujarati",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Gujarati,
+            ScriptKind::Abugida,
+            "અ",
+        ),
+        "he" => (
+            "Hebrew",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Hebrew,
+            ScriptKind::Abjad,
+            "א",
+        ),
+        "it" => (
+            "Italian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "fa" => (
+            "Persian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Arabic,
+            ScriptKind::Abjad,
+            "ب",
+        ),
+        "hi" => (
+            "Hindi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "kn" => (
+            "Kannada",
+            LanguageFamily::Dravidian,
+            WritingSystem::Kannada,
+            ScriptKind::Abugida,
+            "ಅ",
+        ),
+        "ml" => (
+            "Malayalam",
+            LanguageFamily::Dravidian,
+            WritingSystem::Malayalam,
+            ScriptKind::Abugida,
+            "അ",
+        ),
+        "mr" => (
+            "Marathi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "my" => (
+            "Burmese",
+            LanguageFamily::SinoTibetan,
+            WritingSystem::Myanmar,
+            ScriptKind::Abugida,
+            "က",
+        ),
+        "ne" => (
+            "Nepali",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "pa" => (
+            "Punjabi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Gurmukhi,
+            ScriptKind::Abugida,
+            "ਅ",
+        ),
+        "si" => (
+            "Sinhala",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Sinhala,
+            ScriptKind::Abugida,
+            "අ",
+        ),
+        "ta" => (
+            "Tamil",
+            LanguageFamily::Dravidian,
+            WritingSystem::Tamil,
+            ScriptKind::Abugida,
+            "அ",
+        ),
+        "te" => (
+            "Telugu",
+            LanguageFamily::Dravidian,
+            WritingSystem::Telugu,
+            ScriptKind::Abugida,
+            "అ",
+        ),
+        "ur" => (
+            "Urdu",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Arabic,
+            ScriptKind::Abjad,
+            "ب",
+        ),
+        "yi" => (
+            "Yiddish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Hebrew,
+            ScriptKind::Abjad,
+            "א",
+        ),
         _ => return None,
     };
     Some(Language {
@@ -688,8 +854,21 @@ fn known_language(code: &LanguageTag) -> Option<Language> {
         family,
         lineage: Vec::new(),
         dialects: Vec::new(),
-        scripts: Vec::new(),
+        scripts: vec![writing_system(system, kind, example)],
     })
+}
+
+fn writing_system(system: WritingSystem, kind: ScriptKind, example: &str) -> Script {
+    Script {
+        system,
+        kind,
+        characters: vec![character(
+            example,
+            Some(example),
+            CharacterCategory::Letter,
+            vec![],
+        )],
+    }
 }
 
 fn uncapitalized(text: &str) -> String {
@@ -835,6 +1014,12 @@ mod tests {
             .language(&"ja".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected Japanese");
         assert_eq!(japanese.family, LanguageFamily::Japonic);
+
+        let german = catalog
+            .language(&"de".parse::<LanguageTag>().expect("valid language tag"))
+            .expect("expected the German detection profile");
+        assert_eq!(german.family, LanguageFamily::IndoEuropean);
+        assert!(german.script(&WritingSystem::Latin).is_some());
 
         assert!(catalog.match_word("colour").is_some());
         assert!(catalog.match_word("kitabu").is_some());

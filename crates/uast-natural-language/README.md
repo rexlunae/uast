@@ -436,6 +436,11 @@ assert_eq!(learnt.headword, "learn");
 assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
 ```
 
+Longer unmatched text can also be identified statistically when the detected
+language is present in the catalog. The built-in catalog includes every
+built-in language profile; a custom catalog does not claim languages it does
+not describe.
+
 ## Through `uast-grammar`
 
 The `natural-language` feature of

@@ -707,7 +707,7 @@ fn winner<'a>(votes: &[(&'a LanguageTag, usize, usize)]) -> Option<&'a LanguageT
 
 #[cfg(test)]
 mod tests {
-    use super::NaturalLanguageParser;
+    use super::{NaturalLanguageParser, detector_code};
     use crate::Catalog;
     use uast_core::{
         Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
@@ -1162,16 +1162,13 @@ mod tests {
 
     #[test]
     fn unmatched_text_resolves_from_script_alone() {
-        // The lexicon is silent on these words, so the path comes from the
-        // script. Latin is shared by English and Spanish, and the catalog
-        // defaults it to English; the words themselves stay unmatched.
+        // The words are unmatched and Latin is shared by several candidates,
+        // so the best-ranked path remains an uncertain guess.
         let analysis = NaturalLanguageParser::parse("xyzzy plugh");
 
-        let path = analysis.path.expect("script resolves a language");
-        assert_eq!(
-            path.language.code,
-            "en".parse::<LanguageTag>().expect("valid language tag")
-        );
+        assert!(analysis.path.is_some());
+        assert!(!analysis.is_decided());
+        assert!(analysis.hypotheses.len() > 1);
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
@@ -1192,6 +1189,46 @@ mod tests {
                 "The travelers crossed the mountains and rested beside the river before continuing.",
                 "en",
             ),
+            (
+                "Die Reisenden überquerten die Berge und ruhten sich am Fluss aus, bevor sie weiterzogen.",
+                "de",
+            ),
+            (
+                "Українські мандрівники пройшли через гори й відпочили біля річки, перш ніж продовжити шлях.",
+                "uk",
+            ),
+            (
+                "Пътешествениците прекосиха планините и си починаха край реката, преди да продължат пътуването си.",
+                "bg",
+            ),
+            (
+                "Ђаци су у школи читали књиге, решавали задатке и разговарали о важним питањима са наставницима.",
+                "sr",
+            ),
+            (
+                "Патниците поминаа низ планините и се одморија покрај реката пред да го продолжат патувањето.",
+                "mk",
+            ),
+            (
+                "Падарожнікі перайшлі праз горы і адпачылі каля ракі, перш чым працягнуць шлях.",
+                "be",
+            ),
+            (
+                "यात्रियों ने पहाड़ पार किए और आगे बढ़ने से पहले नदी के किनारे आराम किया।",
+                "hi",
+            ),
+            (
+                "مسافران از میان کوه‌ها گذشتند و پیش از ادامهٔ مسیر کنار رودخانه استراحت کردند.",
+                "fa",
+            ),
+            (
+                "مسافروں نے پہاڑوں کو عبور کیا اور سفر جاری رکھنے سے پہلے دریا کے کنارے آرام کیا۔",
+                "ur",
+            ),
+            (
+                "המטיילים חצו את ההרים ונחו ליד הנהר לפני שהמשיכו במסע.",
+                "he",
+            ),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
             assert!(
@@ -1209,8 +1246,40 @@ mod tests {
     }
 
     #[test]
+    fn unique_scripts_identify_languages_without_realization_profiles() {
+        for (text, expected) in [
+            ("ተጓዦቹ ተራሮችን አቋርጠው ጉዞውን ከመቀጠላቸው በፊት በወንዙ አጠገብ አረፉ።", "am"),
+            (
+                "ভ্রমণকারীরা পাহাড় পেরিয়ে নদীর পাশে বিশ্রাম নিল, তারপর তারা যাত্রা চালিয়ে গেল।",
+                "bn",
+            ),
+            (
+                "ಪ್ರಯಾಣಿಕರು ಪರ್ವತಗಳನ್ನು ದಾಟಿ, ಮುಂದುವರಿಯುವ ಮೊದಲು ನದಿಯ ದಡದಲ್ಲಿ ವಿಶ್ರಾಂತಿ ಪಡೆದರು.",
+                "kn",
+            ),
+            (
+                "பயணிகள் மலைகளை கடந்து, தொடர்ந்து செல்லும் முன் ஆற்றங்கரையில் ஓய்வெடுத்தனர்.",
+                "ta",
+            ),
+        ] {
+            let analysis = NaturalLanguageParser::parse(text);
+            assert!(analysis.is_decided(), "{text:?}: {:?}", analysis.hypotheses);
+            assert_eq!(analysis.best().unwrap().tag().as_str(), expected, "{text}");
+            assert_eq!(
+                analysis.best().unwrap().rationale,
+                uast_core::HypothesisRationale::UniqueScript
+            );
+        }
+    }
+
+    #[test]
     fn statistical_evidence_does_not_force_an_unavailable_language() {
-        let text = "Die Reisenden wanderten mehrere Tage durch die Berge und ruhten am Fluss.";
+        let text =
+            "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.";
+        assert_eq!(
+            whatlang::detect(text).map(|info| detector_code(info.lang())),
+            Some("pl")
+        );
         let analysis = NaturalLanguageParser::parse(text);
         assert!(
             analysis
