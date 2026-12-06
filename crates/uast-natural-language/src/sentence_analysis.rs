@@ -103,14 +103,16 @@ impl SentenceAnalysis {
                 punctuation: String::new(),
             }),
             Err(error) => {
-                if morphology.is_some() {
-                    return Err(error);
-                }
                 let Some((word, punctuation)) = split_terminal_punctuation(text) else {
                     return Err(error);
                 };
-                let Some(analysis) = single_word_analysis(word, &catalog) else {
-                    return Err(error);
+                let analysis = if let Some(morphology) = morphology {
+                    chunker.analyse_single_word_with(word, &source, morphology)?
+                } else {
+                    let Some(analysis) = single_word_analysis(word, &catalog) else {
+                        return Err(error);
+                    };
+                    analysis
                 };
                 Ok(Self {
                     analysis,
@@ -140,8 +142,9 @@ impl SentenceAnalysis {
     /// Lemma pairs do not assert which forms a target word has. Supply explicit
     /// inflections here for unseeded words; an empty paradigm proves no number
     /// or tense. The source still uses its seed catalog for lemma lookup.
-    /// Entries for the requested target tag shadow base-language entries;
-    /// unrelated regional entries are not used.
+    /// Entries for the requested tag shadow base-language entries with the same
+    /// lemma and part of speech; an entry without a part of speech shadows all
+    /// base entries for that lemma. Unrelated regional entries are not used.
     pub fn realize_with_catalog(
         &self,
         target_catalog: &Catalog,
@@ -461,17 +464,19 @@ fn language_catalog(
     resolved_language: &LanguageTag,
 ) -> Catalog {
     let base_language = base(language);
-    let regional_lemmas: std::collections::HashSet<_> = catalog
+    let regional_overrides: Vec<_> = catalog
         .lexicon
         .iter()
         .filter(|entry| entry.language == *language)
-        .map(|entry| entry.headword.as_str())
+        .map(|entry| (entry.headword.as_str(), entry.upos))
         .collect();
     let mut resolved = catalog.clone();
     resolved.lexicon.retain(|entry| {
         entry.language == *language
             || (entry.language == base_language
-                && !regional_lemmas.contains(entry.headword.as_str()))
+                && !regional_overrides.iter().any(|(headword, upos)| {
+                    *headword == entry.headword.as_str() && (upos.is_none() || *upos == entry.upos)
+                }))
     });
     resolved
         .lexicon

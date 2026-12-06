@@ -48,28 +48,48 @@ impl Morphology for TestMorphology {
 
     fn word_at(&self, sentence: &[Piece], at: usize) -> Option<WordUnits> {
         let piece = sentence.get(at)?;
-        let (lemma, upos) = match piece.text.as_str() {
+        let form = piece.text.to_lowercase();
+        let (lemma, upos) = match form.as_str() {
             "sang" => ("sing", "VERB"),
             "cats" => ("cat", "NOUN"),
+            "dogs" => ("dog", "NOUN"),
             _ => return None,
+        };
+        let morphemes = if form == "dogs" {
+            vec![
+                Morpheme {
+                    form: lemma.to_string(),
+                    kind: MorphemeKind::Root,
+                    segments: vec![0..3],
+                    gloss: Some(upos.to_string()),
+                },
+                Morpheme {
+                    form: "s".to_string(),
+                    kind: MorphemeKind::Suffix,
+                    segments: vec![3..4],
+                    gloss: Some("PL".to_string()),
+                },
+            ]
+        } else {
+            vec![Morpheme {
+                form: lemma.to_string(),
+                kind: MorphemeKind::Root,
+                segments: vec![0..piece.text.len()],
+                gloss: Some(upos.to_string()),
+            }]
         };
         Some(WordUnits {
             form: piece.text.clone(),
             span: piece.span,
             pieces: 1,
-            morphemes: vec![Morpheme {
-                form: lemma.to_string(),
-                kind: MorphemeKind::Root,
-                segments: vec![0..piece.text.len()],
-                gloss: Some(upos.to_string()),
-            }],
+            morphemes,
         })
     }
 
     fn features(&self, word: &WordUnits) -> Vec<Feature> {
-        match word.form.as_str() {
+        match word.form.to_lowercase().as_str() {
             "sang" => vec!["Tense=Past".parse().unwrap()],
-            "cats" => vec!["Number=Plur".parse().unwrap()],
+            "cats" | "dogs" => vec!["Number=Plur".parse().unwrap()],
             _ => Vec::new(),
         }
     }
@@ -236,12 +256,8 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
                 valency: Valency::Intransitive,
                 ..lexical_entry("en", UPos::Verb, "sing", &[("sing", &[]), ("sang", &[])])
             },
-            lexical_entry(
-                "en",
-                UPos::Noun,
-                "cat",
-                &[("cat", &["Number=Sing"]), ("cats", &[])],
-            ),
+            lexical_entry("en", UPos::Noun, "cat", &[("cat", &[]), ("cats", &[])]),
+            lexical_entry("en", UPos::Noun, "dog", &[("dog", &[]), ("dogs", &[])]),
         ],
     }
     .with_languages();
@@ -263,6 +279,26 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
         }),
         "{:?}",
         sentence.analysis.words
+    );
+    let plural_clause = SentenceAnalysis::read_with_morphology(
+        "Cats sang.",
+        LanguageResources {
+            language: &english,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect("morphological number survives nominal case resolution");
+    let subject = plural_clause
+        .analysis
+        .words
+        .iter()
+        .find(|word| word.lemma.as_deref() == Some("cat"))
+        .expect("the subject");
+    assert!(
+        subject.features.contains(&"Number=Plur".parse().unwrap()),
+        "{subject:?}"
     );
 
     let spanish = tag("es-MX");
@@ -339,6 +375,22 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
             )
             .as_deref(),
         Ok("Gatos")
+    );
+    let segmented = SentenceAnalysis::read_with_morphology(
+        "dogs",
+        LanguageResources {
+            language: &english,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+        &morphology,
+    )
+    .expect("a root and suffix form can be read as one isolated word");
+    assert_eq!(segmented.analysis.words[0].morphemes.len(), 2);
+    assert!(
+        segmented.analysis.words[0]
+            .features
+            .contains(&"Number=Plur".parse().unwrap())
     );
 
     let mut conflicting_catalog = source_catalog.clone();
@@ -896,6 +948,55 @@ fn regional_mappings_are_transferred_and_source_overrides_shadow_base_forms() {
     assert!(
         SentenceAnalysis::read_with_language_data("parle", resources).is_ok(),
         "base-language entries remain a fallback for lemmas absent from the region"
+    );
+}
+
+#[test]
+fn regional_entries_do_not_hide_base_homographs_of_other_parts_of_speech() {
+    let language = tag("en-GB");
+    let profile = LanguageProfile::english();
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry("en-GB", UPos::Noun, "park", &[("park", &["Number=Sing"])]),
+            lexical_entry("en", UPos::Propn, "Mary", &[("Mary", &["Number=Sing"])]),
+            lexical_entry(
+                "en",
+                UPos::Verb,
+                "park",
+                &[("park", &[]), ("parked", &["Tense=Past"])],
+            ),
+        ],
+    }
+    .with_languages();
+    let sentence = SentenceAnalysis::read_with_language_data(
+        "Mary parked.",
+        LanguageResources {
+            language: &language,
+            catalog: &catalog,
+            profile: &profile,
+        },
+    )
+    .expect("the regional noun does not shadow a base-language verb");
+    assert!(
+        sentence
+            .analysis
+            .words
+            .iter()
+            .any(|word| word.lemma.as_deref() == Some("park") && word.upos == UPos::Verb)
+    );
+}
+
+#[test]
+fn japanese_morphology_can_read_a_listed_word_without_a_clause() {
+    let japanese = tag("ja");
+    let sentence = SentenceAnalysis::read("大きい", &japanese)
+        .expect("a listed Japanese adjective is an isolated word");
+    assert_eq!(
+        sentence
+            .realize(&japanese, &tag("en"), &[("大きい".into(), "big".into())])
+            .as_deref(),
+        Ok("Big")
     );
 }
 
