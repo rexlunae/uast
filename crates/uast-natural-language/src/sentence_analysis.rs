@@ -3,8 +3,8 @@ use uast_core::{
 };
 
 use crate::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, RealizationAssumption, Realizer,
-    Translator,
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
+    RealizationAssumption, Realizer, Translator,
 };
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
@@ -35,12 +35,65 @@ impl SentenceAnalysis {
         let profile = profile(from)?;
         let catalog = catalog(from)?;
         let source = base(from);
-        let chunker = Chunker::new(&catalog, &profile);
-        let parsed = if source.as_str() == "ja" {
+        if source.as_str() == "ja" {
             let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else {
+            Self::read_with_language_data(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+            )
+        }
+    }
+
+    /// Reads with caller-supplied lexical and grammatical data.
+    ///
+    /// This lets applications add languages without modifying the built-in
+    /// seed tables. The supplied resources must describe their language tag;
+    /// unsupported constructions and unknown words remain errors.
+    pub fn read_with_language_data(
+        text: &str,
+        resources: LanguageResources<'_>,
+    ) -> Result<Self, LanguageError> {
+        Self::read_with_data(text, resources, None)
+    }
+
+    /// Reads with caller-supplied lexical, grammatical, and morphological data.
+    ///
+    /// Use this when words cannot be segmented by the default Unicode word
+    /// segmenter. The morphology layer must describe `from`.
+    pub fn read_with_morphology(
+        text: &str,
+        resources: LanguageResources<'_>,
+        morphology: &dyn Morphology,
+    ) -> Result<Self, LanguageError> {
+        Self::read_with_data(text, resources, Some(morphology))
+    }
+
+    fn read_with_data(
+        text: &str,
+        resources: LanguageResources<'_>,
+        morphology: Option<&dyn Morphology>,
+    ) -> Result<Self, LanguageError> {
+        let source = base(resources.language);
+        let catalog = language_catalog(resources.catalog, resources.language);
+        let chunker = Chunker::new(&catalog, resources.profile);
+        let parsed = if let Some(morphology) = morphology {
             chunker
-                .analyse_fragment_with(text, &source, &morphology)
-                .or_else(|_| chunker.analyse_with(text, &source, &morphology))
+                .analyse_fragment_with(text, &source, morphology)
+                .or_else(|_| chunker.analyse_with(text, &source, morphology))
         } else {
             chunker.analyse(text, &source)
         };
@@ -93,7 +146,36 @@ impl SentenceAnalysis {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
-        self.realize_internal(target_catalog, from, into, words, false)
+        let source_tag = base(from);
+        let target_tag = base(into);
+        self.realize_with_language_data(
+            LanguageResources {
+                language: from,
+                catalog: &catalog(&source_tag)?,
+                profile: &profile(&source_tag)?,
+            },
+            LanguageResources {
+                language: into,
+                catalog: target_catalog,
+                profile: &profile(&target_tag)?,
+            },
+            words,
+        )
+    }
+
+    /// Transfers and realizes with caller-supplied data for both languages.
+    ///
+    /// A single source analysis can be sent to multiple targets by reusing it
+    /// with a different target profile and catalog. The transfer still passes
+    /// through the shared dependency representation; this is not a
+    /// source-to-target text substitution.
+    pub fn realize_with_language_data(
+        &self,
+        source: LanguageResources<'_>,
+        target: LanguageResources<'_>,
+        words: &[(String, String)],
+    ) -> Result<String, LanguageError> {
+        self.realize_internal(source, target, words, false)
             .map(|(text, _)| text)
     }
 
@@ -105,21 +187,34 @@ impl SentenceAnalysis {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
-        self.realize_internal(&catalog(&base(into))?, from, into, words, true)
+        let source_tag = base(from);
+        let target_tag = base(into);
+        self.realize_internal(
+            LanguageResources {
+                language: from,
+                catalog: &catalog(&source_tag)?,
+                profile: &profile(&source_tag)?,
+            },
+            LanguageResources {
+                language: into,
+                catalog: &catalog(&target_tag)?,
+                profile: &profile(&target_tag)?,
+            },
+            words,
+            true,
+        )
     }
 
     fn realize_internal(
         &self,
-        target_catalog: &Catalog,
-        from: &LanguageTag,
-        into: &LanguageTag,
+        source: LanguageResources<'_>,
+        target: LanguageResources<'_>,
         words: &[(String, String)],
         assume_it: bool,
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
-        let source_tag = base(from);
-        let target_tag = base(into);
-        let source_profile = profile(&source_tag)?;
-        let mut target_profile = profile(&target_tag)?;
+        let source_tag = base(source.language);
+        let target_tag = base(target.language);
+        let mut target_profile = target.profile.clone();
         if source_tag.as_str() == "ja"
             && target_profile
                 .inflects
@@ -197,41 +292,31 @@ impl SentenceAnalysis {
             ];
             target_profile.order.rules.splice(0..0, rules);
         }
-        let source_catalog = catalog(&source_tag)?;
-        let mut target_catalog = target_catalog.clone();
-        // Both stages use base profiles, but must see the same resolved lexicon.
-        target_catalog
-            .lexicon
-            .retain(|entry| entry.language == *into || entry.language == target_tag);
-        target_catalog
-            .lexicon
-            .sort_by_key(|entry| entry.language != *into);
-        for entry in &mut target_catalog.lexicon {
-            entry.language = target_tag.clone();
-        }
+        let source_catalog = language_catalog(source.catalog, source.language);
+        let mut target_catalog = language_catalog(target.catalog, target.language);
 
         let mut translator = Translator::new()
-            .in_profile(&source_tag, source_profile)
+            .in_profile(&source_tag, source.profile.clone())
             .in_profile(&target_tag, target_profile.clone());
-        for (source, target) in words {
+        for (source_lemma, target_lemma) in words {
             let entry = source_catalog
                 .lexicon
                 .iter()
-                .find(|entry| entry.headword == *source)
+                .find(|entry| entry.headword == *source_lemma)
                 .or_else(|| {
                     source_catalog
                         .lexicon
                         .iter()
-                        .find(|entry| entry.headword.to_lowercase() == source.to_lowercase())
+                        .find(|entry| entry.headword.to_lowercase() == source_lemma.to_lowercase())
                 });
             add_target_lexeme(
                 &mut target_catalog,
                 &target_tag,
-                target,
+                target_lemma,
                 entry.and_then(|entry| entry.upos),
             );
-            let source = entry.map_or(source.as_str(), |entry| entry.headword.as_str());
-            translator = translator.say(&source_tag, &target_tag, source, target);
+            let source_lemma = entry.map_or(source_lemma.as_str(), |entry| entry.headword.as_str());
+            translator = translator.say(&source_tag, &target_tag, source_lemma, target_lemma);
         }
         if let Some((legal_form, name)) = company_terms(&self.analysis, &target_tag) {
             add_target_lexeme(
@@ -363,6 +448,21 @@ fn base(language: &LanguageTag) -> LanguageTag {
         .unwrap_or(language.as_str())
         .parse()
         .unwrap_or_else(|_| language.clone())
+}
+
+fn language_catalog(catalog: &Catalog, language: &LanguageTag) -> Catalog {
+    let base_language = base(language);
+    let mut resolved = catalog.clone();
+    resolved
+        .lexicon
+        .retain(|entry| entry.language == *language || entry.language == base_language);
+    resolved
+        .lexicon
+        .sort_by_key(|entry| entry.language != *language);
+    for entry in &mut resolved.lexicon {
+        entry.language = base_language.clone();
+    }
+    resolved
 }
 
 fn profile(language: &LanguageTag) -> Result<LanguageProfile, LanguageError> {

@@ -1,7 +1,7 @@
-use uast_core::{Inflection, LanguageTag, Lexeme, UPos};
+use uast_core::{Inflection, LanguageTag, Lexeme, UPos, Valency};
 use uast_natural_language::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, NaturalLanguageParser, Realizer,
-    SentenceAnalysis, Translator, translation,
+    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources,
+    NaturalLanguageParser, Realizer, SentenceAnalysis, Translator, translation,
 };
 
 fn tag(code: &str) -> LanguageTag {
@@ -26,6 +26,155 @@ fn lexical_entry(language: &str, upos: UPos, headword: &str, forms: &[(&str, &[&
             .collect(),
         ..Lexeme::default()
     }
+}
+
+#[test]
+fn caller_supplied_language_data_reuses_one_analysis_for_multiple_targets() {
+    let french = tag("fr-CA");
+    let mut source_profile = LanguageProfile::english();
+    source_profile.inflects.push("Gender".parse().unwrap());
+    let source_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry(
+                "fr",
+                UPos::Det,
+                "le",
+                &[("le", &["Gender=Masc", "Number=Sing"])],
+            ),
+            lexical_entry(
+                "fr",
+                UPos::Noun,
+                "chat",
+                &[("chat", &["Gender=Masc", "Number=Sing"])],
+            ),
+            Lexeme {
+                valency: Valency::Transitive,
+                ..lexical_entry(
+                    "fr",
+                    UPos::Verb,
+                    "voir",
+                    &[("voit", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )
+            },
+            lexical_entry(
+                "fr",
+                UPos::Noun,
+                "livre",
+                &[("livre", &["Gender=Masc", "Number=Sing"])],
+            ),
+        ],
+    }
+    .with_languages();
+    let sentence = SentenceAnalysis::read_with_language_data(
+        "Le chat voit le livre.",
+        LanguageResources {
+            language: &french,
+            catalog: &source_catalog,
+            profile: &source_profile,
+        },
+    )
+    .expect("caller-supplied French data reads the clause");
+
+    let english = tag("en");
+    let english_profile = LanguageProfile::english();
+    let mut english_catalog = Catalog::seed_english();
+    english_catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "see")
+        .expect("the English see entry")
+        .inflections
+        .push(Inflection {
+            form: "sees".to_string(),
+            features: ["Number=Sing", "Person=3", "Tense=Pres"]
+                .iter()
+                .map(|feature| feature.parse().unwrap())
+                .collect(),
+            dialect: None,
+        });
+    assert_eq!(
+        sentence
+            .realize_with_language_data(
+                LanguageResources {
+                    language: &french,
+                    catalog: &source_catalog,
+                    profile: &source_profile,
+                },
+                LanguageResources {
+                    language: &english,
+                    catalog: &english_catalog,
+                    profile: &english_profile,
+                },
+                &[
+                    ("le".to_string(), "the".to_string()),
+                    ("chat".to_string(), "cat".to_string()),
+                    ("voir".to_string(), "see".to_string()),
+                    ("livre".to_string(), "book".to_string()),
+                ],
+            )
+            .as_deref(),
+        Ok("The cat sees the book.")
+    );
+
+    let spanish = tag("es");
+    let spanish_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry(
+                "es",
+                UPos::Det,
+                "el",
+                &[("el", &["Gender=Masc", "Number=Sing"])],
+            ),
+            lexical_entry(
+                "es",
+                UPos::Noun,
+                "gato",
+                &[("gato", &["Gender=Masc", "Number=Sing"])],
+            ),
+            Lexeme {
+                valency: Valency::Transitive,
+                ..lexical_entry(
+                    "es",
+                    UPos::Verb,
+                    "ver",
+                    &[("ve", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )
+            },
+            lexical_entry(
+                "es",
+                UPos::Noun,
+                "libro",
+                &[("libro", &["Gender=Masc", "Number=Sing"])],
+            ),
+        ],
+    }
+    .with_languages();
+    let spanish_profile = LanguageProfile::spanish();
+    assert_eq!(
+        sentence
+            .realize_with_language_data(
+                LanguageResources {
+                    language: &french,
+                    catalog: &source_catalog,
+                    profile: &source_profile,
+                },
+                LanguageResources {
+                    language: &spanish,
+                    catalog: &spanish_catalog,
+                    profile: &spanish_profile,
+                },
+                &[
+                    ("le".to_string(), "el".to_string()),
+                    ("chat".to_string(), "gato".to_string()),
+                    ("voir".to_string(), "ver".to_string()),
+                    ("livre".to_string(), "libro".to_string()),
+                ],
+            )
+            .as_deref(),
+        Ok("El gato ve el libro.")
+    );
 }
 
 #[test]
