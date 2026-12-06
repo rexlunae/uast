@@ -1042,7 +1042,10 @@ impl<'a> Chunker<'a> {
             else {
                 continue;
             };
-            let (_, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+            let (marked, candidates) = self.nominal_readings(nodes, noun, language, case)?;
+            if !marked {
+                continue;
+            }
             let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
                 .ok_or_else(|| {
                     LanguageError::new(format!(
@@ -1063,17 +1066,36 @@ impl<'a> Chunker<'a> {
         predicate: usize,
         language: &LanguageTag,
     ) -> Result<(), LanguageError> {
-        let agreeing = self
-            .profile
-            .agreement
-            .from_dependent
-            .iter()
-            .any(|(relation, upos)| {
-                *relation == UniversalRelation::Nsubj && *upos == nodes[predicate].upos
-            });
-        if !agreeing && nodes[predicate].upos != UPos::Adj {
-            return Ok(());
+        let predicate_agrees =
+            self.profile
+                .agreement
+                .from_dependent
+                .iter()
+                .any(|(relation, upos)| {
+                    *relation == UniversalRelation::Nsubj && *upos == nodes[predicate].upos
+                });
+        if !predicate_agrees && nodes[predicate].upos == UPos::Adj {
+            nodes[predicate]
+                .features
+                .retain(|feature| !self.profile.agreement.marked.contains(&feature.name));
         }
+        let target = if predicate_agrees {
+            Some(predicate)
+        } else {
+            nodes.iter().position(|word| {
+                word.head == Some(predicate)
+                    && word.relation.relation == UniversalRelation::Cop
+                    && self
+                        .profile
+                        .agreement
+                        .from_dependent
+                        .iter()
+                        .any(|(relation, upos)| {
+                            *relation == UniversalRelation::Nsubj && *upos == word.upos
+                        })
+            })
+        };
+        let Some(target) = target else { return Ok(()) };
         let Some(subject) = nodes.iter().position(|word| {
             word.head == Some(predicate) && word.relation.relation == UniversalRelation::Nsubj
         }) else {
@@ -1085,7 +1107,13 @@ impl<'a> Chunker<'a> {
             return Ok(());
         }
         let mut candidates = Vec::new();
-        for index in [subject, predicate] {
+        let subject_words = std::iter::once(subject)
+            .chain((0..nodes.len()).filter(|index| {
+                nodes[*index].head == Some(subject)
+                    && self.profile.agreement.agrees(&nodes[*index].relation)
+            }))
+            .chain(std::iter::once(target));
+        for index in subject_words {
             let entry = self
                 .catalog
                 .lexicon

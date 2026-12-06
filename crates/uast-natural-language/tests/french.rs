@@ -122,3 +122,45 @@ fn coordination_and_surface_forms_disambiguate_agreement_safely() {
         Ok("La casa es grande.".to_string())
     );
 }
+
+#[test]
+fn invariant_english_predicates_do_not_supply_number_agreement() {
+    let english = tag("en");
+    let sentence = SentenceAnalysis::read("The line is big.", &english).expect("an English clause");
+    let adjective = sentence
+        .analysis
+        .words
+        .iter()
+        .find(|word| word.lemma.as_deref() == Some("big"))
+        .expect("the predicate adjective");
+    assert!(
+        !adjective
+            .features
+            .iter()
+            .any(|feature| feature.name.as_str() == "Number"),
+        "{adjective:?}"
+    );
+}
+
+#[test]
+fn productive_target_plural_keeps_gender_for_predicate_agreement() {
+    let english = tag("en");
+    let french = tag("fr");
+    let sentence =
+        SentenceAnalysis::read("The houses are big.", &english).expect("an English clause");
+    let mut target = Catalog::seed_french();
+    target
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "maison")
+        .expect("the French noun")
+        .inflections
+        .retain(|inflection| inflection.form == "maison");
+
+    assert_eq!(
+        sentence
+            .realize_with_catalog(&target, &english, &french, &mappings("en", "fr"))
+            .as_deref(),
+        Ok("Les maisons sont grandes.")
+    );
+}

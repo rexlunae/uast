@@ -276,21 +276,42 @@ impl<'a> Realizer<'a> {
                             })?;
                         let surface_readings: Vec<_> =
                             subject.matching_inflections(&dependent.form).collect();
-                        let inflections: Vec<_> = if surface_readings.is_empty() {
-                            subject.inflections.iter().collect()
-                        } else {
+                        let has_surface_readings = !surface_readings.is_empty();
+                        let inflections: Vec<_> = if has_surface_readings {
                             surface_readings
+                        } else {
+                            subject.inflections.iter().collect()
                         };
+                        let number_is_productive = !has_surface_readings
+                            && dependent
+                                .features
+                                .iter()
+                                .filter(|feature| feature.name.as_str() == "Number")
+                                .any(|feature| {
+                                    !subject.inflections.iter().any(|inflection| {
+                                        inflection
+                                            .features
+                                            .iter()
+                                            .any(|listed| listed.covers(feature))
+                                    }) && uast_core::inflect_as(
+                                        lemma,
+                                        std::slice::from_ref(feature),
+                                        Some(dependent.upos),
+                                        &profile.suffixes,
+                                    )
+                                    .is_some()
+                                });
                         let mut candidates = Vec::<uast_core::Feature>::new();
                         for feature in inflections
                             .into_iter()
                             .filter(|inflection| {
                                 dependent.features.iter().all(|known| {
-                                    inflection
-                                        .features
-                                        .iter()
-                                        .find(|listed| listed.name == known.name)
-                                        .is_none_or(|listed| listed.covers(known))
+                                    (number_is_productive && known.name.as_str() == "Number")
+                                        || inflection
+                                            .features
+                                            .iter()
+                                            .find(|listed| listed.name == known.name)
+                                            .is_none_or(|listed| listed.covers(known))
                                 })
                             })
                             .flat_map(|inflection| inflection.features.iter())
