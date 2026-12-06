@@ -695,8 +695,8 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
         .unwrap_or_else(|_| tag.clone())
 }
 
-/// The record for a built-in profile language not already listed in the
-/// catalog, including the writing system needed to classify its script.
+/// A built-in detector record for a profile language or a detection-only
+/// candidate, including the writing system needed to classify its script.
 fn known_language(code: &LanguageTag) -> Option<Language> {
     let (name, family, system, kind, example) = match code.as_str() {
         "am" => (
