@@ -1043,16 +1043,18 @@ impl<'a> Chunker<'a> {
                 continue;
             };
             let (marked, candidates) = self.nominal_readings(nodes, noun, language, case)?;
-            if !marked {
-                continue;
-            }
-            let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
-                .ok_or_else(|| {
-                    LanguageError::new(format!(
+            let reading = match NominalReading::resolve(&candidates, &self.profile.agreement.marked)
+            {
+                Ok(Some(reading)) => reading,
+                Ok(None) => {
+                    return Err(LanguageError::new(format!(
                         "no jointly agreeing {case} reading of {:?}",
                         nodes[noun].form
-                    ))
-                })?;
+                    )));
+                }
+                Err(_) if !marked => continue,
+                Err(error) => return Err(error),
+            };
             reading.apply(nodes, words);
         }
         Ok(())

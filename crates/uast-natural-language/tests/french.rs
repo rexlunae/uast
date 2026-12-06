@@ -101,6 +101,26 @@ fn english_and_spanish_copular_clauses_can_be_realized_in_french() {
 }
 
 #[test]
+fn english_plural_objects_resolve_modifier_agreement_without_case_marking() {
+    let english = tag("en");
+    let sentence =
+        SentenceAnalysis::read("I bought the white houses.", &english).expect("an English clause");
+    let words = [
+        ("i", "yo"),
+        ("buy", "comprar"),
+        ("the", "el"),
+        ("white", "blanco"),
+        ("house", "casa"),
+    ]
+    .map(|(source, target)| (source.to_string(), target.to_string()));
+
+    assert_eq!(
+        sentence.realize(&english, &tag("es"), &words).as_deref(),
+        Ok("Yo compré las casas blancas.")
+    );
+}
+
+#[test]
 fn coordination_and_surface_forms_disambiguate_agreement_safely() {
     let spanish = tag("es");
     SentenceAnalysis::read("La casa y la niña son grandes.", &spanish)
