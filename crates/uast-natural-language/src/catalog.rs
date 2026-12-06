@@ -474,6 +474,18 @@ impl Catalog {
                 catalog.languages.push(language);
             }
         }
+        // These languages are in the statistical detector but do not yet
+        // have built-in realization profiles.
+        for code in ["fa", "hi", "ur"] {
+            let code = code
+                .parse::<LanguageTag>()
+                .expect("a detector language tag");
+            if catalog.language(&code).is_none()
+                && let Some(language) = known_language(&code)
+            {
+                catalog.languages.push(language);
+            }
+        }
         catalog
     }
 
@@ -683,30 +695,55 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
 /// The record for a built-in profile language not already listed in the
 /// catalog, including the writing system needed to classify its script.
 fn known_language(code: &LanguageTag) -> Option<Language> {
-    let (name, family, system, example) = match code.as_str() {
+    let (name, family, system, kind, example) = match code.as_str() {
         "de" => (
             "German",
             LanguageFamily::IndoEuropean,
             WritingSystem::Latin,
+            ScriptKind::Alphabet,
             "a",
         ),
         "ru" => (
             "Russian",
             LanguageFamily::IndoEuropean,
             WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
             "а",
         ),
         "fr" => (
             "French",
             LanguageFamily::IndoEuropean,
             WritingSystem::Latin,
+            ScriptKind::Alphabet,
             "a",
         ),
         "it" => (
             "Italian",
             LanguageFamily::IndoEuropean,
             WritingSystem::Latin,
+            ScriptKind::Alphabet,
             "a",
+        ),
+        "fa" => (
+            "Persian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Arabic,
+            ScriptKind::Abjad,
+            "ب",
+        ),
+        "hi" => (
+            "Hindi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "ur" => (
+            "Urdu",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Arabic,
+            ScriptKind::Abjad,
+            "ب",
         ),
         _ => return None,
     };
@@ -716,14 +753,14 @@ fn known_language(code: &LanguageTag) -> Option<Language> {
         family,
         lineage: Vec::new(),
         dialects: Vec::new(),
-        scripts: vec![alphabet(system, example)],
+        scripts: vec![writing_system(system, kind, example)],
     })
 }
 
-fn alphabet(system: WritingSystem, example: &str) -> Script {
+fn writing_system(system: WritingSystem, kind: ScriptKind, example: &str) -> Script {
     Script {
         system,
-        kind: ScriptKind::Alphabet,
+        kind,
         characters: vec![character(
             example,
             Some(example),
