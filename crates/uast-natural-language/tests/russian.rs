@@ -165,6 +165,25 @@ fn a_clause_with_no_verb_reads_and_writes() {
         role(&analysis, "Книга"),
         (UniversalRelation::Nsubj, Some("большая".to_string()))
     );
+    for (name, value) in [("Gender", "Fem"), ("Number", "Sing"), ("Case", "Nom")] {
+        assert!(
+            analysis.words[adjective].features.iter().any(|feature| {
+                feature.name.as_str() == name
+                    && feature
+                        .values
+                        .iter()
+                        .any(|candidate| candidate.as_str() == value)
+            }),
+            "{name}={value} is retained: {:?}",
+            analysis.words[adjective].features
+        );
+    }
+    assert!(
+        Chunker::new(&catalog, &profile)
+            .analyse("Дом большая.", &russian())
+            .is_err(),
+        "a predicate adjective with conflicting gender is rejected"
+    );
     let written = Realizer::new(&catalog)
         .realize(&analysis, &russian(), &profile)
         .expect("it writes");

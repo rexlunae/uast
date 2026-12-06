@@ -455,7 +455,10 @@ impl LanguageProfile {
             agreement: Agreement::new(
                 &["Gender", "Number", "Case"],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
-            ),
+            )
+            // Russian marks a bare predicate adjective for its subject:
+            // «Книга большая» carries feminine singular nominative features.
+            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
             // No suffix rule writes a Russian plural or case: see the doc
             // comment. A form a paradigm does not list is one this language
             // does not write here, and the realizer says so instead of writing
