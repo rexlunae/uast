@@ -16,9 +16,13 @@ workspace, in two forms:
 - `NaturalLanguageParser` analyses text against a `Catalog` of languages and
   a lexicon: it segments words, matches them to lexemes, classifies their
   characters by writing system, and ranks the languages the text may be
-  written in, down from a family to a language and a dialect. The result is a
-  `uast_core::NaturalLanguageAnalysis`, an annotation layer rather than a
-  tree.
+  written in, down from a family to a language and a dialect. For sufficiently
+  long unmatched text, it also uses statistical evidence to distinguish
+  languages that share a script. The built-in catalog includes detection
+  records for every language supported by that model; a detection record does
+  not imply that a parser, lexicon, or translation profile exists for it. The
+  result is a `uast_core::NaturalLanguageAnalysis`, an annotation layer rather
+  than a tree.
 - `Translator` moves a `DependencyAnalysis` from one language to another --
   substituting lemmas through a phrase table, spelling numbers the target's
   way -- and every hop is a tree, so a chain of hops is trees all the way.

@@ -283,7 +283,7 @@ fn span(start: usize, end: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use super::{DiscourseParser, Embedder};
-    use crate::Catalog;
+    use crate::{Catalog, NaturalLanguageParser};
     use std::ops::Range;
     use uast_core::{
         AttributeValue, Language, LanguageBearing, LanguageFamily, LanguageTag, Lexeme, NodeType,
@@ -505,6 +505,54 @@ mod tests {
                 .expect("a language")
                 .expect("a tag")
                 .is_undetermined()
+        );
+    }
+
+    #[test]
+    fn a_shared_script_without_distinguishing_evidence_stays_undetermined() {
+        for (source, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
+        {
+            let mut catalog = Catalog::builtin().clone();
+            catalog
+                .languages
+                .retain(|language| language.code.as_str() == code);
+            catalog.lexicon.clear();
+            let tree = DiscourseParser::parse_detected_with(&catalog, source).expect("it parses");
+            assert!(
+                tree.natural_language()
+                    .expect("a language")
+                    .expect("a tag")
+                    .is_undetermined(),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn confidence_allocation_preserves_the_decision_margin() {
+        let source = "안녕하세요 안녕하세요 안녕하세요 안녕하세요 բարեւ ձեզ բարեւ აქ";
+        let analysis = NaturalLanguageParser::parse(source);
+        assert_eq!(
+            analysis
+                .hypotheses
+                .iter()
+                .map(|h| h.confidence_ppm)
+                .sum::<u32>(),
+            1_000_000
+        );
+        assert!(
+            analysis.is_decided(),
+            "confidence allocation must not erase the raw 200,000 ppm lead: {:?}",
+            analysis.hypotheses
+        );
+        assert_eq!(analysis.best().unwrap().tag().as_str(), "ko");
+        let tree = DiscourseParser::parse_detected(source).expect("it parses");
+        assert_eq!(
+            tree.natural_language()
+                .expect("a language")
+                .expect("a tag")
+                .as_str(),
+            "ko"
         );
     }
 
