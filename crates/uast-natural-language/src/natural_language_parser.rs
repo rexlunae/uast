@@ -1225,6 +1225,10 @@ mod tests {
                 "مسافروں نے پہاڑوں کو عبور کیا اور سفر جاری رکھنے سے پہلے دریا کے کنارے آرام کیا۔",
                 "ur",
             ),
+            (
+                "המטיילים חצו את ההרים ונחו ליד הנהר לפני שהמשיכו במסע.",
+                "he",
+            ),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
             assert!(
@@ -1237,6 +1241,33 @@ mod tests {
             assert_eq!(
                 analysis.best().unwrap().rationale,
                 uast_core::HypothesisRationale::Statistical
+            );
+        }
+    }
+
+    #[test]
+    fn unique_scripts_identify_languages_without_realization_profiles() {
+        for (text, expected) in [
+            ("ተጓዦቹ ተራሮችን አቋርጠው ጉዞውን ከመቀጠላቸው በፊት በወንዙ አጠገብ አረፉ።", "am"),
+            (
+                "ভ্রমণকারীরা পাহাড় পেরিয়ে নদীর পাশে বিশ্রাম নিল, তারপর তারা যাত্রা চালিয়ে গেল।",
+                "bn",
+            ),
+            (
+                "ಪ್ರಯಾಣಿಕರು ಪರ್ವತಗಳನ್ನು ದಾಟಿ, ಮುಂದುವರಿಯುವ ಮೊದಲು ನದಿಯ ದಡದಲ್ಲಿ ವಿಶ್ರಾಂತಿ ಪಡೆದರು.",
+                "kn",
+            ),
+            (
+                "பயணிகள் மலைகளை கடந்து, தொடர்ந்து செல்லும் முன் ஆற்றங்கரையில் ஓய்வெடுத்தனர்.",
+                "ta",
+            ),
+        ] {
+            let analysis = NaturalLanguageParser::parse(text);
+            assert!(analysis.is_decided(), "{text:?}: {:?}", analysis.hypotheses);
+            assert_eq!(analysis.best().unwrap().tag().as_str(), expected, "{text}");
+            assert_eq!(
+                analysis.best().unwrap().rationale,
+                uast_core::HypothesisRationale::UniqueScript
             );
         }
     }

@@ -474,9 +474,12 @@ impl Catalog {
                 catalog.languages.push(language);
             }
         }
-        // These languages are in the statistical detector but do not yet
-        // have built-in realization profiles.
-        for code in ["fa", "hi", "ur"] {
+        // These languages are detectable but do not yet have built-in
+        // realization profiles.
+        for code in [
+            "am", "bn", "fa", "gu", "he", "hi", "kn", "ml", "mr", "my", "ne", "pa", "si", "ta",
+            "te", "ur", "yi",
+        ] {
             let code = code
                 .parse::<LanguageTag>()
                 .expect("a detector language tag");
@@ -696,6 +699,20 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
 /// catalog, including the writing system needed to classify its script.
 fn known_language(code: &LanguageTag) -> Option<Language> {
     let (name, family, system, kind, example) = match code.as_str() {
+        "am" => (
+            "Amharic",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Ethiopic,
+            ScriptKind::Abugida,
+            "ሀ",
+        ),
+        "bn" => (
+            "Bengali",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Bengali,
+            ScriptKind::Abugida,
+            "অ",
+        ),
         "de" => (
             "German",
             LanguageFamily::IndoEuropean,
@@ -716,6 +733,20 @@ fn known_language(code: &LanguageTag) -> Option<Language> {
             WritingSystem::Latin,
             ScriptKind::Alphabet,
             "a",
+        ),
+        "gu" => (
+            "Gujarati",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Gujarati,
+            ScriptKind::Abugida,
+            "અ",
+        ),
+        "he" => (
+            "Hebrew",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Hebrew,
+            ScriptKind::Abjad,
+            "א",
         ),
         "it" => (
             "Italian",
@@ -738,12 +769,82 @@ fn known_language(code: &LanguageTag) -> Option<Language> {
             ScriptKind::Abugida,
             "अ",
         ),
+        "kn" => (
+            "Kannada",
+            LanguageFamily::Dravidian,
+            WritingSystem::Kannada,
+            ScriptKind::Abugida,
+            "ಅ",
+        ),
+        "ml" => (
+            "Malayalam",
+            LanguageFamily::Dravidian,
+            WritingSystem::Malayalam,
+            ScriptKind::Abugida,
+            "അ",
+        ),
+        "mr" => (
+            "Marathi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "my" => (
+            "Burmese",
+            LanguageFamily::SinoTibetan,
+            WritingSystem::Myanmar,
+            ScriptKind::Abugida,
+            "က",
+        ),
+        "ne" => (
+            "Nepali",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "pa" => (
+            "Punjabi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Gurmukhi,
+            ScriptKind::Abugida,
+            "ਅ",
+        ),
+        "si" => (
+            "Sinhala",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Sinhala,
+            ScriptKind::Abugida,
+            "අ",
+        ),
+        "ta" => (
+            "Tamil",
+            LanguageFamily::Dravidian,
+            WritingSystem::Tamil,
+            ScriptKind::Abugida,
+            "அ",
+        ),
+        "te" => (
+            "Telugu",
+            LanguageFamily::Dravidian,
+            WritingSystem::Telugu,
+            ScriptKind::Abugida,
+            "అ",
+        ),
         "ur" => (
             "Urdu",
             LanguageFamily::IndoEuropean,
             WritingSystem::Arabic,
             ScriptKind::Abjad,
             "ب",
+        ),
+        "yi" => (
+            "Yiddish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Hebrew,
+            ScriptKind::Abjad,
+            "א",
         ),
         _ => return None,
     };
