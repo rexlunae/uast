@@ -1,4 +1,6 @@
-use uast_core::{Feature, Inflection, LanguageTag, Lexeme, Morpheme, MorphemeKind, UPos, Valency};
+use uast_core::{
+    Feature, Inflection, LanguageTag, Lexeme, Morpheme, MorphemeKind, Span, UPos, Valency,
+};
 use uast_natural_language::{
     Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
     NaturalLanguageParser, Piece, Realizer, SentenceAnalysis, Translator, WordUnits, translation,
@@ -93,6 +95,119 @@ impl Morphology for TestMorphology {
             _ => Vec::new(),
         }
     }
+}
+
+#[derive(Debug)]
+struct WholeWordMorphology {
+    language: LanguageTag,
+    form: String,
+    lemma: String,
+    upos: UPos,
+    features: Vec<Feature>,
+}
+
+impl Morphology for WholeWordMorphology {
+    fn languages(&self) -> &[LanguageTag] {
+        std::slice::from_ref(&self.language)
+    }
+
+    fn word_at(&self, sentence: &[Piece], at: usize) -> Option<WordUnits> {
+        let mut form = String::new();
+        let mut end = at;
+        while let Some(piece) = sentence.get(end) {
+            if end > at && sentence[end - 1].span.end != piece.span.start {
+                break;
+            }
+            form.push_str(&piece.text);
+            if !self.form.starts_with(&form) {
+                return None;
+            }
+            end += 1;
+            if form == self.form {
+                return Some(WordUnits {
+                    form,
+                    span: Span {
+                        start: sentence[at].span.start,
+                        end: sentence[end - 1].span.end,
+                    },
+                    pieces: end - at,
+                    morphemes: vec![Morpheme {
+                        form: self.lemma.clone(),
+                        kind: MorphemeKind::Root,
+                        segments: vec![0..self.form.len()],
+                        gloss: Some(self.upos.to_string()),
+                    }],
+                });
+            }
+        }
+        None
+    }
+
+    fn features(&self, word: &WordUnits) -> Vec<Feature> {
+        if word.form == self.form {
+            self.features.clone()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+fn german_frauen_catalog(accusative_first: bool, include_accusative: bool) -> Catalog {
+    let nominative = &["Gender=Fem", "Number=Plur", "Case=Nom"][..];
+    let accusative = &["Gender=Fem", "Number=Plur", "Case=Acc"][..];
+    let mut plural_forms = if accusative_first {
+        vec![("Frauen", accusative), ("Frauen", nominative)]
+    } else {
+        vec![("Frauen", nominative)]
+    };
+    if include_accusative && !accusative_first {
+        plural_forms.push(("Frauen", accusative));
+    }
+    let mut frau = lexical_entry(
+        "de",
+        UPos::Noun,
+        "Frau",
+        &[("Frau", &["Gender=Fem", "Number=Sing"])],
+    );
+    frau.inflections
+        .extend(plural_forms.iter().map(|(form, features)| {
+            Inflection {
+                form: (*form).to_string(),
+                features: features
+                    .iter()
+                    .map(|feature| feature.parse().unwrap())
+                    .collect(),
+                dialect: None,
+            }
+        }));
+    Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            lexical_entry(
+                "de",
+                UPos::Det,
+                "der",
+                &[("der", &["Gender=Masc", "Number=Sing", "Case=Nom"])],
+            ),
+            lexical_entry(
+                "de",
+                UPos::Noun,
+                "Mann",
+                &[("Mann", &["Gender=Masc", "Number=Sing"])],
+            ),
+            Lexeme {
+                valency: Valency::Transitive,
+                ..lexical_entry(
+                    "de",
+                    UPos::Verb,
+                    "sehen",
+                    &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                )
+            },
+            frau,
+        ],
+    }
+    .with_languages()
 }
 
 #[test]
@@ -415,6 +530,118 @@ fn supplied_morphology_survives_clause_and_fragment_reading() {
     )
     .expect_err("conflicting lexical and morphological readings are rejected");
     assert!(error.to_string().contains("disagree on Number"), "{error}");
+}
+
+#[test]
+fn morphology_reads_multi_piece_and_decomposed_isolated_words() {
+    let english = tag("en");
+    let blue_green = "blue-green";
+    let english_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![lexical_entry(
+            "en",
+            UPos::Adj,
+            blue_green,
+            &[(blue_green, &[])],
+        )],
+    }
+    .with_languages();
+    let composite = WholeWordMorphology {
+        language: english.clone(),
+        form: blue_green.to_string(),
+        lemma: blue_green.to_string(),
+        upos: UPos::Adj,
+        features: Vec::new(),
+    };
+    let joined = SentenceAnalysis::read_with_morphology(
+        blue_green,
+        LanguageResources {
+            language: &english,
+            catalog: &english_catalog,
+            profile: &LanguageProfile::english(),
+        },
+        &composite,
+    )
+    .expect("morphology joins the hyphenated word's pieces");
+    assert_eq!(joined.analysis.words[0].form, blue_green);
+
+    let french = tag("fr");
+    let decomposed = "sale\u{301}";
+    let french_catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![lexical_entry("fr", UPos::Adj, "salé", &[(decomposed, &[])])],
+    }
+    .with_languages();
+    let accent = WholeWordMorphology {
+        language: french.clone(),
+        form: decomposed.to_string(),
+        lemma: "salé".to_string(),
+        upos: UPos::Adj,
+        features: Vec::new(),
+    };
+    for text in [decomposed.to_string(), format!("{decomposed}.")] {
+        let sentence = SentenceAnalysis::read_with_morphology(
+            &text,
+            LanguageResources {
+                language: &french,
+                catalog: &french_catalog,
+                profile: &LanguageProfile::english(),
+            },
+            &accent,
+        )
+        .expect("the decomposed accent remains part of the word");
+        assert_eq!(sentence.analysis.words[0].lemma.as_deref(), Some("salé"));
+        assert_eq!(sentence.analysis.words[0].form, decomposed);
+    }
+}
+
+#[test]
+fn morphology_constraints_select_any_compatible_surface_reading() {
+    let german = tag("de");
+    let profile = LanguageProfile::german();
+    let morphology = WholeWordMorphology {
+        language: german.clone(),
+        form: "Frauen".to_string(),
+        lemma: "Frau".to_string(),
+        upos: UPos::Noun,
+        features: vec!["Number=Plur".parse().unwrap(), "Case=Acc".parse().unwrap()],
+    };
+    for catalog in [
+        german_frauen_catalog(false, true),
+        german_frauen_catalog(true, true),
+    ] {
+        let sentence = SentenceAnalysis::read_with_morphology(
+            "Der Mann sieht Frauen.",
+            LanguageResources {
+                language: &german,
+                catalog: &catalog,
+                profile: &profile,
+            },
+            &morphology,
+        )
+        .expect("the accusative reading survives either inflection order");
+        let object = sentence
+            .analysis
+            .words
+            .iter()
+            .find(|word| word.lemma.as_deref() == Some("Frau"))
+            .expect("the object");
+        assert_eq!(object.relation.relation, "obj".parse().unwrap());
+        assert!(object.features.contains(&"Case=Acc".parse().unwrap()));
+    }
+
+    let conflicting = german_frauen_catalog(false, false);
+    let error = SentenceAnalysis::read_with_morphology(
+        "Der Mann sieht Frauen.",
+        LanguageResources {
+            language: &german,
+            catalog: &conflicting,
+            profile: &profile,
+        },
+        &morphology,
+    )
+    .expect_err("morphology conflicts when no surface reading has accusative case");
+    assert!(error.to_string().contains("disagree on Case"), "{error}");
 }
 
 #[test]
@@ -984,6 +1211,24 @@ fn regional_entries_do_not_hide_base_homographs_of_other_parts_of_speech() {
             .words
             .iter()
             .any(|word| word.lemma.as_deref() == Some("park") && word.upos == UPos::Verb)
+    );
+    assert_eq!(
+        sentence
+            .realize_with_language_data(
+                LanguageResources {
+                    language: &language,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                LanguageResources {
+                    language: &language,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &[],
+            )
+            .as_deref(),
+        Ok("Mary parked.")
     );
 }
 

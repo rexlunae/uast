@@ -341,7 +341,13 @@ impl<'a> Chunker<'a> {
             })
             .filter(|piece| TokenKind::of_text(&piece.text) != TokenKind::Whitespace)
             .collect();
-        if pieces.len() != 1 || TokenKind::of_text(&pieces[0].text) != TokenKind::Word {
+        let form: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        if pieces.is_empty()
+            || form != text
+            || pieces
+                .windows(2)
+                .any(|pair| pair[0].span.end != pair[1].span.start)
+        {
             return Err(LanguageError::new(
                 "morphology cannot read multiple tokens as one isolated word",
             ));
@@ -352,7 +358,11 @@ impl<'a> Chunker<'a> {
                 "morphology did not return exactly one isolated word",
             ));
         };
-        if units.pieces != 1 || units.form != pieces[0].text || units.span != pieces[0].span {
+        if units.pieces != pieces.len()
+            || units.form != text
+            || units.span.start != pieces[0].span.start
+            || units.span.end != pieces[pieces.len() - 1].span.end
+        {
             return Err(LanguageError::new(
                 "morphology did not cover the isolated word exactly",
             ));
@@ -476,17 +486,41 @@ impl<'a> Chunker<'a> {
                 "the lexicon has no {lemma:?} in {language}, so {units:?} cannot be read"
             )));
         };
+        let lemma = matched.headword.clone();
         let upos = lexeme.upos.ok_or_else(|| {
             LanguageError::new(format!(
                 "the lexicon does not say what part of speech {lemma:?} is"
             ))
         })?;
         let morphology_features = morphology.features(units);
-        let mut features = lexeme
-            .match_word(&units.form)
-            .map(|matched| matched.features)
-            .unwrap_or(matched.features);
-        merge_features(&mut features, morphology_features.clone())?;
+        let surface_readings: Vec<_> = lexeme
+            .matching_inflections(&units.form)
+            .map(|reading| reading.features.clone())
+            .collect();
+        let lexical_readings = if surface_readings.is_empty() {
+            vec![matched.features]
+        } else {
+            surface_readings
+        };
+        let compatible = lexical_readings.iter().find_map(|reading| {
+            let mut compatible = reading.clone();
+            merge_features(&mut compatible, morphology_features.clone())
+                .ok()
+                .map(|()| compatible)
+        });
+        let features = match compatible {
+            Some(features) => features,
+            None => {
+                let mut first = lexical_readings.first().cloned().ok_or_else(|| {
+                    LanguageError::new(format!(
+                        "the lexicon has no surface reading for {:?}",
+                        units.form
+                    ))
+                })?;
+                merge_features(&mut first, morphology_features.clone())?;
+                first
+            }
+        };
         Ok(Word {
             form: units.form.clone(),
             lemma,

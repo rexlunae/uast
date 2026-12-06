@@ -1,6 +1,7 @@
 use uast_core::{
     DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
@@ -586,11 +587,15 @@ fn company_analysis<'a>(
 
 fn split_terminal_punctuation(text: &str) -> Option<(&str, &str)> {
     let text = text.trim();
-    let end = text.char_indices().rev().find_map(|(at, character)| {
-        character
-            .is_alphanumeric()
-            .then_some(at + character.len_utf8())
-    })?;
+    let end = text
+        .grapheme_indices(true)
+        .rev()
+        .find_map(|(at, cluster)| {
+            cluster
+                .chars()
+                .any(char::is_alphanumeric)
+                .then_some(at + cluster.len())
+        })?;
     let word = &text[..end];
     let punctuation = &text[end..];
     if word.chars().any(char::is_whitespace) || punctuation.chars().any(char::is_alphanumeric) {
