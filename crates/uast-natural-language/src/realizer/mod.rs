@@ -249,26 +249,6 @@ impl<'a> Realizer<'a> {
                         {
                             continue;
                         }
-                        let compatible_forms: Vec<_> = lexeme
-                            .inflections
-                            .iter()
-                            .filter(|inflection| {
-                                features.iter().all(|known| {
-                                    inflection
-                                        .features
-                                        .iter()
-                                        .find(|listed| listed.name == known.name)
-                                        .is_none_or(|listed| listed.covers(known))
-                                })
-                            })
-                            .map(|inflection| inflection.form.as_str())
-                            .collect();
-                        if compatible_forms
-                            .first()
-                            .is_some_and(|first| compatible_forms.iter().all(|form| form == first))
-                        {
-                            continue;
-                        }
                         if let Some(feature) = dependent
                             .features
                             .iter()
@@ -339,6 +319,41 @@ impl<'a> Realizer<'a> {
                         {
                             if !candidates.contains(feature) {
                                 candidates.push(feature.clone());
+                            }
+                        }
+                        if candidates.len() != 1 {
+                            let mut compatible_forms: Vec<_> = lexeme
+                                .inflections
+                                .iter()
+                                .filter(|inflection| {
+                                    features.iter().all(|known| {
+                                        inflection
+                                            .features
+                                            .iter()
+                                            .find(|listed| listed.name == known.name)
+                                            .is_none_or(|listed| listed.covers(known))
+                                    })
+                                })
+                                .map(|inflection| inflection.form.clone())
+                                .collect();
+                            // A lone listed form can still change productively
+                            // once the subject's lexicon supplies agreement.
+                            for candidate in &candidates {
+                                let mut requested = features.clone();
+                                requested.push(candidate.clone());
+                                if let Some((form, _)) = uast_core::inflect_as(
+                                    lemma,
+                                    &requested,
+                                    Some(word.upos),
+                                    &profile.suffixes,
+                                ) {
+                                    compatible_forms.push(form);
+                                }
+                            }
+                            if compatible_forms.first().is_some_and(|first| {
+                                compatible_forms.iter().all(|form| form == first)
+                            }) {
+                                continue;
                             }
                         }
                         match candidates.as_slice() {

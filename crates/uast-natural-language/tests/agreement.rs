@@ -312,7 +312,7 @@ fn an_adjective_inherits_the_plural_its_noun_carries() {
     // with it takes that number. Scoping the rules by class must not stop this
     // -- the Spanish plural rule is a noun's *and* an adjective's, because the
     // two agree -- and *verde* beside a plural noun is the wrong word.
-    let spanish = "es".parse().expect("a tag");
+    let spanish: LanguageTag = "es".parse().expect("a tag");
     let analysis = DependencyAnalysis::from_conllu(
         "1\tLas\tel\tDET\t_\tGender=Fem|Number=Plur\t2\tdet\t_\t_\n\
          2\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n\
@@ -323,6 +323,34 @@ fn an_adjective_inherits_the_plural_its_noun_carries() {
         .realize(&analysis, &spanish, &LanguageProfile::spanish())
         .expect("written");
     assert_eq!(realized.text, "Las casas verdes");
+}
+
+#[test]
+fn an_adjective_inherits_a_plural_found_only_in_the_subject_lexicon() {
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let mut catalog = Catalog::seed_spanish();
+    catalog.lexicon.push(Lexeme {
+        headword: "gafas".to_string(),
+        language: spanish.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "gafas".to_string(),
+            features: ["Gender=Fem", "Number=Plur"]
+                .map(|feature| feature.parse().expect("a UD feature"))
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tgafas\tgafas\tNOUN\t_\t_\t0\troot\t_\t_\n\
+         2\tverde\tverde\tADJ\t_\t_\t1\tamod\t_\t_\n",
+    )
+    .expect("an analysis without subject number");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("the subject lexicon supplies plural agreement");
+    assert_eq!(realized.text, "Gafas verdes");
 }
 
 #[test]

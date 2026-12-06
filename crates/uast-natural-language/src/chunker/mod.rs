@@ -1139,10 +1139,46 @@ impl<'a> Chunker<'a> {
         if readings.is_empty() {
             readings.push(nodes[target].features.clone());
         }
-        candidates.push((target, readings));
         let explicit_copula = nodes.iter().any(|word| {
             word.head == Some(predicate) && word.relation.relation == UniversalRelation::Cop
         });
+        if explicit_copula && language.as_str() == "ru" {
+            readings.retain(|reading| {
+                reading
+                    .iter()
+                    .find(|feature| feature.name.as_str() == "Case")
+                    .is_none_or(|case| {
+                        case.values
+                            .iter()
+                            .all(|value| matches!(value.as_str(), "Nom" | "Ins"))
+                    })
+            });
+            if readings.is_empty() {
+                return Err(LanguageError::new(
+                    "the copular predicate has no nominative or instrumental reading",
+                ));
+            }
+            let cases: Vec<_> = readings
+                .iter()
+                .filter_map(|reading| {
+                    reading
+                        .iter()
+                        .find(|feature| feature.name.as_str() == "Case")
+                        .cloned()
+                })
+                .collect();
+            if cases.iter().any(|case| case.values.len() > 1)
+                || cases
+                    .first()
+                    .is_some_and(|first| cases.iter().any(|case| case != first))
+                || (!cases.is_empty() && cases.len() != readings.len())
+            {
+                for reading in &mut readings {
+                    reading.retain(|feature| feature.name.as_str() != "Case");
+                }
+            }
+        }
+        candidates.push((target, readings));
         let agreement_features: Vec<_> = self
             .profile
             .agreement

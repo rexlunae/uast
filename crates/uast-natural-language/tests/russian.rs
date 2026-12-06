@@ -244,6 +244,116 @@ fn a_copular_russian_predicate_can_be_instrumental() {
 }
 
 #[test]
+fn a_copular_predicate_filters_invalid_and_ambiguous_cases() {
+    let mut catalog = Catalog::seed_russian();
+    catalog
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "большой")
+        .expect("the adjective")
+        .inflections
+        .extend([
+            Inflection {
+                form: "большой".to_string(),
+                features: ["Gender=Fem", "Number=Sing", "Case=Gen"]
+                    .map(|feature| feature.parse().unwrap())
+                    .into(),
+                dialect: None,
+            },
+            Inflection {
+                form: "большой".to_string(),
+                features: ["Gender=Fem", "Number=Sing", "Case=Ins"]
+                    .map(|feature| feature.parse().unwrap())
+                    .into(),
+                dialect: None,
+            },
+        ]);
+    catalog.lexicon.push(Lexeme {
+        headword: "быть".to_string(),
+        language: russian(),
+        upos: Some(UPos::Aux),
+        inflections: vec![Inflection {
+            form: "была".to_string(),
+            features: ["Number=Sing", "Tense=Past"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let analysis = Chunker::new(&catalog, &LanguageProfile::russian())
+        .analyse("Книга была большой.", &russian())
+        .expect("the instrumental reading is licensed");
+    assert!(
+        analysis.words[at(&analysis, "большой")]
+            .features
+            .contains(&"Case=Ins".parse().unwrap()),
+        "{:?}",
+        analysis.words[at(&analysis, "большой")].features
+    );
+
+    let mut ambiguous_case = catalog.clone();
+    ambiguous_case
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "большой")
+        .expect("the adjective")
+        .inflections
+        .push(Inflection {
+            form: "большой".to_string(),
+            features: ["Gender=Fem", "Number=Sing", "Case=Nom"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    let analysis = Chunker::new(&ambiguous_case, &LanguageProfile::russian())
+        .analyse("Книга была большой.", &russian())
+        .expect("the remaining copular case ambiguity is retained");
+    assert!(
+        !analysis.words[at(&analysis, "большой")]
+            .features
+            .iter()
+            .any(|feature| feature.name.as_str() == "Case"),
+        "{:?}",
+        analysis.words[at(&analysis, "большой")].features
+    );
+
+    let mut accusative_only = Catalog::seed_russian();
+    accusative_only
+        .lexicon
+        .iter_mut()
+        .find(|entry| entry.headword == "большой")
+        .expect("the adjective")
+        .inflections
+        .push(Inflection {
+            form: "большую".to_string(),
+            features: ["Gender=Fem", "Number=Sing", "Case=Acc"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        });
+    accusative_only.lexicon.push(Lexeme {
+        headword: "быть".to_string(),
+        language: russian(),
+        upos: Some(UPos::Aux),
+        inflections: vec![Inflection {
+            form: "была".to_string(),
+            features: ["Number=Sing", "Tense=Past"]
+                .map(|feature| feature.parse().unwrap())
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    assert!(
+        Chunker::new(&accusative_only, &LanguageProfile::russian())
+            .analyse("Книга была большую.", &russian())
+            .is_err(),
+        "an accusative-only predicate must not follow an explicit copula"
+    );
+}
+
+#[test]
 fn plural_predicates_need_no_gender_when_the_form_does_not_distinguish_it() {
     let mut catalog = Catalog::seed_russian();
     catalog.lexicon.push(Lexeme {
