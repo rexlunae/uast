@@ -1,6 +1,7 @@
 //! `str`, `String` and `char` methods. A character is a string of one
 //! character.
 
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use crate::library::helpers::*;
 use crate::library::iterators::iter_of;
 use crate::library::values::*;
@@ -499,8 +500,10 @@ pub(crate) fn method(i: &mut Interpreter, receiver: &Value, name: &str, a: Argum
             }
         }
         "parse" => {
-            let named = a.keyword("$named").and_then(text);
-            let class = a.keyword("$class").zip(named.as_deref());
+            let named = a.keyword(IntrinsicKeyword::Named.as_str()).and_then(text);
+            let class = a
+                .keyword(IntrinsicKeyword::Class.as_str())
+                .zip(named.as_deref());
             crate::library::numbers::parse(i, &s, wanted(&a).as_deref(), class)?
         }
         "cmp" | "partial_cmp" => {

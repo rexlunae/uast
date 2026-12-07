@@ -2,6 +2,7 @@
 //! `match`, loops, `return`, `break`, assignments.
 
 use super::{Lowering, R, Target};
+use crate::intrinsic::Intrinsic;
 use crate::ir::*;
 use uast_core::NodeId;
 use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Place, Projection, Statement};
@@ -255,7 +256,7 @@ impl Lowering<'_> {
                 let iterator = self.fresh("iter");
                 out.push(let_(
                     &iterator,
-                    call("$into_iter", vec![iterable], span),
+                    call(Intrinsic::IntoIter, vec![iterable], span),
                     span,
                 ));
                 self.s.loops.push((label.clone(), None));
@@ -268,7 +269,7 @@ impl Lowering<'_> {
                             span,
                         ),
                         if_(
-                            call("$is_none", vec![name(&next, span)], span),
+                            call(Intrinsic::IsNone, vec![name(&next, span)], span),
                             vec![Statement::Break { label: None }],
                             vec![],
                         ),
@@ -333,7 +334,7 @@ impl Lowering<'_> {
                     let current = l.expr(left)?;
                     let right = l.expr(right)?;
                     Ok(if operator == "+" {
-                        call("$add_assign", vec![current, right], span)
+                        call(Intrinsic::AddAssign, vec![current, right], span)
                     } else {
                         l.operator(&operator, current, right, span, n)?
                     })
@@ -600,7 +601,7 @@ impl Lowering<'_> {
         out.push(if_(
             not(name(&done, span), span),
             vec![evaluate(call(
-                "$panic",
+                Intrinsic::Panic,
                 vec![
                     string(
                         &format!("no match arm took the value, at {}", self.place(n)),
@@ -650,7 +651,7 @@ impl Lowering<'_> {
                         span,
                     }),
                     _ => out.push(evaluate(call(
-                        "$set_field",
+                        Intrinsic::SetField,
                         vec![object, string(&member, span), value],
                         span,
                     ))),
@@ -662,7 +663,7 @@ impl Lowering<'_> {
                     self.isolated(|l| Ok((l.expr(children[0])?, l.expr(children[1])?)))?;
                 out.extend(pre);
                 out.push(evaluate(call(
-                    "$set_index",
+                    Intrinsic::SetIndex,
                     vec![container, index, value],
                     span,
                 )));
@@ -671,7 +672,11 @@ impl Lowering<'_> {
                 let inner = t.children(left)[0];
                 let (pre, reference) = self.isolated(|l| l.expr(inner))?;
                 out.extend(pre);
-                out.push(evaluate(call("$deref_set", vec![reference, value], span)));
+                out.push(evaluate(call(
+                    Intrinsic::DerefSet,
+                    vec![reference, value],
+                    span,
+                )));
             }
             "tuple_expression" => {
                 let temp = self.fresh("tuple");
@@ -704,7 +709,7 @@ impl Lowering<'_> {
     pub(crate) fn cfg_value(&self, predicate: &str, span: uast_core::Span) -> Expression {
         match &self.s.cfg {
             Some(cfg) => bool_(crate::library::cfg_holds(predicate, cfg), span),
-            None => call("$cfg", vec![string(predicate, span)], span),
+            None => call(Intrinsic::Cfg, vec![string(predicate, span)], span),
         }
     }
 
@@ -785,7 +790,8 @@ impl Lowering<'_> {
                         out.push(if_(condition.clone(), std::mem::take(&mut others), vec![]));
                     }
                     let marker = self.scope_marker(span);
-                    let previous = call("$previous", vec![string(&name, span), marker], span);
+                    let previous =
+                        call(Intrinsic::Previous, vec![string(&name, span), marker], span);
                     let value = e(
                         K::Conditional {
                             condition: Box::new(condition.clone()),

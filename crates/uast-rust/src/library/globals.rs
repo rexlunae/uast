@@ -2,6 +2,8 @@
 //! standard library's paths (`std::env::var`), its types (`String::new`)
 //! and the runtime's `$` functions.
 
+use crate::intrinsic::Intrinsic;
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use crate::library::collections::new_map;
 use crate::library::helpers::*;
 use crate::library::values::*;
@@ -126,11 +128,8 @@ pub(crate) fn global(h: &mut RustHost, name: &str) -> Option<Value> {
     if let Some(v) = h.globals.get(name) {
         return Some(v.clone());
     }
-    let made = if let Some(rest) = name
-        .strip_prefix('$')
-        .or_else(|| name.strip_prefix("__rt_"))
-    {
-        natives::native(rest)
+    let made = if let Some(which) = Intrinsic::from_global(name) {
+        Some(natives::native(which))
     } else {
         match name {
             // The prelude's own names, once it has run.
@@ -396,7 +395,8 @@ fn transmute(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         _ => {}
     }
-    if let (Value::Int(n), Some(Value::Class(e))) = (&v, a.keyword("$class"))
+    if let (Value::Int(n), Some(Value::Class(e))) =
+        (&v, a.keyword(IntrinsicKeyword::Class.as_str()))
         && let Some(Value::Tuple(variants)) = e.member("$variants")
     {
         for variant in variants.iter() {
