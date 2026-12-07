@@ -1,28 +1,25 @@
 //! Integers, floats and `bool`: parsing, casts, defaults, arithmetic that
 //! differs from the evaluator's, and their methods.
 
+use crate::library::bit_op::BitOp;
 use crate::library::globals::TypeName;
 use crate::library::helpers::*;
 use crate::library::values::*;
+use crate::primitive::Primitive;
 use uast_eval::{Arguments, Exception, Interpreter, Map, Native, Value};
 
 /// The bits and signedness of an integer type's name.
 pub(crate) fn int_type(name: &str) -> Option<(u32, bool)> {
-    Some(match name.trim() {
-        "u8" => (8, false),
-        "u16" => (16, false),
-        "u32" => (32, false),
-        "u64" => (64, false),
-        "u128" => (128, false),
-        "usize" => (64, false),
-        "i8" => (8, true),
-        "i16" => (16, true),
-        "i32" => (32, true),
-        "i64" => (64, true),
-        "i128" => (128, true),
-        "isize" => (64, true),
-        _ => return None,
-    })
+    Primitive::from_name(name.trim())?.integer()
+}
+
+/// `name` is a type `str::parse` makes without the program's help.
+fn parses_as_scalar(name: &str) -> bool {
+    int_type(name).is_some()
+        || matches!(
+            name,
+            "f32" | "f64" | "bool" | "char" | "String" | "PathBuf" | "OsString"
+        )
 }
 
 pub(crate) fn bounds(bits: u32, signed: bool) -> (i128, i128) {
@@ -58,12 +55,7 @@ pub(crate) fn wrap(n: i128, bits: u32, signed: bool) -> i128 {
 fn scalar_named(ty: &str) -> Option<String> {
     let head = ty.split('<').next().unwrap_or(ty).trim();
     let head = head.rsplit("::").next().unwrap_or(head).trim();
-    (int_type(head).is_some()
-        || matches!(
-            head,
-            "f32" | "f64" | "bool" | "char" | "String" | "PathBuf" | "OsString"
-        ))
-    .then(|| head.to_string())
+    parses_as_scalar(head).then(|| head.to_string())
 }
 
 /// The scalar type named in a type written by the program, inside any
@@ -75,13 +67,7 @@ fn scalar(wanted: &str) -> Option<String> {
         .collect();
     words
         .into_iter()
-        .find(|w| {
-            int_type(w).is_some()
-                || matches!(
-                    *w,
-                    "f32" | "f64" | "bool" | "char" | "String" | "PathBuf" | "OsString"
-                )
-        })
+        .find(|w| parses_as_scalar(w))
         .map(str::to_string)
 }
 
@@ -403,30 +389,17 @@ pub(crate) fn divide(i: &mut Interpreter, a: Arguments) -> Outcome {
     }
 }
 
-pub(crate) fn bits(i: &mut Interpreter, op: &str, a: Arguments) -> Outcome {
+pub(crate) fn bits(i: &mut Interpreter, op: BitOp, a: Arguments) -> Outcome {
     let (x, y) = (deref(&arg(&a, 0)), deref(&arg(&a, 1)));
     Ok(match (&x, &y) {
-        (Value::Bool(p), Value::Bool(q)) => Value::Bool(match op {
-            "&" => *p & *q,
-            "|" => *p | *q,
-            _ => *p ^ *q,
-        }),
-        (Value::Int(p), Value::Int(q)) => Value::Int(match op {
-            "&" => p & q,
-            "|" => p | q,
-            _ => p ^ q,
-        }),
+        (Value::Bool(p), Value::Bool(q)) => Value::Bool(op.bools(*p, *q)),
+        (Value::Int(p), Value::Int(q)) => Value::Int(op.ints(*p, *q)),
         (Value::Object(_), _) => {
-            let name = match op {
-                "&" => "bitand",
-                "|" => "bitor",
-                _ => "bitxor",
-            };
-            let f = i.member(&x, name)?;
+            let f = i.member(&x, op.member_name())?;
             i.call(&f, Arguments::new(vec![y]))?
         }
         _ if crate::library::collections::is_set(&x) => {
-            crate::library::collections::set_operator(i, op, &x, &y)?
+            crate::library::collections::set_operator(i, op.into(), &x, &y)?
         }
         _ => {
             return Err(wrong(

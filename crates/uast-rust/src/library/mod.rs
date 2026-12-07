@@ -2,6 +2,7 @@
 //! answers their names and methods, and [`run`], which runs a program's
 //! `main`.
 
+mod bit_op;
 mod bridge_crate;
 mod c_strings;
 pub(crate) mod cfg;
@@ -19,6 +20,7 @@ mod os;
 mod run;
 mod rust_host;
 mod rust_library;
+mod set_op;
 mod strings;
 mod system;
 mod types;
