@@ -42,21 +42,26 @@ class EnumMeta(type):
                 value = cls._generate_next_value_(key, 1, count, last)
             if key in cls._member_map_:
                 raise TypeError("%r already defined as %r" % (key, cls._member_map_[key]))
-            alias = cls._value2member_map_.get(value) if _hashable(value) else None
+            # A typed enum's member takes the value its member type makes of
+            # the declaration: `A = '2'` in an IntEnum has the value 2, and
+            # is what `Code(2)` finds and what another `2` aliases. The
+            # declaration itself is what `__init__` is given.
+            member_value = _member_value(cls, value)
+            alias = cls._value2member_map_.get(member_value) if _hashable(member_value) else None
             if alias is not None:
                 member = alias
             else:
                 member = _new_member(cls, value)
                 arguments = value if isinstance(value, tuple) and cls._init_takes_tuple() else (value,)
                 if "__init__" in cls.__dict__ or _defines_init(cls):
-                    member._value_ = value
+                    member._value_ = member_value
                     member._name_ = key
                     cls.__init__(member, *arguments)
-                member._value_ = value
+                member._value_ = member_value
                 member._name_ = key
                 cls._member_names_.append(key)
-                if _hashable(value):
-                    cls._value2member_map_[value] = member
+                if _hashable(member_value):
+                    cls._value2member_map_[member_value] = member
             cls._member_map_[key] = member
             setattr(cls, key, member)
             last = value
@@ -112,6 +117,19 @@ def _new_member(cls, value):
     if kind is object:
         return object.__new__(cls)
     return kind.__new__(cls, value)
+
+
+def _member_value(cls, value):
+    """The value a member declared as `value` has: the one its member type
+    makes of it (`IntEnum` `A = '2'` has 2), or the declaration itself for
+    a plain `Enum`, which is also what `__init__` is given."""
+    kind = _member_type(cls)
+    if kind is object:
+        return value
+    try:
+        return kind.__new__(kind, value)
+    except Exception:
+        return value
 
 
 def _defines_init(cls):

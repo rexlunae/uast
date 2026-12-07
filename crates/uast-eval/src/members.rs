@@ -620,22 +620,21 @@ impl Interpreter {
                 }
             }
             Value::List(list) => {
-                // Not borrowed while a fault is worded.
-                let length = list.borrow().len();
-                let at = self.position(value, index, length, Access::Read)?;
+                // The length is read once the index is known: an
+                // `__index__` may itself change the list.
+                let at = self.position(value, index, None, Access::Read)?;
                 Ok(list.borrow()[at].clone())
             }
             Value::Tuple(tuple) => {
-                let at = self.position(value, index, tuple.len(), Access::Read)?;
+                let at = self.position(value, index, None, Access::Read)?;
                 Ok(tuple[at].clone())
             }
             Value::Str(text) => {
-                let length = self.text_indexes.of(text).len();
-                let at = self.position(value, index, length, Access::Read)?;
+                let at = self.position(value, index, None, Access::Read)?;
                 Ok(Value::str(self.text_indexes.of(text).char(at)))
             }
             Value::Bytes(bytes) => {
-                let at = self.position(value, index, bytes.len(), Access::Read)?;
+                let at = self.position(value, index, None, Access::Read)?;
                 Ok(Value::Int(bytes[at].into()))
             }
             other => {
@@ -801,11 +800,16 @@ impl Interpreter {
 
     /// `index` as a position in the sequence `of`, which has `length`
     /// elements, for an element to `access`.
+    ///
+    /// A sequence that can run user code to work out its index passes
+    /// `None`: converting the index may itself change the sequence
+    /// (an `__index__` that clears the list), so the length to check
+    /// against is the one it has once the conversion is done.
     fn position(
         &mut self,
         of: &Value,
         index: &Value,
-        length: usize,
+        length: Option<usize>,
         access: Access,
     ) -> Result<usize, Exception> {
         let whole = match number(index) {
@@ -818,6 +822,16 @@ impl Interpreter {
                 of: of.clone(),
                 index: index.clone(),
             }));
+        };
+        let length = match length {
+            Some(length) => length,
+            None => match of {
+                Value::List(list) => list.borrow().len(),
+                Value::Tuple(tuple) => tuple.len(),
+                Value::Str(text) => self.text_indexes.of(text).len(),
+                Value::Bytes(bytes) => bytes.len(),
+                _ => 0,
+            },
         };
         let at = if i < 0 { i + length as i128 } else { i };
         if at < 0 || at >= length as i128 {
@@ -838,7 +852,7 @@ impl Interpreter {
     ///
     /// [`Host::index_method`]: crate::Host::index_method
     pub fn whole_index(&mut self, value: &Value) -> Result<Option<i128>, Exception> {
-        let Value::Object(object) = value else {
+        let Value::Object(_) = value else {
             return Ok(None);
         };
         match self.host().unwrap(value) {
@@ -849,10 +863,14 @@ impl Interpreter {
         let Some(name) = self.host().index_method() else {
             return Ok(None);
         };
-        let Some(member) = object.class.member(name) else {
+        // The member is looked up as Python looks a special method up, which
+        // binds it: a plain method takes the instance, a `@classmethod` the
+        // class, and a `@property` is read. Passing the instance as an
+        // argument instead would reject all but the first.
+        let Some(member) = self.special_member(value, name)? else {
             return Ok(None);
         };
-        let given = self.call(&member, Arguments::new(vec![value.clone()]))?;
+        let given = self.call(&member, Arguments::default())?;
         let whole = match &given {
             Value::Int(i) => Some(*i),
             Value::Bool(b) => Some(i128::from(*b)),
@@ -900,8 +918,7 @@ impl Interpreter {
                         Some(values),
                     );
                 }
-                let length = list.borrow().len();
-                let at = self.position(target, index, length, Access::Set)?;
+                let at = self.position(target, index, None, Access::Set)?;
                 list.borrow_mut()[at] = value;
                 Ok(())
             }
@@ -957,8 +974,7 @@ impl Interpreter {
                 if let Some(bounds) = key.opaque::<SliceValue>() {
                     return self.store_slice(list, &bounds.start, &bounds.stop, &bounds.step, None);
                 }
-                let length = list.borrow().len();
-                let at = self.position(container, key, length, Access::Remove)?;
+                let at = self.position(container, key, None, Access::Remove)?;
                 list.borrow_mut().remove(at);
                 Ok(())
             }
@@ -1134,30 +1150,8 @@ impl Interpreter {
         stop: Option<Value>,
         step: Option<Value>,
     ) -> Result<Value, Exception> {
-        let length = match value {
-            Value::List(list) => list.borrow().len(),
-            Value::Tuple(tuple) => tuple.len(),
-            Value::Str(text) => self.text_indexes.of(text).len(),
-            Value::Bytes(bytes) => bytes.len(),
-            other => {
-                if let Some(inner) = self.host().unwrap(other) {
-                    return self.slice(&inner, start, stop, step);
-                }
-                // A value of the program's indexes as it says, given the
-                // bounds as one value.
-                if matches!(other, Value::Object(_)) {
-                    let bounds = Value::Opaque(Rc::new(SliceValue {
-                        start: start.unwrap_or(Value::None),
-                        stop: stop.unwrap_or(Value::None),
-                        step: step.unwrap_or(Value::None),
-                    }));
-                    if let Some(found) = self.protocol(other, Protocol::Index, vec![bounds])? {
-                        return Ok(found);
-                    }
-                }
-                return Err(self.fault(Fault::NoSlice { of: other.clone() }));
-            }
-        } as i128;
+        // The bounds become integers before the sequence is looked at: a
+        // bound's `__index__` runs user code, which may change it.
         let integer = |this: &mut Self, v: Option<Value>| -> Result<Option<i128>, Exception> {
             match v {
                 None | Some(Value::None) => Ok(None),
@@ -1170,15 +1164,43 @@ impl Interpreter {
                 },
             }
         };
+        // A sequence of the program's own takes the bounds as written, so
+        // they are kept until the value is known to be one of ours.
+        let (written_start, written_stop, written_step) =
+            (start.clone(), stop.clone(), step.clone());
         let step = integer(self, step)?.unwrap_or(1);
         if step == 0 {
             return Err(self.error(ErrorKind::Value, "a slice step of zero"));
         }
+        let (start, stop) = (integer(self, start)?, integer(self, stop)?);
+        let length = match value {
+            Value::List(list) => list.borrow().len(),
+            Value::Tuple(tuple) => tuple.len(),
+            Value::Str(text) => self.text_indexes.of(text).len(),
+            Value::Bytes(bytes) => bytes.len(),
+            other => {
+                if let Some(inner) = self.host().unwrap(other) {
+                    return self.slice(&inner, written_start, written_stop, Some(Value::Int(step)));
+                }
+                // A value of the program's indexes as it says, given the
+                // bounds as one value.
+                if matches!(other, Value::Object(_)) {
+                    let bounds = Value::Opaque(Rc::new(SliceValue {
+                        start: written_start.unwrap_or(Value::None),
+                        stop: written_stop.unwrap_or(Value::None),
+                        step: written_step.unwrap_or(Value::None),
+                    }));
+                    if let Some(found) = self.protocol(other, Protocol::Index, vec![bounds])? {
+                        return Ok(found);
+                    }
+                }
+                return Err(self.fault(Fault::NoSlice { of: other.clone() }));
+            }
+        } as i128;
         let clamp = |i: i128, low: i128, high: i128| {
             let i = if i < 0 { i + length } else { i };
             i.clamp(low, high)
         };
-        let (start, stop) = (integer(self, start)?, integer(self, stop)?);
         // The positions picked, in order.
         let (first, end) = if step > 0 {
             (
