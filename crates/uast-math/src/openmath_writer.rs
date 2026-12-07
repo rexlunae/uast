@@ -77,7 +77,7 @@ impl OpenMathWriter {
                 let _ = write!(
                     out,
                     "<OMS cd=\"{}\" name=\"{}\"/>",
-                    symbol.dictionary(),
+                    symbol.dictionary().name(),
                     symbol.name()
                 );
             }
@@ -97,7 +97,7 @@ impl OpenMathWriter {
                 let _ = write!(
                     out,
                     "<OMBIND><OMS cd=\"{}\" name=\"{}\"/><OMBVAR>",
-                    binder.dictionary(),
+                    binder.dictionary().name(),
                     binder.name()
                 );
                 for variable in variables {

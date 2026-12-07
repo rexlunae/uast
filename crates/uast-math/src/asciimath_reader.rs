@@ -24,12 +24,7 @@ impl AsciiMathReader {
 
     /// Reads `source` into a layout tree.
     pub fn parse(source: &str) -> Result<Tree, TreeError> {
-        linear_parser::parse(
-            source,
-            &lex(source),
-            Self::LANGUAGE,
-            LinearNotation::AsciiMath,
-        )
+        linear_parser::parse(source, &lex(source), LinearNotation::AsciiMath)
     }
 }
 

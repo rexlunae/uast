@@ -5,7 +5,7 @@ use uast_core::{MathVariant, NodeId, Rational};
 use uast_xml::XmlDocument;
 
 use crate::variant_annotation::VariantAnnotation;
-use crate::{MathExpression, MathExpressionKind, MathSymbol, Variable};
+use crate::{ContentDictionary, MathExpression, MathExpressionKind, MathSymbol, Variable};
 
 /// A variable from the name it is written with, its style folded back out of
 /// styled letters (`𝐱` is `x` in bold), the inverse of the writers' naming.
@@ -83,7 +83,8 @@ pub(crate) fn symbol(dictionary: &str, name: &str) -> MathExpression {
 /// Whether a content dictionary and name are `nums1.rational`, which the
 /// writers apply to a rational's numerator and denominator.
 pub(crate) fn is_rational(dictionary: &str, name: &str) -> bool {
-    dictionary.trim() == "nums1" && name.trim() == "rational"
+    ContentDictionary::from_name(dictionary.trim()) == Some(ContentDictionary::Nums1)
+        && name.trim() == "rational"
 }
 
 /// `nums1.rational` applied to two whole numbers: the number they make.
