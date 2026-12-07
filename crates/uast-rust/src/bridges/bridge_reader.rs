@@ -570,22 +570,23 @@ impl BridgeReader<'_> {
 
     /// `bool`, an integer or a floating-point number, by Rust's name.
     fn number_type(name: &str) -> Option<BridgeType> {
+        use crate::primitive::Primitive;
         let integer = |bits, signed| BridgeType::Integer { bits, signed };
-        Some(match name {
-            "bool" => BridgeType::Boolean,
-            "u8" => integer(8, false),
-            "u16" => integer(16, false),
-            "u32" => integer(32, false),
-            "u64" => integer(64, false),
-            "i8" => integer(8, true),
-            "i16" => integer(16, true),
-            "i32" => integer(32, true),
-            "i64" => integer(64, true),
-            "usize" => BridgeType::Size { signed: false },
-            "isize" => BridgeType::Size { signed: true },
-            "f32" => BridgeType::Float { bits: 32 },
-            "f64" => BridgeType::Float { bits: 64 },
-            _ => return None,
+        Some(match Primitive::from_name(name)? {
+            Primitive::Bool => BridgeType::Boolean,
+            Primitive::U8 => integer(8, false),
+            Primitive::U16 => integer(16, false),
+            Primitive::U32 => integer(32, false),
+            Primitive::U64 => integer(64, false),
+            Primitive::I8 => integer(8, true),
+            Primitive::I16 => integer(16, true),
+            Primitive::I32 => integer(32, true),
+            Primitive::I64 => integer(64, true),
+            Primitive::Usize => BridgeType::Size { signed: false },
+            Primitive::Isize => BridgeType::Size { signed: true },
+            Primitive::F32 => BridgeType::Float { bits: 32 },
+            Primitive::F64 => BridgeType::Float { bits: 64 },
+            Primitive::U128 | Primitive::I128 | Primitive::Char | Primitive::Str => return None,
         })
     }
 

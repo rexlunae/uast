@@ -14,6 +14,7 @@ mod ir;
 mod library;
 mod lowering;
 mod mapper;
+mod primitive;
 mod rust_ast;
 mod rust_parser;
 pub mod rustc;
