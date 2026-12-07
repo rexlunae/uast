@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::compact_tree_wire::CompactTreeWire;
 use super::{
     AttributeValue, CompactError, CompactFieldId, CompactKind, CompactKindId, CompactNode,
-    CompactOptions, Node, NodeId, NodeType, Span, Tree,
+    CompactOptions, Node, NodeId, NodeType, Span, TokenKind, Tree,
 };
 
 /// A smaller, read-only, lossy view of a [`Tree`] for consumers that only
@@ -429,12 +429,10 @@ fn is_ancestor(parent_of: &HashMap<NodeId, NodeId>, ancestor: NodeId, id: NodeId
 
 /// Whether the projection keeps `node` (the root is kept by the caller).
 fn keeps(node: &Node, options: &CompactOptions) -> bool {
-    if node.node_type == NodeType::TOKEN {
-        match node.attribute("kind").and_then(AttributeValue::as_text) {
-            Some("whitespace") if !options.keep_whitespace => return false,
-            Some("comment") if !options.keep_comments => return false,
-            _ => {}
-        }
+    match node.token_kind() {
+        Some(TokenKind::Whitespace) if !options.keep_whitespace => return false,
+        Some(TokenKind::Comment) if !options.keep_comments => return false,
+        _ => {}
     }
     let anonymous = matches!(
         node.attribute("syntax_named"),

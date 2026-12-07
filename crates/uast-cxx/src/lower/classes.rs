@@ -11,7 +11,7 @@ use super::body::{Result, THIS};
 use super::conversions::{address_integer, binary, constant, name, offset_integer, order};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{EntityId, EntityKind, FunctionKind, TypeId};
-use crate::syntax::{Definition, Tokens};
+use crate::syntax::{Definition, Operator, Tokens};
 
 /// The address `offset` bytes past `address`.
 fn plus(address: Expression, offset: u64, at: usize) -> Result<Expression> {
@@ -103,7 +103,9 @@ impl Body<'_, '_> {
                         // A destructor written leaves the implicit copy
                         // a copy of the bytes.
                         FunctionKind::Destructor => false,
-                        _ => self.p.sema.entity(*c).name.as_ref() == "operator=",
+                        _ => {
+                            self.p.sema.entity(*c).name.as_ref() == Operator::Assign.function_name()
+                        }
                     };
                     if special && !matches!(f.definition, Definition::Default) {
                         return false;

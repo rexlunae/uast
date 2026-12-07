@@ -13,6 +13,7 @@ use super::conversions::{address_of_binding, binary, constant, name, offset_inte
 use super::statements::{forever, leave, not};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{Category, EntityKind, Type, TypeId};
+use crate::syntax::{BinaryOperator, Operator};
 
 impl Body<'_, '_> {
     /// The range-based `for` whose parentheses are `open..=close`, its
@@ -95,7 +96,7 @@ impl Body<'_, '_> {
         let b = Operand::Object(first_place.clone(), first_type, Category::LValue);
         let e = Operand::Object(last_place, last_type, Category::LValue);
         let differ = if self.is_class_operand(&b) {
-            let r = self.overloaded("operator!=", vec![b, e], at, &mut body)?;
+            let r = self.overloaded(Operator::ExclaimEqual, vec![b, e], at, &mut body)?;
             self.truth(r, at, &mut body)?
         } else {
             let (b, _) = self.value(b, at)?;
@@ -126,9 +127,10 @@ impl Body<'_, '_> {
         let mark = self.temporaries.len();
         let b = Operand::Object(first_place.clone(), first_type, Category::LValue);
         if self.is_class_operand(&b) {
-            self.overloaded("operator++", vec![b], at, &mut body)?;
+            self.overloaded(Operator::PlusPlus, vec![b], at, &mut body)?;
         } else {
-            let stepped = self.stepped(&first_place, first_type, "++", at, &mut body)?;
+            let stepped =
+                self.stepped(&first_place, first_type, BinaryOperator::Add, at, &mut body)?;
             self.store(&first_place, first_type, stepped, at, &mut body)?;
         }
         self.end_temporaries(mark, &mut body)?;
@@ -154,7 +156,7 @@ impl Body<'_, '_> {
         let mark = self.temporaries.len();
         let b = Operand::Object(first.clone(), first_type, Category::LValue);
         let element = if self.is_class_operand(&b) {
-            self.overloaded("operator*", vec![b], at, out)?
+            self.overloaded(Operator::Star, vec![b], at, out)?
         } else {
             self.dereference(b, at)?
         };

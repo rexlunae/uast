@@ -9,7 +9,7 @@ use super::{
     TypeId, Value,
 };
 use crate::Parser;
-use crate::syntax::{Definition, Tokens, TypeName};
+use crate::syntax::{AssignOperator, BinaryOperator, Definition, Tokens, TypeName};
 
 type Result<T> = std::result::Result<T, EvalError>;
 
@@ -632,19 +632,24 @@ impl Interpreter<'_> {
     fn simple(&mut self, start: usize, semi: usize) -> Result<()> {
         // `++i`, `--i`, `i++`, `i--`
         if semi == start + 2 {
-            let (op, at) = match (self.text(start), self.text(start + 1)) {
-                (o @ ("++" | "--"), _) => (o.to_string(), start + 1),
-                (_, o @ ("++" | "--")) => (o.to_string(), start),
-                _ => (String::new(), start),
+            let step = |t: &str| match t {
+                "++" => Some(1),
+                "--" => Some(-1),
+                _ => None,
             };
-            if !op.is_empty()
+            let stepped = match (step(self.text(start)), step(self.text(start + 1))) {
+                (Some(by), _) => Some((by, start + 1)),
+                (_, Some(by)) => Some((by, start)),
+                _ => None,
+            };
+            if let Some((by, at)) = stepped
                 && let Some(k) = self.local_at(at)
             {
                 let (name, v) = self.locals[k].clone();
                 let Value::Integer(i, t) = v else {
                     return Err(EvalError::Unknown);
                 };
-                let i = if op == "++" { i + 1 } else { i - 1 };
+                let i = i + by;
                 let v = self.sema.converted(Value::Integer(i, t), t);
                 self.locals[k] = (name, v);
                 return Ok(());
@@ -655,8 +660,7 @@ impl Interpreter<'_> {
             && self.text(start + 1) == "["
         {
             let close = self.matching(start + 1)?;
-            let op = self.text(close + 1).to_string();
-            if op.ends_with('=') && !matches!(op.as_str(), "==" | "!=" | "<=" | ">=") {
+            if let Some(op) = AssignOperator::from_token(self.text(close + 1)) {
                 let index = self.eval(start + 2..close)?;
                 let rhs = self.eval(close + 2..semi)?;
                 let (name, array) = self.locals[k].clone();
@@ -670,7 +674,7 @@ impl Interpreter<'_> {
                     .filter(|i| *i < object.fields.len())
                     .ok_or(EvalError::Unknown)?;
                 let old = object.fields[i].1;
-                let v = self.assigned(&op, old, rhs)?;
+                let v = self.assigned(op, old, rhs)?;
                 let mut fields = object.fields.to_vec();
                 fields[i].1 = v;
                 object.fields = Rc::from(fields);
@@ -680,15 +684,14 @@ impl Interpreter<'_> {
             }
         }
         // `i = e`, `i += e`, ...
-        if let Some(k) = self.local_at(start) {
-            let op = self.text(start + 1).to_string();
-            if op.ends_with('=') && !matches!(op.as_str(), "==" | "!=" | "<=" | ">=") {
-                let rhs = self.eval(start + 2..semi)?;
-                let (name, old) = self.locals[k].clone();
-                let v = self.assigned(&op, old, rhs)?;
-                self.locals[k] = (name, v);
-                return Ok(());
-            }
+        if let Some(k) = self.local_at(start)
+            && let Some(op) = AssignOperator::from_token(self.text(start + 1))
+        {
+            let rhs = self.eval(start + 2..semi)?;
+            let (name, old) = self.locals[k].clone();
+            let v = self.assigned(op, old, rhs)?;
+            self.locals[k] = (name, v);
+            return Ok(());
         }
         if self.declaration(start, semi)? {
             return Ok(());
@@ -902,31 +905,32 @@ impl Interpreter<'_> {
     }
 
     /// The value `old op= rhs` leaves, `op` being `=`, `+=` and the like.
-    fn assigned(&mut self, op: &str, old: Value, rhs: Value) -> Result<Value> {
+    fn assigned(&mut self, op: AssignOperator, old: Value, rhs: Value) -> Result<Value> {
         let Value::Integer(a, t) = old else {
             return match op {
-                "=" => Ok(rhs),
+                AssignOperator::Assign => Ok(rhs),
                 _ => Err(EvalError::Unknown),
             };
         };
-        let v = if op == "=" {
-            rhs
-        } else {
-            let b = rhs.integer().ok_or(EvalError::Unknown)?;
-            let i = match &op[..op.len() - 1] {
-                "+" => a + b,
-                "-" => a - b,
-                "*" => a * b,
-                "/" if b != 0 => a / b,
-                "%" if b != 0 => a % b,
-                "<<" => a.checked_shl(b as u32).unwrap_or(0),
-                ">>" => a >> (b as u32).min(127),
-                "&" => a & b,
-                "|" => a | b,
-                "^" => a ^ b,
-                _ => return Err(EvalError::Unknown),
-            };
-            Value::Integer(i, t)
+        let v = match op.binary() {
+            None => rhs,
+            Some(binary) => {
+                let b = rhs.integer().ok_or(EvalError::Unknown)?;
+                let i = match binary {
+                    BinaryOperator::Add => a + b,
+                    BinaryOperator::Sub => a - b,
+                    BinaryOperator::Mul => a * b,
+                    BinaryOperator::Div if b != 0 => a / b,
+                    BinaryOperator::Rem if b != 0 => a % b,
+                    BinaryOperator::Shl => a.checked_shl(b as u32).unwrap_or(0),
+                    BinaryOperator::Shr => a >> (b as u32).min(127),
+                    BinaryOperator::BitAnd => a & b,
+                    BinaryOperator::BitOr => a | b,
+                    BinaryOperator::BitXor => a ^ b,
+                    _ => return Err(EvalError::Unknown),
+                };
+                Value::Integer(i, t)
+            }
         };
         Ok(self.sema.converted(v, t))
     }

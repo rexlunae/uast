@@ -1,9 +1,13 @@
 use std::rc::Rc;
 
-use super::{Arg, Builtin, Context, EntityKind, EvalError, Found, Sema, Type, TypeId, Value};
+use super::{
+    Arg, Builtin, Context, EntityKind, EvalError, FoldOperator, Found, Sema, Type, TypeId, Value,
+};
 use crate::Parser;
 use crate::TokenKind;
-use crate::syntax::{Name, NamePart, TemplateArgument, Tokens, TypeName, UnqualifiedName};
+use crate::syntax::{
+    BinaryOperator, Name, NamePart, Operator, TemplateArgument, Tokens, TypeName, UnqualifiedName,
+};
 
 type Result<T> = std::result::Result<T, EvalError>;
 
@@ -133,34 +137,15 @@ impl Evaluator<'_> {
         }
     }
 
-    fn precedence(op: &str) -> Option<u8> {
-        Some(match op {
-            "||" => 1,
-            "&&" => 2,
-            "|" => 3,
-            "^" => 4,
-            "&" => 5,
-            "==" | "!=" => 6,
-            "<" | "<=" | ">" | ">=" => 7,
-            "<<" | ">>" => 8,
-            "+" | "-" => 9,
-            "*" | "/" | "%" => 10,
-            _ => return None,
-        })
-    }
-
     fn binary(&mut self, min: u8) -> Result<Value> {
         let mut left = self.unary()?;
-        loop {
-            let op = self.text(0).to_string();
-            let Some(p) = Self::precedence(&op) else {
-                break;
-            };
+        while let Some(op) = BinaryOperator::from_token(self.text(0)) {
+            let p = op.precedence();
             if p <= min {
                 break;
             }
             self.pos += 1;
-            let logical = op == "&&" || op == "||";
+            let logical = op.is_logical();
             let left_value = left;
             if logical {
                 left = self.contextual_bool(left)?;
@@ -170,33 +155,33 @@ impl Evaluator<'_> {
             // this does not run: no value then.
             if logical
                 && let Some(l) = left.integer()
-                && ((op == "&&") == (l == 0))
+                && ((op == BinaryOperator::LogicalAnd) == (l == 0))
             {
                 let start = self.pos;
                 self.pass(&|e| e.binary(p), &|t| {
                     matches!(t, "?" | ":" | "," | ";")
-                        || Self::precedence(t).is_some_and(|q| q <= p)
+                        || BinaryOperator::from_token(t).is_some_and(|q| q.precedence() <= p)
                 });
                 if !self.dry {
                     let ctx = self.ctx.clone();
                     let right_type = self.sema.expression_type(start..self.pos, &ctx).ok();
                     let types = [self.value_class(left_value), right_type.map(|t| t.0)];
-                    if self.logical_overload(&op, &types) {
+                    if self.logical_overload(op.operator(), &types) {
                         return Err(EvalError::Unknown);
                     }
                 }
-                left = self.boolean(op == "||");
+                left = self.boolean(op == BinaryOperator::LogicalOr);
                 continue;
             }
             let mut right = self.binary(p)?;
             if logical {
                 let types = [self.value_class(left_value), self.value_class(right)];
-                if !self.dry && self.logical_overload(&op, &types) {
+                if !self.dry && self.logical_overload(op.operator(), &types) {
                     return Err(EvalError::Unknown);
                 }
                 right = self.contextual_bool(right)?;
             }
-            left = self.apply(&op, left, right)?;
+            left = self.apply(op, left, right)?;
         }
         Ok(left)
     }
@@ -214,7 +199,7 @@ impl Evaluator<'_> {
     /// operands of these types, one of them a class: one of the first
     /// class's own, or one lookup or argument-dependent lookup finds,
     /// viable for them.
-    fn logical_overload(&mut self, op: &str, types: &[Option<TypeId>]) -> bool {
+    fn logical_overload(&mut self, op: Operator, types: &[Option<TypeId>]) -> bool {
         let class = |s: &mut Sema, t: TypeId| {
             let c = s.canonical(t);
             let c = s.unqualified(c);
@@ -234,7 +219,7 @@ impl Evaluator<'_> {
         else {
             return false;
         };
-        let name = format!("operator{op}");
+        let name = op.function_name();
         let functions = |s: &mut Sema, found: Vec<super::EntityId>| {
             let mut out = vec![];
             for f in found {
@@ -249,15 +234,15 @@ impl Evaluator<'_> {
         if let Some(r) = class(self.sema, typed[0].0)
             && let Some(def) = self.sema.definition(r)
         {
-            let found = self.sema.lookup_member(def, &name);
+            let found = self.sema.lookup_member(def, name);
             let members = functions(self.sema, found);
             if !members.is_empty() && self.sema.call(&members, None, &typed[1..]).is_ok() {
                 return true;
             }
         }
-        let found = self.sema.lookup(&name, self.ctx.scope);
+        let found = self.sema.lookup(name, self.ctx.scope);
         let mut candidates = functions(self.sema, found);
-        for f in self.sema.adl(&name, &typed) {
+        for f in self.sema.adl(name, &typed) {
             if !candidates.contains(&f) {
                 candidates.push(f);
             }
@@ -327,50 +312,52 @@ impl Evaluator<'_> {
         self.sema.intern(Type::Builtin(b))
     }
 
-    fn apply(&mut self, op: &str, a: Value, b: Value) -> Result<Value> {
+    fn apply(&mut self, op: BinaryOperator, a: Value, b: Value) -> Result<Value> {
+        use BinaryOperator as B;
         let (Value::Integer(x, ta), Value::Integer(y, tb)) = (a, b) else {
-            let (x, y) = (a.integer(), b.integer());
-            return match (op, x, y) {
-                ("==", _, _) => Ok(self.boolean(a == b)),
-                ("!=", _, _) => Ok(self.boolean(a != b)),
+            return match op {
+                B::Eq => Ok(self.boolean(a == b)),
+                B::Ne => Ok(self.boolean(a != b)),
                 _ => Err(EvalError::Unknown),
             };
         };
-        if op == "&&" {
-            return Ok(self.boolean(x != 0 && y != 0));
-        }
-        if op == "||" {
-            return Ok(self.boolean(x != 0 || y != 0));
-        }
-        if op == "<<" || op == ">>" {
-            let t = self.common(ta, ta);
-            let v = if op == "<<" {
-                x.checked_shl(y as u32).unwrap_or(0)
-            } else {
-                x >> (y as u32).min(127)
-            };
-            let v = super::instantiate::convert_value(self.sema, v, t);
-            return Ok(Value::Integer(v, t));
+        match op {
+            B::LogicalAnd => return Ok(self.boolean(x != 0 && y != 0)),
+            B::LogicalOr => return Ok(self.boolean(x != 0 || y != 0)),
+            B::Shl | B::Shr => {
+                let t = self.common(ta, ta);
+                let v = if op == B::Shl {
+                    x.checked_shl(y as u32).unwrap_or(0)
+                } else {
+                    x >> (y as u32).min(127)
+                };
+                let v = super::instantiate::convert_value(self.sema, v, t);
+                return Ok(Value::Integer(v, t));
+            }
+            _ => {}
         }
         let t = self.common(ta, tb);
         let x = super::instantiate::convert_value(self.sema, x, t);
         let y = super::instantiate::convert_value(self.sema, y, t);
         let v = match op {
-            "+" => x.wrapping_add(y),
-            "-" => x.wrapping_sub(y),
-            "*" => x.wrapping_mul(y),
-            "/" => x.checked_div(y).ok_or(EvalError::Unknown)?,
-            "%" => x.checked_rem(y).ok_or(EvalError::Unknown)?,
-            "&" => x & y,
-            "|" => x | y,
-            "^" => x ^ y,
-            "==" => return Ok(self.boolean(x == y)),
-            "!=" => return Ok(self.boolean(x != y)),
-            "<" => return Ok(self.boolean(x < y)),
-            "<=" => return Ok(self.boolean(x <= y)),
-            ">" => return Ok(self.boolean(x > y)),
-            ">=" => return Ok(self.boolean(x >= y)),
-            _ => return Err(EvalError::Unknown),
+            B::Add => x.wrapping_add(y),
+            B::Sub => x.wrapping_sub(y),
+            B::Mul => x.wrapping_mul(y),
+            B::Div => x.checked_div(y).ok_or(EvalError::Unknown)?,
+            B::Rem => x.checked_rem(y).ok_or(EvalError::Unknown)?,
+            B::BitAnd => x & y,
+            B::BitOr => x | y,
+            B::BitXor => x ^ y,
+            B::Eq => return Ok(self.boolean(x == y)),
+            B::Ne => return Ok(self.boolean(x != y)),
+            B::Lt => return Ok(self.boolean(x < y)),
+            B::Le => return Ok(self.boolean(x <= y)),
+            B::Gt => return Ok(self.boolean(x > y)),
+            B::Ge => return Ok(self.boolean(x >= y)),
+            // `<=>` gives a class object, and `.*` and `->*` a member;
+            // the rest are applied above.
+            B::ThreeWay | B::PtrMemDot | B::PtrMemArrow => return Err(EvalError::Unknown),
+            B::LogicalAnd | B::LogicalOr | B::Shl | B::Shr => return Err(EvalError::Unknown),
         };
         let v = super::instantiate::convert_value(self.sema, v, t);
         Ok(Value::Integer(v, t))
@@ -385,7 +372,7 @@ impl Evaluator<'_> {
             "!" => {
                 self.pos += 1;
                 let v = self.unary()?;
-                if !self.dry && self.logical_overload("!", &[self.value_class(v)]) {
+                if !self.dry && self.logical_overload(Operator::Exclaim, &[self.value_class(v)]) {
                     return Err(EvalError::Unknown);
                 }
                 let v = self.contextual_bool(v)?;
@@ -546,34 +533,35 @@ impl Evaluator<'_> {
             }
         }
         if items.is_empty() {
-            return match &*f.op {
-                "&&" => Ok(self.boolean(true)),
-                "||" => Ok(self.boolean(false)),
+            return match f.op {
+                FoldOperator::Binary(BinaryOperator::LogicalAnd) => Ok(self.boolean(true)),
+                FoldOperator::Binary(BinaryOperator::LogicalOr) => Ok(self.boolean(false)),
                 _ => Err(EvalError::Unknown),
             };
         }
-        let op = f.op.to_string();
         if f.right {
             let mut acc = items.pop().expect("an item");
             while let Some(x) = items.pop() {
-                acc = if op == "," {
-                    acc
-                } else {
-                    self.apply(&op, x, acc)?
-                };
+                acc = self.fold_step(f.op, x, acc)?;
             }
             Ok(acc)
         } else {
             let mut it = items.into_iter();
             let mut acc = it.next().expect("an item");
             for x in it {
-                acc = if op == "," {
-                    x
-                } else {
-                    self.apply(&op, acc, x)?
-                };
+                acc = self.fold_step(f.op, acc, x)?;
             }
             Ok(acc)
+        }
+    }
+
+    /// `a op b` for one step of a fold. An assignment assigns to an
+    /// object, which a constant's value is not.
+    fn fold_step(&mut self, op: FoldOperator, a: Value, b: Value) -> Result<Value> {
+        match op {
+            FoldOperator::Comma => Ok(b),
+            FoldOperator::Binary(op) => self.apply(op, a, b),
+            FoldOperator::Assign(_) => Err(EvalError::Unknown),
         }
     }
 
@@ -589,7 +577,8 @@ impl Evaluator<'_> {
                 // A class's subscript operator: `kStaticSizes[N]`.
                 let ty = self.sema.object(o).ty;
                 if self.sema.record_of(ty).is_some() {
-                    let candidates = self.member_functions(ty, "operator[]")?;
+                    let candidates =
+                        self.member_functions(ty, Operator::Subscript.function_name())?;
                     v = self
                         .sema
                         .call_function(&candidates, None, &[index], Some(v))?;
@@ -608,7 +597,7 @@ impl Evaluator<'_> {
                 // call operator.
                 let Value::Object(o) = v else { unreachable!() };
                 let ty = self.sema.object(o).ty;
-                let candidates = self.member_functions(ty, "operator()")?;
+                let candidates = self.member_functions(ty, Operator::Call.function_name())?;
                 let values = self.list()?;
                 v = self
                     .sema
@@ -1193,27 +1182,26 @@ impl Evaluator<'_> {
     /// The operator an `operator` names, read after it: `new[]`, `()`,
     /// `+=`. A conversion function's name is not read here.
     fn operator_name(&mut self) -> Result<UnqualifiedName> {
-        let t: Rc<str> = self.text(0).into();
-        let pair = |a: &str, b: &str| &*t == a && self.text(1) == b;
-        let name = match &*t {
-            "new" | "delete" if self.text(1) == "[" && self.text(2) == "]" => {
-                self.pos += 2;
-                format!("{t}[]")
-            }
-            "new" | "delete" | "co_await" => t.to_string(),
-            _ if pair("(", ")") || pair("[", "]") => {
-                self.pos += 1;
-                format!("{t}{}", self.text(0))
-            }
-            _ if self.pos < self.end
-                && self.sema.tokens[self.pos].kind == TokenKind::Punctuator =>
+        let array = self.text(1) == "[" && self.text(2) == "]";
+        let (op, tokens) = match (self.text(0), self.text(1)) {
+            ("new", _) if array => (Operator::NewArray, 3),
+            ("delete", _) if array => (Operator::DeleteArray, 3),
+            ("(", ")") => (Operator::Call, 2),
+            ("[", "]") => (Operator::Subscript, 2),
+            ("new" | "delete" | "co_await", _) => (
+                Operator::from_token(self.text(0)).ok_or(EvalError::Unknown)?,
+                1,
+            ),
+            (t, _)
+                if self.pos < self.end
+                    && self.sema.tokens[self.pos].kind == TokenKind::Punctuator =>
             {
-                t.to_string()
+                (Operator::from_token(t).ok_or(EvalError::Unknown)?, 1)
             }
             _ => return Err(EvalError::Unknown),
         };
-        self.pos += 1;
-        Ok(UnqualifiedName::Operator(Rc::from(name)))
+        self.pos += tokens;
+        Ok(UnqualifiedName::Operator(op))
     }
 
     /// Whether the name at `i` is a constant function's parameter or

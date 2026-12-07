@@ -1056,7 +1056,7 @@ fn identifier(name: &Name) -> Rc<str> {
 pub(crate) fn spelling(name: &Name) -> Rc<str> {
     match &name.last().name {
         UnqualifiedName::Identifier(i) => i.clone(),
-        UnqualifiedName::Operator(o) => Rc::from(format!("operator{o}")),
+        UnqualifiedName::Operator(o) => Rc::from(o.function_name()),
         UnqualifiedName::Literal(l) => Rc::from(format!("operator\"\"{l}")),
         UnqualifiedName::Destructor(d) => Rc::from(format!("~{d}")),
         UnqualifiedName::Conversion(_) => Rc::from("operator"),

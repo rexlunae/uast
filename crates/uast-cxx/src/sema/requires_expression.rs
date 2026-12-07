@@ -8,7 +8,7 @@ use super::evaluator::Evaluator;
 use super::{Arg, Category, Context, EntityKind, EvalError, Found, Sema, Type, TypeId, Value};
 use crate::Parser;
 use crate::TokenKind;
-use crate::syntax::Tokens;
+use crate::syntax::{Operator, Tokens};
 
 type Result<T> = std::result::Result<T, EvalError>;
 
@@ -30,7 +30,7 @@ impl Evaluator<'_> {
         let mut failed = false;
         if self.at("(") {
             let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
-            for p in self.sema.split_top(self.pos + 1..close, ",") {
+            for p in self.sema.split_top(self.pos + 1..close, Operator::Comma) {
                 match self.sema.requires_parameter(p, &ctx) {
                     Ok(Some(named)) => names.push(named),
                     Ok(None) => {}
