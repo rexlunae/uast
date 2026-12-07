@@ -1,8 +1,9 @@
 //! The built-ins a lowered `match` statement calls to test its patterns.
 
 use crate::intrinsic::Intrinsic;
-use crate::library::builtins::{WRAPPED, class_check};
+use crate::library::builtins::class_check;
 use crate::library::helpers::{Outcome, arg, fail, integer, intrinsic};
+use crate::library::hidden_member::HiddenMember;
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
 use uast_semantic::BinaryOp;
 
@@ -21,7 +22,7 @@ pub(crate) fn unwrapped(v: &Value) -> Value {
         Value::Object(o) => o
             .fields
             .borrow()
-            .get_str(WRAPPED)
+            .get_str(HiddenMember::Value.key())
             .unwrap_or_else(|| v.clone()),
         _ => v.clone(),
     }
