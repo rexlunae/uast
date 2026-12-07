@@ -12,6 +12,7 @@
 mod base_dimension;
 mod dimension;
 mod factor;
+mod length_unit;
 mod prefix;
 #[allow(clippy::module_inception)]
 mod quantity;
@@ -28,6 +29,7 @@ mod unit_tests;
 pub use base_dimension::BaseDimension;
 pub use dimension::Dimension;
 pub use factor::Factor;
+pub use length_unit::LengthUnit;
 pub use prefix::Prefix;
 pub use quantity::Quantity;
 pub use unit::Unit;

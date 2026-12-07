@@ -67,8 +67,8 @@ pub use model::{Causality, Initial, JointKind, ModelNode, ShapeKind, Variability
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
 pub use quantity::{
-    BaseDimension, Dimension, Factor, Prefix, Quantity, Unit, UnitAtom, UnitError, UnitNotation,
-    UnitTerm,
+    BaseDimension, Dimension, Factor, LengthUnit, Prefix, Quantity, Unit, UnitAtom, UnitError,
+    UnitNotation, UnitTerm,
 };
 pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
