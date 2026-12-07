@@ -5,8 +5,11 @@ use std::collections::HashMap;
 use uast_core::{Causality, ModelNode, NodeId, NodeType, TokenKind, Unit, Variability};
 
 use crate::modelica_bracket::ModelicaBracket;
+use crate::modelica_clause::ModelicaClause;
 use crate::modelica_lexer::lex;
+use crate::modelica_nested_form::ModelicaNestedForm;
 use crate::modelica_plan::{ModelicaPlan, flag, text};
+use crate::modelica_section::ModelicaSection;
 use crate::modelica_token::ModelicaToken;
 use crate::modelica_token_kind::ModelicaTokenKind;
 use crate::{
@@ -440,7 +443,10 @@ impl<'a> ModelicaReader<'a> {
     fn annotation(&mut self) -> Result<(), ModelicaError> {
         self.open(NodeType::DECORATOR, Vec::new())?;
         self.expect("annotation")?;
-        self.open(NodeType::GROUP, vec![text("clause", "modification")])?;
+        self.open(
+            NodeType::GROUP,
+            vec![text("clause", ModelicaClause::Modification.name())],
+        )?;
         self.expect("(")?;
         self.balanced(&[")"], false)?;
         self.expect(")")?;
@@ -468,7 +474,10 @@ impl<'a> ModelicaReader<'a> {
     /// The whole file.
     pub(crate) fn read(mut self) -> Result<ModelicaDocument, ModelicaError> {
         if self.peek_is("within") {
-            self.open(NodeType::GROUP, vec![text("clause", "within")])?;
+            self.open(
+                NodeType::GROUP,
+                vec![text("clause", ModelicaClause::Within.name())],
+            )?;
             self.bump()?;
             if !self.peek_is(";") {
                 let name = self.name()?;
@@ -689,8 +698,12 @@ impl<'a> ModelicaReader<'a> {
         loop {
             match self.word(0) {
                 "public" | "protected" => {
-                    let section = self.word(0);
-                    self.open(NodeType::BLOCK, vec![text("section", section)])?;
+                    let section = if self.word(0) == "public" {
+                        ModelicaSection::Public
+                    } else {
+                        ModelicaSection::Protected
+                    };
+                    self.open(NodeType::BLOCK, vec![text("section", section.name())])?;
                     self.bump()?;
                     self.elements(class)?;
                     self.plan.close();
@@ -698,7 +711,10 @@ impl<'a> ModelicaReader<'a> {
                 "equation" | "algorithm" => self.section(class, false)?,
                 "initial" if self.initial_section_ahead() => self.section(class, true)?,
                 "external" => {
-                    self.open(NodeType::BLOCK, vec![text("section", "external")])?;
+                    self.open(
+                        NodeType::BLOCK,
+                        vec![text("section", ModelicaSection::External.name())],
+                    )?;
                     self.bump()?;
                     self.balanced(&[";"], false)?;
                     self.expect(";")?;
@@ -725,14 +741,20 @@ impl<'a> ModelicaReader<'a> {
             }
             match word {
                 "import" => {
-                    self.open(NodeType::GROUP, vec![text("clause", "import")])?;
+                    self.open(
+                        NodeType::GROUP,
+                        vec![text("clause", ModelicaClause::Import.name())],
+                    )?;
                     self.bump()?;
                     self.balanced(&[";"], false)?;
                     self.expect(";")?;
                     self.plan.close();
                 }
                 "extends" => {
-                    self.open(NodeType::GROUP, vec![text("clause", "extends")])?;
+                    self.open(
+                        NodeType::GROUP,
+                        vec![text("clause", ModelicaClause::Extends.name())],
+                    )?;
                     self.bump()?;
                     let base = self.name()?;
                     self.plan.attribute(text("base", base.clone()));
@@ -750,7 +772,10 @@ impl<'a> ModelicaReader<'a> {
     /// `parameter Real a = 1, b(unit="m");`: a group holding one node per
     /// declaration.
     fn component_clause(&mut self, class: usize) -> Result<(), ModelicaError> {
-        self.open(NodeType::GROUP, vec![text("clause", "component")])?;
+        self.open(
+            NodeType::GROUP,
+            vec![text("clause", ModelicaClause::Component.name())],
+        )?;
         let (mut causality, mut variability, mut flow) = (None, None, None);
         loop {
             match self.word(0) {
@@ -810,17 +835,18 @@ impl<'a> ModelicaReader<'a> {
     /// An equation or algorithm section and everything in it.
     fn section(&mut self, class: usize, initial: bool) -> Result<(), ModelicaError> {
         let keyword = if initial { self.word(1) } else { self.word(0) };
-        let name = if initial {
-            format!("initial {keyword}")
-        } else {
-            keyword.to_string()
+        let section = match (initial, keyword == "algorithm") {
+            (false, false) => ModelicaSection::Equation,
+            (false, true) => ModelicaSection::Algorithm,
+            (true, false) => ModelicaSection::InitialEquation,
+            (true, true) => ModelicaSection::InitialAlgorithm,
         };
-        self.open(NodeType::BLOCK, vec![text("section", name)])?;
+        self.open(NodeType::BLOCK, vec![text("section", section.name())])?;
         if initial {
             self.bump()?;
         }
         self.bump()?;
-        self.equations(class, keyword == "algorithm")?;
+        self.equations(class, section.is_algorithm())?;
         self.plan.close();
         Ok(())
     }
@@ -838,14 +864,24 @@ impl<'a> ModelicaReader<'a> {
             let equation = ModelNode::Equation.node_type();
             match word {
                 "connect" if !algorithm => self.connection(class)?,
-                "when" => self.nested(class, algorithm, ModelNode::Event.node_type(), "then")?,
+                "when" => self.nested(
+                    class,
+                    algorithm,
+                    ModelNode::Event.node_type(),
+                    ModelicaNestedForm::When,
+                )?,
                 "if" => {
                     let node_type = if algorithm { NodeType::GROUP } else { equation };
-                    self.nested(class, algorithm, node_type, "then")?;
+                    self.nested(class, algorithm, node_type, ModelicaNestedForm::If)?;
                 }
                 "for" | "while" => {
                     let node_type = if algorithm { NodeType::LOOP } else { equation };
-                    self.nested(class, algorithm, node_type, "loop")?;
+                    let form = if word == "for" {
+                        ModelicaNestedForm::For
+                    } else {
+                        ModelicaNestedForm::While
+                    };
+                    self.nested(class, algorithm, node_type, form)?;
                 }
                 _ => {
                     let node_type = if !algorithm {
@@ -893,9 +929,10 @@ impl<'a> ModelicaReader<'a> {
         class: usize,
         algorithm: bool,
         node_type: NodeType,
-        opener: &str,
+        form: ModelicaNestedForm,
     ) -> Result<(), ModelicaError> {
-        let keyword = self.word(0);
+        let keyword = form.keyword();
+        let opener = form.opener();
         self.open(node_type, vec![text("form", keyword)])?;
         self.bump()?;
         self.balanced(&[opener], true)?;
