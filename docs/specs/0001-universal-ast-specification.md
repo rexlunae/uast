@@ -319,11 +319,17 @@ minor version MAY promote frequent operator groups to named types
 The operator roles are a closed vocabulary inside the otherwise free
 `role` tag:
 
-| `role` | Operands | Operators |
+| `role` | Operands expected | Operators |
 |---|---|---|
 | `binop:OP` | 2 | `+` `-` `*` `/` `//` `%` `**` `@` `<<` `>>` `&` `\|` `^` `and` `or` `==` `!=` `<` `<=` `>` `>=` `in` `not in` `is` `is not` |
 | `unop:OP` | 1 | `-` `+` `~` `not` |
 | `paren` | 1 | a parenthesized expression |
+
+The operand counts say what an operator group means and what a consumer
+such as `uast-rustgen` requires when it lowers one; they are not a
+production rule. `Group` keeps the arity of the generic table above, so
+tree validation does not check them, and a consumer that relies on a count
+checks it and reports a malformed group itself.
 
 A reader also accepts `binop:&&`, `binop:\|\|` and `unop:!` for `and`, `or`
 and `not`, and `parenthesized` or `parenthesized_expression` (a grammar's
