@@ -1,8 +1,10 @@
 use uast_core::{
-    DependencyAnalysis, DependencyRelation, LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos,
+    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, LanguageError,
+    LanguageTag, Lexeme, SyntacticWord, UPos, UniversalRelation,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::company_part::CompanyPart;
 use crate::{
     Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
     RealizationAssumption, Realizer, Translator,
@@ -225,16 +227,13 @@ impl SentenceAnalysis {
         let target_tag = target.language.clone();
         let mut target_profile = target.profile.clone();
         if source_language.as_str() == "ja"
-            && target_profile
-                .inflects
-                .iter()
-                .any(|feature| feature.as_str() == "Number")
+            && target_profile.inflects.contains(&FeatureName::NUMBER)
             && self.analysis.words.iter().any(|word| {
-                word.relation.relation == uast_core::UniversalRelation::Nummod
-                    && !word.features.iter().any(|feature| {
-                        feature.name.as_str() == "NumType"
-                            && feature.values.iter().any(|value| value.as_str() == "Ord")
-                    })
+                word.relation.relation == UniversalRelation::Nummod
+                    && !word
+                        .features
+                        .iter()
+                        .any(|feature| feature.has(&FeatureName::NUM_TYPE, &FeatureValue::ORD))
             })
         {
             return Err(LanguageError::new(
@@ -243,29 +242,28 @@ impl SentenceAnalysis {
         }
         let mut assumed_predicate = None;
         for (index, word) in self.analysis.words.iter().enumerate() {
-            if word.relation.relation == uast_core::UniversalRelation::Cop
+            if word.relation.relation == UniversalRelation::Cop
                 && let Some(predicate) = word.head
                 && !self.analysis.words.iter().any(|dependent| {
                     dependent.head == Some(predicate)
                         && matches!(
                             dependent.relation.relation,
-                            uast_core::UniversalRelation::Nsubj
-                                | uast_core::UniversalRelation::Csubj
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
                         )
                 })
                 && !target_profile.null_subject.allows(&word.features)
             {
                 let ordinal = self.analysis.words.iter().any(|dependent| {
                     dependent.head == Some(predicate)
-                        && dependent.relation.relation == uast_core::UniversalRelation::Nummod
-                        && dependent.features.iter().any(|feature| {
-                            feature.name.as_str() == "NumType"
-                                && feature.values.iter().any(|value| value.as_str() == "Ord")
-                        })
+                        && dependent.relation.relation == UniversalRelation::Nummod
+                        && dependent
+                            .features
+                            .iter()
+                            .any(|feature| feature.has(&FeatureName::NUM_TYPE, &FeatureValue::ORD))
                 });
                 let has_determiner = self.analysis.words.iter().any(|dependent| {
                     dependent.head == Some(predicate)
-                        && dependent.relation.relation == uast_core::UniversalRelation::Det
+                        && dependent.relation.relation == UniversalRelation::Det
                 });
                 if assume_it
                     && source_language.as_str() == "ja"
@@ -275,10 +273,10 @@ impl SentenceAnalysis {
                     && ordinal
                     && !has_determiner
                     && !word.features.iter().any(|feature| {
-                        (feature.name.as_str() == "Person"
-                            && !feature.values.iter().any(|value| value.as_str() == "3"))
-                            || (feature.name.as_str() == "Number"
-                                && !feature.values.iter().any(|value| value.as_str() == "Sing"))
+                        (feature.name == FeatureName::PERSON
+                            && !feature.values.contains(&FeatureValue::THIRD))
+                            || (feature.name == FeatureName::NUMBER
+                                && !feature.values.contains(&FeatureValue::SING))
                     })
                     && assumed_predicate.is_none()
                 {
@@ -291,7 +289,7 @@ impl SentenceAnalysis {
             }
         }
         if assumed_predicate.is_some() {
-            use uast_core::{Rule, UniversalRelation};
+            use uast_core::Rule;
             let rules = [
                 Rule::before(UniversalRelation::Nsubj, 0),
                 Rule::before(UniversalRelation::Cop, 1),
@@ -339,10 +337,10 @@ impl SentenceAnalysis {
                 .say(
                     &source_tag,
                     &target_tag,
-                    "limited_liability_company",
+                    CompanyPart::LegalForm.lemma(),
                     &legal_form,
                 )
-                .say(&source_tag, &target_tag, "company_name", &name);
+                .say(&source_tag, &target_tag, CompanyPart::Name.lemma(), &name);
         }
         let mut translated = translator
             .with_lexicon(&target_catalog)
@@ -360,10 +358,11 @@ impl SentenceAnalysis {
             // absent from the target. Restore the former so the realizer can
             // distinguish a missing form from syncretism or target agreement.
             let source = &self.analysis.words[*origin];
-            if let Some(ordinal) = source.features.iter().find(|feature| {
-                feature.name.as_str() == "NumType"
-                    && feature.values.iter().any(|value| value.as_str() == "Ord")
-            }) {
+            if let Some(ordinal) = source
+                .features
+                .iter()
+                .find(|feature| feature.has(&FeatureName::NUM_TYPE, &FeatureValue::ORD))
+            {
                 let has_form = word.lemma.as_ref().is_some_and(|lemma| {
                     target_catalog.lexicon.iter().any(|entry| {
                         entry.language == target_tag
@@ -386,7 +385,7 @@ impl SentenceAnalysis {
             for feature in &source.features {
                 // Nominal gender belongs to the target noun and its agreement,
                 // not to the referent: masculine дом becomes feminine casa.
-                let nominal_gender = feature.name.as_str() == "Gender"
+                let nominal_gender = feature.name == FeatureName::GENDER
                     && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
                 if target_profile.inflects.contains(&feature.name)
                     && !nominal_gender
@@ -405,31 +404,39 @@ impl SentenceAnalysis {
                 .ok_or_else(|| LanguageError::new("the target predicate was lost in transfer"))?;
             for word in &mut translated.analysis.words {
                 if word.head == Some(predicate)
-                    && word.relation.relation == uast_core::UniversalRelation::Cop
+                    && word.relation.relation == UniversalRelation::Cop
                     && !word
                         .features
                         .iter()
-                        .any(|feature| feature.name.as_str() == "Person")
+                        .any(|feature| feature.name == FeatureName::PERSON)
                 {
                     word.features
-                        .push("Person=3".parse().expect("a UD feature"));
+                        .push(Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
                 }
             }
             for (lemma, upos, relation, features) in [
-                ("it", UPos::Pron, "nsubj", &["Number=Sing", "Person=3"][..]),
-                ("the", UPos::Det, "det", &[][..]),
+                (
+                    "it",
+                    UPos::Pron,
+                    UniversalRelation::Nsubj,
+                    vec![
+                        Feature::new(FeatureName::NUMBER, FeatureValue::SING),
+                        Feature::new(FeatureName::PERSON, FeatureValue::THIRD),
+                    ],
+                ),
+                ("the", UPos::Det, UniversalRelation::Det, Vec::new()),
             ] {
                 translated.analysis.words.push(SyntacticWord {
                     form: lemma.into(),
                     lemma: Some(lemma.into()),
                     upos,
                     xpos: None,
-                    features: features
-                        .iter()
-                        .map(|feature| feature.parse().expect("a UD feature"))
-                        .collect(),
+                    features,
                     head: Some(predicate),
-                    relation: relation.parse().expect("a relation"),
+                    relation: DependencyRelation {
+                        relation,
+                        subtype: None,
+                    },
                     span: None,
                     misc: None,
                     morphemes: Vec::new(),
@@ -536,7 +543,10 @@ fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnaly
             xpos: None,
             features: matched.features,
             head: None,
-            relation: "root".parse::<DependencyRelation>().ok()?,
+            relation: DependencyRelation {
+                relation: UniversalRelation::Root,
+                subtype: None,
+            },
             span: None,
             misc: None,
             morphemes: Vec::new(),
@@ -556,24 +566,30 @@ fn company_analysis<'a>(
         words: vec![
             SyntacticWord {
                 form: "Общество с ограниченной ответственностью".to_string(),
-                lemma: Some("limited_liability_company".to_string()),
+                lemma: Some(CompanyPart::LegalForm.lemma().to_string()),
                 upos: UPos::Noun,
                 xpos: None,
                 features: Vec::new(),
                 head: None,
-                relation: "root".parse::<DependencyRelation>().ok()?,
+                relation: DependencyRelation {
+                    relation: UniversalRelation::Root,
+                    subtype: None,
+                },
                 span: None,
                 misc: None,
                 morphemes: Vec::new(),
             },
             SyntacticWord {
                 form: name.to_string(),
-                lemma: Some("company_name".to_string()),
+                lemma: Some(CompanyPart::Name.lemma().to_string()),
                 upos: UPos::Propn,
                 xpos: None,
                 features: Vec::new(),
                 head: Some(0),
-                relation: "appos".parse::<DependencyRelation>().ok()?,
+                relation: DependencyRelation {
+                    relation: UniversalRelation::Appos,
+                    subtype: None,
+                },
                 span: None,
                 misc: None,
                 morphemes: Vec::new(),
@@ -608,8 +624,8 @@ fn company_terms(analysis: &DependencyAnalysis, into: &LanguageTag) -> Option<(S
     let [company, name] = analysis.words.as_slice() else {
         return None;
     };
-    if company.lemma.as_deref() != Some("limited_liability_company")
-        || name.lemma.as_deref() != Some("company_name")
+    if CompanyPart::of(company) != Some(CompanyPart::LegalForm)
+        || CompanyPart::of(name) != Some(CompanyPart::Name)
     {
         return None;
     }

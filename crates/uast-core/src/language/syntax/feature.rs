@@ -16,6 +16,20 @@ pub struct Feature {
 }
 
 impl Feature {
+    /// A feature with one value: `Feature::new(FeatureName::CASE, nominative)`.
+    pub fn new(name: FeatureName, value: FeatureValue) -> Self {
+        Self {
+            name,
+            values: vec![value],
+        }
+    }
+
+    /// Whether this is feature `name` and `value` is among its values:
+    /// `PronType=Int,Rel` is `PronType` `Rel`.
+    pub fn has(&self, name: &FeatureName, value: &FeatureValue) -> bool {
+        self.name == *name && self.values.contains(value)
+    }
+
     /// Narrows two readings to their shared values in the same category.
     pub fn intersection(&self, other: &Self) -> Option<Self> {
         if self.name != other.name {
@@ -78,7 +92,17 @@ impl fmt::Display for Feature {
 
 #[cfg(test)]
 mod tests {
-    use super::Feature;
+    use super::{Feature, FeatureName, FeatureValue};
+
+    #[test]
+    fn a_typed_feature_reads_and_prints_as_its_spelling() {
+        let third = Feature::new(FeatureName::PERSON, FeatureValue::THIRD);
+        assert_eq!(third, "Person=3".parse().unwrap());
+        assert_eq!(third.to_string(), "Person=3");
+        let relative: Feature = "PronType=Int,Rel".parse().unwrap();
+        assert!(relative.has(&FeatureName::PRON_TYPE, &FeatureValue::REL));
+        assert!(!relative.has(&FeatureName::NUM_TYPE, &FeatureValue::REL));
+    }
 
     #[test]
     fn contextual_intersection_differs_from_form_coverage() {
