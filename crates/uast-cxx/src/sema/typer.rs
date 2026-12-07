@@ -1758,20 +1758,52 @@ impl Typer<'_> {
         if let Some(op) = AssignOperator::from_token(self.ev.text(0)) {
             self.ev.pos += 1;
             let right = self.assignment()?;
-            return Ok(self.assigned(op, left, right));
+            return self.assigned(op, left, right);
         }
         Ok(left)
     }
 
-    /// The type of `left op right` for an assignment: the class's
-    /// operator's, else the object assigned to.
-    fn assigned(&mut self, op: AssignOperator, left: Typed, right: Typed) -> Typed {
-        if self.sema().record_of(left.0).is_some()
-            && let Ok(v) = self.member_operator(op.function_name(), left, &[right])
-        {
-            return v;
+    /// The type of `left op right` for an assignment. With an operand of
+    /// class or enumeration type, the overloaded operator a call picks:
+    /// for `=` only a member of the left operand's class, for a compound
+    /// assignment members and non-members alike. Otherwise the built-in
+    /// operator's, the object assigned to; an error when no built-in one
+    /// takes the operands, as a class with no operator and nothing to
+    /// convert to gives none.
+    fn assigned(&mut self, op: AssignOperator, left: Typed, right: Typed) -> Result<Typed> {
+        let s = self.sema();
+        let lc = s.canonical(left.0);
+        let lu = s.unqualified(lc);
+        let rc = s.canonical(right.0);
+        let ru = s.unqualified(rc);
+        let class = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
+        if class(s, lu) || class(s, ru) {
+            let found = if op == AssignOperator::Assign {
+                match s.record_of(lu) {
+                    Some(_) => self.member_operator(op.function_name(), left, &[right]),
+                    None => Err(EvalError::Unknown),
+                }
+            } else {
+                self.overloaded(op.function_name(), &[left, right])
+            };
+            if let Ok(v) = found {
+                return Ok(v);
+            }
+            // A class's `=` it does not declare is the implicit one,
+            // giving the object assigned to. Otherwise, no operator a
+            // class gives and nothing it converts to that a built-in one
+            // takes.
+            let s = self.sema();
+            let implicit = op == AssignOperator::Assign && s.record_of(lu).is_some();
+            // An enumeration is not arithmetic, so no built-in compound
+            // assignment takes one on the left.
+            let enumeration = op != AssignOperator::Assign && matches!(s.ty(lu), Type::Enum(_));
+            if enumeration || !implicit && (s.converts_to_nothing(lu) || s.converts_to_nothing(ru))
+            {
+                return Err(EvalError::Unknown);
+            }
         }
-        (left.0, Category::LValue)
+        Ok((left.0, Category::LValue))
     }
 
     fn conditional(&mut self) -> Result<Typed> {
@@ -3059,7 +3091,7 @@ impl Typer<'_> {
         match op {
             FoldOperator::Comma => Ok(b),
             FoldOperator::Binary(op) => self.apply(op, a, b),
-            FoldOperator::Assign(op) => Ok(self.assigned(op, a, b)),
+            FoldOperator::Assign(op) => self.assigned(op, a, b),
         }
     }
 }

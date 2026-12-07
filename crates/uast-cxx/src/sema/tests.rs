@@ -309,6 +309,60 @@ fn decltype_gives_an_expression_its_type() {
 }
 
 #[test]
+fn an_assignment_fold_takes_a_free_operators_type() {
+    let mut s = sema(
+        "struct Delta {};
+         struct Mine { int v; Mine& operator+=(int); };
+         int& r();
+         Mine& m();
+         char operator+=(int&, Delta);
+         template <class... T> struct Fold {
+           using free = decltype((r() += ... += T()));
+           using member = decltype((m() += ... += T()));
+         };
+         struct S { Fold<Delta>::free a; Fold<int>::member b; Fold<int>::free c; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=24 align=8 a@0:char b@64:Mine & c@128:int &"
+    );
+}
+
+#[test]
+fn an_assignment_fold_with_no_operator_fails_a_requirement() {
+    let mut s = sema(
+        "int& r();
+         struct NoAdd {};
+         struct Delta {};
+         struct Converts { operator int() const; };
+         enum E { e0 };
+         E& en();
+         char operator+=(int&, Delta);
+         template <class... T> concept CanAdd = requires { (r() += ... += T()); };
+         template <class... T> concept EnumAdd = requires { (en() += ... += T()); };
+         template <class T> concept Assigns = requires { r() += T(); };
+         struct S {
+           char a[CanAdd<NoAdd> ? 2 : 1];
+           char b[CanAdd<Delta> ? 2 : 1];
+           char c[CanAdd<Converts> ? 2 : 1];
+           char d[CanAdd<int> ? 2 : 1];
+           char e[EnumAdd<int> ? 2 : 1];
+           char f[Assigns<NoAdd> ? 2 : 1];
+           char g[Assigns<Converts> ? 2 : 1];
+         };
+         template <class T> struct Pick { using type = long; };
+         template <class T> requires CanAdd<T> struct Pick<T> { using type = short; };
+         struct P { Pick<NoAdd>::type a; Pick<int>::type b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=11 align=1 a@0:char[1] b@8:char[2] c@24:char[2] d@40:char[2] \
+         e@56:char[1] f@64:char[1] g@72:char[2]"
+    );
+    assert_eq!(describe(&mut s, "P"), "size=16 align=8 a@0:long b@64:short");
+}
+
+#[test]
 fn a_fold_and_a_deduplicated_pack_flatten_a_union() {
     let mut s = sema(
         "template <class T, class U> inline constexpr bool is_same_v = __is_same(T, U);
