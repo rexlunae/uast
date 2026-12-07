@@ -455,7 +455,7 @@ mod tests {
         let root = tree.node(tree.root());
         assert_eq!(root.node_type, NodeType::ROOT);
         // A container names no language; `Root.language` defaults to `und`.
-        assert_eq!(root.attribute("language"), None);
+        assert_eq!(root.attribute(uast_core::AttributeKey::Language), None);
 
         // The root says `und`, because a container has no language, so the
         // dialect has to come from the body: a client asking the tree what it is

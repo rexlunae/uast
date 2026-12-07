@@ -7,7 +7,7 @@ use crate::tcp_field::TcpField;
 use crate::transport::Tcp;
 use crate::{Dissector, PortNumber};
 use std::net::IpAddr;
-use uast_core::{AttributeValue, Grammar, GrammarName, NodeId, Tree, WireNode};
+use uast_core::{AttributeKey, AttributeValue, Grammar, GrammarName, NodeId, Tree, WireNode};
 
 /// Every TCP segment the capture's packets hold, in capture order, with the
 /// addresses of the innermost IP packet that carries it.
@@ -80,7 +80,7 @@ fn kind(tree: &Tree, id: NodeId) -> Option<WireNode> {
 fn grammar(tree: &Tree, id: NodeId) -> Option<GrammarName> {
     let language = tree
         .node(id)
-        .attribute("language")
+        .attribute(AttributeKey::Language)
         .and_then(AttributeValue::as_text)?;
     language
         .strip_prefix("code:")?

@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType, Span,
-    Tree, TreeBuilder, Uast,
+    AssemblySyntax, AttributeKey, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId,
+    NodeType, Span, Tree, TreeBuilder, Uast,
 };
 
 use crate::piece::Piece;
@@ -197,7 +197,7 @@ impl AssemblyReader {
             .and_then(|order| self.isa.stated_byte_order(order))
         {
             attributes.push((
-                Tree::BYTE_ORDER.to_string(),
+                AttributeKey::ByteOrder.to_string(),
                 AttributeValue::Text(order.name().to_string()),
             ));
         }
@@ -221,7 +221,7 @@ impl AssemblyReader {
                 end: source.len() as u64,
             },
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:machine".to_string()),
             )],
             &[program],

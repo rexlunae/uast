@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use uast_asm::AssemblyReader;
 use uast_core::{
-    AssemblySyntax, AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, Tree,
-    TreeBuilder, Uast,
+    AssemblySyntax, AttributeKey, AttributeValue, InstructionSet, MachineNode, NodeId, NodeType,
+    Span, Tree, TreeBuilder, Uast,
 };
 
 use crate::MachineCodeError;
@@ -83,7 +83,7 @@ impl DxbcReader {
     pub fn read(&self, bytes: &[u8]) -> Result<Tree, MachineCodeError> {
         let mut builder = TreeBuilder::new();
         let program = self.program_into(&mut builder, bytes, 0)?;
-        let language = vec![("language".to_string(), text("code:machine"))];
+        let language = vec![(AttributeKey::Language.into(), text("code:machine"))];
         let root = builder.push(
             NodeType::ROOT,
             span(0, bytes.len(), 0),
@@ -162,7 +162,7 @@ impl DxbcReader {
         }
 
         let mut attributes = vec![
-            ("language".to_string(), text("code:machine")),
+            (AttributeKey::Language.into(), text("code:machine")),
             ("isa".to_string(), text(isa.as_str())),
         ];
         if !dxil {

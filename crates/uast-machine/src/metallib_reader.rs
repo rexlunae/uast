@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, MachineNode, NodeId, NodeType, Span, Tree, TreeBuilder, Uast};
+use uast_core::{
+    AttributeKey, AttributeValue, MachineNode, NodeId, NodeType, Span, Tree, TreeBuilder, Uast,
+};
 
 use crate::MachineCodeError;
 use crate::bitcode_walk::BitcodeWalk;
@@ -81,7 +83,7 @@ impl MetallibReader {
     pub fn read(&self, bytes: &[u8]) -> Result<Tree, MachineCodeError> {
         let mut builder = TreeBuilder::new();
         let program = self.program_into(&mut builder, bytes, 0)?;
-        let language = vec![("language".to_string(), text("code:machine"))];
+        let language = vec![(AttributeKey::Language.into(), text("code:machine"))];
         let root = builder.push(
             NodeType::ROOT,
             span(0, bytes.len(), 0),
@@ -195,7 +197,7 @@ impl MetallibReader {
         }
 
         let attributes = vec![
-            ("language".to_string(), text("code:machine")),
+            (AttributeKey::Language.into(), text("code:machine")),
             ("isa".to_string(), text("air")),
         ];
         Ok(builder.push(

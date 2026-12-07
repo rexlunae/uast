@@ -2,8 +2,8 @@ use crate::unit_parts::UnitParts;
 use crate::{Demux, Dissector, Endpoints, NetError, Next, PayloadReason, PortNumber, Transport};
 use std::collections::HashMap;
 use uast_core::{
-    AttributeValue, ByteOrder, Grammar, GrammarName, NodeId, NodeType, Protocol, Span, Tree,
-    TreeBuilder, WireNode,
+    AttributeKey, AttributeValue, ByteOrder, Grammar, GrammarName, NodeId, NodeType, Protocol,
+    Span, Tree, TreeBuilder, WireNode,
 };
 
 /// The readers this table knows, and the driver that nests their units.
@@ -249,7 +249,7 @@ impl DissectorTable {
         attributes.push(language(protocol));
         if let Some(order) = declared {
             attributes.push((
-                "byte_order".to_string(),
+                AttributeKey::ByteOrder.into(),
                 AttributeValue::Text(order.name().to_string()),
             ));
         }
@@ -382,7 +382,7 @@ fn fixed_order(protocol: &Grammar) -> Option<ByteOrder> {
 
 fn language(protocol: &Grammar) -> (String, AttributeValue) {
     (
-        "language".to_string(),
+        AttributeKey::Language.into(),
         AttributeValue::Text(format!("code:{protocol}")),
     )
 }
@@ -434,7 +434,7 @@ fn ordered_payload(
     }
     if let Some(order) = order {
         attributes.push((
-            "byte_order".to_string(),
+            AttributeKey::ByteOrder.into(),
             AttributeValue::Text(order.name().to_string()),
         ));
     }

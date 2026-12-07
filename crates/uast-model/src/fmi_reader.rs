@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use uast_core::{
-    AttributeValue, BaseDimension, Causality, Decimal, Dimension, Initial, ModelNode, NodeId,
-    NodeType, Unit, Variability,
+    AttributeKey, AttributeName, AttributeValue, BaseDimension, Causality, Decimal, Dimension,
+    Initial, ModelNode, NodeId, NodeType, Unit, Variability,
 };
 use uast_xml::{XmlDocument, XmlParser};
 
@@ -15,8 +15,11 @@ use crate::{
 
 type Attributes = Vec<(String, AttributeValue)>;
 
-fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.into()))
+fn text(key: impl AttributeName, value: impl Into<String>) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.into()),
+    )
 }
 
 fn flag(key: &str, value: bool) -> (String, AttributeValue) {
@@ -590,7 +593,7 @@ impl<'a> Reader<'a> {
         }
         let node = self.xml.tree().node(id);
         if node.node_type == NodeType::ROOT {
-            let language = text("language", self.version.language());
+            let language = text(AttributeKey::Language, self.version.language());
             return Ok(builder.push(NodeType::ROOT, node.span, vec![language], &copied)?);
         }
         let (node_type, mut attributes) = match self.retype.remove(&id) {

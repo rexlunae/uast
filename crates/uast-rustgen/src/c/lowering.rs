@@ -1,5 +1,6 @@
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use uast_core::AttributeKey;
 
 pub(crate) struct Lowering<'f, 'u> {
     pub(crate) file: &'f SourceFile<'f>,
@@ -63,7 +64,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         self.file
             .tree
             .node(n)
-            .attribute("syntax_kind")
+            .attribute(AttributeKey::SyntaxKind)
             .and_then(AttributeValue::as_text)
             .unwrap_or("")
     }
@@ -83,7 +84,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .iter()
             .copied()
             .filter(|&c| {
-                tree.node(c).attribute("syntax_named") == Some(&AttributeValue::Flag(true))
+                tree.node(c).attribute(AttributeKey::SyntaxNamed)
+                    == Some(&AttributeValue::Flag(true))
                     && self.kind(c) != "comment"
             })
             .collect()
@@ -95,14 +97,14 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .children
             .iter()
             .copied()
-            .filter(|&c| tree.node(c).attribute("syntax_kind").is_some())
+            .filter(|&c| tree.node(c).attribute(AttributeKey::SyntaxKind).is_some())
             .collect()
     }
     pub(crate) fn field(&self, n: NodeId, field: &str) -> Option<NodeId> {
         let tree = self.file.tree;
         tree.node(n).children.iter().copied().find(|&c| {
             tree.node(c)
-                .attribute("syntax_field")
+                .attribute(AttributeKey::SyntaxField)
                 .and_then(AttributeValue::as_text)
                 == Some(field)
         })
@@ -322,7 +324,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 .file
                 .tree
                 .node(node)
-                .attribute("syntax_kind")
+                .attribute(AttributeKey::SyntaxKind)
                 .and_then(AttributeValue::as_text);
             let literal = kind.is_some_and(|k| {
                 matches!(
@@ -444,7 +446,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 .file
                 .tree
                 .node(declarator)
-                .attribute("syntax_field")
+                .attribute(AttributeKey::SyntaxField)
                 .and_then(AttributeValue::as_text)
                 != Some("declarator")
             {
@@ -494,7 +496,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 self.file
                     .tree
                     .node(c)
-                    .attribute("syntax_field")
+                    .attribute(AttributeKey::SyntaxField)
                     .and_then(AttributeValue::as_text)
                     == Some("declarator")
             })
@@ -1309,7 +1311,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 .file
                 .tree
                 .node(d)
-                .attribute("syntax_field")
+                .attribute(AttributeKey::SyntaxField)
                 .and_then(AttributeValue::as_text)
                 != Some("declarator")
             {

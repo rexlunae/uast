@@ -19,13 +19,13 @@ impl Crate {
                 FileContent::Text(contents) => builder.push_leaf(
                     NodeType::GROUP,
                     Span::EMPTY,
-                    vec![("text".into(), text(contents))],
+                    vec![AttributeKey::Text.text(contents)],
                 )?,
             };
             files.push(builder.push(
                 NodeType::GROUP,
                 Span::EMPTY,
-                vec![("kind".into(), text("file")), ("path".into(), text(path))],
+                vec![AttributeKey::Kind.text("file"), ("path".into(), text(path))],
                 &[body],
             )?);
         }
@@ -33,8 +33,8 @@ impl Crate {
             NodeType::MODULE,
             Span::EMPTY,
             vec![
-                ("kind".into(), text("crate")),
-                ("name".into(), text(&self.name)),
+                AttributeKey::Kind.text("crate"),
+                AttributeKey::Name.text(&self.name),
             ],
             &files,
         )?;

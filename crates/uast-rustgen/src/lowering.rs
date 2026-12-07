@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use uast_core::{
-    AttributeValue, BinaryOperator, GroupRole, LiteralKind, LoopKind, Node, NodeId, NodeType,
-    ParameterKind, Span, Tree, UnaryOperator,
+    AttributeKey, AttributeValue, BinaryOperator, GroupRole, LiteralKind, LoopKind, Node, NodeId,
+    NodeType, ParameterKind, Span, Tree, UnaryOperator,
 };
 use uast_semantic::{
     BinaryOp, Expression, ExpressionKind, Function, Literal, Parameter, Program, Statement,
@@ -56,7 +56,7 @@ impl<'a> Lowering<'a> {
         let items = self.structural(body);
         for &item in &items {
             if self.node(item).node_type == NodeType::FUNCTION_DEF {
-                let name = self.identifier(item, "name")?;
+                let name = self.identifier(item, AttributeKey::Name)?;
                 if !self.functions.insert(name.clone()) {
                     return Err(
                         self.unsupported(item, format!("function {name:?} is defined twice"))
@@ -81,11 +81,11 @@ impl<'a> Lowering<'a> {
     }
 
     fn function(&mut self, id: NodeId) -> Result<(Function, SignatureHints), Error> {
-        let name = self.identifier(id, "name")?;
-        if self.flag(id, "async") {
+        let name = self.identifier(id, AttributeKey::Name)?;
+        if self.flag(id, AttributeKey::Async) {
             return Err(self.unsupported(id, format!("async function {name:?} is not supported")));
         }
-        let returns = self.type_hint(id, "returns")?;
+        let returns = self.type_hint(id, AttributeKey::Returns)?;
         let mut parameters = Vec::new();
         let mut parameter_hints = Vec::new();
         let mut body = None;
@@ -96,9 +96,9 @@ impl<'a> Lowering<'a> {
                 return Err(self.unsupported(child, "a FunctionDef must end with its Block"));
             }
             if child_type == NodeType::PARAMETER {
-                let parameter = self.identifier(child, "name")?;
+                let parameter = self.identifier(child, AttributeKey::Name)?;
                 // A parameter with no kind is positional.
-                if let Some(kind) = self.text(child, "kind")
+                if let Some(kind) = self.text(child, AttributeKey::Kind)
                     && ParameterKind::parse(kind) != Some(ParameterKind::Positional)
                 {
                     return Err(self.unsupported(
@@ -106,7 +106,7 @@ impl<'a> Lowering<'a> {
                         format!("{kind} parameter {parameter:?} is not supported"),
                     ));
                 }
-                if self.node(child).attribute("default").is_some() {
+                if self.node(child).attribute(AttributeKey::Default).is_some() {
                     return Err(self.unsupported(
                         child,
                         format!("default value of parameter {parameter:?} is not supported"),
@@ -117,7 +117,7 @@ impl<'a> Lowering<'a> {
                         self.unsupported(child, format!("duplicate parameter {parameter:?}"))
                     );
                 }
-                parameter_hints.push(self.type_hint(child, "type")?);
+                parameter_hints.push(self.type_hint(child, AttributeKey::Type)?);
                 parameters.push(Parameter::new(
                     parameter,
                     ValueType::Unit,
@@ -194,7 +194,7 @@ impl<'a> Lowering<'a> {
                         ),
                     ));
                 }
-                let name = self.identifier(target, "identifier")?;
+                let name = self.identifier(target, AttributeKey::Identifier)?;
                 let value = match &first {
                     None => value.clone(),
                     Some(previous) => {
@@ -247,7 +247,7 @@ impl<'a> Lowering<'a> {
                 else_body,
             }])
         } else if node_type == NodeType::LOOP {
-            match (self.node(id).loop_kind(), self.text(id, "kind")) {
+            match (self.node(id).loop_kind(), self.text(id, AttributeKey::Kind)) {
                 (Some(LoopKind::While), _) => {}
                 (Some(LoopKind::For), Some(kind)) | (None, Some(kind)) => {
                     return Err(self.unsupported(
@@ -315,7 +315,7 @@ impl<'a> Lowering<'a> {
             return Ok(None);
         };
         if self.node(callee).node_type != NodeType::NAME
-            || self.text(callee, "identifier") != Some("print")
+            || self.text(callee, AttributeKey::Identifier) != Some("print")
         {
             return Ok(None);
         }
@@ -331,7 +331,7 @@ impl<'a> Lowering<'a> {
         if self.node(id).node_type != NodeType::ARGUMENT {
             return Err(self.unexpected(id, "where a call Argument was expected"));
         }
-        if let Some(keyword) = self.text(id, "keyword") {
+        if let Some(keyword) = self.text(id, AttributeKey::Keyword) {
             return Err(
                 self.unsupported(id, format!("keyword argument {keyword:?} is not supported"))
             );
@@ -343,7 +343,7 @@ impl<'a> Lowering<'a> {
         let node = self.node(id);
         let span = node.span;
         let kind = if node.node_type == NodeType::NAME {
-            ExpressionKind::Name(self.identifier(id, "identifier")?)
+            ExpressionKind::Name(self.identifier(id, AttributeKey::Identifier)?)
         } else if node.node_type == NodeType::LITERAL {
             ExpressionKind::Literal(self.literal(id)?)
         } else if node.node_type == NodeType::CALL {
@@ -354,7 +354,7 @@ impl<'a> Lowering<'a> {
             if self.node(callee).node_type != NodeType::NAME {
                 return Err(self.unsupported(callee, "only calls to named functions are supported"));
             }
-            let function = self.identifier(callee, "identifier")?;
+            let function = self.identifier(callee, AttributeKey::Identifier)?;
             if function == "print" && !self.functions.contains("print") {
                 return Err(self.unsupported(id, "print returns no value; call it as a statement"));
             }
@@ -378,7 +378,7 @@ impl<'a> Lowering<'a> {
     /// a parenthesized expression.
     fn group(&self, id: NodeId) -> Result<Expression, Error> {
         // The role as written, for messages.
-        let role = self.text(id, "role").unwrap_or("");
+        let role = self.text(id, AttributeKey::Role).unwrap_or("");
         let parts = self.structural(id);
         match GroupRole::parse(role) {
             GroupRole::Paren => match parts.as_slice() {
@@ -460,7 +460,7 @@ impl<'a> Lowering<'a> {
 
     fn literal(&self, id: NodeId) -> Result<Literal, Error> {
         let spelling = self
-            .text(id, "kind")
+            .text(id, AttributeKey::Kind)
             .ok_or_else(|| self.unsupported(id, "a Literal needs a kind attribute"))?;
         let kind = self.node(id).literal_kind();
         if kind == Some(LiteralKind::None) {
@@ -481,7 +481,7 @@ impl<'a> Lowering<'a> {
     /// without source text, such as UAST notation, carry it there), else its
     /// token children's text, else the source text of its own span.
     fn literal_text(&self, id: NodeId) -> Result<String, Error> {
-        if let Some(text) = self.text(id, "text") {
+        if let Some(text) = self.text(id, AttributeKey::Text) {
             return Ok(text.to_string());
         }
         let node = self.node(id);
@@ -515,7 +515,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// An identifier attribute, checked to be spellable in Rust.
-    fn identifier(&self, id: NodeId, key: &str) -> Result<String, Error> {
+    fn identifier(&self, id: NodeId, key: AttributeKey) -> Result<String, Error> {
         let name = self.text(id, key).ok_or_else(|| {
             self.unsupported(
                 id,
@@ -536,7 +536,7 @@ impl<'a> Lowering<'a> {
         Ok(name.to_string())
     }
 
-    fn type_hint(&self, id: NodeId, key: &str) -> Result<Option<ValueType>, Error> {
+    fn type_hint(&self, id: NodeId, key: AttributeKey) -> Result<Option<ValueType>, Error> {
         match self.node(id).attribute(key) {
             None => Ok(None),
             Some(AttributeValue::Text(spelling)) => SignatureHints::parse_type(spelling)
@@ -570,14 +570,14 @@ impl<'a> Lowering<'a> {
             .collect()
     }
 
-    fn text(&self, id: NodeId, key: &str) -> Option<&'a str> {
+    fn text(&self, id: NodeId, key: AttributeKey) -> Option<&'a str> {
         self.tree
             .node(id)
             .attribute(key)
             .and_then(AttributeValue::as_text)
     }
 
-    fn flag(&self, id: NodeId, key: &str) -> bool {
+    fn flag(&self, id: NodeId, key: AttributeKey) -> bool {
         matches!(
             self.node(id).attribute(key),
             Some(AttributeValue::Flag(true))
@@ -591,7 +591,7 @@ impl<'a> Lowering<'a> {
     fn type_name(&self, id: NodeId) -> String {
         let node_type = self.node(id).node_type;
         match node_type.name() {
-            Some(name) if node_type == NodeType::GROUP => match self.text(id, "role") {
+            Some(name) if node_type == NodeType::GROUP => match self.text(id, AttributeKey::Role) {
                 Some(role) => format!("{name}(role={role:?})"),
                 None => name.to_string(),
             },

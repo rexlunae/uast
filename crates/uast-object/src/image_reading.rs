@@ -8,8 +8,8 @@ use object::{
     SymbolIndex, SymbolKind,
 };
 use uast_core::{
-    AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, ObjectNode, Span, Tree,
-    TreeBuilder,
+    AttributeKey, AttributeName, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId,
+    ObjectNode, Span, TreeBuilder,
 };
 use uast_machine::{MachineCodeError, MachineReader};
 
@@ -131,7 +131,10 @@ pub(crate) fn image_into(
 
     let mut attributes = Attributes::new();
     if state_language {
-        attributes.push(text("language", &format!("code:{}", header.format)));
+        attributes.push(text(
+            AttributeKey::Language,
+            &format!("code:{}", header.format),
+        ));
     }
     attributes.push(text("kind", object_kind(file.kind())));
     if let Some(isa) = header.isa {
@@ -159,7 +162,7 @@ pub(crate) fn image_into(
     attributes.push(integer("bits", u64::from(header.bits)));
     // An object file's header and tables are read in its byte order, so the image
     // always states it.
-    attributes.push(text(Tree::BYTE_ORDER, header.order.name()));
+    attributes.push(text(AttributeKey::ByteOrder, header.order.name()));
     if file.kind() == ObjectKind::Executable || file.kind() == ObjectKind::Dynamic {
         attributes.push(integer("entry", file.entry()));
     }
@@ -523,8 +526,11 @@ fn within(base: usize, length: usize, offset: u64, size: u64) -> Span {
     }
 }
 
-fn text(key: &str, value: &str) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.to_string()))
+fn text(key: impl AttributeName, value: &str) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.to_string()),
+    )
 }
 
 /// An address or size, as the 64 bits of an `Integer` in two's complement.

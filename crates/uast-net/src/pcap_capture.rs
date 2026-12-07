@@ -2,7 +2,9 @@ use crate::{
     Demux, DissectorTable, LinkType, NetError, Next, PayloadReason, PcapRecord, TimeResolution,
     UnitWriter, dissector_table::payload,
 };
-use uast_core::{AttributeValue, ByteOrder, NodeType, Span, Tree, TreeBuilder, WireNode};
+use uast_core::{
+    AttributeKey, AttributeValue, ByteOrder, NodeType, Span, Tree, TreeBuilder, WireNode,
+};
 
 /// A pcap capture file: a 24-byte header, then each packet behind a 16-byte
 /// record header.
@@ -181,7 +183,7 @@ impl PcapCapture {
         }
 
         let language = (
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text("code:pcap".to_string()),
         );
         let capture = builder.push(
@@ -190,7 +192,7 @@ impl PcapCapture {
             vec![
                 language.clone(),
                 (
-                    "byte_order".to_string(),
+                    AttributeKey::ByteOrder.into(),
                     AttributeValue::Text(self.byte_order.name().to_string()),
                 ),
             ],

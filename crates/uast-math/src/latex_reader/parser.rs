@@ -1,8 +1,8 @@
 //! The state of reading one formula, and the reading itself.
 
 use uast_core::{
-    AttributeValue, LimitPosition, MathNode, MathVariant, NodeId, OperatorClass, OperatorForm,
-    ScriptPosition, TableKind, TokenKind, TreeError,
+    AttributeKey, AttributeValue, LimitPosition, MathNode, MathVariant, NodeId, OperatorClass,
+    OperatorForm, ScriptPosition, TableKind, TokenKind, TreeError,
 };
 
 use super::{Atom, Piece, Stop};
@@ -225,7 +225,7 @@ impl<'a> Parser<'a> {
                 atom.start,
                 self.position,
                 vec![
-                    ("position".into(), text(position.name())),
+                    AttributeKey::Position.text(position.name()),
                     ("accent".into(), AttributeValue::Flag(false)),
                 ],
                 &children,
@@ -241,7 +241,7 @@ impl<'a> Parser<'a> {
             MathNode::Script,
             atom.start,
             self.position,
-            vec![("position".into(), text(position.name()))],
+            vec![AttributeKey::Position.text(position.name())],
             &children,
         )
     }
@@ -944,7 +944,7 @@ impl<'a> Parser<'a> {
             start,
             self.position,
             vec![
-                ("position".into(), text(position.name())),
+                AttributeKey::Position.text(position.name()),
                 ("accent".into(), AttributeValue::Flag(true)),
                 ("base".into(), AttributeValue::Integer(1)),
             ],
@@ -968,7 +968,7 @@ impl<'a> Parser<'a> {
             start,
             self.position,
             vec![
-                ("position".into(), text(position.name())),
+                AttributeKey::Position.text(position.name()),
                 ("accent".into(), AttributeValue::Flag(false)),
                 ("base".into(), AttributeValue::Integer(1)),
             ],

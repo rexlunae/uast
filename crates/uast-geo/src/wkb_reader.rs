@@ -2,8 +2,9 @@
 
 use crate::{Wkb, WkbError};
 use uast_core::{
-    AttributeValue, ByteOrder, CoordinateDimension, CrsId, Envelope, GeoNode, Geometry,
-    GeometryKind, NodeId, NodeType, Ordinate, Position, RingOrientation, Span, TreeBuilder,
+    AttributeKey, AttributeValue, ByteOrder, CoordinateDimension, CrsId, Envelope, GeoNode,
+    Geometry, GeometryKind, NodeId, NodeType, Ordinate, Position, RingOrientation, Span,
+    TreeBuilder,
 };
 
 /// How deeply geometries may nest; [`crate::WkbWriter`] refuses to write deeper.
@@ -157,7 +158,7 @@ impl<'a> Reader<'a> {
                 AttributeValue::Flag(empty == geometry.is_empty()),
             ),
             (
-                "byte_order".to_string(),
+                AttributeKey::ByteOrder.into(),
                 AttributeValue::Text(order.name().to_string()),
             ),
         ];
@@ -186,7 +187,7 @@ impl<'a> Reader<'a> {
             NodeType::ROOT,
             span(0, self.bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(language.to_string()),
             )],
             &[body],
@@ -344,7 +345,7 @@ impl<'a> Reader<'a> {
 
         let mut attributes: Attributes = vec![
             (
-                "byte_order".to_string(),
+                AttributeKey::ByteOrder.into(),
                 AttributeValue::Text(order.name().to_string()),
             ),
             ("wkb_type".to_string(), AttributeValue::Integer(code.into())),

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeType, SourceLanguage, Span, TreeBuilder, Uast};
+use uast_core::{AttributeKey, AttributeValue, NodeType, SourceLanguage, Span, TreeBuilder, Uast};
 
 use crate::JsonError;
 use crate::json_reader::Reader;
@@ -40,7 +40,7 @@ impl JsonParser {
             NodeType::ROOT,
             Span::new(0, source.len() as u64).unwrap_or(Span::EMPTY),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(SourceLanguage::JSON.to_string()),
             )],
             &[body],
@@ -92,7 +92,7 @@ mod tests {
         let root = tree.node(tree.root());
         assert_eq!(root.node_type, NodeType::ROOT);
         assert_eq!(
-            root.attribute("language"),
+            root.attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("code:json".to_string()))
         );
 

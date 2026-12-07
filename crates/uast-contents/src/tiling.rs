@@ -1,7 +1,8 @@
 //! Building lossless trees over a text from the spans a parser reports.
 
 use uast_core::{
-    AttributeValue, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree, TreeBuilder,
+    AttributeKey, AttributeValue, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
+    TreeBuilder,
 };
 
 use crate::role::Role;
@@ -40,12 +41,10 @@ fn leaf(
     end: usize,
     role: Option<&'static str>,
 ) -> Option<NodeId> {
-    let mut attributes = vec![(
-        "kind".to_string(),
-        AttributeValue::Text(TokenKind::of_text(&text[start..end]).as_str().to_string()),
-    )];
+    let mut attributes =
+        vec![AttributeKey::Kind.text(TokenKind::of_text(&text[start..end]).as_str())];
     if let Some(role) = role {
-        attributes.push(("role".to_string(), AttributeValue::Text(role.to_string())));
+        attributes.push(AttributeKey::Role.text(role));
     }
     builder
         .push_leaf(NodeType::TOKEN, span(start, end), attributes)
@@ -81,10 +80,7 @@ pub(crate) fn group(
         .push(
             NodeType::GROUP,
             span(start, end),
-            vec![(
-                "role".to_string(),
-                AttributeValue::Text(role.as_str().to_string()),
-            )],
+            vec![AttributeKey::Role.text(role.as_str())],
             &children,
         )
         .ok()
@@ -102,7 +98,7 @@ pub(crate) fn finish(
             NodeType::ROOT,
             span(0, text.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(language.to_string()),
             )],
             &[body],

@@ -1,6 +1,6 @@
 use crate::{Dbf, DbfEncoding, DbfField, DbfFieldType, DbfRecord, ShapefileError};
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeId, NodeType, Span, TreeBuilder};
+use uast_core::{AttributeKey, AttributeValue, NodeId, NodeType, Span, TreeBuilder};
 
 /// The record that ends the field descriptors.
 const FIELD_TERMINATOR: u8 = 0x0D;
@@ -197,7 +197,7 @@ impl DbfParser {
             NodeType::ROOT,
             span(0, bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:dbase".to_string()),
             )],
             &[body],

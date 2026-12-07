@@ -1,8 +1,8 @@
 //! The shared half of the tree-sitter bridge: walking a CST into a spine.
 
 use uast_core::{
-    AttributeValue, Node, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree, TreeBuilder,
-    Uast, is_leaf_only,
+    AttributeKey, AttributeValue, Node, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
+    TreeBuilder, Uast, is_leaf_only,
 };
 
 use crate::{ContentReader, KindMapper, ParseLimits, contents};
@@ -224,7 +224,7 @@ pub(crate) fn build_spine_reading<M: KindMapper>(
             NodeType::ROOT,
             total,
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(dialect.to_string()),
             )],
             &[body],
@@ -251,10 +251,7 @@ pub(crate) fn push_gap(
         .push_leaf(
             NodeType::TOKEN,
             Span::new(start as u64, end as u64).expect("ordered"),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(kind.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(kind.as_str())],
         )
         .map_err(|_| "tree too large".to_string())
 }
@@ -313,17 +310,18 @@ impl<M: KindMapper> Walk<'_, M> {
         // supplied them.
         attrs.retain(|(key, _)| {
             !matches!(
-                key.as_str(),
-                "syntax_kind" | "syntax_named" | "syntax_field"
+                AttributeKey::parse(key),
+                Some(
+                    AttributeKey::SyntaxKind
+                        | AttributeKey::SyntaxNamed
+                        | AttributeKey::SyntaxField
+                )
             )
         });
-        attrs.push((
-            "syntax_kind".into(),
-            AttributeValue::Text(cst.kind().into()),
-        ));
-        attrs.push(("syntax_named".into(), AttributeValue::Flag(cst.is_named())));
+        attrs.push(AttributeKey::SyntaxKind.text(cst.kind()));
+        attrs.push(AttributeKey::SyntaxNamed.flag(cst.is_named()));
         if let Some(field) = field {
-            attrs.push(("syntax_field".into(), AttributeValue::Text(field.into())));
+            attrs.push(AttributeKey::SyntaxField.text(field));
         }
         // A comment read in its own language: its markers and the subtree of
         // its text, in place of whatever the grammar split it into.
@@ -539,7 +537,7 @@ mod syntax_metadata_tests {
             .into_iter()
             .filter_map(|id| {
                 let node = tree.node(id);
-                node.attribute("syntax_field")
+                node.attribute(uast_core::AttributeKey::SyntaxField)
                     .and_then(|v| v.as_text())
                     .map(|field| {
                         (

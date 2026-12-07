@@ -7,7 +7,7 @@ use std::{fmt, str::FromStr};
 /// What one term of a `Memory` reference contributes to the address.
 ///
 /// A reader states it on each register and constant under a `Memory` node, as the
-/// [`MemoryRole::KEY`] attribute, because position alone does not say it: AT&T's
+/// [`AttributeKey::Role`](crate::AttributeKey::Role) attribute, because position alone does not say it: AT&T's
 /// `(,%rcx,8)` has no base, Intel's `[rdi + 4*rcx + 8]` puts the scale before the
 /// index, and Arm's `[r0, r1, lsl #2]` scales by a shift. A term with no role (a
 /// shift's `lsl`) is a modifier of the term after it.
@@ -27,9 +27,6 @@ pub enum MemoryRole {
 }
 
 impl MemoryRole {
-    /// The attribute key that states a memory term's role.
-    pub const KEY: &'static str = "role";
-
     /// Every role.
     pub const ALL: [Self; 5] = [
         Self::Base,

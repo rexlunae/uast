@@ -1,6 +1,6 @@
 //! The cursor a JSON document is read with.
 
-use uast_core::{AttributeValue, NodeId, NodeType, Span, TreeBuilder};
+use uast_core::{AttributeKey, NodeId, NodeType, Span, TreeBuilder};
 
 use crate::JsonError;
 
@@ -291,7 +291,7 @@ impl Reader<'_> {
         Ok(self.builder.push_leaf(
             NodeType::BOOLEAN,
             self.span_from(start),
-            vec![("value".to_string(), AttributeValue::Flag(value))],
+            vec![AttributeKey::Value.flag(value)],
         )?)
     }
 

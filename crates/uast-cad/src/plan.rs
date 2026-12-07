@@ -1,14 +1,20 @@
 //! Builds a cad tree as a reader walks the file.
 
-use uast_core::{AttributeValue, CadNode, NodeId, NodeType, Span, TokenKind, Tree, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, CadNode, NodeId, NodeType, Span, TokenKind, Tree,
+    TreeBuilder,
+};
 
 use crate::CadError;
 use crate::plan_frame::PlanFrame;
 use crate::planned_node::PlannedNode;
 
 /// A text attribute.
-pub(crate) fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.into()))
+pub(crate) fn text(key: impl AttributeName, value: impl Into<String>) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.into()),
+    )
 }
 
 /// An integer attribute.
@@ -130,7 +136,7 @@ impl Plan {
         let root = builder.push(
             NodeType::ROOT,
             whole,
-            vec![text("language", language)],
+            vec![text(AttributeKey::Language, language)],
             &[exchange],
         )?;
         Ok(builder.finish(root)?)

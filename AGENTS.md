@@ -110,6 +110,11 @@ constants) at the moment you introduce it, not as a later refactor:
   values are a closed set (`LiteralKind`, `TokenKind`, `LoopKind`,
   `GroupRole`), write it from the enum and read it back with the typed
   accessor; never compare the attribute text with a literal.
+- **Name an attribute key through its type.** A core key is an
+  `AttributeKey` (`node.attribute(AttributeKey::Kind)`,
+  `AttributeKey::Role.text(role)`), not `"kind"` or `"role".to_string()`.
+  A dialect with fixed keys of its own gives them an enum implementing
+  `AttributeName`; a bare key string is for a key read from input.
 - **Don't compare a typed value through its text.** `isa.as_str() ==
   "x86_64"` is a defect; compare with the constant or match the variant.
 - **Intrinsics and runtime calls are named by an enum.** A lowering that

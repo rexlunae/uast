@@ -85,7 +85,7 @@ impl SourceLanguage {
     ) -> Result<Option<Self>, LanguageError> {
         attributes
             .iter()
-            .find(|(key, _)| key == "language")
+            .find(|(key, _)| *key == crate::AttributeKey::Language)
             .map(|(_, value)| {
                 let text = value
                     .as_text()

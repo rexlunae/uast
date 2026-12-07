@@ -8,6 +8,8 @@
 mod arity;
 #[cfg(test)]
 mod arity_agreement_tests;
+mod attribute_key;
+mod attribute_name;
 mod attribute_value;
 mod binary_operator;
 #[cfg(test)]
@@ -86,6 +88,8 @@ mod wire_node;
 mod xml_node;
 
 pub use arity::Arity;
+pub use attribute_key::AttributeKey;
+pub use attribute_name::AttributeName;
 pub use attribute_value::AttributeValue;
 pub use binary_operator::BinaryOperator;
 pub use cad_node::CadNode;

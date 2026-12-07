@@ -1,6 +1,7 @@
 //! Structs, unions and arrays: their semantic types and layouts.
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use uast_core::AttributeKey;
 use uast_semantic::Field;
 
 impl Lowering<'_, '_> {
@@ -192,7 +193,7 @@ impl Lowering<'_, '_> {
         self.file
             .tree
             .node(n)
-            .attribute("syntax_field")
+            .attribute(AttributeKey::SyntaxField)
             .and_then(AttributeValue::as_text)
     }
 

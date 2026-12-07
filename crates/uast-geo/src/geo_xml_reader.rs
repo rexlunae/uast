@@ -4,8 +4,8 @@
 use crate::{GeoXml, GeoXmlError, GeoXmlFormat, LocatedIssue};
 use std::collections::HashMap;
 use uast_core::{
-    AttributeValue, CrsId, GeoNode, Geometry, GeometryIssue, NodeId, NodeType, Position,
-    RingOrientation, TreeBuilder,
+    AttributeKey, AttributeValue, CrsId, GeoNode, Geometry, GeometryIssue, NodeId, NodeType,
+    Position, RingOrientation, TreeBuilder,
 };
 use uast_xml::XmlDocument;
 
@@ -88,7 +88,7 @@ impl<'a> GeoXmlReader<'a> {
             NodeType::ROOT,
             root.span,
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(format.language().to_string()),
             )],
             &[body],

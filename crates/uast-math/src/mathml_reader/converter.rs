@@ -1,8 +1,8 @@
 //! The walk from an XML tree to a layout tree.
 
 use uast_core::{
-    AttributeValue, LimitPosition, MathDisplay, MathNode, MathVariant, NodeId, OperatorClass,
-    OperatorForm, ScriptPosition, TableKind, TokenKind, Tree, TreeError, XmlNode,
+    AttributeKey, AttributeValue, LimitPosition, MathDisplay, MathNode, MathVariant, NodeId,
+    OperatorClass, OperatorForm, ScriptPosition, TableKind, TokenKind, Tree, TreeError, XmlNode,
 };
 use uast_xml::XmlDocument;
 
@@ -373,7 +373,7 @@ impl<'d, 'a> Converter<'d, 'a> {
                     "msup" => (ScriptPosition::Sup, 2),
                     _ => (ScriptPosition::SubSup, 3),
                 };
-                let attributes = vec![("position".into(), text(position.name()))];
+                let attributes = vec![AttributeKey::Position.text(position.name())];
                 self.fixed(element, MathNode::Script, attributes, count)
             }
             "munder" | "mover" | "munderover" => {
@@ -401,7 +401,7 @@ impl<'d, 'a> Converter<'d, 'a> {
                     }
                 });
                 let attributes = vec![
-                    ("position".into(), text(position.name())),
+                    AttributeKey::Position.text(position.name()),
                     ("accent".into(), AttributeValue::Flag(accent)),
                 ];
                 self.fixed(element, MathNode::UnderOver, attributes, count)

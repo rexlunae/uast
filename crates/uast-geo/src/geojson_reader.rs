@@ -2,8 +2,8 @@
 
 use crate::{GeoJson, GeoJsonError, GeoJsonVersion, LocatedIssue};
 use uast_core::{
-    AttributeValue, CrsId, Envelope, GeoNode, Geometry, GeometryIssue, GeometryKind, NodeId,
-    NodeType, Ordinate, Position, RingOrientation, Span, Tree, TreeBuilder,
+    AttributeKey, AttributeValue, CrsId, Envelope, GeoNode, Geometry, GeometryIssue, GeometryKind,
+    NodeId, NodeType, Ordinate, Position, RingOrientation, Span, Tree, TreeBuilder,
 };
 
 /// One member of a JSON object: its key as written without the quotes, the
@@ -64,7 +64,7 @@ impl<'a> Reader<'a> {
             NodeType::ROOT,
             Span::new(0, self.source.len() as u64).unwrap_or(Span::EMPTY),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(version.language().to_string()),
             )],
             &[node],

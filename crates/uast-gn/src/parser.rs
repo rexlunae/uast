@@ -2,7 +2,7 @@
 //! token is a leaf, comments included, under the node of the construct it
 //! belongs to.
 use crate::{AssignOp, BinaryOp, Error, NodeKind, token::Token, token_kind::TokenKind};
-use uast_core::{AttributeValue, NodeId, Span, TreeBuilder};
+use uast_core::{AttributeKey, AttributeValue, NodeId, Span, TreeBuilder};
 
 /// Reads the tokens of one file into a [`TreeBuilder`].
 pub(crate) struct Parser<'a> {
@@ -84,7 +84,7 @@ impl<'a> Parser<'a> {
                 kind.node_type(),
                 span,
                 vec![(
-                    "syntax_kind".into(),
+                    AttributeKey::SyntaxKind.into(),
                     AttributeValue::Text(kind.name().into()),
                 )],
             )
@@ -149,7 +149,7 @@ impl<'a> Parser<'a> {
                 kind.node_type(),
                 span,
                 vec![(
-                    "syntax_kind".into(),
+                    AttributeKey::SyntaxKind.into(),
                     AttributeValue::Text(kind.name().into()),
                 )],
                 kids,

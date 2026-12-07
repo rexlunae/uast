@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use uast_core::{AttributeValue, NodeId, NodeType, Span, TokenKind, TreeBuilder, XmlNode};
+use uast_core::{
+    AttributeKey, AttributeValue, NodeId, NodeType, Span, TokenKind, TreeBuilder, XmlNode,
+};
 
 use crate::XmlError;
 use crate::open_element::OpenElement;
@@ -145,10 +147,7 @@ impl<'a> Reader<'a> {
         Ok(self.builder.push_leaf(
             NodeType::TOKEN,
             Self::span(start, end),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(kind.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(kind.as_str())],
         )?)
     }
 

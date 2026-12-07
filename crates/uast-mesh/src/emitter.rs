@@ -1,6 +1,9 @@
 //! Builds a mesh tree as a reader walks the file.
 
-use uast_core::{AttributeValue, MeshNode, NodeId, NodeType, Span, TokenKind, Tree, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, MeshNode, NodeId, NodeType, Span, TokenKind, Tree,
+    TreeBuilder,
+};
 
 use crate::frame::Frame;
 use crate::lexeme::Lexeme;
@@ -21,8 +24,11 @@ pub(crate) struct Emitter<'a> {
 }
 
 /// A text attribute.
-pub(crate) fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.into()))
+pub(crate) fn text(key: impl AttributeName, value: impl Into<String>) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.into()),
+    )
 }
 
 fn span(start: usize, end: usize) -> Span {
@@ -203,7 +209,7 @@ impl<'a> Emitter<'a> {
         let root = self.builder.push(
             NodeType::ROOT,
             whole,
-            vec![text("language", format.language().to_string())],
+            vec![text(AttributeKey::Language, format.language().to_string())],
             &[mesh],
         )?;
         let tree: Tree = self.builder.finish(root)?;

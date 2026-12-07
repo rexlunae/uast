@@ -7,7 +7,7 @@
 //! compile, pass hand-written tests, and then reject every file containing a
 //! string literal.
 
-use crate::tree::{GroupRole, LiteralKind, MappingError};
+use crate::tree::{AttributeKey, GroupRole, LiteralKind, MappingError};
 use crate::{AttributeValue, NodeType, TokenKind};
 
 /// A spine node type together with the attributes the spine requires.
@@ -84,12 +84,9 @@ pub fn leaf(
 
 /// A `Token` leaf whose `kind` is a known [`TokenKind`].
 pub fn token(kind: TokenKind, role: Option<&str>) -> Result<Emitted, MappingError> {
-    let mut attributes = vec![(
-        "kind".to_string(),
-        AttributeValue::Text(kind.as_str().to_string()),
-    )];
+    let mut attributes = vec![AttributeKey::Kind.text(kind.as_str())];
     if let Some(role) = role {
-        attributes.push(("role".to_string(), AttributeValue::Text(role.to_string())));
+        attributes.push(AttributeKey::Role.text(role));
     }
     leaf(NodeType::TOKEN, attributes)
 }
@@ -98,10 +95,7 @@ pub fn token(kind: TokenKind, role: Option<&str>) -> Result<Emitted, MappingErro
 pub fn literal(kind: LiteralKind) -> Result<Emitted, MappingError> {
     leaf(
         NodeType::LITERAL,
-        vec![(
-            "kind".to_string(),
-            AttributeValue::Text(kind.as_str().to_string()),
-        )],
+        vec![AttributeKey::Kind.text(kind.as_str())],
     )
 }
 
@@ -110,10 +104,7 @@ pub fn literal(kind: LiteralKind) -> Result<Emitted, MappingError> {
 /// node kind. For the spine's operator and parenthesis roles use
 /// [`role_group`], which writes their canonical spelling.
 pub fn group(role: &str) -> Result<Emitted, MappingError> {
-    structural(
-        NodeType::GROUP,
-        vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
-    )
+    structural(NodeType::GROUP, vec![AttributeKey::Role.text(role)])
 }
 
 /// A `Group` carrying `role`, written in its canonical spelling
@@ -122,22 +113,21 @@ pub fn group(role: &str) -> Result<Emitted, MappingError> {
 pub fn role_group(role: &GroupRole) -> Result<Emitted, MappingError> {
     structural(
         NodeType::GROUP,
-        vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
+        vec![AttributeKey::Role.text(role.to_string())],
     )
 }
+
 /// A `Name` leaf holding an identifier's text.
 pub fn name(text: String) -> Result<Emitted, MappingError> {
-    leaf(
-        NodeType::NAME,
-        vec![("identifier".to_string(), AttributeValue::Text(text))],
-    )
+    leaf(NodeType::NAME, vec![AttributeKey::Identifier.text(text)])
 }
 
 #[cfg(test)]
 mod tests {
     use super::{group, literal, role_group, structural, token};
     use crate::{
-        BinaryOperator, GroupRole, LiteralKind, Node, NodeType, Span, TokenKind, is_leaf_only,
+        AttributeKey, BinaryOperator, GroupRole, LiteralKind, Node, NodeType, Span, TokenKind,
+        is_leaf_only,
     };
 
     fn emitted_role(emitted: super::Emitted) -> Option<GroupRole> {
@@ -192,7 +182,7 @@ mod tests {
             let (_, attributes) = token(kind, Some("fn")).unwrap().into_parts();
             let text = attributes
                 .iter()
-                .find(|(k, _)| k == "kind")
+                .find(|(k, _)| *k == AttributeKey::Kind)
                 .and_then(|(_, v)| v.as_text())
                 .expect("kind attribute");
             assert_eq!(TokenKind::parse(text), Some(kind), "{text}");

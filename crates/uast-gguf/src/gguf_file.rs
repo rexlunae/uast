@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, GgufNode, NodeId, NodeType, Span, TokenKind, TreeBuilder, Uast};
+use uast_core::{
+    AttributeKey, AttributeValue, GgufNode, NodeId, NodeType, Span, TokenKind, TreeBuilder, Uast,
+};
 
 use crate::{
     GgufError, GgufFileType, GgufSplit, GgufTensor, GgufTokenType, GgufValue, GgufValueType,
@@ -291,10 +293,7 @@ fn token(builder: &mut TreeBuilder, kind: TokenKind, text: &str) -> Result<NodeI
         NodeType::TOKEN,
         Span::EMPTY,
         vec![
-            (
-                "kind".to_string(),
-                AttributeValue::Text(kind.as_str().to_string()),
-            ),
+            AttributeKey::Kind.text(kind.as_str()),
             ("text".to_string(), AttributeValue::Text(text.to_string())),
         ],
     )?)

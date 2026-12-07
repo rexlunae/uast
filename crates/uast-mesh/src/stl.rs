@@ -1,6 +1,6 @@
 //! STL, ASCII and binary.
 
-use uast_core::{MeshNode, TokenKind};
+use uast_core::{AttributeKey, MeshNode, TokenKind};
 
 use crate::emitter::{Emitter, text};
 use crate::lexeme::Lexeme;
@@ -73,7 +73,10 @@ fn read_binary(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, MeshErr
     let mut out = Emitter::new(
         bytes,
         limits,
-        vec![text("byte_order", uast_core::ByteOrder::Little.name())],
+        vec![text(
+            AttributeKey::ByteOrder,
+            uast_core::ByteOrder::Little.name(),
+        )],
     );
     out.declare(u64::from(count))?;
 

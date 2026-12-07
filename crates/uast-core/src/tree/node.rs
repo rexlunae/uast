@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use super::{AttributeValue, GroupRole, LiteralKind, LoopKind, NodeId, NodeType, Span, TokenKind};
+use super::{
+    AttributeKey, AttributeName, AttributeValue, GroupRole, LiteralKind, LoopKind, NodeId,
+    NodeType, Span, TokenKind,
+};
 
 /// One node of the tree spine: a node type, a source span, ordered
 /// attributes, ordered children, and the size of its subtree (spec 0001).
@@ -32,9 +35,11 @@ impl Node {
         }
     }
 
-    /// Looks up an attribute by key. Keys are unique and sorted within a
+    /// Looks up an attribute by key: a core [`AttributeKey`], a dialect's
+    /// own key type, or the key text. Keys are unique and sorted within a
     /// node (spec 0001 §5.3).
-    pub fn attribute(&self, key: &str) -> Option<&AttributeValue> {
+    pub fn attribute(&self, key: impl AttributeName) -> Option<&AttributeValue> {
+        let key = key.attribute_name();
         self.attributes
             .iter()
             .find(|(k, _)| k == key)
@@ -65,7 +70,7 @@ impl Node {
         if self.node_type != NodeType::GROUP {
             return None;
         }
-        self.attribute("role")
+        self.attribute(AttributeKey::Role)
             .and_then(AttributeValue::as_text)
             .map(GroupRole::parse)
     }
@@ -75,7 +80,8 @@ impl Node {
         if self.node_type != node_type {
             return None;
         }
-        self.attribute("kind").and_then(AttributeValue::as_text)
+        self.attribute(AttributeKey::Kind)
+            .and_then(AttributeValue::as_text)
     }
 
     /// Whether the node has no children.
