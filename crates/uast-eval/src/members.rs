@@ -808,10 +808,12 @@ impl Interpreter {
         length: usize,
         access: Access,
     ) -> Result<usize, Exception> {
-        let Some(i) = number(index).and_then(|n| match n {
-            crate::number::Number::Int(i) => Some(i),
-            crate::number::Number::Float(_) => None,
-        }) else {
+        let whole = match number(index) {
+            Some(crate::number::Number::Int(i)) => Some(i),
+            Some(crate::number::Number::Float(_)) => None,
+            None => self.whole_index(index)?,
+        };
+        let Some(i) = whole else {
             return Err(self.fault(Fault::NoPosition {
                 of: of.clone(),
                 index: index.clone(),
@@ -827,6 +829,46 @@ impl Interpreter {
             }));
         }
         Ok(at as usize)
+    }
+
+    /// The whole number the object `value` stands for as an index: the
+    /// integer it extends, or what its class's index member gives
+    /// ([`Host::index_method`], Python's `__index__`), which must be an
+    /// integer. `None` for anything else.
+    ///
+    /// [`Host::index_method`]: crate::Host::index_method
+    pub fn whole_index(&mut self, value: &Value) -> Result<Option<i128>, Exception> {
+        let Value::Object(object) = value else {
+            return Ok(None);
+        };
+        match self.host().unwrap(value) {
+            Some(Value::Int(i)) => return Ok(Some(i)),
+            Some(Value::Bool(b)) => return Ok(Some(i128::from(b))),
+            _ => {}
+        }
+        let Some(name) = self.host().index_method() else {
+            return Ok(None);
+        };
+        let Some(member) = object.class.member(name) else {
+            return Ok(None);
+        };
+        let given = self.call(&member, Arguments::new(vec![value.clone()]))?;
+        let whole = match &given {
+            Value::Int(i) => Some(*i),
+            Value::Bool(b) => Some(i128::from(*b)),
+            Value::Object(_) => match self.host().unwrap(&given) {
+                Some(Value::Int(i)) => Some(i),
+                _ => None,
+            },
+            _ => None,
+        };
+        match whole {
+            Some(whole) => Ok(Some(whole)),
+            None => Err(self.fault(Fault::NotWhole {
+                method: name.to_string(),
+                given,
+            })),
+        }
     }
 
     /// Sets the element at `index` of a list, or the key `index` of a map.
@@ -1122,10 +1164,10 @@ impl Interpreter {
                 Some(Value::Int(i)) => Ok(Some(i)),
                 // A bool is an integer: `s[True:]` starts at 1.
                 Some(Value::Bool(b)) => Ok(Some(i128::from(b))),
-                Some(other) => Err(this.error(
-                    ErrorKind::Type,
-                    &format!("a slice bound is an integer, not a {}", other.kind_name()),
-                )),
+                Some(other) => match this.whole_index(&other)? {
+                    Some(i) => Ok(Some(i)),
+                    None => Err(this.fault(Fault::SliceBound { bound: other })),
+                },
             }
         };
         let step = integer(self, step)?.unwrap_or(1);

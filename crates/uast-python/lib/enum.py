@@ -46,7 +46,7 @@ class EnumMeta(type):
             if alias is not None:
                 member = alias
             else:
-                member = object.__new__(cls)
+                member = _new_member(cls, value)
                 arguments = value if isinstance(value, tuple) and cls._init_takes_tuple() else (value,)
                 if "__init__" in cls.__dict__ or _defines_init(cls):
                     member._value_ = value
@@ -94,6 +94,24 @@ def _hashable(value):
         return True
     except TypeError:
         return False
+
+
+def _member_type(cls):
+    """The built-in type an enumeration's members are values of (`int`
+    for an IntEnum), or `object`."""
+    for kind in (int, str, float, bytes):
+        if issubclass(cls, kind):
+            return kind
+    return object
+
+
+def _new_member(cls, value):
+    """A new member of `cls`, a value of its member type as CPython makes
+    one with `int.__new__(cls, value)`."""
+    kind = _member_type(cls)
+    if kind is object:
+        return object.__new__(cls)
+    return kind.__new__(cls, value)
 
 
 def _defines_init(cls):
@@ -145,6 +163,9 @@ class Enum(metaclass=EnumMeta):
         return self._value_
 
     def __repr__(self):
+        if self._name_ is None:
+            # A flag of no members' bits, as CPython prints it.
+            return "<%s: %r>" % (type(self).__name__, self._value_)
         return "<%s.%s: %r>" % (type(self).__name__, self._name_, self._value_)
 
     def __str__(self):
@@ -160,59 +181,41 @@ class Enum(metaclass=EnumMeta):
         return (type(self), (self._value_,))
 
 
-class IntEnum(Enum):
+class ReprEnum(Enum):
+    """An enumeration whose members print as the values of their member
+    type do, while their repr stays the enumeration's."""
     _enum_base = True
-
-    def __int__(self):
-        return self._value_
-
-    def __index__(self):
-        return self._value_
-
-    def __eq__(self, other):
-        if isinstance(other, Enum):
-            return self is other
-        return self._value_ == other
-
-    def __ne__(self, other):
-        return not self.__eq__(other)
-
-    def __lt__(self, other):
-        return self._value_ < int(other)
-
-    def __le__(self, other):
-        return self._value_ <= int(other)
-
-    def __gt__(self, other):
-        return self._value_ > int(other)
-
-    def __ge__(self, other):
-        return self._value_ >= int(other)
-
-    def __hash__(self):
-        return hash(self._value_)
 
     def __str__(self):
-        return str(self._value_)
+        return _member_type(type(self)).__repr__(self._value_)
+
+    def __format__(self, spec):
+        return format(self._value_, spec)
 
 
-class StrEnum(Enum):
+class IntEnum(int, ReprEnum):
+    """An enumeration whose members are ints, as CPython's are."""
     _enum_base = True
+    __new__ = Enum.__new__
+
+    def __reduce_ex__(self, protocol):
+        return (type(self), (self._value_,))
+
+
+class StrEnum(str, ReprEnum):
+    """An enumeration whose members are strings, as CPython's are."""
+    _enum_base = True
+    __new__ = Enum.__new__
 
     @staticmethod
     def _generate_next_value_(name, start, count, last_values):
         return name.lower()
 
-    def __eq__(self, other):
-        if isinstance(other, Enum):
-            return self is other
-        return self._value_ == other
-
-    def __hash__(self):
-        return hash(self._value_)
-
     def __str__(self):
         return self._value_
+
+    def __reduce_ex__(self, protocol):
+        return (type(self), (self._value_,))
 
 
 class Flag(Enum):
@@ -231,7 +234,11 @@ class Flag(Enum):
     def _missing_(cls, value):
         if not isinstance(value, int):
             return None
-        member = object.__new__(cls)
+        if value < 0 and _member_type(cls) is int:
+            # A negative value of an int flag stands for the bits the
+            # flag's members span, as CPython's KEEP boundary takes it.
+            value = _all_bits(cls) + 1 + value
+        member = _new_member(cls, value)
         member._value_ = value
         # A combination is named for the one-bit members it holds, as
         # CPython names it: `A|B`.
@@ -244,32 +251,70 @@ class Flag(Enum):
     def __contains__(self, other):
         return other._value_ & self._value_ == other._value_
 
+    def _operand(self, other):
+        if isinstance(other, type(self)):
+            return other._value_
+        kind = _member_type(type(self))
+        if kind is not object and isinstance(other, kind):
+            return other
+        return None
+
     def __or__(self, other):
-        return type(self)(self._value_ | other._value_)
+        value = self._operand(other)
+        if value is None:
+            return NotImplemented
+        return type(self)(self._value_ | value)
 
     def __and__(self, other):
-        return type(self)(self._value_ & other._value_)
+        value = self._operand(other)
+        if value is None:
+            return NotImplemented
+        return type(self)(self._value_ & value)
 
     def __xor__(self, other):
-        return type(self)(self._value_ ^ other._value_)
+        value = self._operand(other)
+        if value is None:
+            return NotImplemented
+        return type(self)(self._value_ ^ value)
+
+    __ror__ = __or__
+    __rand__ = __and__
+    __rxor__ = __xor__
+
+    def __invert__(self):
+        if _member_type(type(self)) is int:
+            return type(self)(~self._value_)
+        return type(self)(_single_bits(type(self)) & ~self._value_)
 
     def __bool__(self):
         return bool(self._value_)
 
 
-class IntFlag(Flag):
+def _single_bits(cls):
+    """The bits of the members of a flag that are one bit each."""
+    bits = 0
+    for member in cls:
+        value = member._value_
+        if value and value & (value - 1) == 0:
+            bits |= value
+    return bits
+
+
+def _all_bits(cls):
+    """Every bit up to the highest of a flag's members."""
+    mask = 0
+    for member in cls:
+        mask |= member._value_
+    return (1 << mask.bit_length()) - 1
+
+
+class IntFlag(int, ReprEnum, Flag):
+    """A flag whose members are ints, as CPython's are."""
     _enum_base = True
+    __new__ = Enum.__new__
 
-    def __int__(self):
-        return self._value_
-
-    def __eq__(self, other):
-        if isinstance(other, Enum):
-            return self._value_ == other._value_
-        return self._value_ == other
-
-    def __hash__(self):
-        return hash(self._value_)
+    def __reduce_ex__(self, protocol):
+        return (type(self), (self._value_,))
 
 
 def unique(enumeration):

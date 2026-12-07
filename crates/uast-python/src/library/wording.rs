@@ -225,6 +225,12 @@ fn worded(i: &mut Interpreter, fault: &Fault) -> Option<String> {
             if *named { "keyword " } else { "" },
         ),
         Fault::NoArguments { class } => format!("{}() takes no arguments", class.name),
+        Fault::NotWhole { method, given } => {
+            format!("{method} returned non-int (type {})", type_name(i, given))
+        }
+        Fault::SliceBound { .. } => {
+            "slice indices must be integers or None or have an __index__ method".to_string()
+        }
         Fault::Module { name } => format!("No module named {}", quote(name)),
     })
 }

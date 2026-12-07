@@ -123,15 +123,14 @@ pub(crate) fn path_text(i: &mut Interpreter, v: &Value) -> Result<Rc<str>, Excep
     text(i, v)
 }
 
+/// The whole number `v` is: an int or a bool, or an object of a class
+/// deriving from int or with an `__index__`, as CPython takes an integer
+/// argument (an `IntEnum` member is one).
 pub(crate) fn integer(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
     match v {
         Value::Int(n) => Ok(*n),
         Value::Bool(b) => Ok(i128::from(*b)),
-        other => Err(fail(
-            i,
-            ErrorKind::Type,
-            format!("expected an integer, not {}", other.kind_name()),
-        )),
+        _ => crate::library::sys_module::index(i, v),
     }
 }
 
