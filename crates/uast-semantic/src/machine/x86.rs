@@ -1,11 +1,20 @@
 use super::flags;
 use super::{
     BitOp, Comparison, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location,
-    MemoryOperand, Operand, RegisterRef, Target, Transfer, UnaryBitOp, Value,
+    MemoryOperand, Operand, RegisterRef, Target, Transfer, UnaryBitOp, Value, X86Condition,
 };
 use uast_core::ByteOrder;
 
+mod arithmetic;
+mod carry_op;
+mod double_shift;
+mod shift;
 mod sse;
+
+use arithmetic::Arithmetic;
+use carry_op::CarryOp;
+use double_shift::DoubleShift;
+use shift::Shift;
 
 /// The lifting table for x86 and x86-64, in AT&T or Intel syntax.
 pub(crate) struct X86 {
@@ -90,7 +99,7 @@ impl X86 {
             || mnemonic.starts_with("set")
             || mnemonic
                 .strip_prefix("cmov")
-                .is_some_and(|code| flags::x86_condition(code).is_some())
+                .is_some_and(|code| X86Condition::from_name(code).is_some())
         {
             return (mnemonic.to_string(), None);
         }
@@ -101,7 +110,7 @@ impl X86 {
             // `cmovll` is `cmovl` on longs; `cmovl` alone is the condition `l`.
             let conditional = stem
                 .strip_prefix("cmov")
-                .is_some_and(|code| flags::x86_condition(code).is_some());
+                .is_some_and(|code| X86Condition::from_name(code).is_some());
             if KNOWN.contains(&stem) || conditional {
                 return (stem.to_string(), Some(bytes));
             }
@@ -174,7 +183,7 @@ impl X86 {
     }
 
     /// The arithmetic and logic instructions of two operands, `dst op= src`.
-    fn arithmetic(&self, op: &str, operands: &[Operand], bits: u16) -> Option<Effect> {
+    fn arithmetic(&self, op: Arithmetic, operands: &[Operand], bits: u16) -> Option<Effect> {
         let [destination, source] = operands else {
             return None;
         };
@@ -182,35 +191,34 @@ impl X86 {
         let b = self.value(source, bits)?.sign_extend(bits);
         let same = destination.as_register().is_some()
             && destination.as_register() == source.as_register();
-        let (result, flags, write) = match op {
-            "add" => {
+        let (result, flags) = match op {
+            Arithmetic::Add => {
                 let r = Value::sum(a.clone(), b.clone());
-                (r.clone(), flags::add(&a, &b, &r), true)
+                (r.clone(), flags::add(&a, &b, &r))
             }
-            "sub" | "cmp" => {
+            Arithmetic::Subtract | Arithmetic::Compare => {
                 let r = Value::subtract(a.clone(), b.clone());
-                (r.clone(), flags::subtract(&a, &b, &r, true), op == "sub")
+                (r.clone(), flags::subtract(&a, &b, &r, true))
             }
-            "and" | "test" => {
+            Arithmetic::And | Arithmetic::Test => {
                 let r = Value::and(a, b);
-                (r.clone(), flags::logic(&r), op == "and")
+                (r.clone(), flags::logic(&r))
             }
-            "or" => {
+            Arithmetic::Or => {
                 let r = Value::or(a, b);
-                (r.clone(), flags::logic(&r), true)
+                (r.clone(), flags::logic(&r))
             }
-            "xor" => {
+            Arithmetic::Xor => {
                 // `xor eax, eax`: the idiom for zero.
                 let r = if same {
                     Value::constant(0, bits)
                 } else {
                     Value::xor(a, b)
                 };
-                (r.clone(), flags::logic(&r), true)
+                (r.clone(), flags::logic(&r))
             }
-            _ => return None,
         };
-        let mut transfers = if write {
+        let mut transfers = if op.writes() {
             self.store(destination, result)?
         } else {
             Vec::new()
@@ -219,7 +227,7 @@ impl X86 {
         Some(Effect::transfers(transfers))
     }
 
-    fn shift(&self, op: &str, operands: &[Operand], bits: u16) -> Option<Effect> {
+    fn shift(&self, op: Shift, operands: &[Operand], bits: u16) -> Option<Effect> {
         let (destination, amount) = match operands {
             [destination] => (destination, Value::constant(1, bits)),
             [destination, amount] => (destination, self.value(amount, bits)?.zero_extend(bits)),
@@ -229,11 +237,11 @@ impl X86 {
         let amount = Value::and(amount, Value::constant(mask, bits));
         let a = self.value(destination, bits)?;
         let op = match op {
-            "shl" | "sal" => BitOp::ShiftLeft,
-            "shr" => BitOp::LogicalShiftRight,
-            "sar" => BitOp::ArithmeticShiftRight,
-            "ror" => BitOp::RotateRight,
-            "rol" => {
+            Shift::Left => BitOp::ShiftLeft,
+            Shift::LogicalRight => BitOp::LogicalShiftRight,
+            Shift::ArithmeticRight => BitOp::ArithmeticShiftRight,
+            Shift::RotateRight => BitOp::RotateRight,
+            Shift::RotateLeft => {
                 // A left rotation by n is a right rotation by width - n.
                 let back = Value::subtract(Value::constant(i64::from(bits), bits), amount.clone());
                 let r = Value::binary(BitOp::RotateRight, a, back);
@@ -248,7 +256,6 @@ impl X86 {
                 ));
                 return Some(Effect::transfers(transfers));
             }
-            _ => return None,
         };
         let r = Value::binary(op, a, amount.clone());
         let mut transfers = self.store(destination, r.clone())?;
@@ -265,7 +272,7 @@ impl X86 {
     }
 
     /// `adc` and `sbb`: `dst op= src` with the carry flag carried in.
-    fn with_carry(&self, op: &str, operands: &[Operand], bits: u16) -> Option<Effect> {
+    fn with_carry(&self, op: CarryOp, operands: &[Operand], bits: u16) -> Option<Effect> {
         let [destination, source] = operands else {
             return None;
         };
@@ -273,12 +280,15 @@ impl X86 {
         let b = self.value(source, bits)?.sign_extend(bits);
         let carry = Value::flag(Flag::Carry);
         let carried = carry.clone().zero_extend(bits);
-        let (result, flags) = if op == "adc" {
-            let r = Value::sum(Value::sum(a.clone(), b.clone()), carried);
-            (r.clone(), flags::add_with_carry(&a, &b, &carry, &r))
-        } else {
-            let r = Value::subtract(Value::subtract(a.clone(), b.clone()), carried);
-            (r.clone(), flags::subtract_with_borrow(&a, &b, &carry, &r))
+        let (result, flags) = match op {
+            CarryOp::AddWithCarry => {
+                let r = Value::sum(Value::sum(a.clone(), b.clone()), carried);
+                (r.clone(), flags::add_with_carry(&a, &b, &carry, &r))
+            }
+            CarryOp::SubtractWithBorrow => {
+                let r = Value::subtract(Value::subtract(a.clone(), b.clone()), carried);
+                (r.clone(), flags::subtract_with_borrow(&a, &b, &carry, &r))
+            }
         };
         let mut transfers = self.store(destination, result)?;
         transfers.extend(flags);
@@ -361,7 +371,7 @@ impl X86 {
 
     /// `shrd` and `shld`: `destination` shifted by `count`, filled from `source`. A
     /// count of zero changes nothing, flags included.
-    fn double_shift(&self, op: &str, operands: &[Operand], bits: u16) -> Option<Effect> {
+    fn double_shift(&self, op: DoubleShift, operands: &[Operand], bits: u16) -> Option<Effect> {
         let [destination, source, count] = operands else {
             return None;
         };
@@ -391,7 +401,7 @@ impl X86 {
             let count = count.clone().zero_extend(32);
             let one = Value::constant(1, 32);
             let five = Value::constant(31, 32);
-            if op == "shrd" {
+            if op == DoubleShift::Right {
                 let both = joined(&s, &a);
                 (
                     Value::binary(BitOp::LogicalShiftRight, both.clone(), count.clone())
@@ -429,7 +439,7 @@ impl X86 {
                 Value::subtract(width, count.clone()),
                 Value::constant(mask, bits),
             );
-            if op == "shrd" {
+            if op == DoubleShift::Right {
                 (
                     Value::or(
                         Value::binary(BitOp::LogicalShiftRight, a.clone(), count.clone()),
@@ -573,6 +583,19 @@ impl IsaSemantics for X86 {
         let bits = self.width(&operands, suffix);
         let word = self.bits;
         let mnemonic = mnemonic.as_str();
+        // The families lifted by one helper each, whatever their operands.
+        if let Some(op) = Arithmetic::from_mnemonic(mnemonic) {
+            return self.arithmetic(op, &operands, bits);
+        }
+        if let Some(op) = Shift::from_mnemonic(mnemonic) {
+            return self.shift(op, &operands, bits);
+        }
+        if let Some(op) = CarryOp::from_mnemonic(mnemonic) {
+            return self.with_carry(op, &operands, bits);
+        }
+        if let Some(op) = DoubleShift::from_mnemonic(mnemonic) {
+            return self.double_shift(op, &operands, bits);
+        }
         match (mnemonic, operands.as_slice()) {
             ("nop" | "endbr64" | "endbr32" | "pause", _) => Some(Effect::transfers(Vec::new())),
             ("mov" | "movabs", [destination, source]) => {
@@ -604,9 +627,6 @@ impl IsaSemantics for X86 {
                 Some(Effect::transfers(
                     self.store(destination, address.zero_extend(bits))?,
                 ))
-            }
-            ("add" | "sub" | "cmp" | "and" | "or" | "xor" | "test", _) => {
-                self.arithmetic(mnemonic, &operands, bits)
             }
             ("inc" | "dec", [destination]) => {
                 let a = self.value(destination, bits)?;
@@ -641,9 +661,6 @@ impl IsaSemantics for X86 {
                 let r = Value::complement(self.value(destination, bits)?);
                 Some(Effect::transfers(self.store(destination, r)?))
             }
-            ("shl" | "sal" | "shr" | "sar" | "rol" | "ror", _) => {
-                self.shift(mnemonic, &operands, bits)
-            }
             ("imul", [destination, source]) => {
                 let r = Value::binary(
                     BitOp::Multiply,
@@ -664,7 +681,6 @@ impl IsaSemantics for X86 {
                 transfers.extend(Self::undefined_flags());
                 Some(Effect::transfers(transfers))
             }
-            ("adc" | "sbb", _) => self.with_carry(mnemonic, &operands, bits),
             ("adcx", _) => self.add_one_flag(Flag::Carry, &operands, bits),
             ("adox", _) => self.add_one_flag(Flag::Overflow, &operands, bits),
             ("mul", [source]) => self.widening_multiply(source, bits, false),
@@ -679,7 +695,6 @@ impl IsaSemantics for X86 {
                 transfers.extend(self.store(high, hi)?);
                 Some(Effect::transfers(transfers))
             }
-            ("shrd" | "shld", _) => self.double_shift(mnemonic, &operands, bits),
             // BMI2's shifts and rotate: no flags.
             ("rorx" | "shlx" | "shrx" | "sarx", [destination, source, count]) => {
                 let mask = if bits == 64 { 63 } else { 31 };
@@ -864,14 +879,14 @@ impl IsaSemantics for X86 {
                 )
             }
             (_, [target]) if mnemonic.starts_with('j') => {
-                let guard = flags::x86_condition(&mnemonic[1..])?;
+                let guard = X86Condition::from_name(&mnemonic[1..])?.test();
                 Some(
                     Effect::control(ControlEffect::Jump(self.target(target)?), Vec::new())
                         .guarded(guard),
                 )
             }
             (_, [destination, source]) if mnemonic.starts_with("cmov") => {
-                let condition = flags::x86_condition(&mnemonic[4..])?;
+                let condition = X86Condition::from_name(&mnemonic[4..])?.test();
                 let value = Value::select(
                     condition,
                     self.value(source, bits)?,
@@ -880,7 +895,7 @@ impl IsaSemantics for X86 {
                 Some(Effect::transfers(self.store(destination, value)?))
             }
             (_, [destination]) if mnemonic.starts_with("set") => {
-                let condition = flags::x86_condition(&mnemonic[3..])?;
+                let condition = X86Condition::from_name(&mnemonic[3..])?.test();
                 Some(Effect::transfers(
                     self.store(destination, condition.zero_extend(8))?,
                 ))
