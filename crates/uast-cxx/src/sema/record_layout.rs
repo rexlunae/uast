@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use super::{Builtin, Context, EntityId, EntityKind, FunctionKind, Layout, Sema, Type, TypeId};
-use crate::syntax::{Access, Attribute, RecordKind};
+use crate::syntax::{Access, Attribute, Operator, RecordKind};
 
 impl Sema {
     /// A type's size and alignment in bytes, as `sizeof` and `alignof`
@@ -458,7 +458,7 @@ impl Sema {
                     match f.kind {
                         FunctionKind::Constructor | FunctionKind::Destructor => return false,
                         _ => {
-                            if &*self.entity(m).name == "operator=" {
+                            if &*self.entity(m).name == Operator::Assign.function_name() {
                                 let _ = &name;
                                 return false;
                             }
