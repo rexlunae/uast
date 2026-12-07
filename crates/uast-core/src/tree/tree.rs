@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Arity, AttributeValue, MachineNode, MathRule, Node, NodeId, NodeType, TreeError};
+use super::{
+    Arity, AttributeKey, AttributeValue, MachineNode, MathRule, Node, NodeId, NodeType, TreeError,
+};
 use crate::{ByteOrder, DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
@@ -173,7 +175,7 @@ impl Tree {
         // A byte order is checked where it is written, not only when a path through
         // it is read, so a malformed one never passes as well formed (spec 0001 §4.4).
         for (index, node) in self.nodes.iter().enumerate() {
-            if let Some(value) = node.attribute(Self::BYTE_ORDER)
+            if let Some(value) = node.attribute(AttributeKey::ByteOrder)
                 && value.as_text().and_then(ByteOrder::from_name).is_none()
             {
                 return Err(TreeError::InvalidByteOrder {
@@ -332,9 +334,6 @@ impl Tree {
         Ok(SourceLanguage::Natural(LanguageTag::undetermined()))
     }
 
-    /// The attribute key that states a byte order (spec 0001 §4.4).
-    pub const BYTE_ORDER: &'static str = "byte_order";
-
     /// The effective byte order of the node at `id`: its own `byte_order` attribute, or
     /// else the nearest ancestor's, and `None` when no node on the path states one —
     /// because the format fixes the order, or because the content has none (spec 0001
@@ -345,7 +344,7 @@ impl Tree {
             let node = self
                 .try_node(current)
                 .ok_or(TreeError::UnknownNode { id: current })?;
-            if let Some(value) = node.attribute(Self::BYTE_ORDER) {
+            if let Some(value) = node.attribute(AttributeKey::ByteOrder) {
                 return value
                     .as_text()
                     .and_then(ByteOrder::from_name)
@@ -413,14 +412,14 @@ impl Tree {
             && Arity::classify_math(kind, node) == MathRule::Invalid
         {
             let found = node
-                .attribute("position")
+                .attribute(AttributeKey::Position)
                 .and_then(AttributeValue::as_text)
                 .unwrap_or_default()
                 .to_owned();
             return Err(TreeError::InvalidProductionAttribute {
                 id,
                 node: kind.name().to_string(),
-                attribute: "position".to_string(),
+                attribute: AttributeKey::Position.to_string(),
                 found,
             });
         }
@@ -598,7 +597,7 @@ impl Tree {
         if node.node_type != NodeType::HOLE {
             return Err(TreeError::NotAHole { id: hole });
         }
-        if let Some(AttributeValue::Text(expected)) = node.attribute("expect") {
+        if let Some(AttributeValue::Text(expected)) = node.attribute(AttributeKey::Expect) {
             let body_index = Self::replace_body_index(replacement)?;
             let found: Option<String> = replacement
                 .node(body_index)
@@ -689,7 +688,7 @@ impl Tree {
                 let body_declares = nodes[body.as_usize()]
                     .attributes
                     .iter()
-                    .any(|(key, _)| key == "language");
+                    .any(|(key, _)| *key == AttributeKey::Language);
                 if let Some(language) = declared
                     && !body_declares
                     && self.language_of(parent)? != language
@@ -697,14 +696,9 @@ impl Tree {
                     // Attributes stay sorted by key, as `TreeBuilder` leaves
                     // them (Devin review).
                     let attributes = &mut nodes[body.as_usize()].attributes;
-                    let at = attributes.partition_point(|(key, _)| key.as_str() < "language");
-                    attributes.insert(
-                        at,
-                        (
-                            "language".into(),
-                            AttributeValue::Text(language.to_string()),
-                        ),
-                    );
+                    let at = attributes
+                        .partition_point(|(key, _)| key.as_str() < AttributeKey::Language.as_str());
+                    attributes.insert(at, AttributeKey::Language.text(language.to_string()));
                 }
             }
             None => {

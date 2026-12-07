@@ -327,7 +327,9 @@ mod tests {
         let tiff = TiffParser::parse(&bytes).expect("the file reads");
         tiff.tree.check().expect("the tree is well formed");
         assert_eq!(
-            tiff.tree.node(tiff.tree.root()).attribute("language"),
+            tiff.tree
+                .node(tiff.tree.root())
+                .attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("code:tiff".to_string()))
         );
         let directory = &tiff.directories[0];

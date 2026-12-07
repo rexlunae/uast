@@ -1,8 +1,8 @@
 //! Building a formula's layout tree, shared by the readers.
 
 use uast_core::{
-    AttributeValue, MathNode, NodeId, NodeType, OperatorClass, OperatorForm, Span, TokenKind, Tree,
-    TreeBuilder, TreeError,
+    AttributeKey, AttributeValue, MathNode, NodeId, NodeType, OperatorClass, OperatorForm, Span,
+    TokenKind, Tree, TreeBuilder, TreeError,
 };
 
 /// A [`TreeBuilder`] that speaks the math dialect: tokens, leaves and
@@ -30,7 +30,7 @@ impl LayoutBuilder {
         self.builder.push_leaf(
             NodeType::TOKEN,
             span(start, end),
-            vec![("kind".into(), AttributeValue::Text(kind.as_str().into()))],
+            vec![AttributeKey::Kind.text(kind.as_str())],
         )
     }
 
@@ -118,7 +118,7 @@ impl LayoutBuilder {
         let root = self.builder.push(
             NodeType::ROOT,
             span(0, length),
-            vec![("language".into(), text(language))],
+            vec![(AttributeKey::Language.into(), text(language))],
             &[formula],
         )?;
         self.builder.finish(root)

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeType, SourceLanguage, Span, Tree, Uast};
+use uast_core::{AttributeKey, AttributeValue, NodeType, SourceLanguage, Span, Tree, Uast};
 
 use crate::xml_reader::Reader;
 use crate::{XmlDocument, XmlError};
@@ -28,7 +28,7 @@ impl XmlParser {
             NodeType::ROOT,
             Span::new(0, source.len() as u64).unwrap_or(Span::EMPTY),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(SourceLanguage::XML.to_string()),
             )],
             &[body],

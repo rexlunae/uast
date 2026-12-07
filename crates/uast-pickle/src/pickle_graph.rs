@@ -1,5 +1,6 @@
 use uast_core::{
-    AttributeValue, NodeId, NodeType, PickleNode, SourceLanguage, Span, Tree, TreeBuilder,
+    AttributeKey, AttributeValue, NodeId, NodeType, PickleNode, SourceLanguage, Span, Tree,
+    TreeBuilder,
 };
 
 use crate::big_int::le_of_decimal;
@@ -244,7 +245,7 @@ impl PickleGraph {
             NodeType::ROOT,
             Span::EMPTY,
             vec![(
-                "language".into(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(pickle_language().to_string()),
             )],
             &[body],

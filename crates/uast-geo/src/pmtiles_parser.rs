@@ -1,6 +1,8 @@
 use crate::{HeaderError, PmTilesCompression, PmTilesHeader, PmTilesTileType};
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, Envelope, GeoNode, NodeId, NodeType, Position, Span, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeValue, Envelope, GeoNode, NodeId, NodeType, Position, Span, TreeBuilder,
+};
 
 /// The header's length.
 const HEADER_LENGTH: usize = 127;
@@ -159,7 +161,7 @@ impl PmTilesParser {
             NodeType::ROOT,
             span(0, bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:pmtiles".to_string()),
             )],
             &[body],

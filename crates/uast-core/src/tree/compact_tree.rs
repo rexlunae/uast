@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::compact_tree_wire::CompactTreeWire;
 use super::{
-    AttributeValue, CompactError, CompactFieldId, CompactKind, CompactKindId, CompactNode,
-    CompactOptions, Node, NodeId, NodeType, Span, TokenKind, Tree,
+    AttributeKey, AttributeName, AttributeValue, CompactError, CompactFieldId, CompactKind,
+    CompactKindId, CompactNode, CompactOptions, Node, NodeId, NodeType, Span, TokenKind, Tree,
 };
 
 /// A smaller, read-only, lossy view of a [`Tree`] for consumers that only
@@ -73,7 +73,7 @@ pub struct CompactTree {
 }
 
 /// The attribute a node's field name is held in, per node, outside its kind.
-const FIELD: &str = "syntax_field";
+const FIELD: AttributeKey = AttributeKey::SyntaxField;
 
 impl CompactTree {
     /// The format version this crate writes and reads.
@@ -139,7 +139,7 @@ impl CompactTree {
             let collapse = collapsed
                 || (kept
                     && node
-                        .attribute("syntax_kind")
+                        .attribute(AttributeKey::SyntaxKind)
                         .and_then(AttributeValue::as_text)
                         .is_some_and(|k| options.collapse_kinds.iter().any(|c| c == k)));
             for &child in node.children.iter().rev() {
@@ -205,9 +205,10 @@ impl CompactTree {
     pub fn attribute(
         &self,
         node: &CompactNode,
-        key: &str,
+        key: impl AttributeName,
         source: Option<&str>,
     ) -> Option<AttributeValue> {
+        let key = key.attribute_name();
         if key == FIELD
             && let Some(field) = self.field(node)
         {
@@ -435,7 +436,7 @@ fn keeps(node: &Node, options: &CompactOptions) -> bool {
         _ => {}
     }
     let anonymous = matches!(
-        node.attribute("syntax_named"),
+        node.attribute(AttributeKey::SyntaxNamed),
         Some(AttributeValue::Flag(false))
     );
     !(anonymous && !options.keep_anonymous)
@@ -460,7 +461,7 @@ fn compact_kind(
         }
         match (value, text) {
             (AttributeValue::Text(v), Some(t))
-                if key != "syntax_kind" && !node.span.is_empty() && v == t =>
+                if *key != AttributeKey::SyntaxKind && !node.span.is_empty() && v == t =>
             {
                 source_text.push(key.clone());
             }

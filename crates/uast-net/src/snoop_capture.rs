@@ -3,7 +3,7 @@ use crate::{
     Demux, DissectorTable, FieldValue, NetError, Next, PayloadReason, SnoopDatalink, SnoopRecord,
     UnitWriter, dissector_table::payload,
 };
-use uast_core::{AttributeValue, ByteOrder, NodeType, Tree, TreeBuilder, WireNode};
+use uast_core::{AttributeKey, AttributeValue, ByteOrder, NodeType, Tree, TreeBuilder, WireNode};
 
 /// A Sun snoop capture (RFC 1761): the format Solaris's `snoop` wrote, obsolete
 /// since Solaris 11 moved to pcap.
@@ -159,7 +159,7 @@ impl SnoopCapture {
             )?);
         }
         let language = (
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text("code:snoop".to_string()),
         );
         let capture = builder.push(

@@ -359,6 +359,13 @@ ambiguity.
   ill-formed.
 - Attributes **MUST NOT** carry structure. Anything structural is a child
   node. (This keeps serialization flat and revision uniform.)
+- Keys are text in the tree and on the wire, and the key set is open: a
+  dialect adds keys of its own. The keys this specification defines
+  (`language`, `byte_order`, the attributes of the tables in §5.2, `effects`,
+  `effect` and `expect`) and the ones the reference implementation reads on
+  core and math nodes (`position`, `syntax_kind`, `syntax_field`,
+  `syntax_named`, `type`, `returns`, `text`) are `AttributeKey` in
+  `uast-core`, and code names them through it rather than by spelling.
 
 ### 5.4 Trivia and losslessness
 
@@ -546,6 +553,7 @@ behavior.
 | `Uast` (enum) | Envelope. Gains a variant carrying a spine `Root` tree; existing variants unchanged. |
 | `Document` / `Line` | The text seed family: a parsed `Discourse` tree at line granularity. Lines become `Paragraph`-level grouping; the flat `Document` remains valid as an envelope-level representation. |
 | `Fragment` (`Word`/`Number`/`Whitespace`/`Symbol`) | `Token.kind` values `word`/`number`/`whitespace`/`symbol`. `comment` and `other` extend the vocabulary. |
+| `AttributeKey`, `AttributeName` | The attribute keys of §5.3. `AttributeKey` is the closed set of core keys, spelled once by `as_str` and parsed by `parse`; `AttributeName` is what a key lookup accepts (a core key, a dialect's own key type, or the key text), so `Node::attribute(AttributeKey::Kind)` and `Node::attribute("vertex_count")` read the same stored text. `AttributeKey::Role.text(..)` and `.flag(..)` build the `(key, value)` pair a node holds. |
 | `TokenKind`, `LiteralKind`, `LoopKind`, `ParameterKind` | The closed `kind` vocabularies of `Token`, `Literal`, `Loop` and `Parameter` (§5.2). The attribute is text in the tree and on the wire; code reads it through these types (`Node::token_kind`, `Node::literal_kind`, `Node::loop_kind`, or the type's `parse`) and writes it with their `as_str`. |
 | `Archive` | Envelope-level collection of trees (one per entry) with entry metadata; not part of the spine. |
 | `NaturalLanguageAnalysis` | Annotation layer: span-addressed lexical/character/component data attached to a `Discourse` tree; not spine nodes in v1. |

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AttributeValue, LanguageTag, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
+    AttributeKey, LanguageTag, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
     TreeBuilder, TreeError,
 };
 
@@ -143,14 +143,8 @@ impl DiscourseParser {
             NodeType::ROOT,
             whole,
             vec![
-                (
-                    "language".to_string(),
-                    AttributeValue::Text(SourceLanguage::Natural(language.clone()).to_string()),
-                ),
-                (
-                    "form".to_string(),
-                    AttributeValue::Text(form.name().to_string()),
-                ),
+                AttributeKey::Language.text(SourceLanguage::Natural(language.clone()).to_string()),
+                AttributeKey::Form.text(form.name()),
             ],
             &[body],
         )?;
@@ -269,10 +263,7 @@ fn token(
     builder.push_leaf(
         NodeType::TOKEN,
         span(start, end),
-        vec![(
-            "kind".to_string(),
-            AttributeValue::Text(kind.as_str().to_string()),
-        )],
+        vec![AttributeKey::Kind.text(kind.as_str())],
     )
 }
 
@@ -358,7 +349,8 @@ mod tests {
     fn a_tag_spelled_like_a_legacy_grammar_name_keeps_its_escape() {
         let tree = parse("Mɔ ni ji.", "ada");
         assert_eq!(
-            tree.node(tree.root()).attribute("language"),
+            tree.node(tree.root())
+                .attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("natural:ada".into()))
         );
         assert!(matches!(

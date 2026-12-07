@@ -6,7 +6,9 @@ use crate::{
 };
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
-use uast_core::{AttributeValue, ByteOrder, NodeId, NodeType, Tree, TreeBuilder, WireNode};
+use uast_core::{
+    AttributeKey, AttributeValue, ByteOrder, NodeId, NodeType, Tree, TreeBuilder, WireNode,
+};
 
 /// A pcapng capture file: sections of blocks, each section in the byte order
 /// its header states.
@@ -150,7 +152,7 @@ impl PcapngCapture {
 
 fn language() -> (String, AttributeValue) {
     (
-        "language".to_string(),
+        AttributeKey::Language.into(),
         AttributeValue::Text("code:pcapng".to_string()),
     )
 }
@@ -343,7 +345,7 @@ fn write_section(
         vec![
             language(),
             (
-                "byte_order".to_string(),
+                AttributeKey::ByteOrder.into(),
                 AttributeValue::Text(order.name().to_string()),
             ),
         ],

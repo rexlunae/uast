@@ -3,8 +3,8 @@
 use crate::shp_role::ShpRole;
 use crate::{LocatedIssue, ShapeType, ShapefileError, Shp, ShpRecord, Shx, ShxEntry};
 use uast_core::{
-    AttributeValue, CoordinateDimension, Envelope, GeoNode, Geometry, GeometryIssue, NodeId,
-    NodeType, Ordinate, Position, RingOrientation, Span, TreeBuilder,
+    AttributeKey, AttributeValue, CoordinateDimension, Envelope, GeoNode, Geometry, GeometryIssue,
+    NodeId, NodeType, Ordinate, Position, RingOrientation, Span, TreeBuilder,
 };
 
 /// The header both files share is 100 bytes.
@@ -155,7 +155,7 @@ impl<'a> Reader<'a> {
             NodeType::ROOT,
             span(0, self.bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:shapefile".to_string()),
             )],
             &[body],

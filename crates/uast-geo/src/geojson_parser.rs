@@ -82,7 +82,8 @@ mod tests {
 
         let tree = &document.tree;
         assert_eq!(
-            tree.node(tree.root()).attribute("language"),
+            tree.node(tree.root())
+                .attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("code:geojson".into()))
         );
         let body = tree.body().unwrap();
@@ -257,7 +258,8 @@ mod tests {
         assert_eq!(document.crs, Some(CrsId::epsg(32633)));
         let tree = &document.tree;
         assert_eq!(
-            tree.node(tree.root()).attribute("language"),
+            tree.node(tree.root())
+                .attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("code:geojson@2008".into()))
         );
         assert!(

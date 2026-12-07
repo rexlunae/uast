@@ -53,7 +53,7 @@ mod tests {
 
     fn language(tree: &Tree) -> String {
         tree.node(tree.root())
-            .attribute("language")
+            .attribute(uast_core::AttributeKey::Language)
             .and_then(AttributeValue::as_text)
             .unwrap()
             .to_string()

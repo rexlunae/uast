@@ -3,8 +3,8 @@
 use object::FileKind;
 use uast_asm::AssemblyReader;
 use uast_core::{
-    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, NodeId, ObjectNode, Span,
-    TreeBuilder,
+    AssemblySyntax, AttributeKey, AttributeValue, ByteOrder, InstructionSet, NodeId, ObjectNode,
+    Span, TreeBuilder,
 };
 use uast_machine::MachineCodeError;
 
@@ -173,7 +173,7 @@ fn ptx_into(builder: &mut TreeBuilder, source: &str, offset: usize) -> Result<No
     let program = tree
         .body()
         .ok_or_else(|| ObjectError::Format("fatbin: a PTX text with no program".to_string()))?;
-    let language = vec![("language".to_string(), text("code:machine"))];
+    let language = vec![(AttributeKey::Language.into(), text("code:machine"))];
     Ok(builder.graft(&tree, program, offset as u64, language)?)
 }
 

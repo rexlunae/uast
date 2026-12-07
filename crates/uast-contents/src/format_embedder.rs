@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(leaves.len(), 5, "% - 5 .2 f");
         assert_eq!(
             tree.node(tree.root())
-                .attribute("language")
+                .attribute(uast_core::AttributeKey::Language)
                 .unwrap()
                 .as_text(),
             Some("code:printf")

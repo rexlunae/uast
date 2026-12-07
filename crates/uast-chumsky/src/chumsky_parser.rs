@@ -2,8 +2,8 @@ use chumsky::inspector::SimpleState;
 use chumsky::prelude::*;
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AttributeValue, DialectId, MarkupNode, NodeId, NodeType, Span, Speaker, Spoken, TokenKind,
-    TreeBuilder, Uast,
+    AttributeKey, AttributeValue, DialectId, MarkupNode, NodeId, NodeType, Span, Speaker, Spoken,
+    TokenKind, TreeBuilder, Uast,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -256,10 +256,7 @@ fn token_run<'a>() -> impl Parser<'a, &'a str, Vec<NodeId>, Extra<'a>> {
             let pushed = extra.state().0.push_leaf(
                 NodeType::TOKEN,
                 to_span(span),
-                vec![(
-                    "kind".to_string(),
-                    AttributeValue::Text(kind.as_str().to_string()),
-                )],
+                vec![AttributeKey::Kind.text(kind.as_str())],
             );
             match pushed {
                 Ok(id) => ids.push(id),
@@ -278,7 +275,7 @@ fn hole<'a>() -> impl Parser<'a, &'a str, Vec<NodeId>, Extra<'a>> {
         .try_map_with(|expect, extra| {
             let span = extra.span();
             let attributes = match expect {
-                Some(expect) => vec![("expect".to_string(), AttributeValue::Text(expect))],
+                Some(expect) => vec![(AttributeKey::Expect.into(), AttributeValue::Text(expect))],
                 None => Vec::new(),
             };
             extra
@@ -566,10 +563,15 @@ mod tests {
         let holes = tree.holes();
         assert_eq!(holes.len(), 2);
         assert_eq!(
-            tree.node(holes[0]).attribute("expect"),
+            tree.node(holes[0])
+                .attribute(uast_core::AttributeKey::Expect),
             Some(&AttributeValue::Text("Sentence".to_string()))
         );
-        assert_eq!(tree.node(holes[1]).attribute("expect"), None);
+        assert_eq!(
+            tree.node(holes[1])
+                .attribute(uast_core::AttributeKey::Expect),
+            None
+        );
         assert!(!tree.is_finished());
     }
 

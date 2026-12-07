@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use uast_core::{
-    AssemblySyntax, AttributeValue, InstructionSet, MachineNode, MemoryRole, NodeId, NodeType,
-    Span, TreeBuilder,
+    AssemblySyntax, AttributeKey, AttributeValue, InstructionSet, MachineNode, MemoryRole, NodeId,
+    NodeType, Span, TreeBuilder,
 };
 
 use crate::constant::constant;
@@ -1281,7 +1281,7 @@ impl<'a> Reading<'a, '_> {
         };
         let text = self.text(range);
         let stated = (
-            MemoryRole::KEY.to_string(),
+            AttributeKey::Role.to_string(),
             AttributeValue::Text(role.name().to_string()),
         );
         if self.lexicon.sass

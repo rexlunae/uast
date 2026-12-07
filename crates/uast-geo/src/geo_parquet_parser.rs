@@ -8,7 +8,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uast_core::{
-    AttributeValue, CrsAuthority, CrsId, Envelope, NodeId, NodeType, Position, Span, TreeBuilder,
+    AttributeKey, AttributeValue, CrsAuthority, CrsId, Envelope, NodeId, NodeType, Position, Span,
+    TreeBuilder,
 };
 
 /// The magic a Parquet file starts and ends with.
@@ -171,7 +172,7 @@ impl GeoParquetParser {
             if let Some((offset, value)) = &pair.value {
                 let attributes = if pair.key.1 == "geo" {
                     vec![(
-                        "language".to_string(),
+                        AttributeKey::Language.into(),
                         AttributeValue::Text("code:json".to_string()),
                     )]
                 } else {
@@ -238,7 +239,7 @@ impl GeoParquetParser {
             NodeType::ROOT,
             span(0, length),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:geoparquet".to_string()),
             )],
             &[body],
@@ -415,7 +416,9 @@ mod tests {
             .pre_order_ids()
             .into_iter()
             .find(|&id| {
-                file.tree.node(id).attribute("language")
+                file.tree
+                    .node(id)
+                    .attribute(uast_core::AttributeKey::Language)
                     == Some(&AttributeValue::Text("code:json".to_string()))
             })
             .unwrap();

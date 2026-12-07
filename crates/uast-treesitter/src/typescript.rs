@@ -125,7 +125,7 @@ mod tests {
             .node(tree.root())
             .attributes
             .iter()
-            .find(|(k, _)| k == "language")
+            .find(|(k, _)| *k == uast_core::AttributeKey::Language)
             .and_then(|(_, v)| v.as_text());
         assert_eq!(recorded, Some("code:tsx"));
         // The TSX grammar is a distinct grammar from plain TypeScript.

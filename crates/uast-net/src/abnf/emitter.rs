@@ -6,7 +6,9 @@ use super::numeric::Numeric;
 use super::rule::Rule;
 use std::collections::HashMap;
 use std::ops::Range;
-use uast_core::{AttributeValue, NodeId, NodeType, Span, TokenKind, TreeBuilder, TreeError};
+use uast_core::{
+    AttributeKey, AttributeValue, NodeId, NodeType, Span, TokenKind, TreeBuilder, TreeError,
+};
 
 /// Writes parsed rules into a tree, resolving each reference to the name
 /// of the rule it means and noting what the rule list gets wrong.
@@ -95,10 +97,7 @@ impl Emitter {
         self.builder.push_leaf(
             NodeType::TOKEN,
             span(range),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(TokenKind::Comment.as_str().into()),
-            )],
+            vec![AttributeKey::Kind.text(TokenKind::Comment.as_str())],
         )
     }
 

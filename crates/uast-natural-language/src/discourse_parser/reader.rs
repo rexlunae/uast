@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use uast_core::{NodeId, NodeType, TreeBuilder, TreeError};
+use uast_core::{AttributeKey, NodeId, NodeType, TreeBuilder, TreeError};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{Embedder, words};
@@ -215,9 +215,10 @@ impl Reader<'_> {
         else {
             return Ok(None);
         };
-        let (Some(body), Some(language)) =
-            (tree.body(), tree.node(tree.root()).attribute("language"))
-        else {
+        let (Some(body), Some(language)) = (
+            tree.body(),
+            tree.node(tree.root()).attribute(AttributeKey::Language),
+        ) else {
             return Ok(None);
         };
         let mark = builder.len();
@@ -225,7 +226,7 @@ impl Reader<'_> {
             &tree,
             body,
             part.start as u64,
-            vec![("language".to_string(), language.clone())],
+            vec![(AttributeKey::Language.into(), language.clone())],
         ) {
             Ok(id) => Ok(Some(id)),
             Err(_) => {

@@ -4,8 +4,8 @@ use crate::wkt_axis_direction::WktAxisDirection;
 use crate::wkt_cs_kind::WktCsKind;
 use crate::{WktCrs, WktCrsError, WktCrsVersion};
 use uast_core::{
-    AttributeValue, AxisOrder, CrsAuthority, CrsId, CrsKind, GeoNode, NodeId, NodeType, Ordinate,
-    Span, TokenKind, Tree, TreeBuilder,
+    AttributeKey, AttributeValue, AxisOrder, CrsAuthority, CrsId, CrsKind, GeoNode, NodeId,
+    NodeType, Ordinate, Span, TokenKind, Tree, TreeBuilder,
 };
 
 /// How deep elements may nest before the reader gives up. Real definitions nest
@@ -62,7 +62,7 @@ impl<'a> Reader<'a> {
         // The version is read from the finished elements, then stated on the
         // root, so a reader of the tree alone knows which WKT it holds.
         let language = (
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text("code:wkt-crs".to_string()),
         );
         let mut probe = self.builder.clone();
@@ -99,10 +99,7 @@ impl<'a> Reader<'a> {
         Ok(self.builder.push_leaf(
             NodeType::TOKEN,
             span(start, self.at),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(kind.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(kind.as_str())],
         )?)
     }
 

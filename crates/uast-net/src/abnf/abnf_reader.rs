@@ -1,7 +1,7 @@
 use super::emitter::Emitter;
 use super::parser::Parser;
 use super::{AbnfDocument, AbnfError, AbnfIssue};
-use uast_core::{AttributeValue, Grammar, NodeType, SourceLanguage, Span};
+use uast_core::{AttributeKey, AttributeValue, Grammar, NodeType, SourceLanguage, Span};
 
 /// Reads an ABNF rule list (RFC 5234 and RFC 7405) into a tree.
 ///
@@ -26,7 +26,7 @@ impl AbnfReader {
             NodeType::ROOT,
             Span::new(0, source.len() as u64).unwrap_or(Span::EMPTY),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(SourceLanguage::Grammar(language).to_string()),
             )],
             &[module],

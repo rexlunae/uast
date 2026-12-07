@@ -1,14 +1,20 @@
 //! Builds a Modelica tree as the reader walks the source.
 
-use uast_core::{AttributeValue, NodeId, NodeType, Span, TokenKind, Tree, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, NodeId, NodeType, Span, TokenKind, Tree,
+    TreeBuilder,
+};
 
 use crate::ModelicaError;
 use crate::modelica_plan_frame::ModelicaPlanFrame;
 use crate::modelica_planned_node::ModelicaPlannedNode;
 
 /// A text attribute.
-pub(crate) fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.into()))
+pub(crate) fn text(key: impl AttributeName, value: impl Into<String>) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.into()),
+    )
 }
 
 /// A flag attribute.
@@ -143,7 +149,7 @@ impl ModelicaPlan {
         let root = builder.push(
             NodeType::ROOT,
             whole,
-            vec![text("language", language)],
+            vec![text(AttributeKey::Language, language)],
             &[file],
         )?;
         Ok(builder.finish(root)?)
