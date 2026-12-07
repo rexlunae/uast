@@ -134,6 +134,8 @@ impl InstructionSet {
     pub const XTENSA: Self = Self("xtensa");
     /// Direct3D shader bytecode (DXBC).
     pub const DXBC: Self = Self("dxbc");
+    /// AMD R600 (TeraScale).
+    pub const R600: Self = Self("r600");
 
     /// Whether it is an x86 instruction set: 16-, 32- or 64-bit x86, or IAMCU.
     pub fn is_x86(self) -> bool {
@@ -426,6 +428,7 @@ mod tests {
             InstructionSet::RISCV128,
             InstructionSet::XTENSA,
             InstructionSet::DXBC,
+            InstructionSet::R600,
         ] {
             assert_eq!(isa.as_str().parse::<InstructionSet>().unwrap(), isa);
         }
