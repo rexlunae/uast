@@ -11,6 +11,7 @@
 mod aarch64;
 mod abi;
 mod arm;
+mod arm_condition;
 mod basic_block;
 mod behaviour;
 mod bit_op;
@@ -73,6 +74,7 @@ mod use_kind;
 mod use_site;
 mod value;
 mod x86;
+mod x86_condition;
 
 #[cfg(test)]
 mod data_flow_tests;
@@ -86,6 +88,7 @@ mod tests;
 use aarch64::AArch64;
 pub use abi::Abi;
 use arm::Arm;
+use arm_condition::ArmCondition;
 pub use basic_block::BasicBlock;
 pub use behaviour::Behaviour;
 pub use bit_op::BitOp;
@@ -144,3 +147,4 @@ pub use use_kind::UseKind;
 pub use use_site::UseSite;
 pub use value::Value;
 use x86::X86;
+use x86_condition::X86Condition;

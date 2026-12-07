@@ -2,7 +2,7 @@
 //! what an instruction set means.
 
 use super::processor_table::PROCESSORS;
-use super::{InstructionSet, MachineError, ProcessorKind, ProcessorRecord};
+use super::{InstructionSet, MachineError, ProcessorFeature, ProcessorKind, ProcessorRecord};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -61,12 +61,12 @@ impl Processor {
     }
 
     /// Its features: its own and its bases', each once, the base's first.
-    pub fn features(self) -> Vec<&'static str> {
+    pub fn features(self) -> Vec<ProcessorFeature> {
         let mut chain = vec![self];
         while let Some(base) = chain.last().and_then(|last| last.base()) {
             chain.push(base);
         }
-        let mut features: Vec<&'static str> = Vec::new();
+        let mut features: Vec<ProcessorFeature> = Vec::new();
         for processor in chain.into_iter().rev() {
             for &feature in processor.record().features {
                 if !features.contains(&feature) {
@@ -78,7 +78,7 @@ impl Processor {
     }
 
     /// Whether it has `feature` (as LLVM names it: `avx2`, `lse`, `sve2`).
-    pub fn has(self, feature: &str) -> bool {
+    pub fn has(self, feature: ProcessorFeature) -> bool {
         self.features().contains(&feature)
     }
 
@@ -86,7 +86,7 @@ impl Processor {
     /// processor of its instruction set does. A feature no processor of its set names
     /// is not known to be lacking, so a reader refuses nothing the registry does not
     /// record.
-    pub fn lacks(self, feature: &str) -> bool {
+    pub fn lacks(self, feature: ProcessorFeature) -> bool {
         let isa = self.record().isa;
         !self.has(feature)
             && PROCESSORS
@@ -164,7 +164,7 @@ impl fmt::Display for Processor {
 #[cfg(test)]
 mod tests {
     use super::{PROCESSORS, Processor};
-    use crate::{InstructionSet, ProcessorKind};
+    use crate::{InstructionSet, ProcessorFeature, ProcessorKind};
 
     fn processor(name: &str) -> Processor {
         name.parse().unwrap()
@@ -202,19 +202,34 @@ mod tests {
     fn features_accumulate_along_the_bases() {
         let v3 = processor("x86-64-v3");
         assert_eq!(v3.kind(), ProcessorKind::Level);
-        assert!(v3.has("avx2") && v3.has("sse4.2") && v3.has("sse2"));
-        assert!(!v3.has("avx512f"));
+        assert!(
+            v3.has(ProcessorFeature::Avx2)
+                && v3.has(ProcessorFeature::Sse42)
+                && v3.has(ProcessorFeature::Sse2)
+        );
+        assert!(!v3.has(ProcessorFeature::Avx512f));
         let zen4 = processor("znver4");
         assert_eq!(zen4.kind(), ProcessorKind::Model);
-        assert!(zen4.has("avx512f") && zen4.has("sha") && zen4.has("avx2"));
+        assert!(
+            zen4.has(ProcessorFeature::Avx512f)
+                && zen4.has(ProcessorFeature::Sha)
+                && zen4.has(ProcessorFeature::Avx2)
+        );
         // Armv9.0 builds on Armv8.5, not on Armv8.9.
         let v9 = processor("armv9-a");
-        assert!(v9.has("sve2") && v9.has("bti") && v9.has("lse"));
-        assert!(!v9.has("bf16") && !v9.has("mops"));
-        assert!(processor("armv9.1-a").has("bf16"));
+        assert!(
+            v9.has(ProcessorFeature::Sve2)
+                && v9.has(ProcessorFeature::Bti)
+                && v9.has(ProcessorFeature::Lse)
+        );
+        assert!(!v9.has(ProcessorFeature::Bf16) && !v9.has(ProcessorFeature::Mops));
+        assert!(processor("armv9.1-a").has(ProcessorFeature::Bf16));
         // A feature is listed once, the base's first.
         let features = processor("x86-64-v2").features();
-        assert_eq!(features[..2], ["cmov", "cx8"]);
+        assert_eq!(
+            features[..2],
+            [ProcessorFeature::Cmov, ProcessorFeature::Cx8]
+        );
         assert_eq!(features.len(), 13);
     }
 
@@ -238,16 +253,16 @@ mod tests {
     #[test]
     fn a_processor_lacks_only_what_another_of_its_set_has() {
         let v3 = processor("x86-64-v3");
-        assert!(v3.lacks("avx512f") && v3.lacks("sha"));
-        assert!(!v3.lacks("avx2"));
+        assert!(v3.lacks(ProcessorFeature::Avx512f) && v3.lacks(ProcessorFeature::Sha));
+        assert!(!v3.lacks(ProcessorFeature::Avx2));
         // No x86-64 row names SSE4a, so nothing is known to lack it.
-        assert!(!v3.lacks("sse4a"));
+        assert!(!v3.lacks(ProcessorFeature::Sse4a));
         // Nor do features of another set count: SVE is Arm's.
-        assert!(!v3.lacks("sve"));
-        assert!(processor("armv8.5-a").lacks("sve"));
-        assert!(!processor("armv9-a").lacks("sve"));
+        assert!(!v3.lacks(ProcessorFeature::Sve));
+        assert!(processor("armv8.5-a").lacks(ProcessorFeature::Sve));
+        assert!(!processor("armv9-a").lacks(ProcessorFeature::Sve));
         // A GPU generation is known by no features, so lacks none.
-        assert!(!processor("sm_90").lacks("avx2"));
+        assert!(!processor("sm_90").lacks(ProcessorFeature::Avx2));
     }
 
     #[test]

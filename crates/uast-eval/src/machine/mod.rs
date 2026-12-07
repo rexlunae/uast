@@ -9,7 +9,7 @@
 //! program is rewritten before it runs: every record, array and global, and
 //! every scalar whose address is taken, lives in a block of memory the
 //! interpreter keeps, reached by its address; loads, stores and copies go
-//! through the `$machine.` operations ([`intrinsics`]), and `Fixed`
+//! through the machine operations ([`Operation`], run by [`intrinsics`]), and `Fixed`
 //! arithmetic is kept to its width. A program with none of these runs as
 //! it is.
 mod entry;
@@ -26,12 +26,13 @@ mod memory;
 mod operation;
 mod owner_parts;
 mod owner_walk;
+mod piece;
 mod scalar;
 mod system;
 mod variable;
 
-pub(crate) use intrinsics::PREFIX;
 pub(crate) use memory::Memory;
+pub(crate) use operation::Operation;
 
 use lowering::{Lowering, visit_expression};
 use uast_semantic::{ExpressionKind as K, Program, Statement, TypeDefinition, ValueType};

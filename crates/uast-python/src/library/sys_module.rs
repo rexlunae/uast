@@ -1,6 +1,7 @@
 //! The `sys` module.
 
 use crate::library::builtins::raise;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::file_methods::stream;
 use crate::library::helpers::{native, only};
 use crate::library::modules::module_of;
@@ -49,7 +50,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     if given > 0 {
                         return Err(raise(
                             i,
-                            "TypeError",
+                            ExceptionClass::TypeError,
                             vec![Value::str(format!(
                                 "sys.getrecursionlimit() takes no arguments ({given} given)"
                             ))],
@@ -66,14 +67,14 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     if n > i128::from(i32::MAX) {
                         return Err(raise(
                             i,
-                            "OverflowError",
+                            ExceptionClass::OverflowError,
                             vec![Value::str("Python int too large to convert to C int")],
                         ));
                     }
                     if n < 1 {
                         return Err(raise(
                             i,
-                            "ValueError",
+                            ExceptionClass::ValueError,
                             vec![Value::str(
                                 "recursion limit must be greater or equal than 1",
                             )],
@@ -151,7 +152,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 "exit",
                 native("exit", |i, a| {
                     let code = a.positional.first().cloned().unwrap_or(Value::None);
-                    Err(raise(i, "SystemExit", vec![code]))
+                    Err(raise(i, ExceptionClass::SystemExit, vec![code]))
                 }),
             ),
             (
@@ -187,7 +188,7 @@ pub(crate) fn index(
     let name = class_name(i, v);
     Err(raise(
         i,
-        "TypeError",
+        ExceptionClass::TypeError,
         vec![Value::str(format!(
             "'{name}' object cannot be interpreted as an integer"
         ))],
@@ -208,7 +209,7 @@ pub(crate) fn whole(
             let name = class_name(i, got);
             Err(raise(
                 i,
-                "TypeError",
+                ExceptionClass::TypeError,
                 vec![Value::str(format!(
                     "{method} returned non-int (type {name})"
                 ))],

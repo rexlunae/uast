@@ -1,62 +1,33 @@
 //! Augmented assignment: `target op= value`.
 
-use crate::library::helpers::{Outcome, arg, native};
+use crate::intrinsic::Intrinsic;
+use crate::library::helpers::{Outcome, arg, intrinsic};
+use crate::library::in_place_op::InPlaceOp;
 use crate::library::py_set::PySet;
 use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
 use uast_semantic::BinaryOp;
 
-/// The operators Python has an augmented assignment for.
-const OPERATORS: [BinaryOp; 12] = [
-    BinaryOp::Add,
-    BinaryOp::Subtract,
-    BinaryOp::Multiply,
-    BinaryOp::Divide,
-    BinaryOp::FloorDivide,
-    BinaryOp::Modulo,
-    BinaryOp::Power,
-    BinaryOp::ShiftLeft,
-    BinaryOp::ShiftRight,
-    BinaryOp::BitAnd,
-    BinaryOp::BitOr,
-    BinaryOp::BitXor,
-];
-
 /// The member a class defines `target op= value` with, as Python names it.
 pub(crate) fn method(op: BinaryOp) -> Option<&'static str> {
-    use BinaryOp as B;
-    Some(match op {
-        B::Add => "__iadd__",
-        B::Subtract => "__isub__",
-        B::Multiply => "__imul__",
-        B::Divide => "__itruediv__",
-        B::FloorDivide => "__ifloordiv__",
-        B::Modulo | B::Remainder => "__imod__",
-        B::Power => "__ipow__",
-        B::ShiftLeft => "__ilshift__",
-        B::ShiftRight => "__irshift__",
-        B::BitAnd => "__iand__",
-        B::BitOr => "__ior__",
-        B::BitXor => "__ixor__",
-        _ => return None,
-    })
+    InPlaceOp::of(op).map(InPlaceOp::method)
 }
 
 /// The built-in a lowered `target op= value` calls with the target's value
 /// and `value`: what it gives is what the target is then.
-pub(crate) fn builtin(op: BinaryOp) -> Option<String> {
-    method(op).map(|method| format!("${method}"))
+pub(crate) fn builtin(op: BinaryOp) -> Option<Intrinsic> {
+    InPlaceOp::of(op).map(Intrinsic::InPlace)
 }
 
 /// Binds those built-ins in `m`.
 pub(crate) fn insert(m: &mut Map) {
-    for op in OPERATORS {
-        let Some(name) = builtin(op) else { continue };
-        let body = native(&name, move |i, a| {
+    for op in InPlaceOp::ALL {
+        let which = Intrinsic::InPlace(op);
+        let op = op.binary();
+        intrinsic(m, which, move |i, a| {
             let target = arg(i, &a, 0, "target")?;
             let value = arg(i, &a, 1, "value")?;
             augmented(i, op, &target, &value)
         });
-        m.insert_str(&name, body);
     }
 }
 

@@ -2,7 +2,7 @@ use uast_semantic::{Signedness, ValueType};
 
 /// A value memory holds in its own bytes, as a load or store names it: an
 /// integer of a width and signedness, a pointer, a float or a Boolean.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Scalar {
     Integer {
         bits: u16,

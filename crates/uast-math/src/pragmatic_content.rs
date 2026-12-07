@@ -7,7 +7,7 @@ use uast_xml::XmlDocument;
 
 use crate::content_mathml_reader::element;
 use crate::xml_meaning::{elements, variable};
-use crate::{MathExpression, MathSymbol, Variable};
+use crate::{ContentDictionary, MathExpression, MathSymbol, Variable};
 
 /// The elements that qualify an `apply` instead of being its arguments.
 const QUALIFIERS: [&str; 8] = [
@@ -43,7 +43,7 @@ pub(crate) fn operator(name: &str) -> Option<MathSymbol> {
     };
     MathSymbol::ALL
         .into_iter()
-        .find(|symbol| symbol.name() == renamed && symbol.dictionary() != "uast1")
+        .find(|symbol| symbol.name() == renamed && symbol.dictionary() != ContentDictionary::Uast1)
 }
 
 /// Whether an element name is a qualifier of an `apply`.

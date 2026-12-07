@@ -1,16 +1,17 @@
 //! The built-ins a lowered `match` statement calls to test its patterns.
 
+use crate::intrinsic::Intrinsic;
 use crate::library::builtins::{WRAPPED, class_check};
-use crate::library::helpers::{Outcome, arg, fail, integer, native};
+use crate::library::helpers::{Outcome, arg, fail, integer, intrinsic};
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
 use uast_semantic::BinaryOp;
 
 /// Binds the built-ins `match` statements use in `m`.
 pub(crate) fn insert(m: &mut Map) {
-    m.insert_str("$match_sequence", native("$match_sequence", sequence));
-    m.insert_str("$match_mapping", native("$match_mapping", mapping));
-    m.insert_str("$match_rest", native("$match_rest", rest));
-    m.insert_str("$match_class", native("$match_class", class));
+    intrinsic(m, Intrinsic::MatchSequence, sequence);
+    intrinsic(m, Intrinsic::MatchMapping, mapping);
+    intrinsic(m, Intrinsic::MatchRest, rest);
+    intrinsic(m, Intrinsic::MatchClass, class);
 }
 
 /// The value a program's object made from a built-in type keeps, or the

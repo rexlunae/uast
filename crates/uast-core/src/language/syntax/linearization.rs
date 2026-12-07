@@ -1,4 +1,6 @@
-use super::{DependencyAnalysis, Feature, SyntacticWord, UPos, UniversalRelation};
+use super::{
+    DependencyAnalysis, Feature, FeatureName, FeatureValue, SyntacticWord, UPos, UniversalRelation,
+};
 use crate::LanguageError;
 use serde::{Deserialize, Serialize};
 
@@ -565,11 +567,10 @@ impl Linearization {
 fn finite_verb(word: &SyntacticWord) -> bool {
     matches!(word.upos, UPos::Verb | UPos::Aux)
         && !word.features.iter().any(|feature| {
-            feature.name.as_str() == "VerbForm"
-                && feature
-                    .values
-                    .iter()
-                    .any(|value| matches!(value.as_str(), "Inf" | "Ger" | "Part"))
+            feature.name == FeatureName::VERB_FORM
+                && feature.values.iter().any(|value| {
+                    [FeatureValue::INF, FeatureValue::GER, FeatureValue::PART].contains(value)
+                })
         })
 }
 

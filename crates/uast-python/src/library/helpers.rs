@@ -1,5 +1,6 @@
 //! Argument handling for the library's native functions.
 
+use crate::library::exception_class::ExceptionClass;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Native, Value};
 
@@ -10,6 +11,17 @@ pub(crate) fn native(
     body: impl Fn(&mut Interpreter, Arguments) -> Outcome + 'static,
 ) -> Value {
     Native::value(name, body)
+}
+
+/// Binds the intrinsic `which` in `m` to a native of `body`, under the
+/// name the lowering calls it by.
+pub(crate) fn intrinsic(
+    m: &mut uast_eval::Map,
+    which: crate::intrinsic::Intrinsic,
+    body: impl Fn(&mut Interpreter, Arguments) -> Outcome + 'static,
+) {
+    let symbol = which.symbol();
+    m.insert_str(symbol, Native::value(symbol, body));
 }
 
 /// The field of a builtin type's method that holds the type it is bound
@@ -71,7 +83,7 @@ pub(crate) fn only(i: &mut Interpreter, a: &Arguments, function: &str) -> Outcom
     };
     Err(crate::library::builtins::raise(
         i,
-        "TypeError",
+        ExceptionClass::TypeError,
         vec![Value::str(message)],
     ))
 }
@@ -176,7 +188,7 @@ pub(crate) fn is_type_error(i: &mut Interpreter, e: &Exception) -> bool {
     if e.kind == Some(ErrorKind::Type) {
         return true;
     }
-    match (&e.value, i.host().global("TypeError")) {
+    match (&e.value, i.host().global(ExceptionClass::TypeError.name())) {
         (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
         _ => false,
     }
@@ -201,7 +213,7 @@ pub(crate) fn int_value(i: &mut Interpreter, v: &Value) -> Option<i128> {
         Value::Object(o) => {
             let int_class = matches!(
                 o.class.member("$builtin"),
-                Some(Value::Native(n)) if &*n.name == "int"
+                Some(Value::Native(n)) if crate::library::builtin_type::BuiltinType::Int.is(&n)
             );
             match i.host().unwrap(v) {
                 Some(Value::Int(n)) if int_class => Some(n),

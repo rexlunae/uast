@@ -1,61 +1,49 @@
-//! The operations the machine lowering calls (`$machine.load` and the
-//! rest): what a program with machine types does with memory and with
-//! `Fixed` integers, which the evaluator's own values do not.
+//! The operations the machine lowering calls ([`Operation`]): what a
+//! program with machine types does with memory and with `Fixed` integers,
+//! which the evaluator's own values do not.
 use super::operation::Operation;
+use super::piece::Piece;
 use super::scalar::{Scalar, wrap};
 use crate::{ErrorKind, Exception, Interpreter, Value};
 
-/// The prefix of the functions the machine lowering calls.
-pub(crate) const PREFIX: &str = "$machine.";
-
 impl Interpreter {
-    /// Runs the machine operation `name` (after [`PREFIX`]) on `values`.
-    pub(crate) fn machine_call(
-        &mut self,
-        name: &str,
-        values: Vec<Value>,
-    ) -> Result<Value, Exception> {
-        let Some(operation) = Operation::from_name(name) else {
-            return Err(self.error(
-                ErrorKind::Name,
-                &format!("no machine operation {PREFIX}{name}"),
-            ));
-        };
-        self.machine_operation(operation, values)
-    }
-
-    fn machine_operation(
+    /// Runs the machine operation `operation` on `values`.
+    pub(crate) fn machine_operation(
         &mut self,
         operation: Operation,
         values: Vec<Value>,
     ) -> Result<Value, Exception> {
-        let name = operation.name();
         let int = |this: &mut Self, i: usize| -> Result<i128, Exception> {
             match values.get(i) {
                 Some(Value::Int(n)) => Ok(*n),
                 Some(Value::Bool(b)) => Ok(i128::from(*b)),
                 other => Err(this.error(
                     ErrorKind::Type,
-                    &format!("{PREFIX}{name}: argument {i} is {other:?}, not an integer"),
+                    &format!("{operation}: argument {i} is {other:?}, not an integer"),
                 )),
             }
         };
         let address = |this: &mut Self, i: usize| -> Result<u64, Exception> {
             let n = int(this, i)?;
-            u64::try_from(n).map_err(|_| {
-                this.error(
-                    ErrorKind::Memory,
-                    &format!("{PREFIX}{name}: no address {n}"),
-                )
-            })
+            u64::try_from(n)
+                .map_err(|_| this.error(ErrorKind::Memory, &format!("{operation}: no address {n}")))
         };
         let scalar = |this: &mut Self, i: usize| -> Result<Scalar, Exception> {
             match values.get(i) {
                 Some(Value::Str(s)) => Scalar::from_name(s).ok_or_else(|| {
-                    this.error(ErrorKind::Type, &format!("{PREFIX}{name}: no scalar {s}"))
+                    this.error(ErrorKind::Type, &format!("{operation}: no scalar {s}"))
                 }),
-                _ => Err(this.error(ErrorKind::Type, &format!("{PREFIX}{name}: a scalar's name"))),
+                _ => Err(this.error(ErrorKind::Type, &format!("{operation}: a scalar's name"))),
             }
+        };
+        // What the piece named at `i` holds, as the lowering writes it.
+        let piece = |this: &mut Self, i: usize| -> Result<Piece, Exception> {
+            let name = match values.get(i) {
+                Some(Value::Str(s)) => s.to_string(),
+                _ => String::new(),
+            };
+            Piece::from_name(&name)
+                .ok_or_else(|| this.error(ErrorKind::Type, &format!("no scalar {name}")))
         };
         // The width and signedness a `Fixed` operation's arguments give
         // from `i`.
@@ -66,7 +54,7 @@ impl Interpreter {
                 Ok(bits @ 1..=128) => Ok((bits, signed)),
                 _ => Err(this.error(
                     ErrorKind::Type,
-                    &format!("{PREFIX}{name}: no integer of {bits} bits"),
+                    &format!("{operation}: no integer of {bits} bits"),
                 )),
             }
         };
@@ -139,23 +127,14 @@ impl Interpreter {
                 let mut i = 2;
                 while i + 2 < values.len() {
                     let offset = address(self, i)?;
-                    let kind = match &values[i + 1] {
-                        Value::Str(s) => s.to_string(),
-                        _ => String::new(),
+                    let bytes = match piece(self, i + 1)? {
+                        Piece::Bytes(length) => {
+                            let from = address(self, i + 2)?;
+                            self.bytes(from, length)?
+                        }
+                        Piece::Scalar(kind) => self.scalar_bytes(kind, &values[i + 2])?,
                     };
-                    let value = values[i + 2].clone();
-                    if let Some(copied) = kind.strip_prefix('c') {
-                        let length: u64 = copied.parse().unwrap_or(0);
-                        let from = address(self, i + 2)?;
-                        let bytes = self.bytes(from, length)?;
-                        self.put(at + offset, &bytes)?;
-                    } else {
-                        let Some(kind) = Scalar::from_name(&kind) else {
-                            return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
-                        };
-                        let bytes = self.scalar_bytes(kind, &value)?;
-                        self.put(at + offset, &bytes)?;
-                    }
+                    self.put(at + offset, &bytes)?;
                     i += 3;
                 }
                 Value::Int(i128::from(at))
@@ -165,19 +144,15 @@ impl Interpreter {
                 let count = address(self, 1)?;
                 let size = address(self, 2)?;
                 let align = address(self, 3)?;
-                let kind = match values.get(4) {
-                    Some(Value::Str(s)) => s.to_string(),
-                    _ => String::new(),
-                };
-                let each = if kind.starts_with('c') {
-                    let from = address(self, 5)?;
-                    self.bytes(from, size)?
-                } else {
-                    let Some(kind) = Scalar::from_name(&kind) else {
-                        return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
-                    };
-                    let value = values.get(5).cloned().unwrap_or(Value::None);
-                    self.scalar_bytes(kind, &value)?
+                let each = match piece(self, 4)? {
+                    Piece::Bytes(_) => {
+                        let from = address(self, 5)?;
+                        self.bytes(from, size)?
+                    }
+                    Piece::Scalar(kind) => {
+                        let value = values.get(5).cloned().unwrap_or(Value::None);
+                        self.scalar_bytes(kind, &value)?
+                    }
                 };
                 let moved = count
                     .checked_mul(size)
@@ -199,19 +174,15 @@ impl Interpreter {
                 let count = address(self, 1)?;
                 let size = address(self, 2)?;
                 let align = address(self, 3)?;
-                let kind = match values.get(4) {
-                    Some(Value::Str(s)) => s.to_string(),
-                    _ => String::new(),
-                };
-                let each = if kind.starts_with('c') {
-                    let from = address(self, 0)?;
-                    self.bytes(from, size)?
-                } else {
-                    let Some(kind) = Scalar::from_name(&kind) else {
-                        return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
-                    };
-                    let value = values.first().cloned().unwrap_or(Value::None);
-                    self.scalar_bytes(kind, &value)?
+                let each = match piece(self, 4)? {
+                    Piece::Bytes(_) => {
+                        let from = address(self, 0)?;
+                        self.bytes(from, size)?
+                    }
+                    Piece::Scalar(kind) => {
+                        let value = values.first().cloned().unwrap_or(Value::None);
+                        self.scalar_bytes(kind, &value)?
+                    }
                 };
                 let Some(total) = count.checked_mul(size) else {
                     return Err(self.error(ErrorKind::Memory, "out of addresses"));
@@ -428,7 +399,7 @@ impl Interpreter {
                     let marked = at.checked_add(mark).ok_or_else(|| {
                         self.error(
                             ErrorKind::Overflow,
-                            &format!("{PREFIX}{name}: no room above {at} for {mark}"),
+                            &format!("{operation}: no room above {at} for {mark}"),
                         )
                     })?;
                     Value::Int(marked)

@@ -1,5 +1,6 @@
 //! `format!` and its kin: format strings, `Display` and `Debug`.
 
+use crate::class_kind::ClassKind;
 use crate::library::collections::{RangeValue, RustMap};
 use crate::library::helpers::*;
 use crate::library::values::*;
@@ -494,10 +495,7 @@ pub(crate) fn debug(
                 return user_fmt_with(i, &f, &v, &spec);
             }
             let name = o.class.name.to_string();
-            let kind = match o.class.member("$kind") {
-                Some(Value::Str(k)) => k.to_string(),
-                _ => "named".into(),
-            };
+            let kind = ClassKind::of(&o.class).unwrap_or(ClassKind::Named);
             let fields = match o.class.member("$fields") {
                 Some(Value::Tuple(t)) => t.iter().filter_map(text).collect::<Vec<_>>(),
                 _ => vec![],
@@ -506,13 +504,13 @@ pub(crate) fn debug(
                 .iter()
                 .map(|f| o.fields.borrow().get_str(f).unwrap_or(Value::None))
                 .collect();
-            match kind.as_str() {
-                "unit" | "enum" => name,
-                "tuple" => {
+            match kind {
+                ClassKind::Unit | ClassKind::Enum => name,
+                ClassKind::Tuple => {
                     let inner = list(i, "(", ")", values)?;
                     format!("{name}{inner}")
                 }
-                _ => {
+                ClassKind::Named => {
                     if fields.is_empty() {
                         return Ok(name);
                     }

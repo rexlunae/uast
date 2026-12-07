@@ -3,7 +3,6 @@
 use uast_core::Span;
 use uast_semantic::{Expression, ExpressionKind as K, Program, Statement};
 
-use super::PREFIX;
 use super::operation::Operation;
 use crate::{ErrorKind, Exception, Interpreter, Value};
 
@@ -29,8 +28,8 @@ impl Interpreter {
         let given = match takes {
             Some(0) => vec![],
             Some(2) => vec![
-                machine(Operation::ArgumentCount),
-                machine(Operation::ArgumentVector),
+                Operation::ArgumentCount.call(vec![], Span::EMPTY),
+                Operation::ArgumentVector.call(vec![], Span::EMPTY),
             ],
             Some(n) => {
                 return Err(self.error(
@@ -71,14 +70,4 @@ impl Interpreter {
             Err(e) => Err(e),
         }
     }
-}
-
-fn machine(operation: Operation) -> Expression {
-    Expression::new(
-        K::Call {
-            function: format!("{PREFIX}{}", operation.name()),
-            arguments: vec![],
-        },
-        Span::EMPTY,
-    )
 }

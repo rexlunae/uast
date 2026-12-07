@@ -7,6 +7,7 @@
 //! the symbol table, so a binary reads as the program it holds.
 
 mod amdgpu;
+mod amdgpu_header;
 mod code_run;
 #[cfg(test)]
 mod cuda_tests;
@@ -14,10 +15,12 @@ mod fatbin;
 mod header;
 mod image_reading;
 mod object_error;
+mod object_format;
 mod object_reader;
 #[cfg(test)]
 mod object_reader_tests;
 mod processor_notes;
+mod symbol_table;
 
 pub use object_error::ObjectError;
 pub use object_reader::ObjectReader;

@@ -31,17 +31,17 @@ impl Agreement {
     /// A policy over the features `marked`, for the words bearing `relations`.
     ///
     /// ```
-    /// use uast_core::{Agreement, UniversalRelation};
+    /// use uast_core::{Agreement, FeatureName, UniversalRelation};
     ///
-    /// let spanish = Agreement::new(&["Gender", "Number"], &[UniversalRelation::Det]);
+    /// let spanish = Agreement::new(
+    ///     &[FeatureName::GENDER, FeatureName::NUMBER],
+    ///     &[UniversalRelation::Det],
+    /// );
     /// assert_eq!(spanish.marked.len(), 2);
     /// ```
-    pub fn new(marked: &[&str], relations: &[UniversalRelation]) -> Self {
+    pub fn new(marked: &[FeatureName], relations: &[UniversalRelation]) -> Self {
         Self {
-            marked: marked
-                .iter()
-                .map(|name| name.parse().expect("a UD feature name"))
-                .collect(),
+            marked: marked.to_vec(),
             relations: relations.to_vec(),
             from_dependent: Vec::new(),
         }
@@ -51,9 +51,12 @@ impl Agreement {
     /// `relations` -- how a predicate adjective agrees with its subject.
     ///
     /// ```
-    /// use uast_core::{Agreement, UPos, UniversalRelation};
+    /// use uast_core::{Agreement, FeatureName, UPos, UniversalRelation};
     ///
-    /// let spanish = Agreement::new(&["Gender", "Number"], &[UniversalRelation::Det])
+    /// let spanish = Agreement::new(
+    ///     &[FeatureName::GENDER, FeatureName::NUMBER],
+    ///     &[UniversalRelation::Det],
+    /// )
     ///     .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]);
     /// assert_eq!(spanish.from_dependent, [(UniversalRelation::Nsubj, UPos::Adj)]);
     /// ```
@@ -115,7 +118,7 @@ impl Agreement {
 #[cfg(test)]
 mod tests {
     use super::Agreement;
-    use crate::{Feature, UniversalRelation};
+    use crate::{Feature, FeatureName, UniversalRelation};
 
     fn feature(text: &str) -> Feature {
         text.parse().expect("a UD feature")
@@ -123,7 +126,10 @@ mod tests {
 
     #[test]
     fn a_dependent_takes_the_marked_features_of_its_head() {
-        let spanish = Agreement::new(&["Gender", "Number"], &[UniversalRelation::Det]);
+        let spanish = Agreement::new(
+            &[FeatureName::GENDER, FeatureName::NUMBER],
+            &[UniversalRelation::Det],
+        );
         let head = [
             feature("Gender=Fem"),
             feature("Number=Sing"),
@@ -137,7 +143,7 @@ mod tests {
 
     #[test]
     fn a_feature_the_language_does_not_mark_is_not_copied() {
-        let english = Agreement::new(&["Number"], &[UniversalRelation::Det]);
+        let english = Agreement::new(&[FeatureName::NUMBER], &[UniversalRelation::Det]);
         let head = [feature("Gender=Fem"), feature("Number=Plur")];
         assert_eq!(english.of(&head), [feature("Number=Plur")]);
     }
@@ -145,7 +151,7 @@ mod tests {
     #[test]
     fn agreement_is_only_for_the_relations_it_names() {
         let spanish = Agreement::new(
-            &["Gender"],
+            &[FeatureName::GENDER],
             &[UniversalRelation::Det, UniversalRelation::Amod],
         );
         assert!(spanish.agrees(&"det".parse().expect("a relation")));
@@ -164,8 +170,11 @@ mod tests {
              3\tcansada\tcansado\tADJ\t_\t_\t0\troot\t_\t_\n",
         )
         .expect("a well-formed analysis");
-        let spanish = Agreement::new(&["Gender", "Number"], &[UniversalRelation::Det])
-            .taking_from(&[(UniversalRelation::Nsubj, crate::UPos::Adj)]);
+        let spanish = Agreement::new(
+            &[FeatureName::GENDER, FeatureName::NUMBER],
+            &[UniversalRelation::Det],
+        )
+        .taking_from(&[(UniversalRelation::Nsubj, crate::UPos::Adj)]);
         assert_eq!(
             spanish.of_dependents(2, &analysis),
             [feature("Gender=Fem"), feature("Number=Sing")]

@@ -3,6 +3,7 @@
 //! written straight to text as CPython's encoder writes it.
 
 use crate::library::builtins::{merge_sort, raise};
+use crate::library::exception_class::ExceptionClass;
 use crate::library::format::{py_repr, py_str};
 use crate::library::helpers::{integer, opt};
 use std::fmt::Write;
@@ -110,7 +111,7 @@ fn write_json(
             let class = class_name(i, other);
             return Err(raise(
                 i,
-                "TypeError",
+                ExceptionClass::TypeError,
                 vec![Value::str(format!(
                     "Object of type {class} is not JSON serializable"
                 ))],
@@ -135,13 +136,13 @@ fn mark(
     Err(if options.check_circular {
         raise(
             i,
-            "ValueError",
+            ExceptionClass::ValueError,
             vec![Value::str("Circular reference detected")],
         )
     } else {
         raise(
             i,
-            "RecursionError",
+            ExceptionClass::RecursionError,
             vec![Value::str(
                 "maximum recursion depth exceeded while encoding a JSON object",
             )],
@@ -221,7 +222,7 @@ fn key_text(
             let class = class_name(i, k);
             return Err(raise(
                 i,
-                "TypeError",
+                ExceptionClass::TypeError,
                 vec![Value::str(format!(
                     "keys must be str, int, float, bool or None, not {class}"
                 ))],
@@ -268,7 +269,7 @@ fn out_of_range(i: &mut Interpreter, f: f64) -> Exception {
     };
     raise(
         i,
-        "ValueError",
+        ExceptionClass::ValueError,
         vec![Value::str(format!(
             "Out of range float values are not JSON compliant: {shown}"
         ))],

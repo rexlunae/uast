@@ -1,3 +1,4 @@
+use crate::library::exception_class::ExceptionClass;
 use crate::library::format::py_str;
 use crate::library::path_module::{join, normpath, split};
 use crate::library::{
@@ -189,7 +190,7 @@ fn exit_status(i: &mut Interpreter, e: &Exception) -> i32 {
         Value::Object(o) => (o.class.name.to_string(), o.fields.borrow().get_str("args")),
         _ => (String::new(), None),
     };
-    if class != "SystemExit" {
+    if class != ExceptionClass::SystemExit.name() {
         let shown = if class.is_empty() {
             e.message.clone()
         } else {

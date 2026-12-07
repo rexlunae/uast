@@ -1,6 +1,8 @@
 //! Expressions with a value of their own.
 
 use super::{Lowering, R, Target};
+use crate::intrinsic::Intrinsic;
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use crate::ir::*;
 use crate::lowering::names::raw;
 use uast_core::{NodeId, Span};
@@ -131,7 +133,7 @@ impl Lowering<'_> {
                         }
                     }
                     b.extend_from_slice(self.unescape(n, &chunk)?.as_bytes());
-                    call("$cstr", vec![bytes(b, span)], span)
+                    call(Intrinsic::Cstr, vec![bytes(b, span)], span)
                 } else {
                     let decoded = self.unescape(n, &text[1..text.len() - 1])?;
                     string(&decoded, span)
@@ -158,7 +160,7 @@ impl Lowering<'_> {
                     int(decoded.chars().next().map_or(0, |c| c as i128), span)
                 } else {
                     let decoded = self.unescape(n, &text[1..text.len() - 1])?;
-                    call("$char", vec![string(&decoded, span)], span)
+                    call(Intrinsic::Char, vec![string(&decoded, span)], span)
                 }
             }
             "identifier" => self.path(&[raw(t.text(n))], span),
@@ -193,14 +195,14 @@ impl Lowering<'_> {
                         .ok_or_else(|| self.error(n, "an array without its value"))?;
                     let value = self.expr(value)?;
                     let length = self.expr(length)?;
-                    call("$repeat", vec![value, length], span)
+                    call(Intrinsic::Repeat, vec![value, length], span)
                 } else {
                     let elements = t
                         .children(n)
                         .into_iter()
                         .map(|c| self.expr(c))
                         .collect::<R<Vec<_>>>()?;
-                    call("$array", vec![list(elements, span)], span)
+                    call(Intrinsic::Array, vec![list(elements, span)], span)
                 }
             }
             "field_expression" => {
@@ -227,8 +229,8 @@ impl Lowering<'_> {
                             span,
                         ),
                     },
-                    Some('!') => call("$not", vec![value], span),
-                    Some('*') => call("$deref", vec![value], span),
+                    Some('!') => call(Intrinsic::Not, vec![value], span),
+                    Some('*') => call(Intrinsic::Deref, vec![value], span),
                     _ => return self.unsupported(n, "the operator"),
                 }
             }
@@ -251,28 +253,28 @@ impl Lowering<'_> {
                 let returns = self.s.returns.last().cloned().flatten().unwrap_or_default();
                 self.s.pre.push(let_(&temp, value, span));
                 self.s.pre.push(if_(
-                    call("$is_break", vec![name(&temp, span)], span),
+                    call(Intrinsic::IsBreak, vec![name(&temp, span)], span),
                     vec![uast_semantic::Statement::Return {
                         value: call(
-                            "$residual",
+                            Intrinsic::Residual,
                             vec![name(&temp, span), string(&returns, span)],
                             span,
                         ),
                     }],
                     vec![],
                 ));
-                call("$output", vec![name(&temp, span)], span)
+                call(Intrinsic::Output, vec![name(&temp, span)], span)
             }
             "type_cast_expression" => {
                 let value = self.expr(t.required(n, "value")?)?;
                 let ty = t.text(t.required(n, "type")?);
-                call("$cast", vec![value, string(ty, span)], span)
+                call(Intrinsic::Cast, vec![value, string(ty, span)], span)
             }
             "index_expression" => {
                 let children = t.children(n);
                 let value = self.expr(children[0])?;
                 let at = self.expr(children[1])?;
-                call("$index", vec![value, at], span)
+                call(Intrinsic::Index, vec![value, at], span)
             }
             "range_expression" => self.range(n)?,
             "closure_expression" => self.closure(n)?,
@@ -283,7 +285,11 @@ impl Lowering<'_> {
                     .is_some_and(|l| t.kind(l) == "range_expression" && t.text(l) == "..") =>
             {
                 let end = self.expr(t.required(n, "right")?)?;
-                call("$range", vec![none(span), end, bool_(true, span)], span)
+                call(
+                    Intrinsic::Range,
+                    vec![none(span), end, bool_(true, span)],
+                    span,
+                )
             }
             "block"
             | "if_expression"
@@ -448,7 +454,11 @@ impl Lowering<'_> {
                     Argument::Positional(place),
                 ];
                 arguments.extend(self.arguments(arguments_node)?);
-                return Ok(invoke(name("$option_method", span), arguments, span));
+                return Ok(invoke(
+                    intrinsic(Intrinsic::OptionMethod, span),
+                    arguments,
+                    span,
+                ));
             }
             // A method that changes a slice of a container
             // (`buf[..n].copy_from_slice(b)`) changes the container.
@@ -463,14 +473,18 @@ impl Lowering<'_> {
                     Argument::Positional(self.expr(at)?),
                 ];
                 arguments.extend(self.arguments(arguments_node)?);
-                return Ok(invoke(name("$slice_method", span), arguments, span));
+                return Ok(invoke(
+                    intrinsic(Intrinsic::SliceMethod, span),
+                    arguments,
+                    span,
+                ));
             }
             let receiver = self.expr_hinted(receiver_node, receiver_hint.as_deref())?;
             let mut arguments = self.arguments(arguments_node)?;
             if TYPED.contains(&method.as_str())
                 && let Some(wanted) = &wanted
             {
-                arguments.push(Argument::Keyword("$type".into(), string(wanted, span)));
+                arguments.push(keyword(IntrinsicKeyword::Type, string(wanted, span)));
                 // What `parse` is to give, as the value its name stands
                 // for here and the name it was declared under: an import,
                 // an alias and a path through a module are resolved where
@@ -479,8 +493,8 @@ impl Lowering<'_> {
                 if method == "parse"
                     && let Some((class, named)) = self.known_type(&target, span)
                 {
-                    arguments.push(Argument::Keyword("$class".into(), class));
-                    arguments.push(Argument::Keyword("$named".into(), string(&named, span)));
+                    arguments.push(keyword(IntrinsicKeyword::Class, class));
+                    arguments.push(keyword(IntrinsicKeyword::Named, string(&named, span)));
                 }
             }
             return Ok(invoke(field(receiver, &method, span), arguments, span));
@@ -493,7 +507,7 @@ impl Lowering<'_> {
                 "Default::default" | "std::default::Default::default"
             ) {
                 let wanted = wanted.unwrap_or_default();
-                return Ok(call("$default", vec![string(&wanted, span)], span));
+                return Ok(call(Intrinsic::Default, vec![string(&wanted, span)], span));
             }
             if self
                 .names_location_caller(segments)
@@ -509,7 +523,7 @@ impl Lowering<'_> {
         let callee_value = if t.kind(callee) == "parenthesized_expression"
             && matches!(callee_value.kind, K::Field { .. })
         {
-            call("$held", vec![callee_value], span)
+            call(Intrinsic::Held, vec![callee_value], span)
         } else {
             callee_value
         };
@@ -521,7 +535,7 @@ impl Lowering<'_> {
             None => false,
         };
         if tracked {
-            arguments.push(Argument::Keyword("$caller".into(), self.caller_location(n)));
+            arguments.push(keyword(IntrinsicKeyword::Caller, self.caller_location(n)));
         }
         if let Some(segments) = &segments
             && let Some(last) = segments.last()
@@ -542,14 +556,14 @@ impl Lowering<'_> {
                 (segments.len() > 1).then(|| segments[segments.len() - 2].clone())
             });
             if let Some(given) = given.or(wanted) {
-                arguments.push(Argument::Keyword("$type".into(), string(&given, span)));
+                arguments.push(keyword(IntrinsicKeyword::Type, string(&given, span)));
                 // What `transmute` is to give, as the value its name stands
                 // for here: an enum of the program's is chosen among.
                 let target = crate::held_type::type_path(crate::held_type::held_type(&given));
                 if last == "transmute"
                     && let Some((class, _)) = self.known_type(&target, span)
                 {
-                    arguments.push(Argument::Keyword("$class".into(), class));
+                    arguments.push(keyword(IntrinsicKeyword::Class, class));
                 }
             }
         }
@@ -600,11 +614,11 @@ impl Lowering<'_> {
         n: NodeId,
     ) -> R<Expression> {
         let op = match operator {
-            "+" => return Ok(call("$add", vec![left, right], span)),
-            "/" => return Ok(call("$div", vec![left, right], span)),
-            "&" => return Ok(call("$bitand", vec![left, right], span)),
-            "|" => return Ok(call("$bitor", vec![left, right], span)),
-            "^" => return Ok(call("$bitxor", vec![left, right], span)),
+            "+" => return Ok(call(Intrinsic::Add, vec![left, right], span)),
+            "/" => return Ok(call(Intrinsic::Div, vec![left, right], span)),
+            "&" => return Ok(call(Intrinsic::BitAnd, vec![left, right], span)),
+            "|" => return Ok(call(Intrinsic::BitOr, vec![left, right], span)),
+            "^" => return Ok(call(Intrinsic::BitXor, vec![left, right], span)),
             "-" => BinaryOp::Subtract,
             "*" => BinaryOp::Multiply,
             "%" => BinaryOp::Remainder,
@@ -612,7 +626,7 @@ impl Lowering<'_> {
             ">>" => BinaryOp::ShiftRight,
             "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 return Ok(call(
-                    "$compare",
+                    Intrinsic::Compare,
                     vec![string(operator, span), left, right],
                     span,
                 ));
@@ -635,7 +649,7 @@ impl Lowering<'_> {
                 match resolved.kind {
                     K::Name(n) => {
                         let marker = self.scope_marker(span);
-                        call("$ref", vec![string(&n, span), marker], span)
+                        call(Intrinsic::Ref, vec![string(&n, span), marker], span)
                     }
                     _ => resolved,
                 }
@@ -643,13 +657,17 @@ impl Lowering<'_> {
             "field_expression" => {
                 let object = self.expr(t.required(value, "value")?)?;
                 let member = raw(t.text(t.required(value, "field")?));
-                call("$ref_field", vec![object, string(&member, span)], span)
+                call(
+                    Intrinsic::RefField,
+                    vec![object, string(&member, span)],
+                    span,
+                )
             }
             "index_expression" => {
                 let children = t.children(value);
                 let container = self.expr(children[0])?;
                 let at = self.expr(children[1])?;
-                call("$ref_index", vec![container, at], span)
+                call(Intrinsic::RefIndex, vec![container, at], span)
             }
             "parenthesized_expression" => {
                 let inner = t.children(value)[0];
@@ -677,7 +695,7 @@ impl Lowering<'_> {
             None => none(span),
         };
         Ok(call(
-            "$range",
+            Intrinsic::Range,
             vec![start, end, bool_(inclusive, span)],
             span,
         ))
@@ -798,7 +816,7 @@ impl Lowering<'_> {
             }
         }
         Ok(call(
-            "$struct",
+            Intrinsic::Struct,
             vec![ty, tuple(names, span), tuple(values, span), base],
             span,
         ))

@@ -1,5 +1,6 @@
 use uast_core::{
-    DependencyAnalysis, LanguageError, LanguageTag, MultiwordToken, Span, UPos, UniversalRelation,
+    DependencyAnalysis, FeatureName, FeatureValue, LanguageError, LanguageTag, MultiwordToken,
+    Span, UPos, UniversalRelation,
 };
 
 mod edge;
@@ -224,11 +225,10 @@ impl<'a> Realizer<'a> {
         // made `Dogs can sit` agree itself into `Dogs can sits`, where the
         // plural then licensed a noun's plural suffix on a verb.
         let finite = !word.features.iter().any(|feature| {
-            feature.name.as_str() == "VerbForm"
-                && feature
-                    .values
-                    .iter()
-                    .any(|value| matches!(value.as_str(), "Inf" | "Ger" | "Part"))
+            feature.name == FeatureName::VERB_FORM
+                && feature.values.iter().any(|value| {
+                    [FeatureValue::INF, FeatureValue::GER, FeatureValue::PART].contains(value)
+                })
         });
         if finite {
             for feature in profile.agreement.of_dependents(at, analysis) {
@@ -307,7 +307,7 @@ impl<'a> Realizer<'a> {
         // word's paradigm gets one only if the word has the paradigm for it.
         if !features
             .iter()
-            .any(|feature| feature.name.as_str() == "Case")
+            .any(|feature| feature.name == FeatureName::CASE)
             && let Some((_, case)) = profile
                 .case
                 .iter()
@@ -316,7 +316,7 @@ impl<'a> Realizer<'a> {
                 inflection
                     .features
                     .iter()
-                    .any(|feature| feature.name.as_str() == "Case")
+                    .any(|feature| feature.name == FeatureName::CASE)
             })
         {
             features.push(case.clone());
@@ -506,19 +506,19 @@ impl<'a> Realizer<'a> {
         // it by agreement is not the lexicon's to supply.
         let caseless: Vec<uast_core::Feature> = features
             .iter()
-            .filter(|feature| feature.name.as_str() != "Case")
+            .filter(|feature| feature.name != FeatureName::CASE)
             .cloned()
             .collect();
         let marks_case = lexeme.inflections.iter().any(|inflection| {
             inflection
                 .features
                 .iter()
-                .any(|feature| feature.name.as_str() == "Case")
+                .any(|feature| feature.name == FeatureName::CASE)
         });
         let syncretises = marks_case
             && features
                 .iter()
-                .find(|feature| feature.name.as_str() == "Case")
+                .find(|feature| feature.name == FeatureName::CASE)
                 .is_some_and(|case| {
                     lexeme.inflections.iter().any(|inflection| {
                         inflection.features.iter().any(|listed| listed.covers(case))
@@ -673,7 +673,7 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
         if word
             .features
             .iter()
-            .any(|feature| feature.name.as_str() == "Case")
+            .any(|feature| feature.name == FeatureName::CASE)
         {
             continue;
         }

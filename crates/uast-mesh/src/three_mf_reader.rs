@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use uast_core::{Decimal, MeshNode, NodeId, Unit};
+use uast_core::{Decimal, LengthUnit, MeshNode, NodeId};
 use uast_xml::XmlDocument;
 
 use crate::xml_mesh::{XmlMesh, flag, text};
@@ -14,15 +14,15 @@ use crate::{
 /// The namespace of 3MF Core's elements.
 const CORE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 
-/// The unit a 3MF `unit` names, as UCUM.
-fn unit_code(name: &str) -> Option<&'static str> {
+/// The unit a 3MF `unit` names.
+fn length_unit(name: &str) -> Option<LengthUnit> {
     Some(match name {
-        "micron" => "um",
-        "millimeter" => "mm",
-        "centimeter" => "cm",
-        "inch" => "[in_i]",
-        "foot" => "[ft_i]",
-        "meter" => "m",
+        "micron" => LengthUnit::Micron,
+        "millimeter" => LengthUnit::Millimetre,
+        "centimeter" => LengthUnit::Centimetre,
+        "inch" => LengthUnit::Inch,
+        "foot" => LengthUnit::Foot,
+        "meter" => LengthUnit::Metre,
         _ => return None,
     })
 }
@@ -83,16 +83,16 @@ impl<'a> ThreeMfReader<'a> {
     pub(crate) fn read(mut self) -> Result<ThreeMfDocument, ThreeMfError> {
         let root = self.mesh.xml.root_element();
         let unit_name = self.mesh.value(root, "unit");
-        let code = match unit_name.as_deref() {
-            None => "mm",
-            Some(name) => unit_code(name).unwrap_or_else(|| {
+        let length = match unit_name.as_deref() {
+            None => LengthUnit::Millimetre,
+            Some(name) => length_unit(name).unwrap_or_else(|| {
                 self.invalid(root, "unit");
-                "mm"
+                LengthUnit::Millimetre
             }),
         };
-        let unit = Unit::from_ucum(code).expect("3MF units are UCUM");
+        let unit = length.unit();
         self.mesh
-            .mark(root, MeshNode::Mesh, vec![text("unit", code)]);
+            .mark(root, MeshNode::Mesh, vec![text("unit", length.ucum())]);
 
         let mut objects = Vec::new();
         let mut defined = HashSet::new();

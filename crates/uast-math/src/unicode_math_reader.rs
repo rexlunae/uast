@@ -31,12 +31,7 @@ impl UnicodeMathReader {
 
     /// Reads `source` into a layout tree.
     pub fn parse(source: &str) -> Result<Tree, TreeError> {
-        linear_parser::parse(
-            source,
-            &lex(source),
-            Self::LANGUAGE,
-            LinearNotation::UnicodeMath,
-        )
+        linear_parser::parse(source, &lex(source), LinearNotation::UnicodeMath)
     }
 }
 

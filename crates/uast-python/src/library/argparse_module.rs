@@ -3,6 +3,7 @@
 use crate::library::action::Action;
 use crate::library::argument_spec::ArgumentSpec;
 use crate::library::builtins::raise;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, method, native, opt, text};
@@ -21,7 +22,11 @@ const SUPPRESS: &str = "==SUPPRESS==";
 pub(crate) fn module(exceptions: &Exceptions) -> Map {
     let type_error = Rc::new(Class {
         name: "ArgumentTypeError".into(),
-        bases: vec![exceptions.classes["Exception"].clone()],
+        bases: vec![
+            exceptions
+                .class(crate::library::exception_class::ExceptionClass::Exception)
+                .clone(),
+        ],
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
         resolution: Default::default(),
@@ -87,7 +92,11 @@ fn file_type(type_error: Rc<Class>) -> Value {
                 let Some(text) = &mode_text else {
                     let kind = mode_kind(i, &mode);
                     let message = format!("argument of type '{kind}' is not iterable");
-                    return Err(raise(i, "TypeError", vec![Value::str(&message)]));
+                    return Err(raise(
+                        i,
+                        ExceptionClass::TypeError,
+                        vec![Value::str(&message)],
+                    ));
                 };
                 // As CPython: reading takes standard input, any writing
                 // mode standard output, and a binary mode their buffers;
@@ -102,7 +111,11 @@ fn file_type(type_error: Rc<Class>) -> Value {
                         "argument \"-\" with mode {}",
                         crate::library::format::quote(text)
                     );
-                    return Err(raise(i, "ValueError", vec![Value::str(&message)]));
+                    return Err(raise(
+                        i,
+                        ExceptionClass::ValueError,
+                        vec![Value::str(&message)],
+                    ));
                 };
                 let sys = i.import("sys")?;
                 let stream = i.member(&sys, stream)?;
@@ -118,7 +131,11 @@ fn file_type(type_error: Rc<Class>) -> Value {
                     _ => mode_kind(i, &mode),
                 };
                 let message = format!("open() argument 'mode' must be str, not {kind}");
-                return Err(raise(i, "TypeError", vec![Value::str(&message)]));
+                return Err(raise(
+                    i,
+                    ExceptionClass::TypeError,
+                    vec![Value::str(&message)],
+                ));
             };
             let open = match i.host_as::<PythonHost>() {
                 Some(host) => host.builtins.get_str("open"),
@@ -171,7 +188,7 @@ fn mode_kind(i: &mut Interpreter, value: &Value) -> String {
 
 /// Whether `e` is an `OSError`, or one deriving from it.
 fn is_os_error(i: &mut Interpreter, e: &Exception) -> bool {
-    match (&e.value, i.host().global("OSError")) {
+    match (&e.value, i.host().global(ExceptionClass::OSError.name())) {
         (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
         _ => false,
     }
@@ -549,14 +566,14 @@ fn error(i: &mut Interpreter, p: &PyArgParser, message: &str) -> Exception {
             Err(e) => e,
             // An `error` that returns still ends the parse, as exiting
             // quietly with 2.
-            Ok(_) => raise(i, "SystemExit", vec![Value::Int(2)]),
+            Ok(_) => raise(i, ExceptionClass::SystemExit, vec![Value::Int(2)]),
         };
     }
     let shown = format!("{}\n{}: error: {message}\n", usage(p), p.prog);
     if let Err(e) = crate::library::builtins::write_standard(i, true, &shown) {
         return e;
     }
-    raise(i, "SystemExit", vec![Value::Int(2)])
+    raise(i, ExceptionClass::SystemExit, vec![Value::Int(2)])
 }
 
 fn metavar(spec: &ArgumentSpec) -> String {
@@ -793,11 +810,11 @@ fn act(
             if let Some(owner) = owner {
                 call_owner(i, &owner, "print_help", vec![])?;
                 call_owner(i, &owner, "exit", vec![])?;
-                return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+                return Err(raise(i, ExceptionClass::SystemExit, vec![Value::Int(0)]));
             }
             let shown = help(p);
             crate::library::builtins::write_standard(i, false, &shown)?;
-            return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+            return Err(raise(i, ExceptionClass::SystemExit, vec![Value::Int(0)]));
         }
         Action::Version => {
             let shown = format!(
@@ -820,10 +837,10 @@ fn act(
                     vec![Value::str(&shown), stdout],
                 )?;
                 call_owner(i, &owner, "exit", vec![])?;
-                return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+                return Err(raise(i, ExceptionClass::SystemExit, vec![Value::Int(0)]));
             }
             crate::library::builtins::write_standard(i, false, &shown)?;
-            return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+            return Err(raise(i, ExceptionClass::SystemExit, vec![Value::Int(0)]));
         }
     };
     namespace.insert_str(&spec.dest, value);

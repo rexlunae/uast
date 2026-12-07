@@ -3,6 +3,7 @@ use uast_core::{AttributeValue, GgufNode, NodeId, NodeType, Span, TokenKind, Tre
 
 use crate::{
     GgufError, GgufFileType, GgufSplit, GgufTensor, GgufTokenType, GgufValue, GgufValueType,
+    GgufWellKnownKey,
 };
 
 /// A GGUF container, read into the parts the format declares.
@@ -46,13 +47,15 @@ impl GgufFile {
     /// `general.file_type` is one of the two keys the format gives a meaning to
     /// beyond its value: the integer is a name from a table the format owns.
     pub fn file_type(&self) -> Option<GgufFileType> {
-        let code = self.metadata_value("general.file_type")?.as_u64()?;
+        let code = self
+            .metadata_value(GgufWellKnownKey::FileType.key())?
+            .as_u64()?;
         u32::try_from(code).ok().map(GgufFileType::from_code)
     }
 
     /// The type of each entry of the vocabulary, when the container declares it.
     pub fn token_types(&self) -> Option<Vec<GgufTokenType>> {
-        self.metadata_value("tokenizer.ggml.token_type")?
+        self.metadata_value(GgufWellKnownKey::TokenType.key())?
             .elements()?
             .iter()
             .map(|value| {
@@ -85,10 +88,14 @@ impl GgufFile {
     /// one records its own number. Without it, a file that holds 659 of a
     /// model's 1131 tensors looks like a model with 659 tensors.
     pub fn split(&self) -> Option<GgufSplit> {
-        let number = self.metadata_value("split.no")?.as_u64()?;
-        let count = self.metadata_value("split.count")?.as_u64()?;
+        let number = self
+            .metadata_value(GgufWellKnownKey::SplitNumber.key())?
+            .as_u64()?;
+        let count = self
+            .metadata_value(GgufWellKnownKey::SplitCount.key())?
+            .as_u64()?;
         let tensors = self
-            .metadata_value("split.tensors.count")
+            .metadata_value(GgufWellKnownKey::SplitTensorsCount.key())
             .and_then(GgufValue::as_u64);
 
         Some(GgufSplit::new(
@@ -263,9 +270,11 @@ fn token_parts(key: &str, value_type: GgufValueType, value: &GgufValue) -> (Toke
 fn named_text(key: &str, value: &GgufValue) -> Option<String> {
     let code = |value: &GgufValue| value.as_u64().and_then(|code| u32::try_from(code).ok());
 
-    match key {
-        "general.file_type" => code(value).map(|code| GgufFileType::from_code(code).to_string()),
-        "tokenizer.ggml.token_type" => {
+    match GgufWellKnownKey::from_key(key)? {
+        GgufWellKnownKey::FileType => {
+            code(value).map(|code| GgufFileType::from_code(code).to_string())
+        }
+        GgufWellKnownKey::TokenType => {
             code(value).map(|code| GgufTokenType::from_code(code).to_string())
         }
         _ => None,

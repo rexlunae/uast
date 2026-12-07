@@ -1,5 +1,6 @@
 //! Small builders for semantic IR.
 
+use crate::intrinsic::Intrinsic;
 use uast_core::Span;
 use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Literal, Statement, ValueType,
@@ -66,9 +67,23 @@ pub(crate) fn invoke(callee: Expression, arguments: Vec<Argument>, span: Span) -
         span,
     )
 }
+/// A call of what the program's name `callee` is where it is called (a
+/// built-in such as `type` unless the program binds the name).
 pub(crate) fn call(callee: &str, arguments: Vec<Expression>, span: Span) -> Expression {
     invoke(
         name(callee, span),
+        arguments.into_iter().map(Argument::Positional).collect(),
+        span,
+    )
+}
+/// The intrinsic `which`, by the name it is bound under.
+pub(crate) fn intrinsic(which: Intrinsic, span: Span) -> Expression {
+    name(which.symbol(), span)
+}
+/// A call of the intrinsic `which` with `arguments`.
+pub(crate) fn run(which: Intrinsic, arguments: Vec<Expression>, span: Span) -> Expression {
+    invoke(
+        intrinsic(which, span),
         arguments.into_iter().map(Argument::Positional).collect(),
         span,
     )
@@ -98,11 +113,11 @@ pub(crate) fn assign(n: &str, value: Expression, span: Span) -> Statement {
     }
 }
 
-/// A Python binary operator. `%` goes through the built-in `$mod`, since on
+/// A Python binary operator. `%` goes through the intrinsic [`Intrinsic::Mod`], since on
 /// a string it formats, which needs the running program.
 pub(crate) fn operate(op: BinaryOp, left: Expression, right: Expression, span: Span) -> Expression {
     if op == BinaryOp::Modulo {
-        call("$mod", vec![left, right], span)
+        run(Intrinsic::Mod, vec![left, right], span)
     } else {
         binary(op, left, right, span)
     }
@@ -119,5 +134,5 @@ pub(crate) fn in_place(
     span: Span,
 ) -> Option<Expression> {
     let builtin = crate::library::in_place::builtin(op)?;
-    Some(call(&builtin, vec![current, value], span))
+    Some(run(builtin, vec![current, value], span))
 }

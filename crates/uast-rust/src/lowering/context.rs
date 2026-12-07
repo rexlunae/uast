@@ -1,4 +1,5 @@
 use super::*;
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use crate::ir::*;
 use uast_semantic::{Argument, Expression};
 
@@ -42,7 +43,7 @@ impl Lowering<'_> {
     /// caller's in a `#[track_caller]` function, else `n`'s own.
     pub fn caller_location(&self, n: NodeId) -> Expression {
         if self.s.tracking {
-            name("$caller", self.t.span(n))
+            name(IntrinsicKeyword::Caller.as_str(), self.t.span(n))
         } else {
             self.location_at(n)
         }

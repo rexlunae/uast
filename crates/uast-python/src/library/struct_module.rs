@@ -17,7 +17,11 @@ use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value}
 pub(crate) fn module(exceptions: &Exceptions) -> Map {
     let error = Rc::new(Class {
         name: "error".into(),
-        bases: vec![exceptions.classes["Exception"].clone()],
+        bases: vec![
+            exceptions
+                .class(crate::library::exception_class::ExceptionClass::Exception)
+                .clone(),
+        ],
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
         resolution: Default::default(),
