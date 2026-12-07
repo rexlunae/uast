@@ -52,6 +52,7 @@ mod group_search;
 mod hashlib_module;
 pub(crate) mod helpers;
 pub(crate) mod in_place;
+pub(crate) mod in_place_op;
 mod inherited_operators;
 mod input_refusal;
 mod input_wanted;

@@ -1,11 +1,12 @@
 //! Python's built-in functions and types.
 
+use crate::intrinsic::Intrinsic;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
 use crate::library::format::{format_value, interpolate, is_exception, py_ascii, py_repr, py_str};
-use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, float, integer, intrinsic, native, opt, text};
 use crate::library::kind::Kind;
 use crate::library::line_endings::LineEndings;
 use crate::library::members::METACLASS;
@@ -156,7 +157,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str(
-        "$type",
+        Intrinsic::Type.symbol(),
         Value::Class(Rc::new(Class {
             name: "type".into(),
             bases: vec![],
@@ -165,39 +166,33 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             resolution: Default::default(),
         })),
     );
-    m.insert_str("$bases", native("$bases", bases));
+    intrinsic(&mut m, Intrinsic::Bases, bases);
     // What `locals()` gives for a name not bound yet, which it leaves out.
-    m.insert_str("$unbound", Value::Opaque(Rc::new(Unbound)));
-    m.insert_str(
-        "$locals",
-        native("$locals", |i, a| {
-            let snapshot = arg(i, &a, 0, "names")?;
-            Ok(Value::map(bound(&snapshot)))
-        }),
-    );
-    m.insert_str(
-        "$class_locals_sync",
-        native("$class_locals_sync", |i, a| {
-            let held = arg(i, &a, 0, "held")?;
-            let snapshot = arg(i, &a, 1, "names")?;
-            let (Some(given), Some(seen)) = (held_map(&held, 0), held_map(&held, 1)) else {
-                return Err(fail(
-                    i,
-                    ErrorKind::Runtime,
-                    "locals() without its namespace",
-                ));
-            };
-            for (k, v) in bound(&snapshot).iter() {
-                given.borrow_mut().insert(k.clone(), v.clone()).ok();
-                seen.borrow_mut().insert(k.clone(), v.clone()).ok();
-            }
-            Ok(Value::Map(given))
-        }),
-    );
-    m.insert_str("$class_locals", native("$class_locals", class_locals));
-    m.insert_str("$class_own", native("$class_own", class_own));
+    m.insert_str(Intrinsic::Unbound.symbol(), Value::Opaque(Rc::new(Unbound)));
+    intrinsic(&mut m, Intrinsic::Locals, |i, a| {
+        let snapshot = arg(i, &a, 0, "names")?;
+        Ok(Value::map(bound(&snapshot)))
+    });
+    intrinsic(&mut m, Intrinsic::ClassLocalsSync, |i, a| {
+        let held = arg(i, &a, 0, "held")?;
+        let snapshot = arg(i, &a, 1, "names")?;
+        let (Some(given), Some(seen)) = (held_map(&held, 0), held_map(&held, 1)) else {
+            return Err(fail(
+                i,
+                ErrorKind::Runtime,
+                "locals() without its namespace",
+            ));
+        };
+        for (k, v) in bound(&snapshot).iter() {
+            given.borrow_mut().insert(k.clone(), v.clone()).ok();
+            seen.borrow_mut().insert(k.clone(), v.clone()).ok();
+        }
+        Ok(Value::Map(given))
+    });
+    intrinsic(&mut m, Intrinsic::ClassLocals, class_locals);
+    intrinsic(&mut m, Intrinsic::ClassOwn, class_own);
     crate::library::match_builtins::insert(&mut m);
-    m.insert_str("$made_class", native("$made_class", made_class));
+    intrinsic(&mut m, Intrinsic::MadeClass, made_class);
     crate::library::generators::natives(&mut m);
     crate::library::exec_module::natives(&mut m);
     // Complex numbers are not values here: the type exists for tests
@@ -1026,7 +1021,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     // The built-in `dir`, which the lowering compares with what `dir` names.
     if let Some(dir) = m.get_str("dir") {
-        m.insert_str("$dir", dir);
+        m.insert_str(Intrinsic::Dir.symbol(), dir);
     }
     m.insert_str(
         "vars",
@@ -1129,273 +1124,232 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     // What the lowering calls.
     // Source `exec` runs: the names it assigns become variables of the
     // scope it runs in, without a value, unless they already are.
-    m.insert_str(
-        "$declare_missing",
-        native("$declare_missing", |i, a| {
-            i.in_current_scope(|_, scope| {
-                for name in &a.positional {
-                    if let Value::Str(name) = name
-                        && !scope.holds(name)
-                    {
-                        scope.define(name, Value::None);
-                        scope.unbind(name);
-                    }
-                }
-            });
-            Ok(Value::None)
-        }),
-    );
-    m.insert_str(
-        "$declare_global_missing",
-        native("$declare_global_missing", |i, a| {
-            if let Some(scope) = i.global_scope() {
-                for name in &a.positional {
-                    if let Value::Str(name) = name
-                        && !scope.holds(name)
-                    {
-                        scope.define(name, Value::None);
-                        scope.unbind(name);
-                    }
+    intrinsic(&mut m, Intrinsic::DeclareMissing, |i, a| {
+        i.in_current_scope(|_, scope| {
+            for name in &a.positional {
+                if let Value::Str(name) = name
+                    && !scope.holds(name)
+                {
+                    scope.define(name, Value::None);
+                    scope.unbind(name);
                 }
             }
-            Ok(Value::None)
-        }),
-    );
-    m.insert_str(
-        "$unbind_outside",
-        native("$unbind_outside", |i, a| {
-            if let Some(Value::Str(name)) = a.positional.first()
-                && i.in_current_scope(|_, scope| scope.unbind_outside_members(name)) == Some(false)
-            {
+        });
+        Ok(Value::None)
+    });
+    intrinsic(&mut m, Intrinsic::DeclareGlobalMissing, |i, a| {
+        if let Some(scope) = i.global_scope() {
+            for name in &a.positional {
+                if let Value::Str(name) = name
+                    && !scope.holds(name)
+                {
+                    scope.define(name, Value::None);
+                    scope.unbind(name);
+                }
+            }
+        }
+        Ok(Value::None)
+    });
+    intrinsic(&mut m, Intrinsic::UnbindOutside, |i, a| {
+        if let Some(Value::Str(name)) = a.positional.first()
+            && i.in_current_scope(|_, scope| scope.unbind_outside_members(name)) == Some(false)
+        {
+            return Err(fail(i, ErrorKind::Name, format!("{name} is not defined")));
+        }
+        Ok(Value::None)
+    });
+    intrinsic(&mut m, Intrinsic::UnbindGlobal, |i, a| {
+        let name = match a.positional.first() {
+            Some(Value::Str(name)) => name.clone(),
+            _ => return Ok(Value::None),
+        };
+        match i.global_scope() {
+            Some(scope) if scope.bound_here(&name) => scope.unbind(&name),
+            _ => {
                 return Err(fail(i, ErrorKind::Name, format!("{name} is not defined")));
             }
-            Ok(Value::None)
-        }),
-    );
-    m.insert_str(
-        "$unbind_global",
-        native("$unbind_global", |i, a| {
-            let name = match a.positional.first() {
-                Some(Value::Str(name)) => name.clone(),
-                _ => return Ok(Value::None),
-            };
-            match i.global_scope() {
-                Some(scope) if scope.bound_here(&name) => scope.unbind(&name),
-                _ => {
-                    return Err(fail(i, ErrorKind::Name, format!("{name} is not defined")));
-                }
-            }
-            Ok(Value::None)
-        }),
-    );
-    m.insert_str(
-        "$list",
-        native("$list", |_, a| Ok(Value::list(a.positional))),
-    );
-    m.insert_str("$unpack", native("$unpack", unpack));
-    m.insert_str(
-        "$tuple",
-        native("$tuple", |_, a| Ok(Value::tuple(a.positional))),
-    );
-    m.insert_str(
-        "$dict",
-        native("$dict", |i, a| {
-            let mut out = Map::data();
-            for v in &a.positional {
-                merge(i, &mut out, v)?;
-            }
-            Ok(Value::map(out))
-        }),
-    );
-    m.insert_str("$format", native("$format", |i, a| interpolate(i, &a)));
-    m.insert_str("$enter", native("$enter", enter));
-    m.insert_str(
-        "$setslice",
-        native("$setslice", |i, a| set_slice(i, &a, true)),
-    );
-    m.insert_str(
-        "$delslice",
-        native("$delslice", |i, a| set_slice(i, &a, false)),
-    );
+        }
+        Ok(Value::None)
+    });
+    intrinsic(&mut m, Intrinsic::List, |_, a| {
+        Ok(Value::list(a.positional))
+    });
+    intrinsic(&mut m, Intrinsic::Unpack, unpack);
+    intrinsic(&mut m, Intrinsic::Tuple, |_, a| {
+        Ok(Value::tuple(a.positional))
+    });
+    intrinsic(&mut m, Intrinsic::Dict, |i, a| {
+        let mut out = Map::data();
+        for v in &a.positional {
+            merge(i, &mut out, v)?;
+        }
+        Ok(Value::map(out))
+    });
+    intrinsic(&mut m, Intrinsic::Format, |i, a| interpolate(i, &a));
+    intrinsic(&mut m, Intrinsic::Enter, enter);
+    intrinsic(&mut m, Intrinsic::SetSlice, |i, a| set_slice(i, &a, true));
+    intrinsic(&mut m, Intrinsic::DelSlice, |i, a| set_slice(i, &a, false));
     // `%`: formatting with a string on the left, the remainder otherwise.
-    m.insert_str(
-        "$mod",
-        native("$mod", |i, a| {
-            let left = arg(i, &a, 0, "left")?;
-            let right = arg(i, &a, 1, "right")?;
-            match percent(i, &left, &right) {
-                Some(formatted) => formatted,
-                None => i.binary(BinaryOp::Modulo, &left, &right),
-            }
-        }),
-    );
+    intrinsic(&mut m, Intrinsic::Mod, |i, a| {
+        let left = arg(i, &a, 0, "left")?;
+        let right = arg(i, &a, 1, "right")?;
+        match percent(i, &left, &right) {
+            Some(formatted) => formatted,
+            None => i.binary(BinaryOp::Modulo, &left, &right),
+        }
+    });
     crate::library::in_place::insert(&mut m);
-    m.insert_str(
-        "$positive",
-        native("$positive", |i, a| {
-            let v = arg(i, &a, 0, "x")?;
-            positive(i, v)
-        }),
-    );
-    m.insert_str(
-        "$public",
-        native("$public", |i, a| {
-            let module = arg(i, &a, 0, "module")?;
-            // A module's names are its namespace's, which are its fields.
-            // What its `__all__` names are its attributes, as CPython reads
-            // them: its own `__getattr__` may give one it does not hold
-            // (PEP 562), and one it cannot give is an error.
-            let (map, all) = match &module {
-                Value::Map(map) => (map.clone(), map.borrow().get_str("__all__")),
-                Value::Object(object) => {
-                    let mut all = module_all(i, &module)?;
-                    // A package's `__all__` may list submodules not
-                    // imported yet. CPython's star import imports them all
-                    // first, going through the list as it is then (a
-                    // submodule may add to it), then reads the names from
-                    // the package as it then is, `__all__` among them.
-                    let package = object.fields.borrow().get_str("__path__").is_some();
-                    if let Some(listed) = &all
-                        && package
-                    {
-                        let mut names = i.steps(listed)?;
-                        while let Some(name) = i.step(&mut names)? {
-                            let n = text(i, &name)?;
-                            match i.member(&module, &n) {
-                                Ok(_) => {}
-                                Err(e) if is_attribute_error(i, &e) => {
-                                    package_child(i, &object.fields, &n)?;
-                                }
-                                Err(e) => return Err(e),
+    intrinsic(&mut m, Intrinsic::Positive, |i, a| {
+        let v = arg(i, &a, 0, "x")?;
+        positive(i, v)
+    });
+    intrinsic(&mut m, Intrinsic::Public, |i, a| {
+        let module = arg(i, &a, 0, "module")?;
+        // A module's names are its namespace's, which are its fields.
+        // What its `__all__` names are its attributes, as CPython reads
+        // them: its own `__getattr__` may give one it does not hold
+        // (PEP 562), and one it cannot give is an error.
+        let (map, all) = match &module {
+            Value::Map(map) => (map.clone(), map.borrow().get_str("__all__")),
+            Value::Object(object) => {
+                let mut all = module_all(i, &module)?;
+                // A package's `__all__` may list submodules not
+                // imported yet. CPython's star import imports them all
+                // first, going through the list as it is then (a
+                // submodule may add to it), then reads the names from
+                // the package as it then is, `__all__` among them.
+                let package = object.fields.borrow().get_str("__path__").is_some();
+                if let Some(listed) = &all
+                    && package
+                {
+                    let mut names = i.steps(listed)?;
+                    while let Some(name) = i.step(&mut names)? {
+                        let n = text(i, &name)?;
+                        match i.member(&module, &n) {
+                            Ok(_) => {}
+                            Err(e) if is_attribute_error(i, &e) => {
+                                package_child(i, &object.fields, &n)?;
                             }
+                            Err(e) => return Err(e),
                         }
-                        all = module_all(i, &module)?;
                     }
-                    (object.fields.clone(), all)
+                    all = module_all(i, &module)?;
                 }
-                // What is neither (a module that put `None` in its own
-                // place as it loaded) has no names to give.
-                _ => {
-                    return Err(raise(
-                        i,
-                        "ImportError",
-                        vec![Value::str(
-                            "from-import-* object has no __dict__ and no __all__",
-                        )],
-                    ));
-                }
-            };
-            let mut out = Map::new();
-            if let Some(all) = all {
-                // Through the list as it is while its names are read: a
-                // module's own `__getattr__` may add to it.
-                let mut names = i.steps(&all)?;
-                while let Some(name) = i.step(&mut names)? {
-                    let n = text(i, &name)?;
-                    let value = match &module {
-                        Value::Object(_) => i.member(&module, &n)?,
-                        _ => match map.borrow().get_str(&n) {
-                            Some(v) => v,
-                            None => continue,
-                        },
-                    };
-                    out.insert_str(&n, value);
-                }
-            } else {
-                let map = map.borrow();
-                for (k, v) in map.iter() {
-                    if let Value::Str(k) = k
-                        && !k.starts_with('_')
-                    {
-                        out.insert_str(k, v.clone());
-                    }
+                (object.fields.clone(), all)
+            }
+            // What is neither (a module that put `None` in its own
+            // place as it loaded) has no names to give.
+            _ => {
+                return Err(raise(
+                    i,
+                    "ImportError",
+                    vec![Value::str(
+                        "from-import-* object has no __dict__ and no __all__",
+                    )],
+                ));
+            }
+        };
+        let mut out = Map::new();
+        if let Some(all) = all {
+            // Through the list as it is while its names are read: a
+            // module's own `__getattr__` may add to it.
+            let mut names = i.steps(&all)?;
+            while let Some(name) = i.step(&mut names)? {
+                let n = text(i, &name)?;
+                let value = match &module {
+                    Value::Object(_) => i.member(&module, &n)?,
+                    _ => match map.borrow().get_str(&n) {
+                        Some(v) => v,
+                        None => continue,
+                    },
+                };
+                out.insert_str(&n, value);
+            }
+        } else {
+            let map = map.borrow();
+            for (k, v) in map.iter() {
+                if let Value::Str(k) = k
+                    && !k.starts_with('_')
+                {
+                    out.insert_str(k, v.clone());
                 }
             }
-            Ok(Value::map(out))
-        }),
-    );
-    m.insert_str(
-        "$import_dotted",
-        native("$import_dotted", |i, a| {
-            let name = arg(i, &a, 0, "name")?;
-            let name = text(i, &name)?;
-            import_dotted(i, &name)
-        }),
-    );
+        }
+        Ok(Value::map(out))
+    });
+    intrinsic(&mut m, Intrinsic::ImportDotted, |i, a| {
+        let name = arg(i, &a, 0, "name")?;
+        let name = text(i, &name)?;
+        import_dotted(i, &name)
+    });
     // `raise value from cause`: the exception to raise, recording its
     // cause; a class on either side stands for an instance made bare.
-    m.insert_str(
-        "$raise_from",
-        native("$raise_from", |i, a| {
-            let mut exception = arg(i, &a, 0, "value")?;
-            let mut cause = arg(i, &a, 1, "cause")?;
-            if let Value::Class(_) = exception {
-                exception = i.call(&exception, Arguments::new(vec![]))?;
+    intrinsic(&mut m, Intrinsic::RaiseFrom, |i, a| {
+        let mut exception = arg(i, &a, 0, "value")?;
+        let mut cause = arg(i, &a, 1, "cause")?;
+        if let Value::Class(_) = exception {
+            exception = i.call(&exception, Arguments::new(vec![]))?;
+        }
+        // The cause is None or an exception (a class of one stands for
+        // an instance made bare); anything else is a TypeError.
+        let cause_class = match &cause {
+            Value::Class(c) => Some(ExceptionFamily::of(c).is_some()),
+            _ => None,
+        };
+        match cause_class {
+            Some(true) => cause = i.call(&cause, Arguments::new(vec![]))?,
+            Some(false) => {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "exception causes must derive from BaseException",
+                ));
             }
-            // The cause is None or an exception (a class of one stands for
-            // an instance made bare); anything else is a TypeError.
-            let cause_class = match &cause {
-                Value::Class(c) => Some(ExceptionFamily::of(c).is_some()),
-                _ => None,
-            };
-            match cause_class {
-                Some(true) => cause = i.call(&cause, Arguments::new(vec![]))?,
-                Some(false) => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        "exception causes must derive from BaseException",
-                    ));
-                }
-                None if !matches!(cause, Value::None) && !is_exception(&cause) => {
-                    return Err(fail(
-                        i,
-                        ErrorKind::Type,
-                        "exception causes must derive from BaseException",
-                    ));
-                }
-                None => {}
+            None if !matches!(cause, Value::None) && !is_exception(&cause) => {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "exception causes must derive from BaseException",
+                ));
             }
-            if let Value::Object(o) = &exception {
-                let mut fields = o.fields.borrow_mut();
-                fields.insert_str("__cause__", cause);
-                fields.insert_str("__suppress_context__", Value::Bool(true));
-            }
-            Ok(exception)
-        }),
-    );
-    m.insert_str(
-        "$import_from",
-        native("$import_from", |i, a| {
-            let module = arg(i, &a, 0, "module")?;
-            let name = arg(i, &a, 1, "name")?;
-            let member = arg(i, &a, 2, "member")?;
-            let member = text(i, &member)?;
-            match i.member(&module, &member) {
-                Ok(v) => Ok(v),
-                // Only a missing attribute is looked for as a submodule:
-                // anything else the lookup raised (a module's own
-                // `__getattr__` may raise anything) is the error.
-                Err(e) if !is_attribute_error(i, &e) => Err(e),
-                Err(_) => {
-                    let name = text(i, &name)?;
-                    // A submodule not yet imported. When there is no such
-                    // submodule the member is what is missing; when there is
-                    // one, why it failed to load is what to report.
-                    let dotted = format!("{name}.{member}");
-                    match import_dotted(i, &dotted) {
-                        Ok(v) => Ok(v),
-                        // Neither a member nor a submodule: an ImportError,
-                        // as Python raises it, naming the module's file.
-                        Err(failed) if no_module(&failed, &dotted) => {
-                            Err(cannot_import(i, &module, &name, &member))
-                        }
-                        Err(failed) => Err(failed),
+            None => {}
+        }
+        if let Value::Object(o) = &exception {
+            let mut fields = o.fields.borrow_mut();
+            fields.insert_str("__cause__", cause);
+            fields.insert_str("__suppress_context__", Value::Bool(true));
+        }
+        Ok(exception)
+    });
+    intrinsic(&mut m, Intrinsic::ImportFrom, |i, a| {
+        let module = arg(i, &a, 0, "module")?;
+        let name = arg(i, &a, 1, "name")?;
+        let member = arg(i, &a, 2, "member")?;
+        let member = text(i, &member)?;
+        match i.member(&module, &member) {
+            Ok(v) => Ok(v),
+            // Only a missing attribute is looked for as a submodule:
+            // anything else the lookup raised (a module's own
+            // `__getattr__` may raise anything) is the error.
+            Err(e) if !is_attribute_error(i, &e) => Err(e),
+            Err(_) => {
+                let name = text(i, &name)?;
+                // A submodule not yet imported. When there is no such
+                // submodule the member is what is missing; when there is
+                // one, why it failed to load is what to report.
+                let dotted = format!("{name}.{member}");
+                match import_dotted(i, &dotted) {
+                    Ok(v) => Ok(v),
+                    // Neither a member nor a submodule: an ImportError,
+                    // as Python raises it, naming the module's file.
+                    Err(failed) if no_module(&failed, &dotted) => {
+                        Err(cannot_import(i, &module, &name, &member))
                     }
+                    Err(failed) => Err(failed),
                 }
             }
-        }),
-    );
+        }
+    });
     m
 }
 
@@ -2073,9 +2027,10 @@ pub(crate) fn class_check(
 fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
     match arg(i, &a, 0, "base")? {
         class @ Value::Class(_) => Ok(class),
-        Value::Native(n) if &*n.name == "type" => {
-            Ok(i.host().global("$type").unwrap_or(Value::None))
-        }
+        Value::Native(n) if &*n.name == "type" => Ok(i
+            .host()
+            .global(Intrinsic::Type.symbol())
+            .unwrap_or(Value::None)),
         Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
         // The built-in argparse parser, as a class that holds one.
         Value::Native(n) if &*n.name == "ArgumentParser" => {

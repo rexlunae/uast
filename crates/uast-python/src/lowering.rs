@@ -1,6 +1,7 @@
 //! Python statements into the semantic IR's dynamic layer.
 
 use crate::function_frame::FunctionFrame;
+use crate::intrinsic::Intrinsic;
 use crate::ir::*;
 use crate::locals::Locals;
 use crate::loop_frame::LoopFrame;
@@ -83,10 +84,10 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         // level and the one around it in a class body.
         let mut body = vec![
             Statement::Evaluate {
-                value: call("$declare_missing", missing, span),
+                value: run(Intrinsic::DeclareMissing, missing, span),
             },
             Statement::Evaluate {
-                value: call("$declare_global_missing", globals, span),
+                value: run(Intrinsic::DeclareGlobalMissing, globals, span),
             },
         ];
         body.extend(lowering.statements(&statements)?);
@@ -121,7 +122,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         && info.package == info.name
         && let Some((folder, _)) = info.file.rsplit_once('/')
     {
-        let folders = call("$list", vec![string(folder, span)], span);
+        let folders = run(Intrinsic::List, vec![string(folder, span)], span);
         body.push(let_("__path__", folders, span));
         names.push("__path__".to_string());
     }
@@ -209,7 +210,7 @@ impl Lowering<'_> {
 /// member.
 fn module_value(module: &str, span: Span) -> Expression {
     if module.contains('.') {
-        call("$import_dotted", vec![string(module, span)], span)
+        run(Intrinsic::ImportDotted, vec![string(module, span)], span)
     } else {
         import(module, span)
     }
@@ -375,7 +376,7 @@ impl<'a> Lowering<'a> {
                     && let Some(raised) = value.take()
                 {
                     let cause = self.expression(cause)?;
-                    value = Some(call("$raise_from", vec![raised, cause], span));
+                    value = Some(run(Intrinsic::RaiseFrom, vec![raised, cause], span));
                 }
                 vec![Statement::Raise { value }]
             }
@@ -457,8 +458,12 @@ impl<'a> Lowering<'a> {
             Some(&v) => self.expression(v)?,
             None => none(span),
         };
-        Ok(call(
-            if delegated { "$yield_from" } else { "$yield" },
+        Ok(run(
+            if delegated {
+                Intrinsic::YieldFrom
+            } else {
+                Intrinsic::Yield
+            },
             vec![value],
             span,
         ))
@@ -520,7 +525,7 @@ impl<'a> Lowering<'a> {
                 let value = then(self, current)?;
                 let stored = vec![name(&container, span), start, stop, step, value];
                 out.push(Statement::Evaluate {
-                    value: call("$setslice", stored, span),
+                    value: run(Intrinsic::SetSlice, stored, span),
                 });
             }
             "subscript" => {
@@ -618,7 +623,11 @@ impl<'a> Lowering<'a> {
                 let container = self.expression(t.required(n, "value")?)?;
                 let [start, stop, step] = self.slice_bounds(t.fields(n, "subscript")[0])?;
                 out.push(Statement::Evaluate {
-                    value: call("$setslice", vec![container, start, stop, step, value], span),
+                    value: run(
+                        Intrinsic::SetSlice,
+                        vec![container, start, stop, step, value],
+                        span,
+                    ),
                 });
                 out
             }
@@ -647,7 +656,7 @@ impl<'a> Lowering<'a> {
                 // As many values as targets, the starred one aside.
                 let starred = e(K::Literal(Literal::Boolean(star.is_some())), span);
                 let count = int(elements.len() - usize::from(star.is_some()), span);
-                let taken = call("$unpack", vec![value, count, starred], span);
+                let taken = run(Intrinsic::Unpack, vec![value, count, starred], span);
                 let mut out = vec![let_(&held, taken, span)];
                 for (i, &element) in elements.iter().enumerate() {
                     let part = match star {
@@ -754,7 +763,11 @@ impl<'a> Lowering<'a> {
                 let container = self.expression(t.required(n, "value")?)?;
                 let [start, stop, step] = self.slice_bounds(t.fields(n, "subscript")[0])?;
                 Statement::Evaluate {
-                    value: call("$delslice", vec![container, start, stop, step], span),
+                    value: run(
+                        Intrinsic::DelSlice,
+                        vec![container, start, stop, step],
+                        span,
+                    ),
                 }
             }
             "subscript" => {
@@ -781,7 +794,7 @@ impl<'a> Lowering<'a> {
                     && self.top_globals.iter().any(|g| g == t.text(n)) =>
             {
                 Statement::Evaluate {
-                    value: call("$unbind_global", vec![string(t.text(n), span)], span),
+                    value: run(Intrinsic::UnbindGlobal, vec![string(t.text(n), span)], span),
                 }
             }
             // In a class body, a name it declares global is the module's,
@@ -796,11 +809,11 @@ impl<'a> Lowering<'a> {
                 let name = t.text(n);
                 if let Some((_, held)) = ns.globals.iter().find(|(g, _)| g == name) {
                     Statement::Evaluate {
-                        value: call("$unbind_global", vec![string(held, span)], span),
+                        value: run(Intrinsic::UnbindGlobal, vec![string(held, span)], span),
                     }
                 } else if let Some((_, held)) = ns.nonlocals.iter().find(|(g, _)| g == name) {
                     Statement::Evaluate {
-                        value: call("$unbind_outside", vec![string(held, span)], span),
+                        value: run(Intrinsic::UnbindOutside, vec![string(held, span)], span),
                     }
                 } else {
                     Statement::Unbind {
@@ -986,7 +999,7 @@ impl<'a> Lowering<'a> {
             let held = self.fresh("context");
             let mut setup = vec![let_(&held, self.expression(context)?, span)];
             // `$enter` enters it, or says it is no context manager.
-            let entered = call("$enter", vec![name(&held, span)], span);
+            let entered = run(Intrinsic::Enter, vec![name(&held, span)], span);
             match alias {
                 Some(alias) => setup.extend(self.assign_to(alias, entered)?),
                 None => setup.push(Statement::Evaluate { value: entered }),
@@ -1070,7 +1083,7 @@ impl<'a> Lowering<'a> {
                     let top = module.split('.').next().unwrap_or("").to_string();
                     if top != module {
                         out.push(Statement::Evaluate {
-                            value: call("$import_dotted", vec![string(&module, span)], span),
+                            value: run(Intrinsic::ImportDotted, vec![string(&module, span)], span),
                         });
                     }
                     out.push(assign(&top, import(&top, span), span));
@@ -1090,7 +1103,7 @@ impl<'a> Lowering<'a> {
             .any(|&c| t.kind(c) == "wildcard_import")
         {
             return Ok(vec![Statement::Spread {
-                from: call("$public", vec![module_value(&module, span)], span),
+                from: run(Intrinsic::Public, vec![module_value(&module, span)], span),
                 exclude: vec![],
             }]);
         }
@@ -1108,8 +1121,8 @@ impl<'a> Lowering<'a> {
             };
             out.push(assign(
                 &alias,
-                call(
-                    "$import_from",
+                run(
+                    Intrinsic::ImportFrom,
                     vec![
                         module_value(&module, span),
                         string(&module, span),
@@ -1277,8 +1290,8 @@ impl<'a> Lowering<'a> {
                 span,
             });
             statements.push(Statement::Return {
-                value: call(
-                    "$generator",
+                value: run(
+                    Intrinsic::Generator,
                     vec![
                         e(K::Function { name: body }, span),
                         crate::ir::string(&self.qualified(base), span),
@@ -1394,7 +1407,7 @@ impl<'a> Lowering<'a> {
         let bases = if bases.is_empty() {
             vec![]
         } else {
-            vec![invoke(name("$bases", span), bases, span)]
+            vec![invoke(intrinsic(Intrinsic::Bases, span), bases, span)]
         };
         let body_nodes = t.children(t.required(n, "body")?);
         // The class body runs in a namespace whose bindings are its members;
@@ -1545,15 +1558,15 @@ impl<'a> Lowering<'a> {
             span,
         );
         if used {
-            value = call(
-                "$class_locals",
+            value = run(
+                Intrinsic::ClassLocals,
                 vec![value, string(&class_locals, span)],
                 span,
             );
         } else if self.counter != before {
             // The variables the body's statements were lowered with are
             // not the class's members.
-            value = call("$class_own", vec![value], span);
+            value = run(Intrinsic::ClassOwn, vec![value], span);
         }
         // A metaclass, given or inherited, makes the class from what the
         // body defined.
@@ -1561,7 +1574,7 @@ impl<'a> Lowering<'a> {
             let mut arguments = vec![Argument::Positional(value)];
             arguments.extend(metaclass.map(Argument::Positional));
             arguments.extend(keywords);
-            value = invoke(name("$made_class", span), arguments, span);
+            value = invoke(intrinsic(Intrinsic::MadeClass, span), arguments, span);
         }
         for decorator in decorators.into_iter().rev() {
             value = invoke(decorator, vec![Argument::Positional(value)], span);

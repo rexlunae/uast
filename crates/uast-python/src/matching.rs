@@ -7,7 +7,8 @@
 //! `$match_sequence`, `$match_mapping`, `$match_rest` and `$match_class`.
 
 use crate::error::Error;
-use crate::ir::{assign, binary, call, e, field, index, int, let_, list, name, string};
+use crate::intrinsic::Intrinsic;
+use crate::ir::{assign, binary, call, e, field, index, int, let_, list, name, run, string};
 use crate::lowering::Lowering;
 use uast_core::{NodeId, Span};
 use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Literal, Statement, UnaryOp};
@@ -368,8 +369,8 @@ impl Lowering<'_> {
             Pattern::Sequence { items, star } => {
                 let held = self.fresh("elements");
                 let fixed = items.len() - usize::from(star.is_some());
-                let elements = call(
-                    "$match_sequence",
+                let elements = run(
+                    Intrinsic::MatchSequence,
                     vec![subject, int(fixed, span), boolean(star.is_some(), span)],
                     span,
                 );
@@ -428,7 +429,11 @@ impl Lowering<'_> {
                 if let Some(rest) = rest {
                     let mut out = vec![assign(
                         rest,
-                        call("$match_rest", vec![subject.clone(), keys.clone()], span),
+                        run(
+                            Intrinsic::MatchRest,
+                            vec![subject.clone(), keys.clone()],
+                            span,
+                        ),
                         span,
                     )];
                     out.extend(body);
@@ -445,7 +450,7 @@ impl Lowering<'_> {
                 vec![
                     let_(
                         &held,
-                        call("$match_mapping", vec![subject, keys], span),
+                        run(Intrinsic::MatchMapping, vec![subject, keys], span),
                         span,
                     ),
                     Statement::If {
@@ -481,8 +486,8 @@ impl Lowering<'_> {
                 vec![
                     let_(
                         &held,
-                        call(
-                            "$match_class",
+                        run(
+                            Intrinsic::MatchClass,
                             vec![subject, class.clone(), int(positional.len(), span), names],
                             span,
                         ),

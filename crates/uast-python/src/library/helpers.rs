@@ -12,6 +12,17 @@ pub(crate) fn native(
     Native::value(name, body)
 }
 
+/// Binds the intrinsic `which` in `m` to a native of `body`, under the
+/// name the lowering calls it by.
+pub(crate) fn intrinsic(
+    m: &mut uast_eval::Map,
+    which: crate::intrinsic::Intrinsic,
+    body: impl Fn(&mut Interpreter, Arguments) -> Outcome + 'static,
+) {
+    let symbol = which.symbol();
+    m.insert_str(symbol, Native::value(symbol, body));
+}
+
 /// The field of a builtin type's method that holds the type it is bound
 /// to, a `BuiltinOwner`.
 pub(crate) const OWNER: &str = "$owner";

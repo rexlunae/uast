@@ -141,7 +141,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
     if let Value::Native(n) = value
         && &*n.name == "type"
         && matches!(name, "__call__" | "__new__" | "__init__")
-        && let Some(Value::Class(ty)) = host.builtins.get_str("$type")
+        && let Some(Value::Class(ty)) = host
+            .builtins
+            .get_str(crate::intrinsic::Intrinsic::Type.symbol())
     {
         return ty.members.borrow().get_str(name);
     }
