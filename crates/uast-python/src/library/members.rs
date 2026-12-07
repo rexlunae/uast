@@ -183,10 +183,7 @@ fn decorated(value: &Value) -> Option<Value> {
     let Value::Native(n) = value else {
         return None;
     };
-    let made = matches!(
-        n.fields.borrow().get_str(HiddenMember::Descriptor.key()),
-        Some(Value::Str(kind)) if *kind == *n.name
-    );
+    let made = crate::library::builtins::decorator_made(n);
     made.then(|| n.held.clone()).flatten()
 }
 

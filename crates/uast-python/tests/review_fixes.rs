@@ -933,3 +933,23 @@ print(list(records))
 "##);
     assert_eq!(out, "1\n[(2,)]\n");
 }
+
+#[test]
+fn static_and_class_methods_expose_their_function() {
+    let out = run(r##"
+def f(x):
+    return x
+def cm(cls):
+    return cls
+s = staticmethod(f)
+c = classmethod(cm)
+print(s.__func__ is f, s.__wrapped__ is f)
+print(c.__func__ is cm, c.__wrapped__ is cm)
+class N:
+    pass
+N.cm = classmethod(cm)
+print(N.cm.__func__ is cm)
+print(N.cm() is N)
+"##);
+    assert_eq!(out, "True True\nTrue True\nTrue\nTrue\n");
+}
