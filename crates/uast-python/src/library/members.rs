@@ -4,8 +4,8 @@
 use crate::library::builtin_type::BuiltinType;
 use crate::library::container_methods::{list_member, map_member, tuple_member};
 use crate::library::exception_class::ExceptionClass;
-use crate::library::exception_family::ExceptionFamily;
 use crate::library::helpers::method;
+use crate::library::hidden_member::HiddenMember;
 use crate::library::kind::Kind;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_file::PyFile;
@@ -90,7 +90,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 // The same type as type() gives: types.NoneType.
                 return host.kind(Kind::NoneType);
             }
-            Value::Class(c) => match c.member(METACLASS) {
+            Value::Class(c) => match c.member(HiddenMember::Metaclass.key()) {
                 Some(meta) => return Some(meta),
                 None => BuiltinType::Type,
             },
@@ -126,7 +126,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             // A class defining equality and no hash was given a `__hash__`
             // of None when it was made, found before the host is asked.
             Value::Object(o) => {
-                let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
+                let inner = o.fields.borrow().get_str(HiddenMember::Value.key());
                 if let Some(inner) = inner {
                     return member(host, &inner, name);
                 }
@@ -183,10 +183,7 @@ fn decorated(value: &Value) -> Option<Value> {
     let Value::Native(n) = value else {
         return None;
     };
-    let made = matches!(
-        n.fields.borrow().get_str(crate::library::builtins::DESCRIPTOR),
-        Some(Value::Str(kind)) if *kind == *n.name
-    );
+    let made = crate::library::builtins::decorator_made(n);
     made.then(|| n.held.clone()).flatten()
 }
 
@@ -248,10 +245,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // An object of a class deriving from one of Python's types has
             // that type's members, on the value it keeps.
             _ => {
-                let inner = o
-                    .fields
-                    .borrow()
-                    .get_str(crate::library::builtins::WRAPPED)?;
+                let inner = o.fields.borrow().get_str(HiddenMember::Value.key())?;
                 // An operator of the value's type, bound to the object
                 // itself, which a reflected `%` formats as itself.
                 if operator_of(name).is_some_and(|(op, _)| op != BinaryOp::In)
@@ -292,7 +286,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // What the class's metaclass defines, bound to the class as
             // reading it from an object of the metaclass binds it: a class
             // method to the metaclass, a static method to nothing.
-            _ => match c.member(METACLASS) {
+            _ => match c.member(HiddenMember::Metaclass.key()) {
                 Some(Value::Class(meta)) => {
                     let found = meta.member(name)?;
                     let receiver = match &found {
@@ -341,8 +335,8 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Native(n) => match (BuiltinType::of(n), name) {
             (_, "__func__" | "__wrapped__") if decorated(value).is_some() => decorated(value),
             // A builtin type's method bound to the type.
-            (_, "__self__") if n.fields.borrow().has_str(crate::library::helpers::OWNER) => {
-                let owner = n.fields.borrow().get_str(crate::library::helpers::OWNER)?;
+            (_, "__self__") if n.fields.borrow().has_str(HiddenMember::Owner.key()) => {
+                let owner = n.fields.borrow().get_str(HiddenMember::Owner.key())?;
                 owner
                     .opaque::<crate::library::builtin_owner::BuiltinOwner>()?
                     .get()
@@ -650,7 +644,10 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
             _ => false,
         };
         // `__init__` of one of Python's types does nothing to give.
-        if class.member("$builtin").is_some() && name != "__init__" && name != "__new__" {
+        if class.member(HiddenMember::Builtin.key()).is_some()
+            && name != "__init__"
+            && name != "__new__"
+        {
             break;
         }
         // A class method (and `__init_subclass__`, which Python makes one)
@@ -678,7 +675,7 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
     // type the object keeps, or else `object`'s.
     match &proxy.object {
         Value::Object(o) => {
-            let wrapped = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
+            let wrapped = o.fields.borrow().get_str(HiddenMember::Value.key());
             let Some(inner) = wrapped else {
                 let Some(Value::Class(object)) = builtins.get_str(BuiltinType::Object.name())
                 else {
@@ -735,7 +732,7 @@ fn after_in_metaclass(proxy: &SuperProxy, class: &Rc<Class>, name: &str) -> Opti
     if !matches!(proxy.object, Value::Class(_)) {
         return None;
     }
-    let Some(Value::Class(meta)) = class.member(METACLASS) else {
+    let Some(Value::Class(meta)) = class.member(HiddenMember::Metaclass.key()) else {
         return None;
     };
     let order = order(&meta);
@@ -937,7 +934,7 @@ fn applies(native: &uast_eval::Native, receiver: &Value) -> bool {
     };
     match receiver {
         Value::Object(object) => matches!(
-            object.class.member("$builtin"),
+            object.class.member(HiddenMember::Builtin.key()),
             Some(Value::Native(own)) if own.name == native.name
         ),
         Value::Str(_) => kind == T::Str,
@@ -1217,19 +1214,14 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     None
 }
 
-/// The member a class keeps its metaclass in, when it has one other than
-/// `type`: one a program cannot name, so that a `__metaclass__` a class
-/// body defines is an attribute like any other, as in Python 3.
-pub(crate) const METACLASS: &str = "$metaclass";
-
 /// The members the host keeps in classes of its own beside those Python
 /// gives them: what marks the first of the exceptions, the built-in a
 /// class stands for, and its metaclass.
-const KEPT: [&str; 4] = [
-    ExceptionFamily::MARK,
-    "$builtin",
-    crate::library::type_name::TYPE_NAME,
-    METACLASS,
+const KEPT: [HiddenMember; 4] = [
+    HiddenMember::Exception,
+    HiddenMember::Builtin,
+    HiddenMember::TypeName,
+    HiddenMember::Metaclass,
 ];
 
 /// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),
@@ -1238,7 +1230,7 @@ pub(crate) fn class_dict(class: &Class) -> Value {
     let mut members = class.members.borrow().entries_copy();
     for name in KEPT {
         // A string is a key, so removing it cannot fail.
-        let _ = members.remove(&Value::str(name));
+        let _ = members.remove(&Value::str(name.key()));
     }
     Value::map(members)
 }

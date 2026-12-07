@@ -2,6 +2,7 @@
 
 use crate::library::exception_class::ExceptionClass;
 use crate::library::exception_family::ExceptionFamily;
+use crate::library::hidden_member::HiddenMember;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Object, Value};
@@ -19,7 +20,7 @@ impl Exceptions {
             let mut members = Map::new();
             let family = which.family();
             if let Some(family) = family {
-                members.insert_str(ExceptionFamily::MARK, family.mark());
+                members.insert_str(HiddenMember::Exception.key(), family.mark());
             }
             if which.base().is_none() {
                 // Tracebacks are not objects here; one set is dropped.

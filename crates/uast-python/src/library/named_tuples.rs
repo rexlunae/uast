@@ -4,6 +4,7 @@
 //! `_replace`, and a type of their own.
 
 use crate::library::helpers::{Outcome, fail, text};
+use crate::library::hidden_member::HiddenMember;
 use crate::library::named_tuple_arguments::Signature;
 pub(crate) use crate::library::named_tuple_shape::Shape;
 use crate::library::python_host::PythonHost;
@@ -174,8 +175,10 @@ fn type_member(factory: &Native, name: &str) -> Option<Value> {
 /// made with for its field at `at`.
 fn made_field(factory: &Native, name: &str, at: usize) -> bool {
     let members = factory.fields.borrow();
-    let (Some(now), Some(Value::Tuple(made))) = (members.get_str(name), members.get_str(FIELDS))
-    else {
+    let (Some(now), Some(Value::Tuple(made))) = (
+        members.get_str(name),
+        members.get_str(HiddenMember::Fields.key()),
+    ) else {
         return false;
     };
     made.get(at).is_some_and(|made| made.same(&now))
@@ -335,7 +338,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         itself.replace(Some(Rc::downgrade(n)));
         let mut members = n.fields.borrow_mut();
         let kept: Rc<dyn Any> = shaped.clone();
-        members.insert_str(MADE, Value::Opaque(kept));
+        members.insert_str(HiddenMember::NamedTuple.key(), Value::Opaque(kept));
         members.insert_str("_fields", field_values.clone());
         // What a class pattern takes by place, and what CPython's class
         // says of itself.
@@ -355,7 +358,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
         // The properties it was made with, by place, to know a field the
         // program has not replaced.
-        members.insert_str(FIELDS, Value::tuple(properties));
+        members.insert_str(HiddenMember::Fields.key(), Value::tuple(properties));
         let field_defaults = Value::map(field_defaults);
         members.insert_str("_field_defaults", field_defaults.clone());
         // As a base (`class P(namedtuple("P", "x y")):`), the type stands
@@ -375,7 +378,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                     let factory = base_of.upgrade();
                     if let Some(base) = factory
                         .as_ref()
-                        .and_then(|f| f.fields.borrow().get_str(BASE))
+                        .and_then(|f| f.fields.borrow().get_str(HiddenMember::Base.key()))
                     {
                         return Ok(Value::tuple(vec![base]));
                     }
@@ -393,7 +396,10 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                         if let Value::Class(base) = &class {
                             caught_up(&factory, base);
                         }
-                        factory.fields.borrow_mut().insert_str(BASE, class.clone());
+                        factory
+                            .fields
+                            .borrow_mut()
+                            .insert_str(HiddenMember::Base.key(), class.clone());
                     }
                     Ok(Value::tuple(vec![class]))
                 },
@@ -415,7 +421,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             );
         }
         members.insert_str("__new__", new.clone());
-        members.insert_str(NEW, new);
+        members.insert_str(HiddenMember::New.key(), new);
     }
     Ok(factory)
 }
@@ -523,20 +529,6 @@ pub(crate) fn instance_of(i: &mut Interpreter, v: &Value, class: &Value) -> bool
     }
 }
 
-/// Where a named tuple type keeps the class it stands for as a base.
-const BASE: &str = "$base";
-
-/// Where a named tuple type says that it is one, with the names its
-/// tuples have.
-const MADE: &str = "$namedtuple";
-
-/// Where a named tuple type keeps the properties of its fields it was
-/// made with, by place.
-const FIELDS: &str = "$fields";
-
-/// Where a named tuple type keeps the `__new__` it was made with.
-const NEW: &str = "$new";
-
 /// What the named tuple type `kind` is made to run in place of the
 /// `__new__` it was made with: what the program gave it, read through the
 /// type as a class method binds to it, or tuple's when it deleted its
@@ -544,7 +536,10 @@ const NEW: &str = "$new";
 fn constructor(i: &mut Interpreter, kind: &Rc<Native>) -> Result<Option<Value>, Exception> {
     let (now, made) = {
         let fields = kind.fields.borrow();
-        (fields.get_str("__new__"), fields.get_str(NEW))
+        (
+            fields.get_str("__new__"),
+            fields.get_str(HiddenMember::New.key()),
+        )
     };
     match (now, made) {
         (Some(now), Some(made)) if now.same(&made) => Ok(None),
@@ -566,7 +561,11 @@ pub(crate) fn changed(kind: &Native, name: &str, value: Option<&Value>) {
     if name.starts_with('$') || name == "__mro_entries__" {
         return;
     }
-    let base = kind.fields.try_borrow().ok().and_then(|f| f.get_str(BASE));
+    let base = kind
+        .fields
+        .try_borrow()
+        .ok()
+        .and_then(|f| f.get_str(HiddenMember::Base.key()));
     let Some(Value::Class(base)) = base else {
         return;
     };
@@ -611,7 +610,12 @@ fn caught_up(kind: &Native, base: &Class) {
         // The class has its own of what the type was made with.
         let unchanged = match made.iter().position(|f| f == name) {
             Some(at) => made_field(kind, name, at),
-            None => &**name == "__new__" && fields.get_str(NEW).is_some_and(|m| m.same(value)),
+            None => {
+                &**name == "__new__"
+                    && fields
+                        .get_str(HiddenMember::New.key())
+                        .is_some_and(|m| m.same(value))
+            }
         };
         if !unchanged {
             members.insert_str(name, value.clone());
@@ -621,7 +625,12 @@ fn caught_up(kind: &Native, base: &Class) {
 
 /// The names of the tuples the named tuple type `n` makes.
 pub(crate) fn shape_of(n: &Native) -> Option<Rc<Shape>> {
-    let Value::Opaque(kept) = n.fields.try_borrow().ok()?.get_str(MADE)? else {
+    let Value::Opaque(kept) = n
+        .fields
+        .try_borrow()
+        .ok()?
+        .get_str(HiddenMember::NamedTuple.key())?
+    else {
         return None;
     };
     kept.downcast::<Shape>().ok()
@@ -632,13 +641,13 @@ pub(crate) fn shape_of(n: &Native) -> Option<Rc<Shape>> {
 pub(crate) fn is_type(n: &Native) -> bool {
     n.fields
         .try_borrow()
-        .is_ok_and(|fields| fields.has_str(MADE))
+        .is_ok_and(|fields| fields.has_str(HiddenMember::NamedTuple.key()))
 }
 
 /// Whether `class` derives from the named tuple type `n`, through the class
 /// the type stood for as a base.
 pub(crate) fn derives_from_type(class: &Value, n: &Native) -> bool {
-    match (class, n.fields.borrow().get_str(BASE)) {
+    match (class, n.fields.borrow().get_str(HiddenMember::Base.key())) {
         (Value::Class(c), Some(Value::Class(base))) => c.derives(&base),
         _ => false,
     }
