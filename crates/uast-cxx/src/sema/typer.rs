@@ -7,12 +7,12 @@ use std::rc::Rc;
 
 use super::evaluator::{character, number};
 use super::{
-    Arg, Builtin, Category, Context, EntityId, EntityKind, Env, EvalError, Evaluator, Found,
-    FunctionKind, Operand, ParameterKind, Sema, Type, TypeId,
+    Arg, Builtin, Category, Context, EntityId, EntityKind, Env, EvalError, Evaluator, FoldOperator,
+    Found, FunctionKind, Operand, ParameterKind, Sema, Type, TypeId,
 };
 use crate::Parser;
 use crate::TokenKind;
-use crate::syntax::{TemplateArgument, Tokens, TypeName};
+use crate::syntax::{AssignOperator, BinaryOperator, Operator, TemplateArgument, Tokens, TypeName};
 
 type Result<T> = std::result::Result<T, EvalError>;
 type Typed = (TypeId, Category);
@@ -1755,22 +1755,23 @@ impl Typer<'_> {
 
     fn assignment(&mut self) -> Result<Typed> {
         let left = self.conditional()?;
-        let op = self.ev.text(0).to_string();
-        if matches!(
-            op.as_str(),
-            "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-        ) {
+        if let Some(op) = AssignOperator::from_token(self.ev.text(0)) {
             self.ev.pos += 1;
             let right = self.assignment()?;
-            if self.sema().record_of(left.0).is_some() {
-                let name = format!("operator{op}");
-                if let Ok(v) = self.member_operator(&name, left, &[right]) {
-                    return Ok(v);
-                }
-            }
-            return Ok((left.0, Category::LValue));
+            return Ok(self.assigned(op, left, right));
         }
         Ok(left)
+    }
+
+    /// The type of `left op right` for an assignment: the class's
+    /// operator's, else the object assigned to.
+    fn assigned(&mut self, op: AssignOperator, left: Typed, right: Typed) -> Typed {
+        if self.sema().record_of(left.0).is_some()
+            && let Ok(v) = self.member_operator(op.function_name(), left, &[right])
+        {
+            return v;
+        }
+        (left.0, Category::LValue)
     }
 
     fn conditional(&mut self) -> Result<Typed> {
@@ -1805,43 +1806,23 @@ impl Typer<'_> {
         }
     }
 
-    fn precedence(op: &str) -> Option<u8> {
-        Some(match op {
-            "||" => 1,
-            "&&" => 2,
-            "|" => 3,
-            "^" => 4,
-            "&" => 5,
-            "==" | "!=" => 6,
-            "<" | "<=" | ">" | ">=" => 7,
-            "<=>" => 8,
-            "<<" | ">>" => 9,
-            "+" | "-" => 10,
-            "*" | "/" | "%" => 11,
-            ".*" | "->*" => 12,
-            _ => return None,
-        })
-    }
-
     fn binary(&mut self, min: u8) -> Result<Typed> {
         let mut left = self.unary()?;
-        loop {
-            let op = self.ev.text(0).to_string();
-            let Some(p) = Self::precedence(&op) else {
-                break;
-            };
+        while let Some(op) = BinaryOperator::from_token(self.ev.text(0)) {
+            let p = op.precedence();
             if p <= min {
                 break;
             }
             self.ev.pos += 1;
             let right = self.binary(p)?;
-            left = self.apply(&op, left, right)?;
+            left = self.apply(op, left, right)?;
         }
         Ok(left)
     }
 
     /// The type of `a op b`.
-    fn apply(&mut self, op: &str, a: Typed, b: Typed) -> Result<Typed> {
+    fn apply(&mut self, op: BinaryOperator, a: Typed, b: Typed) -> Result<Typed> {
+        use BinaryOperator as B;
         let s = self.sema();
         if s.is_dependent(a.0) || s.is_dependent(b.0) {
             return Err(EvalError::Dependent);
@@ -1852,15 +1833,14 @@ impl Typer<'_> {
         let bu = s.unqualified(bc);
         let class = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
         if class(s, au) || class(s, bu) {
-            let name = format!("operator{op}");
-            if let Ok(v) = self.overloaded(&name, &[a, b]) {
+            if let Ok(v) = self.overloaded(op.function_name(), &[a, b]) {
                 return Ok(v);
             }
             // No operator a class gives, and nothing it converts to that
             // a built-in one takes. (Comparisons may be rewritten from
             // `==` and `<=>`, and stay as they were.)
             let s = self.sema();
-            if !matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>")
+            if !(op.is_comparison() || op == B::ThreeWay)
                 && (s.converts_to_nothing(au) || s.converts_to_nothing(bu))
             {
                 return Err(EvalError::Unknown);
@@ -1879,9 +1859,11 @@ impl Typer<'_> {
         let at = s.ty(au).clone();
         let bt = s.ty(bu).clone();
         let v = match op {
-            "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=" => s.builtin(Builtin::Bool),
+            B::LogicalAnd | B::LogicalOr | B::Eq | B::Ne | B::Lt | B::Le | B::Gt | B::Ge => {
+                s.builtin(Builtin::Bool)
+            }
             // The comparison category `<compare>` declares.
-            "<=>" => {
+            B::ThreeWay => {
                 let pointers = matches!(at, Type::Pointer(_)) || matches!(bt, Type::Pointer(_));
                 let common = s.arithmetic(au, bu);
                 let float = !pointers
@@ -1893,16 +1875,27 @@ impl Typer<'_> {
                 };
                 s.comparison_category(name).ok_or(EvalError::Unknown)?
             }
-            "<<" | ">>" => s.promote(au),
-            "-" if matches!(at, Type::Pointer(_)) && matches!(bt, Type::Pointer(_)) => {
+            B::Shl | B::Shr => s.promote(au),
+            B::Sub if matches!(at, Type::Pointer(_)) && matches!(bt, Type::Pointer(_)) => {
                 s.builtin(Builtin::Long)
             }
-            "+" | "-" if matches!(at, Type::Pointer(_)) => au,
-            "+" if matches!(bt, Type::Pointer(_)) => bu,
-            "+" | "-" if matches!(at, Type::ConstantArray { .. } | Type::IncompleteArray(_)) => {
+            B::Add | B::Sub if matches!(at, Type::Pointer(_)) => au,
+            B::Add if matches!(bt, Type::Pointer(_)) => bu,
+            B::Add | B::Sub
+                if matches!(at, Type::ConstantArray { .. } | Type::IncompleteArray(_)) =>
+            {
                 s.decay(au)
             }
-            _ => s.arithmetic(au, bu),
+            B::PtrMemDot
+            | B::PtrMemArrow
+            | B::Mul
+            | B::Div
+            | B::Rem
+            | B::Add
+            | B::Sub
+            | B::BitAnd
+            | B::BitXor
+            | B::BitOr => s.arithmetic(au, bu),
         };
         Ok((v, Category::PRValue))
     }
@@ -1969,10 +1962,11 @@ impl Typer<'_> {
                 Ok((self.sema().builtin(Builtin::Bool), Category::PRValue))
             }
             "-" | "+" | "~" => {
+                let op = Operator::from_token(&text).ok_or(EvalError::Unknown)?;
                 self.ev.pos += 1;
                 let v = self.unary()?;
                 if self.sema().record_of(v.0).is_some() {
-                    return self.member_operator(&format!("operator{text}"), v, &[]);
+                    return self.member_operator(op.function_name(), v, &[]);
                 }
                 Ok((self.sema().promote(v.0), Category::PRValue))
             }
@@ -2107,7 +2101,7 @@ impl Typer<'_> {
             Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
                 Ok((element, Category::LValue))
             }
-            Type::Record(_) => self.member_operator("operator*", v, &[]),
+            Type::Record(_) => self.member_operator(Operator::Star.function_name(), v, &[]),
             _ if s.is_dependent(u) => Err(EvalError::Dependent),
             _ => Err(EvalError::Unknown),
         }
@@ -2243,7 +2237,7 @@ impl Typer<'_> {
                     _ => Err(EvalError::Unknown),
                 }
             }
-            Type::Record(_) => self.member_operator("operator()", f, args),
+            Type::Record(_) => self.member_operator(Operator::Call.function_name(), f, args),
             Type::Overloaded(candidates) => s.call(&candidates, None, args),
             _ if s.is_dependent(fu) => Err(EvalError::Dependent),
             _ => Err(EvalError::Unknown),
@@ -2318,8 +2312,11 @@ impl Typer<'_> {
                                     }
                                 }
                                 Type::Record(_) => {
-                                    let (t, c) =
-                                        self.member_operator("operator()", (t, c), &args)?;
+                                    let (t, c) = self.member_operator(
+                                        Operator::Call.function_name(),
+                                        (t, c),
+                                        &args,
+                                    )?;
                                     Operand::Value(t, c)
                                 }
                                 _ if s.is_dependent(tu) => return Err(EvalError::Dependent),
@@ -2356,7 +2353,11 @@ impl Typer<'_> {
                         | Type::ConstantArray { element: e, .. }
                         | Type::IncompleteArray(e) => Operand::Value(e, Category::LValue),
                         Type::Record(_) => {
-                            let (t, c) = self.member_operator("operator[]", v, &[index])?;
+                            let (t, c) = self.member_operator(
+                                Operator::Subscript.function_name(),
+                                v,
+                                &[index],
+                            )?;
                             Operand::Value(t, c)
                         }
                         _ => return Err(EvalError::Unknown),
@@ -2373,7 +2374,11 @@ impl Typer<'_> {
                         object = match *s.ty(u) {
                             Type::Pointer(p) => (p, Category::LValue),
                             Type::Record(_) => {
-                                let p = self.member_operator("operator->", object, &[])?;
+                                let p = self.member_operator(
+                                    Operator::Arrow.function_name(),
+                                    object,
+                                    &[],
+                                )?;
                                 self.dereference(p)?
                             }
                             _ => return Err(EvalError::Unknown),
@@ -2995,7 +3000,7 @@ impl Typer<'_> {
             Some(i) => Some(self.sub(i, &ctx)?),
             None => None,
         };
-        self.combine(&f.op, items, init, f.right).map(Some)
+        self.combine(f.op, items, init, f.right).map(Some)
     }
 
     fn fold_items(&mut self, pattern: Tokens) -> Result<Vec<Typed>> {
@@ -3011,7 +3016,7 @@ impl Typer<'_> {
     /// fold, the initial value at the far end.
     fn combine(
         &mut self,
-        op: &str,
+        op: FoldOperator,
         mut items: Vec<Typed>,
         init: Option<Typed>,
         right: bool,
@@ -3025,8 +3030,10 @@ impl Typer<'_> {
         }
         if items.is_empty() {
             let b = match op {
-                "&&" | "||" => Builtin::Bool,
-                "," => Builtin::Void,
+                FoldOperator::Binary(BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr) => {
+                    Builtin::Bool
+                }
+                FoldOperator::Comma => Builtin::Void,
                 _ => return Err(EvalError::Unknown),
             };
             return Ok((self.sema().builtin(b), Category::PRValue));
@@ -3034,24 +3041,25 @@ impl Typer<'_> {
         if right {
             let mut acc = items.pop().expect("an item");
             while let Some(x) = items.pop() {
-                acc = if op == "," {
-                    acc
-                } else {
-                    self.apply(op, x, acc)?
-                };
+                acc = self.fold_step(op, x, acc)?;
             }
             Ok(acc)
         } else {
             let mut it = items.into_iter();
             let mut acc = it.next().expect("an item");
             for x in it {
-                acc = if op == "," {
-                    x
-                } else {
-                    self.apply(op, acc, x)?
-                };
+                acc = self.fold_step(op, acc, x)?;
             }
             Ok(acc)
+        }
+    }
+
+    /// The type of `a op b` for one step of a fold.
+    fn fold_step(&mut self, op: FoldOperator, a: Typed, b: Typed) -> Result<Typed> {
+        match op {
+            FoldOperator::Comma => Ok(b),
+            FoldOperator::Binary(op) => self.apply(op, a, b),
+            FoldOperator::Assign(op) => Ok(self.assigned(op, a, b)),
         }
     }
 }

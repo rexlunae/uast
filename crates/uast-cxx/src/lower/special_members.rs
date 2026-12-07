@@ -13,7 +13,7 @@ use super::body::{Result, Returns, THIS};
 use super::conversions::name;
 use super::{Body, Init, LowerError, Lvalue, Operand, Pending, PendingKind, ProgramLowering};
 use crate::sema::{Category, Context, EntityId, EntityKind, FunctionKind, Type, TypeId};
-use crate::syntax::{Definition, TypeName};
+use crate::syntax::{Definition, Operator, TypeName};
 
 /// The binding of the object a copy or move is made from.
 const THAT: &str = "that__";
@@ -42,7 +42,7 @@ impl<'p, 's> Body<'p, 's> {
     /// When `f` is a copy or move assignment of class `def`: whether it
     /// moves.
     fn assigns_from_class(&mut self, f: EntityId, def: EntityId) -> Option<bool> {
-        if self.p.sema.entity(f).name.as_ref() != "operator=" {
+        if self.p.sema.entity(f).name.as_ref() != Operator::Assign.function_name() {
             return None;
         }
         self.special_parameter(f, def)
@@ -67,7 +67,7 @@ impl<'p, 's> Body<'p, 's> {
                 continue;
             };
             let kind_matches = if assignment {
-                self.p.sema.entity(c).name.as_ref() == "operator="
+                self.p.sema.entity(c).name.as_ref() == Operator::Assign.function_name()
             } else {
                 f.kind == FunctionKind::Constructor
             };
@@ -463,7 +463,7 @@ impl<'p, 's> Body<'p, 's> {
             let left = Operand::Object(Lvalue::Memory(target), b, Category::LValue);
             let from = body.source_type(b, constant);
             let right = Operand::Object(Lvalue::Memory(source), from, category);
-            body.overloaded("operator=", vec![left, right], at, &mut statements)?;
+            body.overloaded(Operator::Assign, vec![left, right], at, &mut statements)?;
         }
         for c in body.p.sema.entity(def).children.clone() {
             let EntityKind::Field(f) = body.p.sema.entity(c).kind.clone() else {
@@ -512,7 +512,7 @@ impl<'p, 's> Body<'p, 's> {
                     let left = Operand::Object(target, ty, Category::LValue);
                     let from = body.source_type(ty, constant && !f.mutable);
                     let right = Operand::Object(source, from, category);
-                    body.overloaded("operator=", vec![left, right], at, &mut statements)?;
+                    body.overloaded(Operator::Assign, vec![left, right], at, &mut statements)?;
                 }
                 _ => {
                     let value = body.load(&source, ty, at)?;

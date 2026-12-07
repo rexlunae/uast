@@ -17,7 +17,7 @@ use super::body::THIS;
 use super::implementing::Implementing;
 use super::{Pending, PendingKind, ProgramLowering};
 use crate::sema::{EntityId, EntityKind, FunctionKind, Type, TypeId};
-use crate::syntax::{Definition, RecordKind};
+use crate::syntax::{Definition, Operator, RecordKind};
 
 impl ProgramLowering<'_> {
     /// The record a class is held as, when classes are kept and this one
@@ -396,7 +396,7 @@ impl ProgramLowering<'_> {
                     };
                     // An operator is named as Rust names the operation.
                     let name = p.sema.entity(f).name.to_string();
-                    let name = match name.strip_prefix("operator").and_then(operator_name) {
+                    let name = match Operator::from_function_name(&name).and_then(operator_name) {
                         Some(word) => word.to_string(),
                         None => name,
                     };
@@ -541,7 +541,7 @@ impl ProgramLowering<'_> {
                     }
                     FunctionKind::Free | FunctionKind::Method | FunctionKind::Conversion => {
                         let name = self.sema.entity(def).name.to_string();
-                        match name.strip_prefix("operator").and_then(operator_name) {
+                        match Operator::from_function_name(&name).and_then(operator_name) {
                             Some(word) => word.to_string(),
                             None => name,
                         }
@@ -634,33 +634,34 @@ impl ProgramLowering<'_> {
 
 /// The word an overloaded operator is named by among its class's
 /// members, as Rust names the same operation.
-fn operator_name(operator: &str) -> Option<&'static str> {
+fn operator_name(operator: Operator) -> Option<&'static str> {
+    use Operator as O;
     Some(match operator {
-        "+" => "add",
-        "-" => "sub",
-        "*" => "mul",
-        "/" => "div",
-        "%" => "rem",
-        "+=" => "add_assign",
-        "-=" => "sub_assign",
-        "*=" => "mul_assign",
-        "/=" => "div_assign",
-        "%=" => "rem_assign",
-        "==" => "eq",
-        "!=" => "ne",
-        "<" => "lt",
-        "<=" => "le",
-        ">" => "gt",
-        ">=" => "ge",
-        "=" => "assign",
-        "[]" => "index",
-        "()" => "call",
-        "!" => "not",
-        "<<" => "shl",
-        ">>" => "shr",
-        "&" => "bitand",
-        "|" => "bitor",
-        "^" => "bitxor",
+        O::Plus => "add",
+        O::Minus => "sub",
+        O::Star => "mul",
+        O::Slash => "div",
+        O::Percent => "rem",
+        O::PlusAssign => "add_assign",
+        O::MinusAssign => "sub_assign",
+        O::StarAssign => "mul_assign",
+        O::SlashAssign => "div_assign",
+        O::PercentAssign => "rem_assign",
+        O::EqualEqual => "eq",
+        O::ExclaimEqual => "ne",
+        O::Less => "lt",
+        O::LessEqual => "le",
+        O::Greater => "gt",
+        O::GreaterEqual => "ge",
+        O::Assign => "assign",
+        O::Subscript => "index",
+        O::Call => "call",
+        O::Exclaim => "not",
+        O::LessLess => "shl",
+        O::GreaterGreater => "shr",
+        O::Amp => "bitand",
+        O::Pipe => "bitor",
+        O::Caret => "bitxor",
         _ => return None,
     })
 }

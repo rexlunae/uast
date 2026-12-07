@@ -995,3 +995,21 @@ fn a_written_cxx_linkage_is_not_c_linkage() {
     assert!(linkage("long_escape_c"));
     assert!(!linkage("plain"));
 }
+
+#[test]
+fn a_fold_over_a_compound_assignment_is_the_object_assigned_to() {
+    let mut s = sema(
+        "int &r();
+         template <class... T> struct F { using t = decltype((r() += ... += T())); };
+         struct S { F<int, long>::t a; };",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=8 align=8 a@0:int &");
+}
+
+#[test]
+fn an_operand_not_evaluated_may_hold_a_three_way_comparison() {
+    // `<=>` binds tighter than `==` and `&&`: the right operand of `&&`
+    // is `(1 <=> 2) == 0`, passed over whole.
+    let mut s = sema("struct S { char c[false && 1 <=> 2 == 0 ? 2 : 3]; };");
+    assert_eq!(describe(&mut s, "S"), "size=3 align=1 c@0:char[3]");
+}
