@@ -1,5 +1,6 @@
 //! Small conversions between the evaluator's values and Rust's.
 
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use crate::library::RustHost;
 use crate::library::values::*;
 use std::cell::RefCell;
@@ -301,7 +302,7 @@ pub(crate) fn method(
     }))
 }
 
-/// The type wanted of a result, given as the keyword argument `$type`.
+/// The type wanted of a result, given as the keyword argument [`IntrinsicKeyword::Type`].
 pub(crate) fn wanted(a: &Arguments) -> Option<String> {
-    a.keyword("$type").and_then(text)
+    a.keyword(IntrinsicKeyword::Type.as_str()).and_then(text)
 }

@@ -5,8 +5,11 @@
 //! a native standard library ([`RustHost`]).
 
 mod bridges;
+mod class_kind;
 mod error;
 mod held_type;
+mod intrinsic;
+mod intrinsic_keyword;
 mod ir;
 mod library;
 mod lowering;

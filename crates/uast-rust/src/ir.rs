@@ -1,5 +1,7 @@
 //! Small builders for semantic IR.
 
+use crate::intrinsic::Intrinsic;
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use uast_core::Span;
 use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Literal, Statement, ValueType,
@@ -60,12 +62,21 @@ pub(crate) fn invoke(callee: Expression, arguments: Vec<Argument>, span: Span) -
         span,
     )
 }
-pub(crate) fn call(callee: &str, arguments: Vec<Expression>, span: Span) -> Expression {
+/// The runtime function `which`, as the IR names it: `$add`.
+pub(crate) fn intrinsic(which: Intrinsic, span: Span) -> Expression {
+    e(K::Name(which.to_string()), span)
+}
+/// A call of the runtime function `which` with these arguments in order.
+pub(crate) fn call(which: Intrinsic, arguments: Vec<Expression>, span: Span) -> Expression {
     invoke(
-        name(callee, span),
+        intrinsic(which, span),
         arguments.into_iter().map(Argument::Positional).collect(),
         span,
     )
+}
+/// The keyword argument only the lowering passes, `keyword = value`.
+pub(crate) fn keyword(keyword: IntrinsicKeyword, value: Expression) -> Argument {
+    Argument::Keyword(keyword.as_str().into(), value)
 }
 pub(crate) fn list(elements: Vec<Expression>, span: Span) -> Expression {
     e(
