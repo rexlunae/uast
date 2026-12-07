@@ -62,6 +62,83 @@ impl InstructionSet {
     pub const SPIRV: Self = Self("spirv");
     /// WebAssembly with 32-bit memories.
     pub const WASM32: Self = Self("wasm32");
+    /// Intel x86, 16-bit real mode.
+    pub const X86_16: Self = Self("x86-16");
+    /// Intel MCU (IAMCU).
+    pub const IAMCU: Self = Self("iamcu");
+    /// SPARC V8.
+    pub const SPARC: Self = Self("sparc");
+    /// XMOS XCore.
+    pub const XCORE: Self = Self("xcore");
+    /// Motorola 68000 family.
+    pub const M68K: Self = Self("m68k");
+    /// Freescale ColdFire.
+    pub const COLDFIRE: Self = Self("coldfire");
+    /// TI TMS320C6000.
+    pub const TMS320C6000: Self = Self("tms320c6000");
+    /// Motorola 6809.
+    pub const M6809: Self = Self("m6809");
+    /// Motorola 68HC05.
+    pub const M68HC05: Self = Self("m68hc05");
+    /// Motorola 68HC08.
+    pub const M68HC08: Self = Self("m68hc08");
+    /// Motorola 68HC11.
+    pub const M68HC11: Self = Self("m68hc11");
+    /// Motorola 68HC12.
+    pub const M68HC12: Self = Self("m68hc12");
+    /// MOS Technology 6502.
+    pub const MOS6502: Self = Self("mos6502");
+    /// WDC 65C816.
+    pub const WDC65816: Self = Self("wdc65816");
+    /// Hitachi / Renesas SuperH.
+    pub const SH: Self = Self("sh");
+    /// Extended BPF.
+    pub const EBPF: Self = Self("ebpf");
+    /// Ethereum virtual machine.
+    pub const EVM: Self = Self("evm");
+    /// Infineon TriCore.
+    pub const TRICORE: Self = Self("tricore");
+    /// Atmel AVR.
+    pub const AVR: Self = Self("avr");
+    /// TI MSP430.
+    pub const MSP430: Self = Self("msp430");
+    /// Sharp SM83 (Game Boy).
+    pub const SM83: Self = Self("sm83");
+    /// Microchip 8-bit PIC.
+    pub const PIC: Self = Self("pic");
+    /// Renesas M16C.
+    pub const M16C: Self = Self("m16c");
+    /// Renesas RX.
+    pub const RX: Self = Self("rx");
+    /// Qualcomm Hexagon.
+    pub const HEXAGON: Self = Self("hexagon");
+    /// Intel Itanium (IA-64).
+    pub const IA64: Self = Self("ia64");
+    /// DEC VAX.
+    pub const VAX: Self = Self("vax");
+    /// Zilog Z80.
+    pub const Z80: Self = Self("z80");
+    /// Intel 8051 (MCS-51).
+    pub const I8051: Self = Self("8051");
+    /// DEC PDP-11.
+    pub const PDP11: Self = Self("pdp11");
+    /// IBM ESA/390.
+    pub const S390: Self = Self("s390");
+    /// LoongArch, 32-bit.
+    pub const LOONGARCH32: Self = Self("loongarch32");
+    /// LoongArch, 64-bit.
+    pub const LOONGARCH64: Self = Self("loongarch64");
+    /// RISC-V, 128-bit base.
+    pub const RISCV128: Self = Self("riscv128");
+    /// Tensilica Xtensa.
+    pub const XTENSA: Self = Self("xtensa");
+    /// Direct3D shader bytecode (DXBC).
+    pub const DXBC: Self = Self("dxbc");
+
+    /// Whether it is an x86 instruction set: 16-, 32- or 64-bit x86, or IAMCU.
+    pub fn is_x86(self) -> bool {
+        matches!(self, Self::X86 | Self::X86_64 | Self::X86_16 | Self::IAMCU)
+    }
 
     /// Every registered instruction set, in name order.
     pub fn all() -> impl Iterator<Item = Self> {
@@ -313,6 +390,42 @@ mod tests {
             InstructionSet::AMDGCN,
             InstructionSet::SPIRV,
             InstructionSet::WASM32,
+            InstructionSet::X86_16,
+            InstructionSet::IAMCU,
+            InstructionSet::SPARC,
+            InstructionSet::XCORE,
+            InstructionSet::M68K,
+            InstructionSet::COLDFIRE,
+            InstructionSet::TMS320C6000,
+            InstructionSet::M6809,
+            InstructionSet::M68HC05,
+            InstructionSet::M68HC08,
+            InstructionSet::M68HC11,
+            InstructionSet::M68HC12,
+            InstructionSet::MOS6502,
+            InstructionSet::WDC65816,
+            InstructionSet::SH,
+            InstructionSet::EBPF,
+            InstructionSet::EVM,
+            InstructionSet::TRICORE,
+            InstructionSet::AVR,
+            InstructionSet::MSP430,
+            InstructionSet::SM83,
+            InstructionSet::PIC,
+            InstructionSet::M16C,
+            InstructionSet::RX,
+            InstructionSet::HEXAGON,
+            InstructionSet::IA64,
+            InstructionSet::VAX,
+            InstructionSet::Z80,
+            InstructionSet::I8051,
+            InstructionSet::PDP11,
+            InstructionSet::S390,
+            InstructionSet::LOONGARCH32,
+            InstructionSet::LOONGARCH64,
+            InstructionSet::RISCV128,
+            InstructionSet::XTENSA,
+            InstructionSet::DXBC,
         ] {
             assert_eq!(isa.as_str().parse::<InstructionSet>().unwrap(), isa);
         }

@@ -73,7 +73,7 @@ impl AssemblyReader {
         // kept whole as data. Each document is blanked once its opening directive is
         // found, and the source scanned again, so nothing in the YAML (a `/*` in a
         // scalar) is read as syntax.
-        let (masked, pieces, regions) = if self.isa.as_str() == "amdgcn" {
+        let (masked, pieces, regions) = if self.isa == InstructionSet::AMDGCN {
             scan_around_metadata(source, &lexicon)
         } else {
             (
@@ -88,8 +88,8 @@ impl AssemblyReader {
         // so a comment a statement spans (one inside a PTX declaration's parentheses)
         // is never read as its syntax, and every span still points into `source`.
         let blanked = blank_comments(source, &pieces);
-        let switchable = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu")
-            && matches!(self.syntax, AssemblySyntax::Gnu | AssemblySyntax::Intel);
+        let switchable =
+            self.isa.is_x86() && matches!(self.syntax, AssemblySyntax::Gnu | AssemblySyntax::Intel);
         // Switched to, Intel syntax reads registers with `%` (`.intel_syntax prefix`)
         // or without (`noprefix`, the only form LLVM accepts).
         let intel = Lexicon {
@@ -119,7 +119,7 @@ impl AssemblyReader {
         let mut last_end = 0;
         let mut notes = if lexicon.sass {
             sass_notes(source, &pieces)
-        } else if self.isa.as_str() == "amdgcn" {
+        } else if self.isa == InstructionSet::AMDGCN {
             objdump_notes(source, &pieces)
         } else {
             Vec::new()
