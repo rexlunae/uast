@@ -9,7 +9,9 @@ use super::{
     Context, Entity, EntityId, EntityKind, Field, Function, FunctionKind, Record, ScopeTable, Sema,
     TypeId,
 };
-use crate::syntax::{Attribute, Definition, Lambda, RecordKind, TemplateParameter, TypeName};
+use crate::syntax::{
+    Attribute, Definition, Lambda, Operator, RecordKind, TemplateParameter, TypeName,
+};
 
 impl Sema {
     /// The closure class of the lambda at `at`, read in `ctx`, whose
@@ -82,7 +84,7 @@ impl Sema {
             table.add(name, field);
             children.push(field);
         }
-        let call: Rc<str> = Rc::from("operator()");
+        let call: Rc<str> = Rc::from(Operator::Call.function_name());
         let function = self.push(Entity {
             kind: EntityKind::Function(Box::new(Function {
                 kind: FunctionKind::Method,

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use uast_core::{SourceLanguage, Tree, TreeBuilder};
 use uast_natural_language::Embedder;
 
+use crate::format_role::FormatRole;
 use crate::parts::Parts;
 use crate::tiling;
 
@@ -83,10 +84,17 @@ impl Embedder for FormatEmbedder {
         let mut builder = TreeBuilder::new();
         let mut children = Vec::new();
         for (start, end, role) in parts.pieces {
-            let id = tiling::token(&mut builder, text, start, end, Some(role))?;
+            let id = tiling::role_token(&mut builder, text, start, end, role)?;
             children.push((start, end, id));
         }
-        let body = tiling::group(&mut builder, text, 0, text.len(), "placeholder", &children)?;
+        let body = tiling::group(
+            &mut builder,
+            text,
+            0,
+            text.len(),
+            FormatRole::Placeholder,
+            &children,
+        )?;
         tiling::finish(builder, body, text, &tiling::grammar(language))
     }
 }
@@ -104,10 +112,10 @@ fn run(bytes: &[u8], at: usize, accept: impl Fn(u8) -> bool) -> usize {
 fn printf_parts(text: &str, at: usize) -> Option<Parts> {
     let bytes = text.as_bytes();
     let mut parts = Parts::new();
-    parts.piece(at, at + 1, "introducer");
+    parts.piece(at, at + 1, FormatRole::Introducer);
     let mut i = at + 1;
     if bytes.get(i) == Some(&b'%') {
-        parts.piece(i, i + 1, "escape");
+        parts.piece(i, i + 1, FormatRole::Escape);
         return Some(parts);
     }
     if bytes.get(i) == Some(&b'(') {
@@ -118,18 +126,18 @@ fn printf_parts(text: &str, at: usize) -> Option<Parts> {
         {
             return None;
         }
-        parts.piece(i, close + 1, "key");
+        parts.piece(i, close + 1, FormatRole::Key);
         i = close + 1;
     }
     let flags = run(bytes, i, |b| matches!(b, b'-' | b'+' | b'#' | b'0' | b'\''));
-    parts.piece(i, i + flags, "flags");
+    parts.piece(i, i + flags, FormatRole::Flags);
     i += flags;
     let width = if bytes.get(i) == Some(&b'*') {
         1
     } else {
         run(bytes, i, |b| b.is_ascii_digit())
     };
-    parts.piece(i, i + width, "width");
+    parts.piece(i, i + width, FormatRole::Width);
     i += width;
     if bytes.get(i) == Some(&b'.') {
         let digits = if bytes.get(i + 1) == Some(&b'*') {
@@ -137,14 +145,14 @@ fn printf_parts(text: &str, at: usize) -> Option<Parts> {
         } else {
             run(bytes, i + 1, |b| b.is_ascii_digit())
         };
-        parts.piece(i, i + 1 + digits, "precision");
+        parts.piece(i, i + 1 + digits, FormatRole::Precision);
         i += 1 + digits;
     }
     let length = ["hh", "ll", "h", "l", "L", "q", "j", "z", "t"]
         .iter()
         .find(|length| text[i..].starts_with(*length))
         .map_or(0, |length| length.len());
-    parts.piece(i, i + length, "length");
+    parts.piece(i, i + length, FormatRole::Length);
     i += length;
     match bytes.get(i) {
         Some(
@@ -153,7 +161,7 @@ fn printf_parts(text: &str, at: usize) -> Option<Parts> {
         ) => {
             // Go's `%v` and `%q`, Python's `%r`, after a key or flags only
             // when they are plainly conversions.
-            parts.piece(i, i + 1, "conversion");
+            parts.piece(i, i + 1, FormatRole::Conversion);
             Some(parts)
         }
         _ => None,
@@ -167,7 +175,7 @@ fn brace_parts(text: &str, at: usize) -> Option<Parts> {
     let mut parts = Parts::new();
     match (bytes.get(at), bytes.get(at + 1)) {
         (Some(b'{'), Some(b'{')) | (Some(b'}'), Some(b'}')) => {
-            parts.piece(at, at + 2, "escape");
+            parts.piece(at, at + 2, FormatRole::Escape);
             return Some(parts);
         }
         (Some(b'{'), _) => {}
@@ -193,20 +201,20 @@ fn brace_parts(text: &str, at: usize) -> Option<Parts> {
     {
         return None;
     }
-    parts.piece(at, at + 1, "open");
+    parts.piece(at, at + 1, FormatRole::Open);
     let mut i = at + 1;
-    parts.piece(i, i + field.len(), "field");
+    parts.piece(i, i + field.len(), FormatRole::Field);
     i += field.len();
     if let Some(conversion) = conversion {
-        parts.piece(i, i + conversion.len(), "conversion");
+        parts.piece(i, i + conversion.len(), FormatRole::Conversion);
         i += conversion.len();
     }
     if let Some(colon) = spec {
-        parts.piece(i, at + 1 + inner.len(), "spec");
+        parts.piece(i, at + 1 + inner.len(), FormatRole::Spec);
         debug_assert_eq!(at + 1 + colon, i);
         i = close;
     }
-    parts.piece(i, close + 1, "close");
+    parts.piece(i, close + 1, FormatRole::Close);
     Some(parts)
 }
 
@@ -264,5 +272,42 @@ mod tests {
                 .as_text(),
             Some("code:printf")
         );
+    }
+
+    #[test]
+    fn parts_carry_their_format_role() {
+        let roles = |text: &str| -> Vec<String> {
+            let tree = both().read(text).expect("reads");
+            tree.pre_order_ids()
+                .into_iter()
+                .filter_map(|id| tree.node(id).attribute("role")?.as_text())
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(
+            roles("%(n)-5.2lf"),
+            [
+                "placeholder",
+                "introducer",
+                "key",
+                "flags",
+                "width",
+                "precision",
+                "length",
+                "conversion"
+            ]
+        );
+        assert_eq!(
+            roles("{name!r:>8}"),
+            [
+                "placeholder",
+                "open",
+                "field",
+                "conversion",
+                "spec",
+                "close"
+            ]
+        );
+        assert_eq!(roles("{{"), ["placeholder", "escape"]);
     }
 }

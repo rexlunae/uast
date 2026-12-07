@@ -17,7 +17,7 @@ use super::evaluator::Evaluator;
 use super::normal::Normal;
 use super::{Context, EntityId, EntityKind, Found, Sema};
 use crate::TokenKind;
-use crate::syntax::Tokens;
+use crate::syntax::{Operator, Tokens};
 
 /// What each parameter in scope stands for, spelled.
 type Mapping = HashMap<Rc<str>, Rc<str>>;
@@ -78,7 +78,7 @@ impl Sema {
     /// The constraint `tokens`, written in `scope` with its parameters
     /// standing for `mapping`, in normal form.
     fn normalize(&mut self, tokens: Tokens, mapping: &Mapping, scope: EntityId) -> Normal {
-        let disjuncts = self.split_top(tokens.clone(), "||");
+        let disjuncts = self.split_top(tokens.clone(), Operator::PipePipe);
         if disjuncts.len() > 1 {
             let parts = disjuncts
                 .into_iter()
@@ -86,7 +86,7 @@ impl Sema {
                 .collect();
             return Normal::Or(parts);
         }
-        let conjuncts = self.split_top(tokens.clone(), "&&");
+        let conjuncts = self.split_top(tokens.clone(), Operator::AmpAmp);
         if conjuncts.len() > 1 {
             let parts = conjuncts
                 .into_iter()

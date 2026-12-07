@@ -316,6 +316,29 @@ pending v1 feedback (§15, Q5). This keeps the core table small; a future
 minor version MAY promote frequent operator groups to named types
 **additively**.
 
+The operator roles are a closed vocabulary inside the otherwise free
+`role` tag:
+
+| `role` | Operands expected | Operators |
+|---|---|---|
+| `binop:OP` | 2 | `+` `-` `*` `/` `//` `%` `**` `@` `<<` `>>` `&` `\|` `^` `and` `or` `==` `!=` `<` `<=` `>` `>=` `in` `not in` `is` `is not` |
+| `unop:OP` | 1 | `-` `+` `~` `not` |
+| `paren` | 1 | a parenthesized expression |
+
+The operand counts say what an operator group means and what a consumer
+such as `uast-rustgen` requires when it lowers one; they are not a
+production rule. `Group` keeps the arity of the generic table above, so
+tree validation does not check them, and a consumer that relies on a count
+checks it and reports a malformed group itself.
+
+A reader also accepts `binop:&&`, `binop:\|\|` and `unop:!` for `and`, `or`
+and `not`, and `parenthesized` or `parenthesized_expression` (a grammar's
+node kind) for `paren`; a writer emits the spellings in the table. Any
+other `role` is a dialect's own tag. In `uast-core` the vocabulary is
+`GroupRole` (`Binary(BinaryOperator)`, `Unary(UnaryOperator)`, `Paren`,
+`Other(String)`), read with `Node::group_role` and written with
+`role_group`; `group` writes a dialect's tag as given.
+
 **Stream and special (0xF0–0xFF)**
 
 | Id | Name | Children | Attributes |
@@ -523,6 +546,7 @@ behavior.
 | `Uast` (enum) | Envelope. Gains a variant carrying a spine `Root` tree; existing variants unchanged. |
 | `Document` / `Line` | The text seed family: a parsed `Discourse` tree at line granularity. Lines become `Paragraph`-level grouping; the flat `Document` remains valid as an envelope-level representation. |
 | `Fragment` (`Word`/`Number`/`Whitespace`/`Symbol`) | `Token.kind` values `word`/`number`/`whitespace`/`symbol`. `comment` and `other` extend the vocabulary. |
+| `TokenKind`, `LiteralKind`, `LoopKind`, `ParameterKind` | The closed `kind` vocabularies of `Token`, `Literal`, `Loop` and `Parameter` (§5.2). The attribute is text in the tree and on the wire; code reads it through these types (`Node::token_kind`, `Node::literal_kind`, `Node::loop_kind`, or the type's `parse`) and writes it with their `as_str`. |
 | `Archive` | Envelope-level collection of trees (one per entry) with entry metadata; not part of the spine. |
 | `NaturalLanguageAnalysis` | Annotation layer: span-addressed lexical/character/component data attached to a `Discourse` tree; not spine nodes in v1. |
 | `DependencyAnalysis` | Annotation layer: the Universal Dependencies analysis of one `Sentence` (syntactic words with UPOS, features, head and relation; multiword tokens), aligned to the text by byte spans. A syntactic word need not be a contiguous substring (*zum* is *zu dem*), so it cannot be a spine node under INV-2. |

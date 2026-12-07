@@ -1,55 +1,17 @@
 use std::rc::Rc;
 
-use super::{Arg, Context, Env, EvalError, Sema};
+use super::{Arg, Context, Env, EvalError, FoldOperator, Sema};
 use crate::syntax::{TemplateArgument, Tokens};
 
 /// A fold expression's parts: `(pattern op ...)`, `(... op pattern)`,
 /// `(pattern op ... op init)` or `(init op ... op pattern)`.
 #[derive(Debug, Clone)]
 pub(crate) struct Fold {
-    pub op: Rc<str>,
+    pub op: FoldOperator,
     pub pattern: Tokens,
     pub init: Option<Tokens>,
     /// Whether it folds from the right, `(e op ...)`.
     pub right: bool,
-}
-
-/// The binary operators a fold expression may fold with.
-fn folds_with(op: &str) -> bool {
-    matches!(
-        op,
-        "+" | "-"
-            | "*"
-            | "/"
-            | "%"
-            | "^"
-            | "&"
-            | "|"
-            | "="
-            | "<"
-            | ">"
-            | "<<"
-            | ">>"
-            | "+="
-            | "-="
-            | "*="
-            | "/="
-            | "%="
-            | "^="
-            | "&="
-            | "|="
-            | "<<="
-            | ">>="
-            | "=="
-            | "!="
-            | "<="
-            | ">="
-            | "&&"
-            | "||"
-            | ","
-            | ".*"
-            | "->*"
-    )
 }
 
 impl Sema {
@@ -64,8 +26,10 @@ impl Sema {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
                 "..." if depth == 0 => {
-                    let before = i > inner.start && folds_with(&tokens[i - 1].text);
-                    let after = i + 1 < inner.end && folds_with(&tokens[i + 1].text);
+                    let before =
+                        i > inner.start && FoldOperator::from_token(&tokens[i - 1].text).is_some();
+                    let after = i + 1 < inner.end
+                        && FoldOperator::from_token(&tokens[i + 1].text).is_some();
                     if (before && (i + 1 == inner.end || after)) || (i == inner.start && after) {
                         dots = Some(i);
                         break;
@@ -77,13 +41,13 @@ impl Sema {
         let d = dots?;
         if d == inner.start {
             return Some(Fold {
-                op: tokens[d + 1].text.clone(),
+                op: FoldOperator::from_token(&tokens[d + 1].text)?,
                 pattern: d + 2..inner.end,
                 init: None,
                 right: false,
             });
         }
-        let op = tokens[d - 1].text.clone();
+        let op = FoldOperator::from_token(&tokens[d - 1].text)?;
         let left = inner.start..d - 1;
         if d + 1 == inner.end {
             return Some(Fold {
