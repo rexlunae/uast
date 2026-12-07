@@ -89,4 +89,46 @@ mod tests {
         assert!(message.contains("`q`"), "{message}");
         assert_eq!(parse_spec(">5x").expect("hex").kind, FormatKind::LowerHex);
     }
+
+    #[test]
+    fn parse_spec_follows_the_format_grammar() {
+        let case = |text: &str| parse_spec(text).expect(text);
+        let s = case(".2e");
+        assert_eq!(
+            (s.precision, s.width, s.kind),
+            (Some(2), None, FormatKind::LowerExp)
+        );
+        let s = case(".3E");
+        assert_eq!((s.precision, s.kind), (Some(3), FormatKind::UpperExp));
+        let s = case("5x");
+        assert_eq!(
+            (s.width, s.precision, s.kind),
+            (Some(5), None, FormatKind::LowerHex)
+        );
+        let s = case("08.3");
+        assert!(s.zero);
+        assert_eq!(
+            (s.width, s.precision, s.kind),
+            (Some(8), Some(3), FormatKind::Display)
+        );
+        let s = case(">10.2e");
+        assert_eq!(s.align, Some('>'));
+        assert_eq!(
+            (s.width, s.precision, s.kind),
+            (Some(10), Some(2), FormatKind::LowerExp)
+        );
+        let s = case("#x?");
+        assert!(s.alternate);
+        assert_eq!(
+            (s.width, s.precision, s.kind),
+            (None, None, FormatKind::DebugLowerHex)
+        );
+        assert_eq!(case("?").kind, FormatKind::Debug);
+        assert_eq!(case("x").kind, FormatKind::LowerHex);
+        let s = case("");
+        assert_eq!(
+            (s.width, s.precision, s.kind),
+            (None, None, FormatKind::Display)
+        );
+    }
 }

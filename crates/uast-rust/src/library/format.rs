@@ -159,42 +159,36 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, String> {
         spec.zero = true;
         at += 1;
     }
-    let mut width = String::new();
-    while at < chars.len()
-        && (chars[at].is_alphanumeric() || chars[at] == '_')
-        && !matches!(chars[at], '?')
-    {
-        width.push(chars[at]);
-        at += 1;
-    }
-    if chars.get(at) == Some(&'$') {
-        at += 1;
-        width.clear();
-    } else if !width.is_empty() && !width.chars().all(|c| c.is_ascii_digit()) {
-        // What follows the digits is a type letter, not part of the width.
-        let digits = width.chars().take_while(char::is_ascii_digit).count();
-        at -= width.len() - digits;
-        width.truncate(digits);
-    }
-    spec.width = width.parse().ok();
+    // `count` is `integer | identifier '$' | integer '$'`; without a `$`
+    // only the leading digits belong to it and the rest is the type.
+    let count = |at: &mut usize| -> Option<usize> {
+        let start = *at;
+        let mut end = start;
+        while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+            end += 1;
+        }
+        if chars.get(end) == Some(&'$') {
+            *at = end + 1;
+            return None;
+        }
+        let digits = chars[start..end]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        *at = start + digits;
+        chars[start..start + digits]
+            .iter()
+            .collect::<String>()
+            .parse()
+            .ok()
+    };
+    spec.width = count(&mut at);
     if chars.get(at) == Some(&'.') {
         at += 1;
-        let mut precision = String::new();
-        while at < chars.len()
-            && (chars[at].is_alphanumeric() || chars[at] == '_' || chars[at] == '*')
-        {
-            precision.push(chars[at]);
+        if chars.get(at) == Some(&'*') {
             at += 1;
-            if precision == "*" {
-                break;
-            }
-        }
-        if chars.get(at) == Some(&'$') {
-            at += 1;
-        } else if let Ok(p) = precision.parse() {
-            spec.precision = Some(p);
-        } else if precision != "*" {
-            at -= precision.len();
+        } else {
+            spec.precision = count(&mut at);
         }
     }
     let kind: String = chars[at.min(chars.len())..].iter().collect();
