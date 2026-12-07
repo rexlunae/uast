@@ -42,3 +42,15 @@ Missing linguistic data or difficult implementation is a reason to report a
 specific gap, not to change the architecture. Obtain the owner's explicit
 approval before changing direction. Existing prototype code, passing mocks,
 review suggestions and availability of an external package are not approval.
+
+## Typed grammatical facts
+
+- Compare UD features through `uast_core::FeatureName` and `FeatureValue`
+  constants (`FeatureName::CASE`, `FeatureValue::ORD`) or `Feature::has`, and
+  build them with `Feature::new`; never with `.as_str() == "Case"`. A feature
+  or value our code dispatches on that has no constant yet gets one in
+  `uast-core`. Seed tables written in UD notation (`"Number=Plur"`) are data
+  parsed at the boundary and may stay text.
+- An entity or concept the analysis carries that is not a lexicon word (a
+  company's legal form, its name) is an enum in this crate with one spelling,
+  not a string literal written in one stage and matched in another.

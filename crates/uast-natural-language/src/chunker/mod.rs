@@ -1,6 +1,7 @@
 use uast_core::{
-    DependencyAnalysis, DependencyRelation, Feature, LanguageError, LanguageTag, MultiwordToken,
-    NodeId, NodeType, Side, Span, SyntacticWord, TokenKind, Tree, UPos, UniversalRelation,
+    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, LanguageError,
+    LanguageTag, MultiwordToken, NodeId, NodeType, Side, Span, SyntacticWord, TokenKind, Tree,
+    UPos, UniversalRelation,
 };
 
 mod clause_order;
@@ -279,7 +280,7 @@ impl<'a> Chunker<'a> {
             }
             words[suffix - 2]
                 .features
-                .push("NumType=Ord".parse().expect("a UD feature"));
+                .push(Feature::new(FeatureName::NUM_TYPE, FeatureValue::ORD));
             words.remove(suffix);
         }
         let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
@@ -787,14 +788,14 @@ impl<'a> Chunker<'a> {
                     if words[*at]
                         .features
                         .iter()
-                        .any(|feature| feature.name.as_str() == "Clitic") =>
+                        .any(|feature| feature.name == FeatureName::CLITIC) =>
                 {
                     let run: Vec<usize> = (*at..words.len())
                         .take_while(|&index| {
                             words[index]
                                 .features
                                 .iter()
-                                .any(|feature| feature.name.as_str() == "Clitic")
+                                .any(|feature| feature.name == FeatureName::CLITIC)
                         })
                         .collect();
                     for (position, &clitic) in run.iter().enumerate() {
@@ -1063,11 +1064,11 @@ impl<'a> Chunker<'a> {
                 if !nodes[marker]
                     .features
                     .iter()
-                    .any(|feature| feature.name.as_str() == "PronType")
+                    .any(|feature| feature.name == FeatureName::PRON_TYPE)
                 {
                     nodes[marker]
                         .features
-                        .push("PronType=Rel".parse().expect("a UD feature"));
+                        .push(Feature::new(FeatureName::PRON_TYPE, FeatureValue::REL));
                 }
                 let with_subject = words.get(*at).is_some_and(|word| {
                     matches!(
@@ -1405,11 +1406,11 @@ impl<'a> Chunker<'a> {
             && !nodes[carried]
                 .features
                 .iter()
-                .any(|feature| feature.name.as_str() == "VerbForm")
+                .any(|feature| feature.name == FeatureName::VERB_FORM)
         {
             nodes[carried]
                 .features
-                .push("VerbForm=Ger".parse().expect("a UD feature"));
+                .push(Feature::new(FeatureName::VERB_FORM, FeatureValue::GER));
         }
 
         let words_len = words.len();
@@ -1633,11 +1634,8 @@ fn merge_features(
 /// relative pronoun can be.
 fn is_first_or_second_person(word: &Word) -> bool {
     word.features.iter().any(|feature| {
-        feature.name.as_str() == "Person"
-            && feature
-                .values
-                .iter()
-                .any(|value| matches!(value.as_str(), "1" | "2"))
+        feature.has(&FeatureName::PERSON, &FeatureValue::FIRST)
+            || feature.has(&FeatureName::PERSON, &FeatureValue::SECOND)
     })
 }
 

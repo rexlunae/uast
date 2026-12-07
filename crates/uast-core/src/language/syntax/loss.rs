@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn a_loss_says_what_went_missing_and_where() {
-        let loss = Loss::new("Gender".parse().expect("a feature name"), 1, &tag("ja"));
+        let loss = Loss::new(crate::FeatureName::GENDER, 1, &tag("ja"));
         assert_eq!(
             loss.to_string(),
             "Gender is not a grammatical feature of ja (1 word)"
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn a_loss_of_several_words_counts_them() {
-        let loss = Loss::new("Number".parse().expect("a feature name"), 3, &tag("ja"));
+        let loss = Loss::new(crate::FeatureName::NUMBER, 3, &tag("ja"));
         assert!(loss.to_string().contains("3 words"), "{loss}");
     }
 }
